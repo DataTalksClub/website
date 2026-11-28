@@ -16,7 +16,8 @@ In `DataTalksClub/content`:
 | --- | --- |
 | `academy/shared.yaml` | copy several pages share: brand, facts strip, instructor, fit lists, syllabus labels, funding, admission steps, the program FAQ, the closing waitlist panel, the Academy bar (`header`: wordmark, tagline, section links), the program pages' sticky caption, the contact line, the confirmation warning every form shows (`confirm_notice`), the waitlist form's labels, errors, quick questions and survey address |
 | `academy/index.md` | `/academy/` (layout `home`) |
-| `academy/agentic-engineering.md`, `academy/ai-engineering.md` | the program pages (layout `program`): hero, outcomes, project, prerequisites, syllabus groups and modules, Course structured data |
+| `academy/agentic-engineering.md`, `academy/ai-engineering.md` | the program pages (layout `program`): hero, outcomes, project, prerequisites, Course structured data |
+| `academy/agentic-engineering-syllabus.yaml`, `academy/ai-engineering-syllabus.yaml` | one data file per program: every week in English and German (`syllabus`, `capstone`), the texts of the public overview PDF (`overview`, `{{ weeks }}` is filled from the weeks) and the German of the page's own sections for the syllabus PDF (`de`). Edit a week here and the page and both PDFs follow |
 | `academy/sessions.md` | `/academy/sessions/` (layout `sessions`): the session list with dates, Zoom and Meetup links, the (now unused) registration form copy, and the calendar identity |
 | `academy/sessions-materials.md` | `/academy/sessions/materials/` (layout `materials`), the QR recording form |
 | `academy/confirm.md` | `/academy/confirm/` (layout `confirm`), every confirmation state's words |
@@ -99,6 +100,35 @@ analytics.  Browser tests mock the backend (`playwright_tests/test_academy.py`);
 a production submission is a controlled live check with a
 `dev+...@dtcdev.click` recipient only.  No registrant data lives in this
 database.
+
+## The PDFs: the public overview and the syllabus by email
+
+Each program has two PDFs in English and German, drawn by `academy/documents.py`
+(reportlab, the site's fonts under `academy/fonts/`) from the same synced rows
+the program page reads.
+
+- **The short overview is public.** `/academy/<program>/overview.pdf` and
+  `overview-de.pdf` are drawn at request time from the program's overview text,
+  word for word (`academy.views.overview_pdf`), listed in the Academy sitemap and
+  named as `associatedMedia` on the Course. To change one, edit `overview` in the
+  program's data file; the next content sync publishes it.
+- **The full syllabus is by email only.** It has no address: `syllabus.pdf` under
+  a program is a 404, no page, sitemap or structured data names it, and nothing of
+  it is in `static/`. `scripts/build_academy_syllabus_pdfs.py` draws the four
+  files from a content checkout into a directory outside the repository, and the
+  workflow `.github/workflows/academy-syllabus-pdfs.yml` publishes them to the
+  signup backend after every content sync (and on a push that touches the
+  drawing), skipping a file already built from the content HEAD. The backend
+  stores them in its table, never in a public place, and mails a signed link that
+  expires after seven days with `X-Robots-Tag: noindex`.
+
+    uv run --frozen python scripts/build_academy_syllabus_pdfs.py \
+        --content ~/git/dtc-content --out ~/prod/academy-syllabus-pdfs
+
+The form that asks for it (`academy/_syllabus_form.html`) posts `source
+syllabus-<program>` and the chosen `lang`; the backend stores the request apart
+from the waitlist (it joins neither the waitlist nor the newsletter) and mails
+the PDF only after the address is confirmed. `/academy/confirm/` stays `noindex`.
 
 ## Rolling out the switch from Astro
 

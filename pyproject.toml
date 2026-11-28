@@ -25,6 +25,7 @@ dependencies = [
     "pyjwt>=2.15,<3",
     "python-dotenv>=1.1,<2",
     "pyyaml>=6,<7",
+    "reportlab>=4.4,<5",
     "requests>=2.32,<3",
     "urllib3>=2.8,<3",
     "whitenoise>=6.9,<7",
@@ -94,6 +95,8 @@ module = [
     "community_base.*",
     "allauth.*",
     "loginas.*",
+    # reportlab draws the Academy PDFs and ships no type information.
+    "reportlab.*",
     # The Django mypy plugin resolves the "events" label to a module named
     # events.*; the label belongs to community_base.events since D4.1.
     "events.models",
@@ -371,6 +374,7 @@ module = [
     "scripts.prod.event_pictures",
     # Issue #515: the one-time Astro Academy to content-repository converter.
     "scripts.convert_academy_source",
+    "scripts.build_academy_syllabus_pdfs",
 ]
 ignore_errors = false
 

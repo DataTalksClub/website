@@ -9,8 +9,9 @@
   the spec strip at its foot.  Below the seam the chapters alternate their
   grounds the way the Academy home does (lavender, cream, ... and the
   closing mint band), related chapters sharing a band under a second head:
-  who it is for; the overview and the outcomes; the syllabus week by week;
-  the final project and interview preparation; the instructor; the schedule
+  who it is for; the overview and the outcomes; the syllabus week by week,
+  closed by the public overview links and the form that sends the full
+  syllabus by email; the final project and interview preparation; the instructor; the schedule
   and further reading; the questions; the limited seats and how you get in;
   and the closing band with the one waitlist form the hero's action points
   to.  The program's own copy is academy/<slug>.md; the copy both
@@ -143,6 +144,7 @@
         {% include "academy/_weeks.html" with weeks=phase.weeks label=shared.syllabus.week_label %}
       </div>
     {% endfor %}
+    {% include "academy/_downloads.html" %}
   </section>
 
   <section class="academy-section academy-band band-cream" id="project" aria-labelledby="project-heading">

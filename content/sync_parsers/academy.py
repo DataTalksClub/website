@@ -2,11 +2,17 @@
 
 Academy is ordinary editorial content.  ``academy/*.md`` holds one page per
 file -- structured frontmatter for the parts a page lays out (hero, outcomes,
-syllabus, sessions, FAQ items, form copy), and a Markdown body for the pages
+sessions, FAQ items, form copy), and a Markdown body for the pages
 that are prose (the privacy notice, the Impressum, a session recap, a guide).
 ``academy/shared.yaml`` holds the copy several pages share: the facts strip, the instructor, the
 admission steps, the waitlist form.  The artwork lives in ``images/academy/``
 and is published by the media parser like every other editorial image.
+
+A program's weeks are its own file, ``academy/<slug>-syllabus.yaml``: every
+week in English and German, the texts of the public overview PDF and the
+German of the syllabus PDF sent by email.  The program page's record is built
+from both files, so the page and the PDFs read one table and cannot drift
+apart.
 
 Each layout has one schema below.  A file that names an unknown layout, misses
 a field its layout requires, carries a field its layout does not know, or
@@ -22,6 +28,7 @@ A repository without ``academy/`` publishes no Academy, and the routes 404.
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping, Sequence
 from datetime import date
 from pathlib import PurePosixPath
 from typing import Any
@@ -39,6 +46,7 @@ SOURCE_SLUG = "dtc-content"
 PAGE_KIND = "academy_page"
 SHARED_KIND = "academy_shared"
 REPOSITORY = "DataTalksClub/content"
+Record = Mapping[str, Any]
 ROOT = "academy"
 SHARED_FILE = "academy/shared.yaml"
 SHARED_KEY = "shared"
@@ -46,6 +54,11 @@ SHARED_KEY = "shared"
 SHARED_PATH = "/-/academy/shared"
 IMAGE_PREFIX = "images/academy/"
 LANGUAGES = ("en", "de")
+#: A program's own file, beside its page: the weeks in both languages, the
+#: overview texts and the German of the page's own sections.
+SYLLABUS_FILE = "academy/{slug}-syllabus.yaml"
+#: Where the overview texts take their week count from the program's weeks.
+WEEKS_SLOT = "{{ weeks }}"
 
 _PATH = re.compile(r"/academy/(?:[a-z0-9][a-z0-9-]*/){0,2}\Z")
 #: Any other page of this site a link may name: a root-relative path of plain
@@ -84,6 +97,31 @@ MODULE = {
     "produce": "text",
     "description": Optional("text"),
     "topics": Optional(["text"]),
+}
+
+#: One line of copy in both languages.
+LOCALIZED = {"en": "text", "de": "text"}
+#: The same module in a program's own file, written in both languages.
+WEEK = {"week": "int", "title": LOCALIZED, "produce": LOCALIZED}
+#: A choice group's options: the value the backend reads and its label.
+CHOICES = [{"value": "key", "label": "text"}]
+#: The "send me the syllabus" form, the same shape in both languages.  The
+#: address is the only field; the language choice says which PDF is sent.
+SYLLABUS_FORM = {
+    "heading": "text",
+    "text": "text",
+    "language_label": "text",
+    "languages": CHOICES,
+    "email_label": "text",
+    "email_placeholder": "text",
+    "email_error": "text",
+    "button": "text",
+    "busy": "text",
+    "success": "text",
+    "failed": "markdown",
+    "noscript": "markdown",
+    "micro": "text",
+    "privacy_label": "text",
 }
 
 COMMON = {
@@ -149,20 +187,14 @@ LAYOUTS: dict[str, dict[str, Any]] = {
         # The challenge, what the program covers and how the format gets you
         # there.
         "overview": Optional({"heading": "text", "paragraphs": ["text"]}),
-        # The final project: ``project`` says what you ship, ``capstone`` the
-        # weeks it is built in, after the syllabus weeks.
+        # ``project`` says what you ship; the weeks it is built in, like the
+        # syllabus weeks, come from the program's own file (SYLLABUS_FILE).
         "project": "text",
-        "capstone": Optional({"heading": "text", "modules": [MODULE]}),
         # The articles a reader of this program goes on to (the comparison
         # guide, the funding guides), above the closing waitlist.
         "related": Optional({"heading": "text", "links": [LINK]}),
         "fit_first": "text",
         "prerequisites": "text",
-        # The syllabus is read week by week: each phase lists its modules,
-        # and each module names the week it is taught in.  A phase's week
-        # span is derived from its modules, so ``weeks`` is no longer
-        # written; it is accepted until the content tree drops it.
-        "syllabus": [{"weeks": Optional("text"), "title": "text", "modules": [MODULE]}],
         "schema": {
             "start_date": "text",
             "course_modes": ["text"],
@@ -406,6 +438,27 @@ LAYOUTS: dict[str, dict[str, Any]] = {
 #: The layouts whose page is a Markdown body; every other layout has none.
 BODY_LAYOUTS = frozenset({"legal", "article"})
 
+#: A program's own file (SYLLABUS_FILE).  ``syllabus`` holds the taught phases
+#: and ``capstone`` the final project's weeks, each module in both languages;
+#: ``overview`` is the public short overview PDF's text, with WEEKS_SLOT where
+#: the week count goes; ``de`` is the German of the page's own sections for
+#: the syllabus PDF.
+SYLLABUS_FILE_SCHEMA = {
+    "program": "key",
+    "last_updated": "date",
+    "syllabus": [{"title": LOCALIZED, "modules": [WEEK]}],
+    "capstone": Optional({"heading": LOCALIZED, "modules": [WEEK]}),
+    "overview": {"en": "markdown", "de": "markdown"},
+    "de": {
+        "title": "text",
+        "intro": "text",
+        "highlights": ["text"],
+        "prerequisites": "text",
+        "project": "text",
+        "outcomes": ["text"],
+    },
+}
+
 SHARED = {
     "brand": "text",
     "contact_email": "text",
@@ -480,6 +533,28 @@ SHARED = {
     # site's.  It is still accepted so the content tree can drop it after this
     # parser ships, instead of failing the sync in between.
     "footer": Optional({"links": [LINK], "copyright": "text", "other_track": "text"}),
+    # The program pages' downloads: the public overview PDF's link label, and
+    # the "send me the syllabus" form in both languages.  The request's source
+    # is syllabus-<program>; the form says which language the PDF is sent in.
+    "downloads": {
+        "overview": {"label": LOCALIZED},
+        "syllabus_form": {"en": SYLLABUS_FORM, "de": SYLLABUS_FORM},
+    },
+    # The full syllabus PDF sent by email: the lines both programs share.  A
+    # slot in braces (``{date}``) is filled when the PDF is drawn.
+    "syllabus_pdf": {
+        "cover": LOCALIZED,
+        "facts": LOCALIZED,
+        "hours": LOCALIZED,
+        "funding": LOCALIZED,
+        "outcomes_heading": LOCALIZED,
+        "weeks_heading": LOCALIZED,
+        "prerequisites_heading": LOCALIZED,
+        "table": {"week": LOCALIZED, "topic": LOCALIZED, "result": LOCALIZED},
+        "teacher": LOCALIZED,
+        "page_label": LOCALIZED,
+        "footer": LOCALIZED,
+    },
     "signup": {
         "program_label": "text",
         "name_label": "text",
@@ -699,10 +774,6 @@ def parse_page(checkout, relative: str, files: frozenset[str]) -> dict[str, Any]
         base.fail("academy page body rejected", relative)
     if layout == "program" and data["path"] != f"/academy/{data['program']['slug']}/":
         base.fail("academy program path does not match its slug", relative)
-    if layout == "program" and not _weeks_follow_on(
-        [*data["syllabus"], *([data["capstone"]] if data.get("capstone") else [])]
-    ):
-        base.fail("academy syllabus weeks do not run 1, 2, 3 in order", relative)
     if layout == "sessions":
         ids = [session["id"] for session in data["sessions"]]
         if len(ids) != len(set(ids)) or data["series"]["calendar_slug"] in ids:
@@ -727,6 +798,78 @@ def parse_page(checkout, relative: str, files: frozenset[str]) -> dict[str, Any]
     }
 
 
+def parse_syllabus_file(checkout, slug: str, page: Record, files: frozenset[str]) -> dict:
+    """A program's own file (``academy/<slug>-syllabus.yaml``), checked against its page.
+
+    The weeks must run on from week 1, each overview text must take its week
+    count from them (WEEKS_SLOT), and the German lists must be as long as the
+    page's own, so a translation cannot fall behind its English.
+    """
+
+    page_path = f"{ROOT}/{slug}.md"
+    relative = SYLLABUS_FILE.format(slug=slug)
+    if relative not in files:
+        base.fail("academy program page has no syllabus file", page_path)
+    try:
+        raw = builder._load_yaml(base.snapshot_path(checkout, relative))
+    except ProjectionBuildError:
+        base.fail("academy syllabus file rejected", relative)
+    held = _Validator(files, relative).value(SYLLABUS_FILE_SCHEMA, raw, "syllabus")
+    if held["program"] != slug:
+        base.fail("academy syllabus file does not name its page's program", relative)
+    if not _weeks_follow_on(
+        [*held["syllabus"], *([held["capstone"]] if held.get("capstone") else [])]
+    ):
+        base.fail("academy syllabus weeks do not run 1, 2, 3 in order", relative)
+    if len(held["de"]["highlights"]) != len(page.get("highlights") or []):
+        base.fail("academy German highlights do not match the page", relative)
+    if len(held["de"]["outcomes"]) != len(page["outcomes"]["items"]):
+        base.fail("academy German outcomes do not match the page", relative)
+    if any(WEEKS_SLOT not in text for text in held["overview"].values()):
+        base.fail("academy overview text does not take its week count from the weeks", relative)
+    return held
+
+
+def _in_english(phases: Sequence[Mapping[str, Any]], heading: str = "title") -> list[dict]:
+    """The program file's phases in the shape the page draws them in (``syllabus_phases``)."""
+
+    return [
+        {heading: phase[heading]["en"], "modules": _modules_in_english(phase["modules"])}
+        for phase in phases
+    ]
+
+
+def _modules_in_english(modules: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        {
+            "week": module["week"],
+            "title": module["title"]["en"],
+            "produce": module["produce"]["en"],
+        }
+        for module in modules
+    ]
+
+
+def with_syllabus_file(record: dict[str, Any], checkout, files: frozenset[str]) -> dict[str, Any]:
+    """A program page's record completed by its syllabus file.
+
+    ``data.syllabus`` and ``data.capstone`` are the English weeks in the shape
+    the page has always drawn; ``data.syllabus_file`` is the file as written.
+    The row derives from both files, so its change checksum covers the
+    finished record and an edit to either file updates it.
+    """
+
+    data = record["data"]
+    held = parse_syllabus_file(checkout, data["program"]["slug"], data, files)
+    data["syllabus"] = _in_english(held["syllabus"])
+    capstone = held.get("capstone")
+    if capstone:
+        data["capstone"] = _in_english([capstone], "heading")[0]
+    data["syllabus_file"] = held
+    record["checksum"] = base.record_checksum(record["checksum"], record)
+    return record
+
+
 class AcademyPageParser:
     def discover(self, checkout, source):
         if source.slug != SOURCE_SLUG:
@@ -742,10 +885,11 @@ class AcademyPageParser:
             if path.name.startswith("_") or path.name.upper() == "README.MD":
                 continue
             record = parse_page(checkout, relative, files)
+            if record["layout"] == "program":
+                with_syllabus_file(record, checkout, files)
+                programs.add(record["data"]["program"]["slug"])
             if any(item.key == record["public_path"] for item in items):
                 base.fail("academy page path is published twice", relative)
-            if record["layout"] == "program":
-                programs.add(record["data"]["program"]["slug"])
             items.append(
                 SourceItem(
                     key=record["public_path"],

@@ -196,7 +196,10 @@ HISTORICAL_WORKFLOW_SHA256 = "d6730d36c41866adcfd933ef733132e26ea67d292ddd0334ca
 # The learner-profile gate enrolls its gate service, registration questions,
 # signup email consent, CMP learner-profile reconciler and their tests in
 # strict mypy (configuration only, no dependency change).
-STUDIO_COURSES_PYPROJECT_SHA256 = "937b58ef71aab82e1697f208f5665245d2eb0cca9be8f68e61d22c8ba113416d"
+# Intake 09a9a574 (the Academy PDFs) adds reportlab, the library that draws the
+# public overview and the syllabus PDFs, and enrolls
+# scripts.build_academy_syllabus_pdfs in strict mypy.
+STUDIO_COURSES_PYPROJECT_SHA256 = "cb4bf25048e303a7dfb7457ffb35447f3b1e2339e5b19c311216f669e70e1acb"
 # Issue #456's cb v0.5.28 pin bump moved the lock one advisory step
 # (urllib3 2.7.0 -> 2.8.0). Issue #462's v0.5.29 pin bump changes only the
 # community-base entry (tag and commit 22d5fcd0); the reviewed remediation
@@ -218,8 +221,10 @@ STUDIO_COURSES_PYPROJECT_SHA256 = "937b58ef71aab82e1697f208f5665245d2eb0cca9be8f
 # Intake 623a5c59 drops python-json-logger and tqdm from the lock.
 # Certificates intake aa1a414f adds segno (QR codes) to pyproject and the lock.
 # Community-base v0.5.39 (learner attempt flow, review autosave) moves the pin.
+# Intake 09a9a574 adds reportlab 4.5.1 and its one dependency, pillow 13.0.0,
+# to the lock; nothing else in it moves.
 SECURITY_REMEDIATED_UV_LOCK_SHA256 = (
-    "50659cddc3d547fc5bb670681115d754268078291f6eb7e32c28ba84a9c09e88"
+    "4def79fb3f64192f40cb5f6b050836c5427b265e1ebfb997f1e59a6c365afb1d"
 )
 SECRET_PREFIX = (
     f"arn:aws:secretsmanager:{SELECTED_TARGET.aws_region}:{SELECTED_TARGET.aws_account_id}"

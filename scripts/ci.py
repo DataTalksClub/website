@@ -298,6 +298,8 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "scripts/cutover_parity_crawl.py",
     # Issue #515: the one-time Astro Academy to content-repository converter.
     "scripts/convert_academy_source.py",
+    # Intake 09a9a574: builds the four full-syllabus PDFs the signup backend mails.
+    "scripts/build_academy_syllabus_pdfs.py",
     "scripts/tests/test_cutover_parity_crawl.py",
     # Owner request: no account entrance dead-ends whatever the sign-in
     # configuration (account-entry state, the no-provider system check).

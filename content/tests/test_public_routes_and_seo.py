@@ -16,6 +16,17 @@ from events.queries import published_event_records
 from .pagination_support import catalogue_body
 
 SITEMAP_NAMESPACE = {"s": "http://www.sitemaps.org/schemas/sitemap/0.9"}
+#: The sitemap's only entries that are not pages: the Academy's public overview
+#: PDFs (decision of 28 November 2026: citable by search).  A file has no head
+#: for a canonical link, so it is checked as a public PDF instead.
+ACADEMY_OVERVIEW_PDFS = frozenset(
+    {
+        "/academy/ai-engineering/overview.pdf",
+        "/academy/ai-engineering/overview-de.pdf",
+        "/academy/agentic-engineering/overview.pdf",
+        "/academy/agentic-engineering/overview-de.pdf",
+    }
+)
 
 
 class PublicRouteAndSeoTests(TestCase):
@@ -417,6 +428,9 @@ class PublicRouteAndSeoTests(TestCase):
                 response = self.client.get(parsed.path, follow=False)
                 self.assertEqual(response.status_code, 200, parsed.path)
                 self.assertNotIn("Location", response.headers)
+                if parsed.path in ACADEMY_OVERVIEW_PDFS:
+                    self.assertEqual(response["Content-Type"], "application/pdf", parsed.path)
+                    continue
                 self.assertContains(
                     response,
                     f'<link rel="canonical" href="{public_url}">',

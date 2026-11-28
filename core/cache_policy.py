@@ -79,7 +79,10 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "slack_access.views.member_invite": PRIVATE_DYNAMIC,
     "slack_access.views.redeem": PRIVATE_DYNAMIC,
     # Academy: the confirmation page carries its token in the query, and the
-    # forms post from every page, so no Academy response is ever shareable.
+    # forms post from every page, so the pages are never shareable.  The one
+    # exception is the public overview PDF, a citable editorial document with
+    # no query grammar; the syllabus by email has no route at all.
+    "academy.views.overview_pdf": EDITORIAL_DETAIL,
     "academy.views.page": PRIVATE_DYNAMIC,
     "academy.views.calendar": PRIVATE_DYNAMIC,
     "academy.views.sitemap": PRIVATE_DYNAMIC,

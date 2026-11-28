@@ -19,5 +19,11 @@ urlpatterns = [
         r"^(?P<name>(?:og|qr)/[a-z0-9-]+\.(?:png|svg))$", views.legacy_image, name="legacy_image"
     ),
     re_path(r"^sessions/(?P<name>[a-z0-9][a-z0-9-]*)\.ics$", views.calendar, name="calendar"),
+    # The public short overview; any other file under a program is no route.
+    re_path(
+        r"^(?P<name>[a-z0-9][a-z0-9-]*)/(?P<filename>overview(?:-de)?\.pdf)$",
+        views.overview_pdf,
+        name="overview_pdf",
+    ),
     re_path(r"^(?P<path>(?:[a-z0-9][a-z0-9-]*/){1,2})$", views.page, name="page"),
 ]

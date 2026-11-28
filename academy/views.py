@@ -5,6 +5,10 @@ database without them -- an empty one, or a content repository that has no
 ``academy/`` -- answers 404 everywhere: there is no file, build or upstream to
 fall back to.
 
+The public short overview of each program (``overview.pdf`` and
+``overview-de.pdf`` beside its page) is drawn here from the program's synced
+overview text; the full syllabus is sent by email only and is no route.
+
 The pages render through the site's own shell (``core/content_page.html``).
 Their forms post from the browser straight to the Academy signup backend, so
 the responses carry a content security policy that admits that backend's two
@@ -14,6 +18,7 @@ carry a token in the query, so no Academy response is ever shared or stored.
 
 from __future__ import annotations
 
+import hashlib
 from xml.sax.saxutils import escape
 
 from django.conf import settings
@@ -24,7 +29,7 @@ from django.views.decorators.http import require_safe
 from content import catalogue
 from core.middleware import SECURITY_HEADERS
 
-from . import presentation
+from . import documents, presentation
 from .calendars import calendar_for
 
 ACADEMY_ROOT = presentation.ACADEMY_ROOT
@@ -81,6 +86,54 @@ def page(request: HttpRequest, path: str = "") -> HttpResponse:
     return _private(response)
 
 
+#: The overview PDFs drawn since the last sync, by (program, language).  The
+#: drawing is pure, so a file is rebuilt only when its program's row changes;
+#: the row's checksum says when.
+_overview_cache: dict[tuple[str, str], tuple[str, bytes]] = {}
+OVERVIEW_CACHE_SIZE = 16
+
+
+def _etag(body: bytes) -> str:
+    return '"' + hashlib.sha256(body).hexdigest()[:32] + '"'
+
+
+@require_safe
+def overview_pdf(request: HttpRequest, name: str, filename: str) -> HttpResponse:
+    """The public short overview of a program, drawn from its synced overview text.
+
+    ``/academy/<program>/overview.pdf`` is the English file and
+    ``overview-de.pdf`` the German one.  Any other file under a program is no
+    route at all: the syllabus by email has no public address.
+    """
+
+    lang = presentation.OVERVIEW_LANGS.get(filename)
+    record = catalogue.academy_page(f"{ACADEMY_ROOT}{name}/")
+    if lang is None or record is None or record.get("layout") != "program":
+        raise Http404
+    shared = _shared_or_404()
+    key = (record["public_path"], lang)
+    checksum = str(record.get("checksum") or "")
+    held = _overview_cache.get(key)
+    if held is None or held[0] != checksum:
+        held = (checksum, documents.overview(record, shared, lang))
+        if len(_overview_cache) >= OVERVIEW_CACHE_SIZE:
+            _overview_cache.clear()
+        _overview_cache[key] = held
+    body = held[1]
+    response = HttpResponse(body, content_type="application/pdf")
+    response["Content-Disposition"] = f'inline; filename="{name}-{filename}"'
+    response["Cache-Control"] = "public, max-age=300"
+    response["ETag"] = _etag(body)
+    response["X-Content-Type-Options"] = "nosniff"
+    if request.META.get("HTTP_IF_NONE_MATCH") == response["ETag"]:
+        # Not modified: the body is dropped with the status.
+        response.status_code = 304
+        response.content = b""
+        response["Content-Length"] = 0
+        del response["Content-Disposition"]
+    return response
+
+
 @require_safe
 def calendar(request: HttpRequest, name: str) -> HttpResponse:
     sessions_page = presentation.sessions_page_of(catalogue.academy_pages())
@@ -109,13 +162,14 @@ def sitemap(request: HttpRequest) -> HttpResponse:
     if not pages:
         raise Http404
     pages.sort(key=lambda record: (record["sitemap"], record["public_path"]))
+    locations = [presentation.absolute(record["public_path"]) for record in pages]
+    # The public overview PDFs are indexed with their programs; the syllabus by
+    # email is not listed, because it has no address.
+    locations += presentation.overview_pdf_urls(pages)
     body = (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
-        + "\n".join(
-            f"  <url><loc>{escape(presentation.absolute(record['public_path']))}</loc></url>"
-            for record in pages
-        )
+        + "\n".join(f"  <url><loc>{escape(location)}</loc></url>" for location in locations)
         + "\n</urlset>\n"
     )
     return _private(HttpResponse(body, content_type="application/xml; charset=utf-8"))

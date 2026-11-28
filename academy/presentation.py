@@ -43,6 +43,16 @@ HOME_ARTICLES = 3
 _MARKDOWN_LINK = re.compile(r"\[([^\]]+)\]\([^)]+\)")
 #: The layouts that draw the waitlist card (``#signup-hero``) themselves.
 WAITLIST_LAYOUTS = frozenset({"home", "program"})
+#: The public short overview of a program: one file per language, beside the
+#: program page.  The syllabus by email has no file here, or anywhere public.
+OVERVIEW_FILES = {"en": "overview.pdf", "de": "overview-de.pdf"}
+#: The language of each overview file, read back from a request.
+OVERVIEW_LANGS = {name: lang for lang, name in OVERVIEW_FILES.items()}
+#: Wherever a page offers both programs together (the overview links, the
+#: syllabus forms), AI Engineering comes first (decision of 28 November 2026).
+PROGRAM_ORDER = ("ai-engineering", "agentic-engineering")
+#: The signup backend stores a syllabus request under this source.
+SYLLABUS_SOURCE = "syllabus-{slug}"
 #: The layouts whose Academy bar carries the tagline, as the retired site's did;
 #: the sessions series, its QR form and the legal pages show the bar without it.
 
@@ -106,6 +116,83 @@ def syllabus_phases(phases: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]
             weeks.append({"week": week, "number": f"{number:02d}", "modules": [module]})
         laid_out.append({"title": phase["title"], "weeks": weeks})
     return laid_out
+
+
+def program_pages(pages: Sequence[Record]) -> list[Record]:
+    """The program pages in the order pages list both programs together in."""
+
+    def position(page: Record) -> tuple[int, str]:
+        slug = page["data"]["program"]["slug"]
+        return (
+            PROGRAM_ORDER.index(slug) if slug in PROGRAM_ORDER else len(PROGRAM_ORDER),
+            page["public_path"],
+        )
+
+    held = [page for page in pages if page.get("layout") == "program"]
+    held.sort(key=position)
+    return held
+
+
+def weeks_in(record: Record) -> int:
+    """How many weeks a program runs: the last week its data file names."""
+
+    held = record["data"]["syllabus_file"]
+    phases = [*held["syllabus"], *([held["capstone"]] if held.get("capstone") else [])]
+    return max(module["week"] for phase in phases for module in phase["modules"])
+
+
+def overview_links(record: Record, shared: Record, lang: str) -> list[dict[str, str]]:
+    """A program's overview PDFs, both languages, as the links to them.
+
+    The label is the page's own (``downloads.overview.label``); the language
+    tells the two files apart on a program page, and is left out where the
+    page's copy already names one file per program.
+    """
+
+    slug = record["data"]["program"]["slug"]
+    label = shared["downloads"]["overview"]["label"][lang]
+    held = []
+    for language, name in OVERVIEW_FILES.items():
+        link = {
+            "href": f"{ACADEMY_ROOT}{slug}/{name}",
+            "lang": language,
+            "label": label,
+            "language": LANGUAGE_NAMES[language] if language != lang else "",
+        }
+        held.append(link)
+    return held
+
+
+def overview_pdf_urls(pages: Sequence[Record]) -> list[str]:
+    """The public overview PDFs of every program, both languages, as absolute URLs."""
+
+    return [
+        f"{absolute(record['public_path'])}{name}"
+        for record in program_pages(pages)
+        for name in OVERVIEW_FILES.values()
+    ]
+
+
+def guide_downloads(pages: Sequence[Record], shared: Record, lang: str) -> list[dict[str, Any]]:
+    """The overview and the syllabus form of each program, for the page that
+    offers both (the German voucher page), in program order."""
+
+    copy = shared["downloads"]["syllabus_form"].get(lang)
+    label = shared["downloads"]["overview"]["label"][lang]
+    held = []
+    for record in program_pages(pages):
+        slug = record["data"]["program"]["slug"]
+        held.append(
+            {
+                "name": record["data"]["program"]["name"],
+                "path": record["public_path"],
+                "overview_href": f"{record['public_path']}{OVERVIEW_FILES[lang]}",
+                "overview_label": label,
+                "form": copy,
+                "source": SYLLABUS_SOURCE.format(slug=slug),
+            }
+        )
+    return held
 
 
 def articles(pages: Sequence[Record]) -> list[dict[str, Any]]:
@@ -579,6 +666,11 @@ def page_context(page: Record, shared: Record, pages: Sequence[Record]) -> dict[
                 "other_program": next(
                     (item for item in all_programs if item["slug"] != program["slug"]), None
                 ),
+                # The public short overview (both languages) and the form that
+                # sends the full syllabus by email, beside the weeks.
+                "overview_links": overview_links(page, shared, page["lang"]),
+                "syllabus_form": shared["downloads"]["syllabus_form"].get(page["lang"]),
+                "syllabus_source": SYLLABUS_SOURCE.format(slug=program["slug"]),
             }
         )
         course = data["schema"]
@@ -619,6 +711,20 @@ def page_context(page: Record, shared: Record, pages: Sequence[Record]) -> dict[
                         ],
                         "instructor": {"@type": "Person", "name": course["instructor"]},
                     }
+                ],
+                # The public short overview only; the syllabus by email is
+                # never named here.
+                "associatedMedia": [
+                    {
+                        "@type": "DigitalDocument",
+                        "name": (
+                            f"{program['name']}: {shared['downloads']['overview']['label'][lang]}"
+                        ),
+                        "url": f"{absolute(page['public_path'])}{name}",
+                        "inLanguage": lang,
+                        "encodingFormat": "application/pdf",
+                    }
+                    for lang, name in OVERVIEW_FILES.items()
                 ],
             }
         )
@@ -665,6 +771,8 @@ def page_context(page: Record, shared: Record, pages: Sequence[Record]) -> dict[
         context["guide_programs"] = [
             {**item, "path": f"{ACADEMY_ROOT}{item['slug']}/"} for item in data["programs"]["items"]
         ]
+        # The German page offers each program's overview and syllabus form.
+        context["guide_downloads"] = guide_downloads(pages, shared, page["lang"])
         if data.get("faq"):
             context["faq_items"] = faq_items(data["faq"]["items"], "faq")
 

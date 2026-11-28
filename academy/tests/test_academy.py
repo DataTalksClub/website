@@ -40,6 +40,14 @@ SITEMAP_PAGES = (
     "/academy/sessions/recap/",
 )
 ALL_PAGES = (*SITEMAP_PAGES, "/academy/confirm/", "/academy/sessions/materials/")
+#: The public overview PDFs, in the sitemap after the pages: AI Engineering
+#: first, each program's English file before its German one.
+OVERVIEW_PDFS = (
+    "/academy/ai-engineering/overview.pdf",
+    "/academy/ai-engineering/overview-de.pdf",
+    "/academy/agentic-engineering/overview.pdf",
+    "/academy/agentic-engineering/overview-de.pdf",
+)
 TEMPLATES = (
     "home",
     "program",
@@ -190,8 +198,9 @@ class AcademyPageTests(TestCase):
         # Each signup card says it in its form and again in its success state.
         for path, cards in (
             ("/academy/", 1),
-            ("/academy/agentic-engineering/", 1),
-            ("/academy/ai-engineering/", 1),
+            # Each program page holds two: the waitlist and the syllabus by email.
+            ("/academy/agentic-engineering/", 2),
+            ("/academy/ai-engineering/", 2),
             # The sessions page holds no form: people register on the events.
             ("/academy/sessions/", 0),
             ("/academy/sessions/materials/?session=1", 1),
@@ -532,7 +541,7 @@ class AcademyPageTests(TestCase):
         del pages["sessions-recap"][0]["related"]
         del pages["sessions-recap"][0]["faq"]
         for program in ("agentic-engineering", "ai-engineering"):
-            for key in ("related", "overview", "capstone"):
+            for key in ("related", "overview"):
                 del pages[program][0][key]
         del pages["sessions"][0]["sessions"][0]["recap"]
         shared = {
@@ -736,7 +745,6 @@ class AcademyPageTests(TestCase):
             "Agentic Engineering synthetic first fit.",
             "Synthetic shared fit.",
             "Agentic Engineering module three.",
-            "Synthetic module description.",
             "Agentic Engineering synthetic overview paragraph.",
             "Agentic Engineering synthetic outcomes intro.",
             "Agentic Engineering capstone.",
@@ -844,7 +852,13 @@ class AcademyPageTests(TestCase):
         response = self.client.get("/academy/sitemap.xml")
         self.assertEqual(response["Content-Type"], "application/xml; charset=utf-8")
         locations = re.findall(r"<loc>(.*?)</loc>", response.content.decode())
-        self.assertEqual(locations, [f"https://datatalks.club{path}" for path in SITEMAP_PAGES])
+        # The pages, then every program's public overview in both languages;
+        # the syllabus by email has no address and is never listed.
+        self.assertEqual(
+            locations,
+            [f"https://datatalks.club{path}" for path in (*SITEMAP_PAGES, *OVERVIEW_PDFS)],
+        )
+        self.assertNotIn("syllabus", response.content.decode())
         self.assertEqual(self.client.get("/sitemaps/academy.xml").content, response.content)
 
     def test_calendars_and_the_historical_redirect(self) -> None:
@@ -1030,15 +1044,9 @@ class AcademyParserTests(TestCase):
             "unsafe recap link": lambda pages: pages["sessions"][0]["sessions"][0]["recap"].update(
                 href="javascript:x"
             ),
-            "syllabus not from week 1": lambda pages: pages["ai-engineering"][0]["syllabus"][0][
-                "modules"
-            ][0].update(week=2),
-            "skipped week": lambda pages: pages["ai-engineering"][0]["capstone"]["modules"][
-                0
-            ].update(week=5),
-            "week missing": lambda pages: pages["ai-engineering"][0]["syllabus"][0]["modules"][
-                0
-            ].pop("week"),
+            "weeks on the page beside its file": lambda pages: pages["ai-engineering"][0].update(
+                syllabus=[]
+            ),
             "unsafe closing link": lambda pages: pages["guides-synthetic"][0]["join"].update(
                 href="javascript:x"
             ),
@@ -1077,6 +1085,42 @@ class AcademyParserTests(TestCase):
                 change(pages)
                 with self.assertRaises(ContentParserError):
                     self.discover(fixture.academy_tree(pages=pages))
+
+    def test_invalid_program_files_are_refused(self) -> None:
+        """A program's weeks come from its own file, checked against its page."""
+
+        cases = {
+            "syllabus not from week 1": lambda files: files["ai-engineering"]["syllabus"][0][
+                "modules"
+            ][0].update(week=2),
+            "skipped week": lambda files: files["ai-engineering"]["capstone"]["modules"][0].update(
+                week=5
+            ),
+            "week missing": lambda files: files["ai-engineering"]["syllabus"][0]["modules"][0].pop(
+                "week"
+            ),
+            "file names another program": lambda files: files["ai-engineering"].update(
+                program="agentic-engineering"
+            ),
+            "overview without the week count": lambda files: files["ai-engineering"][
+                "overview"
+            ].update(en="# AI Engineering\n\nNo weeks here."),
+            "German outcomes fall behind the page": lambda files: files["ai-engineering"][
+                "de"
+            ].update(outcomes=[]),
+            "German highlights fall behind the page": lambda files: files["ai-engineering"][
+                "de"
+            ].update(highlights=[]),
+            "unknown field": lambda files: files["ai-engineering"].update(extra="x"),
+            "date shape": lambda files: files["ai-engineering"].update(last_updated="28 Nov 2026"),
+            "missing file": lambda files: files.pop("ai-engineering"),
+        }
+        for name, change in cases.items():
+            with self.subTest(case=name):
+                files = fixture.syllabus_files_copy()
+                change(files)
+                with self.assertRaises(ContentParserError):
+                    self.discover(fixture.academy_tree(syllabus_files=files))
 
     def test_shared_interview_weeks_must_run_on(self) -> None:
         shared = json.loads(json.dumps(fixture.SHARED))
