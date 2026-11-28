@@ -53,8 +53,6 @@ ACADEMY_BANNER_PATHS: dict[str, str] = {
 def academy_banner_utm_content(path: str) -> str | None:
     """Return the ``utm_content`` for the bar on ``path``, or ``None`` to leave it off."""
 
-    if any(
-        path == prefix or path.startswith(f"{prefix}/") for prefix in ACADEMY_BANNER_EXCLUDED
-    ):
+    if any(path == prefix or path.startswith(f"{prefix}/") for prefix in ACADEMY_BANNER_EXCLUDED):
         return None
     return ACADEMY_BANNER_PATHS.get(path)

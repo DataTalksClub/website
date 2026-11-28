@@ -102,6 +102,12 @@ def banner_href(utm_content: str) -> str:
     )
 
 
+def banner_inner(markup: str) -> str:
+    banner = BANNER.search(markup)
+    assert banner is not None, markup
+    return banner.group("inner")
+
+
 def link_href(inner: str) -> str:
     link = LINK.search(inner)
     assert link is not None, inner
@@ -165,7 +171,7 @@ class AcademyBannerShellTests(TestCase):
                 self.assertEqual(link_href(banners[0].group("inner")), banner_href(utm_content))
 
     def test_the_bar_is_text_and_one_link_only(self) -> None:
-        inner = BANNER.search(self.bar("/")).group("inner")
+        inner = banner_inner(self.bar("/"))
         link = (
             f'<a class="academy-banner-link" '
             f'href="{html.escape(banner_href("home"), quote=True)}">{BANNER_LABEL}</a>'
@@ -190,7 +196,7 @@ class AcademyBannerShellTests(TestCase):
             self.assertNotIn(forbidden, inner)
 
     def test_the_link_query_is_the_brief_scheme(self) -> None:
-        inner = BANNER.search(self.bar("/blog/mlops-zoomcamp.html")).group("inner")
+        inner = banner_inner(self.bar("/blog/mlops-zoomcamp.html"))
         parts = urlsplit(link_href(inner))
 
         self.assertEqual(
