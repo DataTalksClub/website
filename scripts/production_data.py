@@ -32,6 +32,12 @@ if str(PROJECT_ROOT) not in sys.path:
 from scripts.content import _python, _run  # noqa: E402
 
 DEFAULT_DATASET_ROOT: Final = ".tmp/production-prep-dataset"
+#: Canonical copy on the Hetzner host (RMTHZ), under the Storage Box mount
+#: ``~/prod`` -> ``~/storagebox/prod``. Used only when that directory exists
+#: and ``PRODUCTION_PREP_DATASET_ROOT`` is unset, so CI and other machines
+#: keep the portable ``.tmp/production-prep-dataset`` default.
+HOST_DATASET_ROOT: Final = Path.home() / "prod/dtc-website-data/production-prep-dataset"
+HOST_DATA_GAPS_ROOT: Final = Path.home() / "prod/dtc-website-data/data-gaps"
 #: The commands ``dataset`` issues, in order.  ``prepare_local_data.STEP_ORDER``
 #: lists what the middle one does; the runbook's step table shows both.
 DATASET_STEPS: Final = (
@@ -63,8 +69,25 @@ class DatasetValues:
     legacy_source: Path | None
 
 
+def resolve_dataset_root() -> Path:
+    """Return the production-prep dataset root.
+
+    ``PRODUCTION_PREP_DATASET_ROOT`` always wins. Otherwise, if this host
+    already has the canonical copy at ``~/prod/dtc-website-data/production-prep-dataset``,
+    use that. Fall back to ``DEFAULT_DATASET_ROOT`` (``.tmp/production-prep-dataset``)
+    so CI and laptops stay portable. On RMTHZ the old ``.tmp`` path is also a
+    symlink to the canonical copy.
+    """
+    override = os.environ.get("PRODUCTION_PREP_DATASET_ROOT")
+    if override:
+        return Path(override)
+    if HOST_DATASET_ROOT.exists():
+        return HOST_DATASET_ROOT
+    return Path(DEFAULT_DATASET_ROOT)
+
+
 def _dataset_values() -> DatasetValues:
-    root = Path(os.environ.get("PRODUCTION_PREP_DATASET_ROOT", DEFAULT_DATASET_ROOT))
+    root = resolve_dataset_root()
     database = Path(
         os.environ.get("PRODUCTION_PREP_DATASET_DATABASE", str(root / "dataset.sqlite3"))
     )
