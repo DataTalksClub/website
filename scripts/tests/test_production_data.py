@@ -26,7 +26,12 @@ from django.test import SimpleTestCase, TestCase, override_settings
 import scripts.prepare_local_data as prepare
 import scripts.production_data as production_data
 from scripts.prod import COURSE_CATALOGUE_ORDER
-from scripts.production_data import DEFAULT_DATASET_ROOT, HOST_DATASET_ROOT, build_parser, resolve_dataset_root
+from scripts.production_data import (
+    DEFAULT_DATASET_ROOT,
+    HOST_DATASET_ROOT,
+    build_parser,
+    resolve_dataset_root,
+)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 RUNBOOK = PROJECT_ROOT / "_docs" / "runbooks" / "data-ingest.md"
