@@ -2756,12 +2756,14 @@ Rules for editing:
       /* The Academy bar's one link (core/_academy_banner.html): the body's own
          type and size, told apart from the sentence it ends by weight and
          underline rather than by a button, so it stays a secondary path beside
-         the page's own CTA and wraps with the text at any width. */
+         the page's own CTA and wraps with the text at any width.  The label
+         itself moves to the next line whole instead of breaking mid-phrase. */
       .academy-banner-link {
         color: var(--indigo);
         font-weight: 600;
         text-decoration: underline;
         text-underline-offset: 0.2em;
+        white-space: nowrap;
       }
 
       .impersonation-return-button {
