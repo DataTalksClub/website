@@ -1,0 +1,128 @@
+name: Academy Syllabus PDFs
+
+# Builds the four full-syllabus PDFs of the Academy from DataTalksClub/content
+# and publishes them to the signup backend (the Lambda behind the Academy forms,
+# aws-infra main/academy), which mails one after a double opt-in.  The files are
+# never stored in this repository, in static/, or anywhere public: the only way
+# to one is the signed, expiring link in that mail.
+#
+# Triggers: after every Content Sync run on main (the content repository has no
+# webhook to us), a push to main that touches the drawing, and a manual run.  A
+# run first asks the backend which content commit each file was built from and
+# stops there when every file is already at the content repository's HEAD.  It
+# authenticates with its GitHub Actions OIDC token; the backend accepts this
+# repository's main branch only.
+
+on:
+  workflow_run:
+    workflows: ["Content Sync"]
+    types: [completed]
+    branches: [main]
+  push:
+    branches: [main]
+    paths:
+      - academy/documents.py
+      - academy/pdf.py
+      - academy/pdf_markdown.py
+      - academy/presentation.py
+      - academy/fonts/**
+      - content/sync_parsers/academy.py
+      - scripts/build_academy_syllabus_pdfs.py
+      - pyproject.toml
+      - uv.lock
+      - .github/workflows/academy-syllabus-pdfs.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: academy-syllabus-pdfs
+  cancel-in-progress: false
+
+env:
+  API: ${{ vars.ACADEMY_SIGNUP_API_URL }}
+  AUDIENCE: academy-signup-api:syllabus-pdf
+  CONTENT_REPOSITORY: DataTalksClub/content
+  GH_TOKEN: ${{ github.token }}
+  FILES: ai-engineering-en ai-engineering-de agentic-engineering-en agentic-engineering-de
+
+jobs:
+  publish:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Is the published syllabus already the content repository's HEAD?
+        id: check
+        run: |
+          set -euo pipefail
+          head="$(gh api "repos/${CONTENT_REPOSITORY}/commits/HEAD" --jq .sha)"
+          oidc="$(curl --fail --silent --show-error --max-time 30 \
+            --header "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+            --get --data-urlencode "audience=${AUDIENCE}" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}" | jq -er .value)"
+          echo "::add-mask::${oidc}"
+          stale=0
+          for name in ${FILES}; do
+            published="$(curl --silent --show-error --max-time 30 \
+              --header "Authorization: Bearer ${oidc}" \
+              --write-out '%{http_code}' --output "${RUNNER_TEMP}/published.json" \
+              "${API}/syllabus-pdf/${name}")"
+            if [[ "${published}" != 200 || "$(jq -r .content_commit "${RUNNER_TEMP}/published.json")" != "${head}" ]]; then
+              echo "${name}: not published at ${head}"
+              stale=1
+            fi
+          done
+          {
+            echo "head=${head}"
+            echo "stale=${stale}"
+          } >> "${GITHUB_OUTPUT}"
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: steps.check.outputs.stale == '1'
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: steps.check.outputs.stale == '1'
+        with:
+          repository: ${{ env.CONTENT_REPOSITORY }}
+          ref: ${{ steps.check.outputs.head }}
+          path: .tmp/content
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c396882 # v6
+        if: steps.check.outputs.stale == '1'
+        with:
+          version: "0.10.11"
+          enable-cache: true
+
+      - name: Build the four syllabus PDFs
+        if: steps.check.outputs.stale == '1'
+        run: |
+          set -euo pipefail
+          uv sync --locked
+          uv run --frozen python scripts/build_academy_syllabus_pdfs.py \
+            --content .tmp/content --out "${RUNNER_TEMP}/syllabus-pdfs"
+
+      - name: Publish them to the signup backend
+        if: steps.check.outputs.stale == '1'
+        run: |
+          set -euo pipefail
+          for name in ${FILES}; do
+            # The token lives about five minutes; ask for each file with its own.
+            oidc="$(curl --fail --silent --show-error --max-time 30 \
+              --header "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+              --get --data-urlencode "audience=${AUDIENCE}" \
+              "${ACTIONS_ID_TOKEN_REQUEST_URL}" | jq -er .value)"
+            echo "::add-mask::${oidc}"
+            curl --fail-with-body --silent --show-error --max-time 60 \
+              --request PUT "${API}/syllabus-pdf/${name}" \
+              --header "Authorization: Bearer ${oidc}" \
+              --header "Content-Type: application/pdf" \
+              --header "X-Content-Commit: ${{ steps.check.outputs.head }}" \
+              --data-binary "@${RUNNER_TEMP}/syllabus-pdfs/${name}.pdf"
+            echo
+          done
