@@ -114,7 +114,9 @@ def build(content_root: Path, out: Path) -> list[dict]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n", 1)[0])
-    parser.add_argument("--content", required=True, type=Path, help="a checkout of DataTalksClub/content")
+    parser.add_argument(
+        "--content", required=True, type=Path, help="a checkout of DataTalksClub/content"
+    )
     parser.add_argument(
         "--out",
         required=True,
