@@ -1697,7 +1697,7 @@ would set 9,607 accounts to not subscribed (+325) and 0 to subscribed.
 in the step table of §11 — run it rather than the steps by hand. It needs an ambient
 `DTC_SQLITE_PATH`/`DTC_ENVIRONMENT`/`DJANGO_SETTINGS_MODULE` unset first (a stale
 ambient value silently points a command at the wrong database), and reads
-`PRODUCTION_PREP_DATASET_ROOT` (default `.tmp/production-prep-dataset`),
+`PRODUCTION_PREP_DATASET_ROOT` (portable default `.tmp/production-prep-dataset`; on the Hetzner host, `~/prod/dtc-website-data/production-prep-dataset` is preferred when present, and `.tmp/production-prep-dataset` is a symlink to that copy),
 `LEGACY_ZOOMCAMP_SOURCE` (default `~/git/zoomcamp-scoring`; empty skips the legacy
 import, a path that is not a checkout refuses), `PRODUCTION_PREP_CMP_SOURCE`,
 `PRODUCTION_PREP_COURSE_SOURCE_DIR`, `PRODUCTION_PREP_EDITORIAL_SOURCE_DIR` (default

@@ -144,11 +144,11 @@ uv run --frozen python scripts/prod/sync_public_media_hydrate.py \
 uv run --frozen python scripts/production_data.py verify --database <root>/dataset.sqlite3
 ```
 
-`<root>` is `PRODUCTION_PREP_DATASET_ROOT` (default `.tmp/production-prep-dataset`). Both commands
+`<root>` is `PRODUCTION_PREP_DATASET_ROOT`. If that variable is unset and `~/prod/dtc-website-data/production-prep-dataset` exists (the canonical copy on the Hetzner host, under the Storage Box `~/prod` mount), scripts use that path. Otherwise the portable default is `.tmp/production-prep-dataset`. On Hetzner, `.tmp/production-prep-dataset` is also a symlink to the canonical copy, so older commands keep working. The related `data-gaps` tree lives at `~/prod/dtc-website-data/data-gaps` (symlinked from `.tmp/data-gaps`). Both commands
 use the store `PUBLIC_MEDIA_LOCAL_ROOT` names (default `.local-media/public`), so give
 them, and `run`, the same value.
 
-Artifacts land under `.tmp/production-prep-dataset/`: `course-sources/` (one checkout per
+Artifacts land under the resolved dataset root (see above), e.g. `.tmp/production-prep-dataset/`: `course-sources/` (one checkout per
 registered source), `editorial-sources/` (one checkout per editorial content source) and
 `dataset.sqlite3` (the database). None is committed. The rebuild gate removes the old database
 first, so it is a rebuild rather than an update, and `PRODUCTION_PREP_FRESH=1` additionally refuses

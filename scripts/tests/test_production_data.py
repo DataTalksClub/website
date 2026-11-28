@@ -26,7 +26,7 @@ from django.test import SimpleTestCase, TestCase, override_settings
 import scripts.prepare_local_data as prepare
 import scripts.production_data as production_data
 from scripts.prod import COURSE_CATALOGUE_ORDER
-from scripts.production_data import DEFAULT_DATASET_ROOT, build_parser
+from scripts.production_data import DEFAULT_DATASET_ROOT, HOST_DATASET_ROOT, build_parser, resolve_dataset_root
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 RUNBOOK = PROJECT_ROOT / "_docs" / "runbooks" / "data-ingest.md"
@@ -601,8 +601,23 @@ class EditorialStageTests(TestCase):
         self.assertIn("editorial_sync_failed_dtc-faq", stderr.getvalue())
 
 
+def test_resolve_dataset_root_prefers_explicit_env(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("PRODUCTION_PREP_DATASET_ROOT", str(tmp_path / "custom"))
+    assert resolve_dataset_root() == tmp_path / "custom"
+
+
+def test_resolve_dataset_root_falls_back_to_portable_default(monkeypatch) -> None:
+    monkeypatch.delenv("PRODUCTION_PREP_DATASET_ROOT", raising=False)
+    monkeypatch.setattr(
+        "scripts.production_data.HOST_DATASET_ROOT",
+        Path("/no/such/hetzner-prod-dataset-root"),
+    )
+    assert resolve_dataset_root() == Path(DEFAULT_DATASET_ROOT)
+
+
 def test_production_data_parser_keeps_seed_and_rehearsal_commands_separate() -> None:
     assert DEFAULT_DATASET_ROOT == ".tmp/production-prep-dataset"
+    assert HOST_DATASET_ROOT == Path.home() / "prod/dtc-website-data/production-prep-dataset"
     assert build_parser().parse_args(["dataset"]).command == "dataset"
     assert build_parser().parse_args(["bootstrap"]).command == "bootstrap"
     assert (
