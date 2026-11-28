@@ -260,3 +260,8 @@
     <div class="shell">{{ site_announcement.message }}</div>
   </aside>
 {% endif %}
+{% comment %}
+  The same slot, below the Studio announcement when one is set: the Academy
+  bar follows an explicit path allowlist instead of a site setting.
+{% endcomment %}
+{% include "core/_academy_banner.html" %}
