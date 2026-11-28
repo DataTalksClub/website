@@ -1,0 +1,32 @@
+{% comment %}
+  The Academy announcement: one short text and one link in the
+  site-announcement slot (core/_site_shell_head.html), directly under the
+  masthead.  It is not the Studio announcement -- that one is a site-wide
+  plain-text setting -- and it does not replace it.
+
+  It renders only where `academy_banner_utm_content` names the page.
+  core/academy_banner.py maps an explicit allowlist of paths, the ranking
+  pages that already get search traffic, to the utm_content value a click on
+  that page is reported under.  Nothing else shows it: never site-wide, and
+  never on /academy/ or anything under it, where it would point a page at
+  itself.  The homepage keeps its own Academy section and the Courses pages
+  keep their footer band (core/_academy_cta.html).
+
+  Server-rendered and in normal flow, with no script, image or close button:
+  the first HTML response is already the final layout, so nothing shifts after
+  paint and the bar cannot cover the LCP element.  The text wraps with the
+  body type at any width.
+
+  The destination is a literal path for the same reason as the footer band:
+  the shell also renders under a urlconf that mounts no academy namespace, and
+  a reversing tag would 500 there.
+{% endcomment %}
+{% load academy_banner %}
+{% academy_banner_for_path request.path as academy_banner_utm_content %}
+{% if academy_banner_utm_content %}
+  <aside class="site-announcement academy-banner" aria-label="Academy announcement" data-academy-banner>
+    <div class="shell">
+      <p>From April 2027 we will teach a full-time AI Engineering course, live and in English. You can attend in Berlin or online if you are an experienced developer in Germany. <a class="academy-banner-link" href="/academy/ai-engineering/?utm_source=datatalks.club&amp;utm_medium=banner&amp;utm_campaign=academy-ai-eng-2027&amp;utm_content={{ academy_banner_utm_content }}">See the Academy program</a></p>
+    </div>
+  </aside>
+{% endif %}
