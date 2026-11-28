@@ -93,7 +93,7 @@ jobs:
           path: .tmp/content
           persist-credentials: false
 
-      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c396882 # v6
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v6
         if: steps.check.outputs.stale == '1'
         with:
           version: "0.10.11"
