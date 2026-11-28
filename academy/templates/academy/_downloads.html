@@ -1,0 +1,28 @@
+{% comment %}
+  The downloads beside the weeks of a program page: the public short overview
+  in both languages, a link each, over the form that sends the full
+  week-by-week syllabus by email.  The weeks above stay in the page for every
+  reader and every search engine; the overview is the download, the syllabus
+  comes by email.  Copy: shared.downloads.
+{% endcomment %}
+<div class="academy-chapter academy-downloads" id="downloads">
+  <ul class="academy-inline-links">
+    {% for link in overview_links %}
+      <li>
+        {% if link.language %}
+          <a class="band-link" href="{{ link.href }}" hreflang="{{ link.lang }}" lang="{{ link.lang }}">
+            {{ link.label }}
+            <span class="academy-link-note">{{ link.language }}</span>
+          </a>
+        {% else %}
+          <a class="band-link" href="{{ link.href }}">{{ link.label }}</a>
+        {% endif %}
+      </li>
+    {% endfor %}
+  </ul>
+  {% if syllabus_form %}
+    <div class="card academy-syllabus-card">
+      {% include "academy/_syllabus_form.html" with form=syllabus_form source=syllabus_source form_id="syllabus" heading_level="h3" %}
+    </div>
+  {% endif %}
+</div>

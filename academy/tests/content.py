@@ -1,7 +1,8 @@
 """A synthetic Academy content tree, and the sync that publishes it in a test.
 
 The copy is invented test text, shaped like the content repository's
-``academy/`` files (``academy/*.md`` pages, ``academy/shared.yaml`` and the
+``academy/`` files (``academy/*.md`` pages, each program's
+``academy/<slug>-syllabus.yaml``, ``academy/shared.yaml`` and the
 ``images/academy/`` artwork).  Tests publish it through the real parsers, so
 they exercise the same rows a ``sync_content`` run writes.
 """
@@ -27,6 +28,12 @@ CONTACT = "test@example.invalid"
 
 def _choice(*values: str) -> list[dict[str, str]]:
     return [{"value": value, "label": f"Option {value}"} for value in values]
+
+
+def _both(en: str, de: str) -> dict[str, str]:
+    """One line of copy in both languages."""
+
+    return {"en": en, "de": de}
 
 
 SHARED: dict[str, Any] = {
@@ -149,6 +156,51 @@ SHARED: dict[str, Any] = {
             "survey_url": "https://example.invalid/survey?usp=pp_url",
         },
     },
+    "downloads": {
+        "overview": {"label": _both("Synthetic overview (PDF)", "Synthetischer Überblick (PDF)")},
+        "syllabus_form": {
+            language: {
+                "heading": f"Synthetic syllabus form {language}",
+                "text": f"Synthetic syllabus form text {language}.",
+                "language_label": f"Synthetic language {language}",
+                "languages": _choice("en", "de"),
+                "email_label": f"Synthetic syllabus email {language}",
+                "email_placeholder": f"you-{language}@example.invalid",
+                "email_error": f"Synthetic syllabus email error {language}.",
+                "button": f"Synthetic syllabus button {language}",
+                "busy": f"Synthetic syllabus busy {language}",
+                "success": f"Synthetic syllabus success {language}.",
+                "failed": (
+                    f"Synthetic syllabus failure {language}, "
+                    f"write to [{CONTACT}](mailto:{CONTACT})."
+                ),
+                "noscript": f"Synthetic syllabus noscript {language}.",
+                "micro": f"Synthetic syllabus micro {language}.",
+                "privacy_label": f"Synthetic syllabus privacy {language}",
+            }
+            for language in ("en", "de")
+        },
+    },
+    "syllabus_pdf": {
+        "cover": _both("Synthetic cover", "Synthetischer Deckel"),
+        "facts": _both("Synthetic facts", "Synthetische Fakten"),
+        "hours": _both("Synthetic hours", "Synthetische Stunden"),
+        "funding": _both("Synthetic funding", "Synthetische Förderung"),
+        "outcomes_heading": _both("Synthetic outcomes", "Synthetische Ergebnisse"),
+        "weeks_heading": _both("Synthetic weeks", "Synthetische Wochen"),
+        "prerequisites_heading": _both("Synthetic prerequisites", "Synthetische Voraussetzungen"),
+        "table": {
+            "week": _both("Synthetic week", "Synthetische Woche"),
+            "topic": _both("Synthetic topic", "Synthetisches Thema"),
+            "result": _both("Synthetic result", "Synthetisches Ergebnis"),
+        },
+        "teacher": _both("Synthetic teacher", "Synthetischer Dozent"),
+        "page_label": _both("Synthetic page", "Synthetische Seite"),
+        "footer": _both(
+            "Synthetic footer {date} {version} {link}",
+            "Synthetischer Fuß {date} {version} {link}",
+        ),
+    },
 }
 
 
@@ -183,37 +235,12 @@ def _program(slug: str, name: str, position: int) -> dict[str, Any]:
             "paragraphs": [f"{name} synthetic overview paragraph."],
         },
         "project": f"{name} synthetic project.",
-        "capstone": {
-            "heading": f"{name} synthetic capstone",
-            "modules": [{"week": 3, "title": f"{name} capstone.", "produce": "A capstone."}],
-        },
         "related": {
             "heading": f"{name} synthetic related",
             "links": [{"label": "Synthetic comparison", "href": "/academy/sessions/recap/"}],
         },
         "fit_first": f"{name} synthetic first fit.",
         "prerequisites": f"{name} synthetic prerequisites.",
-        "syllabus": [
-            {
-                "title": f"{name} first group",
-                "modules": [
-                    {"week": 1, "title": f"{name} module one.", "produce": "A synthetic result."},
-                    {
-                        "week": 2,
-                        "title": f"{name} module two.",
-                        "produce": "Another synthetic result.",
-                        "description": "Synthetic module description.",
-                        "topics": ["Synthetic topic."],
-                    },
-                ],
-            },
-            {
-                "title": f"{name} second group",
-                "modules": [
-                    {"week": 2, "title": f"{name} module three.", "produce": "A third result."}
-                ],
-            },
-        ],
         "schema": {
             "start_date": "2027-04",
             "course_modes": ["full-time"],
@@ -225,6 +252,69 @@ def _program(slug: str, name: str, position: int) -> dict[str, Any]:
             "workload": "Synthetic weekdays, 13 weeks",
         },
     }
+
+
+def _week(number: int, en: str, produce: str, index: int) -> dict[str, Any]:
+    """A week in both languages; the German is its own words, never the English."""
+
+    return {
+        "week": number,
+        "title": _both(en, f"Synthetische Woche {number}, Modul {index}."),
+        "produce": _both(produce, f"Synthetisches Ergebnis {index}."),
+    }
+
+
+def _syllabus_file(slug: str, name: str) -> dict[str, Any]:
+    """The program's own file (academy/<slug>-syllabus.yaml): the weeks of its
+    page, the public overview's texts and the German of its own sections."""
+
+    return {
+        "program": slug,
+        "last_updated": "2026-11-28",
+        "syllabus": [
+            {
+                "title": _both(f"{name} first group", f"Synthetische erste Gruppe {name}"),
+                "modules": [
+                    _week(1, f"{name} module one.", "A synthetic result.", 1),
+                    _week(2, f"{name} module two.", "Another synthetic result.", 2),
+                ],
+            },
+            {
+                "title": _both(f"{name} second group", f"Synthetische zweite Gruppe {name}"),
+                "modules": [_week(2, f"{name} module three.", "A third result.", 3)],
+            },
+        ],
+        "capstone": {
+            "heading": _both(
+                f"{name} synthetic capstone", f"Synthetisches Abschlussprojekt {name}"
+            ),
+            "modules": [_week(3, f"{name} capstone.", "A capstone.", 4)],
+        },
+        "overview": {
+            "en": (
+                f"# {name}\n\nLast updated on 28 November 2026.\n\n"
+                "The program runs {{ weeks }} weeks."
+            ),
+            "de": (
+                f"# {name}\n\nStand: 28. November 2026.\n\n"
+                "Das Programm dauert {{ weeks }} Wochen."
+            ),
+        },
+        "de": {
+            "title": f"Synthetischer Titel {name}",
+            "intro": f"Synthetische Einleitung {name}.",
+            "highlights": [f"Synthetischer Highlight {number}." for number in range(1, 4)],
+            "prerequisites": f"Synthetische Voraussetzungen {name}.",
+            "project": f"Synthetisches Projekt {name}.",
+            "outcomes": [f"Synthetisches Ergebnis {number}." for number in range(1, 6)],
+        },
+    }
+
+
+SYLLABUS_FILES: dict[str, dict[str, Any]] = {
+    "agentic-engineering": _syllabus_file("agentic-engineering", "Agentic Engineering"),
+    "ai-engineering": _syllabus_file("ai-engineering", "AI Engineering"),
+}
 
 
 def _session(number: int) -> dict[str, Any]:
@@ -646,6 +736,7 @@ def _dump(value: Any) -> str:
 def academy_tree(
     pages: dict[str, tuple[dict[str, Any], str]] | None = None,
     shared: dict[str, Any] | None = None,
+    syllabus_files: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, bytes]:
     """The synthetic tree as relative path -> bytes."""
 
@@ -653,12 +744,19 @@ def academy_tree(
     for name, (metadata, body) in (pages or PAGES).items():
         text = "---\n" + _dump(metadata) + "---\n" + (f"\n{body}" if body else "")
         tree[f"academy/{name}.md"] = text.encode()
+    files = SYLLABUS_FILES if syllabus_files is None else syllabus_files
+    for slug, held in files.items():
+        tree[f"academy/{slug}-syllabus.yaml"] = _dump(held).encode()
     tree.update(IMAGES)
     return tree
 
 
 def pages_copy() -> dict[str, tuple[dict[str, Any], str]]:
     return copy.deepcopy(PAGES)
+
+
+def syllabus_files_copy() -> dict[str, dict[str, Any]]:
+    return copy.deepcopy(SYLLABUS_FILES)
 
 
 def write_tree(tree: dict[str, bytes]) -> Path:

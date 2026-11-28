@@ -1,0 +1,75 @@
+{% load academy_text %}
+{% comment %}
+  "Send me the syllabus": the full week-by-week syllabus comes by email only,
+  so this form sits beside the weeks, which stay on the page.  It asks for the
+  email address and the language of the PDF (English first), shows the privacy
+  line, and nothing else.  academy.js posts it to the signup backend's /signup
+  endpoint with source "syllabus-<program>" (the backend stores the request
+  under that source, apart from the waitlist), the email and the chosen
+  language as lang.  The confirmation link and the delivery follow the
+  recording form's double opt-in: nobody is mailed before confirming.
+
+  The card starts with its fields and closes on the full-width submit; the
+  confirmation warning appears with the result, once the reader has submitted.
+  Every word is the synced copy.
+
+  form          the form's copy in the page's language (shared.downloads.syllabus_form)
+  source        the backend's source for the request: syllabus-<program>
+  form_id       unique on the page; the field ids follow it
+  heading_level h3 under a page's own section, h4 under a program's name
+{% endcomment %}
+<div class="academy-join academy-syllabus-form" id="{{ form_id }}" data-academy-syllabus data-api-origin="{{ api_origin }}" data-consent-version="{{ consent_version }}" data-source="{{ source }}">
+  <form class="cmp-form academy-join-form" novalidate>
+    {% if heading_level == "h4" %}
+      <h4 class="academy-syllabus-heading">{{ form.heading }}</h4>
+    {% else %}
+      <h3 class="academy-syllabus-heading">{{ form.heading }}</h3>
+    {% endif %}
+    <p class="academy-syllabus-text">{{ form.text }}</p>
+    <div class="academy-fields">
+      <fieldset>
+        <legend class="field-label">{{ form.language_label }}</legend>
+        <div class="academy-choices" style="--choice-count: {{ form.languages|length }}">
+          {% for option in form.languages %}
+            <label class="form-check">
+              {% if forloop.first %}
+                <input class="form-check-input" type="radio" name="lang" value="{{ option.value }}" checked>
+              {% else %}
+                <input class="form-check-input" type="radio" name="lang" value="{{ option.value }}">
+              {% endif %}
+              <span class="form-check-label">{{ option.label }}</span>
+            </label>
+          {% endfor %}
+        </div>
+      </fieldset>
+      <div class="field">
+        <label class="field-label" for="{{ form_id }}-email">{{ form.email_label }}</label>
+        <input class="field-input" id="{{ form_id }}-email" type="email" name="email" required autocomplete="email" inputmode="email" placeholder="{{ form.email_placeholder }}" aria-describedby="{{ form_id }}-email-err {{ form_id }}-email-micro">
+        <p class="a11y-error" id="{{ form_id }}-email-err" data-error="invalid" hidden>{{ form.email_error }}</p>
+      </div>
+    </div>
+    <div class="newsletter-honeypot" aria-hidden="true">
+      <input type="text" name="website" tabindex="-1" autocomplete="off">
+    </div>
+    <div class="academy-form-actions">
+      <button class="cta cta-primary interactive-lift" type="submit" disabled data-needs-js data-pending-label="{{ form.busy }}">{{ form.button }}</button>
+      <p class="a11y-error" data-error="failed" role="alert" hidden>{{ form.failed|academy_inline }}</p>
+      <noscript>
+        <p class="a11y-error">{{ form.noscript|academy_inline }}</p>
+      </noscript>
+      <p class="academy-fineprint" id="{{ form_id }}-email-micro">
+        {{ form.micro }}
+        <a href="{{ academy_root }}privacy/">{{ form.privacy_label }}</a>
+      </p>
+    </div>
+  </form>
+  <div class="academy-success" data-success hidden>
+    {% if heading_level == "h4" %}
+      <h4 tabindex="-1" data-success-title>{{ form.heading }}</h4>
+    {% else %}
+      <h3 tabindex="-1" data-success-title>{{ form.heading }}</h3>
+    {% endif %}
+    <p>{{ form.success }}</p>
+    {% include "academy/_confirm_notice.html" %}
+  </div>
+</div>

@@ -666,6 +666,43 @@
         margin-top: var(--space-3);
       }
 
+      /* --- the downloads beside the weeks ---------------------------------- *
+       * The public short overview, a link per language, over the card of the
+       * form that sends the full syllabus by email.  The card is one column
+       * and no wider than a form reads well, so the weeks stay the chapter. */
+
+      .academy-downloads {
+        display: grid;
+        gap: 1.25rem;
+        margin-top: 2rem;
+      }
+
+      .academy-syllabus-card {
+        max-width: 34rem;
+      }
+
+      .academy-syllabus-heading {
+        font-size: 1.15rem;
+      }
+
+      .academy-syllabus-text {
+        color: var(--body-text);
+      }
+
+      /* The language tells two overview files apart: label, a dot, language. */
+      .academy-link-note::before {
+        content: " · ";
+      }
+
+      .academy-guide-downloads {
+        margin-top: 1.25rem;
+      }
+
+      .academy-guide-downloads .academy-syllabus-form {
+        margin-top: 0.5rem;
+        padding: 0;
+      }
+
       .academy-weeks,
       .academy-session-list {
         border-top: var(--rule);

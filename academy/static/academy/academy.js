@@ -1,5 +1,5 @@
 /* The Academy pages' forms: the waitlist, the free sessions and their QR
-   recording form, and the double opt-in confirmation.
+   recording form, the syllabus by email, and the double opt-in confirmation.
 
    Each form posts from the browser straight to the Academy signup backend, the
    same AWS Lambda the retired Astro site used, with exactly the request bodies
@@ -365,7 +365,69 @@
     });
   });
 
-  /* 5. The double opt-in confirmation. */
+  /* 5. The syllabus by email (source "syllabus-<program>").  The weeks stay on
+        the page; the form posts the address and the chosen language of the PDF,
+        stored as lang, and the full syllabus is mailed once the address is
+        confirmed. */
+  all('[data-academy-syllabus]').forEach(function (card) {
+    var api = card.dataset.apiOrigin || '';
+    var form = one('form', card);
+    var email = one('input[name="email"]', form);
+    var honeypot = one('input[name="website"]', form);
+    var button = one('button[type="submit"]', form);
+    var invalidError = one('[data-error="invalid"]', form);
+    var failedError = one('[data-error="failed"]', form);
+    var success = one('[data-success]', card);
+    button.disabled = false;
+
+    form.addEventListener('submit', function (event) {
+      event.preventDefault();
+      failedError.hidden = true;
+      var address = email.value.trim();
+      email.value = address;
+      if (!email.checkValidity() || !EMAIL_RE.test(address)) {
+        invalidError.hidden = false;
+        email.setAttribute('aria-invalid', 'true');
+        email.focus();
+        return;
+      }
+      invalidError.hidden = true;
+      email.removeAttribute('aria-invalid');
+      busy(button, true);
+      var body = assign(
+        { source: card.dataset.source, email: address, lang: checked(form, 'lang') },
+        utm()
+      );
+      assign(body, {
+        referrer: referrer(),
+        page: pagePath(),
+        consent_version: card.dataset.consentVersion,
+        website: honeypot.value
+      });
+      post(api, '/signup', body).then(function (ok) {
+        busy(button, false);
+        if (!ok) {
+          failedError.hidden = false;
+          return;
+        }
+        form.hidden = true;
+        success.hidden = false;
+        var title = one('[data-success-title]', success);
+        if (title) {
+          title.focus();
+        }
+      });
+    });
+
+    email.addEventListener('input', function () {
+      if (email.getAttribute('aria-invalid') && EMAIL_RE.test(email.value.trim())) {
+        email.removeAttribute('aria-invalid');
+        invalidError.hidden = true;
+      }
+    });
+  });
+
+  /* 6. The double opt-in confirmation. */
   var confirmCard = one('[data-academy-confirm]');
   if (confirmCard) {
     var copy = confirmCard.dataset;

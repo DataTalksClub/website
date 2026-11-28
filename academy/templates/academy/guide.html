@@ -94,6 +94,22 @@
         </article>
       {% endfor %}
     </div>
+    {% if guide_downloads %}
+      {# Each program's short overview (the download) and its syllabus by email, in the order the briefs name them. #}
+      <div class="card-grid card-grid-2 academy-guide-downloads">
+        {% for item in guide_downloads %}
+          <article class="card academy-join" aria-labelledby="download-{{ forloop.counter }}">
+            <h3 id="download-{{ forloop.counter }}">{{ item.name }}</h3>
+            <p>
+              <a class="band-link" href="{{ item.overview_href }}" hreflang="{{ html_lang }}" lang="{{ html_lang }}">{{ item.overview_label }}</a>
+            </p>
+            {% if item.form %}
+              {% include "academy/_syllabus_form.html" with form=item.form source=item.source form_id=item.source heading_level="h4" %}
+            {% endif %}
+          </article>
+        {% endfor %}
+      </div>
+    {% endif %}
   </section>
 
   <section class="academy-section" aria-labelledby="guide-heading">
