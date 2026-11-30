@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from unittest.mock import patch
 
 from django.test import TestCase
@@ -70,7 +71,7 @@ class CanonicalRouteTests(TestCase):
         self.assertContains(
             canonical, '<meta property="og:url" content="https://datatalks.club/slack">'
         )
-        self.assertNotContains(canonical, "datatalks.club/slack.html")
+        self.assertNotIn("datatalks.club/slack.html", visible_html(canonical))
         self.assertEqual(self.client.head("/slack").status_code, 200)
 
         legacy = self.client.get(f"/slack.html?{query}", follow=False)
@@ -174,12 +175,12 @@ class CanonicalRouteTests(TestCase):
     def test_docs_and_faq_replace_legacy_slack_links_when_rendered(self) -> None:
         docs = self.client.get("/docs/general/slack/")
         self.assertEqual(docs.status_code, 200)
-        self.assertNotContains(docs, "datatalks.club/slack.html")
+        self.assertNotIn("datatalks.club/slack.html", visible_html(docs))
         self.assertContains(docs, 'href="/slack"')
 
         faq = self.client.get("/faq/machine-learning-zoomcamp.html")
         self.assertEqual(faq.status_code, 200)
-        self.assertNotContains(faq, "datatalks.club/slack.html")
+        self.assertNotIn("datatalks.club/slack.html", visible_html(faq))
 
     def test_docs_and_faq_send_workspace_slack_links_to_the_slack_hub(self) -> None:
         docs = self.client.get("/docs/general/slack/")
@@ -206,3 +207,10 @@ class CanonicalRouteTests(TestCase):
         untouched = self.client.get("/faq/data-engineering-zoomcamp.html")
         self.assertEqual(untouched.status_code, 200)
         self.assertContains(untouched, 'href="https://datatalks.club/docs/general/slack/"')
+
+
+def visible_html(response) -> str:
+    """The page without its JSON-LD, whose Club ``sameAs`` names /slack.html on purpose."""
+
+    html = response.content.decode()
+    return re.sub(r'<script type="application/ld\+json">.*?</script>', "", html, flags=re.DOTALL)
