@@ -245,7 +245,8 @@ def test_home_events_and_detail_match_cmp_composition(
             events_navigation = page.locator('#site-navigation-links a[href="/events"]')
             expect(events_navigation).to_have_count(1)
             expect(events_navigation).to_have_text("Events")
-            expect(page.locator('script[type="application/ld+json"]')).to_have_count(1)
+            # The Event node plus the Club Organization every page now carries.
+            expect(page.locator('script[type="application/ld+json"]')).to_have_count(2)
 
         if suffix == "mobile":
             mobile_target_records.extend(_assert_all_scoped_mobile_targets(page, path))
