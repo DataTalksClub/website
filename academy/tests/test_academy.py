@@ -386,7 +386,8 @@ class AcademyPageTests(TestCase):
             for match in re.findall(r'<script type="application/ld\+json">(.*?)</script>', body)
         ]
         self.assertEqual(
-            [document["@type"] for document in documents], ["Article", "BreadcrumbList", "Organization", "FAQPage"]
+            [document["@type"] for document in documents],
+            ["Article", "BreadcrumbList", "Organization", "FAQPage"],
         )
         self.assertEqual(documents[3]["mainEntity"][0]["name"], "Synthetic recap question?")
         article = documents[0]
