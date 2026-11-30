@@ -13,7 +13,7 @@ import html
 import re
 from pathlib import Path
 from unittest import mock
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urljoin, urlsplit
 
 from django.template.loader import render_to_string
 from django.test import RequestFactory, SimpleTestCase, TestCase
@@ -191,9 +191,16 @@ class AcademyBannerShellTests(TestCase):
             "aria-modal",
             "tabindex",
             "onclick",
-            "academy.datatalks.club",
         ):
             self.assertNotIn(forbidden, inner)
+        # The Academy lives on the main site: the link resolves under
+        # https://datatalks.club/academy/ and nowhere else.
+        self.assertTrue(
+            urljoin("https://datatalks.club/", link_href(inner)).startswith(
+                "https://datatalks.club/academy/"
+            ),
+            link_href(inner),
+        )
 
     def test_the_link_query_is_the_brief_scheme(self) -> None:
         inner = banner_inner(self.bar("/blog/mlops-zoomcamp.html"))
