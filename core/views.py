@@ -36,7 +36,6 @@ from core.home_content import (
     wiki_topics,
 )
 from core.newsletter import subscribe_to_newsletter
-from core.schema_ids import club_organization, json_script_text
 from core.sponsors import public_home_sponsors, public_sponsors, public_supporter_history
 from courses.services.member_home import build_member_home_context
 from courses.services.testimonials import homepage_testimonials, tour_testimonials
@@ -121,7 +120,6 @@ def home(request: HttpRequest):
         "core/home.html",
         {
             "canonical_url": "https://datatalks.club/",
-            "organization_json_ld": json_script_text(club_organization()),
             "hide_academy_cta": True,
             "hide_tour_cta": True,
             "upcoming_events": upcoming,

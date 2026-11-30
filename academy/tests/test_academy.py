@@ -386,9 +386,9 @@ class AcademyPageTests(TestCase):
             for match in re.findall(r'<script type="application/ld\+json">(.*?)</script>', body)
         ]
         self.assertEqual(
-            [document["@type"] for document in documents], ["Article", "BreadcrumbList", "FAQPage"]
+            [document["@type"] for document in documents], ["Article", "BreadcrumbList", "Organization", "FAQPage"]
         )
-        self.assertEqual(documents[2]["mainEntity"][0]["name"], "Synthetic recap question?")
+        self.assertEqual(documents[3]["mainEntity"][0]["name"], "Synthetic recap question?")
         article = documents[0]
         self.assertEqual(article["headline"], "Synthetic recap heading")
         self.assertEqual(article["datePublished"], "2026-11-23")
@@ -627,9 +627,9 @@ class AcademyPageTests(TestCase):
         kinds = [document["@type"] for document in documents]
         self.assertEqual(
             kinds,
-            ["Organization", "EducationalOrganization", "Course", "BreadcrumbList", "FAQPage"],
+            ["EducationalOrganization", "Course", "BreadcrumbList", "Organization", "FAQPage"],
         )
-        course = documents[2]
+        course = documents[1]
         instance = course["hasCourseInstance"][0]
         self.assertEqual(instance["courseWorkload"], "Synthetic weekdays, 13 weeks")
         self.assertEqual(instance["startDate"], "2027-04")
@@ -683,8 +683,8 @@ class AcademyPageTests(TestCase):
     def test_the_home_lists_the_courses_in_the_order_its_content_names(self) -> None:
         documents = self._documents("/academy/")
         kinds = [document["@type"] for document in documents]
-        self.assertEqual(kinds, ["Organization", "EducationalOrganization", "ItemList", "FAQPage"])
-        elements = documents[2]["itemListElement"]
+        self.assertEqual(kinds, ["EducationalOrganization", "ItemList", "Organization", "FAQPage"])
+        elements = documents[1]["itemListElement"]
         self.assertEqual(
             [(item["position"], item["name"], item["url"]) for item in elements],
             [

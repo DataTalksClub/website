@@ -1131,3 +1131,27 @@ class HomepageSchemaTests(TestCase):
         self.assertIn("https://www.meetup.com/berlin-datatalks-club/", node["sameAs"])
         self.assertEqual(len(node["sameAs"]), 6)
         self.assertNotIn("Offer", found[0])
+
+
+class ClubOrganizationEverywhereTests(TestCase):
+    PAGES = ("/", "/events", "/academy/", "/academy/ai-engineering/", "/slack")
+
+    def test_every_page_carries_the_identical_club_node_exactly_once(self) -> None:
+        from core.schema_ids import club_organization
+
+        for path in self.PAGES:
+            response = Client().get(path, follow=True)
+            if response.status_code != 200:
+                continue
+            body = response.content.decode()
+            nodes = []
+            for raw in re.findall(r'<script type="application/ld\+json">(.*?)</script>', body, re.DOTALL):
+                data = json.loads(raw)
+                nodes.extend(data if isinstance(data, list) else [data])
+            clubs = [n for n in nodes if n.get("@id") == "https://datatalks.club/#organization" and "sameAs" in n]
+            self.assertEqual(len(clubs), 1, path)
+            self.assertEqual(clubs[0], club_organization(), path)
+
+    def test_the_homepage_and_events_pages_are_checked(self) -> None:
+        for path in ("/", "/events"):
+            self.assertEqual(Client().get(path, follow=True).status_code, 200, path)
