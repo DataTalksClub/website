@@ -30,7 +30,7 @@ from content.article_content import ArticleView, Author, ProseSection, prose_sec
 from content.article_faq import FaqQuestion
 from core.breadcrumbs import Trail, trail
 from core.home_content import published_display, reading_minutes
-from core.schema_ids import ALEXEY_ID, CLUB_ID, academy_organization, club_organization
+from core.schema_ids import ALEXEY_ID, CLUB_ID, academy_organization
 
 Record = Mapping[str, Any]
 
@@ -596,7 +596,7 @@ def page_context(page: Record, shared: Record, pages: Sequence[Record]) -> dict[
     schema: list[dict[str, Any]] = []
 
     if layout == "home":
-        schema.extend([club_organization(), academy_organization()])
+        schema.append(academy_organization())
         if data["schema"].get("courses"):
             schema.append(course_list(data["schema"]["courses"], pages))
         picks = data["tracks"]["outcomes"]
@@ -663,7 +663,7 @@ def page_context(page: Record, shared: Record, pages: Sequence[Record]) -> dict[
         )
         course = data["schema"]
         course_url = absolute(page["public_path"])
-        schema.extend([club_organization(), academy_organization()])
+        schema.append(academy_organization())
         schema.append(
             {
                 "@context": "https://schema.org",
