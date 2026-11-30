@@ -1145,10 +1145,16 @@ class ClubOrganizationEverywhereTests(TestCase):
                 continue
             body = response.content.decode()
             nodes = []
-            for raw in re.findall(r'<script type="application/ld\+json">(.*?)</script>', body, re.DOTALL):
+            for raw in re.findall(
+                r'<script type="application/ld\+json">(.*?)</script>', body, re.DOTALL
+            ):
                 data = json.loads(raw)
                 nodes.extend(data if isinstance(data, list) else [data])
-            clubs = [n for n in nodes if n.get("@id") == "https://datatalks.club/#organization" and "sameAs" in n]
+            clubs = [
+                n
+                for n in nodes
+                if n.get("@id") == "https://datatalks.club/#organization" and "sameAs" in n
+            ]
             self.assertEqual(len(clubs), 1, path)
             self.assertEqual(clubs[0], club_organization(), path)
 
