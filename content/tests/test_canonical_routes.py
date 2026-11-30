@@ -94,23 +94,24 @@ class CanonicalRouteTests(TestCase):
                 self.assertEqual(response["Cache-Control"], "no-store, max-age=0")
                 self.assertEqual(response.content, b"")
 
-    def test_slack_guidelines_alias_matches_the_slack_html_alias_contract(self) -> None:
+    def test_slack_guidelines_alias_redirects_once_to_the_guidelines(self) -> None:
         query = "x=%2F&x=&q=A+B&q=A%20B"
+        target = "/docs/general/guidelines/"
         for alias in ("/slack/guidelines.html", "/slack/guidelines", "/slack/guidelines/"):
             with self.subTest(alias=alias):
                 legacy = self.client.get(f"{alias}?{query}", follow=False)
                 self.assertEqual(legacy.status_code, 301)
-                self.assertEqual(legacy["Location"], f"/slack?{query}")
+                self.assertEqual(legacy["Location"], f"{target}?{query}")
                 self.assertEqual(legacy["Cache-Control"], "public, max-age=300")
                 head = self.client.head(f"{alias}?{query}", follow=False)
                 self.assertEqual(head.status_code, 301)
-                self.assertEqual(head["Location"], f"/slack?{query}")
+                self.assertEqual(head["Location"], f"{target}?{query}")
                 self.assertEqual(head.content, b"")
                 final = self.client.get(f"{alias}?{query}", follow=True)
                 self.assertEqual(final.status_code, 200)
-                self.assertEqual(final.redirect_chain, [(f"/slack?{query}", 301)])
+                self.assertEqual(final.redirect_chain, [(f"{target}?{query}", 301)])
                 self.assertContains(
-                    final, '<link rel="canonical" href="https://datatalks.club/slack">'
+                    final, f'<link rel="canonical" href="https://datatalks.club{target}">'
                 )
 
                 response = self.client.post(alias)
@@ -123,6 +124,45 @@ class CanonicalRouteTests(TestCase):
         for path in ("/slack/other.html", "/slack/guidelines.html/"):
             with self.subTest(path=path):
                 self.assertEqual(self.client.get(path).status_code, 404)
+
+    def test_lost_backlink_episode_aliases_have_exact_method_and_query_contracts(self) -> None:
+        query = "x=%2F&x=&q=A+B&q=A%20B"
+        cases = (
+            (
+                "/podcast/s03/e07-developer-personal-brand-learn-in-public",
+                (
+                    "/podcast/s03e07-market-yourself.html",
+                    "/podcast/developer-personal-brand-learn-in-public.html",
+                ),
+            ),
+            (
+                "/podcast/s04/e01-from-software-engineer-to-machine-learning",
+                (
+                    "/podcast/s04e01-from-swe-to-ml.html",
+                    "/podcast/from-software-engineer-to-machine-learning.html",
+                ),
+            ),
+        )
+        for target, aliases in cases:
+            for alias in aliases:
+                for method in ("GET", "HEAD"):
+                    with self.subTest(alias=alias, method=method):
+                        response = self.client.generic(method, f"{alias}?{query}")
+                        self.assertEqual(response.status_code, 301)
+                        self.assertEqual(response["Location"], f"{target}?{query}")
+                        self.assertEqual(response["Cache-Control"], "public, max-age=300")
+                        if method == "HEAD":
+                            self.assertEqual(response.content, b"")
+                response = self.client.post(alias)
+                self.assertEqual(response.status_code, 405)
+                self.assertEqual(response["Allow"], "GET, HEAD")
+                self.assertEqual(response["Cache-Control"], "no-store, max-age=0")
+                self.assertEqual(response.content, b"")
+
+                # These exact aliases do not introduce a broader historical route.
+                for unlisted in (alias.removesuffix(".html"), f"{alias}/"):
+                    with self.subTest(unlisted=unlisted):
+                        self.assertEqual(self.client.get(unlisted).status_code, 404)
 
     def test_only_the_canonical_slack_path_is_public(self) -> None:
         """`/slack.html` is an alias to redirect from, never a page in its own right."""
