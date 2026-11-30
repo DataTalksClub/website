@@ -154,17 +154,17 @@ urlpatterns = [
     path(
         "slack/guidelines",
         public_views.permanent_public_redirect,
-        {"target": "/slack"},
+        {"target": "/docs/general/guidelines/"},
     ),
     path(
         "slack/guidelines/",
         public_views.permanent_public_redirect,
-        {"target": "/slack"},
+        {"target": "/docs/general/guidelines/"},
     ),
     path(
         "slack/guidelines.html",
         public_views.permanent_public_redirect,
-        {"target": "/slack"},
+        {"target": "/docs/general/guidelines/"},
     ),
     # Relay renders these three paths into every message it sends, from its own
     # PUBLIC_BASE_URL. They are declared before the course aliases so a legacy

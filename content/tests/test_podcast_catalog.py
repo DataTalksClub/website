@@ -1180,8 +1180,9 @@ class PodcastSeasonNavigationTests(TestCase):
         dropped the equivalent check the same way once
         ``import_public_content.py`` -- the singleton's only writer -- was
         deleted). What remains here is the live behavior a real request still
-        depends on: the canonical path answers, and the legacy flat spelling
-        redirects directly to it.
+        depends on: the canonical path answers. Unlisted legacy flat spellings
+        stay unavailable; explicit lost-backlink aliases are tested separately
+        in test_canonical_routes.
         """
 
         podcasts = catalogue.podcasts()
@@ -1203,7 +1204,7 @@ class PodcastSeasonNavigationTests(TestCase):
             self.assertNotIn("Location", response.headers)
         self.assertEqual(self.client.post(final_path).status_code, 405)
 
-        # Historical .html addresses are not routed.
+        # Unlisted historical .html addresses are not routed.
         legacy = f"/podcast/{episode['slug']}.html"
         for method in ("GET", "HEAD"):
             response = self.client.generic(method, f"{legacy}?{query}", follow=False)

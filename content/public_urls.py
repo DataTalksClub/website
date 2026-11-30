@@ -31,10 +31,32 @@ urlpatterns = [
     path("podcast", public_views.podcast_hub, name="podcast"),
     path("podcast.html", public_views.permanent_public_redirect, {"target": "/podcast"}),
     path("podcast/", public_views.permanent_public_redirect, {"target": "/podcast"}),
+    # Explicit lost-backlink aliases; other historical episode spellings stay 404.
+    path(
+        "podcast/s03e07-market-yourself.html",
+        public_views.permanent_public_redirect,
+        {"target": "/podcast/s03/e07-developer-personal-brand-learn-in-public"},
+    ),
+    path(
+        "podcast/developer-personal-brand-learn-in-public.html",
+        public_views.permanent_public_redirect,
+        {"target": "/podcast/s03/e07-developer-personal-brand-learn-in-public"},
+    ),
+    path(
+        "podcast/s04e01-from-swe-to-ml.html",
+        public_views.permanent_public_redirect,
+        {"target": "/podcast/s04/e01-from-software-engineer-to-machine-learning"},
+    ),
+    path(
+        "podcast/from-software-engineer-to-machine-learning.html",
+        public_views.permanent_public_redirect,
+        {"target": "/podcast/s04/e01-from-software-engineer-to-machine-learning"},
+    ),
     # Podcast seasons and episodes (``content.podcast_routes``): ``/podcast/s18/`` and
     # ``/podcast/s18/e09-<slug>``.  The season and episode numbers are the identity and
     # the slug is cosmetic, so the short ``/podcast/s18/e09`` form and any other slug
-    # redirect permanently to the canonical.  No older spelling is routed.
+    # redirect permanently to the canonical. Only the explicit aliases above route
+    # older spellings.
     re_path(
         rf"^podcast/{SEASON_PATTERN}/$",
         public_views.podcast_hub,
