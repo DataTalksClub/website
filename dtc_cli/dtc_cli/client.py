@@ -58,8 +58,27 @@ class DtcClient:
             force_ipv4=self._force_ipv4,
         )
 
+    def _send(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
+        try:
+            return self._http.request(method, path, **kwargs)
+        except httpx.TimeoutException as exc:
+            outcome = (
+                "it is unknown whether the change was applied; check (e.g. `dtc events list`) "
+                "before retrying"
+                if method != "GET"
+                else "retry later"
+            )
+            raise APIError(
+                f"{method} {path} timed out after {self._timeout:g}s waiting for "
+                f"{self.base_url}; {outcome}."
+            ) from exc
+        except httpx.TransportError as exc:
+            raise APIError(
+                f"{method} {path} could not reach {self.base_url}: {type(exc).__name__}: {exc}"
+            ) from exc
+
     def _request(self, method: str, path: str, **kwargs: Any) -> dict[str, Any]:
-        response = self._http.request(method, path, **kwargs)
+        response = self._send(method, path, **kwargs)
         if not self._force_ipv4 and _is_cloudfront_block(response):
             # Retry once over IPv4: some hosts have IPv6 blocked by edge WAF while IPv4 succeeds.
             self._force_ipv4 = True
@@ -70,7 +89,7 @@ class DtcClient:
                 timeout=self._timeout,
                 force_ipv4=True,
             )
-            response = self._http.request(method, path, **kwargs)
+            response = self._send(method, path, **kwargs)
         return self._handle(response)
 
     def _handle(self, response: httpx.Response) -> dict[str, Any]:

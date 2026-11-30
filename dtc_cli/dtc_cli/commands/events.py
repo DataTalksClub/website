@@ -243,6 +243,8 @@ def _build_event_payload(kwargs: dict[str, Any], *, is_create: bool) -> dict[str
 
 
 DEFAULT_BANNER_GENERATOR_DIR = Path.home() / "git" / "banner-generator"
+# A stuck headless render must not hang ``dtc events create`` with no output.
+BANNER_RENDER_TIMEOUT_SECONDS = 180
 BANNER_TEMPLATE = "dtc-event-speaker"
 
 
@@ -398,21 +400,35 @@ def render_standard_picture(
             spec["sponsor"] = sponsor
         spec_path = workdir / "event-picture.json"
         spec_path.write_text(json.dumps(spec, indent=2), encoding="utf-8")
-        completed = subprocess.run(  # noqa: S603 - fixed argv, local trusted tool
-            [
-                uv,
-                "run",
-                "--project",
-                str(generator_dir),
-                "banner-generator",
-                "render",
-                str(spec_path),
-            ],
-            cwd=str(generator_dir),
-            capture_output=True,
-            text=True,
-            check=False,
+        click.echo(
+            f"Rendering the standard picture with banner-generator "
+            f"(up to {BANNER_RENDER_TIMEOUT_SECONDS}s; pass --banner FILE to skip)...",
+            err=True,
         )
+        try:
+            completed = subprocess.run(  # noqa: S603 - fixed argv, local trusted tool
+                [
+                    uv,
+                    "run",
+                    "--project",
+                    str(generator_dir),
+                    "banner-generator",
+                    "render",
+                    str(spec_path),
+                ],
+                cwd=str(generator_dir),
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=BANNER_RENDER_TIMEOUT_SECONDS,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise click.ClickException(
+                f"banner-generator did not finish rendering the standard picture within "
+                f"{BANNER_RENDER_TIMEOUT_SECONDS}s; no event was created. Check the "
+                f"banner-generator checkout at {generator_dir} (e.g. its browser install), "
+                "or pass --banner FILE with a 1000x1000 picture."
+            ) from exc
         if completed.returncode != 0 or not output.is_file():
             detail = (completed.stderr or completed.stdout).strip().splitlines()[-5:]
             raise click.ClickException(

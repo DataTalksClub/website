@@ -315,3 +315,44 @@ def test_client_formats_cloudfront_403_clearly() -> None:
         client.get("/api/v1/admin/health")
     assert "CloudFront/WAF blocked request" in str(exc_info.value)
     assert "test-cf-id" in str(exc_info.value)
+
+
+def test_events_create_stops_a_hung_picture_render_with_a_clear_error(tmp_path) -> None:
+    import subprocess
+
+    generator = tmp_path / "banner-generator"
+    generator.mkdir()
+    (generator / "pyproject.toml").write_text("[project]\nname='x'\n", encoding="utf-8")
+    fake_client = MagicMock()
+    fake_client.get.return_value = {"items": []}
+    fake_client.base_url = ""
+    seen: dict[str, object] = {}
+
+    def hung(*args, **kwargs):
+        seen["timeout"] = kwargs.get("timeout")
+        raise subprocess.TimeoutExpired(args[0], kwargs.get("timeout"))
+
+    with (
+        patch("dtc_cli.commands.events.get_client", return_value=fake_client),
+        patch("dtc_cli.commands.events.shutil.which", return_value="/usr/bin/uv"),
+        patch("dtc_cli.commands.events.subprocess.run", side_effect=hung),
+    ):
+        result = CliRunner().invoke(cli, [*CREATE_ARGS, "--banner-generator-dir", str(generator)])
+    assert result.exit_code == 1
+    assert isinstance(seen["timeout"], (int, float)) and seen["timeout"] > 0
+    assert "Rendering the standard picture" in result.output
+    assert "did not finish rendering" in result.output and "no event was created" in result.output
+    fake_client.post.assert_not_called()
+
+
+def test_client_timeout_is_a_clear_api_error() -> None:
+    import httpx
+    import pytest
+    from dtc_cli.client import APIError, DtcClient
+
+    client = DtcClient("https://example.test", "synthetic", timeout=5)
+    with patch.object(client._http, "request", side_effect=httpx.ReadTimeout("slow")):
+        with pytest.raises(
+            APIError, match=r"POST /api/v1/admin/events timed out after 5s.*unknown whether"
+        ):
+            client._request("POST", "/api/v1/admin/events")
