@@ -625,15 +625,20 @@ class AcademyPageTests(TestCase):
     def test_structured_data_follows_the_content(self) -> None:
         documents = self._documents("/academy/ai-engineering/")
         kinds = [document["@type"] for document in documents]
-        self.assertEqual(kinds, ["Course", "BreadcrumbList", "FAQPage"])
-        instance = documents[0]["hasCourseInstance"][0]
+        self.assertEqual(
+            kinds,
+            ["Organization", "EducationalOrganization", "Course", "BreadcrumbList", "FAQPage"],
+        )
+        course = documents[2]
+        instance = course["hasCourseInstance"][0]
         self.assertEqual(instance["courseWorkload"], "Synthetic weekdays, 13 weeks")
         self.assertEqual(instance["startDate"], "2027-04")
         self.assertEqual(
-            instance["instructor"], {"@type": "Person", "name": "Synthetic Instructor"}
+            instance["instructor"], {"@id": "https://datatalks.club/people/alexeygrigorev.html"}
         )
-        self.assertNotIn("offers", documents[0])
-        answers = [item["acceptedAnswer"]["text"] for item in documents[2]["mainEntity"]]
+        self.assertEqual(course["provider"], {"@id": "https://datatalks.club/#organization"})
+        self.assertNotIn("offers", course)
+        answers = [item["acceptedAnswer"]["text"] for item in documents[4]["mainEntity"]]
         # Markdown links read as their label; a missing answer is the prerequisites.
         self.assertEqual(
             answers, ["See the privacy notice.", "AI Engineering synthetic prerequisites."]
@@ -678,8 +683,8 @@ class AcademyPageTests(TestCase):
     def test_the_home_lists_the_courses_in_the_order_its_content_names(self) -> None:
         documents = self._documents("/academy/")
         kinds = [document["@type"] for document in documents]
-        self.assertEqual(kinds, ["Organization", "ItemList", "FAQPage"])
-        elements = documents[1]["itemListElement"]
+        self.assertEqual(kinds, ["Organization", "EducationalOrganization", "ItemList", "FAQPage"])
+        elements = documents[2]["itemListElement"]
         self.assertEqual(
             [(item["position"], item["name"], item["url"]) for item in elements],
             [
@@ -694,13 +699,43 @@ class AcademyPageTests(TestCase):
                 "name": "AI Engineering",
                 "description": "AI Engineering synthetic lead.",
                 "url": "https://datatalks.club/academy/ai-engineering/",
-                "provider": {
-                    "@type": "Organization",
-                    "name": "DataTalks.Club",
-                    "url": "https://datatalks.club",
-                },
+                "provider": {"@id": "https://datatalks.club/#organization"},
             },
         )
+
+    def test_the_entity_ids_and_same_as_are_identical_on_every_page(self) -> None:
+        club = academy = None
+        for path in ("/academy/", "/academy/ai-engineering/", "/academy/agentic-engineering/"):
+            with self.subTest(path=path):
+                nodes = {item["@type"]: item for item in self._documents(path)}
+                self.assertEqual(
+                    nodes["Organization"]["@id"], "https://datatalks.club/#organization"
+                )
+                self.assertEqual(
+                    nodes["Organization"]["sameAs"],
+                    [
+                        "https://x.com/DataTalksClub",
+                        "https://www.linkedin.com/company/datatalks-club/",
+                        "https://www.youtube.com/@DataTalksClub",
+                        "https://github.com/DataTalksClub",
+                        "https://www.meetup.com/berlin-datatalks-club/",
+                        "https://datatalks.club/slack.html",
+                    ],
+                )
+                edu = nodes["EducationalOrganization"]
+                self.assertEqual(edu["@id"], "https://datatalks.club/academy/#organization")
+                self.assertEqual(edu["url"], "https://datatalks.club/academy/")
+                self.assertEqual(
+                    edu["parentOrganization"], {"@id": "https://datatalks.club/#organization"}
+                )
+                self.assertNotIn("sameAs", edu)
+                club = club or nodes["Organization"]
+                academy = academy or edu
+                self.assertEqual(nodes["Organization"], club)
+                self.assertEqual(edu, academy)
+                for text in (json.dumps(list(nodes.values())),):
+                    for banned in ("Offer", "price", "wikidata"):
+                        self.assertNotIn(banned, text)
 
     def test_the_german_guide_draws_and_publishes_its_questions(self) -> None:
         body = self.client.get("/academy/bildungsgutschein/").content.decode()

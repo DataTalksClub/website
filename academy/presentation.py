@@ -30,6 +30,7 @@ from content.article_content import ArticleView, Author, ProseSection, prose_sec
 from content.article_faq import FaqQuestion
 from core.breadcrumbs import Trail, trail
 from core.home_content import published_display, reading_minutes
+from core.schema_ids import ALEXEY_ID, CLUB_ID, academy_organization, club_organization
 
 Record = Mapping[str, Any]
 
@@ -565,11 +566,7 @@ def course_list(slugs: Sequence[str], pages: Sequence[Record]) -> dict[str, Any]
                     "name": data["program"]["name"],
                     "description": data["hero"]["lead"],
                     "url": url,
-                    "provider": {
-                        "@type": "Organization",
-                        "name": data["schema"]["provider"],
-                        "url": data["schema"]["provider_url"],
-                    },
+                    "provider": {"@id": CLUB_ID},
                 },
             }
         )
@@ -599,16 +596,7 @@ def page_context(page: Record, shared: Record, pages: Sequence[Record]) -> dict[
     schema: list[dict[str, Any]] = []
 
     if layout == "home":
-        organization = data["schema"]["organization"]
-        schema.append(
-            {
-                "@context": "https://schema.org",
-                "@type": "Organization",
-                "name": organization["name"],
-                "url": organization["url"],
-                "sameAs": organization["same_as"],
-            }
-        )
+        schema.extend([club_organization(), academy_organization()])
         if data["schema"].get("courses"):
             schema.append(course_list(data["schema"]["courses"], pages))
         picks = data["tracks"]["outcomes"]
@@ -675,6 +663,7 @@ def page_context(page: Record, shared: Record, pages: Sequence[Record]) -> dict[
         )
         course = data["schema"]
         course_url = absolute(page["public_path"])
+        schema.extend([club_organization(), academy_organization()])
         schema.append(
             {
                 "@context": "https://schema.org",
@@ -683,11 +672,7 @@ def page_context(page: Record, shared: Record, pages: Sequence[Record]) -> dict[
                 "description": data["hero"]["lead"],
                 "url": course_url,
                 "inLanguage": page["lang"],
-                "provider": {
-                    "@type": "Organization",
-                    "name": course["provider"],
-                    "url": course["provider_url"],
-                },
+                "provider": {"@id": CLUB_ID},
                 "hasCourseInstance": [
                     {
                         "@type": "CourseInstance",
@@ -709,7 +694,7 @@ def page_context(page: Record, shared: Record, pages: Sequence[Record]) -> dict[
                                 },
                             },
                         ],
-                        "instructor": {"@type": "Person", "name": course["instructor"]},
+                        "instructor": {"@id": ALEXEY_ID},
                     }
                 ],
                 # The public short overview only; the syllabus by email is

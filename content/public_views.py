@@ -33,6 +33,7 @@ from django.views.decorators.http import require_safe
 from core.breadcrumbs import Trail, trail
 from core.home_content import wiki_graph as home_wiki_graph
 from core.runtime_config import get_str_setting
+from core.schema_ids import ALEXEY_PATH, ALEXEY_SAME_AS
 from core.sensitive_query import has_sensitive_query_key
 from core.sponsors import public_events_hub_sponsors
 from course_management.observability import record_event
@@ -1713,7 +1714,11 @@ def person_detail(request: HttpRequest, slug: str) -> HttpResponse:
                     "@type": "Person",
                     "url": _canonical(person["public_path"]),
                     "name": person["title"],
-                    "sameAs": [link["url"] for link in person["links"]],
+                    "sameAs": (
+                        list(ALEXEY_SAME_AS)
+                        if person["public_path"] == ALEXEY_PATH
+                        else [link["url"] for link in person["links"]]
+                    ),
                     **({"image": _canonical(person["image_path"])} if person["image_path"] else {}),
                 },
                 person_trail,

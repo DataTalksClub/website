@@ -1,3 +1,4 @@
+import json
 import re
 from datetime import timedelta
 from pathlib import Path
@@ -1117,3 +1118,16 @@ class AcademyLinkTests(TestCase):
         self.assertIn("Explore free courses", body)
         self.assertNotIn("data-academy-cta", body)
         self.assertNotIn("tour-cta-heading", body)
+
+
+class HomepageSchemaTests(TestCase):
+    def test_the_homepage_publishes_the_club_organization_with_its_id_and_same_as(self) -> None:
+        body = Client().get("/").content.decode()
+        found = re.findall(r'<script type="application/ld\+json">(.*?)</script>', body, re.DOTALL)
+        self.assertEqual(len(found), 1)
+        node = json.loads(found[0])
+        self.assertEqual(node["@type"], "Organization")
+        self.assertEqual(node["@id"], "https://datatalks.club/#organization")
+        self.assertIn("https://www.meetup.com/berlin-datatalks-club/", node["sameAs"])
+        self.assertEqual(len(node["sameAs"]), 6)
+        self.assertNotIn("Offer", found[0])
