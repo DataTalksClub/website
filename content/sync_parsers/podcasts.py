@@ -10,6 +10,7 @@ the current seasonal layout with the episode-adjacent
 """
 
 from pathlib import PurePosixPath
+from urllib.parse import urlsplit
 
 from community_base.content_sync.orchestration import UpsertResult
 from community_base.content_sync.parsers import SourceItem, register_parser
@@ -159,6 +160,15 @@ class PodcastsParser:
             "links": links,
             "resources": [],
             "video": builder._podcast_video(raw, links, source_name=path.name),
+            # The episode's audio file from the show's RSS feed (written into
+            # the source by the content repo's scripts/sync_podcast_audio.py)
+            # and its length; the page plays it in its own audio player.
+            "audio_url": self._audio_url(raw.get("audio_url"), relative),
+            "duration_seconds": (
+                builder._positive_integer(raw["duration_seconds"], field="podcast duration_seconds")
+                if raw.get("duration_seconds") is not None
+                else None
+            ),
             "transcript": transcript,
             "transcript_provenance": transcript_provenance,
             "image_source": builder._string(
@@ -173,6 +183,13 @@ class PodcastsParser:
             ),
         }
         return relative, checksum, record, raw.get("resources"), path.name
+
+    @staticmethod
+    def _audio_url(value, relative):
+        url = builder._safe_url(value, field="podcast audio_url")
+        if url and urlsplit(url).scheme != "https":
+            base.fail("podcast audio_url must use HTTPS", relative)
+        return url
 
     def _transcript(self, checkout, path, raw, slug):
         transcript_path = raw.get("transcript")

@@ -5668,7 +5668,9 @@
   ],
   "podcasts": [
     {
+      "audio_url": "https://anchor.fm/s/00000000/podcast/play/1/synthetic-episode-one.m4a",
       "description": "Synthetic podcast episode description.",
+      "duration_seconds": 560,
       "episode": 6,
       "guest_profiles": [
         {
