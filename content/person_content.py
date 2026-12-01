@@ -513,7 +513,7 @@ def _guest_intro(name: str, groups: tuple[ContributionGroup, ...]) -> GuestIntro
     s2 = _first_sentence(raw_detail)
     if not s2 or s2.casefold() == s1.casefold():
         if hub_ep.topics:
-            topic_names = ", ".join(topic.title for topic in hub_ep.topics[:3])
+            topic_names = ", ".join(topic.label for topic in hub_ep.topics[:3])
             s2 = f"The discussion covers {topic_names}."
         else:
             s2 = f"The episode covers practical engineering lessons from {name}'s work."

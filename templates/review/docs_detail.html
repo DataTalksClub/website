@@ -153,6 +153,17 @@
         </section>
       {% endif %}
 
+      {% if docs_guides %}
+        <section class="docs-follow-on" aria-labelledby="docs-guides-heading">
+          <h2 id="docs-guides-heading">Guides that link this page</h2>
+          <ul class="docs-guide-links">
+            {% for article in docs_guides %}
+              <li><a class="band-link" href="{{ article.public_path }}">{{ article.title }}</a></li>
+            {% endfor %}
+          </ul>
+        </section>
+      {% endif %}
+
       {% if docs.edit_url %}
         {% comment %}
           The edit link the page data has always carried and the page never drew.

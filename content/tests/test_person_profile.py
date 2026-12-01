@@ -514,6 +514,12 @@ class PersonPageTests(TestCase):
         desc_match = re.search(r'<meta name="description" content="([^"]*)"', body)
         assert desc_match is not None, "Expected a profile meta description"
         self.assertLessEqual(len(desc_match.group(1)), 160)
+        # The intro's wiki topics are real links with names, not empty anchors.
+        _, _, topics = body.partition("Wiki topics:")
+        topics = topics.partition("</p>")[0]
+        if topics:
+            self.assertNotIn('href=""', topics)
+            self.assertNotIn("></a>", topics)
 
     def test_an_apostrophe_in_a_profile_title_is_escaped_in_the_heading_and_portrait(
         self,

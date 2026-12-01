@@ -51,6 +51,7 @@ from .faq_data import (
 from .faq_data import (
     faq_course as faq_course_data,
 )
+from .topic_reading import articles_citing, topic_reading
 from .tour_content import tour_page
 
 #: Route, not content: the page's own address is owned by the URL configuration,
@@ -165,6 +166,9 @@ def _docs_detail_context(
         if public_path.endswith("/curriculum/")
         else None,
         "docs_parent": docs_parent(document),
+        # The blog guides that link this page: the docs source cannot link back
+        # to every article that sends readers here.
+        "docs_guides": topic_reading(articles_citing(public_path)).articles,
         "docs_previous": previous,
         "docs_next": following,
         "docs_guide_previous": guide_previous,

@@ -14,6 +14,8 @@ A path the database publishes nothing for is dropped: a card needs a record.
 
 from __future__ import annotations
 
+import json
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
@@ -53,6 +55,46 @@ def _event_paths_by_title(titles: Iterable[str]) -> list[str]:
     for event in (*groups.upcoming, *groups.recent):
         by_title.setdefault(_title_key(str(event.get("title", ""))), event["public_path"])
     return [by_title[key] for key in wanted if key in by_title]
+
+
+# An article body names a wiki topic or a docs page as a root-relative link,
+# in Markdown (``](/wiki/data-engineer-roadmap)``) or in inline HTML
+# (``href="/docs/courses/data-engineering-zoomcamp/"``), sometimes with the apex
+# origin in front.  Blocks are matched as their JSON text, so a link inside a
+# list item or a table cell counts the same as one in a paragraph.
+_CITED_PATH = re.compile(
+    r'(?:\]\(|href=\\?")(?:https://datatalks\.club)?(/(?:wiki|docs)/[^)"\s#?\\]+)'
+)
+_citations_cache: tuple[int, tuple[dict[str, Any], ...], dict[str, tuple[str, ...]]] | None = None
+
+
+def _citations_index(records: tuple[dict[str, Any], ...]) -> dict[str, tuple[str, ...]]:
+    global _citations_cache
+    if _citations_cache is not None and _citations_cache[1] is records:
+        return _citations_cache[2]
+    index: dict[str, list[str]] = {}
+    for record in records:
+        path = record.get("public_path")
+        if not path:
+            continue
+        text = json.dumps(record.get("blocks") or (), ensure_ascii=False)
+        for cited in dict.fromkeys(_CITED_PATH.findall(text)):
+            index.setdefault(cited.rstrip("/"), []).append(str(path))
+    frozen = {key: tuple(value) for key, value in index.items()}
+    _citations_cache = (id(records), records, frozen)
+    return frozen
+
+
+def articles_citing(path: str) -> tuple[str, ...]:
+    """The public paths of the articles whose body links to ``path``, newest first.
+
+    A wiki topic or a docs page cannot carry a hand-written link back to every
+    guide that builds on it (the wiki and docs sources live in their own
+    repositories), so the reverse link is read from the articles themselves:
+    the guide that links a topic is the guide the topic offers its reader.
+    """
+
+    return _citations_index(catalogue.articles()).get(path.split("#", 1)[0].rstrip("/"), ())
 
 
 def topic_reading(paths: Iterable[str], *, event_titles: Iterable[str] = ()) -> TopicReading:

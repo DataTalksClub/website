@@ -229,7 +229,7 @@
               {% if person.guest_intro.topics %}
                 Wiki topics:
                 {% for topic in person.guest_intro.topics %}
-                  <a class="app-link" href="{{ topic.public_path }}">{{ topic.title }}</a>{{ forloop.last|yesno:".,&#44;"|safe }}
+                  <a class="app-link" href="{{ topic.url }}">{{ topic.label }}</a>{% if forloop.last %}.{% else %},{% endif %}
                 {% endfor %}
               {% endif %}
             </p>

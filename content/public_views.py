@@ -101,7 +101,7 @@ from .podcast_routes import podcast_season_canonical_path
 from .public_query import selector_query
 from .review_views import SLACK_PUBLIC_PATH
 from .sitemap_contract import EXPECTED_SITEMAP_LOCATIONS
-from .topic_reading import topic_reading
+from .topic_reading import articles_citing, topic_reading
 from .wiki_content import WIKI_ASSET_ROOT
 
 WIKI_SPECIAL_CATEGORIES = {
@@ -1632,7 +1632,8 @@ def _render_podcast_detail(request: HttpRequest, episode: dict) -> HttpResponse:
             # strongest wiki topics point to.
             "topic_reading": topic_reading(
                 [card.url for card in connections.reading]
-                + [item.url for item in topic_further if item.url],
+                + [item.url for item in topic_further if item.url]
+                + _topic_guides(connections.topics),
                 event_titles=(
                     item.label for item in topic_further if item.kind == "event" and not item.url
                 ),
@@ -1973,6 +1974,16 @@ WIKI_TOPIC_CHIPS = 8
 WIKI_EPISODES_FOLD = 10
 
 
+def _topic_guides(topics: tuple[Any, ...], *, strongest: int = 3, limit: int = 3) -> list[str]:
+    """The articles that link the episode's strongest wiki topics, each once."""
+
+    guides: dict[str, None] = {}
+    for topic in topics[:strongest]:
+        for path in articles_citing(topic.url):
+            guides.setdefault(path)
+    return list(guides)[:limit]
+
+
 @require_safe
 def wiki_detail(request: HttpRequest, slug: str) -> HttpResponse:
     page = wiki_reader.wiki_page(slug)
@@ -2020,8 +2031,10 @@ def wiki_detail(request: HttpRequest, slug: str) -> HttpResponse:
             "wiki_sources": citations.sources,
             "related_cards": related_cards,
             "topic_chips": related_cards[:WIKI_TOPIC_CHIPS],
+            # The guides that link this topic come first: the wiki source
+            # cannot link back to every article built on it.
             "topic_reading": topic_reading(
-                (item.url for item in further),
+                [*articles_citing(page["public_path"]), *(item.url for item in further)],
                 event_titles=(
                     item.label for item in further if item.kind == "event" and not item.url
                 ),
