@@ -50,8 +50,14 @@ def send_package_mail(
     idempotency_key: str,
     category: str = "",
     user=None,
+    sender: str | None = None,
+    extra: dict | None = None,
 ):
     """Record one durable package delivery, replay-safe by key.
+
+    ``sender`` is a Relay sender id of the site's client (``None`` keeps the
+    client's default); ``extra`` carries transport options such as
+    ``reply_to``.
 
     The package requires an active transaction; flows that call this from
     an ``on_commit`` callback run outside one, so the adapter opens its
@@ -69,6 +75,8 @@ def send_package_mail(
             idempotency_key=idempotency_key,
             category=category,
             user=user,
+            sender=sender,
+            extra=extra,
         )
 
 

@@ -46,6 +46,8 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
+from event_registrants.sender import mail_sender_kwargs
+
 CONFIRMED_PURPOSE = "event-registration-confirmed"
 REMINDER_PURPOSE = "event-reminder"
 MAIL_CATEGORY = "events"
@@ -203,6 +205,7 @@ def send_registration_confirmed(registration: Any):
         ),
         category=MAIL_CATEGORY,
         user=registration.user,
+        **mail_sender_kwargs(registration.event),
     )
 
 
@@ -329,6 +332,7 @@ def send_reminder(reminder_id: str) -> str:
             idempotency_key=mail_idempotency_key(REMINDER_PURPOSE, str(reminder.pk)),
             category=MAIL_CATEGORY,
             user=registration.user,
+            **mail_sender_kwargs(event),
         )
         complete_reminder(reminder.pk, delivery)
     return "sent"

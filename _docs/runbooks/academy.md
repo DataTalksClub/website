@@ -80,6 +80,12 @@ meeting from the sessions page's `zoom_url`, drops the legacy "Event link" mater
 and moves the backend's confirmed signups for upcoming sessions into event
 registrations without sending mail (`data-ingest.md` §24, run-order step 6).
 
+The sessions are Alexey's, not a course, so their registrant mail (the "confirm
+your registration" link, "you're registered" and the reminders) comes from Relay
+sender `alexey` (`Alexey Grigorev <alexey@datatalks.club>`) with Reply-To
+`alexey@datatalks.club` (`event_registrants/sender.py`, t4160u). `courses@` is only
+for course mail; every other event keeps the Relay client's default sender.
+
 ## Forms
 
 The waitlist and QR forms and the confirmation page talk directly to

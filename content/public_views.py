@@ -864,6 +864,7 @@ def _send_event_registration_verification(registration, identity, canonical: str
     from community_base.events.tokens import generate_registration_token
 
     from course_management.package_mail import mail_idempotency_key, send_package_mail
+    from event_registrants.sender import mail_sender_kwargs
 
     sends = int((registration.abuse_metadata or {}).get("verification_sends", 0))
     if sends >= EVENT_VERIFICATION_MAX_SENDS:
@@ -895,6 +896,7 @@ def _send_event_registration_verification(registration, identity, canonical: str
         ),
         category="events",
         user=registration.user,
+        **mail_sender_kwargs(registration.event),
     )
     return True
 

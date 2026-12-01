@@ -208,3 +208,60 @@ class ImportSourceTests(TestCase):
         from scripts.prod.import_academy_sessions import REGISTRATION_SOURCE
 
         self.assertIn(REGISTRATION_SOURCE, registrant_mail.IMPORTED_SOURCES)
+
+
+class AcademySessionSenderTests(RegistrantMailTestCase):
+    """Academy session mail comes from and replies to alexey@; courses@ is for courses (t4160u)."""
+
+    SERIES_SLUG = "hireable-with-ai"
+
+    def setUp(self) -> None:
+        super().setUp()
+        from unittest import mock
+
+        from community_base.events.models import EventSeries
+
+        series = EventSeries.objects.create(
+            name="Hireable With AI", slug=self.SERIES_SLUG, cadence="none"
+        )
+        Event.objects.filter(pk=self.event.pk).update(event_series=series, series_position=1)
+        self.event.refresh_from_db()
+        patcher = mock.patch(
+            "event_registrants.sender.academy_sessions_series_slug",
+            return_value=self.SERIES_SLUG,
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def assert_from_alexey(self, delivery) -> None:
+        self.assertEqual(delivery.sender_id, "alexey")
+        self.assertEqual(delivery.transport_options, {"reply_to": ["alexey@datatalks.club"]})
+
+    def test_verify_confirmed_and_reminder_come_from_alexey(self) -> None:
+        self.client.post(
+            f"{self.path}/register",
+            data={"email": "guest@example.invalid", "newsletter_consent": "on"},
+        )
+        verify = EmailDelivery.objects.get(purpose="event-registration-verify")
+        self.assert_from_alexey(verify)
+        verify_url = verify.context_data["verify_url"]
+        self.client.get(verify_url[verify_url.index("/events/") :])
+        self.assert_from_alexey(self.confirmed_mail().get())
+
+        moment = self.starts_at - timedelta(minutes=19)
+        registrant_mail.plan_due_reminders(now=moment)
+        (claimed,) = claim_due_reminders(at=moment)
+        self.assertEqual(registrant_mail.send_reminder(claimed.reminder_id), "sent")
+        self.assert_from_alexey(EmailDelivery.objects.get(purpose=registrant_mail.REMINDER_PURPOSE))
+
+    def test_other_events_keep_the_client_default_sender(self) -> None:
+        from event_registrants.sender import mail_sender_kwargs
+
+        Event.objects.filter(pk=self.event.pk).update(event_series=None)
+        self.event.refresh_from_db()
+        registration = self.seat("seat@example.invalid")
+        self.assertEqual(mail_sender_kwargs(self.event), {})
+
+        delivery = registrant_mail.send_registration_confirmed(registration)
+        self.assertEqual(delivery.sender_id, "")
+        self.assertEqual(delivery.transport_options, {})
