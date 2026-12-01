@@ -39,6 +39,7 @@ from core.sponsors import public_events_hub_sponsors
 from course_management.observability import record_event
 from courses.models import Cohort, SharedLesson, SharedModule
 from event_qna.models import EventQnaSession
+from event_registrants.newsletter_contacts import queue_event_newsletter_consent
 from event_registrants.registrant_mail import send_registration_confirmed
 from events.identity import (
     EventIdentityNotFound,
@@ -844,6 +845,9 @@ def event_register(request: HttpRequest, event_id: str, slug: str) -> HttpRespon
             _send_event_registration_verification(registration, identity, canonical)
         if confirmed_before is not True and registration.status == Status.CONFIRMED:
             send_registration_confirmed(registration)
+        # A confirmed seat with the box ticked is newsletter consent; Relay is
+        # told after commit (once per registration version).
+        queue_event_newsletter_consent(registration)
     if account is not None:
         return redirect(f"{canonical}?registered=ok")
     _remember_email_registration(request, registration)
@@ -999,6 +1003,8 @@ def event_registration_verify(request: HttpRequest) -> HttpResponse:
                 update_fields=["status", "verified_at", "verification_expires_at", "updated_at"]
             )
             send_registration_confirmed(registration)
+            # The click confirmed the address, so its consent now counts.
+            queue_event_newsletter_consent(registration)
     _remember_email_registration(request, registration)
     if registration.status == EventRegistration.Status.CONFIRMED:
         _grant_quick_account(request, registration)
