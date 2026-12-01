@@ -78,7 +78,8 @@ run. Account identity itself is in
    bounce (Mailchimp cleaned, Relay hard bounce, CMP hard bounce) or a
    complaint. The merge never resubscribes such an address. Consent given
    after the opt-out does not reverse it either; it is counted as
-   `consent_newer_than_latest_opt_out` for the owner to decide. Relay's own
+   `consent_newer_than_latest_opt_out` (open decision 2, resolved: the
+   newsletter stays off, course mail continues under rule 5). Relay's own
    import also keeps existing opt-outs.
 4. **No evidence, no newsletter.** These are not consent:
    - an account with no consent anywhere, including CMP accounts that never
@@ -167,10 +168,15 @@ opted-out address keeps rule 3.
    addresses with no other evidence).** Did their original forms require
    consent? If they did and that can be shown, they become consent evidence
    with their registration time. Until then they stay out.
-2. **Consent after an opt-out (88 addresses in the 2026-11-27 dry run, 83 on
-   2026-11-26).** These registered for a course, ticking the box, after
-   unsubscribing from Mailchimp (85) or bouncing there (3). Rule 3 keeps them out. The alternative is to accept the newer
-   consent.
+2. **Resolved 2026-12-01: an opt-out keeps winning for the newsletter.**
+   88 addresses (2026-11-27 dry run) registered for a course, ticking the
+   box, after unsubscribing from Mailchimp (85) or bouncing there (3). The
+   owner's ruling: "if they unsubscribed from newsletter but signed for the
+   course, they keep receiving the course updates (communication directly to
+   the course participants) but don't receive the newsletter". Rule 3 stands
+   for the newsletter; their course mail follows rule 5 and is not blocked by
+   the newsletter opt-out. A bounced address stays suppressed by Relay for
+   all mail until it is fixed.
 3. **Resolved 2026-11-26: `User.newsletter_subscribed` defaults to false**
    (`accounts` migration 0012). A new account is not subscribed until it
    confirms; see "Signup onboarding consent" below.
