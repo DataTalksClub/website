@@ -512,7 +512,7 @@ class PersonPageTests(TestCase):
             body,
         )
         desc_match = re.search(r'<meta name="description" content="([^"]*)"', body)
-        self.assertIsNotNone(desc_match)
+        assert desc_match is not None, "Expected a profile meta description"
         self.assertLessEqual(len(desc_match.group(1)), 160)
 
     def test_an_apostrophe_in_a_profile_title_is_escaped_in_the_heading_and_portrait(
