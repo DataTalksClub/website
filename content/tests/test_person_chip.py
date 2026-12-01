@@ -273,7 +273,7 @@ class DesignSystemOwnershipTests(TestCase):
             ".person-chip {",
             ".person-chip-portrait {",
             ".person-chip-name {",
-            ".person-chip-lead .person-chip-portrait {",
+            ".person-chip-lead .person-chip .person-chip-portrait {",
             ".person-chips {",
             ".person-chips-label {",
         ):
@@ -336,6 +336,10 @@ class DesignSystemOwnershipTests(TestCase):
         card = (root / "templates/public/_podcast_episode_card.html").read_text(encoding="utf-8")
         self.assertIn('{% include "public/_person_chip.html"', card)
         self.assertIn("|person_chip", card)
+        # An event speaker and a podcast guest are the one "About" block, which
+        # draws the one chip.
         speaker = (root / "templates/public/_event_speaker.html").read_text(encoding="utf-8")
-        self.assertIn('{% include "public/_person_chip.html"', speaker)
-        self.assertIn("|person_chip", speaker)
+        self.assertIn('{% include "public/_person_about.html"', speaker)
+        about = (root / "templates/public/_person_about.html").read_text(encoding="utf-8")
+        self.assertIn('{% include "public/_person_chip.html"', about)
+        self.assertIn("|person_chip", about)

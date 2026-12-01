@@ -130,6 +130,6 @@ class EventSpeakerTemplateTests(SimpleTestCase):
         )
 
         self.assertIn("Ada Example", body)
-        self.assertIn('class="event-speaker"', body)
-        self.assertNotIn('class="prose event-speaker-bio"', body)
+        self.assertIn('class="person-about"', body)
+        self.assertNotIn('class="prose person-about-bio"', body)
         self.assertNotIn("biography", body.casefold())

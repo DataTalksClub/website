@@ -72,6 +72,8 @@ THEME_NEUTRAL_TOKENS = {
     "--space-card",
     "--space-section",
     "--space-band",
+    # One date-column width for every timeline: a measure, not a colour.
+    "--timeline-day-col",
 }
 LITERAL_COLOR = re.compile(r"#[0-9a-fA-F]{3,8}\b")
 DECLARED_TOKEN = re.compile(r"(--[a-z0-9-]+)\s*:")

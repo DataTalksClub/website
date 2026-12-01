@@ -761,8 +761,9 @@ class EventDetailDesignSystemTests(StableEventClockTestCase):
             '<h2 id="event-speakers-heading" class="event-section-head">About the speakers</h2>',
             body,
         )
-        self.assertIn('<article class="event-speaker">', body)
-        self.assertIn('<div class="prose event-speaker-bio">', body)
+        # The shared "About" block a podcast guest uses too.
+        self.assertIn('<article class="person-about">', body)
+        self.assertIn('<div class="prose person-about-bio">', body)
         self.assertIn(escape(bio), body)
         # The normalization lane removed the duplicate from the event description;
         # the dedicated speaker region is now its one public rendering home.
@@ -807,7 +808,7 @@ class EventDetailDesignSystemTests(StableEventClockTestCase):
         # Asserted on the markup rather than on the words, because the page's own
         # stylesheet comments name the parts it draws.
         self.assertNotIn('id="event-speakers-heading"', body)
-        self.assertNotIn('<ul class="row-list speaker-rows">', body)
+        self.assertNotIn('class="person-about-list"', body)
         self.assertNotIn('aria-label="Event links"', body)
         self.assertNotIn('class="cta cta-compact cta-secondary"', body)
 

@@ -584,28 +584,6 @@
         margin-top: 0;
       }
 
-      /* Speakers with biographies, at the foot of the main column: the row
-         list's dashed border divides one speaker from the next. */
-      .event-speaker {
-        display: grid;
-        gap: var(--space-3);
-        min-width: 0;
-        width: 100%;
-      }
-
-      .event-speaker-credit {
-        align-items: center;
-        display: flex;
-      }
-
-      .event-speaker-bio > :first-child {
-        margin-top: 0;
-      }
-
-      .event-speaker-bio > :last-child {
-        margin-bottom: 0;
-      }
-
       /* --page follows the cool ground the page reads on. */
       :root {
         --page: var(--lavender);
@@ -1401,8 +1379,8 @@
 
               {% comment %}
                 The speakers' one credit on the page (the side list that used to
-                repeat it is gone, owner feedback 2026-11-26): the person chip,
-                then the biography when the person's profile has one.
+                repeat it is gone, owner feedback 2026-11-26), each as the shared
+                "About" block a podcast guest uses too.
               {% endcomment %}
               {% if event.speakers %}
                 <section class="event-section speaker-band" aria-labelledby="event-speakers-heading">
@@ -1413,13 +1391,11 @@
                       Speakers
                     {% endif %}
                   </h2>
-                  <ul class="row-list speaker-rows">
+                  <div class="person-about-list">
                     {% for speaker in event.speakers %}
-                      <li class="list-row speaker-row">
-                        {% include "public/_event_speaker.html" with speaker=speaker only %}
-                      </li>
+                      {% include "public/_event_speaker.html" with speaker=speaker only %}
                     {% endfor %}
-                  </ul>
+                  </div>
                 </section>
               {% endif %}
             </div>

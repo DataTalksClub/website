@@ -1,21 +1,12 @@
-{% load people %}
 {% comment %}
-  One event speaker: the shared person chip, followed by the biography owned by
-  that person's canonical profile when they have one.  A speaker without one is
-  just a speaker -- the credit is the point, and the page says nothing about the
-  absence rather than printing a line to report it.
+  One event speaker, as the shared "About" block a podcast guest uses too
+  (public/_person_about.html): the lead chip with their role, the biography
+  owned by their canonical profile, and their own links.  A speaker without a
+  profile is just a speaker -- the credit is the point, and the page says
+  nothing about the absence.
 
   Speaker biographies are text blocks rather than trusted fragments, so the
   prose partial keeps the same escaping and conservative Markdown-link handling
   used on the person page.
 {% endcomment %}
-<article class="event-speaker">
-  <div class="event-speaker-credit person-chip-lead">
-    {% include "public/_person_chip.html" with person=speaker|person_chip only %}
-  </div>
-  {% if speaker.bio_blocks %}
-    <div class="prose event-speaker-bio">
-      {% include "public/_prose_body.html" with blocks=speaker.bio_blocks only %}
-    </div>
-  {% endif %}
-</article>
+{% include "public/_person_about.html" with person=speaker role=speaker.role bio_blocks=speaker.bio_blocks links=speaker.profile_links only %}

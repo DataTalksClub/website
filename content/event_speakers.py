@@ -66,6 +66,30 @@ def _bio_blocks(person: Mapping[str, Any] | None) -> tuple[dict[str, Any], ...]:
     return tuple(blocks)
 
 
+def _role_and_links(person: Mapping[str, Any] | None) -> tuple[str, tuple[Any, ...]]:
+    """The role line and own links a speaker's "About" block shows, as a guest's.
+
+    Read from the person's profile exactly as a podcast guest's are, so a
+    person looks the same on an event page and an episode page.  A malformed
+    profile degrades to no role and no links rather than dropping the credit.
+    """
+
+    if not isinstance(person, Mapping):
+        return "", ()
+    from .podcast_content import _person_links, _person_summary
+    from .podcast_hub import GuestProfileLink, _link_icon, guest_role
+
+    try:
+        role = guest_role(_person_summary(dict(person)))
+        links = tuple(
+            GuestProfileLink(label=link.label, url=link.url, icon=_link_icon(link.url))
+            for link in _person_links(dict(person))
+        )
+    except (ImproperlyConfigured, TypeError, AttributeError, ValueError):
+        return "", ()
+    return role, links
+
+
 def event_speaker_records(
     credits: Any,
     *,
@@ -96,5 +120,6 @@ def event_speaker_records(
         if person is None and isinstance(public_path, str) and public_path:
             person = people_by_path.get(public_path)
         copied["bio_blocks"] = _bio_blocks(person)
+        copied["role"], copied["profile_links"] = _role_and_links(person)
         records.append(copied)
     return tuple(records)

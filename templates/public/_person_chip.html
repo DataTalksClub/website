@@ -29,7 +29,9 @@
   that role line a link (the founder quote's "Founder · DataTalks.Club
   Anniversary Podcast" opens the episode it was said in).  `chip_external`
   marks a name whose link leaves the site (a member story's public post): it
-  opens in a new tab and says so to a screen reader.
+  opens in a new tab and says so to a screen reader.  `chip_name_hidden` keeps
+  the face and role and leaves the name to screen readers, for a block whose
+  heading already names the one person (`public/_person_about.html`).
 {% endcomment %}
 <span class="person-chip">
   {% if person.media_available %}
@@ -53,6 +55,8 @@
     <a class="band-link person-chip-name" href="{{ person.public_path }}" target="_blank" rel="noopener noreferrer">
       {{ person.name }}<span class="sr-only"> (opens in a new tab)</span>
     </a>
+  {% elif chip_name_hidden %}
+    <span class="sr-only">{{ person.name }}</span>
   {% elif person.public_path %}
     <a class="band-link person-chip-name" href="{{ person.public_path }}">{{ person.name }}</a>
   {% else %}

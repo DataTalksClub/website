@@ -109,6 +109,11 @@ Rules for editing:
         /* Long-form reading pages (blog, podcast, wiki) hold a narrower
            column so lines stay readable -- owner feedback 2026-11-23. */
         --reading-width: 44rem;
+        /* Every timeline's date column (/events, /podcast, the archive rows a
+           page lists under its text), one width so timelines stacked on one
+           page put their dots and cards on one line.  Wide enough for the
+           longest label, a season span or "S23 · Episode 5". */
+        --timeline-day-col: 8.5rem;
         /* Mutation surfaces use a slightly wider measure than long-form prose,
            while still keeping controls comfortable on a large screen. */
         --form-measure: 46rem;
@@ -2550,9 +2555,12 @@ Rules for editing:
         line-height: 1;
       }
 
-      .person-chip:has(.person-chip-role) .person-chip-initials,
-      .person-chip-lead .person-chip-initials {
+      .person-chip:has(.person-chip-role) .person-chip-initials {
         font-size: 0.9rem;
+      }
+
+      .person-chip-lead .person-chip .person-chip-initials {
+        font-size: 1.2rem;
       }
 
       /* A chip with a role under the name (a podcast guest on the hub): the
@@ -2596,14 +2604,99 @@ Rules for editing:
 
       /* The standalone treatment: one credited person who is the subject of the
          block rather than one of several names in a line (an episode's guest). */
-      .person-chip-lead .person-chip-portrait {
-        height: 3rem;
-        width: 3rem;
+      /* The subject's face is a portrait, not a mark: as large as the old
+         guest card's (owner, 2026-11-26), and larger than a chip with a role
+         line, whatever that rule's specificity. */
+      .person-chip-lead .person-chip .person-chip-portrait {
+        height: 4.5rem;
+        width: 4.5rem;
       }
 
       .person-chip-lead .person-chip-name {
         font-size: 1.05rem;
         font-weight: 800;
+      }
+
+      /* One person in a page's "About …" section (public/_person_about.html):
+         a podcast guest, an event speaker.  No card: the lead chip, the bio
+         in full, the person's own links as plain links with their marks. */
+      .person-about-list {
+        display: grid;
+        gap: var(--space-5);
+      }
+
+      .person-about {
+        display: grid;
+        gap: var(--space-3);
+        min-width: 0;
+      }
+
+      .person-about + .person-about {
+        border-top: var(--rule);
+        padding-top: var(--space-5);
+      }
+
+      .person-about-credit {
+        align-items: center;
+        display: flex;
+        min-width: 0;
+      }
+
+      .person-about-credit .person-chip {
+        gap: var(--space-4);
+      }
+
+      /* Name and role read as one pair, not two tap rows apart. */
+      .person-about-credit .person-chip a.person-chip-name {
+        min-height: 0;
+      }
+
+      .person-about-bio > :first-child {
+        margin-top: 0;
+      }
+
+      .person-about-bio > :last-child {
+        margin-bottom: 0;
+      }
+
+      .person-about-links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-2) var(--space-5);
+        list-style: none;
+        margin: 0;
+        padding: 0;
+      }
+
+      .person-about-links a {
+        align-items: center;
+        display: inline-flex;
+        gap: var(--space-2);
+      }
+
+      .person-about-links svg {
+        fill: currentColor;
+        flex: none;
+        height: 0.95rem;
+        width: 0.95rem;
+      }
+
+      .person-about-episodes h3 {
+        font-size: 1rem;
+        margin: 0 0 var(--space-2);
+      }
+
+      .person-about-episodes ul {
+        display: grid;
+        gap: var(--space-2);
+        list-style: none;
+        margin: 0;
+        padding: 0;
+      }
+
+      .person-about-episodes .mono-note {
+        display: block;
+        margin-top: 0.1rem;
       }
 
       /* A row of chips: the byline, the speaker line, the guest line.  It wraps
@@ -3253,7 +3346,7 @@ Rules for editing:
        * and that group's soft cards stacked beside it.
        * ------------------------------------------------------------------ */
       .event-timeline {
-        --day-col: 7.5rem;
+        --day-col: var(--timeline-day-col);
         --dot-col: 1.5rem;
         display: grid;
         gap: var(--space-6);
@@ -3943,7 +4036,7 @@ Rules for editing:
        */
 
       .archive-row {
-        --day-col: 7.5rem;
+        --day-col: var(--timeline-day-col);
         --dot-col: 1.5rem;
         column-gap: var(--space-4);
         display: grid;
