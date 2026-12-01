@@ -507,7 +507,13 @@ class PersonPageTests(TestCase):
         self.assertIn('"@type": "Person"', body)
         for link in record["links"]:
             self.assertIn(link["url"], body)
-        self.assertIn(f"<title>{escape(record['title'])} — DataTalks.Club</title>", body)
+        self.assertIn(
+            f"<title>{escape(record['title'])} — Podcast Guest — DataTalks.Club</title>",
+            body,
+        )
+        desc_match = re.search(r'<meta name="description" content="([^"]*)"', body)
+        self.assertIsNotNone(desc_match)
+        self.assertLessEqual(len(desc_match.group(1)), 160)
 
     def test_an_apostrophe_in_a_profile_title_is_escaped_in_the_heading_and_portrait(
         self,
@@ -518,7 +524,12 @@ class PersonPageTests(TestCase):
 
         self.assertContains(response, f'alt="Portrait of {escape(record["title"])}"', count=1)
         self.assertContains(response, f'<h1 id="person-heading">{escape(record["title"])}</h1>')
-        self.assertContains(response, f"<title>{escape(record['title'])} — DataTalks.Club</title>")
+        expected_title = (
+            f"{escape(record['title'])} — Podcast Guest — DataTalks.Club"
+            if person_view(record).is_podcast_guest
+            else f"{escape(record['title'])} — DataTalks.Club"
+        )
+        self.assertContains(response, f"<title>{expected_title}</title>")
 
     def test_the_profile_is_one_h1_and_labelled_bands(self) -> None:
         body = self.rendered(RICH_SLUG)

@@ -1692,21 +1692,41 @@ def _render_book_detail(request: HttpRequest, book: dict) -> HttpResponse:
     )
 
 
+def _truncate_meta_description(text: str, max_length: int = 160) -> str:
+    cleaned = " ".join(text.split()).strip()
+    if len(cleaned) <= max_length:
+        return cleaned
+    clipped = cleaned[: max_length - 1]
+    if " " in clipped:
+        clipped = clipped.rsplit(" ", 1)[0]
+    return clipped.rstrip(" ,;:-") + "…"
+
+
 @require_safe
 def person_detail(request: HttpRequest, slug: str) -> HttpResponse:
     person = catalogue.person(slug)
     if person is None:
         raise Http404
+    profile = person_view(person)
     person_trail = trail(("People", "/people"), (person["title"], person["public_path"]))
+    if profile.is_podcast_guest:
+        seo_title = f"{person['title']} — Podcast Guest — DataTalks.Club"
+    else:
+        seo_title = f"{person['title']} — DataTalks.Club"
+    raw_description = (
+        person["summary"]
+        or (profile.guest_intro.summary if profile.guest_intro else "")
+        or f"{person['title']} — DataTalks.Club"
+    )
     return _render(
         request,
         "public/person_detail.html",
         path=person["public_path"],
-        title=f"{person['title']} — DataTalks.Club",
-        description=person["summary"] or f"{person['title']} — DataTalks.Club",
+        title=seo_title,
+        description=_truncate_meta_description(raw_description),
         context={
             "record": person,
-            "person": person_view(person),
+            "person": profile,
             "og_type": "profile",
             "og_image_url": _canonical(person["image_path"]) if person["image_path"] else "",
             "structured_data": _json_ld(
