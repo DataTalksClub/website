@@ -5,7 +5,7 @@ from courses.services.launch_generation import SETTLED, generate, selected_versi
 from courses.services.launch_validation import load_row
 
 
-def reconcile_assignment(assignment, *, destination_changed=False):
+def reconcile_assignment(assignment, *, destination_changed=False, slack_changed=False):
     cohorts = Cohort.objects.all()
     own_plan = isinstance(assignment, CohortAnnouncementPlan)
     if own_plan:
@@ -17,15 +17,16 @@ def reconcile_assignment(assignment, *, destination_changed=False):
         plan = CohortAnnouncementPlan.objects.filter(cohort=cohort).first()
         if plan is not None:
             plan = load_row(CohortAnnouncementPlan, plan.pk, lock=True)
-        if destination_changed:
-            disarm_telegram(cohort)
+        channels = {"telegram", "fanout"} if destination_changed else {"fanout"}
+        if destination_changed or slack_changed:
+            disarm_destinations(cohort, channels)
         if plan is None or not plan.launched or (not own_plan and plan.override_defaults):
             continue
         reconcile_plan(plan)
 
 
-def disarm_telegram(cohort):
-    rows = Announcement.objects.filter(cohort=cohort, channel="telegram")
+def disarm_destinations(cohort, channels):
+    rows = Announcement.objects.filter(cohort=cohort, channel__in=channels)
     for identity in rows.order_by("pk").values_list("pk", flat=True):
         row = load_row(Announcement, identity, lock=True)
         if row.status in SETTLED or row.status == "cancelled":

@@ -38,6 +38,8 @@ COMMANDS = {
     "starts": {"update": "timing_update"},
     "announcements": {
         "compose": "compose",
+        "compose-fanout": "compose_fanout",
+        "preview": "announcement_preview",
         "edit": "announcement_edit",
         "approve": "approve",
         "cancel": "cancel",
@@ -72,6 +74,8 @@ VALUE_FLAGS = (
     "provenance",
     "scheduled_at",
     "telegram_destination_key",
+    "slack_channel_id",
+    "image_url",
     "context",
     "preview_token",
 )
@@ -143,7 +147,7 @@ def payload_for(args):
         if name not in ignored and value is not None:
             payload[name] = value
     if args.body_file:
-        payload["body"] = Path(args.body_file).read_text()
+        payload["body"] = Path(args.body_file).read_text(encoding="utf-8")
     if args.context:
         payload["context"] = json.loads(args.context)
     if payload.get("starts_at") == "null":
@@ -155,17 +159,24 @@ def execute(args):
     if args.family in {"login", "logout", "whoami"}:
         return authenticate(args)
     action = COMMANDS[args.family].get(args.command)
-    if args.command == "list" or action == "batch_preview":
+    if action == "announcement_preview" and not args.id:
+        raise ClientError("Preview requires an announcement ID.", 2)
+    if args.command == "list" or action in {"batch_preview", "announcement_preview"}:
         resource = args.family
         if resource == "starts":
             resource = "timings"
         if action == "batch_preview":
             resource = "batch_preview"
         query = {"resource": resource}
-        for name in ("id", "cohort_id", "target_kind", "page"):
+        for name in ("id", "cohort_id", "course_id", "target_kind", "page"):
             if getattr(args, name) is not None:
                 query[name] = getattr(args, name)
-        return request("GET", PREFIX + "?" + urlencode(query), url=args.url)
+        result = request("GET", PREFIX + "?" + urlencode(query), url=args.url)
+        if action == "announcement_preview":
+            if not result["items"]:
+                raise ClientError("Announcement not found.", 4)
+            return result["items"][0]
+        return result
     payload = payload_for(args)
     if args.command == "seed" and not args.body_file:
         raise ClientError("Seed requires --body-file pointing to reviewed copy-bank content.", 2)

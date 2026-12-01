@@ -200,3 +200,51 @@ only through an existing explicit terminal-homework binding, never an ordinal/ti
 Implementation cohesion exceptions: the existing large CMP importer retains three small boundary
 calls instead of a broad unrelated rewrite; the settings composition root retains the typed
 bootstrap call. All new launch behavior lives in small owning modules.
+
+## One announcement to email, Slack and Telegram
+
+In Studio, open **Course announcements** and use **Course announcement destinations**
+to map the DTC Slack channel ID and optional Telegram destination key on the course.
+Use **Compose announcement** for a cohort-wide message such as a live-session
+reminder or a certificate notice. These drafts use the same approval, scheduling and
+delivery status as template-based announcements.
+
+The image field takes a direct public HTTPS image URL. Slack renders it as a media
+preview through the Dapier Slack connection, which needs `chat:write` for the
+destination channel. Telegram sends the image as a photo. When Telegram is mapped,
+the subject and body together must fit within 1,024 characters with an image, or
+4,096 without one.
+
+```bash
+uv run --frozen python scripts/course_launch.py assignments list --course-id COURSE_UUID --json
+uv run --frozen python scripts/course_launch.py assignments save --course-id COURSE_UUID \
+  --expected-revision ASSIGNMENT_REV --slack-channel-id SLACK_CHANNEL_ID \
+  --telegram-destination-key TELEGRAM_KEY --json
+uv run --frozen python scripts/course_launch.py announcements compose-fanout \
+  --cohort-id COHORT_UUID --subject 'Certificates are ready' --body-file message.md \
+  --image-url https://example.org/certificates.jpg --json
+uv run --frozen python scripts/course_launch.py announcements preview --id ANNOUNCEMENT_UUID --json
+uv run --frozen python scripts/course_launch.py announcements approve --id ANNOUNCEMENT_UUID \
+  --expected-revision DRAFT_REV --json
+uv run --frozen python scripts/course_launch.py announcements send --id ANNOUNCEMENT_UUID \
+  --expected-revision APPROVED_REV --confirmed --idempotency-key SEND_KEY --json
+uv run --frozen python scripts/course_launch.py announcements preview --id ANNOUNCEMENT_UUID --json
+```
+
+Use revision 1 for a new assignment. Omit the Telegram flag to keep its current
+value, or pass an empty value to clear it. A mapping-only update preserves template
+assignments. Review the cohort and eligible email count, Slack channel ID, optional
+Telegram key, copy and image before approval. A course mapping change disarms pending
+fan-out. A runtime routing or live/simulation mode change requires fresh approval.
+
+For live delivery, the web and worker need the existing course announcement and
+Telegram settings. Configure `COURSE_SLACK_DAPIER_URL` and
+`COURSE_SLACK_DAPIER_TOKEN` for the Dapier endpoint authorized for `slack.post`.
+Set `COURSE_SLACK_DAPIER_CONNECTION` if the DTC bot connection differs from `slack`.
+Confirm the connection belongs to DTC Slack and can post to the mapped channel.
+
+The send response records queueing. Read the preview again to see the per-channel
+states and Slack/Telegram message IDs. If the CLI response is lost, repeat the same
+send command with its original idempotency key and revision. An ambiguous delivery
+requires checking the provider before any replacement is composed. A repeat of the
+same job cannot post to the same channel again.

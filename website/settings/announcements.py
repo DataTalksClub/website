@@ -2,7 +2,8 @@
 
 import json
 
-from django.core.exceptions import ImproperlyConfigured
+from django.core.exceptions import ImproperlyConfigured, ValidationError
+from django.core.validators import URLValidator
 
 from core.bootstrap import parse_bool, parse_secret
 
@@ -28,4 +29,13 @@ def announcement_configuration(environment):
             raise ImproperlyConfigured(
                 "Telegram destination references must map to nonempty strings"
             )
-    return enabled, token, destinations
+    slack_url = environment.get("COURSE_SLACK_DAPIER_URL", "").rstrip("/")
+    slack_token = environment.get("COURSE_SLACK_DAPIER_TOKEN", "")
+    if slack_token or slack_url:
+        try:
+            URLValidator(schemes=["https"])(slack_url)
+        except ValidationError as error:
+            raise ImproperlyConfigured("COURSE_SLACK_DAPIER_URL must be an HTTPS URL") from error
+        slack_token = parse_secret("COURSE_SLACK_DAPIER_TOKEN", slack_token, minimum_length=20)
+    connection = environment.get("COURSE_SLACK_DAPIER_CONNECTION", "slack")
+    return enabled, token, destinations, slack_url, slack_token, connection

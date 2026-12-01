@@ -62,6 +62,7 @@ class AnnouncementAssignment(models.Model):
     revision = models.PositiveIntegerField(default=1)
     # Persist only a reference. Destination and credential resolve at send time.
     telegram_destination_key = models.SlugField(blank=True)
+    slack_channel_id = models.CharField(max_length=32, blank=True)
 
     def __str__(self):
         return f"AnnouncementAssignment:{self.pk}"
@@ -96,6 +97,8 @@ class Announcement(models.Model):
     body = models.TextField()
     context = models.JSONField(default=dict)
     context_overrides = models.JSONField(default=dict)
+    image_url = models.URLField(max_length=2000, blank=True)
+    approved_destinations = models.JSONField(default=dict)
     status = models.CharField(max_length=20, default="draft")
     scheduled_at = models.DateTimeField(null=True, blank=True)
     anchor_at = models.DateTimeField(null=True, blank=True)
