@@ -79,9 +79,18 @@ def _activate(user, now, source=None) -> None:
 
 
 def unsubscribe(user) -> None:
+    """The member's own account-page opt-out; Relay is told after commit.
+
+    This is the only "no" the site pushes as an unsubscribe: an unticked
+    onboarding or event box is not one (email-audience-merge.md rule 6).
+    """
+
+    from accounts.services.newsletter_relay import queue_account_opt_out
+
     user.newsletter_subscribed = False
     user.newsletter_confirmation_sent_at = None
     user.save(update_fields=["newsletter_subscribed", "newsletter_confirmation_sent_at"])
+    queue_account_opt_out(user)
 
 
 def confirmation_token(user) -> str:
@@ -130,7 +139,16 @@ def record_signup_email_choice(
         user.newsletter_consented_at = None
         _send_confirmation(user)
     user.save(update_fields=list(_FIELDS))
+    # Only an active (confirmed) consent reaches Relay; pending never does.
+    _push_if_active(user)
     return newsletter_state(user)
+
+
+def _push_if_active(user) -> None:
+    from accounts.services.newsletter_relay import queue_account_consent
+
+    if newsletter_state(user) == STATE_ACTIVE:
+        queue_account_consent(user)
 
 
 class NewsletterConfirmError(ValueError):
@@ -156,4 +174,5 @@ def confirm_from_token(token: str, now=None):
     if not user.newsletter_subscribed:
         _activate(user, now or timezone.now())
         user.save(update_fields=list(_FIELDS))
+        _push_if_active(user)
     return user

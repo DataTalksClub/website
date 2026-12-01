@@ -7,17 +7,15 @@ from uuid import UUID
 from community_base.jobs import dispatch_after_commit
 from community_base.jobs.models import JobIntent
 from community_base.kernel.conf import get
-from community_base.mail.relay_contacts import configured_contacts_client
 from django.db import transaction
 
+from accounts.services.newsletter_relay import push_consent
 from core.operator_alerts import notify_operator_alert
 from course_management.mail_payloads import registration_email
 from courses.models.cohort import CourseRegistration
 
 logger = logging.getLogger(__name__)
 HANDLER = "courses.registration_contacts"
-RELAY_CLIENT = "dtc-website"
-RELAY_AUDIENCE = "dtc"
 
 
 def report_contacts_failure(registration_id: int) -> None:
@@ -70,12 +68,5 @@ def sync_registration_to_relay(registration_id: int) -> None:
             f"course-{registration.course.course.slug}",
             f"course-cohort-{registration.course.slug}",
         ]
-    configured_contacts_client(RELAY_CLIENT).upsert_contact(
-        registration_email(registration),
-        RELAY_AUDIENCE,
-        status="subscribed",
-        verified=True,
-        email_validation={"status": "externally_validated"},
-        tags=tags,
-    )
+    push_consent(registration_email(registration), tags)
     logger.info("registration_contacts_synced", extra={"registration_id": registration_id})

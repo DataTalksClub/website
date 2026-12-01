@@ -1,0 +1,51 @@
+"""A synthetic Relay contacts scope: `.invalid` host, patched transport, inline jobs."""
+
+from unittest.mock import Mock
+
+from django.conf import settings
+
+RELAY_SETTINGS = {
+    **settings.COMMUNITY_BASE,
+    "JOBS_BACKEND": "sync",
+    "MAIL_BACKEND": "memory",
+    "RELAY_BASE_URL": "https://relay.example.invalid",
+    "RELAY_API_KEY": "synthetic-contacts-key",
+}
+TRANSPORT = "community_base.mail.relay.RequestsTransport.request"
+CONTACTS_URL = "https://relay.example.invalid/api/contacts"
+UNSUBSCRIBE_URL = "https://relay.example.invalid/api/subscriptions/unsubscribe"
+
+_CONTACT = {
+    "contact_id": 19,
+    "exists": True,
+    "verified": True,
+    "verified_at": None,
+    "email_validation": {"status": "externally_validated"},
+    "global_unsubscribed": False,
+    "hard_bounced": False,
+    "complained": False,
+    "audience": {"status": "subscribed"},
+    "client": {"status": "subscribed"},
+    "can_send_marketing": True,
+    "can_send_transactional": True,
+    "tags": [],
+}
+
+
+def relay_reply(method, url, **kwargs):
+    """Answer like Relay for the two endpoints the site calls."""
+
+    response = Mock(status_code=200)
+    if url == UNSUBSCRIBE_URL:
+        body = {**_CONTACT, "audience": {"status": "unsubscribed"}, "scope": "audience"}
+        body.pop("tags")
+    else:
+        body = _CONTACT
+    response.json.return_value = body
+    return response
+
+
+def relay_calls(request_mock):
+    """(url, json payload) for every Relay request made."""
+
+    return [(call.args[1], call.kwargs.get("json")) for call in request_mock.call_args_list]

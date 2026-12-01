@@ -1,0 +1,281 @@
+"""A member's newsletter decisions reach Relay audience ``dtc`` after commit.
+
+``_docs/architecture/email-audience-merge.md``: only an *active* (confirmed)
+consent is pushed, never a pending one; only the member's own account-page
+opt-out is pushed as an unsubscribe, never an unticked box.
+"""
+
+from datetime import timedelta
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
+
+import requests
+from allauth.account.models import EmailAddress
+from allauth.socialaccount.models import SocialAccount
+from community_base.jobs.models import JobIntent
+from community_base.jobs.runner import run_intent
+from community_base.mail.models import EmailDelivery
+from django.db import transaction
+from django.test import TestCase, override_settings
+from django.urls import reverse
+from django.utils import timezone
+
+from accounts.models import User
+from accounts.services import newsletter_consent
+from accounts.services.newsletter_relay import (
+    CONSENT_HANDLER,
+    OPT_OUT_HANDLER,
+    queue_account_consent,
+    sync_account_opt_out,
+)
+from accounts.tests.relay_fixtures import (
+    CONTACTS_URL,
+    RELAY_SETTINGS,
+    TRANSPORT,
+    UNSUBSCRIBE_URL,
+    relay_calls,
+    relay_reply,
+)
+from courses.models import CourseRegistration
+
+PROFILE = {
+    "certificate_name": "Nia Newcomer",
+    "country": "Germany",
+    "registration_role": CourseRegistration.Role.DATA_ANALYST,
+}
+
+
+@override_settings(COMMUNITY_BASE=RELAY_SETTINGS, SIGNUP_NEWSLETTER_CONSENT_VERSION="test-v1")
+@patch(TRANSPORT, side_effect=relay_reply)
+class NewsletterRelaySyncTests(TestCase):
+    def social_user(self):
+        user = User.objects.create_user(username="social-new", email="Social@Example.invalid")
+        user.set_unusable_password()
+        user.save()
+        SocialAccount.objects.create(user=user, provider="google", uid="g-1")
+        EmailAddress.objects.create(user=user, email=user.email, verified=True, primary=True)
+        return user
+
+    def email_user(self):
+        user = User.objects.create_user(
+            username="email-new", email="email@example.invalid", password="pw-123456789"
+        )
+        EmailAddress.objects.create(user=user, email=user.email, verified=True, primary=True)
+        return user
+
+    def post_onboarding(self, user, **extra):
+        self.client.force_login(user)
+        with self.captureOnCommitCallbacks(execute=True):
+            return self.client.post(
+                reverse("account_welcome"),
+                {"next": "/courses/", "onboarding": "1", **PROFILE, **extra},
+            )
+
+    def click_confirm_link(self):
+        url = (
+            EmailDelivery.objects.filter(template_key="newsletter-confirm")
+            .latest("created_at")
+            .context_data["confirm_url"]
+        )
+        with self.captureOnCommitCallbacks(execute=True):
+            self.client.get(
+                urlsplit(url).path, {"token": parse_qs(urlsplit(url).query)["token"][0]}
+            )
+
+    def save_settings(self, **extra):
+        with self.captureOnCommitCallbacks(execute=True):
+            self.client.post(reverse("account_settings"), {"preferred_timezone": "", **extra})
+
+    # --- consent ---------------------------------------------------------------
+
+    def test_an_email_signup_pushes_its_active_consent_once(self, request):
+        user = self.email_user()
+
+        self.post_onboarding(user, newsletter="on")
+
+        self.assertEqual(
+            relay_calls(request),
+            [
+                (
+                    CONTACTS_URL,
+                    {
+                        "email": "email@example.invalid",
+                        "audience": "dtc",
+                        "client": "dtc-website",
+                        "status": "subscribed",
+                        "verified": True,
+                        "email_validation": {"status": "externally_validated"},
+                        "tags": ["consent-site", "consent-signup-onboarding"],
+                    },
+                )
+            ],
+        )
+        intent = JobIntent.objects.get(handler=CONSENT_HANDLER)
+        self.assertEqual(intent.payload, {"user_id": user.pk})
+        self.assertEqual(intent.status, JobIntent.Status.SUCCEEDED)
+        self.assertEqual(run_intent(intent.pk), "not_claimed")
+        request.assert_called_once()
+
+    def test_pending_consent_is_not_pushed_until_the_link_is_clicked(self, request):
+        user = self.social_user()
+
+        self.post_onboarding(user, newsletter="on")
+
+        user.refresh_from_db()
+        self.assertEqual(newsletter_consent.newsletter_state(user), "pending")
+        request.assert_not_called()
+        self.assertFalse(JobIntent.objects.filter(handler=CONSENT_HANDLER).exists())
+
+        self.click_confirm_link()
+
+        ((url, payload),) = relay_calls(request)
+        self.assertEqual(url, CONTACTS_URL)
+        self.assertEqual(payload["email"], "social@example.invalid")
+        self.assertEqual(payload["status"], "subscribed")
+
+    def test_an_unticked_onboarding_box_pushes_nothing(self, request):
+        self.post_onboarding(self.social_user())
+
+        request.assert_not_called()
+        self.assertFalse(
+            JobIntent.objects.filter(handler__in=[CONSENT_HANDLER, OPT_OUT_HANDLER]).exists()
+        )
+
+    def test_turning_it_back_on_in_settings_pushes_only_after_the_click(self, request):
+        user = self.social_user()
+        self.client.force_login(user)
+
+        self.save_settings(newsletter="on")
+
+        request.assert_not_called()
+        self.click_confirm_link()
+        ((_, payload),) = relay_calls(request)
+        self.assertEqual(payload["tags"], ["consent-site", "consent-account-settings"])
+
+    # --- opt-out ---------------------------------------------------------------
+
+    def test_the_account_page_opt_out_unsubscribes_from_the_whole_audience(self, request):
+        user = self.email_user()
+        self.post_onboarding(user, newsletter="on")
+        request.reset_mock()
+
+        self.save_settings()
+
+        user.refresh_from_db()
+        self.assertFalse(user.newsletter_subscribed)
+        self.assertEqual(
+            relay_calls(request),
+            [
+                (
+                    UNSUBSCRIBE_URL,
+                    {
+                        "email": "email@example.invalid",
+                        "audience": "dtc",
+                        "client": "dtc-website",
+                        "scope": "audience",
+                        "reason": "account_settings",
+                    },
+                )
+            ],
+        )
+        intent = JobIntent.objects.get(handler=OPT_OUT_HANDLER)
+        self.assertEqual(intent.payload, {"user_id": user.pk})
+        self.assertEqual(intent.status, JobIntent.Status.SUCCEEDED)
+
+    def test_a_stale_opt_out_never_undoes_a_newer_confirmed_consent(self, request):
+        user = self.email_user()
+        user.newsletter_subscribed = True
+        user.save()
+
+        self.assertEqual(sync_account_opt_out(user.pk), "skipped")
+        request.assert_not_called()
+
+    def test_a_consent_withdrawn_before_its_job_runs_is_not_pushed(self, request):
+        user = self.email_user()
+        user.newsletter_subscribed = True
+        user.newsletter_consented_at = timezone.now()
+        user.save()
+        with self.captureOnCommitCallbacks(execute=False) as callbacks:
+            queue_account_consent(user)
+        User.objects.filter(pk=user.pk).update(newsletter_subscribed=False)
+
+        with self.captureOnCommitCallbacks(execute=True):
+            for callback in callbacks:
+                callback()
+
+        request.assert_not_called()
+        self.assertEqual(
+            JobIntent.objects.get(handler=CONSENT_HANDLER).status, JobIntent.Status.SUCCEEDED
+        )
+
+    def test_rollback_pushes_nothing(self, request):
+        user = self.email_user()
+        user.newsletter_subscribed = True
+        user.save()
+        with self.captureOnCommitCallbacks(execute=True):
+            try:
+                with transaction.atomic():
+                    newsletter_consent.unsubscribe(user)
+                    raise RuntimeError("rollback")
+            except RuntimeError:
+                pass
+
+        request.assert_not_called()
+        self.assertFalse(
+            JobIntent.objects.filter(handler__in=[CONSENT_HANDLER, OPT_OUT_HANDLER]).exists()
+        )
+
+    # --- failures --------------------------------------------------------------
+
+    @patch("accounts.services.newsletter_relay.notify_operator_alert")
+    def test_a_relay_failure_keeps_a_retryable_job_logged_by_user_id(self, alert, request):
+        private = "private provider text"
+        request.side_effect = requests.ConnectionError(private)
+        user = self.email_user()
+        user.newsletter_subscribed = True
+        user.save()
+        self.client.force_login(user)
+
+        with self.assertLogs("accounts.services.newsletter_relay", level="ERROR") as logs:
+            self.save_settings()
+
+        intent = JobIntent.objects.get(handler=OPT_OUT_HANDLER)
+        self.assertEqual(intent.status, JobIntent.Status.FAILED)
+        self.assertEqual(intent.last_error, "newsletter_contacts_failed")
+        self.assertGreater(intent.available_at, timezone.now() - timedelta(seconds=1))
+        alert.assert_called_once_with("newsletter_contacts_failed", {"user_id": user.pk})
+        self.assertEqual(logs.records[0].user_id, user.pk)
+        output = str(logs.output) + str([vars(record) for record in logs.records])
+        self.assertNotIn(user.email, output)
+        self.assertNotIn(private, output)
+
+        # The retry succeeds once Relay answers.
+        request.side_effect = relay_reply
+        JobIntent.objects.filter(pk=intent.pk).update(available_at=timezone.now())
+        run_intent(intent.pk)
+        intent.refresh_from_db()
+        self.assertEqual(intent.status, JobIntent.Status.SUCCEEDED)
+
+    @override_settings(COMMUNITY_BASE={**RELAY_SETTINGS, "RELAY_API_KEY": ""})
+    @patch("accounts.services.newsletter_relay.notify_operator_alert")
+    def test_missing_relay_config_fails_loudly_without_breaking_the_save(self, alert, request):
+        user = self.email_user()
+        user.newsletter_subscribed = True
+        user.save()
+        self.client.force_login(user)
+
+        with self.assertLogs("accounts.services.newsletter_relay", level="ERROR"):
+            self.save_settings()
+
+        user.refresh_from_db()
+        self.assertFalse(user.newsletter_subscribed)
+        request.assert_not_called()
+        alert.assert_called_once_with("newsletter_contacts_failed", {"user_id": user.pk})
+
+
+class NoRealRelayInTests(TestCase):
+    def test_the_test_settings_name_no_relay(self):
+        from django.conf import settings
+
+        self.assertEqual(settings.COMMUNITY_BASE["RELAY_BASE_URL"], "")
+        self.assertEqual(settings.COMMUNITY_BASE["RELAY_API_KEY"], "")

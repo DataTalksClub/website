@@ -1,0 +1,181 @@
+"""Push the site's newsletter decisions to Relay audience ``dtc`` (site -> Relay).
+
+``_docs/architecture/email-audience-merge.md`` ("Ownership after cutover"):
+Relay owns send-time subscription truth; the site owns the consent *events*
+captured on it and pushes each one as soon as it is real.  Three decisions
+are pushed, all after commit, as leased, retried durable jobs:
+
+* a confirmed newsletter consent (an account turning *active*, or a confirmed
+  event registration with the box ticked) -> a contact upsert, ``subscribed``,
+  exactly like a course registration (``courses.services.registration_contacts``);
+* a member turning the newsletter off on the account page -> an audience-wide
+  unsubscribe from ``dtc``.
+
+A pending consent (confirmation link not clicked yet) is never pushed: consent
+from an unconfirmed address is not consent (rule 4).  A "no" that is not an
+explicit account-page opt-out -- an unticked onboarding box, an event
+registration without consent -- is never pushed as an unsubscribe (rule 6).
+
+Every job re-reads the current state before calling Relay, so a retried or
+late job never undoes a newer decision.  Failures are logged and alerted by
+id only, never by address.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Mapping
+from functools import partial
+from uuid import UUID
+
+from community_base.jobs import dispatch_after_commit
+from community_base.jobs.models import JobIntent
+from community_base.kernel.conf import get
+from community_base.mail.relay_contacts import configured_contacts_client
+from django.db import transaction
+from django.utils import timezone
+
+from core.operator_alerts import notify_operator_alert
+
+logger = logging.getLogger(__name__)
+
+# The same Relay scope course registrations write (registration_contacts).
+RELAY_CLIENT = "dtc-website"
+RELAY_AUDIENCE = "dtc"
+# The merge tags website-originated consent ``consent-site``; the second tag
+# names where on the site it was given.
+SITE_CONSENT_TAG = "consent-site"
+OPT_OUT_REASON = "account_settings"
+FAILURE_EVENT = "newsletter_contacts_failed"
+
+CONSENT_HANDLER = "accounts.newsletter_consent_contacts"
+OPT_OUT_HANDLER = "accounts.newsletter_opt_out_contacts"
+
+
+def consent_tags(source: str) -> list[str]:
+    detail = "-".join(source.lower().replace("_", " ").replace("-", " ").split())
+    return [SITE_CONSENT_TAG, f"consent-{detail}"] if detail else [SITE_CONSENT_TAG]
+
+
+def push_consent(email: str, tags: list[str]) -> None:
+    """Upsert one confirmed address as subscribed to ``dtc``.
+
+    Relay keeps an audience-wide unsubscribe, a global unsubscribe, a bounce
+    and a complaint in force at send time, so this never overrides an opt-out
+    made elsewhere (rule 3).
+    """
+
+    configured_contacts_client(RELAY_CLIENT).upsert_contact(
+        email.strip().lower(),
+        RELAY_AUDIENCE,
+        status="subscribed",
+        verified=True,
+        email_validation={"status": "externally_validated"},
+        tags=tags,
+    )
+
+
+def push_opt_out(email: str) -> None:
+    """Unsubscribe one address from the whole ``dtc`` audience."""
+
+    configured_contacts_client(RELAY_CLIENT).unsubscribe(
+        email.strip().lower(), RELAY_AUDIENCE, scope="audience", reason=OPT_OUT_REASON
+    )
+
+
+def report_failure(identifiers: Mapping[str, int | str]) -> None:
+    logger.error(FAILURE_EVENT, extra=dict(identifiers))
+    try:
+        notify_operator_alert(FAILURE_EVENT, identifiers)
+    except Exception:
+        logger.error("newsletter_contacts_alert_failed", extra=dict(identifiers))
+
+
+def queue_contacts_job(
+    handler: str, key: str, payload: dict, identifiers: Mapping[str, int | str]
+) -> None:
+    """Create the durable job; a failed enqueue never breaks the saved decision.
+
+    Call it from ``transaction.on_commit`` so a rolled-back decision is never
+    pushed.  The key makes a replay of the same decision a no-op.
+    """
+
+    try:
+        with transaction.atomic():
+            intent, created = dispatch_after_commit(handler, key, payload)
+            if created and get("JOBS_BACKEND") == "relay":
+                # The package swallows scheduler submission errors and leaves a
+                # pending intent for its sweeper; surface that outcome too.
+                transaction.on_commit(partial(_check_submission, intent.pk, identifiers))
+    except Exception:
+        report_failure(identifiers)
+
+
+def _check_submission(intent_id: UUID, identifiers: Mapping[str, int | str]) -> None:
+    try:
+        if not JobIntent.objects.filter(pk=intent_id, status=JobIntent.Status.PENDING).exists():
+            return
+    except Exception:
+        pass
+    report_failure(identifiers)
+
+
+def _stamp(moment) -> int:
+    return int(moment.timestamp() * 1_000_000)
+
+
+def queue_account_consent(user) -> None:
+    """After commit: push this account's newsletter consent once it is active."""
+
+    if not user.newsletter_subscribed or user.newsletter_consented_at is None:
+        return
+    key = f"newsletter-consent:{user.pk}:{_stamp(user.newsletter_consented_at)}"
+    transaction.on_commit(
+        partial(
+            queue_contacts_job,
+            CONSENT_HANDLER,
+            key,
+            {"user_id": user.pk},
+            {"user_id": user.pk},
+        )
+    )
+
+
+def queue_account_opt_out(user) -> None:
+    """After commit: push the member's own account-page opt-out."""
+
+    key = f"newsletter-opt-out:{user.pk}:{_stamp(timezone.now())}"
+    transaction.on_commit(
+        partial(
+            queue_contacts_job,
+            OPT_OUT_HANDLER,
+            key,
+            {"user_id": user.pk},
+            {"user_id": user.pk},
+        )
+    )
+
+
+def sync_account_consent(user_id: int) -> str:
+    from accounts.models import User
+
+    user = User.objects.filter(pk=user_id).first()
+    # Re-read: a later opt-out, or a consent that is no longer active, wins.
+    if user is None or not user.newsletter_subscribed or not (user.email or "").strip():
+        return "skipped"
+    push_consent(user.email, consent_tags(user.newsletter_consent_source or ""))
+    logger.info("newsletter_consent_synced", extra={"user_id": user_id})
+    return "synced"
+
+
+def sync_account_opt_out(user_id: int) -> str:
+    from accounts.models import User
+
+    user = User.objects.filter(pk=user_id).first()
+    # A member who turned the newsletter back on and confirmed it since then
+    # has the newer decision; a stale opt-out must not undo it.
+    if user is None or user.newsletter_subscribed or not (user.email or "").strip():
+        return "skipped"
+    push_opt_out(user.email)
+    logger.info("newsletter_opt_out_synced", extra={"user_id": user_id})
+    return "synced"

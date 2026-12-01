@@ -10,11 +10,21 @@ from django.conf import settings
 EVENTS = frozenset(
     {
         "registration_contacts_failed",
+        "newsletter_contacts_failed",
         "application_notification_failed",
         "application_notification_queue_failed",
     }
 )
-IDENTIFIERS = frozenset({"registration_id", "delivery_id", "job_id", "notification_id", "user_id"})
+IDENTIFIERS = frozenset(
+    {
+        "registration_id",
+        "event_registration_id",
+        "delivery_id",
+        "job_id",
+        "notification_id",
+        "user_id",
+    }
+)
 
 
 class OperatorAlertError(RuntimeError):
