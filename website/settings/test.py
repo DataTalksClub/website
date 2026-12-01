@@ -54,6 +54,10 @@ COMMUNITY_BASE = {
     # The mail app is installed (D1.2a) but nothing in the suite sends mail;
     # the package memory backend keeps an accidental send process-local.
     "MAIL_BACKEND": "memory",
+    # Never a real Relay, whatever the shell exports: tests that exercise a
+    # Relay call set a synthetic `.invalid` host and patch the transport.
+    "RELAY_BASE_URL": "",
+    "RELAY_API_KEY": "",
 }  # noqa: F405
 MIDDLEWARE = [
     middleware

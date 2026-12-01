@@ -45,7 +45,16 @@ NOINDEX = True
 # real relay delivery with no `RELAY_BASE_URL` configured and fails outright,
 # instead of the harmless queued-but-never-submitted state the old JOBS_BACKEND
 # left it in. `memory` matches `website.settings.test`.
-COMMUNITY_BASE = {**COMMUNITY_BASE, "JOBS_BACKEND": "sync", "MAIL_BACKEND": "memory"}  # noqa: F405
+# A workstation never talks to the real Relay, whatever the shell exports: the
+# newsletter and registration contact pushes fail closed (logged, by id) instead
+# of writing real subscriptions. The opt-in outbox below is the only Relay here.
+COMMUNITY_BASE = {
+    **COMMUNITY_BASE,  # noqa: F405
+    "JOBS_BACKEND": "sync",
+    "MAIL_BACKEND": "memory",
+    "RELAY_BASE_URL": "",
+    "RELAY_API_KEY": "",
+}
 # Opt-in local email testing against a Relay-compatible outbox
 # (https://github.com/DataTalksClub/outbox): DTC_LOCAL_OUTBOX_URL switches
 # mail to the real `relay` backend pointed at it, so every message renders and
