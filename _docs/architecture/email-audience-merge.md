@@ -142,11 +142,8 @@ run. Account identity itself is in
   site: event registration consent with its notice version, course
   registration consent, and the signup onboarding consent being built now.
   It also owns the member's own account-page decision.
-- **Direction: site → Relay, immediately, for consent.** A new consent on the
-  site is pushed as a Relay upsert. Relay refuses to resubscribe an opted-out
-  address, which keeps rule 3 true at runtime. Course registrations already do
-  this (`registration_contacts`); event registration consent and onboarding
-  consent do not yet.
+- **Direction: site → Relay, immediately, for consent and for the member's own
+  opt-out.** See "Site → Relay pushes" below for exactly what is pushed.
 - **Relay → site only for opt-outs.** The site does not keep a second copy of
   subscription state. Where it shows the state, it should ask Relay
   (`contact_status`). Until then, `User.newsletter_subscribed` is the value
@@ -169,10 +166,52 @@ newsletter) and shows a pre-ticked box. Account states
 | active | `newsletter_subscribed = true`, with `newsletter_consent_version`, `newsletter_consent_source = signup onboarding` (or `account settings`) and `newsletter_consented_at` = the confirmation time | Confirmed: the emailed link was clicked, or, for an email + password signup, its account verification link (which comes before onboarding) |
 
 The account page shows the state, unsubscribes at once, and sends turning it
-back on through the same confirmation. Like event consent, onboarding consent
-is not yet pushed to Relay (open decision 4 applies to it too); when it is,
-only the *active* state is pushed, and Relay's refusal to resubscribe an
-opted-out address keeps rule 3.
+back on through the same confirmation. Only the *active* state is pushed to
+Relay, and an account-page "off" is pushed as an unsubscribe; see below.
+
+## Site → Relay pushes (website, 2026-12-01)
+
+Every push goes to audience `dtc` as client `dtc-website`, the scope course
+registrations already use (`courses.services.registration_contacts`), through
+the shared `accounts.services.newsletter_relay`. Each one is queued from
+`transaction.on_commit` as a durable job (a rolled-back decision is never
+pushed), keyed so a replay of the same decision is a no-op, and retried with
+backoff on failure. A failure is logged and alerted as
+`newsletter_contacts_failed` with the user id or event registration id, never
+the address. Every job re-reads the current state before calling Relay, so a
+late or retried job never undoes a newer decision.
+
+| Site decision | When it is pushed | Relay call |
+| --- | --- | --- |
+| Course registration with the box ticked | at once (existing) | `POST /api/contacts`, `subscribed`, verified, tags `course-…` |
+| Event registration with the box ticked | once the seat is confirmed: at once for a signed-in member, after the emailed link for the email form | `POST /api/contacts`, `subscribed`, verified, tags `consent-site`, `consent-event-registration` |
+| Signup onboarding / account page "on" | when it becomes *active*: at once for a verified email + password account, after the `newsletter-confirm` click for everyone else | `POST /api/contacts`, `subscribed`, verified, tags `consent-site`, `consent-signup-onboarding` or `consent-account-settings` |
+| Account page "off" | at once | `POST /api/subscriptions/unsubscribe`, `scope: audience`, reason `account_settings` |
+
+Never pushed: a pending consent (rule 4), an unticked onboarding box, an event
+registration without consent or a subscriber not asked (rule 6: none of these
+is an unsubscribe), and anything an import writes.
+
+What Relay does with them (checked against Relay `mailing/services/api.py` and
+`campaigns.py`, 2026-12-01):
+
+- The upsert sets the `dtc`/`dtc-website` client subscription to `subscribed`.
+  It does not itself refuse an opted-out address, but it never clears an
+  audience-wide unsubscribe, a global unsubscribe, a bounce or a complaint, and
+  a campaign skips any of those at send time. That is what keeps rule 3 at
+  runtime.
+- The audience-scope unsubscribe is the only scope that stops newsletter
+  campaigns sent from any client; the `dtc-website` key cannot write the
+  `dtc-newsletter` client's subscription.
+- Relay has no endpoint that lifts an audience-wide unsubscribe. A member who
+  turns the newsletter off on the account page and later turns it back on (and
+  confirms) is shown as subscribed on the site but stays unsubscribed in Relay
+  until an operator clears it there (see open decision 7).
+- A campaign sends only to contacts whose subscription *for the campaign's own
+  client* is `subscribed`. If the newsletter is sent as client
+  `dtc-newsletter` (where the merge imports it), consent pushed as
+  `dtc-website` (course, event and onboarding alike) does not by itself put an
+  address on that send (see open decision 8).
 
 ## Open decisions for the owner
 
@@ -201,10 +240,22 @@ opted-out address keeps rule 3.
 3. **Resolved 2026-11-26: `User.newsletter_subscribed` defaults to false**
    (`accounts` migration 0012). A new account is not subscribed until it
    confirms; see "Signup onboarding consent" below.
-4. **Event registration consent is not pushed to Relay.** It is stored only on
-   the site.
+4. **Resolved 2026-12-01: site consent is pushed to Relay.** Owner: "do what
+   is necessary". Event registration consent (once confirmed), signup and
+   account-page consent (once active) and the account-page opt-out are pushed
+   to `dtc` as described in "Site → Relay pushes".
 5. **Course category opt-outs.** Import Relay's `dtc-courses` category
    preferences onto the three account fields (`import_mail_category_optouts`
    needs a JSON export) before the site sends course mail itself.
 6. **Unconfirmed addresses (116 registrations).** They are kept out until the
    address is confirmed.
+7. **Turning the newsletter back on after an account-page opt-out.** Relay has
+   no API to lift an audience-wide unsubscribe, so such a member stays off in
+   Relay. Either Relay gets a "resubscribe on the member's own confirmed
+   request" endpoint, or an operator clears it by hand when asked.
+8. **Which client sends the newsletter.** Site consent lands on the `dtc` /
+   `dtc-website` subscription; the merge imports the newsletter list as
+   `dtc-newsletter`. Either the newsletter campaign is sent as `dtc-website`,
+   or Relay copies `dtc-website` consent onto `dtc-newsletter` (or the site
+   gets a `dtc-newsletter` key), before site consent actually adds anyone to
+   the newsletter send.

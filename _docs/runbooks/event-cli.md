@@ -264,8 +264,16 @@ readable at the ~290px the event page shows it. Fields are documented in that re
 
 ## 7. Newsletter consent sync to Relay
 
-- `newsletter_consent` is stored on each `EventRegistration` row in the database, **not** automatically synced to Relay yet.
-- To export consenting subscribers for newsletter import:
+- `newsletter_consent` is stored on each `EventRegistration` row and pushed to Relay
+  (audience `dtc`, client `dtc-website`, tags `consent-site` and
+  `consent-event-registration`) once the seat is confirmed: at once for a signed-in
+  registration, after the emailed link is clicked for the email form. A pending seat,
+  and a registration without consent, are never pushed; nothing here is ever sent to
+  Relay as an unsubscribe. A failed push is a retried `event_registrants.newsletter_contacts`
+  job, logged and alerted as `newsletter_contacts_failed` with the registration id
+  (`_docs/architecture/email-audience-merge.md`, "Site → Relay pushes").
+- Imported registrations are not pushed; they reach Relay through the audience merge.
+- To export consenting subscribers by hand (for example for an import elsewhere):
   ```bash
   dtc events export-registrants <event> --newsletter-only --output .tmp/newsletter.csv
   ```
