@@ -1,7 +1,7 @@
 """Browser contracts for an episode's knowledge-graph topics (issue #217).
 
 The graph node's neighbours reach the page in reader terms: the wiki topics as
-topic cards (folded past eight behind "Show all"), never the guests, the
+topic cards (folded past six behind "Show all"), never the guests, the
 graph's relation kinds or its weights.
 """
 
@@ -140,7 +140,7 @@ def _assert_reader_terms_only(page: Page) -> None:
     )
 
 
-def test_episode_topics_fold_past_eight_on_desktop(
+def test_episode_topics_fold_past_six_on_desktop(
     page: Page,
     live_server,
     graph_episode: dict[str, Any],
@@ -158,7 +158,7 @@ def test_episode_topics_fold_past_eight_on_desktop(
     expect(page.get_by_text("All related connections")).to_have_count(0)
     cards = page.locator(".episode-topic-card")
     expect(cards).to_have_count(TOPICS)
-    expect(page.locator(".episode-topic-card:visible")).to_have_count(8)
+    expect(page.locator(".episode-topic-card:visible")).to_have_count(6)
     _assert_reader_terms_only(page)
     _screenshot(page, "synthetic-episode-desktop-1440x900-topics.png")
     show_all = page.get_by_role("button", name=f"Show all {TOPICS} topics")

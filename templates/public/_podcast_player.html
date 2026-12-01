@@ -65,21 +65,15 @@
           <span class="player-knob" aria-hidden="true"></span>
         </div>
         {% if episode.timestamp_entries %}
-          <div class="player-ticks" role="group" aria-label="Chapters" data-player-ticks>
+          <div class="player-ticks" role="list" aria-label="Chapters" data-player-ticks>
             {% for entry in episode.timestamp_entries %}
-              <button
-                class="player-tick"
-                type="button"
-                data-tick="{{ entry.seconds }}"
-                data-seconds="{{ entry.seconds }}"
-                tabindex="-1"
-                aria-label="Play from {{ entry.time }}: {{ entry.label }}"
-              >
+              <span class="player-tick" role="listitem" data-tick="{{ entry.seconds }}">
+                <span class="sr-only">Chapter at {{ entry.time }}: {{ entry.label }}</span>
                 <span class="player-tick-tip" aria-hidden="true">
                   <span class="player-tick-time">{{ entry.time }}</span>
                   {{ entry.label }}
                 </span>
-              </button>
+              </span>
             {% endfor %}
           </div>
         {% endif %}

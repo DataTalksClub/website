@@ -122,14 +122,10 @@
       }
 
       /* A chapter tick: a thin mark, named for its chapter, with the
-         chapter's time and title in a tip over it on focus, or while the
-         pointer is near it on the bar.  Arrow keys walk the ticks. */
+         chapter's time and title in a tip over it while the pointer is near
+         it on the bar, or, with the bar focused, over the chapter playing. */
       .player-tick {
-        background: none;
-        border: 0;
-        border-radius: var(--radius-sm);
         height: 1.25rem;
-        padding: 0;
         pointer-events: none;
         position: absolute;
         top: 50%;
@@ -150,11 +146,6 @@
 
       .player-tick[data-tick="0"]::before {
         display: none;
-      }
-
-      .player-tick:focus-visible {
-        outline: var(--outline-focus);
-        outline-offset: 1px;
       }
 
       .player-tick[hidden],
@@ -193,7 +184,7 @@
         translate: 0 0;
       }
 
-      .player-tick:focus-visible .player-tick-tip,
+      .player-tick.is-focus-chapter .player-tick-tip,
       .player-tick.is-near .player-tick-tip {
         display: block;
       }

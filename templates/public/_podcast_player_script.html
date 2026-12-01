@@ -106,13 +106,9 @@
             tick.hidden = !total || at > total;
             tick.style.left = (100 * share) + '%';
             /* Near an end the tip opens inward, so it stays on the card. */
-            tick.setAttribute('data-edge', share < 0.25 ? 'start' : (share > 0.75 ? 'end' : 'middle'));
+            tick.setAttribute('data-edge', share < 0.35 ? 'start' : (share > 0.65 ? 'end' : 'middle'));
           });
           card.setAttribute('data-ticks', chaptersHold() ? 'on' : 'off');
-          var usable = visibleTicks();
-          ticks.forEach(function (tick) {
-            tick.tabIndex = tick === usable[0] ? 0 : -1;
-          });
         }
 
         function visibleTicks() {
@@ -132,7 +128,23 @@
           fill.style.transform = 'scaleX(' + share + ')';
           scrub.setAttribute('aria-valuemax', String(Math.floor(total)));
           scrub.setAttribute('aria-valuenow', String(Math.floor(state.position)));
-          scrub.setAttribute('aria-valuetext', clock(state.position));
+          var heard = chaptersHold() ? currentIndex() : -1;
+          scrub.setAttribute(
+            'aria-valuetext',
+            clock(state.position) + (heard >= 0 ? ', ' + chapters[heard].title : '')
+          );
+          /* Focused, the bar shows the tip of the chapter it is in. */
+          var focusTick = null;
+          if (scrub.matches(':focus-visible')) {
+            visibleTicks().forEach(function (tick) {
+              if (Number(tick.getAttribute('data-tick')) <= state.position + 0.5) {
+                focusTick = tick;
+              }
+            });
+          }
+          ticks.forEach(function (tick) {
+            tick.classList.toggle('is-focus-chapter', tick === focusTick);
+          });
           timeLabel.textContent = clock(state.position, total >= 3600) + ' / ' + clock(total);
           card.classList.toggle('is-playing', state.playing);
           playButton.setAttribute(
@@ -479,31 +491,8 @@
           });
         });
 
-        /* The ticks are one stop in the tab order: arrows move between them,
-           Enter plays from the chapter (as a chapter link does). */
-        ticks.forEach(function (tick) {
-          tick.addEventListener('keydown', function (event) {
-            var usable = visibleTicks();
-            var at = usable.indexOf(tick);
-            var next = null;
-            if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
-              next = usable[Math.min(usable.length - 1, at + 1)];
-            } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
-              next = usable[Math.max(0, at - 1)];
-            } else if (event.key === 'Home') {
-              next = usable[0];
-            } else if (event.key === 'End') {
-              next = usable[usable.length - 1];
-            }
-            if (next) {
-              event.preventDefault();
-              usable.forEach(function (other) {
-                other.tabIndex = other === next ? 0 : -1;
-              });
-              next.focus();
-            }
-          });
-        });
+        scrub.addEventListener('focus', render);
+        scrub.addEventListener('blur', render);
 
         scrub.addEventListener('keydown', function (event) {
           var step = { ArrowLeft: -15, ArrowRight: 15, PageDown: -60, PageUp: 60 }[event.key];

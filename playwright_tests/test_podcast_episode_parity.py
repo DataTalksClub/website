@@ -237,8 +237,8 @@ def test_the_bar_plays_seeks_changes_speed_switches_to_video_and_docks(
     # Each tick is named for its chapter, and the inline bar does not repeat
     # the episode's title (the H1 above says it); only the dock shows it.
     second = page.locator("#timestamps .chapter-row").nth(1)
-    expect(page.locator("[data-player-ticks] [data-tick]").nth(1)).to_have_attribute(
-        "aria-label", re.compile(re.escape(second.get_attribute("data-chapter-title") or ""))
+    expect(page.locator("[data-player-ticks] [data-tick]").nth(1)).to_contain_text(
+        second.get_attribute("data-chapter-title") or ""
     )
     expect(page.locator("[data-player-title]")).to_be_hidden()
 
