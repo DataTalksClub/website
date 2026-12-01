@@ -244,7 +244,7 @@ class NewsletterRelaySyncTests(TestCase):
         self.assertEqual(intent.last_error, "newsletter_contacts_failed")
         self.assertGreater(intent.available_at, timezone.now() - timedelta(seconds=1))
         alert.assert_called_once_with("newsletter_contacts_failed", {"user_id": user.pk})
-        self.assertEqual(logs.records[0].user_id, user.pk)
+        self.assertEqual(getattr(logs.records[0], "user_id", None), user.pk)
         output = str(logs.output) + str([vars(record) for record in logs.records])
         self.assertNotIn(user.email, output)
         self.assertNotIn(private, output)

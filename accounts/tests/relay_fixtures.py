@@ -1,5 +1,6 @@
 """A synthetic Relay contacts scope: `.invalid` host, patched transport, inline jobs."""
 
+from typing import Any
 from unittest.mock import Mock
 
 from django.conf import settings
@@ -15,7 +16,7 @@ TRANSPORT = "community_base.mail.relay.RequestsTransport.request"
 CONTACTS_URL = "https://relay.example.invalid/api/contacts"
 UNSUBSCRIBE_URL = "https://relay.example.invalid/api/subscriptions/unsubscribe"
 
-_CONTACT = {
+_CONTACT: dict[str, Any] = {
     "contact_id": 19,
     "exists": True,
     "verified": True,
@@ -36,6 +37,7 @@ def relay_reply(method, url, **kwargs):
     """Answer like Relay for the two endpoints the site calls."""
 
     response = Mock(status_code=200)
+    body: dict[str, Any]
     if url == UNSUBSCRIBE_URL:
         body = {**_CONTACT, "audience": {"status": "unsubscribed"}, "scope": "audience"}
         body.pop("tags")
