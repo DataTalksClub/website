@@ -16,7 +16,7 @@
 {% include "studio/launch_courses.html" %}
 <section class="admin-section"><h2>Compose announcement</h2>
 <form class="admin-form" method="post" action="{% url 'studio:course-launch-write' %}">{% csrf_token %}<input type="hidden" name="idempotency_key" value="{% launch_key %}"><input type="hidden" name="action" value="compose_fanout">
-<p><label class="field-label" for="fanout-cohort">Cohort</label><select class="field-input" id="fanout-cohort" name="cohort_id" required>{% for cohort in collections.cohorts %}<option value="{{ cohort.id }}">{{ cohort.title }}</option>{% empty %}<option value="">Create a cohort first</option>{% endfor %}</select></p>
+<p><label class="field-label" for="fanout-cohort">Announcement cohort</label><select class="field-input" id="fanout-cohort" name="cohort_id" required>{% for cohort in collections.cohorts %}<option value="{{ cohort.id }}">{{ cohort.title }}</option>{% empty %}<option value="">Create a cohort first</option>{% endfor %}</select></p>
 <p><label class="field-label" for="fanout-subject">Subject</label><input class="field-input" id="fanout-subject" name="subject" maxlength="200" required></p>
 <p><label class="field-label" for="fanout-body">Message</label><textarea class="field-input" id="fanout-body" name="body" rows="6" required></textarea></p>
 <p><label class="field-label" for="fanout-image">Public HTTPS image URL (optional)</label><input class="field-input" id="fanout-image" name="image_url" type="url" maxlength="2000"></p>
