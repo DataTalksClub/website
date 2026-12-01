@@ -8,8 +8,11 @@ each source holds, with timestamps:
 
 * **CMP export** (SQLite, read in place): a course registration with
   ``accepted_newsletter`` and a confirmed address is consent, because the
-  registration form required the box.  Bulk-imported rows without the box, and
-  unconfirmed addresses, are counted but are not consent.  The retired
+  registration form required the box.  The 2026-08-25 bulk import of the five
+  2026 campaigns (rows the bulk registration API created without the box) is
+  consent of its own kind, ``cmp_bulk_import``: the owner ruled that those
+  people consented on the earlier Airtable forms.  Other rows without the box,
+  and unconfirmed addresses, are counted but are not consent.  The retired
   Datamailer contact events in the same export contribute unsubscribes, hard
   bounces and complaints.
 * **Mailchimp audience export**, either the UI's ``Export Audience`` ZIP
@@ -85,7 +88,7 @@ import sys
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -120,6 +123,15 @@ RELAY_IMPORT_COLUMNS = (
 
 SOURCES = ("cmp", "mailchimp", "relay", "site")
 CONSENT = "consent"
+# Owner's ruling (2026-12-01): the registrations bulk-imported into CMP on
+# 2026-08-25 came from the earlier Airtable forms, where these people gave
+# newsletter consent; the bulk API defaulted ``accepted_newsletter`` to false.
+# It is consent, kept apart from form consent ("consent-cmp-bulk-import").
+CMP_BULK_IMPORT = "cmp_bulk_import"
+CMP_BULK_IMPORT_DAY = date(2026, 8, 25)
+CONSENT_KINDS = frozenset({CONSENT, CMP_BULK_IMPORT})
+# Where a consent came from, as tagged in Relay and bucketed in the report.
+CONSENT_ORIGINS = ("cmp", "cmp-bulk-import", "mailchimp", "relay", "site")
 UNSUBSCRIBED = "unsubscribed"
 BOUNCED = "bounced"
 COMPLAINED = "complained"
@@ -244,6 +256,7 @@ class Evidence:
 class Verdict:
     status: str  # subscribed | unsubscribed | suppressed | no_evidence
     consent_sources: frozenset[str]
+    consent_origins: frozenset[str]
     opt_out_sources: frozenset[str]
     conflict: bool
     reconsent_after_opt_out: bool
@@ -289,6 +302,23 @@ def parse_timestamp(value: object) -> datetime | None:
 # --- sources -----------------------------------------------------------------
 
 
+def is_cmp_bulk_import(accepted: object, source: object, created_at: datetime | None) -> bool:
+    """A row of the 2026-08-25 bulk import the owner's ruling covers.
+
+    The registration form refuses an unticked box, so a row without it was
+    written through the API.  A cross-sell copy (``source`` set) inherits the
+    box from the registration it was copied from, and the one later no-box row
+    is a staff verification campaign; neither is part of the import.
+    """
+
+    return (
+        not accepted
+        and not str(source or "").strip()
+        and created_at is not None
+        and created_at.date() == CMP_BULK_IMPORT_DAY
+    )
+
+
 def read_cmp(path: Path, ledger: Ledger) -> None:
     uri = f"file:{path}?mode=ro"
     try:
@@ -303,31 +333,38 @@ def read_cmp(path: Path, ledger: Ledger) -> None:
         required = {"courses_courseregistration", "courses_registrationcampaign"}
         if not required <= tables:
             raise AudienceMergeError("cmp-export-missing-registration-tables")
+        columns = {
+            row[1] for row in connection.execute("PRAGMA table_info(courses_courseregistration)")
+        }
+        if "source" not in columns:
+            raise AudienceMergeError("cmp-export-missing-registration-source")
         counts: Counter[str] = Counter()
         per_email: Counter[str] = Counter()
         rows = connection.execute(
             "SELECT r.email_normalized, r.email, r.accepted_newsletter, r.email_confirmed, "
-            "r.created_at, COALESCE(c.slug, '') "
+            "r.created_at, COALESCE(r.source, ''), COALESCE(c.slug, '') "
             "FROM courses_courseregistration r "
             "LEFT JOIN courses_registrationcampaign c ON c.id = r.campaign_id"
         )
-        for normalized, raw, accepted, confirmed, created_at, campaign in rows:
+        for normalized, raw, accepted, confirmed, created_at, source, campaign in rows:
             email = normalized or raw
             key = normalize_email(email)
             if not key:
                 counts["registrations_without_email"] += 1
                 continue
             per_email[key] += 1
-            if not accepted:
+            at = parse_timestamp(created_at)
+            bulk = is_cmp_bulk_import(accepted, source, at)
+            if not accepted and not bulk:
                 kind = "cmp_registration_without_box"
             elif not confirmed:
                 kind = "cmp_consent_unconfirmed_email"
+                if bulk:
+                    counts["registrations_cmp_bulk_import_unconfirmed_email"] += 1
             else:
-                kind = CONSENT
+                kind = CMP_BULK_IMPORT if bulk else CONSENT
             counts[f"registrations_{kind}"] += 1
-            ledger.add(
-                key, Evidence("cmp", kind, parse_timestamp(created_at), f"course:{campaign}")
-            )
+            ledger.add(key, Evidence("cmp", kind, at, f"course:{campaign}"))
         counts["registrations"] = sum(per_email.values())
         counts["registration_emails"] = len(per_email)
         ledger.duplicates["cmp_emails_with_several_registrations"] = sum(
@@ -605,9 +642,10 @@ def read_site(ledger: Ledger) -> list[SiteAccount]:
 def decide(evidence: Iterable[Evidence]) -> Verdict:
     items = list(evidence)
     kinds = frozenset(item.kind for item in items)
-    consent = [item for item in items if item.kind == CONSENT]
+    consent = [item for item in items if item.kind in CONSENT_KINDS]
     opt_outs = [item for item in items if item.kind in OPT_OUTS]
     consent_sources = frozenset(item.source for item in consent)
+    consent_origins = frozenset(consent_origin(item) for item in consent)
     opt_out_sources = frozenset(item.source for item in opt_outs)
     if kinds & {BOUNCED, COMPLAINED}:
         status = "suppressed"
@@ -618,20 +656,31 @@ def decide(evidence: Iterable[Evidence]) -> Verdict:
     else:
         status = "no_evidence"
     conflict = bool(opt_outs) and bool(consent_sources - opt_out_sources)
-    latest_consent = max((i.at for i in consent if i.at is not None), default=None)
+    # A bulk-import row's time is when it was imported, not when the person
+    # consented (that was earlier, on the Airtable form), so it never counts
+    # as consent given after an opt-out.
+    latest_consent = max(
+        (i.at for i in consent if i.at is not None and i.kind != CMP_BULK_IMPORT), default=None
+    )
     latest_opt_out = max((i.at for i in opt_outs if i.at is not None), default=None)
     reconsent = bool(latest_consent and latest_opt_out and latest_consent > latest_opt_out)
-    return Verdict(status, consent_sources, opt_out_sources, conflict, reconsent, kinds)
+    return Verdict(
+        status, consent_sources, consent_origins, opt_out_sources, conflict, reconsent, kinds
+    )
+
+
+def consent_origin(item: Evidence) -> str:
+    return "cmp-bulk-import" if item.kind == CMP_BULK_IMPORT else item.source
 
 
 def subscribed_bucket(verdict: Verdict) -> str:
-    return "+".join(source for source in SOURCES if source in verdict.consent_sources)
+    return "+".join(origin for origin in CONSENT_ORIGINS if origin in verdict.consent_origins)
 
 
 def relay_import_row(email: str, verdict: Verdict) -> dict[str, str] | None:
     if verdict.status == "no_evidence":
         return None
-    tags = [f"consent-{source}" for source in SOURCES if source in verdict.consent_sources]
+    tags = [f"consent-{origin}" for origin in CONSENT_ORIGINS if origin in verdict.consent_origins]
     if verdict.status == "subscribed":
         return {
             "email": email,
@@ -777,6 +826,7 @@ def run(
             1 for e in subscribed if {"cmp", "relay"} <= verdicts[e].consent_sources
         ),
         "cmp_only": subscribed_by_source.get("cmp", 0),
+        "cmp_bulk_import_only": subscribed_by_source.get("cmp-bulk-import", 0),
         "relay_only": subscribed_by_source.get("relay", 0),
         "mailchimp_only": subscribed_by_source.get("mailchimp", 0),
         "site_only": subscribed_by_source.get("site", 0),
@@ -840,10 +890,23 @@ def run(
         json.dumps({"applied": apply, **changes}, indent=2, sort_keys=True) + "\n",
     )
 
+    bulk = [v for v in verdicts.values() if CMP_BULK_IMPORT in v.kinds]
+    bulk_only = [v for v in bulk if v.consent_origins == {"cmp-bulk-import"}]
+    bulk_report = {
+        "addresses": len(bulk),
+        "subscribed": sum(1 for v in bulk if v.status == "subscribed"),
+        "added_by_bulk_import_alone": sum(1 for v in bulk_only if v.status == "subscribed"),
+        "kept_out_by_opt_out": sum(1 for v in bulk if v.status in {"unsubscribed", "suppressed"}),
+        "kept_out_by_opt_out_without_other_consent": sum(
+            1 for v in bulk_only if v.status in {"unsubscribed", "suppressed"}
+        ),
+    }
+
     report: dict[str, Any] = {
         "applied": apply,
         "inputs": ledger.inputs,
         "buckets": summary,
+        "cmp_bulk_import": bulk_report,
         "status": dict(sorted(status_counts.items())),
         "subscribed_by_consent_sources": dict(sorted(subscribed_by_source.items())),
         "opt_outs_by_source_and_kind": dict(sorted(opt_out_kind_by_source.items())),

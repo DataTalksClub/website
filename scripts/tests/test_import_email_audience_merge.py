@@ -17,6 +17,7 @@ from scripts.prod import import_email_audience_merge as merge
 
 T0 = datetime(2026, 1, 1, tzinfo=UTC)
 T1 = datetime(2026, 6, 1, tzinfo=UTC)
+BULK_AT = datetime(2026, 8, 25, 8, 50, tzinfo=UTC)
 
 
 def _cmp_export(path: Path, registrations: list[tuple], events: list[tuple] | None = None) -> None:
@@ -26,7 +27,8 @@ def _cmp_export(path: Path, registrations: list[tuple], events: list[tuple] | No
         CREATE TABLE courses_registrationcampaign (id INTEGER PRIMARY KEY, slug TEXT);
         CREATE TABLE courses_courseregistration (
             id INTEGER PRIMARY KEY, email TEXT, email_normalized TEXT,
-            accepted_newsletter BOOL, email_confirmed BOOL, created_at TEXT, campaign_id INT);
+            accepted_newsletter BOOL, email_confirmed BOOL, created_at TEXT, campaign_id INT,
+            source TEXT);
         CREATE TABLE data_datamailercontactevent (
             id INTEGER PRIMARY KEY, email TEXT, event_type TEXT, occurred_at TEXT, audience TEXT);
         CREATE TABLE accounts_customuser (id INTEGER PRIMARY KEY, email TEXT);
@@ -35,9 +37,12 @@ def _cmp_export(path: Path, registrations: list[tuple], events: list[tuple] | No
     )
     connection.executemany(
         "INSERT INTO courses_courseregistration "
-        "(email, email_normalized, accepted_newsletter, email_confirmed, created_at, campaign_id) "
-        "VALUES (?, ?, ?, ?, ?, 1)",
-        [(e, e.lower(), a, c, at) for e, a, c, at in registrations],
+        "(email, email_normalized, accepted_newsletter, email_confirmed, created_at, campaign_id, "
+        "source) VALUES (?, ?, ?, ?, ?, 1, ?)",
+        [
+            (e, e.lower(), a, c, at, *rest) if rest else (e, e.lower(), a, c, at, "")
+            for e, a, c, at, *rest in registrations
+        ],
     )
     connection.executemany(
         "INSERT INTO data_datamailercontactevent (email, event_type, occurred_at, audience) "
@@ -135,6 +140,49 @@ class DecideTests(SimpleTestCase):
     def test_neutral_evidence_is_never_consent(self) -> None:
         for kind in merge.NEUTRAL_KINDS:
             self.assertEqual(merge.decide([merge.Evidence("cmp", kind, T0)]).status, "no_evidence")
+
+    def test_a_bulk_import_row_is_consent_kept_apart_from_form_consent(self) -> None:
+        bulk = merge.Evidence("cmp", merge.CMP_BULK_IMPORT, BULK_AT)
+        verdict = merge.decide([bulk])
+        self.assertEqual(verdict.status, "subscribed")
+        self.assertEqual(verdict.consent_origins, {"cmp-bulk-import"})
+        row = merge.relay_import_row("a@example.invalid", verdict)
+        assert row is not None
+        self.assertEqual(row["tags"], "consent-cmp-bulk-import")
+        both = merge.decide([bulk, merge.Evidence("cmp", merge.CONSENT, T1)])
+        row = merge.relay_import_row("a@example.invalid", both)
+        assert row is not None
+        self.assertEqual(row["tags"], "consent-cmp;consent-cmp-bulk-import")
+
+    def test_a_bulk_row_and_a_later_mailchimp_unsubscribe_stays_out(self) -> None:
+        verdict = merge.decide(
+            [
+                merge.Evidence("cmp", merge.CMP_BULK_IMPORT, BULK_AT),
+                merge.Evidence("mailchimp", merge.UNSUBSCRIBED, datetime(2026, 10, 1, tzinfo=UTC)),
+            ]
+        )
+        self.assertEqual(verdict.status, "unsubscribed")
+        row = merge.relay_import_row("a@example.invalid", verdict)
+        assert row is not None
+        self.assertEqual(row["subscription_status"], "unsubscribed")
+
+    def test_a_bulk_rows_import_time_is_not_consent_after_an_opt_out(self) -> None:
+        verdict = merge.decide(
+            [
+                merge.Evidence("cmp", merge.CMP_BULK_IMPORT, BULK_AT),
+                merge.Evidence("mailchimp", merge.UNSUBSCRIBED, T1),
+            ]
+        )
+        self.assertEqual(verdict.status, "unsubscribed")
+        self.assertFalse(verdict.reconsent_after_opt_out)
+
+    def test_only_the_bulk_imports_rows_without_the_box_are_bulk_consent(self) -> None:
+        self.assertTrue(merge.is_cmp_bulk_import(0, "", BULK_AT))
+        self.assertTrue(merge.is_cmp_bulk_import(0, None, BULK_AT))
+        self.assertFalse(merge.is_cmp_bulk_import(1, "", BULK_AT))  # form consent already
+        self.assertFalse(merge.is_cmp_bulk_import(0, "xsell", BULK_AT))  # a cross-sell copy
+        self.assertFalse(merge.is_cmp_bulk_import(0, "", T1))  # not the import
+        self.assertFalse(merge.is_cmp_bulk_import(0, "", None))
 
     def test_an_unsubscribed_row_never_asks_relay_to_resubscribe(self) -> None:
         verdict = merge.decide(
@@ -336,9 +384,13 @@ class MergeRunTests(TestCase):
             [
                 ("both@example.invalid", 1, 1, "2026-08-25 05:56:48.630321+00"),
                 ("cmponly@example.invalid", 1, 1, "2026-08-25 05:56:48+00"),
-                ("nobox@example.invalid", 0, 1, "2026-08-25 05:56:48+00"),
+                ("nobox@example.invalid", 0, 1, "2026-09-02 10:00:00+00"),
+                ("xsell@example.invalid", 0, 1, "2026-08-25 05:56:48+00", "xsell"),
                 ("unconfirmed@example.invalid", 1, 0, "2026-08-25 05:56:48+00"),
                 ("reconsent@example.invalid", 1, 1, "2026-09-01 00:00:00+00"),
+                ("bulk@example.invalid", 0, 1, "2026-08-25 08:50:48.1933+00"),
+                ("bulkout@example.invalid", 0, 1, "2026-08-25 08:50:48+00"),
+                ("bulkunconfirmed@example.invalid", 0, 0, "2026-08-25 08:50:48+00"),
             ],
             [
                 (
@@ -359,7 +411,7 @@ class MergeRunTests(TestCase):
         _mailchimp(
             self.mailchimp,
             subscribed=["mconly@example.invalid", "cmpbounce@example.invalid"],
-            unsubscribed=["reconsent@example.invalid"],
+            unsubscribed=["reconsent@example.invalid", "bulkout@example.invalid"],
             cleaned=["cleaned@example.invalid"],
         )
         self.relay = self.tmp / "relay"
@@ -453,15 +505,33 @@ class MergeRunTests(TestCase):
         self.assertEqual(buckets["relay_only"], 1)
         self.assertEqual(buckets["mailchimp_only"], 1)
         self.assertEqual(buckets["site_only"], 1)
-        # reconsent: Mailchimp unsubscribe beats the later CMP registration.
-        self.assertEqual(buckets["unsubscribed_somewhere"], 1)
+        self.assertEqual(buckets["cmp_bulk_import_only"], 1)
+        # reconsent: Mailchimp unsubscribe beats the later CMP registration;
+        # bulkout: the Mailchimp unsubscribe beats the bulk import.
+        self.assertEqual(buckets["unsubscribed_somewhere"], 2)
         # cleaned (Mailchimp), cmpbounce (CMP), complaint (Relay); the load test is ignored.
         self.assertEqual(buckets["bounced_or_complained"], 3)
-        # reconsent and cmpbounce had consent in a source other than the opt-out's.
-        self.assertEqual(buckets["conflicting"], 2)
+        # reconsent, bulkout and cmpbounce had consent in a source other than the opt-out's.
+        self.assertEqual(buckets["conflicting"], 3)
+        # The bulk import's time is not a consent time, so bulkout is not counted.
         self.assertEqual(report["conflicts"]["consent_newer_than_latest_opt_out"], 1)
-        # nobox, unconfirmed, pending.
-        self.assertEqual(buckets["no_consent_evidence"], 3)
+        # nobox (a later no-box row), xsell (a cross-sell copy), unconfirmed,
+        # bulkunconfirmed (the unconfirmed-address rule applies to bulk rows), pending.
+        self.assertEqual(buckets["no_consent_evidence"], 5)
+        self.assertEqual(
+            report["cmp_bulk_import"],
+            {
+                "addresses": 2,
+                "subscribed": 1,
+                "added_by_bulk_import_alone": 1,
+                "kept_out_by_opt_out": 1,
+                "kept_out_by_opt_out_without_other_consent": 1,
+            },
+        )
+        cmp_inputs = report["inputs"]["cmp"]
+        self.assertEqual(cmp_inputs["registrations_cmp_bulk_import"], 2)
+        self.assertEqual(cmp_inputs["registrations_cmp_bulk_import_unconfirmed_email"], 1)
+        self.assertEqual(cmp_inputs["registrations_cmp_registration_without_box"], 2)
 
     def test_dry_run_writes_no_account_and_apply_is_idempotent(self) -> None:
         dry = self._run(apply=False, name="dry")
@@ -507,8 +577,14 @@ class MergeRunTests(TestCase):
                 "relayonly@example.invalid",
                 "mconly@example.invalid",
                 "sitedecided@example.invalid",  # a member's own stamped "yes"
+                "bulk@example.invalid",  # the 2026-08-25 bulk import
             },
         )
+        tags = {r["email"]: r["tags"] for r in rows}
+        self.assertEqual(tags["bulk@example.invalid"], "consent-cmp-bulk-import")
+        self.assertEqual(tags["cmponly@example.invalid"], "consent-cmp")
+        bulkout = next(r for r in rows if r["email"] == "bulkout@example.invalid")
+        self.assertEqual(bulkout["subscription_status"], "unsubscribed")
         changes = json.loads((out / "site-account-changes.json").read_text())
         self.assertEqual(changes["to_true"], [self.cmponly.pk])
 
