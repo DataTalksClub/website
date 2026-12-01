@@ -221,40 +221,85 @@ _PODWIKI_EXACT_REDIRECTS = {
     "course-wiki": "/wiki",
     "search": "/wiki",
     "graph": "/wiki/graph",
+    "graph.html": "/wiki/graph",
     "graph/graph.json": "/wiki/graph/graph.json",
     "search/search-corpus.json": "/wiki/search-corpus.json",
     "feed.xml": "/wiki/feed.xml",
     "sitemap.xml": "/wiki/sitemap.xml",
     "robots.txt": "/wiki/robots.txt",
     "special-pages": "/wiki/special-pages",
+    **{
+        key: f"/wiki/special-pages/{category}"
+        for category in WIKI_SPECIAL_CATEGORIES
+        for key in (category, f"{category}-page")
+    },
 }
+
+_PODWIKI_WIKI_PREFIXES = (
+    "wiki/",
+    "course-wiki/",
+    *(f"{category}/" for category in WIKI_SPECIAL_CATEGORIES),
+)
+
+
+def _podwiki_podcast_target(slug: str) -> str | None:
+    """Resolve a legacy ``/podwiki/podcasts/<slug>`` to its canonical episode path."""
+
+    if not slug:
+        return None
+    record = catalogue.podcast(slug)
+    if record is not None:
+        return str(record["public_path"])
+    for candidate in catalogue.podcasts():
+        public_tail = str(candidate["public_path"]).rsplit("/", 1)[-1].split("-", 1)[-1]
+        if public_tail == slug:
+            return str(candidate["public_path"])
+    return None
+
+
+def _podwiki_target(normalized: str) -> str:
+    """Resolve a normalized ``/podwiki/<rest>`` path to its canonical target."""
+
+    exact = _PODWIKI_EXACT_REDIRECTS.get(normalized)
+    if exact is not None:
+        return exact
+    if normalized.startswith("special-pages/"):
+        category = normalized.removeprefix("special-pages/")
+        return (
+            f"/wiki/special-pages/{category}"
+            if category in WIKI_SPECIAL_CATEGORIES
+            else "/wiki/special-pages"
+        )
+    if normalized.startswith("podcasts/"):
+        target = _podwiki_podcast_target(normalized.removeprefix("podcasts/"))
+        return target if target is not None else "/wiki"
+    if normalized.startswith("people/"):
+        slug = normalized.removeprefix("people/").removesuffix(".html")
+        record = catalogue.person(slug) if slug else None
+        return str(record["public_path"]) if record is not None else "/wiki"
+    if normalized.startswith("books/"):
+        slug = normalized.removeprefix("books/").removesuffix(".html")
+        record = catalogue.book(slug) if slug else None
+        if record is None and slug:
+            record = catalogue.book_at(f"/books/{slug}.html")
+        return str(record["public_path"]) if record is not None else "/wiki"
+    slug = normalized
+    for prefix in _PODWIKI_WIKI_PREFIXES:
+        if normalized.startswith(prefix):
+            slug = normalized.removeprefix(prefix)
+            break
+    page = wiki_reader.wiki_page(slug)
+    return str(page["public_path"]) if page is not None else "/wiki"
 
 
 @csrf_exempt
 def podwiki_redirect(request: HttpRequest, rest: str = "") -> HttpResponse:
-    """Redirect legacy ``/podwiki/*`` URLs to ``/wiki/*`` (or ``/wiki`` for retired pages)."""
+    """Redirect legacy ``/podwiki/*`` URLs to their matching pages (or ``/wiki``)."""
 
     if request.method not in {"GET", "HEAD"}:
         return _no_store(HttpResponseNotAllowed(("GET", "HEAD")))
     normalized = rest.strip("/")
-    target = _PODWIKI_EXACT_REDIRECTS.get(normalized)
-    if target is None:
-        if normalized.startswith("special-pages/"):
-            category = normalized.removeprefix("special-pages/")
-            target = (
-                f"/wiki/special-pages/{category}"
-                if category in WIKI_SPECIAL_CATEGORIES
-                else "/wiki/special-pages"
-            )
-        else:
-            slug = normalized
-            for prefix in ("wiki/", "course-wiki/"):
-                if normalized.startswith(prefix):
-                    slug = normalized.removeprefix(prefix)
-                    break
-            page = wiki_reader.wiki_page(slug)
-            target = page["public_path"] if page is not None else "/wiki"
-    return permanent_public_redirect(request, target=target)
+    return permanent_public_redirect(request, target=_podwiki_target(normalized))
 
 
 @require_safe
