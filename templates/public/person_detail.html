@@ -231,6 +231,12 @@
           {% if person.summary %}
             <p class="person-summary">{{ person.summary }}</p>
           {% endif %}
+          {% if person.guest_intro %}
+            <p class="person-summary">
+              {{ person.guest_intro.summary }}
+              Episode: <a class="app-link" href="{{ person.guest_intro.episode_path }}">{{ person.guest_intro.episode_title }}</a>{% if person.guest_intro.topics %}. Wiki topics: {% for topic in person.guest_intro.topics %}<a class="app-link" href="{{ topic.public_path }}">{{ topic.title }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}{% endif %}.
+            </p>
+          {% endif %}
           {% if person.groups %}
             <div class="stat-tiles stat-tiles-row person-stats">
               {% for group in person.groups %}

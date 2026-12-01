@@ -198,6 +198,16 @@ def _card_size(card: Any) -> int:
 
 
 @dataclass(frozen=True, slots=True)
+class GuestIntro:
+    """Two-sentence factual episode intro with episode and wiki links."""
+
+    summary: str
+    episode_title: str
+    episode_path: str
+    topics: tuple[Any, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class Person:
     """One profile, prepared for the page that renders it."""
 
@@ -209,10 +219,15 @@ class Person:
     links: tuple[ProfileLink, ...]
     image_path: str
     groups: tuple[ContributionGroup, ...]
+    guest_intro: GuestIntro | None = None
 
     @property
     def contribution_total(self) -> int:
         return sum(group.count for group in self.groups)
+
+    @property
+    def is_podcast_guest(self) -> bool:
+        return self.guest_intro is not None
 
 
 def _required_text(record: dict[str, Any], field: str) -> str:
@@ -469,6 +484,47 @@ def _cards(
     return tuple(index[path] for path in paths)
 
 
+def _first_sentence(text: str) -> str:
+    cleaned = " ".join(text.split()).strip()
+    if not cleaned:
+        return ""
+    for sep in (". ", "! ", "? "):
+        if sep in cleaned:
+            cleaned = cleaned.split(sep, 1)[0].strip() + sep[0]
+            break
+    if cleaned[-1] not in ".!?":
+        cleaned += "."
+    return cleaned
+
+
+def _guest_intro(name: str, groups: tuple[ContributionGroup, ...]) -> GuestIntro | None:
+    """Build a two-sentence factual intro from the guest's latest episode."""
+
+    podcast_group = next((g for g in groups if g.key == "podcast" and g.cards), None)
+    if podcast_group is None:
+        return None
+    hub_ep = podcast_group.cards[0]
+    ep = hub_ep.episode
+    s1 = (
+        f"{name} joined the DataTalks.Club podcast in Season {ep.season}, "
+        f"Episode {ep.episode} ({ep.title})."
+    )
+    raw_detail = ep.summary_paragraphs[0] if ep.summary_paragraphs else ep.description
+    s2 = _first_sentence(raw_detail)
+    if not s2 or s2.casefold() == s1.casefold():
+        if hub_ep.topics:
+            topic_names = ", ".join(topic.title for topic in hub_ep.topics[:3])
+            s2 = f"The discussion covers {topic_names}."
+        else:
+            s2 = f"The episode covers practical engineering lessons from {name}'s work."
+    return GuestIntro(
+        summary=f"{s1} {s2}",
+        episode_title=ep.title,
+        episode_path=ep.public_path,
+        topics=tuple(hub_ep.topics),
+    )
+
+
 def person_view(record: dict[str, Any], *, now: datetime | None = None) -> Person:
     """Return one profile as the value the person page renders."""
 
@@ -476,8 +532,10 @@ def person_view(record: dict[str, Any], *, now: datetime | None = None) -> Perso
     if timezone.is_naive(current):
         current = timezone.make_aware(current)
     image_path = str(record.get("image_path") or "")
+    name = _required_text(record, "title")
+    groups = _groups(record, now=current)
     return Person(
-        name=_required_text(record, "title"),
+        name=name,
         public_path=person_public_path(record),
         summary=str(record.get("summary") or ""),
         blocks=tuple(record.get("blocks", ())),
@@ -486,5 +544,6 @@ def person_view(record: dict[str, Any], *, now: datetime | None = None) -> Perso
         # A portrait the media index cannot serve is not shown at all; the page
         # never invents a stand-in face for a person.
         image_path=image_path if record.get("media_available") else "",
-        groups=_groups(record, now=current),
+        groups=groups,
+        guest_intro=_guest_intro(name, groups),
     )
