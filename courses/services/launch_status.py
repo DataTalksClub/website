@@ -8,7 +8,7 @@ from courses.models import Enrollment
 
 
 def eligible_count(row):
-    if row.channel != "email":
+    if row.channel not in {"email", "fanout"}:
         return 0
     cached = getattr(row, "launch_audience_count", None)
     if cached is not None:

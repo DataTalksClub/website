@@ -6,6 +6,7 @@ import uuid
 from community_base.kernel.services import ServiceContext
 from django.contrib import messages
 from django.shortcuts import redirect, render
+from django.urls import reverse
 
 from core.idempotency import IdempotencyConflict, IdempotencyInProgress
 from courses.services.launch_validation import LaunchError
@@ -77,15 +78,19 @@ def clean_form_payload(payload, request):
             payload.pop(name)
     if action == "send":
         payload.pop("scheduled_at", None)
-    if action in {"course_create", "assignment_save"}:
+    destinations_only = payload.pop("destinations_only", None) == "true"
+    if action == "course_create" or (action == "assignment_save" and not destinations_only):
         payload.setdefault("version_ids", [])
     if action == "assignment_save":
         payload["override_defaults"] = "override_defaults" in request.POST
         if "cohort_id" in payload:
             payload.pop("course_id", None)
             payload.pop("telegram_destination_key", None)
+            payload.pop("slack_channel_id", None)
         else:
             payload.pop("override_defaults", None)
+            if not payload.get("slack_channel_id"):
+                payload.pop("slack_channel_id", None)
     return payload
 
 
@@ -119,6 +124,10 @@ def invoke(request, key):
     except (LaunchError, IdempotencyConflict, IdempotencyInProgress, ValueError) as error:
         request.session["launch_submitted"] = safe_submitted(request)
         request.session["launch_error"] = str(error)
+    else:
+        if result.get("channel") == "fanout":
+            location = reverse("studio:course-launch-read", query={"id": result["id"]})
+            return redirect(location)
     return redirect("studio:course-launch-read")
 
 

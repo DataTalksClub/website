@@ -55,6 +55,7 @@ WRITE_ACTIONS = {
             "expected_revision",
             "override_defaults",
             "telegram_destination_key",
+            "slack_channel_id",
         },
     ),
     "timing_update": (
@@ -69,9 +70,13 @@ WRITE_ACTIONS = {
         announcements.compose,
         {"cohort_id", "version_id", "target_kind", "target_id", "context"},
     ),
+    "compose_fanout": (
+        announcements.compose_fanout,
+        {"cohort_id", "subject", "body", "image_url"},
+    ),
     "announcement_edit": (
         announcements.edit_announcement,
-        {"id", "subject", "body", "context", "expected_revision"},
+        {"id", "subject", "body", "context", "expected_revision", "image_url"},
     ),
     "approve": (announcements.approve, {"id", "expected_revision"}),
     "cancel": (announcements.cancel, {"id", "expected_revision"}),

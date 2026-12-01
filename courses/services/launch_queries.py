@@ -84,6 +84,8 @@ def filtered_rows(model, query):
         rows = model.objects.order_by("pk")
         if query.get("id"):
             rows = rows.filter(pk=query["id"])
+        if query.get("course_id") and model is AnnouncementAssignment:
+            rows = rows.filter(course_id=query["course_id"])
         if query.get("cohort_id") and model is Announcement:
             rows = rows.filter(cohort_id=query["cohort_id"])
     except (ValueError, ValidationError) as error:

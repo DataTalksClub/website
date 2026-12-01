@@ -637,6 +637,9 @@ COMMUNITY_BASE: dict[str, Any] = {
     COURSE_ANNOUNCEMENTS_ENABLED,
     COURSE_TELEGRAM_BOT_TOKEN,
     COURSE_TELEGRAM_DESTINATIONS,
+    COURSE_SLACK_DAPIER_URL,
+    COURSE_SLACK_DAPIER_TOKEN,
+    COURSE_SLACK_DAPIER_CONNECTION,
 ) = announcement_configuration(os.environ)
 
 # Provider secrets are resolved only at the Slack boundary, never persisted in content.

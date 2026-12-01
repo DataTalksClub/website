@@ -19,6 +19,9 @@ EXAMPLES = {
     "launch": "--cohort-id COHORT_UUID",
     "compose": "--cohort-id COHORT_UUID --version-id VERSION_UUID --target-kind "
     "module --target-id MODULE_ID",
+    "compose_fanout": "--cohort-id COHORT_UUID --subject 'Certificates are ready' "
+    "--body-file message.md --image-url https://example.org/course.jpg",
+    "announcement_preview": "--id ANNOUNCEMENT_UUID",
     "announcement_edit": "--id ANNOUNCEMENT_UUID --expected-revision 1 "
     "--subject Updated --body-file message.md",
     "approve": "--id ANNOUNCEMENT_UUID --expected-revision 1",
@@ -73,6 +76,8 @@ def emit_result(result, as_json):
         "id",
         "principal_id",
         "status",
+        "revision",
+        "transport_mode",
         "mode",
         "generated",
         "armed",
@@ -81,6 +86,13 @@ def emit_result(result, as_json):
     ):
         if key in result:
             print(f"{key.replace('_', ' ').title()}: {result[key]}")
+    if "destinations" in result:
+        for channel, destination in result["destinations"].items():
+            print(f"{channel}: {destination}")
+        for channel, delivery in result.get("channel_deliveries", {}).items():
+            print(f"{channel} delivery: {delivery}")
+    if result.get("image_url"):
+        print(f"Image: {result['image_url']}")
     if "preview" in result:
         print(result["preview"].get("subject", ""))
         print(result["preview"].get("body", ""))

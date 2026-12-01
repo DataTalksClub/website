@@ -4,6 +4,7 @@ from community_base.jobs.dispatch import dispatch_after_commit
 from django.utils import timezone
 
 from courses.models import Announcement, AnnouncementTemplateVersion, Cohort
+from courses.services import launch_fanout
 from courses.services.launch_context import announcement_context, preview, safe_preview
 from courses.services.launch_generation import SETTLED, propose_schedule
 from courses.services.launch_timing import owning_cohort, timing_owner
@@ -22,7 +23,7 @@ def serialize_announcement(row):
     from courses.services.launch_status import delivery_summary, eligible_count, schedule_display
     from courses.services.launch_transport import telegram_destination_reference, transport_mode
 
-    return {
+    result = {
         **schedule_display(row),
         "audience_count": eligible_count(row),
         "delivery_states": delivery_summary(row),
@@ -46,6 +47,42 @@ def serialize_announcement(row):
         "reason_code": row.reason_code,
         "preview": safe_preview(row),
     }
+
+    if row.channel == "fanout":
+        destinations = row.approved_destinations.get("preview")
+        if row.status not in SETTLED or destinations is None:
+            targets = launch_fanout.destinations(row)
+            destinations = launch_fanout.preview_destinations(row, targets)
+        result.update(
+            destinations=destinations,
+            image_url=row.image_url,
+            channel_deliveries={
+                delivery.recipient_key: {
+                    "state": delivery.state,
+                    "external_id": delivery.external_id,
+                }
+                for delivery in row.deliveries.all()
+                if delivery.recipient_key in {"email", "slack", "telegram"}
+            },
+        )
+    return result
+
+
+def compose_fanout(payload):
+    cohort = load_row(Cohort, payload["cohort_id"])
+    live_cohort(cohort)
+    row = Announcement(
+        cohort=cohort,
+        target_id=str(cohort.pk),
+        channel="fanout",
+        subject=text(payload["subject"], "subject", limit=200),
+        body=text(payload["body"], "body"),
+        image_url=launch_fanout.image_url(payload.get("image_url", "")),
+        context=announcement_context("cohort", cohort.pk),
+    )
+    preview(row)
+    row.save()
+    return serialize_announcement(row)
 
 
 def compose(payload):
@@ -94,6 +131,10 @@ def edit_announcement(payload):
     row = editable(payload)
     row.subject = text(payload["subject"], "subject", limit=200, blank=row.channel == "telegram")
     row.body = text(payload["body"], "body")
+    if "image_url" in payload:
+        if row.channel != "fanout":
+            raise LaunchError("Images are available on course fan-out announcements.")
+        row.image_url = launch_fanout.image_url(payload["image_url"])
     row.context_overrides = payload.get("context", row.context_overrides) or {}
     row.context = announcement_context(row.target_kind, row.target_id, row.context_overrides)
     if row.generated_key:
@@ -109,10 +150,17 @@ def edit_announcement(payload):
 def approve(payload):
     row = editable(payload)
     preview(row)
+    if row.channel == "fanout":
+        targets = launch_fanout.destinations(row)
+        launch_fanout.validate_destinations(row, targets)
+        row.approved_destinations = {
+            "fingerprint": launch_fanout.destination_fingerprint(targets),
+            "preview": launch_fanout.preview_destinations(row, targets),
+        }
     row.status = "approved"
     row.revision += 1
     row.approved_revision = row.revision
-    row.save(update_fields=["status", "revision", "approved_revision"])
+    row.save(update_fields=["status", "revision", "approved_revision", "approved_destinations"])
     return serialize_announcement(row)
 
 
@@ -128,6 +176,8 @@ def schedule_announcement(payload):
                 "Choose a future timestamp. Past schedules never catch up automatically."
             )
     validate_anchor(row)
+    if row.channel == "fanout":
+        approved_targets(row)
     row.status = "scheduled"
     row.scheduled_at = due
     row.reason_code = ""
@@ -144,6 +194,16 @@ def schedule_announcement(payload):
         available_at=due,
     )
     return serialize_announcement(row)
+
+
+def approved_targets(row):
+    targets = launch_fanout.destinations(row)
+    if row.approved_destinations.get("fingerprint") != launch_fanout.destination_fingerprint(
+        targets
+    ):
+        raise LaunchError("Destinations changed. Review the preview and approve again.", status=409)
+    launch_fanout.validate_destinations(row, targets, ready=True)
+    return targets
 
 
 def validate_anchor(row):

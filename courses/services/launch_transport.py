@@ -41,6 +41,7 @@ def submit_email(row):
             category_tag="course-updates",
             sender_id="courses",
         )
+    return bool(live_recipients)
 
 
 def submit_recipient(row, user, content, mode):
@@ -99,11 +100,21 @@ def telegram_request(row, delivery, destination_key):
         delivery.state = "blocked"
         delivery.save(update_fields=["state"])
         return "blocked"
+    return post_telegram(token, destination, preview(row)["body"], delivery)
+
+
+def post_telegram(token, destination, message, delivery, *, image_url=""):
+    method = "sendMessage"
+    payload = {"chat_id": destination, "text": message}
+    if image_url:
+        method = "sendPhoto"
+        payload = {"chat_id": destination, "photo": image_url, "caption": message}
     try:
         response = requests.post(
-            f"https://api.telegram.org/bot{token}/sendMessage",
-            json={"chat_id": destination, "text": preview(row)["body"]},
+            f"https://api.telegram.org/bot{token}/{method}",
+            json=payload,
             timeout=15,
+            allow_redirects=False,
         )
         result = response.json()
     except (requests.RequestException, ValueError):

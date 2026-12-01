@@ -880,6 +880,9 @@
               "override_defaults": {
                 "type": "boolean"
               },
+              "slack_channel_id": {
+                "type": "string"
+              },
               "telegram_destination_key": {
                 "type": "string"
               },
@@ -895,7 +898,6 @@
             },
             "required": [
               "action",
-              "version_ids",
               "expected_revision"
             ],
             "type": "object"
@@ -994,6 +996,34 @@
             "additionalProperties": false,
             "properties": {
               "action": {
+                "const": "compose_fanout",
+                "type": "string"
+              },
+              "body": {
+                "type": "string"
+              },
+              "cohort_id": {
+                "type": "string"
+              },
+              "image_url": {
+                "type": "string"
+              },
+              "subject": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "cohort_id",
+              "subject",
+              "body"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
                 "const": "announcement_edit",
                 "type": "string"
               },
@@ -1013,6 +1043,9 @@
                 "type": "integer"
               },
               "id": {
+                "type": "string"
+              },
+              "image_url": {
                 "type": "string"
               },
               "subject": {
