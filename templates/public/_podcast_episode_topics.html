@@ -5,11 +5,13 @@
   articles, books and events it links to (`public/_topic_reading.html`).  The guests are on the guest cards above and the
   other episodes in "Related episodes" below, so neither repeats here; no graph
   relation kind or weight is ever shown.  Past the first eight, the topics fold
-  behind "Show all" (added by script, so without JavaScript all of them show).
+  behind "Show all" past the first six (added by script, so without JavaScript
+  all of them show).  The head's topic chips and "+N more" point here (#topics).
 {% endcomment %}
 {% if connections.topics or topic_reading %}
 <section
   class="band band-lavender episode-topics"
+  id="topics"
   {% if connections.topics %}
     aria-labelledby="episode-topics-heading"
   {% else %}
@@ -19,7 +21,12 @@
 >
   <div class="shell content-shell">
     {% if connections.topics %}
-      <h2 id="episode-topics-heading">Topics in this episode</h2>
+      <div class="band-head">
+        <div>
+          <h2 id="episode-topics-heading">Topics in this episode</h2>
+          <p>The wiki pages this conversation is filed under, the strongest first.</p>
+        </div>
+      </div>
       <div class="card-grid episode-topic-grid">
         {% for topic in connections.topics %}
           <article class="event-item interactive-card interactive-lift episode-topic-card">
@@ -34,7 +41,7 @@
           </article>
         {% endfor %}
       </div>
-      {% if connections.topics|length > 8 %}
+      {% if connections.topics|length > 6 %}
         <p class="band-more">
           <button class="band-link episode-topics-more" type="button" data-episode-topics-more hidden>
             Show all {{ connections.topics|length }} topics

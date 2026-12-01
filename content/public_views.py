@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from dataclasses import replace
 from datetime import timedelta
 from functools import wraps
 from io import BytesIO
@@ -79,6 +80,7 @@ from .person_content import person_view
 from .podcast_content import (
     PlatformLink,
     episode_view,
+    link_topics,
     podcast_platform_links,
     podcast_seasons,
     related_episodes,
@@ -1426,11 +1428,45 @@ def article_detail(request: HttpRequest, slug: str) -> HttpResponse:
     )
 
 
+#: The strongest wiki topics the episode head names as chips.
+HEAD_TOPICS = 4
+
+
 def _start_seconds(request: HttpRequest) -> int | None:
     """The ``?t=`` start an episode link asks for, or None when absent or invalid."""
 
     raw = request.GET.get("t", "")
     return int(raw) if re.fullmatch(r"[0-9]{1,6}", raw) else None
+
+
+def _player_context(record: dict, episode_page, start_seconds: int | None) -> dict:
+    """What `public/_podcast_player.html` reads, for the episode and its transcript page."""
+
+    audio = episode_page.audio
+    # The player opens on the audio when its times are the chapters' (or there
+    # is no video), else on the video; its length is that source's.
+    player_mode = (
+        "audio" if audio and (audio.shares_clock or episode_page.video is None) else "video"
+    )
+    return {
+        # ``?t=<seconds>``: a chapter or transcript time's own link starts the
+        # player there (and, without JavaScript, the YouTube link).
+        "start_seconds": start_seconds,
+        # Without JavaScript, Play opens the episode on its platform (at the
+        # asked-for second on YouTube).
+        "play_href": (
+            episode_page.video.watch_url + (f"&t={start_seconds}" if start_seconds else "")
+            if episode_page.video
+            else episode_page.watch_url
+        ),
+        "player_mode": player_mode,
+        "player_duration": (
+            audio.duration_seconds
+            if player_mode == "audio" and audio
+            else (transcript_minutes(record) or 0) * 60 or None
+        ),
+        "episode_minutes": transcript_minutes(record),
+    }
 
 
 def _render_podcast_detail(request: HttpRequest, episode: dict) -> HttpResponse:
@@ -1445,7 +1481,9 @@ def _render_podcast_detail(request: HttpRequest, episode: dict) -> HttpResponse:
         else ""
     )
     events = event_index()
-    start_seconds = _start_seconds(request) if episode.get("video") else None
+    start_seconds = (
+        _start_seconds(request) if episode.get("video") or episode.get("audio_url") else None
+    )
     try:
         related_matches = wiki_content.related_episode_matches(episode)
     except ImproperlyConfigured:
@@ -1470,7 +1508,17 @@ def _render_podcast_detail(request: HttpRequest, episode: dict) -> HttpResponse:
         # unavailable state.
         episode_graph = wiki_content.unavailable_episode_graph(episode)
     connections = wiki_content.episode_connections(episode_graph, pages=wiki_reader.wiki_pages())
-    related_cards = hub_episodes(related.records, events=events)
+    # Each related episode's tags are the wiki topics it shares with this
+    # one, strongest first: the reason it is offered.
+    shared_by_slug = {match.slug: match.concepts for match in related_matches}
+    related_cards = tuple(
+        replace(card, topics=shared_by_slug[record["slug"]][:3])
+        if shared_by_slug.get(record["slug"])
+        else card
+        for record, card in zip(
+            related.records, hub_episodes(related.records, events=events), strict=True
+        )
+    )
     # The way back is the episode's own season page: "Podcast / Season 25".
     # The season route serves every season, the newest included, so the trail
     # always names a real place to land.
@@ -1502,6 +1550,9 @@ def _render_podcast_detail(request: HttpRequest, episode: dict) -> HttpResponse:
         people_by_slug=catalogue.people_by_slug(),
         resource_podcast_records=podcasts,
     )
+    topic_further = wiki_content.episode_topic_further(
+        connections.topics, pages=wiki_reader.wiki_pages()
+    )
     response = _render(
         request,
         "public/podcast_detail.html",
@@ -1516,16 +1567,7 @@ def _render_podcast_detail(request: HttpRequest, episode: dict) -> HttpResponse:
             ),
             "previous_episode": previous_episode,
             "next_episode": next_episode,
-            # ``?t=<seconds>``: a chapter or transcript time's own link starts
-            # the player there (and, without JavaScript, the YouTube link).
-            "start_seconds": start_seconds,
-            # Without JavaScript, Play opens the episode on its platform (at
-            # the asked-for second on YouTube).
-            "play_href": (
-                episode_page.video.watch_url + (f"&t={start_seconds}" if start_seconds else "")
-                if episode_page.video
-                else episode_page.watch_url
-            ),
+            **_player_context(episode, episode_page, start_seconds),
             "related": related,
             # The head's fact line: the publication date (else the recording
             # day, as the hub card dates it) and the length the transcript runs.
@@ -1533,7 +1575,23 @@ def _render_podcast_detail(request: HttpRequest, episode: dict) -> HttpResponse:
             "episode_minutes": transcript_minutes(episode),
             "related_cards": related_cards,
             "connections": connections,
-            "topic_reading": topic_reading(card.url for card in connections.reading),
+            # The show notes, with each topic's first mention linked to the
+            # wiki; and the strongest topics as the head's chips.
+            "summary_runs": link_topics(
+                episode_page.summary_paragraphs or (episode_page.description,),
+                connections.topics,
+            ),
+            "head_topics": connections.topics[:HEAD_TOPICS],
+            "more_topics": max(0, len(connections.topics) - HEAD_TOPICS),
+            # What the episode links to itself, then the books and events its
+            # strongest wiki topics point to.
+            "topic_reading": topic_reading(
+                [card.url for card in connections.reading]
+                + [item.url for item in topic_further if item.url],
+                event_titles=(
+                    item.label for item in topic_further if item.kind == "event" and not item.url
+                ),
+            ),
             "season_path": podcast_season_path(episode["season"], latest=latest_season),
             "episode_graph": episode_graph,
             "og_type": "article",
@@ -1581,6 +1639,72 @@ def podcast_detail(request: HttpRequest, season: str, episode: str, slug: str) -
     if request.path_info != record["public_path"]:
         return permanent_public_redirect(request, target=record["public_path"])
     return _render_podcast_detail(request, record)
+
+
+@csrf_exempt
+def podcast_transcript(
+    request: HttpRequest, season: str, episode: str, slug: str | None = None
+) -> HttpResponse:
+    """The episode's transcript as its own page, with the episode's player.
+
+    It answers at the episode's canonical path plus ``/transcript``; any other
+    spelling (another slug, ``/podcast/s18/e09/transcript``) redirects there.
+    """
+
+    if request.method not in {"GET", "HEAD"}:
+        return _no_store(HttpResponseNotAllowed(("GET", "HEAD")))
+    record = _podcast_by_number(season, episode)
+    page_path = f"{record['public_path']}/transcript"
+    if request.path_info != page_path:
+        return permanent_public_redirect(request, target=page_path)
+    episode_page = episode_view(record, people_by_slug=catalogue.people_by_slug())
+    if not episode_page.transcript:
+        raise Http404
+    # A transcript time's own link (``?t=``) cues the player there, as on the
+    # episode page.
+    start_seconds = (
+        _start_seconds(request) if record.get("video") or record.get("audio_url") else None
+    )
+    # "Podcast / Season 25 / <episode>": the trail stops at the episode, the
+    # page this one belongs to.
+    page_trail = trail(
+        ("Podcast", "/podcast"),
+        (f"Season {record['season']}", podcast_season_canonical_path(record["season"])),
+        (record["title"], record["public_path"]),
+        ("Transcript", page_path),
+    )
+    response = _render(
+        request,
+        "public/podcast_transcript.html",
+        path=page_path,
+        title=f"Transcript: {record['title']} — DataTalks.Club Podcast",
+        description=f"The full transcript of {record['title']}, the DataTalks.Club podcast.",
+        context={
+            "record": record,
+            "episode": episode_page,
+            **_player_context(record, episode_page, start_seconds),
+            "og_type": "article",
+            "structured_data": _json_ld(
+                {
+                    "@type": "WebPage",
+                    "url": _canonical(page_path),
+                    "name": f"Transcript: {record['title']}",
+                    "isPartOf": {
+                        "@type": "PodcastEpisode",
+                        "url": _canonical(record["public_path"]),
+                    },
+                },
+                page_trail,
+            ),
+            "breadcrumbs": page_trail,
+        },
+    )
+    response["Cache-Control"] = (
+        "no-store, max-age=0"
+        if request.META.get("QUERY_STRING", "")
+        else "max-age=0, must-revalidate"
+    )
+    return response
 
 
 @csrf_exempt

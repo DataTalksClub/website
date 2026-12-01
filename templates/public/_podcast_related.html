@@ -4,7 +4,7 @@
   The episodes are the ones the Wiki files under the same pages as this one
   (`content.wiki_content.related_episode_matches`), ranked by the shared wiki
   topics.  An episode the wiki has not filed yet falls back to the newest other
-  episodes of its season, and the lede says which of the two the reader sees.
+  episodes of its season.
 
   They are drawn as the /podcast timeline (`public/_podcast_episode_timeline.html`),
   the same block a wiki page lists its episodes with.
@@ -15,15 +15,9 @@
       <div class="band-head">
         <div>
           {% if related_cards %}
-            <h2 id="related-episodes-heading">Related episodes</h2>
+            <h2 id="related-episodes-heading">If you liked this episode</h2>
           {% else %}
             <h2 id="related-episodes-heading">Keep listening</h2>
-          {% endif %}
-          {% if related_cards and related.basis != "graph" %}
-            <p>
-              The wiki has not linked this episode to others yet, so these are the
-              newest conversations from Season {{ episode.season }}.
-            </p>
           {% endif %}
         </div>
       </div>
@@ -34,25 +28,24 @@
       {% endif %}
       {% comment %}
         The way along the catalogue: the episodes either side of this one, in
-        season and episode order, then the whole season.
+        season and episode order.  The season is the trail's to link.
       {% endcomment %}
-      <nav class="episode-pager" aria-label="Previous and next episode">
-        {% if previous_episode %}
-          <a class="episode-pager-link" rel="prev" href="{{ previous_episode.public_path }}">
-            <span class="mono-note">← Previous · S{{ previous_episode.season }} E{{ previous_episode.episode }}</span>
-            <span class="episode-pager-title">{{ previous_episode.title }}</span>
-          </a>
-        {% endif %}
-        {% if next_episode %}
-          <a class="episode-pager-link episode-pager-next" rel="next" href="{{ next_episode.public_path }}">
-            <span class="mono-note">Next · S{{ next_episode.season }} E{{ next_episode.episode }} →</span>
-            <span class="episode-pager-title">{{ next_episode.title }}</span>
-          </a>
-        {% endif %}
-      </nav>
-      <p class="band-more">
-        <a class="band-link" href="{{ season_path }}">all of season {{ episode.season }} →</a>
-      </p>
+      {% if previous_episode or next_episode %}
+        <nav class="episode-pager" aria-label="Previous and next episode">
+          {% if previous_episode %}
+            <p class="episode-pager-item">
+              <span class="episode-pager-label">← Previous episode</span>
+              <a class="band-link episode-pager-title" rel="prev" href="{{ previous_episode.public_path }}">{{ previous_episode.title }}</a>
+            </p>
+          {% endif %}
+          {% if next_episode %}
+            <p class="episode-pager-item episode-pager-next">
+              <span class="episode-pager-label">Next episode →</span>
+              <a class="band-link episode-pager-title" rel="next" href="{{ next_episode.public_path }}">{{ next_episode.title }}</a>
+            </p>
+          {% endif %}
+        </nav>
+      {% endif %}
     </div>
   </section>
 {% endif %}

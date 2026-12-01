@@ -276,6 +276,29 @@ class VideoEmbed:
         return "YouTube"
 
 
+#: Where an episode's audio file may be played from: the podcast host's feed
+#: links (``anchor.fm``), which redirect to its CDN.  Both are in the page's
+#: ``media-src`` (``core.middleware``); any other host is not played.
+AUDIO_HOSTS = frozenset({"anchor.fm"})
+#: How far the audio's length may sit from the transcript's last time for the
+#: two to share one clock.  The recent episodes publish the recording as it
+#: is (the audio runs 0-40 s past the last transcript line); the older ones
+#: published an edit several minutes shorter, whose times the chapters and
+#: transcript (timed on the video) do not match.
+AUDIO_CLOCK_SLACK = (-30, 90)
+
+
+@dataclass(frozen=True, slots=True)
+class AudioSource:
+    """The episode's own audio file, from the show's RSS feed."""
+
+    url: str
+    duration_seconds: int | None
+    #: True when the chapter and transcript times hold for this file, so
+    #: seeking the audio to a chapter lands on it.
+    shares_clock: bool
+
+
 @dataclass(frozen=True, slots=True)
 class SpotifyEmbed:
     """A Spotify episode embed derived from an allowlisted source link."""
@@ -340,6 +363,7 @@ class Episode:
     resources: tuple[EpisodeResource, ...] = ()
     video: VideoEmbed | None = None
     spotify: SpotifyEmbed | None = None
+    audio: AudioSource | None = None
     transcript: tuple[TranscriptEntry, ...] = ()
     timestamp_entries: tuple[TimestampEntry, ...] = ()
     summary_paragraphs: tuple[str, ...] = ()
@@ -924,6 +948,27 @@ def _timestamp_entries(
     return tuple(timed)
 
 
+def _audio_source(record: dict[str, Any]) -> AudioSource | None:
+    url = record.get("audio_url")
+    if not isinstance(url, str) or not url:
+        return None
+    parsed = urlsplit(url)
+    if parsed.scheme != "https" or (parsed.hostname or "").casefold() not in AUDIO_HOSTS:
+        return None
+    duration = record.get("duration_seconds")
+    duration = duration if isinstance(duration, int) and not isinstance(duration, bool) else None
+    seconds = [
+        entry["sec"]
+        for entry in record.get("transcript") or ()
+        if isinstance(entry, dict)
+        and isinstance(entry.get("sec"), (int, float))
+        and not isinstance(entry.get("sec"), bool)
+    ]
+    low, high = AUDIO_CLOCK_SLACK
+    shares_clock = bool(duration and seconds and low <= duration - max(seconds) <= high)
+    return AudioSource(url=url, duration_seconds=duration, shares_clock=shares_clock)
+
+
 def episode_view(
     record: dict[str, Any],
     *,
@@ -956,6 +1001,7 @@ def episode_view(
         resources=_resources(record, podcast_records=resource_podcast_records),
         video=video,
         spotify=_spotify_embed(record),
+        audio=_audio_source(record),
         transcript=transcript,
         timestamp_entries=_timestamp_entries(transcript) if transcript else (),
         summary_paragraphs=_summary_paragraphs(record),
@@ -1075,3 +1121,55 @@ def season_episodes(records: tuple[dict[str, Any], ...]) -> tuple[Episode, ...]:
     # Detail/navigation composition receives the complete catalogue and performs
     # canonical resource normalization there.
     return tuple(episode_view(record, include_transcript=False) for record in records)
+
+
+@dataclass(frozen=True, slots=True)
+class LinkedText:
+    """A run of show-notes text, linked to a wiki topic when ``url`` is set."""
+
+    text: str
+    url: str = ""
+
+
+def link_topics(
+    paragraphs: tuple[str, ...], topics: tuple[Any, ...], *, minimum: int = 4
+) -> tuple[tuple[LinkedText, ...], ...]:
+    """Split the summary so each topic's first mention links to its wiki page.
+
+    ``topics`` carry ``title`` and ``url`` (strongest first).  A topic is
+    linked once, at its first whole-word, case-insensitive mention; a mention
+    inside one already linked is left alone, and titles shorter than
+    ``minimum`` characters are never matched.  Text is returned as plain runs
+    the template escapes, so no markup is built here.
+    """
+
+    wanted = [
+        (topic.title, topic.url)
+        for topic in topics
+        if getattr(topic, "url", "") and len(getattr(topic, "title", "")) >= minimum
+    ]
+    linked: set[str] = set()
+    result = []
+    for paragraph in paragraphs:
+        spans: list[tuple[int, int, str]] = []
+        for title, url in wanted:
+            if url in linked:
+                continue
+            match = re.search(rf"(?<!\w){re.escape(title)}(?!\w)", paragraph, re.IGNORECASE)
+            if match is None or any(
+                match.start() < end and start < match.end() for start, end, _ in spans
+            ):
+                continue
+            spans.append((match.start(), match.end(), url))
+            linked.add(url)
+        runs: list[LinkedText] = []
+        at = 0
+        for start, end, url in sorted(spans):
+            if start > at:
+                runs.append(LinkedText(paragraph[at:start]))
+            runs.append(LinkedText(paragraph[start:end], url))
+            at = end
+        if at < len(paragraph):
+            runs.append(LinkedText(paragraph[at:]))
+        result.append(tuple(runs))
+    return tuple(result)

@@ -293,7 +293,7 @@ class BorderTokenTests(SimpleTestCase):
         # so it has no Search button to be drawn with.
         self.assertEqual(
             public_search_boxes,
-            ["templates/core/_search_row.html", "templates/public/podcast_detail.html"],
+            ["templates/core/_search_row.html", "templates/public/podcast_transcript.html"],
         )
 
     def test_the_newsletter_signup_is_the_search_fields_pairing(self):

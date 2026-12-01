@@ -20,13 +20,14 @@ from content.podcast_content import (
     Guest,
     _spotify_creator_embed,
     episode_view,
+    link_topics,
     listening_platform_phrase,
     ordered_podcasts,
     podcast_seasons,
     published_display,
     season_episodes,
 )
-from content.podcast_hub import guest_cards, guest_role, podcast_season_path
+from content.podcast_hub import guest_cards, podcast_season_path
 from core.seo import validated_canonical_url
 
 AI_PRODUCTION_SLUG = "s24e06-how-to-build-ai-that-actually-ships-in-production"
@@ -475,12 +476,14 @@ class PodcastEpisodeParityTests(TestCase):
         for heading_id in (
             "overview-heading",
             "timestamps-heading",
-            "transcript-heading",
             "guest-bios-heading",
             "related-episodes-heading",
         ):
             self.assertContains(response, f'id="{heading_id}"')
-        self.assertContains(response, 'id="podcast-video-facade"')
+        # The transcript is its own page; the episode links to it.
+        self.assertNotContains(response, 'id="transcript-heading"')
+        self.assertContains(response, f'href="{record["public_path"]}/transcript"')
+        self.assertContains(response, 'id="episode-player"')
         self.assertContains(response, 'href="?t=0"')
         self.assertNotIn('property="article:published_time"', body)
         match = re.search(
@@ -518,19 +521,19 @@ class PodcastEpisodeParityTests(TestCase):
         hero_html = body[hero_start:about_start]
 
         self.assertIn(escape(view.title), hero_html)
-        self.assertIn(view.season_episode, hero_html)
+        # The trail names the season; the fact line names only the episode.
+        self.assertIn(f"Episode {view.episode}", hero_html)
+        self.assertNotIn(view.season_episode, hero_html)
         self.assertIn(escape(view.guests[0].name), hero_html)
         self.assertIn('class="person-chips episode-guests"', hero_html)
         self.assertNotIn(escape(view.description), hero_html)
-        self.assertLess(hero_html.index("episode-guests"), hero_html.index("player-frame"))
-        self.assertIn('id="podcast-video-facade"', hero_html)
-        self.assertEqual(body.count("cta-primary episode-play-button"), 1)
-        self.assertEqual(hero_html.count("cta-primary"), 1)
-        self.assertIn("Play episode", hero_html)
+        self.assertLess(hero_html.index("episode-guests"), hero_html.index("episode-player"))
+        # The player bar's one play control, named for the episode.
+        self.assertEqual(body.count("data-player-play\n"), 1)
+        self.assertIn(f'aria-label="Play {escape(view.title)}"', hero_html)
         # The title is printed once, as the h1: no poster repeats it.
         self.assertNotIn("<img", hero_html.split("episode-guests", 1)[1].split("</div>", 1)[1])
         self.assertNotIn("/poster", body.split("</head>", 1)[1])
-        self.assertNotIn("guest-card-portrait", body)
 
     def test_the_other_platforms_are_one_quiet_line_under_the_player(self) -> None:
         representative = self.representative()
@@ -547,11 +550,17 @@ class PodcastEpisodeParityTests(TestCase):
             response = self.client.get(record["public_path"])
         body = response.content.decode()
 
-        line = re.search(r'<p class="episode-elsewhere" data-platform-links>.*?</p>', body, re.S)
+        line = re.search(
+            r'<span class="podcast-listen" data-platform-links>.*?episode-transcript-link',
+            body,
+            re.S,
+        )
         assert line is not None
         markup = line.group(0)
         self.assertIn("Also on", markup)
         self.assertNotIn("pill-button", markup)
+        # Each platform as the episode cards list it: its mark and its name.
+        self.assertIn("podcast-platform-icon", markup)
         self.assertEqual(
             re.findall(r'data-podcast-platform="([a-z_]+)"', markup),
             [link.provider for link in view.listener_platform_links],
@@ -570,16 +579,16 @@ class PodcastEpisodeParityTests(TestCase):
         self.assertNotIn('role="tab"', body)
         self.assertNotIn("episode-tab", body)
         positions = []
-        for section_id in ("overview", "timestamps", "guests", "transcript"):
+        for section_id in ("overview", "timestamps", "guests"):
             match = re.search(rf'<section id="{section_id}"[^>]*>', body)
             self.assertIsNotNone(match, section_id)
             assert match is not None
             self.assertNotIn("hidden", match.group(0))
             positions.append(match.start())
         self.assertEqual(positions, sorted(positions))
-        # The transcript is one native fold, closed until the reader opens it.
-        self.assertRegex(body, r'<details class="faq-fold" data-transcript-fold>')
-        self.assertIn('id="transcript-heading" class="faq-question-title"', body)
+        # The transcript is its own page, not a fold on this one.
+        self.assertNotIn('<section id="transcript"', body)
+        self.assertNotIn("data-transcript-fold", body)
 
     def test_chapters_fold_past_eight_only_with_script(self) -> None:
         record = self.representative()
@@ -642,6 +651,7 @@ class PodcastEpisodeParityTests(TestCase):
             "public/podcast_detail.html",
             {
                 "episode": view,
+                "summary_runs": link_topics(view.summary_paragraphs or (view.description,), ()),
                 "guest_cards": guest_cards(view.guests),
                 "record": record,
                 "previous_episode": None,
@@ -675,37 +685,31 @@ class PodcastEpisodeParityTests(TestCase):
             body.index('<section id="timestamps"'), body.index('id="guest-bios-heading"')
         )
 
-    def test_each_guest_is_a_card_with_role_bio_and_icon_links(self) -> None:
+    def test_each_guest_is_the_shared_about_block_with_bio_and_icon_links(self) -> None:
         record = self.representative()
         body = self.render_record(record)
         overview_start = body.index('<section id="guests"')
         overview_html = body[overview_start : body.index("</section>", overview_start)]
         guest = episode_view(record, people_by_slug=catalogue.people_by_slug()).guests[0]
 
-        self.assertEqual(overview_html.count("data-guest-card"), len(record["guest_profiles"]))
-        # The heading names a lone guest and their chip in the head links the
-        # profile, so the card names them again only when there are several.
-        if len(record["guest_profiles"]) > 1:
-            self.assertIn(f'<a href="{guest.public_path}">{escape(guest.name)}</a>', overview_html)
-        else:
-            self.assertNotIn("guest-card-name", overview_html)
-        # The role line is the one the podcast hub's person chips carry, read
-        # from the bio; this bio does not open with "<Name> is a …", so none.
-        self.assertEqual(guest_role(guest.summary), "")
-        self.assertNotIn("guest-card-role", overview_html)
+        # Each guest is the shared "About" block an event's speakers use too:
+        # no card, the face from the shared chip, the bio in full.
+        self.assertEqual(
+            overview_html.count('<article class="person-about">'), len(record["guest_profiles"])
+        )
+        self.assertNotIn("guest-card", overview_html)
+        self.assertIn("person-chip-portrait", overview_html)
         self.assertIn(escape(guest.summary), overview_html)
-        # "Read more" is script-revealed: without JavaScript the full bio shows.
-        self.assertRegex(overview_html, r"data-guest-bio-more\s+hidden")
+        # No "Read more": the guest's own section lets the bio read.
+        self.assertNotIn("Read more", overview_html)
         for link in guest.profile_links:
             with self.subTest(link=link.label):
-                self.assertIn(f'href="{link.url}"', overview_html)
-                # Each link says where it goes, in words.
+                # Each link says where it goes, in words, after the site's mark.
                 self.assertRegex(
                     overview_html,
-                    rf'(?s)href="{re.escape(link.url)}"[^>]*>\s*(?:<svg.*?</svg>\s*)?'
-                    rf"<span>{re.escape(link.label)}</span>",
+                    rf'(?s)<a class="band-link" href="{re.escape(link.url)}"[^>]*>\s*'
+                    rf"(?:<svg.*?</svg>\s*)?{re.escape(link.label)}<span",
                 )
-        self.assertNotIn('class="band-link" href="/people', overview_html)
 
     def test_a_guest_card_names_the_role_and_marks_each_link(self) -> None:
         (card,) = guest_cards(
@@ -750,7 +754,7 @@ class PodcastEpisodeParityTests(TestCase):
         self.assertTrue(text.startswith(view.title + "\n"))
         spoken = next(entry for entry in view.transcript if entry.line)
         self.assertIn(spoken.line, text)
-        page = self.client.get(record["public_path"]).content.decode()
+        page = self.client.get(record["public_path"] + "/transcript").content.decode()
         self.assertIn(f'href="{record["public_path"]}/transcript.txt"', page)
 
     def test_timestamps_are_topic_markers_separate_from_transcript_body(self) -> None:
@@ -773,7 +777,9 @@ class PodcastEpisodeParityTests(TestCase):
             len(view.timestamp_entries),
         )
         self.assertNotIn(view.transcript[2].line, timestamp_markup)
-        self.assertIn(view.transcript[2].line, body[body.index('<section id="transcript"') :])
+        transcript_page = self.client.get(record["public_path"] + "/transcript").content.decode()
+        self.assertIn(view.transcript[2].line, transcript_page)
+        self.assertNotIn(view.transcript[2].line, body)
 
     def test_checked_detail_renders_with_internal_resource(self) -> None:
         internal_resource_record = _episode("synthetic-episode-s24e01")
@@ -909,21 +915,10 @@ class PodcastEpisodeParityTests(TestCase):
             response = self.client.get(synthetic["public_path"])
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'data-video-provider="spotify"')
-        # Like YouTube, the Spotify player is built in place on Play: the
-        # embed address rides on the frame, and no frame loads with the page.
-        self.assertContains(
-            response,
-            'data-video-embed="https://creators.spotify.com/pod/profile/synthetic-creator/embed/'
-            "episodes/Synthetic-Spotify-Creator-Episode-e0"
-            '"',
-        )
-        self.assertContains(
-            response,
-            'data-video-title="Listen to Synthetic Spotify Creator Episode on Spotify"',
-        )
+        # With no audio file and no video there is no player to draw, and no
+        # frame loads with the page.
+        self.assertNotContains(response, 'id="episode-player"')
         self.assertNotContains(response, "<iframe")
-        self.assertContains(response, "Audio unavailable.")
 
     def test_s24e05_youtube_player_uses_the_stored_watch_url_identity(self) -> None:
         source = self.representative()
@@ -938,8 +933,6 @@ class PodcastEpisodeParityTests(TestCase):
             "https://www.youtube-nocookie.com/embed/aaaaaaaaaaa?enablejsapi=1&rel=0",
         )
         response = self.client.get(source["public_path"])
-        self.assertContains(response, 'data-video-provider="youtube"')
-        self.assertContains(response, f'data-video-id="{view.video.video_id}"')
         self.assertContains(
             response, f'data-video-embed="{view.video.embed_url.replace("&", "&amp;")}"'
         )
@@ -1038,42 +1031,34 @@ class PodcastEpisodeParityTests(TestCase):
         body = response.content.decode()
 
         self.assertEqual(response.status_code, 200)
-        facade = re.search(r'<a\s+id="podcast-video-facade".*?</a>', body, re.S)
-        assert facade is not None
-        markup = facade.group(0)
+        play = re.search(r'<a\s+class="player-play[^"]*".*?</a>', body, re.S)
+        assert play is not None
+        markup = play.group(0)
         self.assertIn(f'href="{view.video.watch_url}"', markup)
+        self.assertIn(f'aria-label="Play {conditional_escape(view.title)}"', markup)
         self.assertNotIn("<img", markup)
         self.assertNotIn("/images/podcast/poster.jpg", body.split("</head>", 1)[1])
-        self.assertIn(
-            f'<span class="sr-only">Play {conditional_escape(view.title)} on YouTube</span>',
-            markup,
-        )
-        self.assertIn('data-video-state="idle"', body)
-        self.assertIn('data-video-start=""', body)
+        self.assertIn('data-start=""', body)
         # No YouTube frame, thumbnail host or script is requested before the click.
         self.assertNotIn("<iframe", body)
         for host in ("i.ytimg.com", "img.youtube.com", "youtube.com/iframe_api"):
             self.assertNotIn(host, body)
 
         cued_body = cued.content.decode()
-        self.assertIn('data-video-start="95"', cued_body)
+        self.assertIn('data-start="95"', cued_body)
         self.assertIn(f'href="{view.video.watch_url}&amp;t=95"', cued_body)
         self.assertEqual(cued.headers["Cache-Control"], "no-store, max-age=0")
-        self.assertIn('data-video-start=""', junk.content.decode())
+        self.assertIn('data-start=""', junk.content.decode())
 
-    def test_player_fallback_is_a_failure_state_never_a_loading_state(self) -> None:
-        """The "unavailable" note only ever follows a reported error."""
+    def test_player_controls_are_revealed_by_script_only(self) -> None:
+        """Without JavaScript the bar is a link to the episode, not dead controls."""
 
-        source = (REPOSITORY_ROOT / "templates/public/podcast_detail.html").read_text(
-            encoding="utf-8"
-        )
-        selectors = re.findall(r"([^{}]*)\{[^{}]*display:\s*flex", source)
-        fallback_rules = [rule for rule in selectors if ".episode-video-fallback" in rule]
-        self.assertTrue(fallback_rules)
-        for rule in fallback_rules:
-            self.assertIn('[data-video-state="unavailable"]', rule)
-            self.assertNotIn(":not(", rule)
-            self.assertNotIn("no-js", rule)
+        record = self.representative()
+        body = self.client.get(record["public_path"]).content.decode()
+        player = body[body.index('id="episode-player"') :]
+        player = player[: player.index("data-player-video")]
+        self.assertRegex(player, r"data-player-scrub[^>]*\shidden")
+        self.assertRegex(player, r"data-player-speed[^>]*\shidden")
 
     def test_valid_video_without_artwork_omits_the_redundant_artwork_and_social_image(
         self,
@@ -1096,12 +1081,11 @@ class PodcastEpisodeParityTests(TestCase):
 
         body = response.content.decode()
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'id="podcast-video-facade"')
-        # The player already fills the visual slot artwork would take, so a
-        # video-present episode with no image shows no separate artwork note,
-        # and its click-to-play poster draws the play control on the frame alone.
+        self.assertContains(response, 'id="episode-player"')
+        # The player is the head's action; a video-present episode with no
+        # image shows no separate artwork note and no picture in the bar.
         self.assertNotIn("Artwork unavailable.", body)
-        self.assertNotIn("<img", body.split('id="podcast-video-facade"', 1)[1].split("</a>", 1)[0])
+        self.assertNotIn("<img", body.split('id="episode-player"', 1)[1].split("</div>", 1)[0])
         self.assertNotIn('property="og:image"', body)
         self.assertNotIn('name="twitter:image"', body)
 
@@ -1600,15 +1584,13 @@ class PodcastSeasonNavigationTests(TestCase):
     def test_episode_page_plays_and_lists_only_real_destinations(self) -> None:
         episode = _episode(AI_PRODUCTION_SLUG)
         response = self.client.get(episode["public_path"])
-        body = response.content.decode()
 
         # Season and episode are the quiet fact line under the title, not a
         # boxed pill above it (no eyebrows).
         self.assertNotContains(response, 'class="status-pill status-pill-mint"')
         self.assertContains(response, '<p class="mono-note episode-facts">')
-        self.assertContains(response, f"Season {episode['season']} · Episode {episode['episode']}")
-        self.assertContains(response, 'class="player-frame episode-video"')
-        self.assertContains(response, f'data-video-id="{episode["video"]["id"]}"')
+        self.assertContains(response, f"Episode {episode['episode']}")
+        self.assertContains(response, 'id="episode-player"')
         self.assertContains(response, f'href="{episode["links"]["youtube"]}"')
         # The player fills the artwork's visual slot, so a video-present episode
         # renders no separate artwork image alongside it.
@@ -1628,13 +1610,17 @@ class PodcastSeasonNavigationTests(TestCase):
         for guest in episode["guest_profiles"]:
             self.assertContains(response, escape(guest["name"]))
             self.assertContains(response, f'href="{guest["public_path"]}"')
-        self.assertContains(response, 'id="transcript-heading"')
+        # The transcript is its own page, linked from the episode.
+        self.assertContains(response, f'href="{episode["public_path"]}/transcript"')
+        transcript = self.client.get(episode["public_path"] + "/transcript")
+        self.assertContains(transcript, 'id="transcript-heading"')
         self.assertEqual(
-            body.count('class="transcript-turn"'),
+            transcript.content.decode().count('class="transcript-turn"'),
             sum(1 for entry in episode["transcript"] if not entry.get("header")),
         )
-        # Transcript provenance stays out of the reader's page.
+        # Transcript provenance stays out of the reader's pages.
         self.assertNotContains(response, episode["transcript_provenance"]["source_url"])
+        self.assertNotContains(transcript, episode["transcript_provenance"]["source_url"])
 
     def test_episode_without_a_transcript_renders_without_the_section(self) -> None:
         silent = next(item for item in catalogue.podcasts() if not item.get("transcript"))
@@ -1642,7 +1628,45 @@ class PodcastSeasonNavigationTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, escape(silent["title"]))
-        self.assertNotContains(response, 'id="transcript-heading"')
+        self.assertNotContains(response, f'href="{silent["public_path"]}/transcript"')
+        self.assertEqual(self.client.get(silent["public_path"] + "/transcript").status_code, 404)
+
+    def test_the_transcript_is_its_own_page_with_the_player_and_search(self) -> None:
+        episode = _episode(AI_PRODUCTION_SLUG)
+        path = episode["public_path"] + "/transcript"
+        response = self.client.get(path)
+        body = response.content.decode()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Cache-Control"], "max-age=0, must-revalidate")
+        self.assertContains(response, f'<link rel="canonical" href="https://datatalks.club{path}">')
+        self.assertNotContains(response, "noindex")
+        self.assertContains(response, '<h1 id="transcript-heading">Transcript</h1>')
+        # The trail ends at the episode the transcript belongs to.
+        self.assertContains(response, f'href="{episode["public_path"]}"')
+        # The episode's own player, so every time plays from there.
+        self.assertContains(response, 'id="episode-player"')
+        self.assertContains(response, "data-transcript-search")
+        self.assertContains(response, f'href="{episode["public_path"]}/transcript.txt"')
+        # The page scrolls as a page: no fold, no card around the transcript.
+        page = body.split("</head>", 1)[1]
+        self.assertNotIn("faq-fold", page)
+        self.assertNotIn("panel-outlined", page)
+        ld = re.search(r'<script type="application/ld\+json">\s*(.*?)\s*</script>', body, re.S)
+        assert ld is not None
+        graph = json.loads(ld[1])["@graph"]
+        crumbs = next(item for item in graph if item["@type"] == "BreadcrumbList")
+        self.assertEqual(crumbs["itemListElement"][-1]["item"], "https://datatalks.club" + path)
+
+    def test_other_spellings_of_the_transcript_page_redirect_to_it(self) -> None:
+        episode = _episode(AI_PRODUCTION_SLUG)
+        canonical = episode["public_path"] + "/transcript"
+        short = f"/podcast/s{episode['season']:02d}/e{episode['episode']:02d}/transcript"
+        for spelling in (short, canonical + "/", short.replace("/transcript", "-wrong/transcript")):
+            with self.subTest(spelling=spelling):
+                response = self.client.get(spelling)
+                self.assertEqual(response.status_code, 301)
+                self.assertTrue(response["Location"].endswith(canonical))
 
     def test_an_ampersand_in_an_episode_title_is_escaped_on_the_page(self) -> None:
         episode = next(item for item in catalogue.podcasts() if "&" in item["title"])

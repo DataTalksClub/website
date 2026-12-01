@@ -8,6 +8,7 @@ real keyboard-operable destination.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -189,11 +190,11 @@ def test_episode_play_control_is_a_labelled_keyboard_destination(
     page.goto(f"{live_server.url}{episode['public_path']}", wait_until="networkidle")
     _settle_analytics_preferences(page)
 
-    # The YouTube poster is the one player; Spotify is a link under it.
-    player = page.locator('.episode-video[data-video-provider="youtube"]')
+    # The player bar is the one player; the platforms are links under it.
+    player = page.locator("#episode-player")
     expect(player).to_have_count(1)
-    expect(player).to_have_attribute("data-video-id", episode["video"]["id"])
-    expect(player.get_by_role("button", name=f"Play {episode['title']} on YouTube")).to_be_visible()
+    expect(player).to_have_attribute("data-video-embed", re.compile(episode["video"]["id"]))
+    expect(player.get_by_role("button", name=f"Play {episode['title']}")).to_be_visible()
     platform_link = page.locator(f'[data-platform-links] a[href="{episode["links"]["apple"]}"]')
     expect(platform_link).to_have_count(1)
     platform_link.focus()
@@ -224,12 +225,11 @@ def test_episode_play_control_is_a_labelled_keyboard_destination(
         image["alt"] or image["className"] in {"person-chip-portrait", "episode-video-poster"}
         for image in image_data
     ), image_data
-    # The transcript is one fold: its heading is the control that opens it.
-    expect(page.locator("#transcript")).to_be_visible()
-    expect(page.locator("#transcript-heading")).to_have_count(1)
-    page.locator("#transcript summary").click()
-    expect(page.locator("#transcript details")).to_have_attribute("open", "")
-    expect(page.locator("#transcript .transcript-body")).to_be_visible()
+    # The transcript is its own page, linked under the player.
+    expect(page.locator("#transcript-heading")).to_have_count(0)
+    expect(page.get_by_role("link", name="Read the transcript →")).to_have_attribute(
+        "href", f"{episode['public_path']}/transcript"
+    )
 
 
 def test_index_and_episode_stay_usable_at_320px_without_javascript(

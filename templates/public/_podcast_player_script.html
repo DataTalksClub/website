@@ -1,0 +1,602 @@
+      /* The player bar.  Two sources behind one bar: the episode's audio file
+         (an <audio> element, never drawn) and the YouTube recording (built in
+         the card under the bar when Video is chosen).  Nothing is fetched
+         until the reader presses play, a chapter time or the switch.  The
+         YouTube frame is driven through its own IFrame-API messages
+         (``enablejsapi=1``) without YouTube's script: the page says it is
+         listening, the frame reports its time, state and speed, and the page
+         sends play, pause, seek and speed commands.  Every chapter and
+         transcript time seeks the source that is playing; switching keeps the
+         place.  When the episode plays and the bar scrolls out of view, the
+         same bar docks at the foot of the screen. */
+      (function () {
+        var card = document.querySelector('[data-player]');
+        if (!card) {
+          return;
+        }
+        var dock = card.closest('[data-player-dock]');
+        var playButton = card.querySelector('[data-player-play]');
+        var title = card.querySelector('[data-player-title]');
+        var scrubArea = card.querySelector('[data-player-scrub-area]');
+        var scrub = card.querySelector('[data-player-scrub]');
+        var ticks = Array.prototype.slice.call(card.querySelectorAll('[data-tick]'));
+        var fill = scrub.querySelector('.player-fill');
+        var timeLabel = card.querySelector('[data-player-time]');
+        var speedButton = card.querySelector('[data-player-speed]');
+        var modeGroup = card.querySelector('[data-player-mode]');
+        var closeButton = card.querySelector('[data-player-close]');
+        var videoBox = card.querySelector('[data-player-video]');
+        var note = document.querySelector('[data-player-note]');
+        var audioUrl = card.getAttribute('data-audio');
+        var embed = card.getAttribute('data-video-embed');
+        var audioSharesClock = card.getAttribute('data-audio-clock') === 'shared';
+        var rails = document.querySelectorAll('[data-rail-start]');
+        var chapters = Array.prototype.map.call(
+          document.querySelectorAll('[data-chapter-start]'),
+          function (row, index) {
+            return {
+              start: Number(row.getAttribute('data-chapter-start')),
+              title: row.getAttribute('data-chapter-title'),
+              row: row,
+              rail: rails[index] || null
+            };
+          }
+        ).filter(function (chapter) {
+          return Number.isFinite(chapter.start);
+        });
+        var speeds = [1, 1.25, 1.5, 2];
+        var state = {
+          mode: card.getAttribute('data-default-mode') === 'video' || !audioUrl ? 'video' : 'audio',
+          started: false,
+          playing: false,
+          position: 0,
+          duration: Number(card.getAttribute('data-duration')) || 0,
+          rate: 1,
+          inView: true,
+          dismissed: false
+        };
+        var audio = null;
+        var video = null;
+        var videoReady = false;
+        var videoState = { position: 0, duration: 0, playing: false };
+        var pending = null;
+
+        /* With JavaScript the bar is the player: its controls show, and the
+           play link (YouTube for a reader without it) acts in place. */
+        playButton.setAttribute('role', 'button');
+        scrubArea.hidden = false;
+        speedButton.hidden = false;
+        if (modeGroup) {
+          modeGroup.hidden = false;
+        }
+
+        /* ``withHours`` keeps the hour place even at 0, so the time label
+           has one shape for the whole of an episode over an hour. */
+        function clock(seconds, withHours) {
+          var total = Math.max(0, Math.floor(seconds || 0));
+          var hours = Math.floor(total / 3600);
+          var minutes = Math.floor((total % 3600) / 60);
+          var rest = String(total % 60).padStart(2, '0');
+          return hours || withHours
+            ? hours + ':' + String(minutes).padStart(2, '0') + ':' + rest
+            : String(minutes).padStart(2, '0') + ':' + rest;
+        }
+
+        function currentIndex() {
+          var found = -1;
+          chapters.forEach(function (chapter, index) {
+            if (chapter.start <= state.position + 0.5) {
+              found = index;
+            }
+          });
+          return found;
+        }
+
+        /* Chapter times are the recording's.  They hold for the audio only
+           when its file runs on the same clock. */
+        function chaptersHold() {
+          return state.mode === 'video' || audioSharesClock;
+        }
+
+        function placeTicks() {
+          var total = state.duration;
+          ticks.forEach(function (tick) {
+            var at = Number(tick.getAttribute('data-tick'));
+            var share = total ? at / total : 0;
+            tick.hidden = !total || at > total;
+            tick.style.left = (100 * share) + '%';
+            /* Near an end the tip opens inward, so it stays on the card. */
+            tick.setAttribute('data-edge', share < 0.25 ? 'start' : (share > 0.75 ? 'end' : 'middle'));
+          });
+          card.setAttribute('data-ticks', chaptersHold() ? 'on' : 'off');
+          var usable = visibleTicks();
+          ticks.forEach(function (tick) {
+            tick.tabIndex = tick === usable[0] ? 0 : -1;
+          });
+        }
+
+        function visibleTicks() {
+          if (!chaptersHold()) {
+            return [];
+          }
+          return ticks.filter(function (tick) {
+            return !tick.hidden;
+          });
+        }
+
+        function render() {
+          var total = state.duration;
+          var share = total ? Math.min(1, state.position / total) : 0;
+          scrub.style.setProperty('--progress', String(share));
+          scrub.style.setProperty('--progress-left', (share * 100) + '%');
+          fill.style.transform = 'scaleX(' + share + ')';
+          scrub.setAttribute('aria-valuemax', String(Math.floor(total)));
+          scrub.setAttribute('aria-valuenow', String(Math.floor(state.position)));
+          scrub.setAttribute('aria-valuetext', clock(state.position));
+          timeLabel.textContent = clock(state.position, total >= 3600) + ' / ' + clock(total);
+          card.classList.toggle('is-playing', state.playing);
+          playButton.setAttribute(
+            'aria-label',
+            (state.playing ? 'Pause ' : 'Play ') + card.getAttribute('data-title')
+          );
+          var index = (state.started || state.cued) && chaptersHold() ? currentIndex() : -1;
+          if (index >= 0) {
+            title.textContent = chapters[index].title;
+          }
+          chapters.forEach(function (chapter, at) {
+            var current = at === index;
+            chapter.row.classList.toggle('is-current', current);
+            var link = chapter.row.querySelector('a');
+            if (link) {
+              if (current) {
+                link.setAttribute('aria-current', 'true');
+              } else {
+                link.removeAttribute('aria-current');
+              }
+            }
+            if (chapter.rail) {
+              chapter.rail.classList.toggle('is-current', current);
+            }
+          });
+          speedButton.textContent = state.rate + '×';
+          speedButton.setAttribute('aria-label', 'Playback speed ' + state.rate + '×');
+          if (modeGroup) {
+            modeGroup.querySelectorAll('[data-mode]').forEach(function (button) {
+              button.setAttribute('aria-pressed', button.getAttribute('data-mode') === state.mode ? 'true' : 'false');
+            });
+          }
+          if (videoBox) {
+            videoBox.hidden = state.mode !== 'video' || !video;
+          }
+          if (note) {
+            note.hidden = state.mode !== 'audio';
+          }
+          var docked = state.started && !state.inView && !state.dismissed;
+          if (docked && !card.classList.contains('is-docked')) {
+            /* The bar's place in the page keeps its height while it docks. */
+            dock.style.minHeight = card.offsetHeight + 'px';
+          } else if (!docked) {
+            dock.style.minHeight = '';
+          }
+          card.classList.toggle('is-docked', docked);
+          closeButton.hidden = !docked;
+        }
+
+        /* --- the audio source ------------------------------------------- */
+
+        function ensureAudio() {
+          if (audio) {
+            return audio;
+          }
+          audio = document.createElement('audio');
+          audio.className = 'player-audio';
+          audio.preload = 'none';
+          audio.src = audioUrl;
+          audio.addEventListener('timeupdate', function () {
+            if (state.mode === 'audio') {
+              state.position = audio.currentTime;
+              render();
+            }
+          });
+          audio.addEventListener('loadedmetadata', function () {
+            if (state.mode === 'audio' && Number.isFinite(audio.duration)) {
+              state.duration = audio.duration;
+              placeTicks();
+              render();
+            }
+          });
+          audio.addEventListener('play', function () {
+            if (state.mode === 'audio') {
+              state.playing = true;
+              render();
+            }
+          });
+          audio.addEventListener('pause', function () {
+            if (state.mode === 'audio') {
+              state.playing = false;
+              render();
+            }
+          });
+          card.appendChild(audio);
+          return audio;
+        }
+
+        /* --- the video source ------------------------------------------- */
+
+        var origin = embed ? new URL(embed).origin : '';
+
+        function send(message) {
+          if (video && video.contentWindow) {
+            message.id = 'podcast-video-player';
+            message.channel = 'widget';
+            video.contentWindow.postMessage(JSON.stringify(message), origin);
+          }
+        }
+
+        function command(func, args) {
+          send({ event: 'command', func: func, args: args || [] });
+        }
+
+        function ensureVideo(seconds) {
+          if (video) {
+            return;
+          }
+          video = document.createElement('iframe');
+          video.id = 'podcast-video-player';
+          video.title = card.getAttribute('data-video-title');
+          video.allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share';
+          video.referrerPolicy = 'strict-origin-when-cross-origin';
+          video.allowFullscreen = true;
+          video.src = embed + '&autoplay=1&start=' + Math.floor(seconds || 0);
+          videoBox.appendChild(video);
+          var attempts = 0;
+          var hello = window.setInterval(function () {
+            attempts += 1;
+            if (videoReady || attempts > 60) {
+              window.clearInterval(hello);
+              return;
+            }
+            send({ event: 'listening' });
+          }, 250);
+        }
+
+        window.addEventListener('message', function (event) {
+          if (!video || event.origin !== origin || event.source !== video.contentWindow) {
+            return;
+          }
+          var data;
+          try {
+            data = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
+          } catch (error) {
+            return;
+          }
+          if (!data || typeof data !== 'object') {
+            return;
+          }
+          var first = !videoReady;
+          videoReady = true;
+          var info = data.info && typeof data.info === 'object' ? data.info : {};
+          if (typeof info.currentTime === 'number') {
+            videoState.position = info.currentTime;
+          }
+          if (typeof info.duration === 'number' && info.duration > 0) {
+            videoState.duration = info.duration;
+          }
+          var playerState = data.event === 'onStateChange' ? data.info : info.playerState;
+          if (typeof playerState === 'number') {
+            videoState.playing = playerState === 1 || playerState === 3;
+          }
+          if (typeof info.playbackRate === 'number' && state.mode === 'video') {
+            state.rate = info.playbackRate;
+          }
+          if (first) {
+            if (state.rate !== 1) {
+              command('setPlaybackRate', [state.rate]);
+            }
+            if (pending) {
+              pending();
+              pending = null;
+            }
+          }
+          if (state.mode === 'video') {
+            state.position = videoState.position;
+            if (videoState.duration) {
+              if (Math.abs(videoState.duration - state.duration) > 1) {
+                state.duration = videoState.duration;
+                placeTicks();
+              }
+            }
+            state.playing = videoState.playing;
+            render();
+          }
+        });
+
+        /* --- one set of verbs over both --------------------------------- */
+
+        function play(seconds) {
+          state.started = true;
+          if (typeof seconds === 'number') {
+            state.position = seconds;
+          }
+          if (state.mode === 'audio') {
+            var element = ensureAudio();
+            element.playbackRate = state.rate;
+            if (typeof seconds === 'number') {
+              element.currentTime = seconds;
+            }
+            var attempt = element.play();
+            if (attempt && attempt.catch) {
+              attempt.catch(function () {
+                state.playing = false;
+                render();
+              });
+            }
+            state.playing = true;
+          } else if (!video) {
+            ensureVideo(state.position);
+            state.playing = true;
+          } else if (videoReady) {
+            if (typeof seconds === 'number') {
+              command('seekTo', [seconds, true]);
+            }
+            command('playVideo');
+            state.playing = true;
+          } else {
+            var at = state.position;
+            pending = function () {
+              command('seekTo', [at, true]);
+              command('playVideo');
+            };
+          }
+          render();
+        }
+
+        function pause() {
+          if (state.mode === 'audio' && audio) {
+            audio.pause();
+          } else if (videoReady) {
+            command('pauseVideo');
+          }
+          state.playing = false;
+          render();
+        }
+
+        function seek(seconds) {
+          seconds = Math.max(0, Math.min(seconds, state.duration || seconds));
+          state.position = seconds;
+          if (!state.started) {
+            play(seconds);
+            return;
+          }
+          if (state.mode === 'audio' && audio) {
+            audio.currentTime = seconds;
+          } else if (videoReady) {
+            command('seekTo', [seconds, true]);
+          }
+          render();
+        }
+
+        function setMode(mode) {
+          if (mode === state.mode || (mode === 'audio' && !audioUrl) || (mode === 'video' && !embed)) {
+            return;
+          }
+          var wasPlaying = state.playing;
+          var at = state.position;
+          var clockChanges = !audioSharesClock;
+          pause();
+          state.mode = mode;
+          if (clockChanges) {
+            /* The audio edit runs on its own clock: switching starts the
+               other source from its beginning rather than a wrong place. */
+            at = mode === 'audio' && audio ? audio.currentTime : (mode === 'video' ? videoState.position : 0);
+          }
+          state.position = at;
+          state.duration = mode === 'audio'
+            ? (audio && Number.isFinite(audio.duration) ? audio.duration : Number(card.getAttribute('data-audio-duration')) || state.duration)
+            : (videoState.duration || state.duration);
+          placeTicks();
+          if (mode === 'video' && card.classList.contains('is-docked')) {
+            /* The picture opens where the bar lives, so the page goes there. */
+            var still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+            dock.scrollIntoView({ block: 'start', behavior: still ? 'auto' : 'smooth' });
+          }
+          if (mode === 'video') {
+            if (!video) {
+              state.started = true;
+              ensureVideo(at);
+              state.playing = true;
+            } else if (wasPlaying) {
+              play(at);
+            } else if (videoReady) {
+              command('seekTo', [at, true]);
+            }
+          } else if (wasPlaying) {
+            play(at);
+          } else if (audio) {
+            audio.currentTime = at;
+          }
+          render();
+        }
+
+        /* --- the bar's controls ----------------------------------------- */
+
+        playButton.addEventListener('click', function (event) {
+          event.preventDefault();
+          if (state.playing) {
+            pause();
+          } else {
+            play(state.started ? undefined : state.position);
+          }
+        });
+        playButton.addEventListener('keydown', function (event) {
+          if (event.key === ' ') {
+            event.preventDefault();
+            playButton.click();
+          }
+        });
+
+        function seekFromPointer(event) {
+          var box = scrub.getBoundingClientRect();
+          var share = Math.min(1, Math.max(0, (event.clientX - box.left) / box.width));
+          if (state.duration) {
+            seek(share * state.duration);
+          }
+        }
+        scrub.addEventListener('pointerdown', function (event) {
+          scrub.setPointerCapture(event.pointerId);
+          seekFromPointer(event);
+          function move(next) {
+            seekFromPointer(next);
+          }
+          function up() {
+            scrub.removeEventListener('pointermove', move);
+            scrub.removeEventListener('pointerup', up);
+          }
+          scrub.addEventListener('pointermove', move);
+          scrub.addEventListener('pointerup', up);
+        });
+        /* The pointer near a tick shows that chapter's tip; the ticks take
+           no pointer themselves, so the bar still seeks where it is pressed. */
+        function nearTick(event) {
+          var nearest = null;
+          var best = 8;
+          visibleTicks().forEach(function (tick) {
+            var box = tick.getBoundingClientRect();
+            var distance = Math.abs(event.clientX - (box.left + box.width / 2));
+            if (distance <= best) {
+              best = distance;
+              nearest = tick;
+            }
+          });
+          ticks.forEach(function (tick) {
+            tick.classList.toggle('is-near', tick === nearest);
+          });
+        }
+        scrub.addEventListener('pointermove', nearTick);
+        scrub.addEventListener('pointerleave', function () {
+          ticks.forEach(function (tick) {
+            tick.classList.remove('is-near');
+          });
+        });
+
+        /* The ticks are one stop in the tab order: arrows move between them,
+           Enter plays from the chapter (as a chapter link does). */
+        ticks.forEach(function (tick) {
+          tick.addEventListener('keydown', function (event) {
+            var usable = visibleTicks();
+            var at = usable.indexOf(tick);
+            var next = null;
+            if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+              next = usable[Math.min(usable.length - 1, at + 1)];
+            } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+              next = usable[Math.max(0, at - 1)];
+            } else if (event.key === 'Home') {
+              next = usable[0];
+            } else if (event.key === 'End') {
+              next = usable[usable.length - 1];
+            }
+            if (next) {
+              event.preventDefault();
+              usable.forEach(function (other) {
+                other.tabIndex = other === next ? 0 : -1;
+              });
+              next.focus();
+            }
+          });
+        });
+
+        scrub.addEventListener('keydown', function (event) {
+          var step = { ArrowLeft: -15, ArrowRight: 15, PageDown: -60, PageUp: 60 }[event.key];
+          if (event.key === 'Home') {
+            event.preventDefault();
+            seek(0);
+          } else if (step) {
+            event.preventDefault();
+            seek(state.position + step);
+          }
+        });
+
+        speedButton.addEventListener('click', function () {
+          state.rate = speeds[(speeds.indexOf(state.rate) + 1) % speeds.length];
+          if (audio) {
+            audio.playbackRate = state.rate;
+          }
+          if (videoReady) {
+            command('setPlaybackRate', [state.rate]);
+          }
+          render();
+        });
+
+        if (modeGroup) {
+          modeGroup.addEventListener('click', function (event) {
+            var button = event.target.closest('[data-mode]');
+            if (button) {
+              setMode(button.getAttribute('data-mode'));
+            }
+          });
+        }
+
+        /* A chapter or transcript time plays from there, in place.  On an
+           audio edit with its own clock, the chapters play the video. */
+        document.querySelectorAll('[data-seconds]').forEach(function (link) {
+          link.addEventListener('click', function (event) {
+            var seconds = Number(link.getAttribute('data-seconds'));
+            if (!Number.isFinite(seconds) || seconds < 0) {
+              return;
+            }
+            event.preventDefault();
+            if (!chaptersHold()) {
+              if (!embed) {
+                return;
+              }
+              state.position = seconds;
+              setMode('video');
+            }
+            if (state.started) {
+              seek(Math.floor(seconds));
+              if (!state.playing) {
+                play();
+              }
+            } else {
+              play(Math.floor(seconds));
+            }
+            if (link.closest('[data-chapter-list]')) {
+              var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+              dock.scrollIntoView({ block: 'center', behavior: reduce ? 'auto' : 'smooth' });
+            }
+            link.focus({ preventScroll: true });
+          });
+        });
+
+        closeButton.addEventListener('click', function () {
+          state.dismissed = true;
+          render();
+          document.getElementById('main-content').focus({ preventScroll: true });
+        });
+
+        if ('IntersectionObserver' in window) {
+          new IntersectionObserver(function (entries) {
+            state.inView = entries[0].isIntersecting;
+            if (state.inView) {
+              state.dismissed = false;
+            }
+            render();
+          }).observe(dock);
+        }
+
+        placeTicks();
+        render();
+
+        /* ``?t=<seconds>``: the page opens with the player cued there, on the
+           source whose clock the time is. */
+        var start = card.getAttribute('data-start');
+        if (start && Number.isFinite(Number(start))) {
+          state.position = Math.floor(Number(start));
+          if (!chaptersHold() && embed) {
+            state.mode = 'video';
+          }
+          state.cued = true;
+          placeTicks();
+          render();
+        }
+      })();

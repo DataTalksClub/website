@@ -1,0 +1,453 @@
+{% load breadcrumbs seo static %}
+<!DOCTYPE html>
+<html lang="en" class="no-js">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <script>
+      document.documentElement.classList.remove("no-js");
+      document.documentElement.classList.add("js");
+    </script>
+    <title>{{ seo_title }}</title>
+    {% canonical_link canonical_url %}
+    <meta name="description" content="{{ seo_description }}">
+    <meta property="og:type" content="{{ og_type|default:'article' }}">
+    <meta property="og:site_name" content="DataTalks.Club">
+    <meta property="og:title" content="{{ seo_title }}">
+    <meta property="og:description" content="{{ seo_description }}">
+    <meta property="og:url" content="{{ canonical_url }}">
+    {% if og_image_url %}
+      <meta name="twitter:card" content="summary_large_image">
+    {% else %}
+      <meta name="twitter:card" content="summary">
+    {% endif %}
+    <meta name="twitter:site" content="@DataTalksClub">
+    <meta name="twitter:title" content="{{ seo_title }}">
+    <meta name="twitter:description" content="{{ seo_description }}">
+    {% if og_image_url %}
+      <meta property="og:image" content="{{ og_image_url }}">
+    {% endif %}
+    {% if og_image_url %}
+      <meta name="twitter:image" content="{{ og_image_url }}">
+    {% endif %}
+    {% if published_time %}
+      <meta property="article:published_time" content="{{ published_time }}">
+    {% endif %}
+    {% if structured_data %}
+      <script type="application/ld+json">
+        {{ structured_data|safe }}
+      </script>
+    {% endif %}
+    <style>
+      {% include "core/_design_system.html" %}
+
+      /* ------------------------------------------------------------------ *
+       * An episode's transcript, its own page (owner, 2026-11-26: the fold
+       * on the episode page was cumbersome).  The cream head: the trail back
+       * to the episode, the title, the episode's player (every time below
+       * plays from there) and the search.  Then the conversation on the
+       * lavender, scrolling as the page does: chapters beside it on a wide
+       * screen (sticky), above it on a narrow one.
+       * ------------------------------------------------------------------ */
+
+      :root {
+        --page: var(--lavender);
+      }
+
+      .transcript-hero {
+        padding-bottom: var(--space-6);
+      }
+
+      .transcript-hero h1 {
+        font-size: clamp(1.8rem, 3.6vw, 2.6rem);
+        letter-spacing: -0.025em;
+        line-height: 1.12;
+        margin: var(--space-eyebrow) 0 0;
+      }
+
+      {% include "public/_podcast_player_styles.html" %}
+
+      .transcript-tools {
+        align-items: center;
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-2) var(--space-4);
+        margin-top: var(--space-4);
+      }
+
+      .transcript-search {
+        flex: 1 1 16rem;
+      }
+
+      .transcript-search input {
+        width: 100%;
+      }
+
+      .transcript-search input[hidden] {
+        display: none;
+      }
+
+      .transcript-count {
+        margin: 0;
+      }
+
+      .transcript-count:empty {
+        display: none;
+      }
+
+      .transcript-download {
+        font-size: 0.92rem;
+      }
+
+      /* Chapters: on a narrow screen a plain list above the conversation,
+         closed by a rule; on a wide one a column beside it that stays in
+         view.  The rail scrolls on its own only when it is taller than the
+         screen. */
+      .transcript-rail {
+        border-bottom: var(--rule);
+        margin-bottom: var(--space-5);
+        padding-bottom: var(--space-4);
+      }
+
+      .transcript-rail h2 {
+        font-size: 1rem;
+        margin: 0 0 var(--space-2);
+      }
+
+      /* The rows' hover inset hangs outside the column, so each title starts
+         under the heading. */
+      .transcript-rail ol {
+        display: grid;
+        gap: var(--space-1);
+        list-style: none;
+        margin: 0 calc(var(--space-2) * -1);
+        padding: 0;
+      }
+
+      .transcript-rail a {
+        border-radius: var(--radius-control);
+        color: var(--body-text);
+        display: grid;
+        font-size: 0.88rem;
+        gap: 0.1rem;
+        line-height: 1.35;
+        padding: var(--space-1) var(--space-2);
+        text-decoration: none;
+      }
+
+      .transcript-rail a:hover,
+      .transcript-rail a:focus-visible {
+        color: var(--indigo);
+      }
+
+      .transcript-rail a.is-current {
+        background: var(--lavender-deep);
+        color: var(--ink);
+        font-weight: 600;
+      }
+
+      .chapter-time {
+        color: var(--indigo);
+        font-family: var(--font-mono);
+        font-size: 0.8rem;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+      }
+
+      @media (min-width: 62rem) {
+        .transcript-layout:has(.transcript-rail) {
+          align-items: start;
+          display: grid;
+          gap: var(--space-6);
+          grid-template-columns: 13rem minmax(0, 1fr);
+        }
+
+        .transcript-rail {
+          border-bottom: 0;
+          margin-bottom: 0;
+          max-height: calc(100vh - 2 * var(--space-5));
+          overflow-y: auto;
+          padding-bottom: 0;
+          position: sticky;
+          top: var(--space-5);
+        }
+
+        body:has(.player-card.is-docked) .transcript-rail {
+          max-height: calc(100vh - 8.5rem);
+        }
+      }
+
+      .transcript-body {
+        max-width: var(--reading-width);
+      }
+
+      .transcript-body > .transcript-section:first-child {
+        margin-top: 0;
+      }
+
+      .transcript-turn {
+        padding-block: var(--space-1);
+        scroll-margin-top: var(--space-5);
+      }
+
+      .transcript-turn:has(.transcript-speaker) {
+        margin-top: var(--space-3);
+      }
+
+      .transcript-speaker {
+        color: var(--ink);
+        font-size: 0.92rem;
+        font-weight: 700;
+        margin: 0 0 var(--space-1);
+      }
+
+      .transcript-line {
+        align-items: baseline;
+        display: grid;
+        gap: var(--space-3);
+        grid-template-columns: 3.5rem minmax(0, 1fr);
+      }
+
+      .transcript-line p {
+        margin: 0;
+      }
+
+      .transcript-turn[hidden],
+      .transcript-section[hidden] {
+        display: none;
+      }
+
+      .transcript-body mark {
+        background: var(--lavender-deep);
+        border-radius: var(--radius-sm);
+        color: inherit;
+      }
+
+      /* The timestamp is a quiet handle: muted, underlined only on hover or
+         focus, so the eye goes to what was said. */
+      .transcript-time-link {
+        color: var(--muted);
+        font-family: var(--font-mono);
+        font-size: 0.75rem;
+        font-weight: 400;
+        text-decoration: none;
+        white-space: nowrap;
+      }
+
+      a.transcript-time-link:hover,
+      a.transcript-time-link:focus-visible {
+        color: var(--indigo);
+        text-decoration: underline;
+      }
+
+      /* Chapter headings break the conversation up, each with its start. */
+      .transcript-section {
+        color: var(--ink);
+        font-size: 1.2rem;
+        font-weight: 700;
+        line-height: 1.3;
+        margin: var(--space-6) 0 var(--space-2);
+        scroll-margin-top: var(--space-5);
+      }
+
+      .transcript-section .transcript-time-link {
+        margin-right: var(--space-2);
+        vertical-align: 0.15em;
+      }
+    </style>
+  </head>
+  {% url 'update_timezone_preference' as timezone_update_url %}
+  <body
+    class="{{ DARK_MODE|yesno:'dark dark-mode,' }}"
+    data-dark-mode="{{ DARK_MODE|yesno:'true,false' }}"
+    data-authenticated="{{ user.is_authenticated|yesno:'true,false' }}"
+    data-toggle-url="{% url 'toggle_dark_mode' %}"
+    {% if user.is_authenticated %}
+      data-account-id="{{ user.pk }}"
+      data-preferred-timezone="{{ user.preferred_timezone|default:'' }}"
+      data-timezone-update-url="{{ timezone_update_url }}"
+    {% endif %}
+  >
+    {% include "core/_site_shell_head.html" %}
+    <main id="main-content" tabindex="-1">
+      <section class="band band-cream transcript-hero" aria-labelledby="transcript-heading">
+        <div class="shell content-shell">
+          {% comment %}
+            "Podcast / Season 25 / <episode>": the trail names the episode, so
+            the title only says what this page is.
+          {% endcomment %}
+          {% breadcrumbs breadcrumbs %}
+          <h1 id="transcript-heading">Transcript</h1>
+          {% if episode.audio or episode.video %}
+            <div class="episode-play">
+              {% include "public/_podcast_player.html" %}
+            </div>
+          {% endif %}
+          <div class="transcript-tools">
+            <label class="transcript-search">
+              <span class="sr-only">Search the transcript</span>
+              <input
+                class="field-input"
+                type="search"
+                placeholder="Search the transcript"
+                autocomplete="off"
+                data-transcript-search
+                hidden
+              >
+            </label>
+            <p class="transcript-count mono-note" data-transcript-count aria-live="polite"></p>
+            <a class="band-link transcript-download" href="{{ episode.public_path }}/transcript.txt" download>Download (.txt)</a>
+          </div>
+        </div>
+      </section>
+
+      <section class="band band-lavender" aria-label="The conversation">
+        <div class="shell content-shell">
+          <div class="transcript-layout">
+            {% if episode.timestamp_entries %}
+              <nav class="transcript-rail" aria-labelledby="transcript-chapters-heading">
+                <h2 id="transcript-chapters-heading">Chapters</h2>
+                <ol>
+                  {% for entry in episode.timestamp_entries %}
+                    <li>
+                      <a
+                        href="#{{ entry.anchor }}"
+                        data-chapter-start="{{ entry.seconds }}"
+                        data-chapter-title="{{ entry.label }}"
+                      >
+                        <span class="chapter-time">{{ entry.time }}</span>
+                        <span>{{ entry.label }}</span>
+                      </a>
+                    </li>
+                  {% endfor %}
+                </ol>
+              </nav>
+            {% endif %}
+            <div class="transcript-body" data-transcript-body>
+              {% for entry in episode.transcript %}
+                {% if entry.header %}
+                  <h3 class="transcript-section" id="{{ entry.anchor }}">
+                    {% if entry.seek_href %}
+                      <a
+                        class="transcript-time-link"
+                        href="{{ entry.seek_href }}"
+                        data-seconds="{{ entry.seconds }}"
+                        aria-label="Play from {{ entry.time }}"
+                      >{{ entry.time }}</a>
+                    {% elif entry.time %}
+                      <span class="transcript-time-link">{{ entry.time }}</span>
+                    {% endif %}
+                    {{ entry.header }}
+                  </h3>
+                {% else %}
+                  <div class="transcript-turn" id="{{ entry.anchor }}" data-transcript-line>
+                    {% if entry.new_turn %}
+                      <p class="transcript-speaker">{{ entry.who }}</p>
+                    {% endif %}
+                    <div class="transcript-line">
+                      {% if entry.seek_href %}
+                        <a
+                          class="transcript-time-link"
+                          href="{{ entry.seek_href }}"
+                          data-seconds="{{ entry.seconds }}"
+                          aria-label="Play from {{ entry.time }}"
+                        >{{ entry.time }}</a>
+                      {% elif entry.time %}
+                        <span class="transcript-time-link">{{ entry.time }}</span>
+                      {% endif %}
+                      <p data-transcript-text>{{ entry.line }}</p>
+                    </div>
+                  </div>
+                {% endif %}
+              {% endfor %}
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+    {% include "core/_site_shell_foot.html" %}
+    <script>
+      {% include "public/_podcast_player_script.html" %}
+
+      /* The transcript's search: every paragraph that holds the words stays,
+         with the words marked, and the count says how many were found.
+         Script-only, so without JavaScript the box is not drawn. */
+      (function () {
+        var input = document.querySelector('[data-transcript-search]');
+        if (!input) {
+          return;
+        }
+        input.hidden = false;
+        var count = document.querySelector('[data-transcript-count]');
+        var lines = Array.prototype.slice.call(document.querySelectorAll('[data-transcript-line]'));
+        var texts = lines.map(function (line) {
+          return line.querySelector('[data-transcript-text]');
+        });
+        var originals = texts.map(function (text) {
+          return text.textContent;
+        });
+        var headings = Array.prototype.slice.call(document.querySelectorAll('.transcript-section'));
+        var timer = null;
+
+        function run() {
+          var query = input.value.trim().toLowerCase();
+          var matches = 0;
+          var shown = 0;
+          lines.forEach(function (line, index) {
+            var text = texts[index];
+            var original = originals[index];
+            text.textContent = original;
+            if (!query) {
+              line.hidden = false;
+              return;
+            }
+            var lower = original.toLowerCase();
+            var at = lower.indexOf(query);
+            line.hidden = at < 0;
+            if (at < 0) {
+              return;
+            }
+            shown += 1;
+            text.textContent = '';
+            var from = 0;
+            while (at >= 0) {
+              text.append(original.slice(from, at));
+              var mark = document.createElement('mark');
+              mark.textContent = original.slice(at, at + query.length);
+              text.append(mark);
+              matches += 1;
+              from = at + query.length;
+              at = lower.indexOf(query, from);
+            }
+            text.append(original.slice(from));
+          });
+          headings.forEach(function (heading) {
+            if (!query) {
+              heading.hidden = false;
+              return;
+            }
+            var next = heading.nextElementSibling;
+            var any = false;
+            while (next && !next.classList.contains('transcript-section')) {
+              if (!next.hidden) {
+                any = true;
+                break;
+              }
+              next = next.nextElementSibling;
+            }
+            heading.hidden = !any;
+          });
+          count.textContent = query
+            ? (matches === 1 ? '1 match' : matches + ' matches')
+              + (matches ? ' in ' + (shown === 1 ? '1 paragraph' : shown + ' paragraphs') : '')
+            : '';
+        }
+
+        input.addEventListener('input', function () {
+          window.clearTimeout(timer);
+          timer = window.setTimeout(run, 120);
+        });
+      })();
+    </script>
+  </body>
+</html>

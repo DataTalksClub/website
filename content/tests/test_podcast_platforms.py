@@ -140,9 +140,9 @@ class PodcastPlatformDataTests(TestCase):
         body = response.content.decode()
 
         self.assertEqual(response.status_code, 200)
-        # The YouTube player is a click-to-play poster: the embed address rides on
-        # the frame for the script to build, and no YouTube frame loads with the page.
-        self.assertContains(response, 'id="podcast-video-facade"')
+        # The player bar builds the YouTube frame on play: the embed address
+        # rides on the bar, and no YouTube frame loads with the page.
+        self.assertContains(response, 'id="episode-player"')
         self.assertContains(
             response,
             'data-video-embed="https://www.youtube-nocookie.com/embed/PosCx_4fwt0'
@@ -158,7 +158,7 @@ class PodcastPlatformDataTests(TestCase):
         )
         self.assertNotContains(response, "creators.spotify.com/pod/profile/datatalksclub/embed/")
         line_start = body.index("data-platform-links")
-        line = body[line_start : body.index("</p>", line_start)]
+        line = body[line_start : body.index("</div>", line_start)]
         for provider in ("apple", "spotify", "youtube"):
             marker_start = line.index(f'data-podcast-platform="{provider}"')
             link_start = line.rfind("<a", 0, marker_start)

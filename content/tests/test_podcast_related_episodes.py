@@ -237,7 +237,7 @@ class RelatedEpisodePageTests(RelatedGraphTestCase):
         band = self.band()
         older = _episode(OLDER)
 
-        self.assertIn('id="related-episodes-heading">Related episodes</h2>', band)
+        self.assertIn('id="related-episodes-heading">If you liked this episode</h2>', band)
         self.assertIn('data-related-basis="graph"', band)
         # The heading says it all; the owner struck the subline under it.
         self.assertNotIn("files under the same topics", band)
@@ -248,7 +248,8 @@ class RelatedEpisodePageTests(RelatedGraphTestCase):
         self.assertIn(f"S{older['season']} · Episode {older['episode']}", band)
         self.assertIn(f'href="{older["public_path"]}"', band)
         self.assertIn('href="/wiki/rag">RAG</a>', band)
-        self.assertIn('href="/podcast/s20/"', band)
+        # The season is the trail's to link; the band ends on previous/next.
+        self.assertNotIn("all of season", band)
 
     def test_the_retired_neighbour_and_season_bands_are_gone(self) -> None:
         body = self.client.get(_episode(CURRENT)["public_path"]).content.decode()
@@ -282,8 +283,8 @@ class RelatedEpisodePageTests(RelatedGraphTestCase):
         band = self.band()
 
         self.assertIn('data-related-basis="season"', band)
-        self.assertIn("has not linked this episode to others yet", band)
-        self.assertIn("Season 20", band)
+        # No lede explains the fallback: the heading stands alone.
+        self.assertNotIn("has not linked this episode to others yet", band)
         self.assertEqual(
             len(re.findall(r"data-podcast-episode", band)),
             min(3, sum(1 for item in catalogue.podcasts() if item["season"] == 20) - 1),

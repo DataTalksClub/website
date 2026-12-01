@@ -84,7 +84,10 @@ SECURITY_HEADERS = {
         f"script-src 'self' 'unsafe-inline' {UMAMI_ORIGIN}; "
         "style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; "
         f"connect-src 'self' {UMAMI_ORIGIN}; "
-        "media-src 'self'; frame-src https://www.youtube.com https://www.youtube-nocookie.com "
+        # Podcast episodes play their own audio file: the feed's anchor.fm
+        # link, which redirects to the host's CloudFront bucket.
+        "media-src 'self' https://anchor.fm https://d3ctxlq1ktw2nl.cloudfront.net; "
+        "frame-src https://www.youtube.com https://www.youtube-nocookie.com "
         "https://creators.spotify.com https://open.spotify.com"
     ),
     "Permissions-Policy": (

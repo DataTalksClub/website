@@ -39,8 +39,14 @@ TEXT_LINK_BUTTON_CLASSES = {
     "episode-topics-more",
     "wiki-episodes-more",
     "chapters-more",
-    "mini-player-back",
     "rail-more",
+    "summary-more",
+}
+# A chapter tick on the podcast player's scrub bar is a mark positioned on the
+# bar, not a control drawn as a card or pill: lifting it would move it off its
+# chapter's place.
+MARK_BUTTON_CLASSES = {
+    "player-tick",
 }
 
 
@@ -66,7 +72,9 @@ class InteractiveSurfaceContractTests(SimpleTestCase):
         for path, source in self.template_sources():
             for match in re.finditer(r"<button\b[^>]*>", source, flags=re.DOTALL):
                 classes = re.search(r'class="([^"]+)"', match.group(0))
-                if classes and set(classes.group(1).split()) & TEXT_LINK_BUTTON_CLASSES:
+                if classes and set(classes.group(1).split()) & (
+                    TEXT_LINK_BUTTON_CLASSES | MARK_BUTTON_CLASSES
+                ):
                     continue
                 if "interactive-lift" not in match.group(0):
                     relative = path.relative_to(REPOSITORY_ROOT)

@@ -181,7 +181,9 @@ def _public_rendered_states(
         PublicRenderedState("public.faq-hub", "faq", "Frequently Asked Questions"),
         PublicRenderedState("public.slack", "slack", "Slack"),
         PublicRenderedState("public.article-detail", "article", article["title"]),
-        PublicRenderedState("public.podcast-transcript-media", "podcast-detail", "Transcript"),
+        PublicRenderedState(
+            "public.podcast-transcript-media", "podcast-detail", "Read the transcript"
+        ),
         PublicRenderedState("public.book-detail", "book", book["title"]),
         PublicRenderedState("public.event-aggregate-speaker", "event", "3 registered"),
         PublicRenderedState("public.person-detail", "person", speaker_profile["title"]),
@@ -1387,7 +1389,7 @@ def test_named_chromium_blink_accessibility_tree_contracts(
             "public.podcast-transcript-media",
             "podcast-detail",
             ("main", "heading", "link"),
-            ("Transcript",),
+            ("Read the transcript",),
         ),
         (
             "public.event-aggregate-speaker",

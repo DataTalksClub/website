@@ -1099,3 +1099,35 @@ def wiki_citations(
     drawn_body = walk(body)
     drawn_closing = walk(closing)
     return WikiCitations(body=drawn_body, closing=drawn_closing, sources=tuple(sources.values()))
+
+
+def episode_topic_further(
+    topics: tuple[WikiTopicCard, ...],
+    *,
+    pages: tuple[dict[str, Any], ...],
+    strongest: int = 3,
+    per_kind: int = 3,
+) -> tuple[WikiFurtherReading, ...]:
+    """The books and events the episode's strongest wiki topics point to.
+
+    The episode's own graph seldom links a book or an event directly, but the
+    wiki pages it is filed under do.  Their books and events are taken from
+    the ``strongest`` topics in rank order, each once, at most ``per_kind`` of
+    each kind, so the page offers a short, ranked list rather than every
+    neighbour of every topic.
+    """
+
+    by_path = {page["public_path"]: page for page in pages}
+    kept: dict[str, WikiFurtherReading] = {}
+    counts = {"book": 0, "event": 0}
+    for topic in topics[:strongest]:
+        page = by_path.get(topic.url)
+        if not page:
+            continue
+        for item in wiki_relation_groups(page).further:
+            key = item.url or f"{item.kind}:{item.label.casefold()}"
+            if key in kept or counts.get(item.kind, per_kind) >= per_kind:
+                continue
+            kept[key] = item
+            counts[item.kind] += 1
+    return tuple(kept.values())

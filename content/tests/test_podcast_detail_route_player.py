@@ -62,8 +62,6 @@ class PodcastDetailRoutePlayerTests(TestCase):
             "https://www.youtube-nocookie.com/embed/XzokRd_IPSc?enablejsapi=1&rel=0",
         )
         response = self.client.get(self.record["public_path"])
-        self.assertContains(response, 'data-video-provider="youtube"')
-        self.assertContains(response, 'data-video-id="XzokRd_IPSc"')
         self.assertContains(
             response,
             'data-video-embed="https://www.youtube-nocookie.com/embed/XzokRd_IPSc'

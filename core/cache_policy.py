@@ -119,6 +119,7 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     # An episode's canonical, or a 301 to it from another slug (redirect statuses
     # take the redirect contract).
     "content.public_views.podcast_detail": EDITORIAL_DETAIL,
+    "content.public_views.podcast_transcript": EDITORIAL_DETAIL,
     "content.public_views.podcast_transcript_text": EDITORIAL_DETAIL,
     "content.public_views.wiki_detail": EDITORIAL_DETAIL,
     # Bare `/wiki/search` is the editorial Search topic; a `q` request is not

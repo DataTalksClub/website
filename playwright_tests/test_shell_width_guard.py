@@ -135,7 +135,7 @@ def test_no_page_content_is_wider_than_the_home_shell(
 # text may be as wide as the card-list column; both share the article's axis.
 READING_TEXT = {
     "/wiki": ("main h1", ".wiki-prose"),
-    "/podcast": (".episode-hero h1", ".episode-play", ".episode-summary", ".guest-card"),
+    "/podcast": (".episode-hero h1", ".episode-play", ".episode-summary", ".person-about"),
 }
 CARD_LISTS = {
     "/wiki": (".wiki-episodes .event-timeline", ".related-grid"),

@@ -75,6 +75,11 @@ urlpatterns = [
         name="public-podcast",
     ),
     re_path(
+        rf"^podcast/{SEASON_PATTERN}/{EPISODE_PATTERN}(?:-(?P<slug>[-a-zA-Z0-9_]+))?/transcript/?$",
+        public_views.podcast_transcript,
+        name="public-podcast-transcript",
+    ),
+    re_path(
         rf"^podcast/{SEASON_PATTERN}/{EPISODE_PATTERN}-(?P<slug>[-a-zA-Z0-9_]+)/transcript\.txt$",
         public_views.podcast_transcript_text,
         name="public-podcast-transcript-text",
