@@ -158,7 +158,9 @@
           <h2 id="docs-guides-heading">Guides that link this page</h2>
           <ul class="docs-guide-links">
             {% for article in docs_guides %}
-              <li><a class="band-link" href="{{ article.public_path }}">{{ article.title }}</a></li>
+              <li>
+                <a class="band-link" href="{{ article.public_path }}">{{ article.title }}</a>
+              </li>
             {% endfor %}
           </ul>
         </section>
