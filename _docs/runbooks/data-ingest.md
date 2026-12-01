@@ -1689,6 +1689,27 @@ suppressed; 4,089 new addresses are subscribed, 40 that had no evidence now
 have Mailchimp consent, and 11 resubscribed in Mailchimp. On the website it
 would set 9,607 accounts to not subscribed (+325) and 0 to subscribed.
 
+Dry run of 2026-12-01 (`run-20261201-dryrun-1`), with the same inputs as
+2026-11-27 and the 2026-08-25 CMP bulk import counted as consent
+(`cmp_bulk_import`, decision 1 of the merge rules), still with **no Relay
+export**. The counts are for the same 170,167 addresses:
+
+| Bucket | Addresses | Change from 2026-11-27 |
+| --- | ---: | ---: |
+| Subscribed, total | 156,071 | +11,796 |
+| — CMP form only | 12,715 | −336 |
+| — CMP bulk import only | 11,796 | +11,796 |
+| — Mailchimp only | 119,607 | −6,060 |
+| Unsubscribed somewhere | 11,640 | 0 |
+| Bounced or complained | 2,410 | 0 |
+| Conflicting (consent in one source, opt-out in another) | 1,055 | +801 |
+| — of which consent is newer than the opt-out | 88 | 0 |
+| No consent evidence (unconfirmed address) | 46 | −11,796 |
+
+The bulk import covers 19,862 addresses: 19,026 are subscribed and 836 stay
+out because of an opt-out. On the website it would set 9,175 accounts to not
+subscribed (−432) and 0 to subscribed.
+
 ---
 
 ## 8.1 Rebuilding a local dev database end to end

@@ -24,9 +24,15 @@ run. Account identity itself is in
   addresses.
   - 22,771 consented through the form with a confirmed address, 116 consented
     with an unconfirmed address, and 20,722 carry no box.
-  - All 20,722 of the no-box rows came through the bulk registration API added
-    on 2026-08-24, which defaults `accepted_newsletter` to false. Nearly all of
-    them were created on 2026-08-25 for five 2026 campaigns.
+  - 20,701 of the no-box rows are the bulk import: the bulk registration API
+    added on 2026-08-24 defaults `accepted_newsletter` to false, and they were
+    written on 2026-08-25 for five 2026 campaigns (19,862 addresses). The other
+    21 are 20 cross-sell copies of those rows (`source = xsell`, which copies
+    the box from the registration it came from) and one row of a staff
+    verification campaign; every one of their addresses has other evidence.
+  - Every bulk-import row has `email_confirmed` set, by CMP's 2026-10-24
+    backfill of the rows made before address confirmation existed, not by a
+    confirmation click.
   - 27,190 CMP accounts, of which 16,875 have no registration.
   - Datamailer remnants: 23 unsubscribe events (13 addresses) and 49
     hard-bounce events (46 addresses). The 6,000 `relay240-loadtest` rows are a
@@ -68,6 +74,11 @@ run. Account identity itself is in
    timestamp:
    - a CMP registration with the box ticked and a confirmed address (consent
      time is the registration time; the course is recorded);
+   - a CMP registration of the 2026-08-25 bulk import (no box, no cross-sell
+     `source`, created that day) with a confirmed address. It is its own kind,
+     `cmp_bulk_import`, tagged `consent-cmp-bulk-import` in Relay so it stays
+     apart from form consent (decision 1). Its time is the import time, not
+     the consent time, so it never counts as consent after an opt-out;
    - Mailchimp subscribed (confirm time);
    - a Relay `subscribed` subscription in audience `dtc`;
    - a website event-registration consent;
@@ -84,7 +95,8 @@ run. Account identity itself is in
 4. **No evidence, no newsletter.** These are not consent:
    - an account with no consent anywhere, including CMP accounts that never
      registered;
-   - a CMP registration without the box (the bulk-imported rows);
+   - any other CMP registration without the box (a cross-sell copy, or a
+     later row written through the API);
    - a consent given with an unconfirmed address;
    - a Relay `pending` (double opt-in not confirmed);
    - a subscription to the course audience `dtc-courses`.
@@ -164,10 +176,19 @@ opted-out address keeps rule 3.
 
 ## Open decisions for the owner
 
-1. **The 20,722 bulk-imported CMP registrations without the box (11,796
-   addresses with no other evidence).** Did their original forms require
-   consent? If they did and that can be shown, they become consent evidence
-   with their registration time. Until then they stay out.
+1. **Resolved 2026-12-01: the bulk-imported CMP registrations are consent.**
+   20,701 registrations (19,862 addresses, 11,796 of them with no other
+   evidence) were bulk-imported through CMP's bulk registration API on
+   2026-08-25 for five 2026 campaigns, with `accepted_newsletter = false` by
+   the API's default. The owner's ruling: "they did it previously it was
+   probably an export from airtable", i.e. these people gave newsletter
+   consent on the earlier Airtable registration forms, and the bulk API
+   simply did not record it. We hold no copy of the original Airtable form,
+   so the evidence is the owner's statement plus the registration (import)
+   time. They count under rule 2 as `cmp_bulk_import`; the unconfirmed-address
+   rule applies to them (none is affected), and an opt-out still wins under
+   rule 3. The 2026-12-01 dry run adds 11,796 addresses and keeps 836 bulk
+   addresses out because of an opt-out (801 of them with no other consent).
 2. **Resolved 2026-12-01: an opt-out keeps winning for the newsletter.**
    88 addresses (2026-11-27 dry run) registered for a course, ticking the
    box, after unsubscribing from Mailchimp (85) or bouncing there (3). The
