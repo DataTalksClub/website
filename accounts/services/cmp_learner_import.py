@@ -155,12 +155,15 @@ from __future__ import annotations
 import hashlib
 import re
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, NoReturn
 
 from allauth.account.models import EmailAddress
 from django.db import IntegrityError, transaction
+from django.test.utils import override_settings
 from django.utils.dateparse import parse_datetime
 
 from accounts.identity_values import normalize_account_email
@@ -348,6 +351,14 @@ def _source_digest(
     return digest.hexdigest()
 
 
+@contextmanager
+def _suppress_outbound_notifications() -> Iterator[None]:
+    """Prevent any email from leaving the process during a bulk import."""
+
+    with override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend"):
+        yield
+
+
 def _open_run_binding(
     source: Path,
     *,
@@ -356,14 +367,16 @@ def _open_run_binding(
     schema_version: int = SCHEMA_VERSION,
     importer_version: str = IMPORTER_VERSION,
     error_cls: type[Exception] = CmpLearnerImportError,
+    rescan_source: bool = False,
 ) -> None:
     """Bind this run to the exact export, or refuse before any write.
 
     The first run records the export's digest and this importer's versions;
-    every later run -- a resume included -- must present the same triple.
-    The binding row carries a per-database UUID, so two databases can never
-    share one, and a rebuilt database (no row) can only start fresh (audit
-    REL-03).
+    every later run -- a resume included -- must present the same triple,
+    unless ``rescan_source=True`` is explicitly passed to rebind to a newer or
+    broader export from the same CMP instance. The binding row carries a
+    per-database UUID, so two databases can never share one, and a rebuilt
+    database (no row) can only start fresh (audit REL-03).
     """
 
     digest = _source_digest(source, error_cls=error_cls)
@@ -380,7 +393,10 @@ def _open_run_binding(
     if binding.schema_version != schema_version or (binding.importer_version != importer_version):
         raise error_cls("run-bound-to-different-importer-version")
     if binding.source_sha256 != digest:
-        raise error_cls("run-bound-to-different-source")
+        if not rescan_source:
+            raise error_cls("run-bound-to-different-source")
+        binding.source_sha256 = digest
+        binding.save(update_fields=["source_sha256", "updated_at"])
 
 
 def _readonly(
@@ -637,9 +653,12 @@ def _attach_existing_account(user: User, row: sqlite3.Row) -> User:
     ``username`` and ``email`` untouched -- those already identify the
     account, and its primary key never changes, so every existing reference
     to it (enrollments, submissions, certificates) keeps working unchanged.
-    The caller records the claim once this returns.
+    Existing live staff/superuser accounts or accounts with a usable password
+    are never modified. The caller records the claim once this returns.
     """
 
+    if user.is_staff or user.is_superuser or user.has_usable_password():
+        return user
     profile_values = _populate_profile_fields(user, row)
     user.is_staff = False
     user.is_superuser = False
@@ -870,28 +889,37 @@ def import_cmp_learners(
     source: Path,
     *,
     batch_size: int = DEFAULT_BATCH_SIZE,
+    rescan_source: bool = False,
 ) -> LearnerImportResult:
     """Import the CMP export's learner accounts. Safe to kill and re-run.
 
     The run is bound to this exact export before the first write; a source
     file that differs from the one the recorded claims and watermarks were
-    built from is refused (``run-bound-to-different-source``).
+    built from is refused (``run-bound-to-different-source``) unless
+    ``rescan_source=True`` is explicitly passed to rebind to a newer/broader
+    export and rescan from source id 0 without modifying existing claims.
     """
 
     _assert_forbidden_tables_untouched()
-    _open_run_binding(source)
+    with transaction.atomic():
+        _open_run_binding(source, rescan_source=rescan_source)
+        if rescan_source:
+            CmpLearnerImportProgress.objects.filter(
+                table__in=(ACCOUNTS_TABLE, EMAIL_ADDRESS_TABLE, SYNTHESIZED_EMAIL_ADDRESS_TABLE)
+            ).update(last_source_id=0, completed=False)
     claims = CmpClaimsStore.load()
-    connection = _readonly(source)
-    try:
-        accounts_report, cross_source_matches = _import_accounts(
-            connection, batch_size=batch_size, claims=claims
+    with _suppress_outbound_notifications():
+        connection = _readonly(source)
+        try:
+            accounts_report, cross_source_matches = _import_accounts(
+                connection, batch_size=batch_size, claims=claims
+            )
+            email_report = _import_email_addresses(connection, batch_size=batch_size, claims=claims)
+        finally:
+            connection.close()
+        synthesized_report, collisions = _synthesize_missing_email_addresses(
+            batch_size=batch_size, claims=claims
         )
-        email_report = _import_email_addresses(connection, batch_size=batch_size, claims=claims)
-    finally:
-        connection.close()
-    synthesized_report, collisions = _synthesize_missing_email_addresses(
-        batch_size=batch_size, claims=claims
-    )
     return LearnerImportResult(
         accounts=accounts_report,
         email_addresses=email_report,

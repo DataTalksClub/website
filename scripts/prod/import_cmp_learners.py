@@ -84,6 +84,14 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Report accumulated progress. Does not open --source at all.",
     )
+    parser.add_argument(
+        "--rescan-source",
+        action="store_true",
+        help=(
+            "Rebind to a newer or fuller CMP export and rescan from source id 0 "
+            "while preserving existing claims and skipping already-imported rows."
+        ),
+    )
     return parser
 
 
@@ -114,6 +122,7 @@ def main(argv: list[str] | None = None) -> int:
             result = import_cmp_learners(
                 args.source.resolve(),
                 batch_size=batch_size,
+                rescan_source=args.rescan_source,
             )
             report = result.summary()
     except CmpLearnerImportError as error:

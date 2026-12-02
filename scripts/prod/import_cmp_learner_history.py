@@ -103,6 +103,14 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Report accumulated progress. Does not open --source at all.",
     )
+    parser.add_argument(
+        "--rescan-source",
+        action="store_true",
+        help=(
+            "Rebind to a newer or fuller CMP export and rescan selected tables "
+            "from source id 0 while preserving existing claims and business rows."
+        ),
+    )
     return parser
 
 
@@ -135,9 +143,7 @@ def main(argv: list[str] | None = None) -> int:
             # database. Reading them from the database -- not from a file --
             # is what keeps this importer from reconciling against another
             # database's accounts (audit REL-03).
-            user_claims = dict(
-                CmpLearnerClaim.objects.values_list("source_id", "user_id")
-            )
+            user_claims = dict(CmpLearnerClaim.objects.values_list("source_id", "user_id"))
             result = import_cmp_learner_history(
                 args.source.resolve(),
                 user_claims=user_claims,
@@ -145,6 +151,7 @@ def main(argv: list[str] | None = None) -> int:
                 tables=args.table,
                 family_slug_overrides=FAMILY_SLUG_OVERRIDES,
                 cohort_slug_overrides=COHORT_SLUG_OVERRIDES,
+                rescan_source=args.rescan_source,
             )
             report = result.summary()
     except (CmpHistoryImportError, CmpLearnerImportError) as error:

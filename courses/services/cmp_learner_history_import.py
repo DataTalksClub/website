@@ -130,6 +130,7 @@ from accounts.services.cmp_learner_import import (
     _get_progress,
     _open_run_binding,
     _readonly,
+    _suppress_outbound_notifications,
 )
 from courses.models import (
     Answer,
@@ -1328,12 +1329,16 @@ def import_cmp_learner_history(
     tables: Iterable[str] | None = None,
     family_slug_overrides: Mapping[str, str] = MappingProxyType({}),
     cohort_slug_overrides: Mapping[str, str] = MappingProxyType({}),
+    rescan_source: bool = False,
 ) -> HistoryImportResult:
     """Import the CMP export's learner history. Safe to kill and re-run.
 
     The run is bound to this exact export before the first write; a source
     file that differs from the one the recorded claims and watermarks were
-    built from is refused (``run-bound-to-different-source``).  ``user_claims``
+    built from is refused (``run-bound-to-different-source``) unless
+    ``rescan_source=True`` is explicitly passed to rebind to a newer or fuller
+    CMP export and rescan selected tables from source id 0 while preserving all
+    existing claims and business rows.  ``user_claims``
     maps a CMP account id to the ``User`` pk the learner-account
     importer recorded for it in this same database.  ``family_slug_overrides``
     is the same reviewed correction ``import_cmp_content`` takes, for a cohort
@@ -1346,42 +1351,50 @@ def import_cmp_learner_history(
         FORBIDDEN_TABLES,
         error_cls=CmpHistoryImportError,
     )
-    _open_run_binding(
-        source,
-        binding_model=CmpHistoryImportBinding,
-        binding_kind=BINDING_KIND,
-        schema_version=SCHEMA_VERSION,
-        importer_version=IMPORTER_VERSION,
-        error_cls=CmpHistoryImportError,
-    )
     wanted = set(tables) if tables is not None else set(TABLE_ORDER)
     unknown = wanted - LEARNER_TABLES
     if unknown:
         _refuse("table-not-in-this-import")
+    with transaction.atomic():
+        _open_run_binding(
+            source,
+            binding_model=CmpHistoryImportBinding,
+            binding_kind=BINDING_KIND,
+            schema_version=SCHEMA_VERSION,
+            importer_version=IMPORTER_VERSION,
+            error_cls=CmpHistoryImportError,
+            rescan_source=rescan_source,
+        )
+        if rescan_source:
+            CmpHistoryImportProgress.objects.filter(table__in=wanted).update(
+                last_source_id=0,
+                completed=False,
+            )
     claims = CmpHistoryClaims.load()
     user_claims = _existing_user_claims(user_claims)
-    connection = _readonly(source, error_cls=CmpHistoryImportError)
-    try:
-        resolution = _build_resolution(
-            connection,
-            users=user_claims,
-            claims=claims,
-            family_slug_overrides=family_slug_overrides,
-            cohort_slug_overrides=cohort_slug_overrides,
-        )
-        reports = [
-            _import_table(
+    with _suppress_outbound_notifications():
+        connection = _readonly(source, error_cls=CmpHistoryImportError)
+        try:
+            resolution = _build_resolution(
                 connection,
-                plan,
-                batch_size=batch_size,
+                users=user_claims,
                 claims=claims,
-                resolution=resolution,
+                family_slug_overrides=family_slug_overrides,
+                cohort_slug_overrides=cohort_slug_overrides,
             )
-            for plan in TABLE_PLANS
-            if plan.table in wanted
-        ]
-    finally:
-        connection.close()
+            reports = [
+                _import_table(
+                    connection,
+                    plan,
+                    batch_size=batch_size,
+                    claims=claims,
+                    resolution=resolution,
+                )
+                for plan in TABLE_PLANS
+                if plan.table in wanted
+            ]
+        finally:
+            connection.close()
     return HistoryImportResult(tables=tuple(reports))
 
 

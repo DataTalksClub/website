@@ -13,6 +13,7 @@ import unittest.mock
 from pathlib import Path
 from typing import Any
 
+from django.core import mail
 from django.db import IntegrityError
 
 from accounts.models import User
@@ -108,6 +109,66 @@ class HistoryRunBindingTests(HistoryImportFixture):
             {"user": 1},
         )
         self.assertEqual(Enrollment.objects.count(), 0)
+
+    def test_rescan_source_recovers_rows_before_and_after_subset_watermark(self) -> None:
+        """A subset export (e.g. GenMedia-only) that set last_source_id=100 and
+        completed=True can be followed by a full export via rescan_source=True,
+        inserting missing rows below and above the old watermark idempotently
+        without touching existing rows or sending emails."""
+
+        learners = [
+            self.learner,
+            self._second_learner(),
+            User.objects.create_user(username="learner-three", email="three@example.invalid"),
+        ]
+        user_claims = _user_claims_for(learners)
+
+        subset = self.source(courses_enrollment=[enrollment_row(100, student_id=2)])
+        self.run_import(subset, user_claims=user_claims)
+        self.assertEqual(Enrollment.objects.count(), 1)
+        existing_pk = Enrollment.objects.get().pk
+
+        full = self.source(
+            courses_enrollment=[
+                enrollment_row(10, student_id=1),
+                enrollment_row(100, student_id=2),
+                enrollment_row(150, student_id=3),
+            ]
+        )
+        with self.assertRaises(CmpHistoryImportError) as error:
+            self.run_import(full, user_claims=user_claims)
+        self.assertEqual(str(error.exception), "run-bound-to-different-source")
+
+        mail.outbox.clear()
+        result = import_cmp_learner_history(
+            full,
+            user_claims=user_claims,
+            batch_size=10,
+            rescan_source=True,
+        )
+
+        self.assertEqual(Enrollment.objects.count(), 3)
+        self.assertTrue(Enrollment.objects.filter(pk=existing_pk).exists())
+        self.assertEqual(
+            sorted(
+                CmpHistoryClaim.objects.filter(table="courses_enrollment").values_list(
+                    "source_id", flat=True
+                )
+            ),
+            [10, 100, 150],
+        )
+        self.assertEqual(self.report(result, "courses_enrollment")["skipped"], 1)
+        self.assertEqual(len(mail.outbox), 0)
+
+        # Replay is idempotent and sends no mail.
+        import_cmp_learner_history(
+            full,
+            user_claims=user_claims,
+            batch_size=10,
+            rescan_source=True,
+        )
+        self.assertEqual(Enrollment.objects.count(), 3)
+        self.assertEqual(len(mail.outbox), 0)
 
 
 class HistoryKilledBatchAtomicityTests(HistoryImportFixture):

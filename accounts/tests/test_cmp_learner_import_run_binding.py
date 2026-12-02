@@ -15,6 +15,7 @@ import unittest.mock
 from pathlib import Path
 
 from allauth.account.models import EmailAddress
+from django.core import mail
 from django.db import IntegrityError
 from django.test import TestCase
 
@@ -176,6 +177,32 @@ class RunBindingTests(_SourceFixtureMixin, TestCase):
 
         self.assertNotEqual(second_binding.target_uuid, first_uuid)
         self.assertEqual(User.objects.count(), 1)
+
+    def test_rescan_source_imports_newer_accounts_idempotently_without_touching_staff(self) -> None:
+        first = self.source(2)
+        import_cmp_learners(first)
+        self.assertEqual(User.objects.count(), 2)
+
+        # An existing live staff account with the same email as a new CMP row
+        # must never have its staff flag or password stripped on cross-source attach.
+        staff = User.objects.create_user(
+            username="existing-staff",
+            email="user3@example.invalid",
+            password="keep-my-password",
+            is_staff=True,
+        )
+
+        second = self.source(4)
+        mail.outbox.clear()
+        result = import_cmp_learners(second, rescan_source=True)
+
+        self.assertEqual(User.objects.count(), 4)
+        self.assertEqual(CmpLearnerClaim.objects.count(), 4)
+        self.assertEqual(result.accounts.skipped, 2)
+        staff.refresh_from_db()
+        self.assertTrue(staff.is_staff)
+        self.assertTrue(staff.has_usable_password())
+        self.assertEqual(len(mail.outbox), 0)
 
 
 class KilledBatchAtomicityTests(_SourceFixtureMixin, TestCase):
