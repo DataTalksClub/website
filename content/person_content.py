@@ -31,6 +31,7 @@ from zoneinfo import ZoneInfo
 from django.core.exceptions import ImproperlyConfigured
 from django.utils import timezone
 
+from core.schema_ids import ALEXEY_PATH
 from events.queries import published_event_records_by_path
 
 from . import catalogue
@@ -497,9 +498,13 @@ def _first_sentence(text: str) -> str:
     return cleaned
 
 
-def _guest_intro(name: str, groups: tuple[ContributionGroup, ...]) -> GuestIntro | None:
+def _guest_intro(
+    name: str, groups: tuple[ContributionGroup, ...], *, public_path: str
+) -> GuestIntro | None:
     """Build a two-sentence factual intro from the guest's latest episode."""
 
+    if public_path == ALEXEY_PATH:
+        return None
     podcast_group = next((g for g in groups if g.key == "podcast" and g.cards), None)
     if podcast_group is None:
         return None
@@ -545,5 +550,5 @@ def person_view(record: dict[str, Any], *, now: datetime | None = None) -> Perso
         # never invents a stand-in face for a person.
         image_path=image_path if record.get("media_available") else "",
         groups=groups,
-        guest_intro=_guest_intro(name, groups),
+        guest_intro=_guest_intro(name, groups, public_path=person_public_path(record)),
     )

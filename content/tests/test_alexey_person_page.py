@@ -44,7 +44,12 @@ class AlexeyOverrideTests(_CheckoutCase):
             item = parser.discover(checkout, source)[0]
         record = item.data["record"]
         self.assertEqual(record["seo_title"], "Alexey Grigorev, Founder and Podcast Host")
-        self.assertIn("AI engineering", record["summary"])
+        self.assertIn("16 years of experience", record["summary"])
+        self.assertIn("co-founder of AI Shipping Labs", record["summary"])
+        body_text = " ".join(b.get("text", "") or b.get("markdown", "") for b in record["blocks"])
+        self.assertIn("More than 100,000 students", body_text)
+        self.assertIn("Product Shipping with AI", body_text)
+        self.assertIn("Ask him about AI engineering", body_text)
         headings = [b["text"] for b in record["blocks"] if b["kind"] == "heading"]
         self.assertEqual(headings, ["Topics he speaks about", "Where to hear him"])
         links = " ".join(b.get("markdown", "") for b in record["blocks"])
@@ -103,6 +108,15 @@ class AlexeyPageTests(_CheckoutCase):
         self.assertEqual(node["knowsAbout"], list(schema_ids.ALEXEY_KNOWS_ABOUT))
         self.assertEqual(node["sameAs"], list(schema_ids.ALEXEY_SAME_AS))
         self.assertIn("https://aishippingblog.com/", node["sameAs"])
+        self.assertIn("16 years of experience", body)
+        self.assertIn("More than 100,000 students have taken his courses.", body)
+        self.assertIn("Product Shipping with AI", body)
+        self.assertIn(
+            "Ask him about AI engineering, coding agents, evals, "
+            "AI business automation and shipping products with AI.",
+            body,
+        )
+        self.assertNotIn("joined the DataTalks.Club podcast", body)
 
     def test_no_other_person_node_gains_these_fields(self) -> None:
         response = self.client.get("/people/fixturecolleague.html")

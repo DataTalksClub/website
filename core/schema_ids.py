@@ -37,8 +37,12 @@ ALEXEY_SAME_AS = (
 )
 ALEXEY_JOB_TITLE = "Founder of DataTalks.Club"
 ALEXEY_DESCRIPTION = (
-    "Founder of DataTalks.Club, host of its podcast, creator of the Zoomcamp courses "
-    "and AI engineering instructor."
+    "Alexey Grigorev is the founder of DataTalks.Club, the creator of the Zoomcamp "
+    "series of free courses, and a co-founder of AI Shipping Labs. He has 16 years of "
+    "experience in software engineering and more than 12 years in machine learning, and "
+    "he has built and deployed machine learning systems at startups and enterprises. He "
+    "is a Kaggle Master and the author of several technical books, including Machine "
+    "Learning Bookcamp."
 )
 ALEXEY_KNOWS_ABOUT = (
     "AI engineering",

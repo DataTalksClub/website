@@ -72,6 +72,17 @@ class PersonCompositionTests(TestCase):
                     {relationship["public_path"] for relationship in record["relationships"]},
                 )
 
+    def test_the_founder_profile_does_not_get_an_auto_guest_intro(self) -> None:
+        """Other guests still get the auto intro; the founder path does not."""
+
+        from content.person_content import _guest_intro
+        from core.schema_ids import ALEXEY_PATH
+
+        rich = person_view(profile(RICH_SLUG))
+        self.assertIsNotNone(rich.guest_intro)
+        self.assertIsNotNone(_guest_intro(rich.name, rich.groups, public_path=rich.public_path))
+        self.assertIsNone(_guest_intro(rich.name, rich.groups, public_path=ALEXEY_PATH))
+
     def test_contributions_are_grouped_by_what_they_are(self) -> None:
         person = person_view(profile(RICH_SLUG))
         self.assertEqual(
