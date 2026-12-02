@@ -98,7 +98,7 @@ def render_person_social_card(
     return buffer.getvalue()
 
 
-def _font(size: int) -> ImageFont.ImageFont:
+def _font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
     for path in _FONT_CANDIDATES:
         if path.is_file():
             return ImageFont.truetype(str(path), size=size)
@@ -111,7 +111,7 @@ def _font(size: int) -> ImageFont.ImageFont:
 def _wrapped(
     draw: ImageDraw.ImageDraw,
     text: str,
-    font: ImageFont.ImageFont,
+    font: ImageFont.FreeTypeFont | ImageFont.ImageFont,
     max_width: int,
     max_lines: int,
 ) -> list[str]:
