@@ -105,6 +105,20 @@ class AlexeyPageTests(_CheckoutCase):
         self.assertIn('href="https://alexeygrigorev.com/speaker/"', body)
         self.assertIn("more than 12 years in AI and machine learning", body)
         self.assertNotIn("These are the topics", body)
+        self.assertIn('<meta name="twitter:card" content="summary_large_image">', body)
+        self.assertIn(
+            '<meta property="og:image" content="http://testserver/people/alexeygrigorev/social.png">',
+            body,
+        )
+        card = self.client.get("/people/alexeygrigorev/social.png")
+        self.assertEqual(card.status_code, 200)
+        self.assertEqual(card["Content-Type"], "image/png")
+        from io import BytesIO
+
+        from PIL import Image
+
+        preview = Image.open(BytesIO(card.content))
+        self.assertEqual(preview.size, (1200, 630))
         self.assertIn("More here:", body)
         (node,) = _person_nodes(body)
         self.assertEqual(node["jobTitle"], schema_ids.ALEXEY_JOB_TITLE)

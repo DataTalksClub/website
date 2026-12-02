@@ -1,0 +1,197 @@
+"""Designed 1200 x 630 social preview cards for public people pages.
+
+Each profile's ``og:image`` is this card, not a generic site-wide fallback
+and not the raw portrait alone.  The card shows the person's name, a role
+line, and their photo when the media store can provide it.
+"""
+
+from __future__ import annotations
+
+import io
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageFont
+
+WIDTH = 1200
+HEIGHT = 630
+_INK = (30, 33, 54)
+_MUTED = (76, 80, 102)
+_CREAM = (253, 250, 243)
+_LAVENDER = (239, 241, 252)
+_LAVENDER_STRONG = (201, 205, 242)
+_INDIGO = (90, 98, 196)
+_BAR = 12
+
+_FONT_CANDIDATES = (
+    Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
+    Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
+    Path("/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"),
+    Path("/usr/share/fonts/truetype/freefont/FreeSansBold.ttf"),
+    Path("/usr/share/fonts/truetype/freefont/FreeSans.ttf"),
+)
+_LOGO_PATH = (
+    Path(__file__).resolve().parent
+    / "docs_assets"
+    / "images"
+    / "brand-assets"
+    / "png"
+    / "logo_main@3x.png"
+)
+
+
+def social_public_path(slug: str) -> str:
+    """The public URL path of one person's designed social card."""
+
+    return f"/people/{slug}/social.png"
+
+
+def person_card_role(record: dict, roles: tuple[str, ...] = ()) -> str:
+    """A short role line for the card, taken from the page title or roles."""
+
+    name = str(record.get("title") or "").strip()
+    seo_title = str(record.get("seo_title") or "").strip()
+    if seo_title and name and seo_title.startswith(name) and "," in seo_title:
+        return seo_title.split(",", 1)[1].strip()
+    if roles:
+        return " · ".join(role.replace("-", " ").replace("_", " ").title() for role in roles)
+    return "Speaker"
+
+
+def render_person_social_card(
+    *,
+    name: str,
+    role: str,
+    portrait: bytes | None = None,
+) -> bytes:
+    """Return a PNG social card (1200 x 630) for one person."""
+
+    image = Image.new("RGB", (WIDTH, HEIGHT), _CREAM)
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((0, 0, WIDTH, _BAR), fill=_LAVENDER_STRONG)
+    # Soft lavender panel on the right behind the portrait.
+    draw.rectangle((720, _BAR, WIDTH, HEIGHT), fill=_LAVENDER)
+
+    _paste_logo(image)
+    title_font = _font(64)
+    role_font = _font(32)
+    badge_font = _font(22)
+    footer_font = _font(24)
+
+    draw.rounded_rectangle((64, 150, 260, 198), radius=18, fill=_INDIGO)
+    draw.text((84, 160), "Speaker", font=badge_font, fill=(255, 255, 255))
+
+    name_lines = _wrapped(draw, name.strip() or "Member", title_font, 620, 2)
+    y = 230
+    for line in name_lines:
+        draw.text((64, y), line, font=title_font, fill=_INK)
+        y += 76
+    if role.strip():
+        for line in _wrapped(draw, role.strip(), role_font, 620, 2):
+            draw.text((64, y + 8), line, font=role_font, fill=_MUTED)
+            y += 44
+
+    _paste_portrait(image, portrait, name=name)
+    draw.text((64, HEIGHT - 64), "DataTalks.Club", font=footer_font, fill=_INDIGO)
+
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG", optimize=True)
+    return buffer.getvalue()
+
+
+def _font(size: int) -> ImageFont.ImageFont:
+    for path in _FONT_CANDIDATES:
+        if path.is_file():
+            return ImageFont.truetype(str(path), size=size)
+    try:
+        return ImageFont.load_default(size=size)
+    except TypeError:
+        return ImageFont.load_default()
+
+
+def _wrapped(
+    draw: ImageDraw.ImageDraw,
+    text: str,
+    font: ImageFont.ImageFont,
+    max_width: int,
+    max_lines: int,
+) -> list[str]:
+    words = text.split()
+    if not words:
+        return [text]
+    lines: list[str] = []
+    current = words[0]
+    for word in words[1:]:
+        trial = f"{current} {word}"
+        if draw.textlength(trial, font=font) <= max_width:
+            current = trial
+        else:
+            lines.append(current)
+            current = word
+    lines.append(current)
+    return lines[:max_lines]
+
+
+def _paste_logo(image: Image.Image) -> None:
+    if not _LOGO_PATH.is_file():
+        return
+    logo = Image.open(_LOGO_PATH).convert("RGBA")
+    target_h = 56
+    ratio = target_h / logo.height
+    logo = logo.resize((max(1, int(logo.width * ratio)), target_h), Image.Resampling.LANCZOS)
+    image.paste(logo, (64, 44), logo)
+
+
+def _paste_portrait(image: Image.Image, portrait: bytes | None, *, name: str) -> None:
+    size = 360
+    box_x, box_y = 790, 135
+    ring = Image.new("RGBA", (size + 24, size + 24), (0, 0, 0, 0))
+    ring_draw = ImageDraw.Draw(ring)
+    ring_draw.ellipse((0, 0, size + 23, size + 23), fill=_LAVENDER_STRONG)
+    face = Image.new("RGBA", (size, size), (*_INDIGO, 255))
+    if portrait:
+        try:
+            photo = Image.open(io.BytesIO(portrait)).convert("RGB")
+            photo = _cover_square(photo, size)
+            face = photo.convert("RGBA")
+        except OSError:
+            face = _initials_tile(name, size)
+    else:
+        face = _initials_tile(name, size)
+    mask = Image.new("L", (size, size), 0)
+    ImageDraw.Draw(mask).ellipse((0, 0, size - 1, size - 1), fill=255)
+    circle = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    circle.paste(face, (0, 0))
+    circle.putalpha(mask)
+    ring.paste(circle, (12, 12), circle)
+    image.paste(ring, (box_x, box_y), ring)
+
+
+def _cover_square(photo: Image.Image, size: int) -> Image.Image:
+    w, h = photo.size
+    if w == 0 or h == 0:
+        return Image.new("RGB", (size, size), _INDIGO)
+    scale = max(size / w, size / h)
+    resized = photo.resize(
+        (max(1, int(w * scale)), max(1, int(h * scale))),
+        Image.Resampling.LANCZOS,
+    )
+    left = (resized.width - size) // 2
+    top = (resized.height - size) // 2
+    return resized.crop((left, top, left + size, top + size))
+
+
+def _initials_tile(name: str, size: int) -> Image.Image:
+    tile = Image.new("RGBA", (size, size), (*_INDIGO, 255))
+    draw = ImageDraw.Draw(tile)
+    parts = [part for part in name.split() if part]
+    initials = "".join(part[0] for part in parts[:2]).upper() or "?"
+    font = _font(max(48, size // 3))
+    bbox = draw.textbbox((0, 0), initials, font=font)
+    tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+    draw.text(
+        ((size - tw) / 2 - bbox[0], (size - th) / 2 - bbox[1]),
+        initials,
+        font=font,
+        fill=(255, 255, 255),
+    )
+    return tile

@@ -111,6 +111,11 @@ urlpatterns = [
     path("people.html", public_views.permanent_public_redirect, {"target": "/people"}),
     path("people/", public_views.permanent_public_redirect, {"target": "/people"}),
     path(
+        "people/<slug>/social.png",
+        public_views.person_social_image,
+        name="public-person-social",
+    ),
+    path(
         "people/aleksandrkim.html",
         public_views.person_detail,
         {"slug": "aleksandrkim"},

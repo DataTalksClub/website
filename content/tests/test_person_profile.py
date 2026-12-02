@@ -512,7 +512,12 @@ class PersonPageTests(TestCase):
         )
         self.assertIn('<meta property="og:type" content="profile">', body)
         self.assertIn(
-            f'<meta property="og:image" content="https://datatalks.club{record["image_path"]}">',
+            f'<meta property="og:image" content="http://testserver/people/{record["slug"]}/social.png">',
+            body,
+        )
+        self.assertIn('<meta name="twitter:card" content="summary_large_image">', body)
+        self.assertIn(
+            f'<meta name="twitter:image" content="http://testserver/people/{record["slug"]}/social.png">',
             body,
         )
         self.assertIn('"@type": "Person"', body)

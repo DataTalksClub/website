@@ -77,6 +77,7 @@ from .pagination import (
     public_page_url,
 )
 from .person_content import person_view
+from .person_social import person_card_role, render_person_social_card, social_public_path
 from .podcast_content import (
     PlatformLink,
     episode_view,
@@ -1881,6 +1882,40 @@ def _truncate_meta_description(text: str, max_length: int = 160) -> str:
 
 
 @require_safe
+def person_social_image(request: HttpRequest, slug: str) -> HttpResponse:
+    """Serve the designed 1200 x 630 social card for one public profile."""
+
+    person = catalogue.person(slug)
+    if person is None:
+        raise Http404
+    profile = person_view(person)
+    portrait = _person_portrait_bytes(person)
+    payload = render_person_social_card(
+        name=person["title"],
+        role=person_card_role(person, profile.roles),
+        portrait=portrait,
+    )
+    response = HttpResponse(payload, content_type="image/png")
+    response["Cache-Control"] = "public, max-age=300"
+    return response
+
+
+def _person_portrait_bytes(person: dict[str, Any]) -> bytes | None:
+    """The profile photo bytes when the media store can provide them."""
+
+    path = person.get("image_path") or ""
+    if not path:
+        return None
+    record = catalogue.media_at(path)
+    if record is None:
+        return None
+    try:
+        return read_media_object(media_store(), record)
+    except MediaStoreError:
+        return None
+
+
+@require_safe
 def person_detail(request: HttpRequest, slug: str) -> HttpResponse:
     person = catalogue.person(slug)
     if person is None:
@@ -1908,7 +1943,7 @@ def person_detail(request: HttpRequest, slug: str) -> HttpResponse:
             "record": person,
             "person": profile,
             "og_type": "profile",
-            "og_image_url": _canonical(person["image_path"]) if person["image_path"] else "",
+            "og_image_url": request.build_absolute_uri(social_public_path(person["slug"])),
             "structured_data": _json_ld(
                 {
                     "@type": "Person",
