@@ -6,7 +6,7 @@ the repository across commits instead of pinning one checked count.
 """
 
 import re
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 from community_base.content_sync.orchestration import UpsertResult
 from community_base.content_sync.parsers import SourceItem, register_parser
@@ -27,6 +27,14 @@ SOURCE_SLUG = "dtc-main-site"
 CONTENT_KIND = "people"
 REPOSITORY = "DataTalksClub/datatalksclub.github.io"
 PEOPLE_DIRECTORY = "_people"
+
+#: Profiles whose text the website itself owns.  The legacy repository also
+#: builds the old live site, so a profile that must read differently on this
+#: site is written here and replaces the legacy text when the profile is parsed.
+#: Nothing at request time reads these files: the parsed record, with the
+#: replacement already applied, is what the database holds.
+OVERRIDES_DIRECTORY = Path(__file__).resolve().parent / "people_overrides"
+_OVERRIDE_METADATA = {"bio_short", "seo_title"}
 
 _ALLOWED_METADATA = {
     "bio_short",
@@ -154,7 +162,32 @@ class PeopleParser:
                 checksum=checksum,
             ),
         }
+        override = OVERRIDES_DIRECTORY / f"{key}.md"
+        if override.is_file():
+            checksum = self._apply_override(record, override, checksum)
         return SourceItem(key=key, path=relative, data={"record": record, "checksum": checksum})
+
+    def _apply_override(self, record, override: Path, checksum: str) -> str:
+        """Replace the profile's summary and body with the site's own text.
+
+        The override also carries the page title, which the legacy profile has
+        no field for.  The returned checksum covers the legacy file and the
+        override together, so a change to either one re-publishes the profile.
+        """
+
+        metadata, body = builder._frontmatter(override)
+        if set(metadata) != _OVERRIDE_METADATA:
+            base.fail("person override fields are not exactly the allowed set", override.name)
+        record["summary"] = builder._string(
+            metadata["bio_short"], field="person short biography", maximum=4_000
+        )
+        record["seo_title"] = builder._string(
+            metadata["seo_title"], field="person page title", maximum=200
+        )
+        record["blocks"] = builder._body_blocks(body, preserve_links=True)
+        if not record["blocks"]:
+            base.fail("person override has no body", override.name)
+        return builder._sha256_bytes(f"{checksum}\n".encode() + override.read_bytes())
 
 
 register_parser(CONTENT_KIND, PeopleParser())

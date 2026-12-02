@@ -381,6 +381,13 @@ modes** at `scripts/build_public_projection.py:1721`. This is the largest remain
 editorial dependency on the legacy repository. Fate: **push-synced** — `_people`
 moves to `DataTalksClub/content`. It has not moved yet.
 
+A profile whose text this site must own, because the same `_people` file also builds the old
+live site, has an override in `content/sync_parsers/people_overrides/<slug>.md`. The people
+parser replaces that profile's summary and body with it and records its page title
+(`seo_title`), then writes the result to the database like any other profile. Today only
+`alexeygrigorev` has one. A `dtc-main-site` sync picks it up because the stored checksum
+covers the legacy file and the override together.
+
 **8 — legacy `_data/events.yaml`** → `events.json` (421), with description, speakers
 and links, built at `scripts/build_public_projection.py:1799`. Fate: **one-off
 export, and it is done** — `scripts/prod/import_events.py`'s `import_content()`
