@@ -411,9 +411,7 @@ def test_an_empty_head_sha_filter_falls_back_to_recent_workflow_runs() -> None:
     assert api.runs_calls() == [
         f"repos/{REPOSITORY}/actions/workflows/ci.yml/runs?head_sha={SHA}&per_page=20"
     ]
-    assert (
-        f"repos/{REPOSITORY}/actions/workflows/ci.yml/runs?per_page=100" in api.calls
-    )
+    assert f"repos/{REPOSITORY}/actions/workflows/ci.yml/runs?per_page=100" in api.calls
     assert api.jobs_calls() == [f"repos/{REPOSITORY}/actions/runs/101/jobs?per_page=100"]
 
 
