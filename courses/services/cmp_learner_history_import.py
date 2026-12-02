@@ -304,6 +304,22 @@ class CmpHistoryClaims:
         CmpHistoryClaim.objects.create(table=table, source_id=source_id, target_id=target_id)
         self.table(table)[source_id] = target_id
 
+    def record_many(self, table: str, pairs: Iterable[tuple[int, int]]) -> None:
+        """Persist a batch of claims in one query inside the caller's transaction."""
+
+        batch = list(pairs)
+        if not batch:
+            return
+        CmpHistoryClaim.objects.bulk_create(
+            [
+                CmpHistoryClaim(table=table, source_id=source_id, target_id=target_id)
+                for source_id, target_id in batch
+            ]
+        )
+        cache = self.table(table)
+        for source_id, target_id in batch:
+            cache[source_id] = target_id
+
     def counts(self) -> dict[str, int]:
         return {table: len(self.table(table)) for table in TABLE_ORDER}
 
@@ -1207,14 +1223,35 @@ def _restore_stamps(plan: TablePlan, created: Iterable[Any], stamps: list[dict[s
     """Put the export's own timestamps back on rows Django just clock-stamped.
 
     ``auto_now_add`` and ``auto_now`` columns are written during the insert, so
-    the historical value has to be reapplied.  ``QuerySet.update`` is the way to
-    do it: it bypasses ``pre_save``, which is exactly what overwrote them.
+    the historical value has to be reapplied.  ``QuerySet.update`` with
+    ``Case``/``When`` bypasses ``pre_save`` (which is what overwrote them) while
+    updating chunks in a single SQL statement instead of one query per row.
     """
 
     if not plan.stamps:
         return
-    for instance, values in zip(created, stamps, strict=True):
-        plan.model.objects.filter(pk=instance.pk).update(**values)
+    pairs = list(zip(created, stamps, strict=True))
+    if not pairs:
+        return
+    chunk_size = 500
+    for start in range(0, len(pairs), chunk_size):
+        chunk = pairs[start : start + chunk_size]
+        pks = [instance.pk for instance, _values in chunk]
+        updates: dict[str, Any] = {}
+        for field_name in plan.stamps:
+            whens = [
+                models.When(pk=instance.pk, then=models.Value(values[field_name]))
+                for instance, values in chunk
+                if values[field_name] is not None
+            ]
+            if whens:
+                updates[field_name] = models.Case(
+                    *whens,
+                    default=models.F(field_name),
+                    output_field=plan.model._meta.get_field(field_name),
+                )
+        if updates:
+            plan.model.objects.filter(pk__in=pks).update(**updates)
 
 
 def _import_table(
@@ -1292,12 +1329,14 @@ def _import_table(
             # The claims are written inside this same transaction: a claim,
             # the row it maps and the watermark commit or roll back as one,
             # so no separate file can fall behind a commit (audit REL-04).
+            new_claims: list[tuple[int, int]] = []
             for (source_id, _unsaved), instance in zip(pending, created, strict=True):
-                claims.record(plan.table, source_id, int(instance.pk))
+                new_claims.append((source_id, int(instance.pk)))
             for source_id, index in attached_to_pending:
-                claims.record(plan.table, source_id, int(created[index].pk))
+                new_claims.append((source_id, int(created[index].pk)))
             for source_id, target_id, _instance in attached_to_row:
-                claims.record(plan.table, source_id, target_id)
+                new_claims.append((source_id, target_id))
+            claims.record_many(plan.table, new_claims)
             _save_progress(progress)
     return _report(progress, source_total)
 
