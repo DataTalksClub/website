@@ -21,7 +21,7 @@ He hosts the DataTalks.Club podcast and writes about building and testing AI age
 - Building in public
 - Generative media agents
 
-More here: [https://alexeygrigorev.com/speaker/](https://alexeygrigorev.com/speaker/)
+More here: [https://alexeygrigorev.com/speaker.html](https://alexeygrigorev.com/speaker.html)
 
 ## Where to hear him
 

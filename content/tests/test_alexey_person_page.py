@@ -54,7 +54,7 @@ class AlexeyOverrideTests(_CheckoutCase):
         headings = [b["text"] for b in record["blocks"] if b["kind"] == "heading"]
         self.assertEqual(headings, ["Topics he speaks about", "Where to hear him"])
         links = " ".join(b.get("markdown", "") for b in record["blocks"])
-        self.assertIn("https://alexeygrigorev.com/speaker/", links)
+        self.assertIn("https://alexeygrigorev.com/speaker.html", links)
         # The record carries the legacy checksum and the override's together.
         plain = _person_markdown().encode()
         self.assertNotEqual(item.data["checksum"], parser_checksum(plain))
@@ -102,7 +102,7 @@ class AlexeyPageTests(_CheckoutCase):
         self.assertIn("<title>Alexey Grigorev, Founder and Podcast Host</title>", body)
         self.assertIn('<h2 id="topics-he-speaks-about">Topics he speaks about</h2>', body)
         self.assertIn('<h2 id="where-to-hear-him">Where to hear him</h2>', body)
-        self.assertIn('href="https://alexeygrigorev.com/speaker/"', body)
+        self.assertIn('href="https://alexeygrigorev.com/speaker.html"', body)
         self.assertIn("more than 12 years in AI and machine learning", body)
         self.assertNotIn("These are the topics", body)
         self.assertIn('<meta name="twitter:card" content="summary_large_image">', body)
