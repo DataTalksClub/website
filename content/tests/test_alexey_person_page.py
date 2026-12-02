@@ -45,6 +45,7 @@ class AlexeyOverrideTests(_CheckoutCase):
         record = item.data["record"]
         self.assertEqual(record["seo_title"], "Alexey Grigorev, Founder and Podcast Host")
         self.assertIn("16 years of experience", record["summary"])
+        self.assertIn("more than 12 years in AI and machine learning", record["summary"])
         self.assertIn("co-founder of AI Shipping Labs", record["summary"])
         body_text = " ".join(b.get("text", "") or b.get("markdown", "") for b in record["blocks"])
         self.assertIn("More than 100,000 students", body_text)
@@ -102,6 +103,9 @@ class AlexeyPageTests(_CheckoutCase):
         self.assertIn('<h2 id="topics-he-speaks-about">Topics he speaks about</h2>', body)
         self.assertIn('<h2 id="where-to-hear-him">Where to hear him</h2>', body)
         self.assertIn('href="https://alexeygrigorev.com/speaker/"', body)
+        self.assertIn("more than 12 years in AI and machine learning", body)
+        self.assertNotIn("These are the topics", body)
+        self.assertIn("More here:", body)
         (node,) = _person_nodes(body)
         self.assertEqual(node["jobTitle"], schema_ids.ALEXEY_JOB_TITLE)
         self.assertEqual(node["description"], schema_ids.ALEXEY_DESCRIPTION)
