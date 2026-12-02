@@ -395,6 +395,28 @@ def test_pending_verification_polls_until_green() -> None:
     assert api.jobs_calls() == [f"repos/{REPOSITORY}/actions/runs/101/jobs?per_page=100"]
 
 
+def test_an_empty_head_sha_filter_falls_back_to_recent_workflow_runs() -> None:
+    api = FakeApi(
+        [
+            runs_payload(),
+            runs_payload(make_run(id=101, conclusion="success")),
+            jobs_payload({"name": GATE_JOB_NAME, "conclusion": "success"}),
+        ]
+    )
+
+    exit_code, sleeps = drive_require(api, timeout=600, interval=60)
+
+    assert exit_code == 0
+    assert sleeps == []
+    assert api.runs_calls() == [
+        f"repos/{REPOSITORY}/actions/workflows/ci.yml/runs?head_sha={SHA}&per_page=20"
+    ]
+    assert (
+        f"repos/{REPOSITORY}/actions/workflows/ci.yml/runs?per_page=100" in api.calls
+    )
+    assert api.jobs_calls() == [f"repos/{REPOSITORY}/actions/runs/101/jobs?per_page=100"]
+
+
 def test_a_failed_verdict_refuses_immediately() -> None:
     api = FakeApi([runs_payload(make_run(conclusion="failure"))])
 

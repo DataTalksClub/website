@@ -329,14 +329,27 @@ def require(
     while True:
         decision: VerdictDecision | None = None
         try:
-            runs_response = api(
-                [
-                    f"repos/{arguments.repository}/actions/workflows/"
-                    f"{arguments.workflow}/runs?head_sha={arguments.sha}&per_page=20"
-                ]
+            runs_url = (
+                f"repos/{arguments.repository}/actions/workflows/"
+                f"{arguments.workflow}/runs?head_sha={arguments.sha}&per_page=20"
             )
+            runs_response = api([runs_url])
+            runs = json.loads(runs_response).get("workflow_runs", [])
+            # GitHub's head_sha filter can return an empty page even when
+            # the workflow has a run for that SHA.  decide() already
+            # rejects any run whose head_sha is not the expected commit, so
+            # a recent unfiltered page is safe evidence when the filter is
+            # empty.
+            if not runs:
+                runs_response = api(
+                    [
+                        f"repos/{arguments.repository}/actions/workflows/"
+                        f"{arguments.workflow}/runs?per_page=100"
+                    ]
+                )
+                runs = json.loads(runs_response).get("workflow_runs", [])
             decision = decide(
-                json.loads(runs_response).get("workflow_runs", []),
+                runs,
                 workflow_path=workflow_path,
                 expected_sha=arguments.sha,
                 repository=arguments.repository,
