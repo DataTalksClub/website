@@ -139,12 +139,11 @@ def test_public_home_and_hubs(
                 for locator in (
                     search,
                     page.locator("#featured-heading"),
-                    page.locator("#how-heading"),
                     page.locator("#az-heading"),
                 )
             ]
             assert offsets == sorted(offsets), offsets
-            assert len(set(offsets)) == 4, offsets
+            assert len(set(offsets)) == 3, offsets
 
 
 @pytest.mark.parametrize(

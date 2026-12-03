@@ -1040,7 +1040,7 @@ caller whose list already carries `title` and `body` may `{% include
 "core/_steps.html" with steps=… heading_level=… %}` directly.
 
 **Where it is used.** Courses index "How our zoomcamp works", books "How it works",
-wiki "How the wiki works", Slack "How joining works", the Academy admission steps
+Slack "How joining works", the Academy admission steps
 ("How You Get In") and the funding guide's checklist, and a registration campaign's
 "Program" list.
 

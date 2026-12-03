@@ -1,4 +1,4 @@
-{% load static steps %}
+{% load static %}
 <!DOCTYPE html>
 <html lang="en" class="no-js">
   <head>
@@ -397,29 +397,8 @@
         </section>
       {% endif %}
 
-      <section class="band band-lavender" aria-labelledby="how-heading">
-        <div class="shell">
-          <div class="band-head">
-            <div>
-              <h2 id="how-heading">How the wiki works</h2>
-            </div>
-          </div>
-          {% steps %}
-            {% step title="From the podcast" %}
-              Topics come from our podcast episodes, events and books.
-            {% endstep %}
-            {% step title="Linked to the episode" %}
-              Every paragraph links to the episode it comes from.
-            {% endstep %}
-            {% step title="Linked to each other" %}
-              Each page links to related topics, people and books.
-            {% endstep %}
-          {% endsteps %}
-        </div>
-      </section>
-
       {% if start_goals %}
-        <section class="band band-cream" aria-labelledby="goals-heading">
+        <section class="band band-lavender" aria-labelledby="goals-heading">
           <div class="shell">
             <div class="band-head">
               <div>
@@ -436,7 +415,7 @@
         </section>
       {% endif %}
 
-      <section class="band band-lavender" aria-labelledby="az-heading">
+      <section class="band band-cream" aria-labelledby="az-heading">
         <div class="shell">
           <div class="band-head">
             <div>
