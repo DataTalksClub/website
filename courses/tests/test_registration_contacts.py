@@ -11,6 +11,8 @@ from community_base.jobs.runner import run_intent
 from django.db import transaction
 from django.test import override_settings
 
+from accounts.services.newsletter_relay import MAX_ATTEMPTS
+from accounts.tests.relay_fixtures import NEWSLETTER_KEY
 from courses.models import CourseRegistration
 from courses.services.registration_contacts import HANDLER, queue_registration_contacts
 from courses.tests.registration_campaign_base import RegistrationCampaignBase
@@ -39,7 +41,7 @@ RELAY_SETTINGS = {
 }
 
 
-@override_settings(COMMUNITY_BASE=RELAY_SETTINGS)
+@override_settings(COMMUNITY_BASE=RELAY_SETTINGS, RELAY_NEWSLETTER_API_KEY=NEWSLETTER_KEY)
 class RegistrationContactsTests(RegistrationCampaignBase):
     def submit(self, **changes):
         payload = self.registration_payload(email="Contact@Example.invalid")
@@ -48,7 +50,9 @@ class RegistrationContactsTests(RegistrationCampaignBase):
             return self.client.post(self.campaign_url(), payload)
 
     @patch("community_base.mail.relay.RequestsTransport.request")
-    def test_registration_reaches_relay_contacts_with_website_scope_and_cmp_payload(self, request):
+    def test_registration_reaches_relay_contacts_with_newsletter_scope_and_cmp_payload(
+        self, request
+    ):
         request.return_value = Mock(status_code=200)
         request.return_value.json.return_value = CONTACT
         response = self.submit()
@@ -57,14 +61,16 @@ class RegistrationContactsTests(RegistrationCampaignBase):
         intent = JobIntent.objects.get(handler=HANDLER)
         self.assertEqual(intent.payload, {"registration_id": registration.pk})
         self.assertEqual(intent.status, JobIntent.Status.SUCCEEDED)
+        self.assertEqual(intent.max_attempts, MAX_ATTEMPTS)
         args, kwargs = request.call_args
         self.assertEqual(args, ("POST", "https://relay.example.invalid/api/contacts"))
+        self.assertEqual(kwargs["headers"]["Authorization"], f"Bearer {NEWSLETTER_KEY}")
         self.assertEqual(
             kwargs["json"],
             {
                 "email": "contact@example.invalid",
                 "audience": "dtc",
-                "client": "dtc-website",
+                "client": "dtc-newsletter",
                 "status": "subscribed",
                 "verified": True,
                 "email_validation": {"status": "externally_validated"},
@@ -125,12 +131,23 @@ class RegistrationContactsTests(RegistrationCampaignBase):
         self.assertNotIn("private", str(logs.output))
 
     @patch("courses.services.registration_contacts.notify_operator_alert")
-    @override_settings(COMMUNITY_BASE={**RELAY_SETTINGS, "RELAY_API_KEY": ""})
+    @override_settings(COMMUNITY_BASE={**RELAY_SETTINGS, "RELAY_BASE_URL": ""})
     def test_missing_config_is_not_silent_or_registration_failure(self, alert):
         with self.assertLogs("courses.services.registration_contacts", level="ERROR"):
             response = self.submit()
         self.assertEqual(response.status_code, 200)
         self.assertEqual(JobIntent.objects.get(handler=HANDLER).status, JobIntent.Status.FAILED)
+        alert.assert_called_once()
+
+    @patch("courses.services.registration_contacts.notify_operator_alert")
+    @patch("community_base.mail.relay.RequestsTransport.request")
+    @override_settings(RELAY_NEWSLETTER_API_KEY="")
+    def test_missing_newsletter_key_never_falls_back_to_the_site_key(self, request, alert):
+        with self.assertLogs("courses.services.registration_contacts", level="ERROR"):
+            response = self.submit()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(JobIntent.objects.get(handler=HANDLER).status, JobIntent.Status.FAILED)
+        request.assert_not_called()
         alert.assert_called_once()
 
     @patch("community_base.mail.relay.RequestsTransport.request")
@@ -152,7 +169,7 @@ class RegistrationContactsTests(RegistrationCampaignBase):
         self.assertEqual(registration.status, CourseRegistration.Status.PENDING)
         self.assertTrue(registration.accepted_newsletter)
         self.assertTrue(registration.accepted_nebius_sharing)
-        self.assertEqual(request.call_args.kwargs["json"]["client"], "dtc-website")
+        self.assertEqual(request.call_args.kwargs["json"]["client"], "dtc-newsletter")
 
     @patch("community_base.mail.relay.RequestsTransport.request")
     def test_rollback_never_calls_relay_and_import_does_not_enqueue(self, request):

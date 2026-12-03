@@ -1,4 +1,4 @@
-"""Synchronize saved registration consent through the website Relay client."""
+"""Push a saved registration's newsletter consent through the newsletter Relay client."""
 
 import logging
 from functools import partial
@@ -9,7 +9,7 @@ from community_base.jobs.models import JobIntent
 from community_base.kernel.conf import get
 from django.db import transaction
 
-from accounts.services.newsletter_relay import push_consent
+from accounts.services.newsletter_relay import MAX_ATTEMPTS, push_consent
 from core.operator_alerts import notify_operator_alert
 from course_management.mail_payloads import registration_email
 from courses.models.cohort import CourseRegistration
@@ -36,6 +36,7 @@ def queue_registration_contacts(registration_id: int) -> None:
                 HANDLER,
                 f"registration-contacts:{registration_id}",
                 {"registration_id": registration_id},
+                max_attempts=MAX_ATTEMPTS,
             )
             if created and get("JOBS_BACKEND") == "relay":
                 # The package deliberately swallows scheduler submission errors

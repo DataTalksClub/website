@@ -18,6 +18,7 @@ from django.utils import timezone
 from accounts.services.newsletter_relay import CONSENT_HANDLER, OPT_OUT_HANDLER
 from accounts.tests.relay_fixtures import (
     CONTACTS_URL,
+    NEWSLETTER_KEY,
     RELAY_SETTINGS,
     TRANSPORT,
     relay_calls,
@@ -31,7 +32,7 @@ from event_registrants.newsletter_contacts import (
 from event_registrants.tests.test_registrant_mail import RegistrantMailTestCase
 
 
-@override_settings(COMMUNITY_BASE=RELAY_SETTINGS)
+@override_settings(COMMUNITY_BASE=RELAY_SETTINGS, RELAY_NEWSLETTER_API_KEY=NEWSLETTER_KEY)
 @patch(TRANSPORT, side_effect=relay_reply)
 class EventNewsletterContactsTests(RegistrantMailTestCase):
     def post(self, path, **data):
@@ -74,7 +75,7 @@ class EventNewsletterContactsTests(RegistrantMailTestCase):
                     {
                         "email": "guest@example.invalid",
                         "audience": "dtc",
-                        "client": "dtc-website",
+                        "client": "dtc-newsletter",
                         "status": "subscribed",
                         "verified": True,
                         "email_validation": {"status": "externally_validated"},

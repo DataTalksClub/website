@@ -1,5 +1,12 @@
 """Push the site's newsletter decisions to Relay audience ``dtc`` (site -> Relay).
 
+Every push is made as Relay client ``dtc-newsletter`` with that client's own
+key (``RELAY_NEWSLETTER_API_KEY``): Relay sends a campaign only to the
+subscriptions of the client it is sent from, and the newsletter list lives
+under ``dtc``/``dtc-newsletter`` (``email-audience-merge.md``, decision 8).
+There is no fallback to the site's own ``dtc-website`` key: without the
+newsletter key a job fails, alerts and retries until the key is configured.
+
 ``_docs/architecture/email-audience-merge.md`` ("Ownership after cutover"):
 Relay owns send-time subscription truth; the site owns the consent *events*
 captured on it and pushes each one as soon as it is real.  Three decisions
@@ -31,7 +38,8 @@ from uuid import UUID
 from community_base.jobs import dispatch_after_commit
 from community_base.jobs.models import JobIntent
 from community_base.kernel.conf import get
-from community_base.mail.relay_contacts import configured_contacts_client
+from community_base.mail.relay_contacts import RelayContactsClient
+from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
@@ -39,9 +47,15 @@ from core.operator_alerts import notify_operator_alert
 
 logger = logging.getLogger(__name__)
 
-# The same Relay scope course registrations write (registration_contacts).
-RELAY_CLIENT = "dtc-website"
+# The newsletter's Relay scope; course registrations push their newsletter
+# consent here too (registration_contacts).  Course mail is not sent from it.
+RELAY_CLIENT = "dtc-newsletter"
 RELAY_AUDIENCE = "dtc"
+# Relay keys are per client; this one belongs to ``dtc-newsletter`` only.
+API_KEY_SETTING = "RELAY_NEWSLETTER_API_KEY"
+# About 20 hours of retries (backoff 5 s doubling, capped at 1 h): a missing
+# or rejected key waits for the operator instead of dying within minutes.
+MAX_ATTEMPTS = 30
 # The merge tags website-originated consent ``consent-site``; the second tag
 # names where on the site it was given.
 SITE_CONSENT_TAG = "consent-site"
@@ -57,6 +71,14 @@ def consent_tags(source: str) -> list[str]:
     return [SITE_CONSENT_TAG, f"consent-{detail}"] if detail else [SITE_CONSENT_TAG]
 
 
+def newsletter_contacts_client() -> RelayContactsClient:
+    """The ``dtc-newsletter`` contacts client; an empty key raises, never falls back."""
+
+    return RelayContactsClient(
+        get("RELAY_BASE_URL"), getattr(settings, API_KEY_SETTING, ""), RELAY_CLIENT
+    )
+
+
 def push_consent(email: str, tags: list[str]) -> None:
     """Upsert one confirmed address as subscribed to ``dtc``.
 
@@ -65,7 +87,7 @@ def push_consent(email: str, tags: list[str]) -> None:
     made elsewhere (rule 3).
     """
 
-    configured_contacts_client(RELAY_CLIENT).upsert_contact(
+    newsletter_contacts_client().upsert_contact(
         email.strip().lower(),
         RELAY_AUDIENCE,
         status="subscribed",
@@ -78,7 +100,7 @@ def push_consent(email: str, tags: list[str]) -> None:
 def push_opt_out(email: str) -> None:
     """Unsubscribe one address from the whole ``dtc`` audience."""
 
-    configured_contacts_client(RELAY_CLIENT).unsubscribe(
+    newsletter_contacts_client().unsubscribe(
         email.strip().lower(), RELAY_AUDIENCE, scope="audience", reason=OPT_OUT_REASON
     )
 
@@ -102,7 +124,9 @@ def queue_contacts_job(
 
     try:
         with transaction.atomic():
-            intent, created = dispatch_after_commit(handler, key, payload)
+            intent, created = dispatch_after_commit(
+                handler, key, payload, max_attempts=MAX_ATTEMPTS
+            )
             if created and get("JOBS_BACKEND") == "relay":
                 # The package swallows scheduler submission errors and leaves a
                 # pending intent for its sweeper; surface that outcome too.

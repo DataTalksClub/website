@@ -445,6 +445,14 @@ DEFAULT_FROM_EMAIL = "DataTalks.Club <noreply@datatalks.club>"
 # boots suppressed. See _docs/runbooks/transactional-send-policy.md.
 RELAY_TRANSACTIONAL_DRY_RUN = env_flag("RELAY_TRANSACTIONAL_DRY_RUN", default=False)
 
+# Relay API key of client `dtc-newsletter`, the client the newsletter is sent
+# from. Relay keys are per client and COMMUNITY_BASE["RELAY_API_KEY"] belongs
+# to `dtc-website`, so the site's newsletter pushes (accounts.services.
+# newsletter_relay) need their own. Empty: those jobs fail, alert and retry;
+# they never fall back to the `dtc-website` key. Set on the production Coolify
+# application only. See _docs/architecture/email-audience-merge.md.
+RELAY_NEWSLETTER_API_KEY = os.getenv("RELAY_NEWSLETTER_API_KEY", "")
+
 PUBLIC_BASE_URL = CANONICAL_ORIGIN
 OBSERVABILITY_ENVIRONMENT = ENVIRONMENT
 OBSERVABILITY_EVENT_SCHEMA_VERSION = os.getenv("OBSERVABILITY_EVENT_SCHEMA_VERSION", "1")

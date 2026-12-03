@@ -55,6 +55,7 @@ COMMUNITY_BASE = {
     "RELAY_BASE_URL": "",
     "RELAY_API_KEY": "",
 }
+RELAY_NEWSLETTER_API_KEY = ""
 # Opt-in local email testing against a Relay-compatible outbox
 # (https://github.com/DataTalksClub/outbox): DTC_LOCAL_OUTBOX_URL switches
 # mail to the real `relay` backend pointed at it, so every message renders and
@@ -78,6 +79,7 @@ if _local_outbox_url:
         .strip()
         .rstrip("/"),
     }
+    RELAY_NEWSLETTER_API_KEY = LOCAL_OUTBOX_API_KEY
 del _local_outbox_url
 # D2.2a: the package content source model requires a nonblank webhook
 # secret even locally, so local runs fall back to the shared local

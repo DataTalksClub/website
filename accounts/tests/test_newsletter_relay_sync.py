@@ -24,16 +24,19 @@ from accounts.models import User
 from accounts.services import newsletter_consent
 from accounts.services.newsletter_relay import (
     CONSENT_HANDLER,
+    MAX_ATTEMPTS,
     OPT_OUT_HANDLER,
     queue_account_consent,
     sync_account_opt_out,
 )
 from accounts.tests.relay_fixtures import (
     CONTACTS_URL,
+    NEWSLETTER_KEY,
     RELAY_SETTINGS,
     TRANSPORT,
     UNSUBSCRIBE_URL,
     relay_calls,
+    relay_keys,
     relay_reply,
 )
 from courses.models import CourseRegistration
@@ -45,7 +48,11 @@ PROFILE = {
 }
 
 
-@override_settings(COMMUNITY_BASE=RELAY_SETTINGS, SIGNUP_NEWSLETTER_CONSENT_VERSION="test-v1")
+@override_settings(
+    COMMUNITY_BASE=RELAY_SETTINGS,
+    RELAY_NEWSLETTER_API_KEY=NEWSLETTER_KEY,
+    SIGNUP_NEWSLETTER_CONSENT_VERSION="test-v1",
+)
 @patch(TRANSPORT, side_effect=relay_reply)
 class NewsletterRelaySyncTests(TestCase):
     def social_user(self):
@@ -101,7 +108,7 @@ class NewsletterRelaySyncTests(TestCase):
                     {
                         "email": "email@example.invalid",
                         "audience": "dtc",
-                        "client": "dtc-website",
+                        "client": "dtc-newsletter",
                         "status": "subscribed",
                         "verified": True,
                         "email_validation": {"status": "externally_validated"},
@@ -110,6 +117,7 @@ class NewsletterRelaySyncTests(TestCase):
                 )
             ],
         )
+        self.assertEqual(relay_keys(request), {f"Bearer {NEWSLETTER_KEY}"})
         intent = JobIntent.objects.get(handler=CONSENT_HANDLER)
         self.assertEqual(intent.payload, {"user_id": user.pk})
         self.assertEqual(intent.status, JobIntent.Status.SUCCEEDED)
@@ -171,7 +179,7 @@ class NewsletterRelaySyncTests(TestCase):
                     {
                         "email": "email@example.invalid",
                         "audience": "dtc",
-                        "client": "dtc-website",
+                        "client": "dtc-newsletter",
                         "scope": "audience",
                         "reason": "account_settings",
                     },
@@ -256,7 +264,7 @@ class NewsletterRelaySyncTests(TestCase):
         intent.refresh_from_db()
         self.assertEqual(intent.status, JobIntent.Status.SUCCEEDED)
 
-    @override_settings(COMMUNITY_BASE={**RELAY_SETTINGS, "RELAY_API_KEY": ""})
+    @override_settings(COMMUNITY_BASE={**RELAY_SETTINGS, "RELAY_BASE_URL": ""})
     @patch("accounts.services.newsletter_relay.notify_operator_alert")
     def test_missing_relay_config_fails_loudly_without_breaking_the_save(self, alert, request):
         user = self.email_user()
@@ -272,6 +280,33 @@ class NewsletterRelaySyncTests(TestCase):
         request.assert_not_called()
         alert.assert_called_once_with("newsletter_contacts_failed", {"user_id": user.pk})
 
+    @override_settings(RELAY_NEWSLETTER_API_KEY="")
+    @patch("accounts.services.newsletter_relay.notify_operator_alert")
+    def test_a_missing_newsletter_key_waits_and_never_uses_the_site_key(self, alert, request):
+        user = self.email_user()
+        user.newsletter_subscribed = True
+        user.save()
+        self.client.force_login(user)
+
+        with self.assertLogs("accounts.services.newsletter_relay", level="ERROR"):
+            self.save_settings()
+
+        # The site's own `dtc-website` key is configured, yet nothing is sent.
+        request.assert_not_called()
+        intent = JobIntent.objects.get(handler=OPT_OUT_HANDLER)
+        self.assertEqual(intent.status, JobIntent.Status.FAILED)
+        self.assertEqual(intent.max_attempts, MAX_ATTEMPTS)
+        alert.assert_called_once_with("newsletter_contacts_failed", {"user_id": user.pk})
+
+        # Once the key is configured, the waiting job goes through as dtc-newsletter.
+        JobIntent.objects.filter(pk=intent.pk).update(available_at=timezone.now())
+        with self.settings(RELAY_NEWSLETTER_API_KEY=NEWSLETTER_KEY):
+            run_intent(intent.pk)
+        intent.refresh_from_db()
+        self.assertEqual(intent.status, JobIntent.Status.SUCCEEDED)
+        self.assertEqual(relay_keys(request), {f"Bearer {NEWSLETTER_KEY}"})
+        self.assertEqual(relay_calls(request)[0][1]["client"], "dtc-newsletter")
+
 
 class NoRealRelayInTests(TestCase):
     def test_the_test_settings_name_no_relay(self):
@@ -279,3 +314,4 @@ class NoRealRelayInTests(TestCase):
 
         self.assertEqual(settings.COMMUNITY_BASE["RELAY_BASE_URL"], "")
         self.assertEqual(settings.COMMUNITY_BASE["RELAY_API_KEY"], "")
+        self.assertEqual(settings.RELAY_NEWSLETTER_API_KEY, "")

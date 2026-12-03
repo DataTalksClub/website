@@ -59,6 +59,7 @@ COMMUNITY_BASE = {
     "RELAY_BASE_URL": "",
     "RELAY_API_KEY": "",
 }  # noqa: F405
+RELAY_NEWSLETTER_API_KEY = ""
 MIDDLEWARE = [
     middleware
     for middleware in MIDDLEWARE  # noqa: F405

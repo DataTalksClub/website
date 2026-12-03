@@ -12,6 +12,9 @@ RELAY_SETTINGS = {
     "RELAY_BASE_URL": "https://relay.example.invalid",
     "RELAY_API_KEY": "synthetic-contacts-key",
 }
+# The `dtc-newsletter` client's own key (settings.RELAY_NEWSLETTER_API_KEY);
+# every newsletter push must carry it, never the site's RELAY_API_KEY.
+NEWSLETTER_KEY = "synthetic-newsletter-key"
 TRANSPORT = "community_base.mail.relay.RequestsTransport.request"
 CONTACTS_URL = "https://relay.example.invalid/api/contacts"
 UNSUBSCRIBE_URL = "https://relay.example.invalid/api/subscriptions/unsubscribe"
@@ -45,6 +48,12 @@ def relay_reply(method, url, **kwargs):
         body = _CONTACT
     response.json.return_value = body
     return response
+
+
+def relay_keys(request_mock):
+    """The bearer key of every Relay request made."""
+
+    return {call.kwargs["headers"]["Authorization"] for call in request_mock.call_args_list}
 
 
 def relay_calls(request_mock):
