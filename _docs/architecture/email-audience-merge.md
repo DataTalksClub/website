@@ -15,8 +15,8 @@ run. Account identity itself is in
 | --- | --- | --- | --- |
 | **CMP** (`courses_courseregistration`) | `accepted_newsletter`, with the registration's `created_at` and campaign (course). The form field is `required=True` and `clean_accepted_newsletter` refuses an unticked box, so **every registration made through the form carries consent**. The box reads "I agree to be added to the DataTalks.Club newsletter and receive course updates". | The retired Datamailer contact events in `data_datamailercontactevent` (`subscription.unsubscribed`, `contact.hard_bounced`). | The three category opt-outs left CMP's account in migration 0010 and live in Relay's `category_preferences` (audience `dtc-courses`). |
 | **Mailchimp** (list `97178021aa`) | The subscribed export, with `OPTIN_TIME` and `CONFIRM_TIME` (double opt-in). A Marketing API members dump (`<audience>_subscribed.csv`) has `timestamp_opt` instead. | The unsubscribed export (`UNSUB_TIME`, reason) and the cleaned export (`CLEAN_TIME`, i.e. bounced). The API dump has neither time, so the member's `last_changed` stands in for it. | none |
-| **Relay** (org `datatalksclub`) | `subscriptions.status = subscribed` in audience `dtc`: client `dtc-newsletter` holds the imported Mailchimp list and the public double-opt-in list behind the website's newsletter form; client `dtc-website` holds course registrations the website syncs. `pending` means the double opt-in was not confirmed. | `subscriptions.unsubscribed_at` per audience/client, and on the contact `global_unsubscribed_at`, `hard_bounced_at` and `complained_at`. | Audience `dtc-courses` (client `dtc-courses`), with `category_preferences`. |
-| **Website** | `EventRegistration.newsletter_consent` (with version, source and `newsletter_consented_at`), and `CourseRegistration.accepted_newsletter` for registrations made on the site (`courses.services.registration_contacts` pushes those to Relay `dtc`/`dtc-website`). The newsletter page posts straight to Relay's public list and stores nothing locally. | `User.newsletter_subscribed`, plus `newsletter_preference_changed_at` when the member decided it. | `User.email_submission_confirmations`, `email_deadline_reminders` and `email_course_updates` (`None` means allowed). |
+| **Relay** (org `datatalksclub`) | `subscriptions.status = subscribed` in audience `dtc`: client `dtc-newsletter` holds the imported Mailchimp list, the public double-opt-in list behind the website's newsletter form, and (since 2026-12-03) every newsletter decision the website pushes; client `dtc-website` holds the few course registrations the website synced before that. `pending` means the double opt-in was not confirmed. | `subscriptions.unsubscribed_at` per audience/client, and on the contact `global_unsubscribed_at`, `hard_bounced_at` and `complained_at`. | Audience `dtc-courses` (client `dtc-courses`), with `category_preferences`. |
+| **Website** | `EventRegistration.newsletter_consent` (with version, source and `newsletter_consented_at`), and `CourseRegistration.accepted_newsletter` for registrations made on the site (`courses.services.registration_contacts` pushes those to Relay `dtc`/`dtc-newsletter`). The newsletter page posts straight to Relay's public list and stores nothing locally. | `User.newsletter_subscribed`, plus `newsletter_preference_changed_at` when the member decided it. | `User.email_submission_confirmations`, `email_deadline_reminders` and `email_course_updates` (`None` means allowed). |
 
 ### Inventory (2026-11-26, counts only)
 
@@ -48,7 +48,12 @@ run. Account identity itself is in
     September, 4,000 subscribers unsubscribed and 854 were cleaned; of the
     addresses added since, 391 unsubscribed and 157 were cleaned; 11
     resubscribed.
-- **Relay**: no production export exists on this machine.
+- **Relay**: the first production export is
+  `~/prod/dtc-data/relay-export-2026-12-03/` (operator CSV, one file per
+  scope): `dtc`/`dtc-newsletter` 132,857 subscribed and 13,682 unsubscribed,
+  `dtc`/`dtc-website` 3 subscribed, `dtc-courses` 40,093 subscribed and 7
+  pending. It has no category preferences. Before it (2026-11-26), no
+  production export existed on this machine.
   `rds-export/relay/*.db` is 0 bytes, and `~/relay-exports/` (2026-10-02) is
   the sandbox (two contacts). Either read-only export works: the SQL export
   specified in `~/prod/dtc-data/requests/relay-audience-export-2026-11-26.md`,
@@ -171,9 +176,15 @@ Relay, and an account-page "off" is pushed as an unsubscribe; see below.
 
 ## Site → Relay pushes (website, 2026-12-01)
 
-Every push goes to audience `dtc` as client `dtc-website`, the scope course
-registrations already use (`courses.services.registration_contacts`), through
-the shared `accounts.services.newsletter_relay`. Each one is queued from
+Every push goes to audience `dtc` as client `dtc-newsletter`, the client the
+newsletter is sent from, through the shared `accounts.services.newsletter_relay`
+(course registrations' newsletter consent too, via
+`courses.services.registration_contacts`). Relay keys are per client, so these
+pushes use that client's own key, `RELAY_NEWSLETTER_API_KEY`, not the site's
+`dtc-website` key (`COMMUNITY_BASE["RELAY_API_KEY"]`). Without it a push fails,
+alerts and retries (30 attempts, about 20 hours); it never falls back to
+`dtc-website`. Course mail is unchanged: it is sent to its own recipient lists,
+and its preferences stay in `dtc-courses`. Each one is queued from
 `transaction.on_commit` as a durable job (a rolled-back decision is never
 pushed), keyed so a replay of the same decision is a no-op, and retried with
 backoff on failure. A failure is logged and alerted as
@@ -195,23 +206,21 @@ is an unsubscribe), and anything an import writes.
 What Relay does with them (checked against Relay `mailing/services/api.py` and
 `campaigns.py`, 2026-12-01):
 
-- The upsert sets the `dtc`/`dtc-website` client subscription to `subscribed`.
+- The upsert sets the `dtc`/`dtc-newsletter` client subscription to `subscribed`.
   It does not itself refuse an opted-out address, but it never clears an
   audience-wide unsubscribe, a global unsubscribe, a bounce or a complaint, and
   a campaign skips any of those at send time. That is what keeps rule 3 at
   runtime.
 - The audience-scope unsubscribe is the only scope that stops newsletter
-  campaigns sent from any client; the `dtc-website` key cannot write the
-  `dtc-newsletter` client's subscription.
+  campaigns sent from any client. A key writes only its own client's
+  subscription, which is why the site holds a `dtc-newsletter` key.
 - Relay has no endpoint that lifts an audience-wide unsubscribe. A member who
   turns the newsletter off on the account page and later turns it back on (and
   confirms) is shown as subscribed on the site but stays unsubscribed in Relay
   until an operator clears it there (see open decision 7).
 - A campaign sends only to contacts whose subscription *for the campaign's own
-  client* is `subscribed`. If the newsletter is sent as client
-  `dtc-newsletter` (where the merge imports it), consent pushed as
-  `dtc-website` (course, event and onboarding alike) does not by itself put an
-  address on that send (see open decision 8).
+  client* is `subscribed`. The newsletter is sent as `dtc-newsletter`, so site
+  consent now lands on that send directly (decision 8).
 
 ## Open decisions for the owner
 
@@ -253,9 +262,20 @@ What Relay does with them (checked against Relay `mailing/services/api.py` and
    no API to lift an audience-wide unsubscribe, so such a member stays off in
    Relay. Either Relay gets a "resubscribe on the member's own confirmed
    request" endpoint, or an operator clears it by hand when asked.
-8. **Which client sends the newsletter.** Site consent lands on the `dtc` /
-   `dtc-website` subscription; the merge imports the newsletter list as
-   `dtc-newsletter`. Either the newsletter campaign is sent as `dtc-website`,
-   or Relay copies `dtc-website` consent onto `dtc-newsletter` (or the site
-   gets a `dtc-newsletter` key), before site consent actually adds anyone to
-   the newsletter send.
+8. **Resolved 2026-12-03: the newsletter is one list, `dtc` /
+   `dtc-newsletter`.** Owner: "steps are fine - go for it". The site now
+   pushes every newsletter decision (event, signup and account-page consent,
+   the account-page opt-out, and course registration consent) as
+   `dtc-newsletter`, with a key of its own (`RELAY_NEWSLETTER_API_KEY`, minted
+   for that client only and set on the production web and worker in Coolify;
+   no existing key was rotated). Yeses already on `dtc-website` move over
+   through the merge, whose Relay import targets `dtc-newsletter` and counts
+   any `subscribed` subscription in `dtc` as consent, with the CMP and site
+   consent; no separate migration. The Relay export of 2026-12-03 had 3
+   addresses subscribed on `dtc-website`, 1 of them missing from
+   `dtc-newsletter`. Dry run `run-20261203-dryrun-1` (first one with a Relay
+   export, against the 2026-12-02 production site snapshot): 173,904
+   addresses, 157,252 subscribed, 11,643 unsubscribed somewhere, 2,671
+   bounced or complained, 2,338 without consent evidence; the Relay import
+   has 171,566 rows, and the site would set 7,541 accounts to not subscribed
+   and 0 to subscribed. Not applied yet; the owner decides after the counts.
