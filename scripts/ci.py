@@ -158,6 +158,7 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "scripts/tests/test_registrant_import.py",
     "scripts/tests/test_import_event_duplicate_merges.py",
     "scripts/tests/test_import_event_backfill.py",
+    "scripts/tests/test_import_events_yaml.py",
     "scripts/tests/test_import_academy_sessions.py",
     "scripts/tests/test_import_email_audience_merge.py",
     "courses/tests/test_enrollment_error_accessibility.py",

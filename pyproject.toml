@@ -256,6 +256,7 @@ module = [
     "scripts.tests.test_import_event_duplicate_merges",
     "scripts.prod.import_event_backfill",
     "scripts.tests.test_import_event_backfill",
+    "scripts.tests.test_import_events_yaml",
     "scripts.prod.import_academy_sessions",
     "scripts.tests.test_import_academy_sessions",
     "scripts.prod.import_email_audience_merge",

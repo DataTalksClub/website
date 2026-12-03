@@ -857,6 +857,451 @@ def _luma_url_key(value: Any) -> str | None:
     return slug.casefold() if len(parts) == 1 else None
 
 
+# --------------------------------------------------------------------------
+# The legacy site's _data/events.yaml, read straight from a checkout
+# --------------------------------------------------------------------------
+#
+# ``--source <datatalksclub.github.io checkout>``: every entry of its
+# ``_data/events.yaml`` is matched against the events this database already
+# holds, and only what the file adds is written -- no intermediate projection.
+#
+# * A matched event is never rewritten from the file.  It is rescheduled when
+#   the file moved it to another day, and its *empty* description, recording,
+#   type and speakers and its missing picture are filled; everything a person
+#   has since edited wins.
+# * An entry matching nothing is created -- with its type, speakers,
+#   description and picture, or not at all (``events.identity``).  The file
+#   rarely carries a description, so ``--event-descriptions`` supplies
+#   ``<source key>.md``; ``--event-pictures`` supplies ``<source key>.png``.
+# * People register only on this site: the entry's ``link`` (Luma, Eventbrite,
+#   the retired Academy sessions page) is never written anywhere.
+
+LEGACY_EVENTS_YAML_REPOSITORY = "DataTalksClub/datatalksclub.github.io"
+LEGACY_EVENTS_YAML_PATH = "_data/events.yaml"
+EVENT_DESCRIPTIONS_ROOT = Path.home() / "prod" / "dtc-data" / "event-descriptions"
+
+#: How an entry was recognised as an event we already hold.
+YAML_MATCH_SOURCE_KEY = "source_key"
+YAML_MATCH_MOVED = "same_title_other_day"
+
+
+@dataclass(frozen=True, slots=True)
+class LegacyEventEntry:
+    """One ``_data/events.yaml`` entry, translated to the current event fields."""
+
+    source_key: str
+    title: str
+    starts_at: datetime
+    ends_at: datetime | None
+    event_type: str
+    speakers: tuple[str, ...]
+    season: int | None
+    episode: int | None
+    description: str
+    recording_url: str
+    materials: tuple[tuple[str, str], ...]
+
+
+def legacy_event_source_key(title: str, starts_at: datetime, slug: Any = None) -> str:
+    """The entry's own ``slug``, else ``<Berlin date>-<title slug>`` (the manifest's rule)."""
+
+    from events.slugs import event_title_slug
+
+    if isinstance(slug, str) and slug.strip():
+        return slug.strip()
+    day = starts_at.astimezone(ZoneInfo("Europe/Berlin")).date().isoformat()
+    return f"{day}-{event_title_slug(title)}"
+
+
+def _http_url(value: Any) -> str:
+    if not isinstance(value, str):
+        return ""
+    url = value.strip()
+    split = urlsplit(url)
+    return url if split.scheme in {"http", "https"} and split.netloc else ""
+
+
+def parse_legacy_events_yaml(raw: bytes) -> tuple[list[LegacyEventEntry], int]:
+    """``(entries, skipped)``: every readable entry, and how many were not."""
+
+    import yaml
+
+    from events.content_import import is_retired_registration_url
+
+    try:
+        rows = yaml.safe_load(raw.decode("utf-8"))
+    except (UnicodeDecodeError, yaml.YAMLError) as error:
+        raise EventImportError("events_yaml_unreadable") from error
+    if not isinstance(rows, list):
+        raise EventImportError("events_yaml_invalid")
+    entries: list[LegacyEventEntry] = []
+    skipped = 0
+    for row in rows:
+        title = str(row.get("title") or "").strip() if isinstance(row, dict) else ""
+        if not title or row.get("time") is None:
+            skipped += 1
+            continue
+        try:
+            starts_at = _parse_events_yaml_timestamp(row["time"])
+            ends_at = _parse_events_yaml_timestamp(row["end"]) if row.get("end") else None
+            season = int(row["season"]) if row.get("season") is not None else None
+            episode = int(row["episode"]) if row.get("episode") is not None else None
+        except (EventImportError, TypeError, ValueError):
+            skipped += 1
+            continue
+        materials: list[tuple[str, str]] = []
+        recording = _http_url(row.get("youtube") or row.get("Youtube"))
+        if recording:
+            materials.append(("Watch on YouTube", recording))
+        anchor = _http_url(row.get("anchor"))
+        if anchor:
+            materials.append(("Listen on Anchor", anchor))
+        link = _http_url(row.get("link"))
+        # A registration page elsewhere is never a material: people register here.
+        if link and not is_retired_registration_url(link) and _luma_url_key(link) is None:
+            materials.append(("Event page", link))
+        entries.append(
+            LegacyEventEntry(
+                source_key=legacy_event_source_key(title, starts_at, row.get("slug")),
+                title=title,
+                starts_at=starts_at,
+                ends_at=ends_at,
+                event_type=str(row.get("type") or "").strip(),
+                speakers=tuple(
+                    str(key).strip() for key in (row.get("speakers") or []) if str(key).strip()
+                ),
+                season=season,
+                episode=episode,
+                description=str(row.get("description") or "").strip(),
+                recording_url=recording,
+                materials=tuple(materials),
+            )
+        )
+    return entries, skipped
+
+
+def _checkout_revision(root: Path) -> str:
+    import subprocess
+
+    try:
+        completed = subprocess.run(  # noqa: S603 - fixed argv, local checkout
+            ["git", "-C", str(root), "rev-parse", "HEAD"],  # noqa: S607
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        raise EventImportError("events_yaml_checkout_revision_unavailable") from error
+    return completed.stdout.strip()
+
+
+class _LegacyEventIndex:
+    """The events an entry can be recognised as, in order of proof.
+
+    1. the entry's own source key (a reviewed-manifest or earlier legacy row);
+    2. the same start instant and normalized title;
+    3. the same Europe/Berlin day and normalized title;
+    4. the same normalized title on another day, when the title names exactly
+       one event here and one entry in the file -- the file moved it.
+    """
+
+    def __init__(self, entries: list[LegacyEventEntry]) -> None:
+        from collections import Counter
+
+        from community_base.events.models import Event
+
+        from content.models import EventSource
+        from scripts.prod.registrant_import import EventOccurrenceIndex, normalize_match_title
+
+        events = list(Event.objects.all())
+        self.occurrences = EventOccurrenceIndex(events)
+        self.by_key = {
+            source.source_key: source.event
+            for source in EventSource.objects.filter(
+                repository=LEGACY_EVENTS_YAML_REPOSITORY
+            ).select_related("event")
+        }
+        self.by_title: dict[str, list[Any]] = {}
+        for event in events:
+            self.by_title.setdefault(normalize_match_title(event.title), []).append(event)
+        self.file_titles = Counter(normalize_match_title(entry.title) for entry in entries)
+        self._normalize = normalize_match_title
+
+    def match(self, entry: LegacyEventEntry) -> tuple[str, Any]:
+        from scripts.prod.registrant_import import OCCURRENCE_MATCH_AMBIGUOUS
+
+        event = self.by_key.get(entry.source_key)
+        if event is not None:
+            return YAML_MATCH_SOURCE_KEY, event
+        occurrence = self.occurrences.match(title=entry.title, start=entry.starts_at)
+        if occurrence.event is not None:
+            return occurrence.outcome, occurrence.event
+        if occurrence.outcome == OCCURRENCE_MATCH_AMBIGUOUS:
+            return "ambiguous", None
+        title = self._normalize(entry.title)
+        candidates = self.by_title.get(title, [])
+        if len(candidates) == 1 and self.file_titles[title] == 1:
+            return YAML_MATCH_MOVED, candidates[0]
+        return "none", None
+
+
+def _berlin_day(value: datetime | None) -> Any:
+    return value.astimezone(ZoneInfo("Europe/Berlin")).date() if value else None
+
+
+def _legacy_event_changes(
+    event: Any, entry: LegacyEventEntry, *, outcome: str, description: str, picture: Any
+) -> dict[str, Any]:
+    """The fields of a matched event this entry changes: a move, then fill-only."""
+
+    from community_base.events.models import EventHost
+
+    from event_registrants.models import EventOperatorConfig
+    from events.identity import decode_event_tags
+
+    changes: dict[str, Any] = {}
+    moved = _berlin_day(event.start_datetime) != _berlin_day(entry.starts_at)
+    # A same-day title match proves the day only: the legacy file's 17:00
+    # placeholder never overrides a scheduled time.
+    if moved and outcome in {YAML_MATCH_SOURCE_KEY, YAML_MATCH_MOVED}:
+        changes["start_datetime"] = entry.starts_at.isoformat()
+        if entry.ends_at is not None:
+            changes["end_datetime"] = entry.ends_at.isoformat()
+        elif event.end_datetime is not None and event.start_datetime is not None:
+            changes["end_datetime"] = (
+                entry.starts_at + (event.end_datetime - event.start_datetime)
+            ).isoformat()
+    if description and not (event.description or "").strip():
+        changes["description"] = description
+    # The public page lists an event's materials; one the file names that the
+    # event does not carry yet (the recording, once it is up) is appended.
+    current = [item for item in (event.materials or []) if isinstance(item, dict)]
+    held = {str(item.get("url") or "").strip() for item in current}
+    added = [{"label": label, "url": url} for label, url in entry.materials if url not in held]
+    if added:
+        changes["materials"] = [*current, *added]
+    if entry.event_type and decode_event_tags(event.tags)[0] is None:
+        changes["type"] = entry.event_type
+    if entry.speakers and not EventHost.objects.filter(event=event).exists():
+        changes["speakers"] = list(entry.speakers)
+    config = EventOperatorConfig.objects.filter(event=event).first()
+    has_picture = config is not None and bool(config.banner_image)
+    if picture is not None and not has_picture:
+        changes["picture"] = picture
+    return changes
+
+
+def _apply_legacy_event_changes(event: Any, changes: dict[str, Any], context: Any) -> None:
+    import base64
+
+    from events.admin_services import update_event, upload_event_banner
+
+    fields = {name: value for name, value in changes.items() if name != "picture"}
+    picture = changes.get("picture")
+    if picture is not None:
+        # First: an event written before every event had a picture accepts no
+        # other edit until it has one.
+        upload_event_banner(
+            {
+                "image_base64": base64.b64encode(picture.data).decode("ascii"),
+                "content_type": picture.content_type,
+            },
+            event_id=str(event.content_id),
+        )
+    if fields:
+        update_event(fields, event_id=str(event.content_id), context=context)
+
+
+def _create_legacy_event(
+    entry: LegacyEventEntry,
+    *,
+    description: str,
+    picture: Any,
+    revision: str,
+    checksum: str,
+    people_names: dict[str, str],
+) -> Any:
+    from events.admin_services import _render_markdown
+    from events.identity import create_event_identity, package_kind_for_type
+
+    return create_event_identity(
+        title=entry.title,
+        event_type=entry.event_type,
+        speakers=[(key, people_names.get(key) or key) for key in entry.speakers],
+        starts_at=entry.starts_at,
+        ends_at=entry.ends_at,
+        source_repository=LEGACY_EVENTS_YAML_REPOSITORY,
+        source_revision=revision,
+        source_key=entry.source_key,
+        source_path=LEGACY_EVENTS_YAML_PATH,
+        source_checksum=checksum,
+        season=entry.season,
+        episode=entry.episode,
+        description=description,
+        picture=picture,
+        fields={
+            "description_html": _render_markdown(description),
+            "kind": package_kind_for_type(entry.event_type),
+            "platform": "custom",
+            "timezone": "Europe/Berlin",
+            "recording_url": entry.recording_url,
+            "materials": [{"label": label, "url": url} for label, url in entry.materials],
+        },
+    )
+
+
+def import_legacy_events_yaml(
+    *,
+    source: Path,
+    apply: bool = True,
+    pictures: Path | None = None,
+    descriptions: Path | None = None,
+) -> dict[str, Any]:
+    """Bring this database up to a legacy site checkout's ``_data/events.yaml``.
+
+    Each event is one transaction, so a refusal (an event the completeness
+    rules would leave incomplete) is reported under ``failed`` and the run
+    continues.  The dry run rolls every write back and reports the same
+    decisions.  Re-running is safe: a second run finds every entry and changes
+    nothing.  The report names events by public id and title only.
+    """
+
+    import hashlib
+
+    from community_base.kernel.services import ServiceContext
+    from django.db import DatabaseError, transaction
+
+    from content.models import SyncedDocument
+    from events.admin_services import EventAdminError
+    from events.identity import EventIdentityError, canonical_detail_path
+    from scripts.prod.event_pictures import EventPictureDirectory
+
+    path = source / LEGACY_EVENTS_YAML_PATH
+    try:
+        raw = path.read_bytes()
+    except OSError as error:
+        raise EventImportError("events_yaml_unreadable") from error
+    entries, skipped = parse_legacy_events_yaml(raw)
+    revision = _checkout_revision(source)
+    checksum = hashlib.sha256(raw).hexdigest()
+    picture_directory = EventPictureDirectory(pictures)
+    description_root = descriptions if descriptions is not None else EVENT_DESCRIPTIONS_ROOT
+    people_names = dict(
+        SyncedDocument.objects.filter(
+            source__slug="dtc-main-site", content_kind="people"
+        ).values_list("slug", "title")
+    )
+    context = ServiceContext(
+        correlation_id="import-events-yaml", actor_ref="system:import_events_yaml"
+    )
+
+    def staged_description(entry: LegacyEventEntry) -> str:
+        if entry.description:
+            return entry.description
+        candidate = description_root / f"{entry.source_key}.md"
+        return candidate.read_text(encoding="utf-8").strip() if candidate.is_file() else ""
+
+    index = _LegacyEventIndex(entries)
+    matched_by: dict[str, int] = {}
+    changed: list[dict[str, Any]] = []
+    created: list[dict[str, Any]] = []
+    pending: list[dict[str, Any]] = []
+    ambiguous: list[dict[str, Any]] = []
+    failed: list[dict[str, Any]] = []
+    for entry in entries:
+        described = {"title": entry.title, "starts_at": entry.starts_at.isoformat()}
+        outcome, event = index.match(entry)
+        if event is None and outcome == "ambiguous":
+            ambiguous.append(described)
+            continue
+        description = staged_description(entry)
+        picture = picture_directory.lookup(entry.source_key)
+        try:
+            with transaction.atomic():
+                if event is not None:
+                    matched_by[outcome] = matched_by.get(outcome, 0) + 1
+                    changes = _legacy_event_changes(
+                        event, entry, outcome=outcome, description=description, picture=picture
+                    )
+                    if not changes:
+                        continue
+                    _apply_legacy_event_changes(event, changes, context)
+                    changed.append(
+                        {
+                            **described,
+                            "public_id": event.public_id,
+                            "matched_by": outcome,
+                            "changed": sorted(changes),
+                        }
+                    )
+                else:
+                    missing = [
+                        name
+                        for name, present in (
+                            ("type", entry.event_type),
+                            ("speakers", entry.speakers),
+                            ("description", description),
+                            ("picture", picture),
+                        )
+                        if not present
+                    ]
+                    if missing:
+                        pending.append(
+                            {**described, "source_key": entry.source_key, "missing": missing}
+                        )
+                        continue
+                    new_event = _create_legacy_event(
+                        entry,
+                        description=description,
+                        picture=picture,
+                        revision=revision,
+                        checksum=checksum,
+                        people_names=people_names,
+                    )
+                    created.append(
+                        {
+                            **described,
+                            "source_key": entry.source_key,
+                            "public_id": new_event.public_id,
+                            "canonical_path": canonical_detail_path(new_event.content_id),
+                        }
+                    )
+                if not apply:
+                    raise _DryRunRollback
+        except _DryRunRollback:
+            pass
+        except (EventAdminError, EventIdentityError, DatabaseError, ValueError) as error:
+            failed.append(
+                {
+                    **described,
+                    "error": getattr(error, "code", "") or type(error).__name__,
+                    "message": str(error)[:300],
+                }
+            )
+    return {
+        "source": str(path),
+        "revision": revision,
+        "entries": len(entries),
+        "skipped_invalid": skipped,
+        "matched_by": dict(sorted(matched_by.items())),
+        "changed_total": len(changed),
+        "changed_events": changed,
+        "created_total": len(created),
+        "created_events": created,
+        "pending_total": len(pending),
+        "pending_events": pending,
+        "ambiguous_total": len(ambiguous),
+        "ambiguous_events": ambiguous,
+        "failed": failed,
+        "applied": apply,
+    }
+
+
+class _DryRunRollback(Exception):
+    """Raised inside a dry run's per-event transaction so nothing it wrote is kept."""
+
+
 def run(
     *,
     identity_manifest: Path | None = None,
@@ -1031,6 +1476,26 @@ def _parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--source",
+        type=Path,
+        default=None,
+        help=(
+            "A DataTalksClub/datatalksclub.github.io checkout: import what its "
+            "_data/events.yaml adds (new events, moved dates, empty fields filled) "
+            "and nothing else. Combine with --dry-run, --event-pictures and "
+            "--event-descriptions."
+        ),
+    )
+    parser.add_argument(
+        "--event-descriptions",
+        type=Path,
+        default=EVENT_DESCRIPTIONS_ROOT,
+        help=(
+            "With --source: a directory of <source key>.md descriptions, outside this "
+            "repository, for entries the legacy file carries none for."
+        ),
+    )
+    parser.add_argument(
         "--event-metadata-yaml",
         type=Path,
         default=None,
@@ -1048,13 +1513,24 @@ def main(argv: list[str] | None = None) -> int:
     try:
         parser = _parser()
         args = parser.parse_args(argv)
-        if args.dry_run and not args.discover_new_events_only:
-            # The complete content import is transactional; discovery is the
-            # only mode with a useful read-only plan.
-            parser.error("--dry-run applies to --discover-new-events-only")
+        if args.dry_run and not (args.discover_new_events_only or args.source):
+            # The complete content import is transactional; discovery and the
+            # legacy-file leg are the modes with a useful read-only plan.
+            parser.error("--dry-run applies to --discover-new-events-only or --source")
         configure_target(parser, args)
         report: dict[str, Any]
-        if args.report_duplicate_identities or args.remove_duplicate_identities:
+        if args.source is not None:
+            if not (args.source / LEGACY_EVENTS_YAML_PATH).is_file():
+                raise EventImportError("events_yaml_unreadable")
+            report = {
+                "events_yaml": import_legacy_events_yaml(
+                    source=args.source.resolve(),
+                    apply=not args.dry_run,
+                    pictures=args.event_pictures.resolve(),
+                    descriptions=args.event_descriptions.resolve(),
+                )
+            }
+        elif args.report_duplicate_identities or args.remove_duplicate_identities:
             if not args.luma_source.resolve().is_dir():
                 raise EventImportError("registration_source_unavailable")
             report = {

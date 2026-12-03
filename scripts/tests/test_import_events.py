@@ -816,11 +816,12 @@ class DuplicateProviderIdentityReconciliationTests(TestCase):
         self.assertTrue(Event.objects.filter(pk=created.id).exists())
 
 
-class NoEventsYamlLegTests(TestCase):
-    """The legacy events.yaml leg (#505) is gone: nothing imports events or
-    registration-link materials from it. It is read only as discovery metadata."""
+class RetiredEventsYamlOptionsTests(TestCase):
+    """The #505 events.yaml options, which wrote "Register on Luma" materials, stay
+    gone. The file is read through ``--source`` (scripts/tests/test_import_events_yaml.py),
+    which never writes a registration link."""
 
-    def test_the_cli_has_no_events_yaml_import_mode(self) -> None:
+    def test_the_retired_events_yaml_options_stay_gone(self) -> None:
         from scripts.prod import import_events
 
         options = {
