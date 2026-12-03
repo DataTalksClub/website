@@ -4617,22 +4617,10 @@ Rules for editing:
         padding-top: calc((var(--steps-badge) - 1lh) / 2);
       }
 
-      /* Stacked: the connector runs down the badge column to the next badge. */
-      .steps-item:not(:last-child)::after {
-        background: var(--line-soft);
-        bottom: calc(var(--space-1) - var(--steps-gap));
-        content: "";
-        left: calc(var(--steps-badge) / 2);
-        position: absolute;
-        top: calc(var(--steps-badge) + var(--space-1));
-        width: 1px;
-      }
-
       /* A row: two to four steps abreast once the frame has room.  Four steps
          take a 2 x 2 grid first, and the full row from 60rem; five or more
-         always stack.  The connector leaves the badge column and runs along
-         the badge's centre line from the end of the title into the column
-         gap, stopping just short of the next badge. */
+         always stack.  No connector lines between steps: the numbers carry
+         the order (owner, 2026-12-03). */
       @container steps (min-width: 44rem) {
         .steps:is(.steps-count-2, .steps-count-3, .steps-count-4) {
           --steps-gap: var(--space-6);
@@ -4650,44 +4638,11 @@ Rules for editing:
         .steps-count-4 {
           --steps-cols: 2;
         }
-
-        .steps:is(.steps-count-2, .steps-count-3, .steps-count-4) > .steps-item {
-          grid-template-columns: var(--steps-badge) minmax(0, max-content) minmax(var(--space-4), 1fr);
-        }
-
-        .steps:is(.steps-count-2, .steps-count-3, .steps-count-4) .steps-body {
-          grid-column: 2 / -1;
-        }
-
-        .steps:is(.steps-count-2, .steps-count-3, .steps-count-4) .steps-badge + .steps-body {
-          grid-row: 2;
-          padding-top: 0;
-        }
-
-        .steps:is(.steps-count-2, .steps-count-3, .steps-count-4) > .steps-item:not(:last-child)::after {
-          align-self: start;
-          grid-column: 3;
-          grid-row: 1;
-          height: 1px;
-          margin-inline-end: calc(var(--space-2) - var(--steps-gap));
-          margin-top: calc(var(--steps-badge) / 2);
-          position: static;
-          width: auto;
-        }
-
-        /* In the 2 x 2 grid the second step ends its row. */
-        .steps-count-4 > .steps-item:nth-child(2)::after {
-          display: none;
-        }
       }
 
       @container steps (min-width: 60rem) {
         .steps-count-4 {
           --steps-cols: 4;
-        }
-
-        .steps-count-4 > .steps-item:nth-child(2)::after {
-          display: block;
         }
       }
       /* ==== END numbered steps ============================================= */

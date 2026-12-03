@@ -1002,10 +1002,9 @@ cards, "01" rows behind a rule, numbered lines in a card).
 
 **Shape.** Each step is a small round badge (a `1.75rem` `--radius-pill` disc,
 `--indigo-soft` fill, ink digit, tabular numerals, plain "1" never "01"), the step
-title on the badge's line, and the body directly under the title. A one-pixel
-connector in the soft rule colour (`--line-soft`, the colour `--rule` draws) runs from badge to badge: down the badge column while the steps
-stack, and along the badge's centre line, from the end of the title to just short
-of the next badge, once they sit in a row. There is no heavy ink rule (that weight
+title on the badge's line, and the body directly under the title. No line
+connects the steps, stacked or in a row: the numbers carry the order (owner,
+2026-12-03). There is no heavy ink rule (that weight
 belongs to calls to action), no mono caps index and no eyebrow.
 
 **Layout.** `.steps-frame` is a size container, so the layout follows the column the
