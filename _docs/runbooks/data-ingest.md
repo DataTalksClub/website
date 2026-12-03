@@ -37,9 +37,11 @@ staging into a source at request time is a worse one.
 > called a *projection* because it once was one: the site read those JSON files
 > on every request, and "projection" named a read model served directly. Nothing
 > has served them since the database cutover. Read "projection" as "staging"
-> wherever it appears as a *noun for the files*; `scripts/projection_build/` and
-> `scripts/build_public_projection.py` keep the name honestly, because building
-> that artifact is what they do.
+> wherever it appears as a *noun for the files*. The scripts that built it
+> (`scripts/projection_build/`, `scripts/build_public_projection.py`) are deleted;
+> the files under `public_projection/` are frozen and nothing rebuilds them.
+> Events no longer go through one: `import_events.py --source` reads the legacy
+> `_data/events.yaml` directly (§8, §14.7).
 
 ### Three things that decide how a source behaves
 
@@ -258,9 +260,16 @@ described together because they share a failure mode: **the build is a single
 offline script that requires five pinned checkouts simultaneously, and nothing
 runs it automatically.**
 
-### The builder
+### The builder (deleted)
 
-`scripts/build_public_projection.py` (~3,200 lines). Requires three roots:
+> **Removed.** `scripts/build_public_projection.py` no longer exists (its parsing
+> helpers moved into `content/`; the editorial collections sync straight into the
+> database, §4 item 5). What follows describes how the frozen files under
+> `~/prod/dtc-data/content-staging/public_projection/` were built; line references
+> are to the deleted script. New and changed events come from `import_events.py
+> --source` (§14.7), not from a rebuilt `events.json`.
+
+`scripts/build_public_projection.py` (~3,200 lines). Required three roots:
 
 ```
 uv run --frozen python scripts/build_public_projection.py \
@@ -388,11 +397,14 @@ parser replaces that profile's summary and body with it and records its page tit
 `alexeygrigorev` has one. A `dtc-main-site` sync picks it up because the stored checksum
 covers the legacy file and the override together.
 
-**8 — legacy `_data/events.yaml`** → `events.json` (421), with description, speakers
-and links, built at `scripts/build_public_projection.py:1799`. Fate: **one-off
-export, and it is done** — `scripts/prod/import_events.py`'s `import_content()`
-writes those records into `EventContent` and the event pages read the database
-(§14.2). The built file is ingest input now; nothing serves it.
+**8 — legacy `_data/events.yaml`** → read directly by
+`scripts/prod/import_events.py --source <datatalksclub.github.io checkout>` (§14.7):
+new entries become events, an entry moved to another day reschedules its event, and
+a recording the file adds is appended to the event's materials. No intermediate file.
+The first 421 entries were exported once into `events.json` (frozen, with the
+description-bridge descriptions the file itself never had); `import_content()` still
+replays that file as the empty-database bootstrap (§14.2). The builder that wrote it,
+`scripts/build_public_projection.py`, is deleted.
 
 **9 — legacy `images/authors/`** → 438 of the 1,253 `media.json` records, copied by
 `_copy_people_media()` (`scripts/build_public_projection.py:2837-2846`). Fate:
@@ -435,7 +447,7 @@ Reads that **take content** (fate required):
 | # | Location | Reads | Supplies | If the repo vanishes today |
 | --- | --- | --- | --- | --- |
 | a1 | `scripts/build_public_projection.py:1721` | `_people/*.md` | `people.json` (438) | Pages fine (committed). **Rebuild fails** at `:2941` |
-| a2 | `scripts/build_public_projection.py:1799` | `_data/events.yaml` | `events.json` (421) | Pages fine. **Rebuild fails** |
+| a2 | `scripts/prod/import_events.py` `--source` (§14.7) | `_data/events.yaml` from a local checkout | new events, moved dates, recordings; the 421 frozen `events.json` records stay the bootstrap | Pages fine. New entries stop arriving |
 | a3 | `scripts/build_public_projection.py:2846` | `images/authors/*` | 438 `media.json` records | Pages fine *if already hydrated*. See a5 |
 | a4 | *(retired)* | `_data/faqs/*.yml` | the article FAQ, 10 articles / 159 pairs | Nothing. `scripts/build_article_faq.py` and the `article_faq.json` capture are both deleted; the pairs live in the article catalogue and are read from the database |
 | a5 | `content/media_tooling.py` `_read_from_github` | `raw.githubusercontent.com/.../images/authors/*` over HTTPS | 438 author images | **Only under an explicit `--source github`**, which then breaks. See below |
@@ -1317,7 +1329,8 @@ registration form); there is no Luma. The `--events-yaml`, `--events-yaml-enrich
 and `--events-yaml-revision` mode of `scripts/prod/import_events.py` (#505) created and
 enriched events from the legacy file and turned an entry's Luma `link` into a
 "Register on Luma" material; it is gone. The file is still read, by discovery only, for
-the type and speakers of a discovered Luma event (§14.3, `--event-metadata-yaml`).
+the type and speakers of a discovered Luma event (§14.3, `--event-metadata-yaml`). Since 2026-12-03 it is read again as an event source through
+`--source` (§14.7), which writes no registration link.
 
 No import writes a third-party registration link as a material: the reviewed content
 import (§14.2) drops every Luma (`luma.com`, `lu.ma`) and Eventbrite (`eventbrite.<tld>`)
@@ -1360,6 +1373,47 @@ uv run --frozen python scripts/prod/import_event_backfill.py <target> \
 website-production` with the five names exported (`production-data-migration.md`).
 The full 2026-11-25 catch-up order — release, merges, backfill, Academy sessions,
 registrants, podcast pictures, content syncs — is in §11, step 7.
+
+### 14.7 — The legacy `_data/events.yaml`, read directly
+
+`scripts/prod/import_events.py --source <checkout>` reads
+`<checkout>/_data/events.yaml` from a local `DataTalksClub/datatalksclub.github.io`
+checkout (`git pull` it first; the importer only reads it and records its `HEAD` as
+the source revision) and brings the database up to it. There is no intermediate
+file. Each entry is matched against the events the database holds, in this order:
+its own source key (the entry's `slug`, else `<Berlin date>-<title slug>`, the rule
+the reviewed manifest used), the same start and normalized title, the same Berlin day
+and title, then the same title on another day when that title names exactly one event
+and one entry (the file moved it). Two candidates on one tier are reported under
+`ambiguous_events` and left alone.
+
+| | What happens |
+| --- | --- |
+| **Matched** | Never rewritten from the file. Rescheduled when the file puts it on another day (matched by source key or moved title; a same-day match never lets the file's 17:00 placeholder override a scheduled time; the end moves with the start). Fill-only otherwise: an empty description, a missing type, no speakers, a missing picture, and any material the file names that the event lacks (the YouTube recording as "Watch on YouTube", the Anchor episode) |
+| **New** | Created through `events.identity.create_event_identity` with the entry's type and speakers, a description and a picture, under the source tuple (`DataTalksClub/datatalksclub.github.io`, checkout `HEAD`, source key, `_data/events.yaml`). The file rarely has a `description`, so `--event-descriptions DIR` supplies `<source key>.md`; `--event-pictures DIR` supplies `<source key>.png` (render it with the event-banner flow, `event-cli.md` §3). Anything missing is reported under `pending_events` with `missing` and nothing is created |
+| **Never written** | The entry's `link`: Luma, Eventbrite and the retired Academy sessions page are registration pages elsewhere, and people register only on this site (`events.content_import.is_retired_registration_url`) |
+
+Each event is one transaction; a write the completeness rules refuse is reported under
+`failed` and the run continues. `--dry-run` rolls every write back and reports the
+same decisions. A second run reports every entry matched and nothing changed. Inputs
+are staged outside the repository, one dated directory per pull
+(`~/prod/dtc-data/events-yaml-<date>/{descriptions,pictures}/`).
+
+```bash
+uv run --frozen python scripts/prod/import_events.py --database <db> \
+    --source ~/git/datatalksclub.github.io \
+    --event-pictures ~/prod/dtc-data/events-yaml-<date>/pictures \
+    --event-descriptions ~/prod/dtc-data/events-yaml-<date>/descriptions --dry-run
+```
+
+On production replace `--database <db>` with `--deployment-target website-production
+--allow-production-write website-production`.
+
+Measured 2026-12-03 against the local prep dataset and the checkout at `e62aa4e`: 448
+entries, 447 matched (394 by source key, 42 by start and title, 11 by day and title),
+1 created ("Production AI Agents for Generative Media: Live Q&A with Mikhail Rozhkov",
+24 Nov 2026), 6 events gained their YouTube recording, 1 refused ("Test, Containerize,
+and Deploy an AI-Assisted App" has no description anywhere yet).
 
 ### 15 — Event description bridge
 
@@ -2538,6 +2592,7 @@ number can appear twice in this table for two unrelated defects.
 | Import sponsors and testimonials | `uv run --frozen python scripts/prod/import_sponsors.py --database …`, then `import_testimonials.py` |
 | Import the tour page and its stories | `import_testimonials.py --reviewed-file ~/prod/dtc-data/content-staging/tour_testimonials.json --database …`, then `import_tour.py --database …` (§23) |
 | Import event identities and content | `uv run --frozen python scripts/prod/import_events.py --database … --luma-source … --eventbrite-source …` (identity import is always the first step; content follows it in the same run) |
+| Import new/changed entries of the legacy `_data/events.yaml` (§14.7) | `uv run --frozen python scripts/prod/import_events.py --database … --source ~/git/datatalksclub.github.io --event-pictures … --event-descriptions … [--dry-run]` |
 | Create identities for new events in a fresh Luma export (§14.3) | `uv run --frozen python scripts/prod/import_events.py --database … --luma-source … --discover-new-events-only` |
 | See what a description export still needs from a person (§14.4) | `uv run --frozen python scripts/prod/import_events.py --database … --luma-source … --discover-new-events-only`, then `uv run --frozen python scripts/build_luma_event_descriptions.py --database … --source-root …` |
 | Build the staged descriptions once that report is clean (§14.4) | the same command with `--write`; then re-run `import_events.py` |

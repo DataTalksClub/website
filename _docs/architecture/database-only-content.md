@@ -180,6 +180,14 @@ an operator holds privately. So it is not a cache of something we could re-deriv
 -- it is the reviewed content itself, and `scripts/prod/import_events.py` is what
 it is for.
 
+It is also **frozen at 421 records**: nothing rebuilds it (`scripts/build_public_projection.py`
+is deleted) and nothing new is added to it. Events the legacy file gained since come in
+through `import_events.py --source <datatalksclub.github.io checkout>`, which reads
+`_data/events.yaml` directly and writes only to the database -- new events, moved dates,
+fill-only enrichment, never a registration link (`_docs/runbooks/data-ingest.md` §14.7).
+The descriptions and pictures that leg needs for a new entry are staged per pull in
+`~/prod/dtc-data/events-yaml-<date>/`, outside the repository.
+
 Three properties keep this from being a file-backed fallback in disguise:
 
 - nothing on a public request path reads it, and no startup check touches it;
@@ -282,6 +290,11 @@ deleting them on those tests no longer needing them -- that gate is unchanged
 by the relocation, and nothing here removes it. Deleting them, if ever wanted,
 is a decision for whoever decides the staging tree itself should finally be
 deleted (Stage 4 below) -- not a step this relocation took.
+
+**Update, 2026-12-03:** `scripts/build_public_projection.py` itself is deleted; its
+remaining parsing helpers live in `content/` (`content/projection_helpers.py`), which the
+sync parsers and `content/public_records.py` import. The paragraph below is the history
+of how it got there.
 
 **Update, once the live sync parsers existed:** the "real callers" named above were
 this doc's Stage 3 snapshot, before `content/sync_parsers/*.py` (the live
