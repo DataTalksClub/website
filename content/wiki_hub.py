@@ -183,7 +183,6 @@ class _Index:
     by_slug: dict[str, HubTopic]
     entries: tuple[_SearchEntry, ...]
     stats: HubStats
-    busiest: HubTopic | None = None
     sources: tuple[Any, ...] = field(default=(), repr=False)
 
 
@@ -277,7 +276,6 @@ def _build(pages: tuple[dict, ...], graph: dict, corpus: dict) -> _Index:
             books=cited("book"),
             events=len(events),
         ),
-        busiest=max(topics, key=lambda topic: (topic.links, topic.title), default=None),
     )
 
 
@@ -374,10 +372,6 @@ def stats() -> HubStats:
     return _index().stats
 
 
-def busiest() -> HubTopic | None:
-    return _index().busiest
-
-
 def _pick(slugs: tuple[str, ...]) -> tuple[HubTopic, ...]:
     by_slug = _index().by_slug
     return tuple(by_slug[slug] for slug in slugs if slug in by_slug)
@@ -451,7 +445,6 @@ __all__ = [
     "START_GOALS",
     "HubTopic",
     "areas",
-    "busiest",
     "featured_roadmaps",
     "featured_topics",
     "kind_rows",

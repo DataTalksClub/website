@@ -408,15 +408,14 @@
             </div>
           </div>
           {% steps %}
-            {% step title="Written from the sources" %}
-              Each topic is written from our podcast episodes, events and books.
+            {% step title="From the podcast" %}
+              Topics come from our podcast episodes, events and books.
             {% endstep %}
-            {% step title="Claims link to the episode" %}
-              A paragraph cites the podcast episode it comes from, so you can hear the guest say it.
+            {% step title="Linked to the episode" %}
+              Every paragraph links to the episode it comes from.
             {% endstep %}
-            {% step title="Topics link to each other" %}
-              Every page lists related topics, people and books{% if busiest %}; {{ busiest.title }} alone links to
-              {{ busiest.links }} other pages{% endif %}.
+            {% step title="Linked to each other" %}
+              Each page links to related topics, people and books.
             {% endstep %}
           {% endsteps %}
         </div>

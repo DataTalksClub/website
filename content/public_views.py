@@ -1998,7 +1998,6 @@ def wiki_hub(request: HttpRequest) -> HttpResponse:
             "featured_topics": wiki_hub_content.featured_topics(),
             "areas": wiki_hub_content.areas(),
             "kind_rows": wiki_hub_content.kind_rows(),
-            "busiest": wiki_hub_content.busiest(),
             "start_goals": wiki_hub_content.start_goals(),
             "letter_groups": wiki_hub_content.letter_groups(),
         },
