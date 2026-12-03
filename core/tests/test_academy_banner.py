@@ -26,10 +26,10 @@ from core.site_settings import (
     update_site_settings,
 )
 
-# English variant A, approved 2026-11-28 (t426u).
+# English variant A, approved 2026-11-28 (t426u); "live" dropped 2026-12-03 (owner: unclear).
 BANNER_BODY = (
-    "From April 2027 we will teach a full-time AI Engineering course, live and in English. "
-    "You can attend in Berlin or online if you are an experienced developer in Germany."
+    "From April 2027 we will teach a full-time AI Engineering course in English. "
+    "Experienced developers in Germany can join in Berlin or online."
 )
 BANNER_LABEL = "See the Academy program"
 # Section 2 of the brief: the primary table, then the secondary table.
