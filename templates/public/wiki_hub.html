@@ -301,10 +301,9 @@
           <div class="wiki-hero-copy">
             <h1 class="page-title" id="wiki-heading">Wiki</h1>
             <p class="wiki-lede">
-              Notes on data and AI topics, written from our podcast episodes, events and books,
-              with links to the sources.
+              Notes on data and AI topics, created from our podcast episodes, events and books.
             </p>
-            {% include "public/_wiki_search_form.html" with topic_total=stats.topics %}
+            {% include "public/_wiki_search_form.html" %}
             <p class="wiki-proof">
               <strong>{{ stats.topics }}</strong> topics
               · <strong>{{ stats.episodes }}</strong> podcast episodes
