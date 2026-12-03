@@ -278,4 +278,25 @@ What Relay does with them (checked against Relay `mailing/services/api.py` and
    addresses, 157,252 subscribed, 11,643 unsubscribed somewhere, 2,671
    bounced or complained, 2,338 without consent evidence; the Relay import
    has 171,566 rows, and the site would set 7,541 accounts to not subscribed
-   and 0 to subscribed. Not applied yet; the owner decides after the counts.
+   and 0 to subscribed.
+
+   **Applied 2026-12-03** (owner: "looks ok to me"). Inputs: the same CMP
+   and Mailchimp exports, the Relay export taken just before the import
+   (`relay-export-2026-12-03-preapply`; it differs from the morning one only
+   by 5 new `dtc-courses` subscriptions), and the live production site
+   database. Dry run `run-20261203-dryrun-2` produced a byte-identical Relay
+   import file. The site counts differ from the snapshot run because the live
+   database has 30,609 accounts (4,049 newer ones already off by default):
+   7,541 to not subscribed, as before, and 2,174 to subscribed (accounts
+   without a decision of their own whose address has consent elsewhere).
+   - Relay (`import_audience_csv`, one-off container from the production
+     Relay image; the import only writes rows and sends nothing): 171,565
+     rows processed, 1 skipped as a malformed address; 814 contacts created,
+     25,026 subscriptions created, 583 updated, 631 unsubscribes and 5 hard
+     bounces applied. Afterwards `dtc`/`dtc-newsletter` has 157,256
+     subscribed and 14,313 unsubscribed, and every `dtc-website` subscriber
+     is on it.
+   - Website (`run-20261203-apply-1`, `--apply` against `website-production`):
+     7,541 accounts set to not subscribed and 2,174 to subscribed, matching
+     the dry run. A rerun (`run-20261203-verify-1`) changes nothing; the site
+     now has 21,193 subscribed and 9,416 not subscribed accounts.
