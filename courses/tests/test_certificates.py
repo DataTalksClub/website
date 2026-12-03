@@ -142,6 +142,55 @@ class CertificateServiceTests(CertificateFixture):
             f"https://certificate.datatalks.club/ai-dev-tools/2026/{cert_id}.pdf",
         )
 
+    @RENDER
+    def test_issue_sets_cache_control_and_skips_cdn_without_distribution(self):
+        s3 = MagicMock()
+        with patch.object(svc.requests, "post", return_value=_response()):
+            with patch.object(svc, "_cloudfront_client") as cloudfront_factory:
+                svc.issue_certificates(self.cohort, s3_client=s3)
+        self.assertEqual(s3.put_object.call_count, 2)
+        for call in s3.put_object.call_args_list:
+            self.assertEqual(call.kwargs["CacheControl"], "public, max-age=300, must-revalidate")
+        cloudfront_factory.assert_not_called()
+
+    @RENDER
+    def test_reissue_invalidates_the_published_paths_on_the_cdn(self):
+        CertificateTemplate.objects.filter(course=self.cohort.course).update(
+            cloudfront_distribution_id="E123EXAMPLE"
+        )
+        s3, cloudfront = MagicMock(), MagicMock()
+        with patch.object(svc.requests, "post", return_value=_response()):
+            svc.issue_certificates(self.cohort, s3_client=s3, cloudfront_client=cloudfront)
+        cert_id = svc.certificate_hash("grad@example.com")
+        kwargs = cloudfront.create_invalidation.call_args.kwargs
+        self.assertEqual(kwargs["DistributionId"], "E123EXAMPLE")
+        self.assertEqual(
+            kwargs["InvalidationBatch"]["Paths"],
+            {
+                "Quantity": 2,
+                "Items": [
+                    f"/ai-dev-tools/2026/{cert_id}.pdf",
+                    f"/ai-dev-tools/2026/{cert_id}.png",
+                ],
+            },
+        )
+
+    @RENDER
+    def test_cdn_failure_does_not_undo_an_issue(self):
+        CertificateTemplate.objects.filter(course=self.cohort.course).update(
+            cloudfront_distribution_id="E123EXAMPLE"
+        )
+        cloudfront = MagicMock()
+        cloudfront.create_invalidation.side_effect = RuntimeError("AccessDenied")
+        with patch.object(svc.requests, "post", return_value=_response()):
+            with self.assertLogs(svc.logger, level="ERROR"):
+                issued = svc.issue_certificates(
+                    self.cohort, s3_client=MagicMock(), cloudfront_client=cloudfront
+                )
+        self.assertEqual(len(issued), 1)
+        self.graduate.refresh_from_db()
+        self.assertTrue(self.graduate.certificate_url)
+
     @override_settings(CMP_STAFF_API_TOKEN="cmp", CMP_BASE_URL="https://cmp.invalid")
     def test_cmp_writeback_uses_legacy_payload(self):
         session = MagicMock()

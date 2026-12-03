@@ -12,6 +12,8 @@ from __future__ import annotations
 import base64
 import hashlib
 import io
+import logging
+import uuid
 from dataclasses import dataclass
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -27,6 +29,12 @@ from courses.models.project import Project
 CERT_WIDTH = 1920
 CERT_HEIGHT = 1080
 PREVIEW_URL = "https://www.youtube.com/watch?v=xvFZjo5PgG0"
+# A certificate keeps its URL when it is issued again (new template, corrected name), so a
+# cached copy must not outlive the object for long: browsers and the CDN recheck after 5 minutes.
+CERT_CACHE_CONTROL = "public, max-age=300, must-revalidate"
+INVALIDATION_BATCH = 3000  # CloudFront's limit of paths in one invalidation request
+
+logger = logging.getLogger(__name__)
 
 
 class CertificateError(Exception):
@@ -187,18 +195,60 @@ def preview_certificate(cohort: Cohort, name: str, fmt: str = "pdf") -> bytes:
     return render(template, fmt, spec)
 
 
-def _s3_client(template: CertificateTemplate):
+def _aws_client(service: str):
     import boto3  # type: ignore[import-untyped]
 
     kwargs = {"region_name": settings.CERTIFICATE_AWS_REGION}
     if settings.CERTIFICATE_AWS_ACCESS_KEY_ID:
         kwargs["aws_access_key_id"] = settings.CERTIFICATE_AWS_ACCESS_KEY_ID
         kwargs["aws_secret_access_key"] = settings.CERTIFICATE_AWS_SECRET_ACCESS_KEY
-    return boto3.client("s3", **kwargs)
+    return boto3.client(service, **kwargs)
+
+
+def _s3_client(template: CertificateTemplate):
+    return _aws_client("s3")
+
+
+def _cloudfront_client(template: CertificateTemplate):
+    return _aws_client("cloudfront")
+
+
+def invalidate_cdn(template: CertificateTemplate, keys: list[str], *, client=None) -> bool:
+    """Drop the CDN's copies of re-published objects so the old render stops being served.
+
+    Returns whether an invalidation was requested.  The objects are already published when this
+    runs, so a CDN failure is logged instead of failing the issue: ``CERT_CACHE_CONTROL`` still
+    bounds how long an old copy can live.
+    """
+    if not template.cloudfront_distribution_id or not keys:
+        return False
+    try:
+        cloudfront = client or _cloudfront_client(template)
+        for start in range(0, len(keys), INVALIDATION_BATCH):
+            paths = [f"/{key}" for key in keys[start : start + INVALIDATION_BATCH]]
+            cloudfront.create_invalidation(
+                DistributionId=template.cloudfront_distribution_id,
+                InvalidationBatch={
+                    "Paths": {"Quantity": len(paths), "Items": paths},
+                    "CallerReference": f"certificates-{uuid.uuid4().hex}",
+                },
+            )
+    except Exception:
+        logger.exception(
+            "CDN invalidation failed for distribution %s (%d objects)",
+            template.cloudfront_distribution_id,
+            len(keys),
+        )
+        return False
+    return True
 
 
 def issue_certificates(
-    cohort: Cohort, *, enrollment_ids: list[int] | None = None, s3_client=None
+    cohort: Cohort,
+    *,
+    enrollment_ids: list[int] | None = None,
+    s3_client=None,
+    cloudfront_client=None,
 ) -> list[dict]:
     """Render, publish to S3, and record ``Enrollment.certificate_url`` for graduates.
 
@@ -207,20 +257,25 @@ def issue_certificates(
     template = get_template(cohort)
     s3 = s3_client or _s3_client(template)
     issued = []
+    published: list[str] = []
     for graduate in graduates(cohort):
         if enrollment_ids is not None and graduate.enrollment_id not in enrollment_ids:
             continue
         spec = _spec(template, cohort, graduate.name, graduate.certificate_id)
         for fmt, content_type in (("pdf", "application/pdf"), ("png", "image/png")):
+            key = object_key(template, cohort, graduate.certificate_id, fmt)
             s3.put_object(
                 Bucket=template.s3_bucket,
-                Key=object_key(template, cohort, graduate.certificate_id, fmt),
+                Key=key,
                 Body=render(template, fmt, spec),
                 ContentType=content_type,
+                CacheControl=CERT_CACHE_CONTROL,
             )
+            published.append(key)
         url = spec["certificate_url"]
         Enrollment.objects.filter(pk=graduate.enrollment_id).update(certificate_url=url)
         issued.append({"enrollment_id": graduate.enrollment_id, "name": graduate.name, "url": url})
+    invalidate_cdn(template, published, client=cloudfront_client)
     return issued
 
 
