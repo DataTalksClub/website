@@ -124,6 +124,10 @@ class EmptyAcademyTests(TestCase):
     def test_the_raw_build_path_is_gone(self) -> None:
         retired = REPOSITORY_ROOT / "academy/management/commands/publish_academy.py"
         self.assertFalse(retired.exists())
+        # The Astro build's rows were dropped after their rollback window.
+        from django.db import connection
+
+        self.assertNotIn("academy_publishedresource", connection.introspection.table_names())
         for path in ("/academy/_astro/app.js", "/academy/favicon.svg", "/academy/robots.txt"):
             with self.subTest(path=path):
                 self.assertEqual(self.client.get(path).status_code, 404)

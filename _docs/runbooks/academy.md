@@ -160,40 +160,15 @@ syllabus-<program>` and the chosen `lang`; the request is its own row (it joins
 neither the waitlist nor the newsletter) and the PDF is mailed only after the
 address is confirmed. `/academy/confirm/` stays `noindex`.
 
-## Rolling out the switch from Astro
+## The switch from Astro (done 2026-11-17)
 
-The release that introduced these pages keeps the old `academy.PublishedResource`
-model and table, unused: nothing reads it, and no migration drops it.  That
-keeps the schema compatible with the previous image, so the old containers keep
-serving during the rolling deploy and a rollback to that image still works.
-
-The synced Academy rows only exist once **this release's** parsers have run
-over the content repository.  The previous image's sync engine reads a commit
-holding `academy/` harmlessly, but its parsers ignore those files, so it writes
-no Academy rows.  A normal sync of a commit it already synced is skipped
-(`Repository commit was already synchronized`), so the first sync on the new
-code must be forced.  Between the deploy and that sync, `/academy/` is a 404 on
-production; there is deliberately no fallback to the old rows.  Keep the window
-short:
-
-1. Commit the converted export to `DataTalksClub/content` (the webhook sync on
-   the old code is harmless).
-2. Deploy this release.  Wait until every container runs it: a content sync
-   run by an old container would withdraw the `images/academy/` media rows,
-   because the old media parser does not list that prefix.
-3. Immediately run, on production,
-   `manage.py sync_content --source dtc-content --force`.  `--force` is
-   required whenever the content commit was already synced in step 1.
-4. Check that every Academy URL returns 200: the eight sitemap pages,
-   `/academy/confirm/`, `/academy/sessions/materials/`, the four calendars,
-   `/academy/sitemap.xml`, `/sitemaps/academy.xml`, the `/academy/layoff-proof/`
-   and image redirects, and `/images/academy/og/home.png`.
-5. In a later, separate release, once a rollback past this one is no longer
-   needed, drop `PublishedResource` and its table with a schema-only migration.
-
-A rollback to the previous image serves the old `PublishedResource` rows again
-(the table and rows are untouched).  Rolling forward afterwards needs step 3
-again.
+The release that introduced these pages kept the old Astro build's rows
+(`academy.PublishedResource`, one row per built file, no subscriber data)
+unused for a rollback window.  No image since then reads them, and a rollback
+to the Astro-serving image is impossible anyway (later releases changed other
+schemas), so `academy/migrations/0003_delete_publishedresource.py` drops the
+model and its table.  The image it replaces never queries that table, so the
+rolling deploy is safe in both directions.
 
 ## The one-time migration from Astro
 
