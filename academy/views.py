@@ -9,13 +9,12 @@ The public short overview of each program (``overview.pdf`` and
 ``overview-de.pdf`` beside its page) is drawn here from the program's synced
 overview text; the full syllabus is sent by email only and is no route.
 
-The pages render through the site's own shell (``core/content_page.html``).
-Their forms post from the browser straight to the Academy signup backend, so
-the responses carry a content security policy that admits that backend's two
-endpoints and nothing else beyond the site's own policy.  Confirmation links
-carry a token in the query, so the confirmation page (and the other ``noindex``
-page, the QR materials page) is never shared or stored; every indexable page is
-an ordinary public editorial page.
+The pages render through the site's own shell (``core/content_page.html``)
+under the site's own content security policy: their forms post to this site's
+JSON endpoints (``academy.api``).  Confirmation links carry a token in the
+query, so the confirmation page (and the other ``noindex`` page, the QR
+materials page) is never shared or stored; every indexable page is an ordinary
+public editorial page.
 """
 
 from __future__ import annotations
@@ -23,13 +22,11 @@ from __future__ import annotations
 import hashlib
 from xml.sax.saxutils import escape
 
-from django.conf import settings
 from django.http import Http404, HttpRequest, HttpResponse, HttpResponsePermanentRedirect
 from django.shortcuts import render
 from django.views.decorators.http import require_safe
 
 from content import catalogue
-from core.middleware import SECURITY_HEADERS
 
 from . import documents, presentation
 from .calendars import calendar_for
@@ -43,20 +40,6 @@ SHARED_TEMPLATES = {
     "article": "public/article_detail.html",
     "articles": "public/collection_hub.html",
 }
-
-
-def _backend_connect_sources() -> str:
-    origin = settings.ACADEMY_API_ORIGIN.rstrip("/")
-    return f"{origin}/signup {origin}/confirm"
-
-
-def academy_csp() -> str:
-    """The site policy, plus the signup backend's two endpoints in ``connect-src``."""
-
-    policy = SECURITY_HEADERS["Content-Security-Policy"]
-    return policy.replace(
-        "connect-src 'self'", f"connect-src 'self' {_backend_connect_sources()}", 1
-    )
 
 
 def _private(response: HttpResponse) -> HttpResponse:
@@ -84,7 +67,6 @@ def page(request: HttpRequest, path: str = "") -> HttpResponse:
         raise Http404 from error
     layout = record["layout"]
     response = render(request, SHARED_TEMPLATES.get(layout, f"academy/{layout}.html"), context)
-    response["Content-Security-Policy"] = academy_csp()
     if record.get("noindex"):
         # The confirmation page and the QR materials page: never indexed and
         # never shared.  The confirmation link carries its token in the query.

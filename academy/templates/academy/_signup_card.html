@@ -2,8 +2,8 @@
 {% comment %}
   The waitlist form: the page's one waitlist form, as a card in the closing
   mint panel.  academy.js posts it to
-  the signup backend's /signup endpoint with the field keys that backend has
-  always read (email, name, track, payment_plan, the campaign parameters,
+  the site's /academy/api/signup endpoint with the field keys the signup
+  backend always read (email, name, track, payment_plan, the campaign parameters,
   referrer, page, lang, consent_version and the "website" honeypot).  After a
   signup the slab turns into the confirmation note and the optional quick
   questions, each answer a second /signup post.  Every word is the synced
@@ -20,7 +20,7 @@
   program         the page's own program, when the page belongs to one
 {% endcomment %}
 {% with copy=shared.signup %}
-  <div class="card academy-join" id="signup-{{ form_id }}" data-academy-signup data-api-origin="{{ api_origin }}" data-consent-version="{{ consent_version }}" data-track="{{ program.slug|default:'' }}" data-survey-option="{{ program.survey_option|default:'' }}" data-survey-url="{{ copy.success.survey_url }}">
+  <div class="card academy-join" id="signup-{{ form_id }}" data-academy-signup data-api="{{ api_base }}" data-consent-version="{{ consent_version }}" data-track="{{ program.slug|default:'' }}" data-survey-option="{{ program.survey_option|default:'' }}" data-survey-url="{{ copy.success.survey_url }}">
     <form class="cmp-form academy-join-form" novalidate>
       <div class="academy-fields">
         {% if choose_program %}

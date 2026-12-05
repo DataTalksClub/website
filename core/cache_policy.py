@@ -110,6 +110,10 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "academy.views.calendar": PRIVATE_DYNAMIC,
     "academy.views.sitemap": PUBLIC_HUB_FEED,
     "academy.views.layoff_proof": PRIVATE_DYNAMIC,
+    # The forms' JSON endpoints and the emailed syllabus link (signed token).
+    "academy.api.signup": PRIVATE_DYNAMIC,
+    "academy.api.confirm": PRIVATE_DYNAMIC,
+    "academy.api.syllabus": PRIVATE_DYNAMIC,
     "management_api.launch_views.launch_read": PRIVATE_DYNAMIC,
     "management_api.launch_views.launch_write": PRIVATE_DYNAMIC,
     "management_api.launch_views.launch_send": PRIVATE_DYNAMIC,

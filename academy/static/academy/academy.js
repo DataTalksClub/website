@@ -1,18 +1,17 @@
-/* The Academy pages' forms: the waitlist, the free sessions and their QR
-   recording form, the syllabus by email, and the double opt-in confirmation.
+/* The Academy pages' forms: the waitlist, the QR recording form, the syllabus
+   by email, and the double opt-in confirmation.
 
-   Each form posts from the browser straight to the Academy signup backend, the
-   same AWS Lambda the retired Astro site used, with exactly the request bodies
-   that site sent: the same endpoints (/signup, /confirm), the same field keys
-   and values, the consent version, the campaign parameters, referrer, page and
-   browser language.  Every visible word is read from the page, which renders
-   the synced Academy copy; this file holds only the request contract.
+   Each form posts to this site's own JSON endpoints (academy/api.py, under
+   data-api: /signup and /confirm) with the request bodies the retired Academy
+   signup backend took: the same field keys and values, the consent version,
+   the campaign parameters, referrer, page and browser language.  Every visible
+   word is read from the page, which renders the synced Academy copy; this file
+   holds only the request contract.
 
-   What it deliberately no longer does: the retired site also sent a /pv page
-   view beacon and Umami custom events.  The site's shared analytics consent
-   (core/analytics_preferences.js) owns measurement now, so neither is sent,
-   and nothing here ever reads or forwards a confirmation token anywhere but
-   the one /confirm request.  No cookies, no storage. */
+   The site's shared analytics consent (core/analytics_preferences.js) owns
+   measurement: no page view beacon and no custom events are sent from here,
+   and the confirmation token goes nowhere but the one /confirm request.  No
+   cookies, no storage. */
 (function () {
   'use strict';
 
@@ -173,7 +172,7 @@
 
   signups.forEach(function (card) {
     var form = one('form', card);
-    var api = card.dataset.apiOrigin || '';
+    var api = card.dataset.api || '';
     var nameInput = one('input[name="name"]', form);
     var payment = one('select[name="payment_plan"]', form);
     var email = one('input[name="email"]', form);
@@ -290,7 +289,7 @@
 
   all('[data-academy-sessions]').forEach(function (card) {
     var kind = 'qr';
-    var api = card.dataset.apiOrigin || '';
+    var api = card.dataset.api || '';
     var form = one('form', card);
     var email = one('input[name="email"]', form);
     var honeypot = one('input[name="website"]', form);
@@ -370,7 +369,7 @@
         stored as lang, and the full syllabus is mailed once the address is
         confirmed. */
   all('[data-academy-syllabus]').forEach(function (card) {
-    var api = card.dataset.apiOrigin || '';
+    var api = card.dataset.api || '';
     var form = one('form', card);
     var email = one('input[name="email"]', form);
     var honeypot = one('input[name="website"]', form);
@@ -434,17 +433,11 @@
     var titleNode = one('[data-confirm-title]');
     var message = one('[data-confirm-message]', confirmCard);
     var back = one('[data-confirm-back]', confirmCard);
-    var programs = (copy.programs || '').split(/\s+/).filter(Boolean);
     var root = copy.root || BASE + '/';
 
     var backPath = function (data) {
-      if (data && data.source === SOURCE) {
-        return root + 'sessions/';
-      }
-      if (data && programs.indexOf(String(data.track || '')) !== -1) {
-        return root + data.track + '/';
-      }
-      return root;
+      var target = data && typeof data.back === 'string' ? data.back : '';
+      return target.indexOf(root) === 0 ? target : root;
     };
 
     var show = function (title, text, path) {
@@ -457,7 +450,7 @@
     };
 
     var token = new URLSearchParams(window.location.search).get('token') || '';
-    var api = (copy.apiOrigin || '').replace(/\/+$/, '');
+    var api = (copy.api || '').replace(/\/+$/, '');
     if (!token) {
       show(copy.missingTitle, copy.missingMessage);
     } else if (!api) {
@@ -465,9 +458,10 @@
     } else {
       var controller = new AbortController();
       var timer = setTimeout(function () { controller.abort(); }, 15000);
-      fetch(api + '/confirm?token=' + encodeURIComponent(token) + '&format=json', {
-        method: 'GET',
-        headers: { accept: 'application/json' },
+      fetch(api + '/confirm', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify({ token: token }),
         signal: controller.signal
       })
         .then(function (response) {
@@ -479,13 +473,13 @@
         .then(function (result) {
           var data = result.data;
           if (result.ok && data && data.ok) {
-            show(data.title || copy.confirmedTitle, data.message || copy.confirmedMessage, backPath(data));
+            show(copy.confirmedTitle, copy.confirmedMessage, backPath(data));
+          } else if (data && data.state === 'missing') {
+            show(copy.missingTitle, copy.missingMessage, backPath(data));
+          } else if (data && data.state) {
+            show(copy.invalidTitle, copy.invalidMessage, backPath(data));
           } else {
-            show(
-              (data && data.title) || copy.invalidTitle,
-              (data && data.message) || copy.invalidMessage,
-              backPath(data)
-            );
+            show(copy.failedTitle, copy.failedMessage);
           }
         })
         .catch(function () {

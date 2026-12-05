@@ -1,8 +1,8 @@
 {% load academy_text %}
 {% comment %}
   The recording form the session slides' QR code opens.  academy.js posts it
-  to the signup backend's /signup endpoint with source "layoff_proof" and the
-  field keys that backend reads: the status, the opt-in and the one session
+  to the site's /academy/api/signup endpoint with source "layoff_proof" and the
+  field keys academy.signups reads: the status, the opt-in and the one session
   its ?session=N names.  Registering for a session is no longer a form here:
   the sessions are ordinary site events, registered on their event pages.
 
@@ -17,7 +17,7 @@
   page   the materials page whose own copy the form uses
 {% endcomment %}
 {% with form=sessions_data.form %}
-  <div class="featured academy-join" id="register" data-academy-sessions data-form-kind="{{ kind }}" data-api-origin="{{ api_origin }}" data-consent-version="{{ consent_version }}" data-session-ids="{{ session_ids }}">
+  <div class="featured academy-join" id="register" data-academy-sessions data-form-kind="{{ kind }}" data-api="{{ api_base }}" data-consent-version="{{ consent_version }}" data-session-ids="{{ session_ids }}">
     <form class="cmp-form academy-join-form" novalidate>
       <div class="academy-fields">
         <div class="field">

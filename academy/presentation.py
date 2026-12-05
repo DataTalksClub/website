@@ -36,6 +36,8 @@ Record = Mapping[str, Any]
 
 SITE_ORIGIN = "https://datatalks.club"
 ACADEMY_ROOT = "/academy/"
+#: The forms' JSON endpoints (``academy.api``), on this site.
+API_BASE = f"{ACADEMY_ROOT}api"
 #: The sessions are held in Berlin; their structured data names local times.
 SESSION_ZONE = ZoneInfo("Europe/Berlin")
 #: How many of the newest articles the home page lists before its link to
@@ -588,7 +590,7 @@ def page_context(page: Record, shared: Record, pages: Sequence[Record]) -> dict[
         "academy_root": ACADEMY_ROOT,
         "programs": all_programs,
         "program_slugs": " ".join(item["slug"] for item in all_programs),
-        "api_origin": settings.ACADEMY_API_ORIGIN,
+        "api_base": API_BASE,
         "consent_version": settings.ACADEMY_CONSENT_VERSION,
         "is_home": page["public_path"] == ACADEMY_ROOT,
         "breadcrumbs": page_trail(page, shared, pages),

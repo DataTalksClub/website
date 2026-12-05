@@ -25,6 +25,9 @@ from core.models import MailTemplatePublication
 #: application-review purposes mirroring CMP intake 4d0452a8.
 EXPECTED_KEYS = frozenset(
     {
+        "academy-recording",
+        "academy-signup-confirm",
+        "academy-syllabus",
         "account-already-exists",
         "account-password-changed",
         "account-password-reset",

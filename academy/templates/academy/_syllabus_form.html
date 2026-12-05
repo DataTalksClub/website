@@ -3,8 +3,8 @@
   "Send me the syllabus": the full week-by-week syllabus comes by email only,
   so this form sits beside the weeks, which stay on the page.  It asks for the
   email address and the language of the PDF (English first), shows the privacy
-  line, and nothing else.  academy.js posts it to the signup backend's /signup
-  endpoint with source "syllabus-<program>" (the backend stores the request
+  line, and nothing else.  academy.js posts it to the site's /academy/api/signup
+  endpoint with source "syllabus-<program>" (academy.signups stores the request
   under that source, apart from the waitlist), the email and the chosen
   language as lang.  The confirmation link and the delivery follow the
   recording form's double opt-in: nobody is mailed before confirming.
@@ -14,11 +14,11 @@
   Every word is the synced copy.
 
   form          the form's copy in the page's language (shared.downloads.syllabus_form)
-  source        the backend's source for the request: syllabus-<program>
+  source        the request's source: syllabus-<program>
   form_id       unique on the page; the field ids follow it
   heading_level h3 under a page's own section, h4 under a program's name
 {% endcomment %}
-<div class="academy-join academy-syllabus-form" id="{{ form_id }}" data-academy-syllabus data-api-origin="{{ api_origin }}" data-consent-version="{{ consent_version }}" data-source="{{ source }}">
+<div class="academy-join academy-syllabus-form" id="{{ form_id }}" data-academy-syllabus data-api="{{ api_base }}" data-consent-version="{{ consent_version }}" data-source="{{ source }}">
   <form class="cmp-form academy-join-form" novalidate>
     {% if heading_level == "h4" %}
       <h4 class="academy-syllabus-heading">{{ form.heading }}</h4>

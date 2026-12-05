@@ -1,9 +1,10 @@
-"""The Academy's forms, in a browser, against a mocked signup backend.
+"""The Academy's forms, in a browser.
 
-The pages are the synthetic Academy tree published through the real parsers;
-the signup backend is a Playwright route, so nothing leaves the machine and no
-email is sent.  Each scenario checks the exact request body the page sends --
-the contract the existing backend reads -- and the visible state after it.
+The pages are the synthetic Academy tree published through the real parsers.
+Most scenarios route the site's own form endpoints (``/academy/api/``) with
+Playwright, to check the exact request body the page sends and the visible
+state after it; one posts to the real endpoint and checks the stored row.  No
+email leaves the machine (the test mail backend is in memory).
 """
 
 from __future__ import annotations
@@ -12,23 +13,21 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
+from urllib.parse import urlsplit
 
 import pytest
 from playwright.sync_api import Page, Route, expect
 
 pytestmark = [pytest.mark.full, pytest.mark.django_db(transaction=True)]
 
-API = "https://augldvp3omxdxz3irqsmmxc25e0blpxx.lambda-url.eu-west-1.on.aws"
+#: The forms' endpoints on the site (``academy.api``), as a route pattern.
+API = "**/academy/api/**"
+API_PREFIX = "/academy/api"
 VIEWPORTS = (
     ({"width": 1440, "height": 900}, "desktop"),
     ({"width": 390, "height": 844}, "mobile"),
 )
 SCREENSHOTS = Path(".tmp/screenshots/academy/browser")
-CORS = {
-    "access-control-allow-origin": "*",
-    "access-control-allow-headers": "content-type",
-    "access-control-allow-methods": "GET, POST, OPTIONS",
-}
 
 
 @pytest.fixture
@@ -45,16 +44,13 @@ def academy(live_server):
 
 
 def backend(page: Page, responses: dict[str, dict]) -> list[dict]:
-    """Route the signup backend; return the recorded requests."""
+    """Route the site's form endpoints; return the recorded requests."""
 
     calls: list[dict] = []
 
     def handle(route: Route) -> None:
         request = route.request
-        if request.method == "OPTIONS":
-            route.fulfill(status=204, headers=CORS)
-            return
-        path = request.url.removeprefix(API).split("?")[0]
+        path = urlsplit(request.url).path.removeprefix(API_PREFIX)
         calls.append(
             {
                 "method": request.method,
@@ -66,11 +62,10 @@ def backend(page: Page, responses: dict[str, dict]) -> list[dict]:
         route.fulfill(
             status=200,
             content_type="application/json",
-            headers=CORS,
             body=json.dumps(responses.get(path, {"ok": True})),
         )
 
-    page.route(f"{API}/**", handle)
+    page.route(API, handle)
     return calls
 
 
@@ -205,7 +200,7 @@ def test_program_page_failure_then_success(
     expect(card.get_by_role("alert").filter(has_text="Synthetic failure")).to_be_visible()
     assert calls[-1]["body"]["track"] == "agentic-engineering"
     assert calls[-1]["body"]["page"] == "/agentic-engineering/"
-    page.unroute(f"{API}/**")
+    page.unroute(API)
     backend(page, {})
     card.get_by_role("button", name="Synthetic join").click()
     expect(card.get_by_role("heading", name="Synthetic confirm your email")).to_be_visible()
@@ -283,26 +278,35 @@ def test_double_opt_in_confirmation(
     page.set_viewport_size(viewport)
     calls = backend(
         page,
-        {"/confirm": {"ok": True, "track": "ai-engineering", "title": "Synthetic done"}},
+        {"/confirm": {"ok": True, "state": "confirmed", "back": "/academy/ai-engineering/"}},
     )
     response = page.goto(f"{academy.url}/academy/confirm/?token=synthetic-token")
     assert response is not None
     assert "no-store" in response.headers["cache-control"]
     heading = page.get_by_role("heading", level=1)
-    expect(heading).to_have_text("Synthetic done")
+    expect(heading).to_have_text("Synthetic confirmed title")
     expect(page.get_by_text("Synthetic confirmed message.")).to_be_visible()
     back = page.get_by_role("link", name="Synthetic back")
     expect(back).to_have_attribute("href", "/academy/ai-engineering/")
-    assert calls == [
-        {
-            "method": "GET",
-            "path": "/confirm",
-            "url": f"{API}/confirm?token=synthetic-token&format=json",
-            "body": None,
-        }
+    assert [(call["method"], call["path"], call["body"]) for call in calls] == [
+        ("POST", "/confirm", {"token": "synthetic-token"})
     ]
     no_overflow(page)
     shot(page, f"confirm-done-{suffix}")
     page.goto(f"{academy.url}/academy/confirm/")
     expect(page.get_by_role("heading", level=1)).to_have_text("Synthetic missing title")
     assert len(calls) == 1
+
+
+def test_the_qr_form_reaches_the_real_endpoint(page: Page, academy) -> None:
+    """No route: the page posts to the site, which stores the request."""
+
+    from academy.models import AcademySignup
+
+    page.goto(f"{academy.url}/academy/sessions/materials/?session=1")
+    form = page.locator("#register")
+    form.get_by_label("Synthetic session email").fill("synthetic@example.invalid")
+    form.get_by_role("button", name="Synthetic send recording").click()
+    expect(form.get_by_role("heading", name="Synthetic materials success.")).to_be_visible()
+    row = AcademySignup.objects.get()
+    assert (row.kind, row.session, row.confirmed_at) == ("recording", "session-1", None)

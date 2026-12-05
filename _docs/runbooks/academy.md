@@ -77,7 +77,7 @@ slug is the sessions page's `calendar_slug`, at the session's number
 (`academy.presentation.session_event_paths`); a session with no linked event shows
 no link. `scripts/prod/import_academy_sessions.py` links the events, sets their Zoom
 meeting from the sessions page's `zoom_url`, drops the legacy "Event link" material,
-and moves the backend's confirmed signups for upcoming sessions into event
+and moves the retired signup backend's confirmed session signups into event
 registrations without sending mail (`data-ingest.md` §24, run-order step 6).
 
 The sessions are Alexey's, not a course, so their registrant mail (the "confirm
@@ -88,24 +88,49 @@ for course mail; every other event keeps the Relay client's default sender.
 
 ## Forms
 
-The waitlist and QR forms and the confirmation page talk directly to
-the existing Academy signup backend (AWS Lambda, double opt-in) from
-`academy/static/academy/academy.js`: `POST /signup` and
-`GET /confirm?token=...&format=json`, with the same field keys, values,
-consent version (`ACADEMY_CONSENT_VERSION`), campaign parameters, referrer,
-page, browser language, honeypot, program/payment fields, quick-question
-answers and session selections the Astro client sent.  The backend origin is
-`ACADEMY_API_ORIGIN`.  Academy responses carry the site CSP plus exactly the
-backend's `/signup` and `/confirm` endpoints in `connect-src`, and are
-`private, no-store`.
+The waitlist (home and program pages), the "send me the syllabus" form beside
+each program's weeks and the QR recording form on `/academy/sessions/materials/`
+post from `academy/static/academy/academy.js` to the site's own JSON endpoints
+(`academy/api.py`): `POST /academy/api/signup` and `POST /academy/api/confirm`.
+They take the request bodies the retired signup backend took (the same field
+keys and values, consent version `ACADEMY_CONSENT_VERSION`, campaign parameters,
+referrer, page and browser language, honeypot, payment plan, quick-question
+answers, the QR form's session), so the pages did not change.  The endpoints
+accept only a same-origin JSON `fetch` of at most 8 KB and set no cookie, which
+keeps the editorial pages publicly cacheable and indexable; every response is
+`private, no-store` and `noindex`.
 
-Measurement is the site's shared consent-gated Umami pageview only.  The Astro
-client's `/pv` beacon and Umami custom events are not sent.  The confirmation
-and materials routes never load the tracker, so a token never reaches
-analytics.  Browser tests mock the backend (`playwright_tests/test_academy.py`);
-a production submission is a controlled live check with a
-`dev+...@dtcdev.click` recipient only.  No registrant data lives in this
-database.
+`academy.signups` stores one `academy.AcademySignup` row per request (an
+address on a program's waitlist, a program's syllabus, or a session's
+recording) and validates every value against the synced copy: the published
+programs, the sessions page's sessions, the forms' own payment and status
+options.  Every request is a **double opt-in**: the confirmation email
+(`academy-signup-confirm`) is the only mail an unconfirmed address ever gets.
+The link opens `/academy/confirm/?token=...`, whose script posts the token back;
+the token is stored only as its SHA-256 digest and works for 7 days.  A confirmed
+syllabus request mails the syllabus (`academy-syllabus`); asking for it again
+sends a fresh confirmation first.  Waitlist and syllabus mail comes from Relay
+sender `courses`; recording mail from `alexey` with Reply-To
+`alexey@datatalks.club`.
+
+The recording of a free session goes to its confirmed QR requests and its
+confirmed event seats, once per address, when an operator runs (dry run first,
+counts only):
+
+    python manage.py send_academy_recording --session session-3 \
+        --recording-url https://... [--materials-url https://...] [--only-test]
+    python manage.py send_academy_recording --session session-3 \
+        --recording-url https://... [--materials-url https://...] --apply
+
+On production run both through `deploy/oneoff.sh run` (data-ingest.md §1).
+
+Measurement is the site's shared consent-gated Umami pageview only.  The
+confirmation and materials routes never load the tracker, so a token never
+reaches analytics.  Browser tests route the endpoints for the request-contract
+checks and post to the real one once (`playwright_tests/test_academy.py`).  The
+rows are in Django admin (read-only).  The confirmed requests the retired
+backend held moved here with `scripts/prod/import_academy_signups.py`
+(data-ingest.md §24a).
 
 ## The PDFs: the public overview and the syllabus by email
 
@@ -118,23 +143,22 @@ the program page reads.
   word for word (`academy.views.overview_pdf`), listed in the Academy sitemap and
   named as `associatedMedia` on the Course. To change one, edit `overview` in the
   program's data file; the next content sync publishes it.
-- **The full syllabus is by email only.** It has no address: `syllabus.pdf` under
-  a program is a 404, no page, sitemap or structured data names it, and nothing of
-  it is in `static/`. `scripts/build_academy_syllabus_pdfs.py` draws the four
-  files from a content checkout into a directory outside the repository, and the
-  workflow `.github/workflows/academy-syllabus-pdfs.yml` publishes them to the
-  signup backend after every content sync (and on a push that touches the
-  drawing), skipping a file already built from the content HEAD. The backend
-  stores them in its table, never in a public place, and mails a signed link that
-  expires after seven days with `X-Robots-Tag: noindex`.
+- **The full syllabus is by email only.** It has no public address: `syllabus.pdf`
+  under a program is a 404, no page, sitemap or structured data names it, and
+  nothing of it is in `static/`. A confirmed syllabus request mails a signed link,
+  `/academy/syllabus/<program>-<lang>.pdf?token=...`, that names one file and
+  expires after seven days (410 after, 404 without a valid token); the view draws
+  the PDF from the synced rows at request time and answers `private, no-store`
+  with `X-Robots-Tag: noindex, nofollow`. Nothing is published anywhere else.
+  To look at the four files locally:
 
     uv run --frozen python scripts/build_academy_syllabus_pdfs.py \
-        --content ~/git/dtc-content --out ~/prod/academy-syllabus-pdfs
+        --content ~/git/content --out ~/prod/academy-syllabus-pdfs
 
 The form that asks for it (`academy/_syllabus_form.html`) posts `source
-syllabus-<program>` and the chosen `lang`; the backend stores the request apart
-from the waitlist (it joins neither the waitlist nor the newsletter) and mails
-the PDF only after the address is confirmed. `/academy/confirm/` stays `noindex`.
+syllabus-<program>` and the chosen `lang`; the request is its own row (it joins
+neither the waitlist nor the newsletter) and the PDF is mailed only after the
+address is confirmed. `/academy/confirm/` stays `noindex`.
 
 ## Rolling out the switch from Astro
 
@@ -189,5 +213,5 @@ hosting and the Astro page-view counter).  The export says the site runs on the
 DataTalks.Club platform and that page views are measured only through the
 site's consent-based analytics, and moves "Last updated" to 17 November 2026;
 the rest is verbatim.  The forms still send consent version `2026-11-13.v1`.
-The signup Lambda stores `consent_version` as a free string with no allow-list,
-so a new value would be accepted; whether to bump it is the owner's decision.
+`AcademySignup.consent_version` is a free string, so a new value is accepted;
+bumping it goes together with the privacy notice and is the owner's decision.

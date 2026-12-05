@@ -24,7 +24,8 @@ from content.sync_parsers.base import ContentParserError
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 #: Before the synthetic sessions (21 to 23 November 2026), so all three are upcoming.
 BEFORE_SESSIONS = datetime(2026, 11, 1, tzinfo=UTC)
-API = "https://augldvp3omxdxz3irqsmmxc25e0blpxx.lambda-url.eu-west-1.on.aws"
+#: The forms' endpoints on this site (``academy.api``).
+API = "/academy/api"
 
 SITEMAP_PAGES = (
     "/academy/",
@@ -121,7 +122,8 @@ class EmptyAcademyTests(TestCase):
                 self.assertEqual(self.client.get(path).status_code, 404)
 
     def test_the_raw_build_path_is_gone(self) -> None:
-        self.assertFalse((REPOSITORY_ROOT / "academy/management").exists())
+        retired = REPOSITORY_ROOT / "academy/management/commands/publish_academy.py"
+        self.assertFalse(retired.exists())
         for path in ("/academy/_astro/app.js", "/academy/favicon.svg", "/academy/robots.txt"):
             with self.subTest(path=path):
                 self.assertEqual(self.client.get(path).status_code, 404)
@@ -832,7 +834,7 @@ class AcademyPageTests(TestCase):
     def test_forms_carry_the_backend_contract(self, _now: mock.Mock) -> None:
         home = self.client.get("/academy/").content.decode()
         self.assertEqual(home.count("data-academy-signup"), 1)
-        self.assertIn(f'data-api-origin="{API}"', home)
+        self.assertIn(f'data-api="{API}"', home)
         self.assertIn('data-consent-version="2026-11-13.v1"', home)
         self.assertIn('name="program"', home)
         self.assertIn(
@@ -900,11 +902,10 @@ class AcademyPageTests(TestCase):
         materials = self.client.get("/academy/sessions/materials/")
         self.assertIn("private", materials["Cache-Control"])
         self.assertNotContains(response, "opaque-test-token")
+        # The forms post to this site, so the site's own policy is the whole policy.
         connect = response["Content-Security-Policy"].split("connect-src ")[1].split(";")[0].split()
-        self.assertIn(f"{API}/signup", connect)
-        self.assertIn(f"{API}/confirm", connect)
-        self.assertNotIn(API, connect)
-        self.assertNotIn(f"{API}/pv", connect)
+        self.assertEqual(connect[0], "'self'")
+        self.assertFalse(any("on.aws" in source or "lambda" in source for source in connect))
         self.assertEqual(self.client.head("/academy/").content, b"")
         self.assertEqual(self.client.post("/academy/").status_code, 405)
         self.assertEqual(self.client.post("/academy/confirm/").status_code, 405)

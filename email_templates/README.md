@@ -22,6 +22,9 @@ the deploy step are never edited by hand.
 
 | Key | Purpose | Extra context |
 |---|---|---|
+| `academy-signup-confirm` | Double opt-in for an Academy form (`academy.signups`): the program waitlist, the syllabus by email, or a session's recording. The only mail an unconfirmed Academy address gets | `request_title` (`the AI Engineering waitlist`, `the Agentic Engineering syllabus`, `the recording of <session>`), `confirm_url` |
+| `academy-syllabus` | The full syllabus link, sent when a syllabus request is confirmed; English or German | `program_name`, `syllabus_url` (signed, expires after 7 days); `lang` (block-tag-only: `de` selects the German text) |
+| `academy-recording` | A free session's recording, sent by an operator (`manage.py send_academy_recording`) to confirmed recording requests and confirmed seats of that session's event | `session_title`, `recording_url`, `sessions_url`; `materials_url` (optional) |
 | `application-digest-operator` | Daily operator digest of new pending applications (approval campaigns only), sent from 09:00 Berlin by the `courses.application-digest` schedule and only when the period has new applications; replaces the old one-email-per-application notice | `application_count_label`, `period_label`, `digest_courses` (block-tag-only list of `title`, `new_label`, `pending_label`, `unconfirmed_label`, `review_url`, one per campaign); `recipient_name` (optional: the operator's account name, empty when unknown) |
 | `application-approved` | Applicant accepted after operator review | `applicant_email`, `course_title`, `course_url` |
 | `application-rejected` | Applicant not offered a place after operator review | `course_title` |
