@@ -101,7 +101,12 @@ CREATE TABLE courses_criteriaresponse (
 CREATE TABLE courses_projectevaluationscore (
     id INTEGER, score INTEGER, review_criteria_id INTEGER, submission_id INTEGER
 );
-CREATE TABLE courses_wrappedstatistics (id INTEGER, year INTEGER);
+CREATE TABLE courses_wrappedstatistics (
+    id INTEGER, year INTEGER, is_visible INTEGER, total_participants INTEGER,
+    total_enrollments INTEGER, total_hours REAL, total_certificates INTEGER,
+    total_points INTEGER, course_stats TEXT, leaderboard TEXT, calculated_at TEXT,
+    created_at TEXT
+);
 CREATE TABLE courses_userwrappedstatistics (
     id INTEGER, total_points INTEGER, total_hours REAL, homework_count INTEGER,
     project_count INTEGER, peer_reviews_given INTEGER, learning_in_public_count INTEGER,
@@ -328,9 +333,7 @@ class HistoryImportFixture(TestCase):
                 {"criteria": "Yes", "score": 2},
             ],
         )
-        self.learner = User.objects.create_user(
-            username="learner-one", email="one@example.invalid"
-        )
+        self.learner = User.objects.create_user(username="learner-one", email="one@example.invalid")
         # The account claims import_cmp_learners.py leaves behind: CMP id -> pk.
         self.user_claims = {1: self.learner.pk}
 
@@ -345,7 +348,10 @@ class HistoryImportFixture(TestCase):
         tables.setdefault("courses_question", [(1, 1, "How many rows?")])
         tables.setdefault("courses_project", [(1, 1, "capstone")])
         tables.setdefault("courses_reviewcriteria", [(1, 1, "Is the problem described?")])
-        tables.setdefault("courses_wrappedstatistics", [(1, 2025)])
+        tables.setdefault(
+            "courses_wrappedstatistics",
+            [(1, 2025, 0, 0, 0, 0.0, 0, 0, "[]", "[]", None, None)],
+        )
         build_source(path, **tables)
         return path
 
@@ -1060,13 +1066,60 @@ class RubricImportTests(HistoryImportFixture):
 
 
 class UserWrappedStatisticsImportTests(HistoryImportFixture):
-    def test_a_year_with_no_wrapped_row_keeps_every_learner_page_out(self) -> None:
-        """``courses_wrappedstatistics`` is not one of the tables this
-        migration imports, so unless the target database already holds that
-        year the per-user pages have no parent -- and this importer does not
-        create one to hang them off."""
+    def test_the_year_cmp_published_becomes_the_parent_of_its_learner_pages(self) -> None:
+        """CMP's own Wrapped row is carried across verbatim and closed, not
+        recomputed: the numbers learners saw and shared stay what they were."""
 
-        source = self.source(courses_userwrappedstatistics=[user_wrapped_row(1)])
+        source = self.source(
+            courses_wrappedstatistics=[
+                (
+                    1,
+                    2025,
+                    1,
+                    4219,
+                    5061,
+                    1619767.8,
+                    844,
+                    132949,
+                    '[{"slug": "de-zoomcamp"}]',
+                    '[{"rank": 1}]',
+                    "2025-12-17 21:00:30.898888+00",
+                    "2025-12-17 20:32:36.35949+00",
+                )
+            ],
+            courses_userwrappedstatistics=[user_wrapped_row(1)],
+        )
+        self.run_import(source)
+
+        year = WrappedStatistics.objects.get()
+        self.assertEqual(
+            (year.year, year.is_visible, year.is_final, year.sharing_enabled),
+            (2025, True, True, False),
+        )
+        self.assertEqual((year.total_participants, year.total_points), (4219, 132949))
+        self.assertEqual(year.total_hours, 1619767.8)
+        self.assertEqual(year.leaderboard, [{"rank": 1}])
+        self.assertEqual(year.calculated_at.isoformat(), "2025-12-17T21:00:30.898888+00:00")
+        self.assertEqual(UserWrappedStatistics.objects.get().wrapped, year)
+
+    def test_a_year_this_database_already_holds_is_left_exactly_as_it_is(self) -> None:
+        mine = WrappedStatistics.objects.create(year=2025, total_participants=5)
+        source = self.source(
+            courses_wrappedstatistics=[(1, 2025, 1, 4219, 0, 0.0, 0, 0, "[]", "[]", None, None)],
+            courses_userwrappedstatistics=[user_wrapped_row(1)],
+        )
+        self.run_import(source)
+
+        mine.refresh_from_db()
+        self.assertEqual(mine.total_participants, 5)
+        self.assertFalse(mine.is_final)
+        self.assertEqual(UserWrappedStatistics.objects.get().wrapped, mine)
+
+    def test_a_learner_page_for_a_year_the_export_lacks_stays_out(self) -> None:
+        source = self.source(
+            courses_wrappedstatistics=[],
+            courses_userwrappedstatistics=[user_wrapped_row(1)],
+        )
         result = self.run_import(source)
 
         report = self.report(result, "courses_userwrappedstatistics")
@@ -1152,7 +1205,9 @@ class CohortSlugOverrideHistoryImportTests(HistoryImportFixture):
             source,
             user_claims=self.user_claims,
             cohort_slug_overrides={
-                "production-ai-agents-generative-media": "production-ai-agents-generative-media-2026"
+                "production-ai-agents-generative-media": (
+                    "production-ai-agents-generative-media-2026"
+                )
             },
         )
 

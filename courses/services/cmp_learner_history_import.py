@@ -671,7 +671,8 @@ def _wrapped_map(connection: sqlite3.Connection) -> dict[int, int]:
     derived platform-wide aggregate that ``courses.wrapped_statistics`` can
     recalculate.  So the parent is resolved against whatever the target database
     already holds for that year, and per-user rows for a year with no parent are
-    reported under ``wrapped`` rather than given an invented one.
+    reported under ``wrapped`` rather than given an invented one.  The years the
+    export itself carries are created beforehand by :func:`_ensure_wrapped_years`.
     """
 
     local = dict(WrappedStatistics.objects.values_list("year", "pk"))
@@ -684,6 +685,78 @@ def _wrapped_map(connection: sqlite3.Connection) -> dict[int, int]:
         if target is not None:
             resolved[int(row["id"])] = target
     return resolved
+
+
+def _json_or_empty(value: Any) -> list[Any]:
+    """A Wrapped aggregate column the export stores as JSON text."""
+
+    if value in (None, ""):
+        return []
+    try:
+        parsed = json.loads(str(value))
+    except json.JSONDecodeError:
+        _refuse("source-json-invalid")
+    return parsed if isinstance(parsed, list) else []
+
+
+def _ensure_wrapped_years(connection: sqlite3.Connection) -> int:
+    """Carry CMP's published Wrapped year across as the parent of its learner pages.
+
+    A learner's Wrapped page is a figure CMP *published* (CMP calculated 2025 on
+    2025-12-17 and linked it from the course emails).  Recomputing it here would
+    change the numbers learners saw and shared -- the native calculator counts
+    different activity -- so the specification keeps historical Wrapped readable
+    as CMP left it.  The parent is therefore the CMP row itself, copied verbatim
+    and closed (``is_final``), not a placeholder.  Sharing stays off: a share
+    link is a member decision this import cannot make for them.  A year this
+    database already holds is left exactly as it is.
+
+    Returns how many year rows were created.
+    """
+
+    existing = set(WrappedStatistics.objects.values_list("year", flat=True))
+    created = 0
+    for row in _rows(
+        connection,
+        "courses_wrappedstatistics",
+        "select * from courses_wrappedstatistics order by id",
+    ):
+        year = int(row["year"])
+        if year in existing:
+            continue
+        columns = set(row.keys())
+
+        def pick(name: str, default: Any = None, row: Any = row, columns: set = columns) -> Any:
+            return row[name] if name in columns and row[name] is not None else default
+
+        calculated_at = _moment(pick("calculated_at"))
+        created_at = _moment(pick("created_at"))
+        stats = WrappedStatistics.objects.create(
+            year=year,
+            is_visible=bool(pick("is_visible", False)),
+            is_final=True,
+            sharing_enabled=False,
+            data_through=calculated_at,
+            total_participants=int(pick("total_participants", 0)),
+            total_enrollments=int(pick("total_enrollments", 0)),
+            total_hours=float(pick("total_hours", 0)),
+            total_certificates=int(pick("total_certificates", 0)),
+            total_points=int(pick("total_points", 0)),
+            course_stats=_json_or_empty(pick("course_stats")),
+            leaderboard=_json_or_empty(pick("leaderboard")),
+        )
+        # ``calculated_at`` and ``created_at`` are auto-stamped on create; restore
+        # CMP's own so the page does not claim it was calculated today.
+        restore = {
+            name: value
+            for name, value in (("calculated_at", calculated_at), ("created_at", created_at))
+            if value is not None
+        }
+        if restore:
+            WrappedStatistics.objects.filter(pk=stats.pk).update(**restore)
+        existing.add(year)
+        created += 1
+    return created
 
 
 def _build_resolution(
@@ -1414,6 +1487,9 @@ def import_cmp_learner_history(
     with _suppress_outbound_notifications():
         connection = _readonly(source, error_cls=CmpHistoryImportError)
         try:
+            if "courses_userwrappedstatistics" in wanted:
+                with transaction.atomic():
+                    _ensure_wrapped_years(connection)
             resolution = _build_resolution(
                 connection,
                 users=user_claims,

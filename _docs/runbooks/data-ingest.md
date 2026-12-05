@@ -971,9 +971,14 @@ rows created. 8,123 rows were left unresolved, every one under a named bucket. 1
 enrollments, 227 submissions and 70 project submissions (with their answers, reviews,
 responses and scores) belong to the owner-deferred cohorts `ai-bootcamp-2025`,
 `ai-buildcamp-2`, `ai-buildcamp-3`, `ai-hero-2025` and `ai-hero-2026`. Two
-registrations belong to a test campaign. The 4,219 per-user Wrapped rows have no
-local `WrappedStatistics` year, which `courses/wrapped_statistics/calculator.py`
-recomputes. A replay created nothing new. CMP's `Enrollment.bonus_points` (referral
+registrations belong to a test campaign. The 4,219 per-user Wrapped rows hang off
+CMP's own published `WrappedStatistics` 2025 row (calculated 2025-12-17), which the
+history importer now carries across verbatim, closed (`is_final`) with sharing off,
+before it imports the per-user rows. It is **not** recomputed: the native calculator
+counts different activity (2026-12-05 rehearsal: 4,580 participants and 105,872 hours
+against CMP's published 4,219 and 1,619,768), and the learners' pages and share links
+were built from the published figures. A year the database already holds is left
+untouched. A replay created nothing new. CMP's `Enrollment.bonus_points` (referral
 points, 67 enrollments) has no column here, but CMP already counts it in
 `total_score`, and the import copies `total_score` and `position_on_leaderboard` as
 CMP has them.
