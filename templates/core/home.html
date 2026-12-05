@@ -231,6 +231,13 @@
         object-fit: contain;
       }
 
+      /* Logos need a light plate, but on a dark page a pure-white tile with no
+         edge is the brightest thing in view: the light theme's cream, edged. */
+      body.dark-mode .sponsor-card {
+        background: #fdfaf3;
+        border: var(--border-soft);
+      }
+
       .sponsor-note {
         color: var(--body-text);
         font-size: 0.9rem;
@@ -332,11 +339,17 @@
         width: 1rem;
       }
 
-      /* Four tiles: two by two on a small tablet, three in a row from 48rem
+      /* Four tiles: three stacked on a phone, two by two on a small tablet, three in a row from 48rem
          (the fourth waits behind "see all events", as the family page's
          proof gallery trims itself on a phone), one row of four on a wide
          screen -- so a picture stays near its desktop size instead of
          growing with a half-width column. */
+      @media (max-width: 35.99rem) {
+        .home-event:nth-child(n + 4) {
+          display: none;
+        }
+      }
+
       @media (min-width: 36rem) {
         .home-events {
           grid-template-columns: repeat(2, minmax(0, 1fr));

@@ -1357,3 +1357,14 @@ class HomepageDesignReviewTests(TestCase):
         clamp = self.rule(self.home, ".latest-grid .archive-row .archive-title")
         self.assertIn("-webkit-line-clamp: 3;", clamp)
         self.assertIn("line-clamp: 3;", clamp)
+
+    def test_a_phone_shows_three_event_tiles(self) -> None:
+        self.assertRegex(
+            self.home,
+            r"@media \(max-width: 35\.99rem\) \{\s*\.home-event:nth-child\(n \+ 4\) \{\s*display: none;",
+        )
+
+    def test_dark_sponsor_tiles_sit_on_the_light_cream_with_an_edge(self) -> None:
+        tile = self.rule(self.home, "body.dark-mode .sponsor-card")
+        self.assertIn("background: #fdfaf3;", tile)
+        self.assertIn("border: var(--border-soft);", tile)
