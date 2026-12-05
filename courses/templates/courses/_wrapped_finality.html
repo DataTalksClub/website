@@ -1,0 +1,11 @@
+{% comment %}
+  Says whether the figures on a Wrapped page are final.  Until an operator
+  marks the year final, the numbers are partial and must read as "so far".
+  Context: `is_final`, `data_through`, `year`.
+{% endcomment %}
+{% if not is_final %}
+  <p class="wrapped-lede wrapped-provisional" role="note">
+    So far in {{ year }}{% if data_through %} · data through {{ data_through|date:"j M Y" }}{% endif %}.
+    Final numbers arrive when the year closes.
+  </p>
+{% endif %}

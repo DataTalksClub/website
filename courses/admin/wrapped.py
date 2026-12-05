@@ -24,12 +24,14 @@ class WrappedStatisticsAdmin(ModelAdmin):
     list_display = (
         "year",
         "is_visible",
+        "sharing_enabled",
+        "is_final",
         "total_participants",
         "total_enrollments",
         "total_hours",
         "total_certificates",
         "calculated_at",
     )
-    list_filter = ("is_visible", "year")
+    list_filter = ("is_visible", "sharing_enabled", "is_final", "year")
     search_fields = ("year",)
     actions = [recalculate_wrapped_stats]

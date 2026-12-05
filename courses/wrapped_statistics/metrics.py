@@ -243,6 +243,8 @@ def user_wrapped_statistics_values(data, metrics, homework_count, project_count)
         "learning_in_public_count": metrics.learning_in_public_count,
         "faq_contributions_count": metrics.faq_contributions_count,
         "certificates_earned": metrics.certificates_earned,
+        "events_registered": data.events_registered,
+        "events_attended": data.events_attended,
         "courses": metrics.courses,
         "rank": metrics.rank,
         "display_name": metrics.display_name,

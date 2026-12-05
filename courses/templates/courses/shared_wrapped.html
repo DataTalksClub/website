@@ -1,0 +1,159 @@
+{% extends "core/content_page.html" %}
+
+{% block document_title %}{{ headline }}{% endblock %}
+
+{% block metadata %}
+    {% comment %}
+      A shared Wrapped is one member's page behind a private link, so it asks
+      search engines to leave it alone.  Social crawlers still read the tags
+      below for the preview card.
+    {% endcomment %}
+    <meta name="robots" content="noindex, nofollow">
+    <link rel="canonical" href="{{ share_page_url }}">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="DataTalks.Club">
+    <meta property="og:title" content="{{ headline }}">
+    <meta property="og:description" content="A year of learning at DataTalks.Club.">
+    <meta property="og:url" content="{{ share_page_url }}">
+    <meta property="og:image" content="{{ card_url }}">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="{{ headline }}">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:site" content="@DataTalksClub">
+    <meta name="twitter:title" content="{{ headline }}">
+    <meta name="twitter:description" content="A year of learning at DataTalks.Club.">
+    <meta name="twitter:image" content="{{ card_url }}">
+{% endblock %}
+
+{% block page_styles %}
+      :root {
+        --page: var(--lavender);
+      }
+
+      .wrapped-hero h1 {
+        font-size: clamp(2.1rem, 4.9vw, 3.4rem);
+        letter-spacing: -0.03em;
+        margin-top: var(--space-eyebrow);
+        overflow-wrap: anywhere;
+      }
+
+      .wrapped-lede {
+        font-size: clamp(0.95rem, 1.5vw, 1.05rem);
+        margin-top: var(--space-stack);
+      }
+
+      .wrapped-tiles {
+        grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
+      }
+
+      .wrapped-section {
+        border-bottom: var(--seam);
+        padding-block: var(--space-6);
+      }
+
+      .wrapped-section:first-child {
+        padding-top: 0;
+      }
+
+      .wrapped-closing {
+        align-items: center;
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-5);
+        justify-content: space-between;
+      }
+
+      .wrapped-closing > div {
+        flex: 1 1 26rem;
+      }
+
+      .wrapped-closing > .cta {
+        flex: none;
+      }
+
+      .wrapped-closing h2 {
+        color: #ffffff;
+        font-size: clamp(1.15rem, 2.4vw, 1.55rem);
+      }
+
+      .wrapped-closing p {
+        color: #d7d9e6;
+        font-size: 0.88rem;
+        margin-top: var(--space-2);
+      }
+
+      .wrapped-closing .cta-primary {
+        border-color: #ffffff;
+        box-shadow: none;
+      }
+
+      @media (max-width: 47.99rem) {
+        .wrapped-closing > .cta {
+          width: 100%;
+        }
+      }
+{% endblock %}
+
+{% block header_band_class %}wrapped-hero{% endblock %}
+{% block header_attributes %}aria-labelledby="shared-wrapped-heading"{% endblock %}
+
+{% block page_header %}
+      <h1 id="shared-wrapped-heading">{{ share.display_name }}'s DataTalks.Club Wrapped {{ year }}</h1>
+      <p class="wrapped-lede">A year of learning, shared by the member.</p>
+      {% with is_final=share.is_final data_through=share.data_through %}
+        {% include "courses/_wrapped_finality.html" %}
+      {% endwith %}
+{% endblock %}
+
+{% block page_content %}
+      <section class="wrapped-section" aria-labelledby="shared-highlights-heading">
+        <div>
+          <div class="band-head">
+            <div>
+              <h2 id="shared-highlights-heading">{{ year }} highlights</h2>
+            </div>
+          </div>
+          {% if tiles %}
+            <div class="stat-tiles wrapped-tiles">
+              {% for figure, label in tiles %}
+                <div class="stat-tile">
+                  <strong>{{ figure }}</strong>
+                  <span>{{ label|capfirst }}</span>
+                </div>
+              {% endfor %}
+            </div>
+          {% else %}
+            <p>A year of learning with the community.</p>
+          {% endif %}
+        </div>
+      </section>
+
+      {% if share.course_titles %}
+        <section class="wrapped-section" aria-labelledby="shared-courses-heading">
+          <div>
+            <div class="band-head">
+              <div>
+                <h2 id="shared-courses-heading">Courses in {{ year }}</h2>
+              </div>
+            </div>
+            <div class="row-list">
+              {% for title in share.course_titles %}
+                <div class="list-row"><p>{{ title }}</p></div>
+              {% endfor %}
+            </div>
+          </div>
+        </section>
+      {% endif %}
+
+      <section class="band band-ink" aria-labelledby="shared-wrapped-next-heading">
+        <div class="wrapped-closing">
+          <div>
+            <h2 id="shared-wrapped-next-heading">Learn with the community</h2>
+            <p>Free, hands-on courses in data and AI.</p>
+          </div>
+          {% url 'course_list' as course_list_url %}
+          {% include "core/_button.html" with href=course_list_url label="Explore courses" variant="primary" %}
+        </div>
+      </section>
+{% endblock %}

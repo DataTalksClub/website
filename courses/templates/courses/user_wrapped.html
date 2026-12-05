@@ -71,6 +71,13 @@
         font-size: 0.78rem;
       }
 
+      .wrapped-share-url {
+        font-family: var(--font-mono);
+        font-size: 0.82rem;
+        margin-bottom: var(--space-3);
+        overflow-wrap: anywhere;
+      }
+
       .wrapped-actions {
         display: flex;
         flex-wrap: wrap;
@@ -161,6 +168,7 @@
           {{ display_name }}'s DataTalks.Club Wrapped {{ year }}
         </h1>
         <p class="wrapped-lede">A year of learning achievements.</p>
+        {% include "courses/_wrapped_finality.html" %}
       {% endif %}
 {% endblock %}
 
@@ -248,6 +256,18 @@
                 <strong>{{ user_stats.certificates_earned }}</strong>
                 <span>Certificates</span>
               </div>
+              {% if user_stats.events_registered %}
+                <div class="stat-tile">
+                  <strong>{{ user_stats.events_registered }}</strong>
+                  <span>Events registered</span>
+                </div>
+              {% endif %}
+              {% if user_stats.events_attended %}
+                <div class="stat-tile">
+                  <strong>{{ user_stats.events_attended }}</strong>
+                  <span>Events attended</span>
+                </div>
+              {% endif %}
             </div>
           </div>
         </section>
@@ -278,27 +298,46 @@
           </section>
         {% endif %}
 
-        <section class="wrapped-section" aria-labelledby="share-wrapped-heading">
-          <div>
-            <div class="band-head">
-              <div>
-                <h2 id="share-wrapped-heading">Share your {{ year }} Wrapped</h2>
-                <p>Show off your learning achievements on social media.</p>
+        {% if can_manage_share %}
+          <section class="wrapped-section" aria-labelledby="share-wrapped-heading">
+            <div>
+              <div class="band-head">
+                <div>
+                  <h2 id="share-wrapped-heading">Share your {{ year }} Wrapped</h2>
+                  {% if share_url %}
+                    <p>Anyone with this link can see your summary. It never shows your email, rank or points.</p>
+                  {% else %}
+                    <p>Nothing is public until you choose. A share link shows your pseudonym, hours, homeworks, projects, certificates, courses and events &mdash; not your email, rank or points. You can stop sharing at any time.</p>
+                  {% endif %}
+                </div>
               </div>
+              {% if share_url %}
+                <p class="wrapped-share-url"><a href="{{ share_url }}">{{ share_url }}</a></p>
+                <div class="wrapped-actions">
+                  {% with share_text=twitter_text|urlencode share_link=share_url|urlencode %}
+                    {% with twitter_share_url="https://twitter.com/intent/tweet?text="|add:share_text|add:"&url="|add:share_link %}
+                      {% include "core/_button.html" with href=twitter_share_url label="Share on Twitter" variant="secondary" compact=True target="_blank" rel="noopener noreferrer" %}
+                    {% endwith %}
+                    {% with linkedin_share_url="https://www.linkedin.com/sharing/share-offsite/?url="|add:share_link %}
+                      {% include "core/_button.html" with href=linkedin_share_url label="Share on LinkedIn" variant="secondary" compact=True target="_blank" rel="noopener noreferrer" %}
+                    {% endwith %}
+                  {% endwith %}
+                  <form method="post" action="{% url 'wrapped_share_revoke' year %}">
+                    {% csrf_token %}
+                    {% include "core/_button.html" with tag="button" type="submit" label="Stop sharing" variant="subtle" compact=True %}
+                  </form>
+                </div>
+              {% else %}
+                <div class="wrapped-actions">
+                  <form method="post" action="{% url 'wrapped_share_create' year %}">
+                    {% csrf_token %}
+                    {% include "core/_button.html" with tag="button" type="submit" label="Create a share link" variant="primary" %}
+                  </form>
+                </div>
+              {% endif %}
             </div>
-            <div class="wrapped-actions">
-              {% with share_text=twitter_text|urlencode share_url=request.build_absolute_uri|urlencode %}
-                {% with twitter_share_url="https://twitter.com/intent/tweet?text="|add:share_text|add:"&url="|add:share_url %}
-                  {% include "core/_button.html" with href=twitter_share_url label="Share on Twitter" variant="secondary" compact=True target="_blank" rel="noopener noreferrer" %}
-                {% endwith %}
-                {% with linkedin_share_url="https://www.linkedin.com/sharing/share-offsite/?url="|add:share_url %}
-                  {% include "core/_button.html" with href=linkedin_share_url label="Share on LinkedIn" variant="secondary" compact=True target="_blank" rel="noopener noreferrer" %}
-                {% endwith %}
-              {% endwith %}
-            </div>
-          </div>
-        </section>
-
+          </section>
+        {% endif %}
         <section class="band band-ink" aria-labelledby="user-wrapped-next-year-heading">
           <div class="wrapped-closing">
             <div>
@@ -306,7 +345,11 @@
               <p>Join us for more courses.</p>
             </div>
             {% url 'course_list' as course_list_url %}
-            {% include "core/_button.html" with href=course_list_url label="Explore courses" variant="primary" %}
+            {% if can_manage_share %}
+              {% include "core/_button.html" with href=course_list_url label="Explore courses" variant="secondary" %}
+            {% else %}
+              {% include "core/_button.html" with href=course_list_url label="Explore courses" variant="primary" %}
+            {% endif %}
           </div>
         </section>
       {% endif %}

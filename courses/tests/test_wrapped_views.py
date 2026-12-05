@@ -165,10 +165,7 @@ class WrappedViewTests(TestCase):
         )
         self.assertEqual(
             response.context["twitter_text"],
-            (
-                "Check out my @DataTalksClub Wrapped 2025! "
-                "I earned 100 points and spent 7.5 hours learning!"
-            ),
+            "Check out my @DataTalksClub Wrapped 2025 - 7.5 hours of learning!",
         )
 
     def test_user_wrapped_view_shows_no_activity_without_user_stats(

@@ -137,6 +137,8 @@ def platform_stats_context(wrapped_stats: WrappedStatistics) -> dict:
         "total_hours": wrapped_stats.total_hours,
         "total_certificates": wrapped_stats.total_certificates,
         "total_points": wrapped_stats.total_points,
+        "total_event_registrations": wrapped_stats.total_event_registrations,
+        "total_event_attendances": wrapped_stats.total_event_attendances,
     }
 
 
@@ -220,17 +222,18 @@ def shareable_user_stats_context(
         "learning_in_public_count": user_wrapped.learning_in_public_count,
         "faq_contributions_count": user_wrapped.faq_contributions_count,
         "certificates_earned": user_wrapped.certificates_earned,
+        "events_registered": user_wrapped.events_registered,
+        "events_attended": user_wrapped.events_attended,
         "has_activity": True,
     }
 
 
 def wrapped_twitter_text(year: int, user_wrapped) -> str:
-    text = (
-        f"Check out my @DataTalksClub Wrapped {year}! "
-        f"I earned {user_wrapped.total_points} points"
-    )
+    """Post text for a share.  Points and rank are not part of what is shared."""
+
+    text = f"Check out my @DataTalksClub Wrapped {year}"
     if user_wrapped.total_hours and user_wrapped.total_hours > 0:
-        text += f" and spent {user_wrapped.total_hours} hours learning"
+        text += f" - {user_wrapped.total_hours:g} hours of learning"
     return f"{text}!"
 
 

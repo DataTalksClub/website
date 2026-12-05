@@ -187,6 +187,7 @@
       {% breadcrumbs "Courses" course_list_url %}
       <h1 id="wrapped-heading">DataTalks.Club Wrapped {{ year }}</h1>
       <p class="wrapped-lede">Your year of learning in review.</p>
+      {% if not no_data %}{% include "courses/_wrapped_finality.html" %}{% endif %}
 {% endblock %}
 
 {% block page_content %}
@@ -302,6 +303,18 @@
                 <strong>{{ platform_stats.total_points|default:"0" }}</strong>
                 <span>Total points earned</span>
               </div>
+              {% if platform_stats.total_event_registrations %}
+                <div class="stat-tile">
+                  <strong>{{ platform_stats.total_event_registrations }}</strong>
+                  <span>Event registrations</span>
+                </div>
+              {% endif %}
+              {% if platform_stats.total_event_attendances %}
+                <div class="stat-tile">
+                  <strong>{{ platform_stats.total_event_attendances }}</strong>
+                  <span>Event attendances</span>
+                </div>
+              {% endif %}
             </div>
           </div>
         </section>

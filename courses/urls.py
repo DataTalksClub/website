@@ -202,6 +202,10 @@ urlpatterns = [
     ),
     path("wrapped/<int:year>/", wrapped.wrapped_view, name="wrapped"),
     path("wrapped/<int:year>/<int:student_id>/", wrapped.user_wrapped_view, name="user_wrapped"),
+    path("wrapped/<int:year>/share/create/", wrapped.wrapped_share_create_view, name="wrapped_share_create"),
+    path("wrapped/<int:year>/share/revoke/", wrapped.wrapped_share_revoke_view, name="wrapped_share_revoke"),
+    path("wrapped/<int:year>/s/<str:token>/", wrapped.shared_wrapped_view, name="wrapped_shared"),
+    path("wrapped/<int:year>/s/<str:token>/card.png", wrapped.shared_wrapped_card_view, name="wrapped_shared_card"),
     # The bare two-segment shape is ambiguous on its face -- its second
     # segment could name either a cohort or a shared-curriculum module -- so
     # this one route owns both: ``course.course_view`` tries a cohort first

@@ -11,6 +11,7 @@ from courses.models.project import (
     ProjectSubmission,
 )
 
+from .events import event_only_students, wrapped_event_activity
 from .types import (
     WrappedActiveEnrollmentData,
     WrappedActivity,
@@ -152,12 +153,17 @@ def wrapped_activity_context(year):
         homework_submissions,
         project_submissions,
     )
+    event_activity = wrapped_event_activity(year_start, year_end)
+    students_with_activity = enrollment_data.students_with_activity | event_only_students(
+        event_activity, enrollment_data.students_with_activity
+    )
     return WrappedActivity(
         year_start=year_start,
         year_end=year_end,
         homework_submissions=homework_submissions,
         project_submissions=project_submissions,
-        students_with_activity=enrollment_data.students_with_activity,
+        students_with_activity=students_with_activity,
         enrollments=enrollment_data.enrollments,
         courses=enrollment_data.courses,
+        event_activity=event_activity,
     )

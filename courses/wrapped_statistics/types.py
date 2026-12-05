@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 
 from courses.models.wrapped import WrappedStatistics
@@ -13,6 +13,8 @@ class UserWrappedStatData:
     enrollments: list
     peer_reviews_count: int
     leaderboard_data: list
+    events_registered: int = 0
+    events_attended: int = 0
 
 
 @dataclass(frozen=True)
@@ -57,6 +59,7 @@ class WrappedActivity:
     students_with_activity: set
     enrollments: object
     courses: set
+    event_activity: dict = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -68,3 +71,4 @@ class UserWrappedStatsBuildData:
     enrollment_by_student: dict
     peer_review_counts: dict
     leaderboard_data: list
+    event_activity: dict = field(default_factory=dict)

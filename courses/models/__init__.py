@@ -85,11 +85,12 @@ from .shared_curriculum import (
     SharedModule,
 )
 from .testimonial import Testimonial, TestimonialPlacement
-from .wrapped import UserWrappedStatistics, WrappedStatistics
+from .wrapped import UserWrappedStatistics, WrappedShare, WrappedStatistics
 
 User = get_user_model()
 
 __all__ = (
+    "WrappedShare",
     "Answer",
     "AnswerTypes",
     "CertificateTemplate",

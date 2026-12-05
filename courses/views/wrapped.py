@@ -1,7 +1,23 @@
 from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
 from django.http import Http404, HttpRequest, HttpResponse
-from django.shortcuts import render, get_object_or_404
+from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
+from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_GET, require_POST
+
+from courses.wrapped_statistics.share import (
+    active_share,
+    create_share,
+    render_share_card,
+    resolve_share,
+    revoke_share,
+    share_card_tiles,
+    share_headline,
+    shared_wrapped_projection,
+    sharing_open,
+    wrapped_finality,
+)
 
 from courses.views.wrapped_context import (
     get_user_wrapped_statistics,
@@ -35,6 +51,7 @@ def wrapped_view(request: HttpRequest, year: int) -> HttpResponse:
         return response
 
     context = wrapped_page_context(request, year, wrapped_stats)
+    context.update(wrapped_finality(wrapped_stats))
     response = render(
         request,
         "courses/wrapped.html",
@@ -82,6 +99,7 @@ def user_wrapped_view(
         return response
 
     context = shareable_user_wrapped_context(year, user, user_wrapped)
+    context.update(_member_share_context(request, year, user_wrapped))
     response = render(
         request,
         "courses/user_wrapped.html",
@@ -95,3 +113,79 @@ def _may_view_wrapped(request: HttpRequest, student_id: int) -> bool:
     if viewer.pk == student_id:
         return True
     return bool(viewer.is_staff or viewer.is_superuser)
+
+
+def _member_share_context(request: HttpRequest, year: int, user_wrapped) -> dict:
+    """The share panel's state: only the member themself may manage a share."""
+
+    stats = user_wrapped.wrapped
+    context = {**wrapped_finality(stats), "can_manage_share": False}
+    if request.user.pk != user_wrapped.user_id or not sharing_open(stats):
+        return context
+    share = active_share(request.user, year)
+    context["can_manage_share"] = True
+    if share is not None:
+        context["share_url"] = request.build_absolute_uri(
+            reverse("wrapped_shared", args=[year, share.token])
+        )
+    return context
+
+
+@login_required
+@require_POST
+def wrapped_share_create_view(request: HttpRequest, year: int) -> HttpResponse:
+    """The member's explicit opt-in: mint (or reuse) their own share link."""
+
+    user_wrapped = get_user_wrapped_statistics(year, request.user)
+    if user_wrapped is None or not sharing_open(user_wrapped.wrapped):
+        raise Http404("No wrapped statistics found.")
+    create_share(request.user, year)
+    return redirect("user_wrapped", year=year, student_id=request.user.pk)
+
+
+@login_required
+@require_POST
+def wrapped_share_revoke_view(request: HttpRequest, year: int) -> HttpResponse:
+    """Stop sharing: the link stops working at once and for good."""
+
+    revoke_share(request.user, year)
+    return redirect("user_wrapped", year=year, student_id=request.user.pk)
+
+
+@never_cache
+@require_GET
+def shared_wrapped_view(request: HttpRequest, year: int, token: str) -> HttpResponse:
+    """A member's shared summary, readable without signing in.
+
+    Only `shared_wrapped_projection` reaches the template.  Revocation must
+    take effect immediately, so the response is never cached.
+    """
+
+    resolved = resolve_share(year, token)
+    if resolved is None:
+        raise Http404("No shared Wrapped found.")
+    share, stats, user_wrapped = resolved
+    projection = shared_wrapped_projection(share.user, user_wrapped, stats)
+    card_url = request.build_absolute_uri(
+        reverse("wrapped_shared_card", args=[year, token])
+    )
+    context = {
+        "year": year,
+        "share": projection,
+        "headline": share_headline(projection),
+        "tiles": share_card_tiles(projection),
+        "card_url": card_url,
+        "share_page_url": request.build_absolute_uri(request.path),
+    }
+    return render(request, "courses/shared_wrapped.html", context)
+
+
+@never_cache
+@require_GET
+def shared_wrapped_card_view(request: HttpRequest, year: int, token: str) -> HttpResponse:
+    resolved = resolve_share(year, token)
+    if resolved is None:
+        raise Http404("No shared Wrapped found.")
+    share, stats, user_wrapped = resolved
+    projection = shared_wrapped_projection(share.user, user_wrapped, stats)
+    return HttpResponse(render_share_card(projection), content_type="image/png")

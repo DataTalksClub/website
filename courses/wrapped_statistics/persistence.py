@@ -1,4 +1,5 @@
 from django.db.models import Q, Sum
+from django.utils import timezone
 
 from courses.models.wrapped import UserWrappedStatistics
 
@@ -40,6 +41,19 @@ def persist_wrapped_platform_statistics(stats, activity):
 
     leaderboard_data = wrapped_leaderboard(activity.enrollments)
     stats.leaderboard = leaderboard_data
+    registered_events = 0
+    attended_events = 0
+    participant_ids = {student.id for student in activity.students_with_activity}
+    for user_id, member_events in activity.event_activity.items():
+        if user_id not in participant_ids:
+            continue
+        registered_events += len(member_events.registered)
+        attended_events += len(member_events.attended)
+    stats.total_event_registrations = registered_events
+    stats.total_event_attendances = attended_events
+    # The figures cover activity up to this moment, or the whole year once it
+    # is over; a page may only call them final when an operator says so.
+    stats.data_through = min(timezone.now(), activity.year_end)
     stats.save()
     return leaderboard_data
 
@@ -51,6 +65,7 @@ def build_user_wrapped_stats(data: UserWrappedStatsBuildData):
         project_submissions = data.project_by_student.get(student, [])
         enrollments = data.enrollment_by_student.get(student, [])
         peer_reviews_count = data.peer_review_counts.get(student.id, 0)
+        member_events = data.event_activity.get(student.id)
         stat_data = UserWrappedStatData(
             stats=data.stats,
             student=student,
@@ -59,6 +74,8 @@ def build_user_wrapped_stats(data: UserWrappedStatsBuildData):
             enrollments=enrollments,
             peer_reviews_count=peer_reviews_count,
             leaderboard_data=data.leaderboard_data,
+            events_registered=len(member_events.registered) if member_events else 0,
+            events_attended=len(member_events.attended) if member_events else 0,
         )
         user_stat = build_user_wrapped_stat(stat_data)
         user_stats.append(user_stat)
@@ -91,6 +108,7 @@ def persist_wrapped_user_statistics(stats, activity, leaderboard_data):
         enrollment_by_student=grouped_activity.enrollment_by_student,
         peer_review_counts=peer_review_counts,
         leaderboard_data=leaderboard_data,
+        event_activity=activity.event_activity,
     )
     user_stats_objects = build_user_wrapped_stats(build_data)
     replace_user_wrapped_statistics(stats, user_stats_objects)
