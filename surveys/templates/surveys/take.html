@@ -10,10 +10,10 @@
 {% block lede %}{{ definition.intro }}{% endblock %}
 {% block page_styles %}
 <style>
-  .cmp-form fieldset.survey-q { border: 0; padding: 0; margin: 0 0 1.75rem; min-width: 0; }
+  .cmp-form fieldset.survey-q { border: 0; padding: 0; margin: 0 0 var(--space-6); min-width: 0; }
   .survey-q[hidden] { display: none; }
-  .cmp-form .survey-q legend, .cmp-form .survey-q .field-label { font-weight: 600; margin-bottom: .5rem; padding: 0; }
-  .survey-scale { display: flex; flex-wrap: wrap; gap: .5rem; }
+  .cmp-form .survey-q legend, .cmp-form .survey-q .field-label { font-weight: 600; margin-bottom: var(--space-2); padding: 0; }
+  .survey-scale { display: flex; flex-wrap: wrap; gap: var(--space-2); }
   .survey-scale .form-check { min-width: 2.75rem; }
 </style>
 {% endblock %}
@@ -29,7 +29,7 @@
   {% endif %}
   <p class="fineprint"><span class="a11y-required" aria-hidden="true">*</span> Required. {% if editing %}You are editing your own answers. Keep this page's link private.{% else %}We do not ask who you are and do not store your IP address with your answers. No account or email is needed.{% endif %}</p>
   {% for q in questions %}
-    <fieldset class="survey-q" style="border:0;padding:0;margin:0 0 1.75rem;min-width:0" id="{{ q.field }}-group"{% if q.show_if %} data-show-if="q_{{ q.show_if.question }}" data-show-values="{{ q.show_if.equals|join:'|' }}"{% endif %}{% if not q.visible %} hidden{% endif %}>
+    <fieldset class="survey-q" style="border:0;padding:0;margin:0 0 var(--space-6);min-width:0" id="{{ q.field }}-group"{% if q.show_if %} data-show-if="q_{{ q.show_if.question }}" data-show-values="{{ q.show_if.equals|join:'|' }}"{% endif %}{% if not q.visible %} hidden{% endif %}>
       <legend>{{ q.prompt }}{% if q.required %} <span class="a11y-required" aria-hidden="true">*</span><span class="sr-only">(required)</span>{% endif %}</legend>
       {% if q.max_choices %}<p class="field-hint">Choose up to {{ q.max_choices }}.</p>{% endif %}
       {% if q.help %}<p class="field-hint">{{ q.help }}</p>{% endif %}

@@ -78,6 +78,13 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "slack_access.views.vouch": PRIVATE_DYNAMIC,
     "slack_access.views.member_invite": PRIVATE_DYNAMIC,
     "slack_access.views.redeem": PRIVATE_DYNAMIC,
+    "surveys.views.take": PRIVATE_DYNAMIC,
+    "surveys.views.thanks": PRIVATE_DYNAMIC,
+    "surveys.views.edit": PRIVATE_DYNAMIC,
+    "surveys.views.results": PRIVATE_DYNAMIC,
+    "surveys.studio_views.survey_list": PRIVATE_DYNAMIC,
+    "surveys.studio_views.survey_detail": PRIVATE_DYNAMIC,
+    "surveys.studio_views.survey_action": PRIVATE_DYNAMIC,
     # Academy: the confirmation page carries its token in the query, and the
     # forms post from every page, so the pages are never shareable.  The one
     # exception is the public overview PDF, a citable editorial document with
