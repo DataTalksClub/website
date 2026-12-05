@@ -1621,6 +1621,14 @@ other step-6 importers.
 
 ### 25 — Podcast episode pictures
 
+Since 2026-12-05 these pictures are **off-site only**: the episode cards (the
+`/podcast` timeline, the homepage) draw the episode in HTML from its title and
+guests (`templates/public/_event_art.html`), so a new episode needs no picture to
+appear. The stored rows feed the episode page's `og:image` (`social`) and the
+platforms. A new or renamed episode gets its pictures on demand, rendered by the
+deployed banner generator instead of this import:
+`manage.py render_speaker_pictures episode <slug> --store`.
+
 | | |
 | --- | --- |
 | **Upstream** | Pictures rendered with banner-generator's `dtc-event-speaker` template (kind `podcast`, the episode's guests, no date line; landscape sizes carry the `DataTalks.Club Podcast · S<n> E<n>` series line) |

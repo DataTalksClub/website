@@ -137,6 +137,14 @@ and tile read as one surface, a muted but clearly hued blob per kind (gold, not
 brown, for podcasts), light pills under `#1e2136` text, date accents ≥ 4.5:1 on the
 ground, the ring in the light ink and the shadow near-black.
 
+It is the one picture of an event or a podcast episode on the site: the home
+event tiles and the event page draw its top (`event=`), and passing `title=`
+draws the whole square tile with the title at the bottom left (`.event-art-tile`),
+the thumbnail of the `/events` timeline card and the podcast episode card. An
+episode has no event record, so it passes `kind`, `pill` and `people` instead.
+No card reads a stored picture; the PNG (`content.speaker_pictures`) is only for
+off-site surfaces such as `og:image`.
+
 The system has **no danger colour** and does not need one: an error reads as
 `--olive` on the page ground and inside the `--sand` error summary (≈5.5:1 in both
 themes). Colour is reinforcement; the words are the message.

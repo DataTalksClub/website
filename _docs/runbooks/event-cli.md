@@ -144,6 +144,37 @@ or WebP, up to 5 MB). Some historical events lack a picture or a description.
 When both are missing, supply them together in one `dtc events update` call
 using `--description-file` and `--picture`.
 
+**On the site the stored picture is not shown.** Every event card (the `/events`
+timeline, the event page, the homepage band) and every podcast episode card draws
+its picture in HTML from the record (`templates/public/_event_art.html`): type
+pill, speaker portraits from the people records, names, date and title. A changed
+title, speaker or date shows at once; nothing has to be regenerated for the site.
+The stored picture is only the off-site one: the event page's `og:image`, and
+what DataOps posts to Meetup, YouTube and the podcast platforms.
+
+**Render the off-site picture on demand** in the current `dtc-event-speaker`
+style (banner-generator's deployed renderer, `BANNER_GENERATOR_URL` +
+`BANNER_GENERATOR_TOKEN`):
+
+- Studio: the event identity page (`/studio/events/identities/<uuid>/`),
+  "Off-site picture" → **Generate picture** (stores the card as the `og:image`).
+- Admin API (scope `events.manage.pictures`, permission `manage_events`):
+  ```bash
+  curl -X POST https://datatalks.club/api/v1/admin/events/<uuid>/pictures \
+    -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+    -d '{"variants": ["card", "poster", "social"], "store": true}'
+  ```
+  The response carries each variant inline (`card` 1000x1000, `poster`
+  1280x720, `social` 1200x630; `width`, `height`, `sha256`, `image_base64`).
+  `store: false` renders without changing the event. Only a published event
+  can be rendered (`event_not_published`); a renderer outage is a named 502
+  (`renderer_unreachable`, `renderer_timeout`, `renderer_error`) and keeps the
+  old picture.
+- Operator shell: `manage.py render_speaker_pictures event <public_id>...
+  [--upcoming] [--variants card,poster,social] [--output-dir DIR] [--store]`;
+  `episode <slug>...` does the same for a podcast episode (`--store` replaces
+  its `/podcast/<slug>/picture|poster|social` rows).
+
 ---
 
 ## 4. Export registrants, import attendance, message registrants
@@ -321,6 +352,12 @@ The DataOps integration can submit `dataops_card_id` as a Card UUID on the final
 A repeated create for that Card returns the same event ID without requiring
 another picture. The response includes the public ID, public URL and current
 status. Credentials with `events.manage.detail` also receive full event detail.
+The pictures DataOps posts elsewhere come from the site: after the create (and
+after a Card change of title, speakers or date) call `POST
+/api/v1/admin/events/<id>/pictures` (section 3) and use the returned variants.
+The Card banners DataOps renders from its own Figma template bundle are the old
+style; the site no longer shows a stored picture on its cards, but the one sent
+on create is still the `og:image` until the pictures call replaces it.
 Use the event ID for `PATCH` when the Card changes. For a Card already linked to a published event, look up the numeric
 public ID with `GET /api/v1/admin/events?public_id=...`. If the website event
 was merged, a retired identity returns 409 and the Card needs to be explicitly
