@@ -199,7 +199,8 @@ HISTORICAL_WORKFLOW_SHA256 = "d6730d36c41866adcfd933ef733132e26ea67d292ddd0334ca
 # Intake 09a9a574 (the Academy PDFs) adds reportlab, the library that draws the
 # public overview and the syllabus PDFs, and enrolls
 # scripts.build_academy_syllabus_pdfs in strict mypy.
-STUDIO_COURSES_PYPROJECT_SHA256 = "8221b71424959407287bf72177e365683cf4b85d14e4a1064bb636ca77d09a08"
+# Cutover routing and registrant import enroll six modules in strict mypy.
+STUDIO_COURSES_PYPROJECT_SHA256 = "d9b1a508357475c1ce2217195afe3b5eb60b0ba3b51531953bdd5d697e01c155"
 # Issue #456's cb v0.5.28 pin bump moved the lock one advisory step
 # (urllib3 2.7.0 -> 2.8.0). Issue #462's v0.5.29 pin bump changes only the
 # community-base entry (tag and commit 22d5fcd0); the reviewed remediation
