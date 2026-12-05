@@ -32,7 +32,6 @@ from core.home_content import (
     course_catalog,
     featured_course,
     spelled_count,
-    wiki_graph,
     wiki_topics,
 )
 from core.newsletter import subscribe_to_newsletter
@@ -137,7 +136,6 @@ def home(request: HttpRequest):
             "article_dateline": article_dateline(article) if article else "",
             "podcast": hub_episode(podcast) if podcast else None,
             "wiki_topics": wiki_topics(),
-            "wiki_graph": wiki_graph(),
             "counts": catalogue.collection_counts(),
             "sponsors": public_home_sponsors(),
             "tour_content": tour_content,

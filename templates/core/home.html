@@ -341,14 +341,14 @@
         padding-bottom: 0;
       }
 
-      /* --- wiki graph --------------------------------------------------- */
+      /* --- wiki --------------------------------------------------------- */
 
-      .wiki-grid {
-        display: grid;
-        gap: var(--space-5);
+      /* Three topic links in a row on a wide screen, stacked on a narrow one. */
+      @media (min-width: 48rem) {
+        .wiki-topics {
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+        }
       }
-
-      {% include "core/_wiki_graph_explorer_styles.html" %}
 
       /* --- closing band ------------------------------------------------- */
 
@@ -480,11 +480,6 @@
            instead of leaving an empty second track. */
         .featured.featured-solo {
           grid-template-columns: minmax(0, 1fr);
-        }
-
-        .wiki-grid {
-          grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-          gap: var(--space-6);
         }
       }
 
@@ -998,20 +993,16 @@
               </p>
             </div>
           </div>
-          <div class="wiki-grid">
-            {% include "core/_wiki_graph_explorer.html" %}
-            <div class="topic-list">
-              {% for topic in wiki_topics %}
-                <a class="topic interactive-card interactive-lift" href="{{ topic.public_path }}">
-                  <strong>{{ topic.title }}</strong>
-                  <span>{{ topic.summary }}</span>
-                </a>
-              {% endfor %}
-            </div>
+          <div class="topic-list wiki-topics">
+            {% for topic in wiki_topics|slice:":3" %}
+              <a class="topic interactive-card interactive-lift" href="{{ topic.public_path }}">
+                <strong>{{ topic.title }}</strong>
+                <span>{{ topic.summary }}</span>
+              </a>
+            {% endfor %}
           </div>
           <p class="band-more wiki-browse-link">
             <a class="band-link" href="{% url 'wiki-home' %}">browse {{ counts.wiki }} topics A–Z →</a>
-            <a class="band-link" href="{% url 'wiki-graph' %}">full graph →</a>
           </p>
         </div>
       </section>
@@ -1090,7 +1081,6 @@
       </section>
     </main>
     {% include "core/_site_shell_foot.html" %}
-    <script src="{% static 'core/home_graph.js' %}"></script>
     <script src="{% static 'core/newsletter_signup.js' %}" defer></script>
     <script>
       (function () {

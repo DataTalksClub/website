@@ -909,11 +909,11 @@ class MemberStoriesCarouselTests(TestCase):
         self.assertEqual(len(testimonial_queries), 1)
 
 
-class HomepageWikiGraphTests(TestCase):
-    """The wiki-graph section draws real data as one scalable SVG per width."""
+class WikiHubGraphTests(TestCase):
+    """The wiki hub (not the homepage) draws real data as one scalable SVG per width."""
 
     def _rendered_layouts(self) -> dict[str, str]:
-        body = self.client.get(reverse("home")).content.decode()
+        body = self.client.get(reverse("wiki-home")).content.decode()
         chunks = {}
         for kind in ("wide", "narrow"):
             match = re.search(
@@ -971,30 +971,48 @@ class HomepageWikiGraphTests(TestCase):
                     len(layout.edges),
                 )
                 self.assertEqual(len(layout.edges), len(graph.spokes))
-        # The legend describes the drawing: the spokes drawn, out of the hub's
-        # real relation count, never the other way around.
-        body = self.client.get(reverse("home")).content.decode()
-        self.assertRegex(
-            body,
-            rf"{len(graph.spokes)}\s+of\s+{graph.connections}\s+"
-            rf"{escape(graph.hub.title)}\s+connections drawn",
-        )
 
     def test_graph_explorer_loads_the_public_graph_and_keeps_a_no_js_fallback(self) -> None:
         from core.home_content import wiki_graph
 
         graph = wiki_graph()
         assert graph is not None, "the reviewed wiki publishes the homepage hub"
-        body = self.client.get(reverse("home")).content.decode()
+        body = self.client.get(reverse("wiki-home")).content.decode()
         self.assertIn("data-home-graph", body)
         self.assertIn(f'data-graph-url="{reverse("wiki-graph-json")}"', body)
         self.assertIn(f'data-start-id="wiki:{graph.hub.slug}"', body)
         self.assertIn('src="/static/core/home_graph.js"', body)
-        self.assertIn("Click a neighbour to move there.", body)
+        self.assertIn("Choose a neighbour to move there.", body)
         self.assertIn("data-home-graph-fallback", body)
         self.assertIn("data-home-graph-live hidden", body)
         self.assertIn("data-home-graph-random", body)
         self.assertIn(f'href="{graph.hub.public_path}"', body)
+
+    def test_the_homepage_draws_no_graph_and_shows_three_topic_links(self) -> None:
+        from core.home_content import wiki_topics
+
+        body = self.client.get(reverse("home")).content.decode()
+        for marker in (
+            "data-home-graph",
+            '<svg class="graph-svg',
+            "home_graph.js",
+            "Random topic",
+            "data-home-graph-back",
+        ):
+            self.assertNotIn(marker, body)
+        topics = wiki_topics()
+        assert topics, "the reviewed wiki publishes homepage topics"
+        section = re.search(
+            r'<section[^>]*aria-labelledby="wiki-heading".*?</section>', body, re.DOTALL
+        )
+        assert section is not None
+        for topic in topics[:3]:
+            self.assertIn(f'href="{topic.public_path}"', section.group(0))
+            self.assertIn(f"<strong>{escape(topic.title)}</strong>", section.group(0))
+        for topic in topics[3:]:
+            self.assertNotIn(f'href="{topic.public_path}"', section.group(0))
+        self.assertIn(f'href="{reverse("wiki-home")}"', section.group(0))
+        self.assertIn("topics A–Z →", section.group(0))
 
 
 class HomeQueryBudgetTests(TestCase):
