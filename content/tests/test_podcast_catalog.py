@@ -1768,7 +1768,8 @@ class PodcastSeasonNavigationTests(TestCase):
             response = self.client.get("/")
         self.assertContains(
             response,
-            f'<h3><a href="{amp["public_path"]}">{escape(amp["title"])}</a></h3>',
+            f'<h3><a href="{amp["public_path"]}" title="{escape(amp["title"])}">'
+            f"{escape(amp['title'])}</a></h3>",
         )
 
     def test_get_head_post_and_credential_cache_boundaries(self) -> None:

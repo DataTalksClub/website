@@ -22,7 +22,8 @@
 
   The call is one long line because a Django tag cannot be broken across lines.
 
-  The slots, all optional except the title and the link:
+  The slots, all optional except the title and the link.  The title is clamped
+  to two lines on the card; its link carries the whole title as `title` too.
 
   * `row_date` — anything a publication date parses out of.  It is drawn as the
     fixed-width rail, day above year, so every rail down a page is the same
@@ -101,7 +102,7 @@
           </p>
         {% endif %}
         <h3 class="archive-title">
-          <a href="{{ row_url }}">{{ row_title }}</a>
+          <a href="{{ row_url }}" title="{{ row_title }}">{{ row_title }}</a>
         </h3>
         {% if row_dateline %}
           {% if row_date %}

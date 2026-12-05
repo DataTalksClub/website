@@ -125,7 +125,7 @@ class ArchiveRowSlotTests(TestCase):
         )
         self.assertIn('<span class="status-pill">upcoming</span>', body)
         self.assertIn(
-            '<a href="/blog/how-to-ship-it.html">How to ship it</a>',
+            '<a href="/blog/how-to-ship-it.html" title="How to ship it">How to ship it</a>',
             body,
         )
         self.assertIn('<p class="archive-summary">What actually worked, and what broke.</p>', body)
@@ -194,7 +194,7 @@ class ArchiveRowSlotTests(TestCase):
         self.assertNotIn("status-pill", body)
         self.assertNotIn("archive-summary", body)
         self.assertNotIn("card-credit", body)
-        self.assertIn('<a href="/blog/quiet.html">A quiet record</a>', body)
+        self.assertIn('<a href="/blog/quiet.html" title="A quiet record">A quiet record</a>', body)
 
     def test_a_dated_row_keeps_its_rail_and_says_the_day_in_both_halves(self) -> None:
         # The books catalogue pads its day with a midnight the record does not

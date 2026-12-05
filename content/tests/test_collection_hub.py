@@ -120,7 +120,7 @@ class CollectionHubRecordTests(TestCase):
         self.assertEqual(len(RECORD_ROW.findall(body)), len(articles))
         for article in articles:
             title = escape(article["title"])
-            self.assertIn(f'<a href="{article["public_path"]}">{title}</a>', body)
+            self.assertIn(f'<a href="{article["public_path"]}" title="{title}">{title}</a>', body)
             for author in article["author_profiles"]:
                 name = escape(author["name"])
                 # A byline is the shared person chip: a portrait and the name,

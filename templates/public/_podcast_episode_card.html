@@ -25,7 +25,7 @@
     <div class="event-item-body">
       {% spaceless %}
       <h3>
-        <a href="{{ episode.public_path }}">{{ episode.title }}</a>
+        <a href="{{ episode.public_path }}" title="{{ episode.title }}">{{ episode.title }}</a>
       </h3>
       {% endspaceless %}
       {% if not on_rail %}
