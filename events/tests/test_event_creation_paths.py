@@ -21,7 +21,15 @@ CREATION = re.compile(
     r"\bEvent\(|\bEvent\.objects\.(?:create|bulk_create|get_or_create|update_or_create)\("
 )
 THE_ONE_PATH = Path("events/identity.py")
-SKIPPED_PARTS = {".venv", "node_modules", "tests", "playwright_tests", "migrations", ".tmp"}
+SKIPPED_PARTS = {
+    ".venv",
+    "node_modules",
+    "tests",
+    "playwright_tests",
+    "migrations",
+    ".tmp",
+    ".claude",
+}
 
 
 class EventCreationPathTests(SimpleTestCase):
