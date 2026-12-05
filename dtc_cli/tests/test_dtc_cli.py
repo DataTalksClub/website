@@ -406,3 +406,106 @@ def test_events_update_refuses_a_picture_that_is_not_an_image(tmp_path) -> None:
     assert result.exit_code != 0
     fake_client.post.assert_not_called()
     fake_client.patch.assert_not_called()
+
+
+def test_profile_roundtrip_and_whoami_with_synthetic_credentials(tmp_path, monkeypatch) -> None:
+    from dtc_cli.config import clear_profile, read_profile, resolve_credentials, write_profile
+
+    profile_file = tmp_path / "dtc" / "credentials.json"
+    monkeypatch.setenv("DTC_PROFILE_PATH", str(profile_file))
+    monkeypatch.delenv("DTC_URL", raising=False)
+    monkeypatch.delenv("DTC_TOKEN", raising=False)
+
+    saved = write_profile({"url": "https://example.test", "token": "synthetic-token-1"})
+    assert saved == profile_file
+    assert read_profile() == {"url": "https://example.test", "token": "synthetic-token-1"}
+    assert resolve_credentials() == ("https://example.test", "synthetic-token-1")
+
+    # Overwriting an existing protected profile must also succeed.
+    write_profile({"url": "https://example.test", "token": "synthetic-token-2"})
+    assert read_profile()["token"] == "synthetic-token-2"
+
+    # End-to-end whoami command exercises read_profile + resolve_credentials without network.
+    with patch("dtc_cli.client.DtcClient.get", return_value={"status": "ok"}):
+        result = CliRunner().invoke(cli, ["whoami"])
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.output)
+    assert payload["url"] == "https://example.test"
+    assert payload["configured"] is True
+    assert payload["health"] == {"status": "ok"}
+
+    clear_profile()
+    assert not profile_file.exists()
+
+
+def test_windows_profile_acl_allows_private_and_rejects_broad_access(tmp_path, monkeypatch) -> None:
+    import os
+    import subprocess
+
+    import pytest
+    from dtc_cli.config import ConfigError, read_profile, write_profile
+
+    if os.name != "nt":
+        pytest.skip("Windows ACL verification requires native Windows")
+
+    profile_file = tmp_path / "credentials.json"
+    monkeypatch.setenv("DTC_PROFILE_PATH", str(profile_file))
+
+    # Pre-existing legitimate ACL-backed profile (like one written by dtc 0.1.0).
+    profile_file.write_text(
+        json.dumps({"url": "https://example.test", "token": "synthetic-preexisting"}),
+        encoding="utf-8",
+    )
+    assert (profile_file.stat().st_mode & 0o777) == 0o666
+    assert read_profile() == {"url": "https://example.test", "token": "synthetic-preexisting"}
+
+    # Hardened profile written by write_profile() is readable and protected.
+    write_profile({"url": "https://example.test", "token": "synthetic-hardened"})
+    assert read_profile() == {"url": "https://example.test", "token": "synthetic-hardened"}
+
+    # Granting Everyone (S-1-1-0) read access must be rejected on read_profile().
+    grant = subprocess.run(
+        ["icacls", str(profile_file), "/grant", "*S-1-1-0:(R)"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert grant.returncode == 0, grant.stderr or grant.stdout
+    with pytest.raises(ConfigError, match="accessible to other Windows accounts"):
+        read_profile()
+
+    # Re-writing restores a private protected DACL and makes the profile readable again.
+    write_profile({"url": "https://example.test", "token": "synthetic-restored"})
+    assert read_profile() == {"url": "https://example.test", "token": "synthetic-restored"}
+
+
+def test_posix_mode_enforcement_preserved(tmp_path, monkeypatch) -> None:
+    import os
+    from types import SimpleNamespace
+
+    import pytest
+
+    from dtc_cli import config
+
+    profile_file = tmp_path / "credentials.json"
+    profile_file.write_text(
+        json.dumps({"url": "https://example.test", "token": "synthetic-posix"}),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("DTC_PROFILE_PATH", str(profile_file))
+
+    if os.name != "nt":
+        profile_file.chmod(0o644)
+        with pytest.raises(config.ConfigError, match="must have mode 0600"):
+            config.read_profile()
+        profile_file.chmod(0o600)
+        assert config.read_profile() == {"url": "https://example.test", "token": "synthetic-posix"}
+        return
+
+    # On Windows, verify the POSIX branch logic directly without mutating global os.name.
+    monkeypatch.setattr(config, "_is_windows", lambda: False)
+    with patch.object(type(profile_file), "stat", return_value=SimpleNamespace(st_mode=0o100644)):
+        with pytest.raises(config.ConfigError, match="must have mode 0600"):
+            config.read_profile()
+    with patch.object(type(profile_file), "stat", return_value=SimpleNamespace(st_mode=0o100600)):
+        assert config.read_profile() == {"url": "https://example.test", "token": "synthetic-posix"}
