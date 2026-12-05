@@ -2742,8 +2742,8 @@ class RemoteSmokeSafetyTests(SimpleTestCase):
                 noindex,
                 b"<title>DataTalks.Club \xe2\x80\x94 free courses for data and AI engineers</title>"
                 b"Learn the fundamentals. Build real projects. Share your work."
-                b"Free, hands-on courses in data and AI, with a clear path, "
-                b"practical work, and a community to help you get unstuck."
+                b"Free Zoomcamps: multi-week courses in data and AI where you do weekly homework, "
+                b"build a project of your own, and get help from 100,000+ people in Slack."
                 + f"Version {VERSION_A}".encode()
                 + b'<link rel="canonical" href="https://datatalks.club/">'
                 + b'<link rel="stylesheet" href="/static/core.fixture.css">',

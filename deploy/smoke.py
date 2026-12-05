@@ -35,8 +35,8 @@ HOME_IDENTITY_MARKER = "Learn the fundamentals. Build real projects. Share your 
 HOME_CONTENT_PINS: tuple[str, ...] = (
     "DataTalks.Club — free courses for data and AI engineers",
     HOME_IDENTITY_MARKER,
-    "Free, hands-on courses in data and AI, with a clear path, practical work, and "
-    "a community to help you get unstuck.",
+    "Free Zoomcamps: multi-week courses in data and AI where you do weekly homework, "
+    "build a project of your own, and get help from 100,000+ people in Slack.",
 )
 # Every failure token both legs of run_http_smoke reject.  The scans read the
 # screened document (screen_non_rendered_markup below), not the raw response:
