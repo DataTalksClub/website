@@ -1,0 +1,5 @@
+<nav aria-label="Studio sections" class="filter-pills">
+  {% for item in studio_navigation %}
+    <a class="filter-pill" href="{% url item.route %}">{{ item.label }}</a>
+  {% endfor %}
+</nav>

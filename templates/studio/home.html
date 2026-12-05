@@ -34,11 +34,7 @@
       </h2>
     </div>
     {% if studio_navigation %}
-      <nav aria-label="Studio sections" class="filter-pills">
-        {% for item in studio_navigation %}
-          <a class="filter-pill" href="{% url item.route %}">{{ item.label }}</a>
-        {% endfor %}
-      </nav>
+      {% include "studio/_section_nav.html" %}
     {% else %}
       <p class="admin-empty">
         You do not have any Studio sections assigned.
