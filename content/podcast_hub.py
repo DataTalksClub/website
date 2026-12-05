@@ -109,8 +109,8 @@ class _EventIndex:
         )
 
 
-def event_index() -> _EventIndex:
-    """Index the published podcast events and stored card pictures (two queries)."""
+def _podcast_event_index(card_slugs: frozenset[str] = frozenset()) -> _EventIndex:
+    """Index the published podcast events by (season, episode) and by unique title."""
 
     by_number: dict[tuple[int, int], dict[str, Any]] = {}
     by_title: dict[str, dict[str, Any]] = {}
@@ -129,7 +129,62 @@ def event_index() -> _EventIndex:
     # Two podcast events with one title cannot say which recorded the episode.
     for title in ambiguous:
         del by_title[title]
-    return _EventIndex(by_number=by_number, by_title=by_title, card_slugs=slugs_with(Variant.CARD))
+    return _EventIndex(by_number=by_number, by_title=by_title, card_slugs=card_slugs)
+
+
+def event_index() -> _EventIndex:
+    """Index the published podcast events and stored card pictures (two queries)."""
+
+    return _podcast_event_index(slugs_with(Variant.CARD))
+
+
+@dataclass(frozen=True, slots=True)
+class EventEpisode:
+    """The published episode a podcast event recorded, as an event page links it."""
+
+    title: str
+    public_path: str
+    season: int
+    episode: int
+
+
+def event_episodes() -> dict[str, EventEpisode]:
+    """Each published podcast event's episode, keyed by the event's ``identity_id``.
+
+    The reverse of :meth:`_EventIndex.match`, built from it rather than beside
+    it: every published episode is matched to its event once, so an events page
+    resolves all of its cards from one index (the event records are the request's
+    memoized read; the catalogue is the stamp-cached one).  When two episodes
+    land on one event, the one whose season/episode the event is tagged with
+    wins over a title match.  Memoized for the request.
+    """
+
+    from core.request_cache import memoized
+
+    return memoized("content.podcast_hub.event_episodes", _event_episodes)
+
+
+def _event_episodes() -> dict[str, EventEpisode]:
+    index = _podcast_event_index()
+    found: dict[str, EventEpisode] = {}
+    for record in ordered_podcasts():
+        event = index.match(record)
+        if event is None or not record.get("public_path"):
+            continue
+        key = str(event["identity_id"])
+        by_number = (event.get("season"), event.get("episode")) == (
+            record["season"],
+            record["episode"],
+        )
+        if key in found and not by_number:
+            continue
+        found[key] = EventEpisode(
+            title=str(record["title"]),
+            public_path=str(record["public_path"]),
+            season=record["season"],
+            episode=record["episode"],
+        )
+    return found
 
 
 def episode_picture_url(record: dict[str, Any], events: _EventIndex) -> str:
