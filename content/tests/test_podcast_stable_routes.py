@@ -2,7 +2,9 @@
 
 The season and episode numbers are an episode's identity and the slug is
 cosmetic: the short ``/podcast/s18/e09`` form and any other slug redirect
-permanently, in one hop, to the canonical.  No older URL shape is routed.
+permanently, in one hop, to the canonical.  The retired flat and fused shapes
+resolve through the same catalogue and redirect to the canonical; only a slug
+with no episode behind it is a real 404.
 """
 
 from __future__ import annotations
@@ -118,18 +120,43 @@ class PodcastEpisodeRouteTests(TestCase):
                     self.assertEqual(final.status_code, 200)
                     self.assertEqual(final.redirect_chain, [(f"{self.canonical}{suffix}", 301)])
 
-    def test_old_url_shapes_are_not_routed(self) -> None:
-        for path in (
-            "/podcast/s24e06/how-to-build-ai-that-actually-ships-in-production",
-            "/podcast/s24e06/how-to-build-ai-that-actually-ships-in-production/",
-            "/podcast/s24e06/",
-            "/podcast/s24e06",
-            "/podcast/s24e06-how-to-build-ai-that-actually-ships-in-production.html",
-            "/podcast/s24e06-how-to-build-ai-that-actually-ships-in-production",
-            "/podcast/synthetic-episode-one.html",
-            "/podcast/synthetic-episode-one",
-            "/podcast/s/24/",
-        ):
+    def test_retired_flat_and_fused_shapes_redirect_to_the_canonical(self) -> None:
+        cases = (
+            (
+                "/podcast/s24e06/how-to-build-ai-that-actually-ships-in-production",
+                self.canonical,
+            ),
+            (
+                "/podcast/s24e06/how-to-build-ai-that-actually-ships-in-production/",
+                self.canonical,
+            ),
+            ("/podcast/s24e06/", self.canonical),
+            ("/podcast/s24e06", self.canonical),
+            (
+                "/podcast/s24e06-how-to-build-ai-that-actually-ships-in-production.html",
+                self.canonical,
+            ),
+            (
+                "/podcast/s24e06-how-to-build-ai-that-actually-ships-in-production",
+                self.canonical,
+            ),
+            (
+                "/podcast/synthetic-episode-one.html",
+                "/podcast/s20/e06-synthetic-episode-one",
+            ),
+            (
+                "/podcast/synthetic-episode-one",
+                "/podcast/s20/e06-synthetic-episode-one",
+            ),
+        )
+        for path, expected in cases:
+            with self.subTest(path=path):
+                response = self.client.get(path, follow=False)
+                self.assertEqual(response.status_code, 301)
+                self.assertEqual(response.headers["Location"], expected)
+
+    def test_unmatched_podcast_spellings_are_real_404s(self) -> None:
+        for path in ("/podcast/s/24/",):
             with self.subTest(path=path):
                 response = self.client.get(path, follow=False)
                 self.assertEqual(response.status_code, 404)

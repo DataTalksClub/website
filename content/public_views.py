@@ -38,7 +38,7 @@ from core.schema_ids import ALEXEY_PATH, alexey_person_fields
 from core.sensitive_query import has_sensitive_query_key
 from core.sponsors import public_events_hub_sponsors
 from course_management.observability import record_event
-from courses.models import Cohort, SharedLesson, SharedModule
+from courses.models import Cohort, Course, SharedLesson, SharedModule
 from event_qna.models import EventQnaSession
 from event_registrants.newsletter_contacts import queue_event_newsletter_consent
 from event_registrants.registrant_mail import send_registration_confirmed
@@ -261,8 +261,33 @@ def _podwiki_podcast_target(slug: str) -> str | None:
     return None
 
 
-def _podwiki_target(normalized: str) -> str:
-    """Resolve a normalized ``/podwiki/<rest>`` path to its canonical target."""
+def _podwiki_course_target(slug: str) -> str | None:
+    """Resolve a legacy ``/podwiki/course-wiki/<slug>`` to its real equivalent.
+
+    The retired course wiki named both course families and topic notes.  A
+    slug the wiki still publishes answers at its wiki page; a slug a visible
+    course family owns answers at the family landing page.  Anything else has
+    no equivalent: it is a real 404, never a generic hub redirect.
+    """
+
+    if not slug:
+        return None
+    page = wiki_reader.wiki_page(slug)
+    if page is not None:
+        return str(page["public_path"])
+    if Course.objects.filter(slug=slug, visible=True).exists():
+        return f"/courses/{slug}"
+    return None
+
+
+def _podwiki_target(normalized: str) -> str | None:
+    """Resolve a normalized ``/podwiki/<rest>`` path to its canonical target.
+
+    Every branch returns the exact equivalent the database publishes, or
+    ``None`` when no equivalent exists.  A retired page without an equivalent
+    is a real 404: the generic ``/wiki`` hub is a hub, not an equivalent, and
+    is never returned as one.
+    """
 
     exact = _PODWIKI_EXACT_REDIRECTS.get(normalized)
     if exact is not None:
@@ -275,35 +300,39 @@ def _podwiki_target(normalized: str) -> str:
             else "/wiki/special-pages"
         )
     if normalized.startswith("podcasts/"):
-        target = _podwiki_podcast_target(normalized.removeprefix("podcasts/"))
-        return target if target is not None else "/wiki"
+        return _podwiki_podcast_target(normalized.removeprefix("podcasts/"))
+    if normalized.startswith("course-wiki/"):
+        return _podwiki_course_target(normalized.removeprefix("course-wiki/"))
     if normalized.startswith("people/"):
         slug = normalized.removeprefix("people/").removesuffix(".html")
         record = catalogue.person(slug) if slug else None
-        return str(record["public_path"]) if record is not None else "/wiki"
+        return str(record["public_path"]) if record is not None else None
     if normalized.startswith("books/"):
         slug = normalized.removeprefix("books/").removesuffix(".html")
         record = catalogue.book(slug) if slug else None
         if record is None and slug:
             record = catalogue.book_at(f"/books/{slug}.html")
-        return str(record["public_path"]) if record is not None else "/wiki"
+        return str(record["public_path"]) if record is not None else None
     slug = normalized
     for prefix in _PODWIKI_WIKI_PREFIXES:
         if normalized.startswith(prefix):
             slug = normalized.removeprefix(prefix)
             break
-    page = wiki_reader.wiki_page(slug)
-    return str(page["public_path"]) if page is not None else "/wiki"
+    page = wiki_reader.wiki_page(slug) if slug else None
+    return str(page["public_path"]) if page is not None else None
 
 
 @csrf_exempt
 def podwiki_redirect(request: HttpRequest, rest: str = "") -> HttpResponse:
-    """Redirect legacy ``/podwiki/*`` URLs to their matching pages (or ``/wiki``)."""
+    """Redirect a legacy ``/podwiki/*`` URL to its real equivalent, or 404."""
 
     if request.method not in {"GET", "HEAD"}:
         return _no_store(HttpResponseNotAllowed(("GET", "HEAD")))
     normalized = rest.strip("/")
-    return permanent_public_redirect(request, target=_podwiki_target(normalized))
+    target = _podwiki_target(normalized)
+    if target is None:
+        raise Http404
+    return permanent_public_redirect(request, target=target)
 
 
 @require_safe
@@ -1787,6 +1816,77 @@ def podcast_episode_short_redirect(request: HttpRequest, season: str, episode: s
         return _no_store(HttpResponseNotAllowed(("GET", "HEAD")))
     record = _podcast_by_number(season, episode)
     return permanent_public_redirect(request, target=record["public_path"])
+
+
+_FUSED_LEGACY_EPISODE_PATTERN = re.compile(
+    r"s(?P<season>[0-9]{2,4})e(?P<episode>[0-9]{2,4})-(?P<tail>.+)\Z", re.ASCII
+)
+_BARE_FUSED_LEGACY_EPISODE_PATTERN = re.compile(
+    r"s(?P<season>[0-9]{2,4})e(?P<episode>[0-9]{2,4})\Z", re.ASCII
+)
+
+
+def _podcasts_numbered(season: int, episode: int) -> list[dict]:
+    """Every episode numbered ``season``/``episode`` (normally exactly one)."""
+
+    return [
+        record
+        for record in catalogue.podcasts()
+        if record["season"] == season and record["episode"] == episode
+    ]
+
+
+def _podcast_legacy_target(slug: str) -> str | None:
+    """Resolve a retired flat/fused podcast slug to its canonical episode path.
+
+    The old static site served every episode at ``/podcast/<slug>.html`` (and
+    the late-era fused ``/podcast/sNNeNN-<slug>.html``); the source map is the
+    episode's own record -- the season/episode numbers when the slug carries
+    them, otherwise an exact source-slug hit, the import boundary's
+    ``.md``-stripped slug, or the canonical public tail.  A slug with no
+    episode behind it is a real 404, never a generic redirect.
+    """
+
+    if not slug:
+        return None
+    fused = _FUSED_LEGACY_EPISODE_PATTERN.fullmatch(slug)
+    bare = _BARE_FUSED_LEGACY_EPISODE_PATTERN.fullmatch(slug)
+    if fused is not None:
+        numbered = _podcasts_numbered(int(fused["season"]), int(fused["episode"]))
+        if len(numbered) == 1:
+            return str(numbered[0]["public_path"])
+        slug = fused["tail"]
+    elif bare is not None:
+        numbered = _podcasts_numbered(int(bare["season"]), int(bare["episode"]))
+        if len(numbered) == 1:
+            return str(numbered[0]["public_path"])
+        return None
+    record = catalogue.podcast(slug)
+    if record is not None:
+        return str(record["public_path"])
+    unextended = slug.removesuffix(".md")
+    if unextended != slug:
+        record = catalogue.podcast(unextended)
+        if record is not None:
+            return str(record["public_path"])
+    for candidate in catalogue.podcasts():
+        public_tail = str(candidate["public_path"]).rsplit("/", 1)[-1].split("-", 1)[-1]
+        if public_tail == slug or public_tail == unextended:
+            return str(candidate["public_path"])
+    return None
+
+
+@csrf_exempt
+def podcast_legacy_redirect(request: HttpRequest, slug: str, fused: str = "") -> HttpResponse:
+    """Redirect a retired flat/fused podcast address to the episode, or 404."""
+
+    if request.method not in {"GET", "HEAD"}:
+        return _no_store(HttpResponseNotAllowed(("GET", "HEAD")))
+    lookup = f"{fused}-{slug}" if fused else slug
+    target = _podcast_legacy_target(lookup)
+    if target is None:
+        raise Http404
+    return permanent_public_redirect(request, target=target)
 
 
 @csrf_exempt

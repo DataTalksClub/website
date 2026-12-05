@@ -123,12 +123,13 @@ def explain_404(path: str) -> tuple[str, str]:
     if re.match(r"^/podcast/(?!s[0-9]+/)[^?]+$", clean_path):
         return (
             "404_expected",
-            "Pre-2026-11 podcast URL shape; episodes answer only at /podcast/sNN/eNN-<slug>.",
+            "Retired flat/fused podcast slug with no episode behind it; "
+            "slugs with an episode redirect one-hop to the canonical.",
         )
     if clean_path == "/podwiki" or clean_path.startswith("/podwiki/"):
         return (
             "404_explained",
-            "Legacy /podwiki/* route awaiting /podwiki/* -> /wiki/* redirect (audit §3 row 4).",
+            "Retired /podwiki/* page with no equivalent (exact match or 404 rule).",
         )
     if clean_path in {"/people", "/people/", "/people.html"} or clean_path.startswith("/people/"):
         return (

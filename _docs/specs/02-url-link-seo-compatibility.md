@@ -53,9 +53,15 @@ application renders.
   pills, related-episode, person, wiki-graph and home links follow it without a re-sync. The
   transcript download is `<episode canonical>/transcript.txt`. Generated episode pictures stay at
   `/podcast/<source slug>/picture|poster|social`: they are images keyed by the source slug, not
-  pages. No older podcast URL shape is routed: `/podcast/s18e09/<slug>`, `/podcast/s18e09`,
-  `/podcast/s/18/`, `/podcast/<slug>.html`, `/podcast/sNNeNN-<slug>.html` and bare `/podcast/<slug>`
-  all return `404` without a redirect. An unknown season or episode returns `404`. The bounded public course catalog uses `/courses/<slug>`; established
+  pages. The retired flat and fused shapes the old static site served --
+  `/podcast/<slug>.html`, bare `/podcast/<slug>`, `/podcast/sNNeNN-<slug>.html`,
+  `/podcast/sNNeNN` and `/podcast/sNNeNN/<slug>` -- resolve through the episode
+  catalogue and redirect permanently in one hop to the canonical, preserving the raw
+  query: season/episode numbers first when the slug carries them, otherwise an exact
+  source-slug hit, the import boundary's `.md`-stripped slug, or the canonical public
+  tail (owner decision 2026-12-05: every legacy address with a real equivalent redirects
+  to it). A slug with no episode behind it is a real `404` without a redirect. An
+  unknown season or episode returns `404`. The bounded public course catalog uses `/courses/<slug>`; established
   `/tools/<slug>.html` and `/conferences/<slug>.html` routes remain unchanged where they currently
   exist.
 - There is no public People catalogue. `/people`, `/people/`, and `/people.html` return `404`
@@ -172,14 +178,24 @@ only for an existing non-latest season. All other canonical-query rejection rema
 
 ### Canonical Wiki route
 
-The product owner selected `/wiki` as the sole podcast-Wiki route family on 2026-08-09 and then
-explicitly exempted the short-lived `/podwiki/` mount from preservation. This intentionally amends
-the earlier preservation rule:
+The product owner selected `/wiki` as the sole podcast-Wiki route family on 2026-08-09. The
+short-lived `/podwiki/` mount is not a content family: every path beneath it resolves to
+the exact equivalent the database publishes, or is a real `404` (owner decision 2026-12-05:
+a retired page without an equivalent is honestly countable, never a generic hub redirect):
 
 - canonical, alternate, navigation, content, forms, graph/search, sitemap, asset, and other
   generated internal URLs use the clean `/wiki` family directly;
-- `/podwiki/` and every path beneath it are absent and return a real `404`; and
-- no redirect or compatibility map from `/podwiki/` is created.
+- `/podwiki/` itself, `/podwiki/wiki/`, and the reviewed hub/asset/graph/search endpoints
+  redirect permanently in one hop to their `/wiki` counterparts;
+- a `/podwiki/podcasts/<slug>` with an episode behind it redirects to the episode's
+  canonical; a `/podwiki/people/<slug>` or `/podwiki/books/<slug>` with a record behind
+  it redirects to that record's canonical; a `/podwiki/course-wiki/<slug>` the wiki still
+  publishes redirects to the wiki page, and one a visible course family owns redirects to
+  `/courses/<family>`;
+- a `/podwiki/special-pages/<category>` with a reviewed category redirects to the wiki
+  special page;
+- anything else beneath `/podwiki/` -- a retired course-wiki note, a retired episode,
+  profile, book, wiki page, or skill -- is a real `404` without a redirect.
 
 This is a route migration, not a source-identity rename: the editorial repository and adapter may
 continue to be called Podwiki where provenance requires it.

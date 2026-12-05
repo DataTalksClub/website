@@ -53,15 +53,21 @@ class CanonicalRouteTests(TestCase):
             ):
                 self.assertEqual(self.client.get(path).status_code, 404)
 
-    def test_hierarchical_only_podcast_keeps_its_flat_aliases_unavailable(self) -> None:
+    def test_retired_fused_podcast_spelling_redirects_to_the_canonical(self) -> None:
         path = "/podcast/s24e04-from-genai-pilots-to-production"
-        with patch("content.public_views.catalogue.podcast") as podcast:
-            for source in (path, f"{path}/"):
-                with self.subTest(source=source):
-                    response = self.client.get(source, follow=False)
-                    self.assertEqual(response.status_code, 404)
-                    self.assertNotIn("Location", response.headers)
-            podcast.assert_not_called()
+        canonical = "/podcast/s24/e04-from-genai-pilots-to-production"
+        for source in (path, f"{path}/"):
+            with self.subTest(source=source):
+                response = self.client.get(source, follow=False)
+                self.assertEqual(response.status_code, 301)
+                self.assertEqual(response.headers["Location"], canonical)
+
+        unknown = "/podcast/s99e99-no-such-episode"
+        for source in (unknown, f"{unknown}/", "/podcast/no-such-episode.html"):
+            with self.subTest(source=source):
+                response = self.client.get(source, follow=False)
+                self.assertEqual(response.status_code, 404)
+                self.assertNotIn("Location", response.headers)
 
     def test_slack_route_and_alias_have_exact_method_and_query_contracts(self) -> None:
         query = "x=%2F&x=&q=A+B&q=A%20B"

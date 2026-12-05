@@ -1164,9 +1164,10 @@ class PodcastSeasonNavigationTests(TestCase):
         dropped the equivalent check the same way once
         ``import_public_content.py`` -- the singleton's only writer -- was
         deleted). What remains here is the live behavior a real request still
-        depends on: the canonical path answers. Unlisted legacy flat spellings
-        stay unavailable; explicit lost-backlink aliases are tested separately
-        in test_canonical_routes.
+        depends on: the canonical path answers. Retired flat and fused spellings
+        resolve through the episode catalogue to the same canonical (tested
+        below and in test_canonical_routes); explicit lost-backlink aliases are
+        tested separately in test_canonical_routes.
         """
 
         podcasts = catalogue.podcasts()
@@ -1188,10 +1189,17 @@ class PodcastSeasonNavigationTests(TestCase):
             self.assertNotIn("Location", response.headers)
         self.assertEqual(self.client.post(final_path).status_code, 405)
 
-        # Unlisted historical .html addresses are not routed.
+        # The episode's retired flat address redirects to the same canonical.
         legacy = f"/podcast/{episode['slug']}.html"
         for method in ("GET", "HEAD"):
             response = self.client.generic(method, f"{legacy}?{query}", follow=False)
+            self.assertEqual(response.status_code, 301)
+            self.assertEqual(response.headers["Location"], f"{final_path}?{query}")
+
+        # A flat address with no episode behind it is a real 404.
+        unknown = "/podcast/no-such-episode.html"
+        for method in ("GET", "HEAD"):
+            response = self.client.generic(method, f"{unknown}?{query}", follow=False)
             self.assertEqual(response.status_code, 404)
             self.assertNotIn("Location", response.headers)
 
@@ -1216,7 +1224,10 @@ class PodcastSeasonNavigationTests(TestCase):
         )
         for method in ("GET", "HEAD"):
             response = self.client.generic(method, f"{legacy}?{query}", follow=False)
-            self.assertEqual(response.status_code, 404)
+            self.assertEqual(response.status_code, 301)
+            self.assertEqual(response.headers["Location"], f"{canonical}?{query}")
+            self.assertEqual(response.headers["Cache-Control"], "public, max-age=300")
+        self.assertEqual(self.client.post(legacy).status_code, 405)
 
         competing_path = (
             f"/podcast/s{episode['season']:02d}/e{episode['episode']:02d}-competing-title"
@@ -1226,6 +1237,55 @@ class PodcastSeasonNavigationTests(TestCase):
             self.assertEqual(response.status_code, 301)
             self.assertEqual(response.headers["Location"], canonical)
         self.assertEqual(self.client.post(competing_path).status_code, 405)
+
+    def test_retired_flat_and_fused_spellings_redirect_to_the_canonical(self) -> None:
+        """Every retired episode spelling with an episode behind it redirects.
+
+        The old static site served ``/podcast/<slug>.html``, the bare
+        ``/podcast/<slug>``, and the fused ``/podcast/sNNeNN-<slug>[.html]``
+        and ``/podcast/sNNeNN/<slug>`` shapes.  Each resolves through the
+        episode catalogue -- numbers first, then the source slug, then the
+        canonical tail -- in one hop with the raw query preserved.  A slug
+        with no episode behind it is a real 404, never a generic redirect.
+        """
+
+        episode = _episode("synthetic-episode-one")
+        canonical = episode["public_path"]
+        self.assertEqual(canonical, "/podcast/s20/e06-synthetic-episode-one")
+        query = "utm_source=legacy%2Btest&blank="
+        legacy_sources = (
+            "/podcast/synthetic-episode-one.html",
+            "/podcast/synthetic-episode-one",
+            "/podcast/synthetic-episode-one/",
+            "/podcast/s20e06-synthetic-episode-one.html",
+            "/podcast/s20e06-synthetic-episode-one",
+            "/podcast/s20e06/synthetic-episode-one",
+            "/podcast/s20e06",
+        )
+        for source in legacy_sources:
+            with self.subTest(source=source):
+                for method in ("GET", "HEAD"):
+                    response = self.client.generic(method, f"{source}?{query}", follow=False)
+                    self.assertEqual(response.status_code, 301)
+                    self.assertEqual(response.headers["Location"], f"{canonical}?{query}")
+                    self.assertEqual(response.headers["Cache-Control"], "public, max-age=300")
+                followed = self.client.get(f"{source}?{query}", follow=True)
+                self.assertEqual(followed.status_code, 200)
+                self.assertEqual(followed.redirect_chain, [(f"{canonical}?{query}", 301)])
+        self.assertEqual(self.client.post("/podcast/synthetic-episode-one.html").status_code, 405)
+
+        # Slugs with no episode behind them stay real 404s.
+        for unknown in (
+            "/podcast/no-such-episode.html",
+            "/podcast/no-such-episode",
+            "/podcast/s99e99-no-such-episode.html",
+            "/podcast/s99e99",
+        ):
+            with self.subTest(unknown=unknown):
+                for method in ("GET", "HEAD"):
+                    response = self.client.generic(method, f"{unknown}?{query}", follow=False)
+                    self.assertEqual(response.status_code, 404)
+                    self.assertNotIn("Location", response.headers)
 
     def test_latest_middle_and_oldest_emit_exact_seo_and_navigation(self) -> None:
         """Checked against whatever seasons the catalogue actually has.

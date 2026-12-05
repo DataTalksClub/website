@@ -11,6 +11,7 @@ from content import catalogue, wiki_reader
 from content.docs_reader import docs_page, docs_pages
 from content.public_routes import public_paths
 from content.sitemap_contract import EXPECTED_SITEMAP_LOCATIONS
+from courses.models import Course
 from events.queries import published_event_records
 
 from .pagination_support import catalogue_body
@@ -191,8 +192,6 @@ class PublicRouteAndSeoTests(TestCase):
             ("/podwiki/%77iki/a-a-testing/", "/wiki/a-a-testing"),
             ("/podwiki/a-a-testing/", "/wiki/a-a-testing"),
             ("/podwiki/course-wiki/a-a-testing/", "/wiki/a-a-testing"),
-            ("/podwiki/course-wiki/retired-course-page/", "/wiki"),
-            ("/podwiki/wiki/retired-wiki-page/", "/wiki"),
             ("/podwiki/special-pages/", "/wiki/special-pages"),
             ("/podwiki/special-pages/guides/", "/wiki/special-pages/guides"),
             ("/podwiki/special-pages/unknown/", "/wiki/special-pages"),
@@ -210,16 +209,10 @@ class PublicRouteAndSeoTests(TestCase):
             ("/podwiki/roadmaps/a-a-testing/", "/wiki/a-a-testing"),
             ("/podwiki/how-tos/a-a-testing/", "/wiki/a-a-testing"),
             ("/podwiki/transitions/a-a-testing/", "/wiki/a-a-testing"),
-            ("/podwiki/guides/retired-guide/", "/wiki"),
             ("/podwiki/podcasts/synthetic-episode-one/", "/podcast/s20/e06-synthetic-episode-one"),
-            ("/podwiki/podcasts/retired-episode/", "/wiki"),
             ("/podwiki/people/synthetic-one/", "/people/synthetic-one.html"),
-            ("/podwiki/people/retired-person/", "/wiki"),
             ("/podwiki/books/synthetic-book-mixed/", "/books/synthetic-book-mixed.html"),
-            ("/podwiki/books/retired-book/", "/wiki"),
             ("/podwiki/search/", "/wiki"),
-            ("/podwiki/404.html", "/wiki"),
-            ("/podwiki/skills/podcast-episode-integration/SKILL/", "/wiki"),
         )
         for source, target in cases:
             with self.subTest(source=source):
@@ -237,6 +230,57 @@ class PublicRouteAndSeoTests(TestCase):
                 final = self.client.get(target, follow=False)
                 self.assertEqual(final.status_code, 200)
                 self.assertNotIn("Location", final.headers)
+
+    def test_podwiki_retired_pages_without_equivalents_are_real_404s(self) -> None:
+        """A retired ``/podwiki/*`` page with no equivalent is a real 404.
+
+        The generic ``/wiki`` hub is a hub, not an equivalent, so it is never
+        returned for a page the database does not publish -- the response stays
+        honestly countable instead of falsely passing as parity.
+        """
+
+        for source in (
+            "/podwiki/course-wiki/retired-course-page/",
+            "/podwiki/wiki/retired-wiki-page/",
+            "/podwiki/guides/retired-guide/",
+            "/podwiki/podcasts/retired-episode/",
+            "/podwiki/people/retired-person/",
+            "/podwiki/books/retired-book/",
+            "/podwiki/404.html",
+            "/podwiki/skills/podcast-episode-integration/SKILL/",
+        ):
+            with self.subTest(source=source):
+                for method in ("GET", "HEAD"):
+                    response = self.client.generic(method, f"{source}?q=1", follow=False)
+                    self.assertEqual(response.status_code, 404)
+                    self.assertNotIn("Location", response.headers)
+                self.assertEqual(self.client.post(source).status_code, 405)
+
+    def test_podwiki_course_wiki_family_redirects_to_the_family_page(self) -> None:
+        """A retired ``course-wiki`` family page redirects to its family."""
+
+        family = Course.objects.create(
+            slug="synthetic-family-course",
+            title="Synthetic Family Course",
+            visible=True,
+        )
+        self.addCleanup(family.delete)
+        source = "/podwiki/course-wiki/synthetic-family-course/"
+        target = "/courses/synthetic-family-course"
+        response = self.client.get(f"{source}?q=1", follow=False)
+        self.assertEqual(response.status_code, 301)
+        self.assertEqual(response.headers["Location"], f"{target}?q=1")
+
+        hidden = Course.objects.create(
+            slug="hidden-family-course",
+            title="Hidden Family Course",
+            visible=False,
+        )
+        self.addCleanup(hidden.delete)
+        self.assertEqual(
+            self.client.get("/podwiki/course-wiki/hidden-family-course/", follow=False).status_code,
+            404,
+        )
 
     def test_people_hub_and_legacy_redirects_are_live(self) -> None:
         response = self.client.get("/people", follow=False)

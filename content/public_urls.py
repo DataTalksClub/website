@@ -31,7 +31,8 @@ urlpatterns = [
     path("podcast", public_views.podcast_hub, name="podcast"),
     path("podcast.html", public_views.permanent_public_redirect, {"target": "/podcast"}),
     path("podcast/", public_views.permanent_public_redirect, {"target": "/podcast"}),
-    # Explicit lost-backlink aliases; other historical episode spellings stay 404.
+    # Explicit lost-backlink aliases; the retired flat and fused spellings below
+    # resolve the rest through the catalogue.
     path(
         "podcast/s03e07-market-yourself.html",
         public_views.permanent_public_redirect,
@@ -55,8 +56,9 @@ urlpatterns = [
     # Podcast seasons and episodes (``content.podcast_routes``): ``/podcast/s18/`` and
     # ``/podcast/s18/e09-<slug>``.  The season and episode numbers are the identity and
     # the slug is cosmetic, so the short ``/podcast/s18/e09`` form and any other slug
-    # redirect permanently to the canonical. Only the explicit aliases above route
-    # older spellings.
+    # redirect permanently to the canonical.  The retired flat and fused episode
+    # spellings below resolve through the same catalogue; the four explicit
+    # aliases above stay for the two backlinks that predate the catalogue.
     re_path(
         rf"^podcast/{SEASON_PATTERN}/$",
         public_views.podcast_hub,
@@ -88,6 +90,28 @@ urlpatterns = [
         rf"^podcast/{SEASON_PATTERN}/{EPISODE_PATTERN}/?$",
         public_views.podcast_episode_short_redirect,
         name="public-podcast-short-redirect",
+    ),
+    # Retired flat episode addresses the old static site served --
+    # ``/podcast/<slug>.html``, the bare ``/podcast/<slug>``, and the fused
+    # ``/podcast/sNNeNN-<slug>[.html]`` and ``/podcast/sNNeNN/<slug>``
+    # spellings.  Each resolves through the episode catalogue and redirects
+    # permanently to the canonical; a slug with no episode behind it is a
+    # real 404.  They sit after every canonical podcast route, so no listed
+    # hub, season, episode, transcript, or picture path can fall into them.
+    re_path(
+        r"^podcast/(?P<slug>[-a-zA-Z0-9_.]+)\.html$",
+        public_views.podcast_legacy_redirect,
+        name="public-podcast-legacy-html",
+    ),
+    re_path(
+        r"^podcast/(?P<fused>s[0-9]{2,4}e[0-9]{2,4})/(?P<slug>[-a-zA-Z0-9_.]+)/?$",
+        public_views.podcast_legacy_redirect,
+        name="public-podcast-legacy-fused-path",
+    ),
+    re_path(
+        r"^podcast/(?P<slug>[-a-zA-Z0-9_.]+)/?$",
+        public_views.podcast_legacy_redirect,
+        name="public-podcast-legacy-flat",
     ),
     path("books", public_views.collection_hub, {"collection": "books"}, name="books"),
     path("books.html", public_views.permanent_public_redirect, {"target": "/books"}),
