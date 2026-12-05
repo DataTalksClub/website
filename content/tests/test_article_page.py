@@ -343,6 +343,20 @@ class ArticleCompositionTests(TestCase):
         for forked in (".article-body p", ".article-body h", ".article-body li"):
             self.assertNotIn(forked, page)
 
+    def test_a_blockquote_callout_reads_upright(self) -> None:
+        """Owner feedback: the "Course at a glance:" box was all italics.
+
+        The articles write it as a plain Markdown blockquote; the slant came
+        from this rule, so the rule no longer sets one.
+        """
+
+        partial = (REPOSITORY_ROOT / "templates/core/_design_system.html").read_text(
+            encoding="utf-8"
+        )
+        rule = partial.split(".prose blockquote {", 1)[1].split("}", 1)[0]
+
+        self.assertNotIn("italic", rule)
+
     def test_a_code_sample_wraps_instead_of_hiding_behind_a_scroll(self) -> None:
         """The FAQ pages settled this: a scroll with no focus stop is a barrier."""
 

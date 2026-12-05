@@ -5925,13 +5925,15 @@ Rules for editing:
 
       /* A quotation is a block the body hands over to someone else, so it takes
          the system's card treatment rather than the accent rail this system
-         does not draw: its own surface inside a soft 2px border. */
+         does not draw: its own surface inside a soft 2px border.  The text
+         stays upright: the articles mostly use a blockquote as a callout box
+         ("Course at a glance:" and its list), and a whole box of italics read
+         poorly (owner feedback 2026-12-05). */
       .prose blockquote {
         background: var(--card);
         border: var(--border-soft);
         border-radius: var(--radius-media);
         color: var(--ink);
-        font-style: italic;
         padding: var(--space-3) var(--space-4);
       }
 
