@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Versioned pre-push gate (installed by `make hooks` / `scripts/ci.py setup`).
+# Versioned pre-push gate (installed by `scripts/ci.py install-git-hooks` / `setup`).
 # Blocks a push to main that would fail the fast CI checks. Do not bypass it
 # with --no-verify: CI cancels the run on the same failures and blocks deploys.
 set -euo pipefail

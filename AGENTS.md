@@ -7,12 +7,12 @@ here.
 - `_docs/PROCESS.md` owns the issue lifecycle and who may commit. `_docs/specs/`
   is the product and architecture authority.
 - Use `uv`, or the `uv`-backed Make targets, for every Python command.
-- Pre-push gate: `.githooks/pre-push` runs the fast CI checks (ruff
+- Pre-push gate: `scripts/githooks/pre-push` runs the fast CI checks (ruff
   `check` and `format --check`, mypy, `makemigrations --check`,
   `manage.py check`, the quality contract, and the deploy "Lint and Django
   checks" step) before any push to `main`, and blocks the push if one fails.
-  Install it once per clone with `make hooks` (`scripts/ci.py setup` does it
-  too); it lives in the shared git config, so it covers every worktree. Never
+  Install it once per clone with `uv run python scripts/ci.py install-git-hooks`
+  (`scripts/ci.py setup` does it too); it lives in the shared git config, so it covers every worktree. Never
   push with `--no-verify`, never loosen a rule or skip a check to get past it:
   a failing quality job cancels the whole CI run and blocks the deploy. Check
   out the commit you push and keep the tracked tree clean. The gate does not

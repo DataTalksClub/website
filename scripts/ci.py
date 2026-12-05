@@ -77,6 +77,8 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "scripts/build_local_review_db.py",
     "scripts/capture_screenshots.py",
     "scripts/check_database_portability.py",
+    "scripts/prepush_gate.py",
+    "scripts/install_git_hooks.py",
     "scripts/render_course_platform_inventory.py",
     "scripts/verify_course_platform_adoption.py",
     "scripts/sync_course_platform.py",

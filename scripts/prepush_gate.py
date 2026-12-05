@@ -5,7 +5,7 @@ Commits pushed straight to main that fail ruff, mypy, ``makemigrations
 job cancel the whole run (``ci-gate`` fails) and the deploy workflow's
 ``Lint and Django checks`` step fail, which blocks the release for that SHA.
 This gate runs the same commands locally so such a commit never leaves the
-machine.  It is the ``.githooks/pre-push`` hook's only logic.
+machine.  It is the ``scripts/githooks/pre-push`` hook's only logic.
 
 The checks run against the working tree, so the pushed commit must be ``HEAD``
 with no uncommitted tracked changes; anything else would verify code that is not

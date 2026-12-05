@@ -1,7 +1,7 @@
-"""Point this repository's Git at the versioned ``.githooks`` directory.
+"""Point this repository's Git at the versioned ``scripts/githooks`` directory.
 
 ``core.hooksPath`` lives in the repository's shared config, so one install
-covers the main checkout and every linked worktree.  Run through ``make hooks``
+covers the main checkout and every linked worktree.  Run through ``scripts/ci.py install-git-hooks``
 and ``scripts/ci.py setup``.
 """
 
@@ -11,7 +11,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-HOOKS_DIRECTORY = ".githooks"
+HOOKS_DIRECTORY = "scripts/githooks"
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 

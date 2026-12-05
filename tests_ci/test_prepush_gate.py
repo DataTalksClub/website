@@ -94,7 +94,7 @@ def test_the_real_quality_contract_loads() -> None:
 
 
 def test_the_hook_is_versioned_executable_and_calls_the_gate() -> None:
-    hook = ROOT / ".githooks" / "pre-push"
+    hook = ROOT / "scripts" / "githooks" / "pre-push"
     assert os.access(hook, os.X_OK)
     text = hook.read_text(encoding="utf-8")
     assert "scripts.prepush_gate" in text
@@ -102,8 +102,8 @@ def test_the_hook_is_versioned_executable_and_calls_the_gate() -> None:
 
 
 def test_installer_points_git_at_the_versioned_hooks(tmp_path: Path) -> None:
-    (tmp_path / ".githooks").mkdir()
-    (tmp_path / ".githooks" / "pre-push").write_text("#!/bin/sh\n")
+    (tmp_path / "scripts" / "githooks").mkdir(parents=True)
+    (tmp_path / "scripts" / "githooks" / "pre-push").write_text("#!/bin/sh\n")
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
 
     install_git_hooks.install(tmp_path)
@@ -115,12 +115,11 @@ def test_installer_points_git_at_the_versioned_hooks(tmp_path: Path) -> None:
         capture_output=True,
         text=True,
     ).stdout.strip()
-    assert configured == ".githooks"
-    assert os.access(tmp_path / ".githooks" / "pre-push", os.X_OK)
+    assert configured == "scripts/githooks"
+    assert os.access(tmp_path / "scripts" / "githooks" / "pre-push", os.X_OK)
 
 
-def test_setup_and_make_install_the_hook() -> None:
+def test_setup_installs_the_hook_and_agents_document_it() -> None:
     assert "install_git_hooks.py" in (ROOT / "scripts/ci.py").read_text(encoding="utf-8")
-    assert "hooks:" in (ROOT / "Makefile").read_text(encoding="utf-8")
     agent_notes = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
-    assert "pre-push gate" in agent_notes.lower() and "make hooks" in agent_notes
+    assert "pre-push gate" in agent_notes.lower() and "install-git-hooks" in agent_notes

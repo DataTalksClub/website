@@ -399,6 +399,9 @@ module = [
     "courses.wrapped_statistics.events",
     "courses.wrapped_statistics.share",
     "courses.tests.test_wrapped_share",
+    # Pre-push gate (Hub intake b3b71dc7).
+    "scripts.prepush_gate",
+    "scripts.install_git_hooks",
 ]
 ignore_errors = false
 
