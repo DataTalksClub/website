@@ -1387,6 +1387,34 @@ Rules for editing:
         gap: 0.1rem;
       }
 
+      /* The account menu's theme switch: a menu row like its link siblings,
+         with the masthead pill's half-filled contrast glyph in front and the
+         current state at the row's end. */
+      .user-menu-theme-toggle {
+        background: transparent;
+        border: 0;
+        cursor: pointer;
+        font: inherit;
+        font-size: 0.92rem;
+        gap: var(--space-2);
+        text-align: left;
+        width: 100%;
+      }
+
+      /* The glyph itself is the masthead pill's (.masthead .theme-toggle .dot,
+         which this row also matches); the row only keeps it round and fixed. */
+      .user-menu-theme-toggle .dot {
+        border-radius: var(--radius-pill);
+        flex: none;
+      }
+
+      .user-menu-theme-state {
+        color: var(--muted);
+        font-size: 0.8rem;
+        font-weight: 700;
+        margin-inline-start: auto;
+      }
+
       /* Until the full link row takes over at 69rem the actions sit with Menu at
          the right end, not centred between the brand and Menu. */
       @media (max-width: 68.99rem) {

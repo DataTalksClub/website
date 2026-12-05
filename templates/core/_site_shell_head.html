@@ -20,6 +20,7 @@
 {% url 'studio:home' as studio_home_url %}
 {% url 'account_settings' as account_settings_url %}
 {% url 'account_logout' as account_logout_url %}
+{% url 'update_account_toggle' as account_toggle_url %}
 <a class="skip-link" href="#main-content">Skip to content</a>
 <script>
   (function () {
@@ -175,7 +176,8 @@
 
           A signed-in member keeps the same preference on their account instead
           (LearnerProfile.dark_mode, rendered into the body element server-side), and
-          changes it in Account settings › Display preferences.  One control per
+          changes it from the account menu's "Dark mode" row below, or in Account
+          settings › Display preferences; both write that one account field.  One store per
           visitor, one place the preference lives: the pill can never write a
           browser value that disagrees with the account it is signed in to.
         {% endcomment %}
@@ -233,6 +235,27 @@
               {% endif %}
               {% if can_access_studio and studio_home_url %}
                 <a class="nav-link user-menu-item" href="{{ studio_home_url }}">Studio</a>
+              {% endif %}
+              {% comment %}
+                The signed-in theme switch.  It writes the same account
+                preference as Account settings › Display preferences (the
+                update_account_toggle endpoint, field dark_mode), so the menu
+                is a shortcut to that one store, never a second one.  The label
+                stays "Dark mode" and aria-pressed carries the state; the
+                script in core/_site_shell_foot.html posts it and repaints.
+              {% endcomment %}
+              {% if account_toggle_url %}
+                <button
+                  id="account-theme-toggle"
+                  class="nav-link user-menu-item user-menu-theme-toggle theme-toggle"
+                  type="button"
+                  data-toggle-url="{{ account_toggle_url }}"
+                  aria-pressed="{{ DARK_MODE|yesno:'true,false' }}"
+                >
+                  <span class="dot" aria-hidden="true"></span>
+                  <span class="user-menu-theme-label">Dark mode</span>
+                  <span class="user-menu-theme-state" aria-hidden="true">{{ DARK_MODE|yesno:'On,Off' }}</span>
+                </button>
               {% endif %}
               {% if account_logout_url %}
                 <a class="nav-link user-menu-item" href="{{ account_logout_url }}">Logout</a>

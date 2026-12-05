@@ -37,8 +37,66 @@
       if (label) {
         label.textContent = isDark ? 'Light' : 'Dark';
       }
+      var menuToggle = document.getElementById('account-theme-toggle');
+      if (menuToggle) {
+        menuToggle.setAttribute('aria-pressed', isDark ? 'true' : 'false');
+        var state = menuToggle.querySelector('.user-menu-theme-state');
+        if (state) {
+          state.textContent = isDark ? 'On' : 'Off';
+        }
+      }
+      /* Account settings' own switch, when the menu changed the theme on
+         that page, so the two never disagree on screen. */
+      var settingsSwitch = document.getElementById('id_dark_mode');
+      if (settingsSwitch) {
+        settingsSwitch.checked = isDark;
+      }
     }
     window.applyDarkModePreference = apply;
+
+    /* Signed in only: the account menu's "Dark mode" switch.  It posts the
+       same account preference the settings page's switch does, and paints the
+       server's answer, never the request. */
+    var accountToggle = document.getElementById('account-theme-toggle');
+    if (accountToggle) {
+      accountToggle.addEventListener('click', function () {
+        if (accountToggle.getAttribute('aria-busy') === 'true') {
+          return;
+        }
+        var next = body.getAttribute('data-dark-mode') !== 'true';
+        var formData = new FormData();
+        formData.append('field', 'dark_mode');
+        formData.append('value', next ? 'true' : 'false');
+        accountToggle.setAttribute('aria-busy', 'true');
+        fetch(accountToggle.getAttribute('data-toggle-url'), {
+          method: 'POST',
+          headers: {
+            'X-CSRFToken': (document.getElementById('csrf-token') || {}).value || '',
+            'X-Requested-With': 'XMLHttpRequest'
+          },
+          body: formData
+        })
+          .then(function (response) {
+            var type = response.headers.get('content-type') || '';
+            if (!response.ok || type.indexOf('application/json') === -1) {
+              throw new Error('Theme update failed');
+            }
+            return response.json();
+          })
+          .then(function (data) {
+            apply(Boolean(data.value));
+            /* Same browser copy settings_toggles.js keeps, so signing out
+               does not flip the theme; a denied store is not a failed save. */
+            try {
+              localStorage.setItem('darkMode', String(Boolean(data.value)));
+            } catch (e) {}
+          })
+          .catch(function () {})
+          .finally(function () {
+            accountToggle.removeAttribute('aria-busy');
+          });
+      });
+    }
 
     if (!toggle) {
       return;

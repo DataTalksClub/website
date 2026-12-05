@@ -50,10 +50,13 @@ class AccountSettingsThemeAssetTests(SimpleTestCase):
 
         # Pre-paint: the stored value is applied only for a signed-out visitor.
         self.assertIn("data-authenticated') !== 'true'", head)
-        # The pill, and therefore every localStorage read and write in the shell
-        # script, exists only for a signed-out visitor.
+        # The pill exists only for a signed-out visitor, and the shell script
+        # reads the browser key only once it has found that pill.  The signed-in
+        # account-menu switch posts to the account and never reads the key.
         self.assertIn("{% if not user.is_authenticated %}", head)
-        self.assertNotIn("data-toggle-url", shell)
+        guard = shell.index("if (!toggle) {")
+        self.assertGreater(shell.index("localStorage.getItem('darkMode')"), guard)
+        self.assertEqual(shell.count("localStorage.getItem"), 1)
 
 
 class AccountSettingsAuthViewTestCase(AccountSettingsViewTestBase):
@@ -168,6 +171,35 @@ class AccountSettingsOverviewViewTestCase(AccountSettingsViewTestBase):
             f'data-toggle-url="{reverse("update_account_toggle")}"',
             body,
         )
+
+    def test_the_account_menu_offers_a_dark_mode_switch_on_the_account(self):
+        """Owner feedback: switch light/dark quickly from the account dropdown.
+
+        The row writes the same account field as Display preferences, and its
+        pressed state is the served theme, so it never disagrees with the page.
+        """
+
+        self.client.force_login(self.user)
+        toggle_url = reverse("update_account_toggle")
+
+        light = self.client.get(reverse("home")).content.decode()
+        panel = light[light.index('class="mobile-nav-panel user-menu-panel"') :]
+        panel = panel[: panel.index("</details>")]
+        self.assertIn('id="account-theme-toggle"', panel)
+        self.assertIn(f'data-toggle-url="{toggle_url}"', panel)
+        self.assertIn('aria-pressed="false"', panel)
+        self.assertIn(">Dark mode</span>", panel)
+        self.assertLess(panel.index("account-theme-toggle"), panel.index(">Logout</a>"))
+
+        self.client.post(toggle_url, {"field": "dark_mode", "value": "true"})
+        dark = self.client.get(reverse("home")).content.decode()
+        toggle_start = dark.index('id="account-theme-toggle"')
+        self.assertIn('aria-pressed="true"', dark[toggle_start : dark.index(">", toggle_start)])
+
+        self.client.logout()
+        signed_out = self.client.get(reverse("home")).content.decode()
+        self.assertNotIn('id="account-theme-toggle"', signed_out)
+        self.assertIn('id="dark-mode-toggle"', signed_out)
 
     def test_the_settings_page_can_apply_a_theme_without_a_masthead_pill(self):
         """The shared apply hook must not be gated on the pill that page lacks.
