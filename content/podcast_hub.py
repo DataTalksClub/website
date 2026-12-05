@@ -176,7 +176,6 @@ def _event_episodes() -> dict[str, EventEpisode]:
     return found
 
 
-
 def episode_date(record: dict[str, Any], events: _EventIndex) -> date | None:
     """The episode's publication date, else the day its podcast event was recorded."""
 
