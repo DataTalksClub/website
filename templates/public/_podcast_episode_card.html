@@ -11,7 +11,9 @@
     the card draws only its title.  Off the rail (the homepage) those facts
     have nowhere else to go, so the title is followed by the line the rail
     would have carried: "Season 25 · Episode 9 · Oct 13".  Title first, meta
-    second, like every card on the site.  Neither draws the length.
+    second, like every card on the site.  Neither draws the length.  Off the
+    rail the episode's description follows, clamped to two lines like the
+    article card beside it on the homepage.
   * `thumb_loading` — "eager" for a card above the fold, otherwise lazy.
 
   The card's rules live in `templates/core/_design_system.html` (`.event-item`
@@ -33,6 +35,9 @@
             · <time datetime="{{ item.date|date:'Y-m-d' }}">{{ item.short_date }}</time>
           {% endif %}
         </p>
+        {% if episode.description %}
+          <p class="archive-summary">{{ episode.description }}</p>
+        {% endif %}
       {% endif %}
       {% if item.guests %}
         <p class="person-chips event-item-speakers">
