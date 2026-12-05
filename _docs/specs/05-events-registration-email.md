@@ -216,6 +216,12 @@ does not identify a contact and cannot change status. Newsletter attribution and
 use opaque, recipient- and purpose-scoped, expiring, replay-safe tokens; raw email addresses are
 never placed in URLs or logs.
 
+Amended 2026-12-06: assumed (legacy/imported) contacts are now asked to confirm in every email
+and on the site, and those who never confirm and show no engagement are eventually removed from
+the newsletter. The silent upgrade above still sends nothing. See
+[Email verification and list quality](email-verification-and-list-quality.md) and the dated
+amendment in [open decisions §21](open-decisions.md).
+
 ## Relay-owned email templates
 
 Relay is the canonical template catalog, validator, renderer, and sender-policy owner. It owns one

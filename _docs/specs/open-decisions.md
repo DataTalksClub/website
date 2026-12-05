@@ -370,3 +370,35 @@ These rules supersede the older #227 acceptance wording that required a Slack to
 event lifecycle mail as mandatory, required explicit marketing opt-in at account signup, or made
 legacy email verification a prerequisite for newsletter delivery. #227 remains an implementation
 issue; no application or provider mutation is implied by this decision.
+
+### 2026-12-06 owner amendment: verification for all contacts and list quality
+
+Recorded from the owner's voice note of 2026-12-06. The 2026-08-27 decision above stays as
+history; where they differ, this amendment wins. The full plan, states, schedule and copy are in
+[Email verification and list quality](email-verification-and-list-quality.md); tracked in #594.
+
+- New sign-ups confirm their email (unchanged). Accounts imported from CMP whose address CMP
+  confirmed by a click, or whose CMP allauth address was verified, are not asked again. CMP's
+  2026-10-24 backfill of `email_confirmed` on the 2026-08-25 bulk import is not a click; those
+  addresses start as assumed unless the owner rules otherwise.
+- Legacy/imported contacts are now called `assumed`. They stay sendable for the newsletter as
+  before, but are asked to confirm: by a prompt on the website when signed in, and by a line at the
+  top of every email we send them, with a confirm button.
+- The silent upgrade stays: an identifiable interaction moves an address from assumed to verified
+  without sending an email. "Logged-in interaction" now counts only when the signed-in account
+  holds that exact address as verified. A recipient-specific link click still counts.
+- "Does not send another email" now applies only to the silent upgrade. Assumed contacts do receive
+  the in-mail prompt and, after a passive period, a few explicit confirmation campaigns.
+- Verification is still not a delivery prerequisite during the passive period and the campaigns.
+  After a final notice, addresses that never confirmed and show no engagement are removed from the
+  newsletter: suppressed in Relay with a reason, never erased, and resubscribed if they confirm
+  later. Course mail is not affected by this removal.
+- The personal verification email keeps no optional unsubscribe. The explicit confirmation
+  campaigns are newsletter bulk mail and carry the normal unsubscribe link and one-click header.
+- "Legacy/imported contacts bypass this sequence" means only that an import never triggers
+  verification or Slack emails by itself. Slack access requires a verified address for everyone,
+  per [Slack invite approval](slack-invite-approval.md).
+- The verification email and the course registration confirmation ask the recipient to reply with
+  "Got it", move the email to Primary in Gmail, and click the confirm button.
+
+Open questions for the owner are listed at the end of the plan document.

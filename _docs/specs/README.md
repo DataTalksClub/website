@@ -107,6 +107,7 @@ flowchart LR
 - [08 - AWS development deployment and Terraform](08-aws-development-terraform.md)
 - [09 - Migration, rollout, and roadmap](09-migration-rollout-roadmap.md)
 - [10 - Verification strategy](10-verification-strategy.md)
+- [Email verification and list quality](email-verification-and-list-quality.md)
 - [Open decisions](open-decisions.md)
 
 The implemented local/CI and deployed-engine boundary is recorded in
