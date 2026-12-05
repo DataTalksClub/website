@@ -6,6 +6,7 @@ import json
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import Any
 from unittest.mock import patch
 
 import requests
@@ -67,9 +68,11 @@ class RendererClientTests(SimpleTestCase):
             (_Response(200, b"<html>"), "renderer_error"),
         ]
         for outcome, code in cases:
-            kwargs = {"side_effect": outcome} if isinstance(outcome, Exception) else {}
-            if not kwargs:
-                kwargs = {"return_value": outcome}
+            kwargs: dict[str, Any] = (
+                {"side_effect": outcome}
+                if isinstance(outcome, Exception)
+                else {"return_value": outcome}
+            )
             with self.subTest(code=code), patch("core.banner_generator.requests.post", **kwargs):
                 with self.assertRaises(BannerGeneratorError) as raised:
                     render_png("t", {}, width=10, height=10)

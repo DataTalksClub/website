@@ -91,9 +91,11 @@ class EventPicturesTests(TestCase):
         )
 
     def _stored(self) -> bytes:
-        return bytes(
-            EventOperatorConfig.objects.get(event__public_id=self.event["public_id"]).banner_image
-        )
+        stored = EventOperatorConfig.objects.get(
+            event__public_id=self.event["public_id"]
+        ).banner_image
+        assert stored is not None
+        return bytes(stored)
 
     def test_the_api_renders_every_variant_and_stores_the_card(self) -> None:
         with patch("content.speaker_pictures.render_png", return_value=RENDERED) as render:
