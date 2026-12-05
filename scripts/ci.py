@@ -49,6 +49,9 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/wrapped_statistics/events.py",
     "courses/wrapped_statistics/share.py",
     "courses/tests/test_wrapped_share.py",
+    # The one share-to-X helper (x.com post intent, course share text).
+    "courses/share_links.py",
+    "courses/tests/test_share_links.py",
     "accounts/tests/test_unconfigured_provider.py",
     # Certificates intake aa1a414f: per-course templates and generation.
     "courses/admin/certificate.py",

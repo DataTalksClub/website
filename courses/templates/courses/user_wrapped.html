@@ -315,10 +315,8 @@
               {% if share_url %}
                 <p class="wrapped-share-url"><a href="{{ share_url }}">{{ share_url }}</a></p>
                 <div class="wrapped-actions">
-                  {% with share_text=twitter_text|urlencode share_link=share_url|urlencode %}
-                    {% with twitter_share_url="https://twitter.com/intent/tweet?text="|add:share_text|add:"&url="|add:share_link %}
-                      {% include "core/_button.html" with href=twitter_share_url label="Share on Twitter" variant="secondary" compact=True target="_blank" rel="noopener noreferrer" %}
-                    {% endwith %}
+                  {% include "core/_button.html" with href=x_share_url label="Share on X" variant="secondary" compact=True target="_blank" rel="noopener noreferrer" %}
+                  {% with share_link=share_url|urlencode %}
                     {% with linkedin_share_url="https://www.linkedin.com/sharing/share-offsite/?url="|add:share_link %}
                       {% include "core/_button.html" with href=linkedin_share_url label="Share on LinkedIn" variant="secondary" compact=True target="_blank" rel="noopener noreferrer" %}
                     {% endwith %}

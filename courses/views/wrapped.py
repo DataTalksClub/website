@@ -6,6 +6,8 @@ from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 
+from courses.share_links import x_share_url
+
 from courses.wrapped_statistics.share import (
     active_share,
     create_share,
@@ -25,6 +27,7 @@ from courses.views.wrapped_context import (
     visible_wrapped_statistics,
     wrapped_page_context,
     wrapped_page_display_name,
+    wrapped_twitter_text,
 )
 
 
@@ -125,8 +128,12 @@ def _member_share_context(request: HttpRequest, year: int, user_wrapped) -> dict
     share = active_share(request.user, year)
     context["can_manage_share"] = True
     if share is not None:
-        context["share_url"] = request.build_absolute_uri(
+        share_url = request.build_absolute_uri(
             reverse("wrapped_shared", args=[year, share.token])
+        )
+        context["share_url"] = share_url
+        context["x_share_url"] = x_share_url(
+            wrapped_twitter_text(year, user_wrapped), share_url
         )
     return context
 
