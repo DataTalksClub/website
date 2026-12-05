@@ -381,6 +381,8 @@ PRODUCTION_IMPORT_PYTHON: Final = (
     "scripts/prod/event_pictures.py",
     # Reviewed event backfill (pictures, fields, sponsors) from a staged manifest.
     "scripts/prod/import_event_backfill.py",
+    # Reviewed event -> course cohort mapping and website Q&A move (2026-12-05).
+    "scripts/prod/import_event_cohorts.py",
     # Academy sessions (Hireable With AI series, Zoom links) from the synced content repo.
     "scripts/prod/import_academy_sessions.py",
     # Newsletter audience merge: CMP + Mailchimp + Relay + website consent.

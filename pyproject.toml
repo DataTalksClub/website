@@ -262,6 +262,7 @@ module = [
     "courses.tests.test_course_catalog_feedback",
     "scripts.tests.test_import_event_duplicate_merges",
     "scripts.prod.import_event_backfill",
+    "scripts.prod.import_event_cohorts",
     "scripts.tests.test_import_event_backfill",
     "scripts.tests.test_import_events_yaml",
     "scripts.prod.import_academy_sessions",

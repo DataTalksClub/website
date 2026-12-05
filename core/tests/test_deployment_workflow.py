@@ -204,7 +204,9 @@ HISTORICAL_WORKFLOW_SHA256 = "d6730d36c41866adcfd933ef733132e26ea67d292ddd0334ca
 # strict mypy (configuration only, no dependency change).
 # The daily operator application digest enrolls its job, model, command and
 # test in strict mypy (configuration only, no dependency change).
-STUDIO_COURSES_PYPROJECT_SHA256 = "fd88681c1eb709046a9f28d55b9b527ef058fe0bbf5863fcd0800cdd4349c818"
+# The event-cohort ingest enrolls scripts.prod.import_event_cohorts in strict
+# mypy (configuration only, no dependency change).
+STUDIO_COURSES_PYPROJECT_SHA256 = "c79c5a8f049e8540c87dc148bf05fce7781211192bebba63264e776edad0a3e5"
 # Issue #456's cb v0.5.28 pin bump moved the lock one advisory step
 # (urllib3 2.7.0 -> 2.8.0). Issue #462's v0.5.29 pin bump changes only the
 # community-base entry (tag and commit 22d5fcd0); the reviewed remediation
