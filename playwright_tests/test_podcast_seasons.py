@@ -554,15 +554,16 @@ def test_genai_pilots_episode_answers_at_its_canonical_only(page: Page, live_ser
         f"https://datatalks.club{canonical_path}",
     )
 
-    # No older URL shape is routed: the flat .html, flat and stable-id forms 404.
-    for unavailable_path in (
+    # The retired flat and fused shapes the old static site served redirect in one
+    # hop to the canonical; they never answer 200 at the old address.
+    for retired_path in (
         "/podcast/s24e04-from-genai-pilots-to-production.html",
         "/podcast/s24e04-from-genai-pilots-to-production",
         "/podcast/s24e04/from-genai-pilots-to-production",
         "/podcast/s24e04",
     ):
         for method in (page.request.get, page.request.head):
-            unavailable = method(f"{origin}{unavailable_path}", max_redirects=0)
-            assert unavailable.status == 404
-            assert "location" not in unavailable.headers
-            assert '<link rel="canonical"' not in unavailable.text().casefold()
+            retired = method(f"{origin}{retired_path}", max_redirects=0)
+            assert retired.status == 301
+            assert retired.headers["location"] == canonical_path
+            assert '<link rel="canonical"' not in retired.text().casefold()
