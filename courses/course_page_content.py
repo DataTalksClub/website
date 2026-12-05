@@ -14,8 +14,6 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
-from courses.models.cohort import DeliveryMode
-
 
 @dataclass(frozen=True, slots=True)
 class CourseSpec:
@@ -37,57 +35,6 @@ def family_date_span(start: Any, end: Any) -> str:
     if start.strftime("%Y") == end.strftime("%Y"):
         return f"{start.strftime('%b %-d')} — {end.strftime(FAMILY_DATE_FORMAT)}"
     return f"{start.strftime(FAMILY_DATE_FORMAT)} — {end.strftime(FAMILY_DATE_FORMAT)}"
-
-
-def cohort_delivery_fact(course: Any, *, today: date) -> CourseSpec | None:
-    """Return how and when this cohort runs, as the one fact its dateline leads with.
-
-    The words are the cohort's own record read against ``today``: a self-paced
-    edition says so, a finished one carries the span it ran, and a live cohort
-    starts or has started on the date it names.  Nothing here is a derived
-    length — the calendar span of an edition is not the length of its course —
-    and a cohort the records cannot date draws no fact rather than a guess.
-    """
-
-    if course.delivery_mode == DeliveryMode.SELF_PACED.value:
-        return CourseSpec("Self-paced", "Start anytime")
-    started_on = course.start_date
-    ended_on = course.end_date
-    finished = bool(course.finished) or bool(ended_on and ended_on < today)
-    if finished:
-        if started_on and ended_on:
-            return CourseSpec("Finished", family_date_span(started_on, ended_on))
-        if ended_on:
-            return CourseSpec("Finished", f"Ended {ended_on.strftime(FAMILY_DATE_FORMAT)}")
-        return None
-    if not started_on:
-        return None
-    start = started_on.strftime(FAMILY_DATE_FORMAT)
-    if started_on > today:
-        return CourseSpec("Live cohort", f"Starts {start}")
-    return CourseSpec("Live cohort", f"Started {start}")
-
-
-def cohort_facts(
-    course: Any,
-    *,
-    today: date,
-    registered: int | None = None,
-) -> tuple[CourseSpec, ...]:
-    """Return the facts under the cohort page's title, only the ones the records back.
-
-    When the cohort runs leads; the published registration count follows when the
-    campaign has one.  An empty count is not a fact worth a line: "0 people"
-    reads as a warning.  An undated cohort with no count has no dateline at all.
-    """
-
-    facts: list[CourseSpec] = []
-    delivery = cohort_delivery_fact(course, today=today)
-    if delivery is not None:
-        facts.append(delivery)
-    if registered:
-        facts.append(CourseSpec("Registered", f"{registered} people"))
-    return tuple(facts)
 
 
 @dataclass(frozen=True, slots=True)

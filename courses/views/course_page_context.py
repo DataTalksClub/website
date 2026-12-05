@@ -10,7 +10,6 @@ from content.docs_reader import docs_page
 from content.faq_data import faq_course_for_family_slug, render_faq_answer
 from courses.course_page_content import (
     CourseSpec,
-    cohort_facts,
     course_modules,
     family_edition_rows,
     family_outcome_stats,
@@ -238,11 +237,6 @@ def course_page_context(data: CoursePageData) -> dict:
         "is_module_curriculum": is_module_curriculum,
         "materials_url": materials_url,
         "materials_on_platform": materials_on_platform,
-        "course_facts": cohort_facts(
-            data.course,
-            today=timezone.localdate(),
-            registered=signup_count,
-        ),
         "primary_action": cohort_primary_action(
             registration_wall_blocked=wall_context["registration_wall_blocked"],
             registration_campaign=data.registration_campaign,

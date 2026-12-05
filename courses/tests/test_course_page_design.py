@@ -1,7 +1,7 @@
 """Contracts for the design system course page (issue #179, mockup 6b).
 
-The hero is the course family landing's -- the title, the cohort's own
-dateline, the course's written promise and one primary action -- and the
+The hero is the course family landing's -- the title, the course's written
+promise and one primary action -- and the
 cohort's workspace opens under it with its own navigation row and the Homework
 and Projects tables whose deadlines and states are all readable at once.
 Mockup 6b's centred hero and single module accordion are not part of that
@@ -14,14 +14,12 @@ from datetime import date
 from django.urls import reverse
 
 from courses.course_page_content import (
-    cohort_delivery_fact,
-    cohort_facts,
     course_modules,
     submission_progress,
 )
 from courses.models import (
     Cohort,
-    DeliveryMode,
+    CourseRegistration,
     HomeworkState,
     ProjectState,
     RegistrationCampaign,
@@ -33,61 +31,6 @@ from courses.views.course_primary_action import cohort_primary_action
 
 
 class CoursePageEditorialContentTests(CourseDetailViewTestBase):
-    def test_the_dateline_names_a_live_cohort_by_its_start_and_nothing_derived(self):
-        self.course.start_date = date(2027, 1, 18)
-        self.course.end_date = date(2027, 4, 12)
-
-        facts = cohort_facts(self.course, today=date(2026, 12, 5))
-
-        # The calendar span is not the length of the course, so no week count
-        # is derived from it, and the end date is left to the schedule.
-        self.assertEqual(
-            [(fact.label, fact.value) for fact in facts],
-            [
-                ("Live cohort", "Starts Jan 18, 2027"),
-            ],
-        )
-
-    def test_the_dateline_reads_the_cohort_against_today(self):
-        self.course.start_date = date(2027, 1, 18)
-
-        under_way = cohort_delivery_fact(self.course, today=date(2027, 1, 18))
-
-        self.assertEqual(
-            (under_way.label, under_way.value), ("Live cohort", "Started Jan 18, 2027")
-        )
-
-        # An edition whose end date has passed reads as finished even before
-        # its flag is set, the way the family landing's edition rows do.
-        self.course.end_date = date(2027, 4, 12)
-        finished = cohort_delivery_fact(self.course, today=date(2027, 4, 13))
-
-        self.assertEqual((finished.label, finished.value), ("Finished", "Jan 18 — Apr 12, 2027"))
-
-    def test_a_self_paced_edition_says_so_without_a_date(self):
-        self.course.delivery_mode = DeliveryMode.SELF_PACED.value
-
-        facts = cohort_facts(self.course, today=date(2026, 12, 5))
-
-        self.assertEqual(
-            [(fact.label, fact.value) for fact in facts], [("Self-paced", "Start anytime")]
-        )
-
-    def test_the_published_registration_count_follows_when_there_is_one(self):
-        self.course.start_date = date(2027, 1, 18)
-
-        facts = cohort_facts(self.course, today=date(2026, 12, 5), registered=643)
-
-        self.assertEqual(facts[-1].label, "Registered")
-        self.assertEqual(facts[-1].value, "643 people")
-        # An empty count is not a fact worth a line.
-        self.assertEqual(len(cohort_facts(self.course, today=date(2026, 12, 5), registered=0)), 1)
-
-    def test_an_undated_cohort_draws_no_dateline(self):
-        self.assertIsNone(self.course.start_date)
-
-        self.assertEqual(cohort_facts(self.course, today=date(2026, 12, 5)), ())
-
     def test_modules_number_homework_then_projects_continuously(self):
         modules = course_modules(["a", "b"], ["c"])
 
@@ -203,7 +146,7 @@ class CoursePageRenderTests(CourseDetailViewTestBase):
         # The row wears the design system's own filter pill, one per destination,
         # rather than a pill of this page's own.
         self.assertContains(response, 'class="filter-pill interactive-lift"', count=4)
-        self.assertNotContains(response, "cohort-tab\"")
+        self.assertNotContains(response, 'cohort-tab"')
 
     def test_a_course_row_carries_its_deadline_beside_its_title(self):
         homework = self.homeworks[-1]
@@ -411,31 +354,36 @@ class CoursePageRenderTests(CourseDetailViewTestBase):
         self.assertContains(response, "Questions before you start?")
         self.assertContains(response, 'href="https://example.invalid/course-faq"')
 
-    def test_the_dateline_is_absent_when_the_records_cannot_date_the_cohort(self):
-        self.homeworks_queryset_cleanup()
-
-        response = self.client.get(self.course_url())
-
-        self.assertEqual(response.context["course_facts"], ())
-        self.assertNotContains(response, 'class="course-when"')
-
-    def test_the_dateline_is_read_from_the_cohort_record(self):
+    def test_no_dateline_row_sits_under_the_title(self):
+        """Owner, 2026-12-05: the "Live cohort / Registered" row was not needed."""
         self.course.start_date = date(2027, 1, 18)
-        self.course.end_date = date(2027, 4, 12)
-        self.course.save(update_fields=["start_date", "end_date"])
+        self.course.save(update_fields=["start_date"])
 
         response = self.client.get(self.course_url())
 
-        dateline = re.search(
-            r'<dl class="course-when">(.*?)</dl>', response.content.decode(), re.DOTALL
+        self.assertNotContains(response, 'class="course-when"')
+        self.assertNotIn("course_facts", response.context)
+
+    def test_the_registration_count_sits_beside_the_register_action(self):
+        campaign = RegistrationCampaign.objects.create(
+            slug="test-course", title="Test Course", current_course=self.course
         )
-        self.assertIsNotNone(dateline)
-        assert dateline is not None
-        # One fact, the verified start; no end date and no derived length.
-        self.assertIn("Live cohort", dateline.group(1))
-        self.assertIn("Jan 18, 2027", dateline.group(1))
-        self.assertNotIn("Apr", dateline.group(1))
-        self.assertNotIn("weeks", dateline.group(1))
+        for email in ("a@example.com", "b@example.com"):
+            CourseRegistration.objects.create(campaign=campaign, course=self.course, email=email)
+
+        response = self.client.get(self.course_url())
+
+        actions = re.search(
+            r'<div class="course-actions">(.*?)</div>', response.content.decode(), re.DOTALL
+        )
+        assert actions is not None
+        self.assertIn("Register for the cohort", actions.group(1))
+        self.assertIn('<p class="course-registered">2 people registered</p>', actions.group(1))
+
+    def test_no_registration_count_line_without_registrations(self):
+        response = self.client.get(self.course_url())
+
+        self.assertNotContains(response, 'class="course-registered"')
 
     def test_the_lede_is_the_written_promise_never_a_derived_description(self):
         """The importer fills a required field with a placeholder; it is not copy."""
