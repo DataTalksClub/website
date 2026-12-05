@@ -10,7 +10,8 @@ from core.navigation import group_primary_navigation, public_primary_navigation
 from core.sensitive_query import has_sensitive_query_key
 from core.site_settings import public_announcement
 from core.source_policy import UMAMI_HOSTS, UMAMI_ORIGIN, UMAMI_WEBSITE_ID, umami_public_path
-from courses.models import Cohort, Course
+from courses.models import Cohort, Course, RegistrationCampaign
+from courses.services.registration_campaigns import campaign_family
 
 logger = logging.getLogger(__name__)
 
@@ -137,9 +138,18 @@ def site_context(request: HttpRequest) -> dict[str, Any]:
         and not resolver_match.namespace
         and resolver_match.url_name == "registration_campaign"
     ):
+        # A registration page is its course's registration: the canonical is
+        # the course family page (the register path has no page of its own on
+        # the canonical host), and a campaign that is no family's has none.
         campaign_slug = resolver_match.kwargs.get("campaign_slug")
-        if campaign_slug:
-            canonical_url = f"https://datatalks.club/register/{campaign_slug}"
+        campaign = (
+            RegistrationCampaign.objects.filter(slug=campaign_slug).first()
+            if campaign_slug
+            else None
+        )
+        family = campaign_family(campaign) if campaign is not None else None
+        if family is not None:
+            canonical_url = f"https://datatalks.club/courses/{family.slug}"
     return {
         "umami_script_url": (
             f"{UMAMI_ORIGIN}/script.js"

@@ -231,10 +231,8 @@
         line-height: 1.2;
       }
 
-      .family-card-cta {
-        align-self: flex-start;
+      .family-card-actions {
         margin-top: auto;
-        padding-top: var(--space-2);
       }
 
       /* --- journey: the homepage's own stage cards ----------------------- */
@@ -251,22 +249,6 @@
         object-fit: contain;
       }
 
-      /* The step follows its drawing at the same height in every card,
-         rather than sinking to the card foot under copy of different
-         lengths. */
-      .journey-grid .stage-card-step {
-        margin-top: 0;
-      }
-
-      .journey-grid .stage-card > p {
-        color: var(--body-text);
-        font-size: 0.95rem;
-        margin: 0;
-      }
-
-      .journey-grid .stage-card h3 {
-        font-size: 1.1rem;
-      }
 
       /* --- syllabus: one list on one card -------------------------------- *
        * Modules and projects are the same row: a mono index, then the title,
@@ -441,53 +423,54 @@
         margin-top: var(--space-5);
       }
 
-      .family-proof-more {
-        margin-top: var(--space-4);
-      }
-
+      /* A plain card: the repository name is the title, its link stretched
+         over the whole card; the byline is an ordinary line whose learner
+         link stays reachable above that overlay.  Both keep a 44px target as
+         padding the layout does not see. */
       .family-proof-gallery > .card {
-        gap: var(--space-2);
+        gap: var(--space-1);
+        position: relative;
       }
 
-      /* The repository link is the card's one real anchor: its ::after
-         stretches across the whole card, and the byline link stays reachable
-         above that overlay. */
-      .stretched-card-link .family-proof-repository a::after {
+      .family-proof-card h3 {
+        font-size: 1rem;
+        margin: 0;
+        overflow-wrap: anywhere;
+      }
+
+      .family-proof-card h3 a,
+      .family-proof-byline a {
+        --target: 2.75rem;
+        display: inline-block;
+        margin-block: calc((1lh - var(--target)) / 2);
+        padding-block: calc((var(--target) - 1lh) / 2);
+      }
+
+      .family-proof-card h3 a {
+        color: var(--ink);
+        text-decoration: none;
+      }
+
+      .family-proof-card h3 a::after {
         content: "";
         inset: 0;
         position: absolute;
       }
 
-      .family-proof-repository {
-        font-size: 1rem;
-        font-weight: 800;
-        overflow-wrap: anywhere;
-      }
-
-      .family-proof-repository a {
-        align-items: center;
-        color: var(--ink);
-        display: inline-flex;
-        min-height: 2.75rem;
-        text-decoration: none;
-      }
-
-      .family-proof-repository a:hover,
-      .family-proof-repository a:focus-visible {
+      .family-proof-card h3 a:hover,
+      .family-proof-card h3 a:focus-visible {
         text-decoration: underline;
         text-underline-offset: 0.2em;
       }
 
-      .family-proof-gallery .family-proof-byline {
+      .family-proof-byline {
         color: var(--body-text);
         font-size: 0.9rem;
+        margin: 0;
       }
 
       .family-proof-byline a {
-        align-items: center;
         color: inherit;
-        display: inline-flex;
-        min-height: 2.75rem;
         position: relative;
         z-index: 3;
       }
@@ -555,11 +538,6 @@
           height: 100%;
         }
 
-        .family-register-card .family-card-actions {
-          margin-top: auto;
-          padding-top: var(--space-2);
-        }
-
         .family-close-panel {
           grid-template-columns: minmax(0, 1fr) auto;
         }
@@ -573,7 +551,6 @@
       @media (max-width: 35.99rem) {
         .family-hero-actions .cta,
         .family-card-actions .cta,
-        .family-card-cta,
         .family-proof .cta,
         .family-close-panel .cta {
           justify-content: center;
@@ -857,14 +834,20 @@
                   <li>Build the same hands-on projects for your portfolio</li>
                   <li>No grading, peer review, or certificate</li>
                 </ul>
-                {% if self_paced_cohort %}
-                  {% url 'cohort' course_family.slug self_paced_cohort.identifier as self_paced_url %}
-                  {% include "core/_button.html" with href=self_paced_url label="Start the self-paced course" variant="secondary" classes="family-card-cta" %}
-                {% elif materials_on_platform %}
-                  {% include "core/_button.html" with href=materials_url label="Start module 1" variant="secondary" classes="family-card-cta" %}
-                {% else %}
-                  {% include "core/_button.html" with href=materials_url label="Open the course on GitHub" variant="secondary" classes="family-card-cta" target="_blank" rel="noopener noreferrer" %}
-                {% endif %}
+                {% comment %}
+                  The same action wrapper as the cohort card beside it, so the
+                  two buttons share one height and sit at the card foot.
+                {% endcomment %}
+                <div class="featured-actions family-card-actions">
+                  {% if self_paced_cohort %}
+                    {% url 'cohort' course_family.slug self_paced_cohort.identifier as self_paced_url %}
+                    {% include "core/_button.html" with href=self_paced_url label="Start the self-paced course" variant="secondary" %}
+                  {% elif materials_on_platform %}
+                    {% include "core/_button.html" with href=materials_url label="Start module 1" variant="secondary" %}
+                  {% else %}
+                    {% include "core/_button.html" with href=materials_url label="Open the course on GitHub" variant="secondary" target="_blank" rel="noopener noreferrer" %}
+                  {% endif %}
+                </div>
               </article>
             {% endif %}
           </div>
@@ -940,8 +923,8 @@
           {% if family_gallery_submissions %}
             <div class="card-grid card-grid-2 family-proof-gallery">
               {% for submission in family_gallery_submissions %}
-                <article class="card family-proof-card stretched-card-link interactive-card interactive-lift">
-                  <div class="family-proof-repository">
+                <article class="card family-proof-card interactive-card interactive-lift">
+                  <h3>
                     {% if submission.repository_url %}
                       <a
                         href="{{ submission.repository_url }}"
@@ -951,7 +934,7 @@
                     {% else %}
                       {{ submission.repository_label }}
                     {% endif %}
-                  </div>
+                  </h3>
                   <p class="family-proof-byline">
                     by
                     <a href="{% url 'cohort_leaderboard_score_breakdown' course_slug=course_family.slug cohort_identifier=submission.cohort.identifier enrollment_id=submission.enrollment.id %}">{{ submission.enrollment.display_name }}</a>
@@ -963,7 +946,9 @@
           {% endif %}
           {% if has_learner_projects %}
             {% family_projects_url course_family as family_projects_url %}
-            <a class="band-link family-proof-more" href="{{ family_projects_url }}">Explore all learner projects →</a>
+            <p class="band-more">
+              <a class="band-link" href="{{ family_projects_url }}">Explore all learner projects →</a>
+            </p>
           {% endif %}
         </section>
       {% endif %}

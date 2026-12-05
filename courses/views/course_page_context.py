@@ -443,7 +443,7 @@ FAMILY_FAQ_PREVIEW_LIMIT = 5
 
 #: How many real project submissions the family landing page shows inline
 #: before pointing to the full family project gallery for the rest.
-FAMILY_GALLERY_PREVIEW_LIMIT = 6
+FAMILY_GALLERY_PREVIEW_LIMIT = 4
 
 
 def family_faq_preview(family: Course, *, limit: int = FAMILY_FAQ_PREVIEW_LIMIT) -> tuple:
@@ -575,6 +575,18 @@ def _registered_for_family_offer(
     if latest_start is not None:
         unbound = unbound.filter(created_at__date__gte=latest_start)
     return unbound.exists()
+
+
+def repository_name(label: str) -> str:
+    """The repository's own name from a ``host/owner/name/...`` label.
+
+    A long name has no spaces to wrap at, so a zero-width break after each
+    "-" or "_" lets it wrap there rather than mid-word.
+    """
+
+    parts = [part for part in label.split("/") if part]
+    name = parts[2] if len(parts) >= 3 else parts[-1] if parts else ""
+    return name.replace("-", "-\u200b").replace("_", "_\u200b")
 
 
 def course_family_page_context(family: Course, user) -> dict:
@@ -725,15 +737,9 @@ def course_family_page_context(family: Course, user) -> dict:
             submission.repository_label, submission.repository_url = _repository_identity(
                 submission.github_link
             )
-            # The card names the repository, not the host it lives on.
-            # A repository path has no spaces to wrap at; a zero-width break
-            # after each separator lets a long one wrap at "/" or "_" rather
-            # than mid-word.
-            submission.repository_label = (
-                submission.repository_label.removeprefix("github.com/")
-                .replace("/", "/\u200b")
-                .replace("_", "_\u200b")
-            )
+            # The card names the repository itself -- not the host, the
+            # owner (the byline names the learner) or a /tree/<branch> path.
+            submission.repository_label = repository_name(submission.repository_label)
     # The same family-wide total the outcome strip publishes, written as the
     # journey's stage-3 proof reads it ("1,874 projects"); one count, one
     # queryset, so the two places on the page can never disagree.

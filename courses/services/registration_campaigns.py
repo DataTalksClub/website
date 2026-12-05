@@ -37,6 +37,7 @@ __all__ = [
     "RegistrationCampaignStateError",
     "active_campaign_for_cohort",
     "active_campaigns_for_cohorts",
+    "campaign_family",
     "campaign_slug_in_registration_url",
     "family_registration",
     "next_edition_campaign_for_cohort",
@@ -324,3 +325,22 @@ def open_new_cohort(
             using=using,
         )
         return locked
+
+
+def campaign_family(campaign: RegistrationCampaign) -> Course | None:
+    """The course family a campaign registers for, through the bindings above.
+
+    The cohort it promotes, else a cohort whose ``registration_url`` names it,
+    else the family that shares its slug.  ``None`` for a campaign that is no
+    family's (a verification campaign).
+    """
+
+    promoted = campaign.current_course if campaign.current_course_id is not None else None
+    if promoted is not None and promoted.course_id is not None:
+        return promoted.course
+    for cohort in Cohort.objects.filter(
+        course__isnull=False, registration_url__contains=f"/register/{campaign.slug}"
+    ):
+        if campaign_slug_in_registration_url(cohort.registration_url) == campaign.slug:
+            return cohort.course
+    return Course.objects.filter(slug=campaign.slug).first()
