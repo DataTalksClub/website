@@ -366,7 +366,7 @@ class MainHomepageRoutingTests(TestCase):
                 rendered,
                 "Learn the fundamentals. Build real projects. Share your work.",
             )
-            self.assertContains(rendered, "No active courses right now.")
+            self.assertContains(rendered, "No free courses right now.")
             self.assertNotContains(rendered, "data-featured-course")
             self.assertContains(rendered, '<h2 id="wiki-heading">Wiki</h2>')
 
@@ -1086,6 +1086,31 @@ class HomeQueryBudgetTests(TestCase):
 
         self.assertEqual(len(large), len(small))
         self.assertLessEqual(len(small), 60)
+
+    def test_home_course_states_cost_the_same_however_many_families_exist(self) -> None:
+        """The band's state and facts lines add no query per course family.
+
+        Every family's campaigns are one read and every family's published
+        modules another, so six more families cost what none do.
+        """
+
+        from test_support.course_catalog import make_cohort, make_family
+
+        build_reviewed_catalog()
+        self._home_queries()
+        small = self._home_queries()
+
+        for index in range(6):
+            family = make_family(f"budget-{index}-zoomcamp", f"Budget {index} Zoomcamp")
+            make_cohort(family, 2025)
+            make_cohort(family, 2026)
+        self._home_queries()
+        large = self._home_queries()
+
+        self.assertEqual(len(large), len(small))
+        for table in ("courses_registrationcampaign", "courses_sharedmodule"):
+            with self.subTest(table=table):
+                self.assertEqual(len([sql for sql in large if f'"{table}"' in sql]), 1)
 
 
 class AcademyLinkTests(TestCase):

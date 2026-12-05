@@ -780,6 +780,7 @@ def family_format_label(
     cohorts,
     registration_cohort,
     today,
+    has_published_modules: bool | None = None,
 ) -> str:
     """How a family runs, in words: "Live cohort or self-paced", "Self-paced".
 
@@ -789,6 +790,9 @@ def family_format_label(
     under way, and *self-paced* when an edition is delivered self-paced or the
     materials are reachable (imported module pages or a source repository).
     A family the records cannot place in either says nothing.
+
+    ``has_published_modules`` is that last fact already read, for a caller that
+    has asked it of every family in one query; without it this family is asked.
     """
 
     editions = sorted(cohorts, key=lambda cohort: (cohort.year, cohort.id), reverse=True)
@@ -806,11 +810,15 @@ def family_format_label(
         any(cohort.delivery_mode == DeliveryMode.SELF_PACED.value for cohort in editions)
         or bool(family.github_repo_url)
         or any(cohort.github_repo_url for cohort in editions)
-        or SharedModule.objects.filter(
-            curriculum__course=family,
-            published=True,
-            retired_at__isnull=True,
-        ).exists()
+        or (
+            has_published_modules
+            if has_published_modules is not None
+            else SharedModule.objects.filter(
+                curriculum__course=family,
+                published=True,
+                retired_at__isnull=True,
+            ).exists()
+        )
     )
     formats = [
         words for words, present in (("live cohort", live), ("self-paced", self_paced)) if present

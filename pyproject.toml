@@ -241,6 +241,7 @@ module = [
     "api.tests.staff_credentials",
     "api.tests.test_staff_authority_boundary",
     "courses.services.course_family_identity",
+    "courses.services.course_catalog_cards",
     "accounts.services.email_verification",
     "courses.services.mailchimp_course_tag_import",
     "courses.tests.test_enrollment_error_accessibility",

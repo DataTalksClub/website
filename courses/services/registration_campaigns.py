@@ -21,7 +21,7 @@ case -- finished, with no successor and no campaign -- and it must stay silent.
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
 from community_base.kernel.services import ServiceContext, validate_actor_ref
@@ -36,6 +36,7 @@ __all__ = [
     "FamilyRegistration",
     "RegistrationCampaignStateError",
     "active_campaign_for_cohort",
+    "active_campaigns_for_cohorts",
     "campaign_slug_in_registration_url",
     "family_registration",
     "next_edition_campaign_for_cohort",
@@ -103,12 +104,45 @@ class FamilyRegistration:
         return self.campaign is not None
 
 
+def active_campaigns_for_cohorts(cohorts: Iterable[Cohort]) -> list[RegistrationCampaign]:
+    """Every active campaign bound to any of ``cohorts``, by either binding, in one query.
+
+    The two bindings are the ones the module docstring names: a campaign promoting one
+    of the cohorts now (``current_course``), or one a cohort's own ``registration_url``
+    names.  A surface that lists many families reads them all here once and hands the
+    result to :func:`family_registration`, rather than asking once per family.
+    """
+
+    cohort_ids: set[int] = set()
+    slugs: set[str] = set()
+    for cohort in cohorts:
+        cohort_ids.add(cohort.id)
+        slug = campaign_slug_in_registration_url(cohort.registration_url)
+        if slug:
+            slugs.add(slug)
+    if not cohort_ids:
+        return []
+    return list(
+        RegistrationCampaign.objects.filter(
+            Q(current_course_id__in=cohort_ids) | Q(slug__in=slugs),
+            is_active=True,
+        ).order_by("id")
+    )
+
+
 def family_registration(
     family: Course,
     *,
     editions: Sequence[Cohort] | None = None,
+    campaigns: Sequence[RegistrationCampaign] | None = None,
 ) -> FamilyRegistration:
-    """Return the registration a course family offers, newest edition first."""
+    """Return the registration a course family offers, newest edition first.
+
+    ``campaigns`` is the result of :func:`active_campaigns_for_cohorts` for a set of
+    cohorts that includes this family's editions; a campaign bound to some other
+    family's cohort is simply never looked up.  Without it the family's own campaigns
+    are read here.
+    """
 
     ordered_editions = (
         sorted(editions, key=lambda cohort: (cohort.year, cohort.id), reverse=True)
@@ -117,18 +151,12 @@ def family_registration(
     )
     if not ordered_editions:
         return FamilyRegistration()
-    edition_ids = [cohort.id for cohort in ordered_editions]
     slugs_by_cohort_id = {
         cohort.id: campaign_slug_in_registration_url(cohort.registration_url)
         for cohort in ordered_editions
     }
-    slugs = {slug for slug in slugs_by_cohort_id.values() if slug}
-    campaigns = list(
-        RegistrationCampaign.objects.filter(
-            Q(current_course_id__in=edition_ids) | Q(slug__in=slugs),
-            is_active=True,
-        ).order_by("id")
-    )
+    if campaigns is None:
+        campaigns = active_campaigns_for_cohorts(ordered_editions)
     active_by_course_id: dict[int, RegistrationCampaign] = {}
     active_by_slug: dict[str, RegistrationCampaign] = {}
     for campaign in campaigns:

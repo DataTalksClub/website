@@ -66,7 +66,7 @@ STATUSES: tuple[tuple[str, str], ...] = (
     ("self-paced", "Self-paced"),
 )
 
-#: The catalogue kind (``courses.views.course_list.CatalogCard.kind``) each
+#: The catalogue kind (``courses.services.course_catalog_cards.CatalogCard.kind``) each
 #: status filter value covers.
 STATUS_BY_KIND: Mapping[str, str] = {
     "open_dated": "open",

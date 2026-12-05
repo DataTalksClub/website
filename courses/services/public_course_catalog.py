@@ -79,7 +79,25 @@ def cohort_recency_key(cohort: Cohort) -> tuple[int, date, int]:
     return (cohort.year, cohort.start_date or date.min, cohort.id)
 
 
-def latest_visible_cohort_per_family(*, prefetch_assignments: bool = False) -> dict[str, Cohort]:
+def visible_cohorts(*, prefetch_assignments: bool = False) -> list[Cohort]:
+    """Every visible cohort of a visible family, or none when the read fails.
+
+    The fail-soft read the front door stands on: an empty or unreachable database
+    yields an empty list, and the public page that asked still renders.
+    """
+
+    try:
+        return list(visible_course_list_queryset(prefetch_assignments=prefetch_assignments))
+    except DatabaseError:
+        logger.warning("Course catalogue read failed; rendering an empty catalogue.")
+        return []
+
+
+def latest_visible_cohort_per_family(
+    *,
+    prefetch_assignments: bool = False,
+    cohorts: list[Cohort] | None = None,
+) -> dict[str, Cohort]:
     """Map every visible course family slug to its newest visible cohort.
 
     Returns an empty mapping when the database is empty or unreachable; the callers
@@ -89,15 +107,14 @@ def latest_visible_cohort_per_family(*, prefetch_assignments: bool = False) -> d
     ``core.home_content.course_catalog``) reads the annotations and
     ``build_items`` but never the assignment rows, so assignment prefetches
     stay off by default.  Pass ``prefetch_assignments=True`` when the caller
-    reads ``homework_set``/``project_set`` (the course list does).
+    reads ``homework_set``/``project_set`` (the course list does).  A caller that
+    has already read :func:`visible_cohorts` passes them as ``cohorts`` so the
+    table is not read twice.
     """
 
+    if cohorts is None:
+        cohorts = visible_cohorts(prefetch_assignments=prefetch_assignments)
     latest: dict[str, Cohort] = {}
-    try:
-        cohorts = list(visible_course_list_queryset(prefetch_assignments=prefetch_assignments))
-    except DatabaseError:
-        logger.warning("Course catalogue read failed; rendering an empty catalogue.")
-        return {}
     for cohort in cohorts:
         family_slug = cohort.course.slug
         current = latest.get(family_slug)

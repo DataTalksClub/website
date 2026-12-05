@@ -29,6 +29,7 @@ from content.podcast_hub import hub_episode
 from content.tour_content import homepage_tour_page, tour_page
 from core.home_content import (
     article_dateline,
+    course_band,
     course_catalog,
     featured_course,
     spelled_count,
@@ -144,7 +145,7 @@ def home(request: HttpRequest):
             "featured_cohort_format": featured_entry.delivery_format if featured_entry else "",
             "featured_cohort_summary": featured_entry.promo_summary if featured_entry else "",
             "featured_build_items": featured_entry.build_items if featured_entry else (),
-            "catalog_courses": tuple(entry for entry in catalog if entry is not featured_entry),
+            "catalog_courses": course_band(catalog, featured_entry),
             "course_family_count": len(catalog),
             "course_family_word": spelled_count(len(catalog)),
             "member_stories": homepage_testimonials(),

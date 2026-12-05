@@ -100,12 +100,13 @@ class CourseListOrderingTest(CourseListViewTestBase):
             course_list_response.context["active_courses"][0],
             shared_course,
         )
-        self.assertContains(homepage_response, f'href="{shared_path}"')
         # The catalogue card links to the family page (the one place every card
-        # links, whatever its state) rather than this specific cohort route --
-        # the homepage's own catalogue still links the cohort route directly,
-        # asserted above.
+        # links, whatever its state) rather than this specific cohort route, and
+        # the homepage's course band, which states the same family state, links
+        # the same page.
         self.assertContains(course_list_response, f'href="{family_path}"')
+        self.assertContains(homepage_response, f'href="{family_path}"')
+        self.assertNotContains(homepage_response, f'href="{shared_path}"')
 
     def test_active_and_finished_cards_link_to_the_same_family_route(self):
         """Every card links the same way now: to its family page, no exceptions.

@@ -123,9 +123,34 @@
         font-weight: 700;
       }
 
+      /* A finished family is stated, not advertised: the muted text token
+         instead of the green the open and running states carry. */
+      .course-cohort-finished {
+        color: var(--muted);
+      }
+
       .course-promise {
         color: var(--body-text);
         font-size: 0.88rem;
+      }
+
+      /* The /courses catalogue card's facts line (level · weeks · format), in
+         the same muted weight.  The separator rides the end of each fact, so
+         a wrapped line never starts with a dot; its empty alternative keeps
+         it out of speech. */
+      .course-facts {
+        color: var(--muted);
+        font-size: 0.82rem;
+        font-weight: 600;
+        text-wrap: balance;
+      }
+
+      .course-facts span {
+        white-space: nowrap;
+      }
+
+      .course-facts span:not(:last-child)::after {
+        content: " ·" / "";
       }
 
       .course-link {
@@ -698,7 +723,7 @@
         <div class="shell">
           <div class="band-head">
             <div>
-              <h2 id="courses-heading">Active courses</h2>
+              <h2 id="courses-heading">Free courses</h2>
             </div>
             {% if catalog_courses %}
             <div class="scroller-controls" aria-label="Course catalogue controls">
@@ -800,17 +825,32 @@
             {% for course in catalog_courses %}
               <article class="card course-card stretched-card-link interactive-card interactive-lift">
                 <h3>{{ course.title }}</h3>
-                <p class="course-cohort">{{ course.cohort_label }}</p>
-                <a class="band-link course-link" href="{{ course.public_path }}">View course</a>
+                {% comment %}
+                  The family's state and facts as /courses reads them
+                  (`core.home_content.course_display_state`, `CatalogCard.facts`).
+                  Either line is dropped when the records hold nothing for it.
+                  The link is the family page, where /courses sends every card.
+                {% endcomment %}
+                {% if course.state_label %}
+                  <p class="course-cohort{% if course.display_state == 'finished' %} course-cohort-finished{% endif %}">{{ course.state_label }}</p>
+                {% endif %}
+                {% if course.facts %}
+                  <p class="course-facts">
+                    {% for fact in course.facts %}
+                      <span>{{ fact }}</span>
+                    {% endfor %}
+                  </p>
+                {% endif %}
+                <a class="band-link course-link" href="{{ course.family_path }}">View course</a>
               </article>
             {% endfor %}
           </div>
           {% elif not featured_catalog_entry %}
             {% comment %}
-              The same empty state the courses index shows, so a database with no visible
-              cohort renders a designed page here instead of an empty band.
+              The courses index's empty state in this band's own words, so a database
+              with no visible cohort renders a designed page here instead of an empty band.
             {% endcomment %}
-            <p class="band-note">No active courses right now.</p>
+            <p class="band-note">No free courses right now.</p>
           {% endif %}
           <p class="band-note">Comfortable with Python, SQL and the command line? You're ready.</p>
           <p class="band-note">Missed the start? Every course is open to follow at your own pace.</p>

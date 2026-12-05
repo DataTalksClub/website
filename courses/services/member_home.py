@@ -37,9 +37,10 @@ from courses.models.cohort import Cohort, CourseRegistration, CurriculumFormat, 
 from courses.models.curriculum import Unit, UnitReadState
 from courses.models.homework import Homework, HomeworkState, Submission
 from courses.models.project import Project, ProjectState, ProjectSubmission
+from courses.services.course_catalog_cards import course_family_cards
 from courses.services.registration_campaigns import next_edition_campaign_for_cohort
 from courses.views.course_homeworks import get_homeworks_for_course
-from courses.views.course_list import course_family_cards, prepare_course_list_courses
+from courses.views.course_list import prepare_course_list_courses
 from courses.views.course_projects import get_projects_for_course
 from courses.views.url_utils import canonical_cohort_url_kwargs, cohort_url
 

@@ -138,6 +138,7 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "api/tests/staff_credentials.py",
     "api/tests/test_staff_authority_boundary.py",
     "courses/services/course_family_identity.py",
+    "courses/services/course_catalog_cards.py",
     "scripts/build_luma_event_identities.py",
     "scripts/tests/test_scoring_import_submitted_at.py",
     "course_management/mail_preferences.py",

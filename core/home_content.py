@@ -2,20 +2,32 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from django.core.exceptions import ImproperlyConfigured
+from django.db import DatabaseError
 from django.urls import NoReverseMatch, reverse
+from django.utils import timezone
 
 from content import wiki_reader
 from core.graph_layout import GraphLayout, GraphPoint, ring_layouts
+from courses.services.course_catalog_cards import (
+    CatalogCard,
+    course_catalog_cards,
+    course_family_cards,
+    split_courses_by_status,
+)
 from courses.services.public_course_catalog import (
     cohort_recency_key,
     latest_visible_cohort_per_family,
+    visible_cohorts,
 )
+
+logger = logging.getLogger(__name__)
 
 # Family slug prefix and catalogue title.  The cards used to carry a third value, a
 # short uppercase category pill ("Data Engineering", "LLMs", ...); the owner removed
@@ -92,6 +104,21 @@ class CatalogCourse:
     build_items: tuple[str, ...] = ()
     #: The cohort an editor chose for the homepage's featured panel.
     featured: bool = False
+    #: What a visitor can do with the family right now -- the ``/courses``
+    #: catalogue's own ``CatalogCard.kind`` -- and the short line the homepage
+    #: card says it in.  Both are empty when the state could not be read.
+    state: str = ""
+    state_label: str = ""
+    #: The state that line actually prints -- ``open``, ``running``, ``self_paced`` or
+    #: ``finished`` -- which is what the band is ordered and coloured by.  It can differ
+    #: from ``state``: see :func:`course_display_state`.
+    display_state: str = ""
+    #: The ``/courses`` card's facts line (level, weeks, format): only what the
+    #: family's records hold, so it may be shorter than three or empty.
+    facts: tuple[str, ...] = ()
+    #: The family's own page, which is where ``/courses`` sends every card.  It
+    #: offers the registration the state line names, whichever edition that is.
+    family_path: str = ""
 
     @property
     def start_display(self) -> str:
@@ -99,7 +126,7 @@ class CatalogCourse:
 
         if self.start_date is None:
             return ""
-        return f"{self.start_date:%B} {self.start_date.day}, {self.start_date:%Y}"
+        return _date_display(self.start_date)
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,6 +154,88 @@ def _catalog_order(family: str) -> tuple[int, str]:
     return (len(COURSE_FAMILIES), family)
 
 
+def _date_display(value: date) -> str:
+    """One date format for the whole course band: ``January 11, 2027``."""
+
+    return f"{value:%B} {value.day}, {value:%Y}"
+
+
+# The band's reading order, by the state each card prints: what you can register for,
+# then what is running now, then self-paced families, then finished ones.
+_DISPLAY_STATE_ORDER = {"open": 0, "running": 1, "self_paced": 2, "finished": 3}
+
+
+def course_display_state(card: CatalogCard, today: date) -> tuple[str, str]:
+    """A family's catalogue state as a homepage card prints it: ``(tier, words)``.
+
+    The state itself is ``CatalogCard.kind``, the reading ``/courses`` orders its
+    catalogue by; this words it in the few words a card has room for, and names the
+    tier those words belong to.  A date is printed when the cohort holds one and left
+    out when it does not -- never estimated.
+
+    ``kind == "active"`` means "not flagged finished and not open for registration",
+    which is wider than "running": the flag is set by hand upstream, and a cohort can
+    be listed before it starts.  So the dates the card would print are checked against
+    today first, the way the family page reads its own editions
+    (``courses.course_page_content.family_edition_rows``): an end date already behind
+    us is finished, a start date still ahead is a start, and only what is left is
+    running.  Otherwise the card would say "Running now" over an end date in the past.
+    The tier follows the words, so such a card is also ordered as what it says.
+    """
+
+    cohort = card.cohort
+    finished = ("finished", "Finished \u00b7 materials open")
+    if card.kind == "self_paced":
+        return "self_paced", "Self-paced"
+    if card.kind == "open_undated":
+        return "open", "Next cohort: register now"
+    if card.kind == "open_dated" and cohort.start_date:
+        return "open", f"Starts {_date_display(cohort.start_date)}"
+    if card.kind == "active":
+        if cohort.end_date and cohort.end_date < today:
+            return finished
+        if cohort.start_date and cohort.start_date > today:
+            return "open", f"Starts {_date_display(cohort.start_date)}"
+        if cohort.end_date:
+            return "running", f"Running now \u00b7 ends {_date_display(cohort.end_date)}"
+        return "running", "Running now"
+    return finished
+
+
+def _family_states(cohorts: list[Any]) -> dict[str, CatalogCard]:
+    """Each visible family's ``/courses`` catalogue card, keyed by family slug.
+
+    Built by the catalogue's own functions from cohorts already in memory, at the cost
+    of two queries however many families there are (every family's campaigns, and which
+    families publish modules).  A failed read yields no states at all: the cards then
+    render without their state and facts lines rather than taking the homepage down.
+    """
+
+    if not cohorts:
+        return {}
+    try:
+        course_groups = split_courses_by_status(
+            cohorts,
+            timezone.now(),
+            include_assignments=False,
+        )
+        cards = course_catalog_cards(
+            course_family_cards(course_groups),
+            family_order=_catalog_order,
+        )
+    except DatabaseError:
+        logger.warning("Course state read failed; rendering the catalogue without states.")
+        return {}
+    return {str(card.family.slug): card for card in cards}
+
+
+def _family_path(family_slug: str) -> str:
+    try:
+        return reverse("course_family", args=[family_slug])
+    except NoReverseMatch:
+        return ""
+
+
 def course_catalog() -> tuple[CatalogCourse, ...]:
     """Return one card per visible course family, showing its newest visible cohort.
 
@@ -134,10 +243,19 @@ def course_catalog() -> tuple[CatalogCourse, ...]:
     does not still renders.  Nothing here raises: an empty, partial or unreachable
     database yields a shorter catalogue or none at all, and the homepage renders its
     empty state instead of a 500.
+
+    The cohort-specific values (``public_path``, the counts, the featured panel's copy)
+    describe the family's newest visible cohort.  ``state``, ``state_label``, ``facts``
+    and ``family_path`` describe the family as ``/courses`` does, whose representative
+    edition is the one a visitor can act on -- a running cohort ahead of a newer one
+    that is only announced -- so the two can name different editions.
     """
 
+    cohorts = visible_cohorts()
+    states = _family_states(cohorts)
+    today = timezone.localdate()
     collapsed: dict[str, Any] = {}
-    for family_slug, cohort in latest_visible_cohort_per_family().items():
+    for family_slug, cohort in latest_visible_cohort_per_family(cohorts=cohorts).items():
         current = collapsed.get(family_slug)
         if current is None or cohort_recency_key(cohort) > cohort_recency_key(current):
             collapsed[family_slug] = cohort
@@ -149,6 +267,10 @@ def course_catalog() -> tuple[CatalogCourse, ...]:
             public_path = reverse("cohort", args=[cohort.course.slug, cohort.identifier])
         except NoReverseMatch:
             continue
+        state_card = states.get(family)
+        display_state, state_label = (
+            course_display_state(state_card, today) if state_card else ("", "")
+        )
         catalog.append(
             CatalogCourse(
                 family=family,
@@ -169,9 +291,40 @@ def course_catalog() -> tuple[CatalogCourse, ...]:
                 # prefetch cache and reintroduce one query per family (N+1).
                 build_items=tuple(item.text for item in cohort.build_items.all()),
                 featured=bool(cohort.featured),
+                state=state_card.kind if state_card else "",
+                state_label=state_label,
+                display_state=display_state,
+                facts=state_card.facts if state_card else (),
+                family_path=_family_path(family),
             )
         )
     return tuple(catalog)
+
+
+def course_band(
+    catalog: tuple[CatalogCourse, ...],
+    featured: CatalogCourse | None,
+) -> tuple[CatalogCourse, ...]:
+    """The homepage band's cards: every family but the featured one, in catalogue order.
+
+    The featured cohort has its own panel above the cards.  The rest are ordered by
+    the state each card prints (``display_state``) -- what you can register for, then
+    what is running now, then self-paced families, then finished ones -- and within a
+    tier by the reviewed family order.  That is the ``/courses`` reading order applied
+    to the printed words rather than to ``CatalogCard.kind``, so a cohort whose end
+    date has passed without anyone flagging it finished sorts with the finished ones.
+    A family whose state could not be read goes last.
+    """
+
+    return tuple(
+        sorted(
+            (entry for entry in catalog if entry is not featured),
+            key=lambda entry: (
+                _DISPLAY_STATE_ORDER.get(entry.display_state, len(_DISPLAY_STATE_ORDER)),
+                _catalog_order(entry.family),
+            ),
+        )
+    )
 
 
 def featured_course(catalog: tuple[CatalogCourse, ...]) -> CatalogCourse | None:
