@@ -35,6 +35,14 @@ homepage and one representative public page return successfully. If a GitHub
 environment gate holds a deploy run, report its run link and leave the gate
 unapproved.
 
+## Zero downtime and one-off jobs
+
+The rolling replacement contract every public Coolify app keeps (health gating,
+drain, backward-compatible migrations, threaded serving) and the 2026-12-05
+incident are in `zero-downtime-deploys.md`. Run production imports and other
+long jobs with `deploy/oneoff.sh`, never `docker exec` in the web container: a
+deploy stops that container and kills the job.
+
 ## Worker and durable jobs
 
 Production currently has no worker resource. The web application uses the

@@ -98,6 +98,33 @@ that way since the database cutover, so a row in §2 never carries it.
 
 ---
 
+### Running anything against production
+
+Production imports, syncs and backfills run in their **own container** through
+`deploy/oneoff.sh`, never with `docker exec` in the production web container. A
+process exec'd into web shares its 1 GiB memory limit with Gunicorn (it starves the
+site under load) and is SIGKILLed with exit 137 when the next rolling deploy stops
+that container; both happened on 2026-12-05
+(`_docs/runbooks/zero-downtime-deploys.md`). The runner starts a labelled container
+from the serving image and runtime environment, with its own memory limit and no
+proxy route, so a deploy leaves it running:
+
+```bash
+deploy/oneoff.sh run --name luma-registrants \
+    --input ~/prod/dtc-data/registrants/luma.csv \
+    -- python scripts/prod/import_event_registrants.py \
+       --deployment-target website-production --allow-production-write website-production \
+       --luma-source /oneoff/input/luma.csv
+deploy/oneoff.sh status                 # running / exit code per job
+deploy/oneoff.sh logs <job>             # follow output.log
+```
+
+Each `--input` (file or directory from `~/prod`) is copied to the host and mounted
+read-only at `/oneoff/input/<basename>`; nothing is staged in the repository. A
+command that reads stdin is given its file as an `--input` instead. Short read-only
+checks may still use `docker exec`; anything that writes or runs for more than a
+minute uses the runner.
+
 ## 2. Source index
 
 | # | Source | Sync model | Serving path | Fate |
@@ -1667,8 +1694,8 @@ this order (the forced content sync rewrites every podcast row's public path, an
 podwiki sync then re-resolves its citations against those paths):
 
 ```bash
-uv run --no-sync ssh contabo-a 'sudo docker exec <production-web> python manage.py sync_content --source dtc-content --force'
-uv run --no-sync ssh contabo-a 'sudo docker exec <production-web> python manage.py sync_content --source dtc-podwiki --force'
+deploy/oneoff.sh run --name sync-dtc-content -- python manage.py sync_content --source dtc-content --force
+deploy/oneoff.sh run --name sync-dtc-podwiki -- python manage.py sync_content --source dtc-podwiki --force
 uv run --frozen python scripts/prod/import_tour.py <target>
 ```
 
@@ -2124,8 +2151,8 @@ To bring the served editorial rows up to the source repository by hand, run the 
 **On production, sync straight from GitHub — no checkout, no `--from-disk`:**
 
 ```bash
-uv run --no-sync ssh contabo-a 'sudo docker exec <production-web> python manage.py sync_content --source dtc-content'
-uv run --no-sync ssh contabo-a 'sudo docker exec <production-web> python manage.py sync_content --source dtc-main-site'
+deploy/oneoff.sh run --name sync-dtc-content -- python manage.py sync_content --source dtc-content
+deploy/oneoff.sh run --name sync-dtc-main-site -- python manage.py sync_content --source dtc-main-site
 ```
 
 Without `--from-disk` the engine resolves the default branch's HEAD through the GitHub API,
@@ -2721,16 +2748,17 @@ in `scripts/prod/community_surveys/schema.py`; multi-select cells are split on `
 
 A reviewed, not-yet-public definition (for 2026:
 `~/prod/community-surveys/draft-2026-definition.json`, mode 0600, never copied into the
-repository) reaches the production container on stdin and lands only in
+repository) reaches a one-off production container as a read-only input and lands only in
 `Survey.draft_definition` of an unpublished survey. It never publishes, so the public URL
 stays a 404 and no response can be collected; staff check it at
 `/studio/surveys/<slug>/preview/`, which draws the public take template and stores nothing.
 
 ```
-uv run --no-sync ssh contabo-a 'sudo docker exec -i <production-web> python manage.py \
-    load_survey_draft - --slug community-survey-2026 --edition 2026 \
-    --title "DataTalks.Club community survey 2026" [--apply --allow-production-write]' \
-    < ~/prod/community-surveys/draft-2026-definition.json
+deploy/oneoff.sh run --name survey-draft-2026 \
+    --input ~/prod/community-surveys/draft-2026-definition.json \
+    -- python manage.py load_survey_draft /oneoff/input/draft-2026-definition.json \
+    --slug community-survey-2026 --edition 2026 \
+    --title "DataTalks.Club community survey 2026" [--apply --allow-production-write]
 ```
 
 Dry-run is the default. The report is counts and an outcome only: `create`,

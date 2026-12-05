@@ -31,6 +31,24 @@ what each source is, where it lives, and which script owns it. Read that one to
 understand a source; read this one to run the migration. Where the two disagree,
 this document is the decision and the reference is the thing to correct.
 
+> ### Where a production step runs
+>
+> **Never run an import, sync or backfill with `docker exec` in the production web
+> container.** It shares web's 1 GiB memory limit with Gunicorn and is SIGKILLed
+> (exit 137) when the next rolling deploy stops that container — both happened on
+> 2026-12-05 (`_docs/runbooks/zero-downtime-deploys.md`, incident). Every
+> production step in this document runs through the one-off runner, which starts
+> its own container from the serving image and environment:
+>
+> ```bash
+> deploy/oneoff.sh run --name <step> [--input ~/prod/dtc-data/<file> ...] \
+>     -- python scripts/prod/<importer>.py --deployment-target website-production \
+>        --allow-production-write website-production ...
+> ```
+>
+> Inputs are mounted read-only at `/oneoff/input/<basename>`. Follow with
+> `deploy/oneoff.sh logs <job>`; `deploy/oneoff.sh status` shows exit codes.
+
 Tracked in [#310](https://github.com/DataTalksClub/website/issues/310), which is
 referenced from the production checklist in
 [#309](https://github.com/DataTalksClub/website/issues/309).

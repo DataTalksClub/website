@@ -8,11 +8,11 @@ non-apex hosts such as `dev.datatalks.club` stay blocked from indexing. See the 
 audit §3 row 7 and §6.3–6.4.
 
 After deploying the reviewed application, run from the operator checkout using
-the current production web container name (the minimal runtime has no uv):
+the one-off runner, which uses the serving production image (the minimal runtime has no uv):
 
 ```sh
-uv run --no-sync ssh contabo-a 'sudo docker exec <production-web> python manage.py prepare_public_seo'
-uv run --no-sync ssh contabo-a 'sudo docker exec <production-web> python manage.py prepare_public_seo --apply --allow-production-write'
+deploy/oneoff.sh run --name prepare-public-seo-dry -- python manage.py prepare_public_seo
+deploy/oneoff.sh run --name prepare-public-seo -- python manage.py prepare_public_seo --apply --allow-production-write
 ```
 
 The first command previews counts only. The second uses the typed, revisioned,

@@ -1,0 +1,158 @@
+# Zero-downtime deploys on Coolify
+
+One pattern for every public web app on the Contabo Coolify hosts: the DTC
+website, AI Shipping Labs and Relay. The mechanism (follower, drain hook,
+readiness agent, Traefik labels) is owned by `alexeygrigorev/machine-management`,
+`deployments/coolify-rolling-web.md`. This page is the short contract an app
+repository has to keep so that mechanism stays zero-downtime. AISL and Relay
+mirror it.
+
+## The pattern
+
+1. **Public traffic goes to a native Coolify Application, never a Compose
+   service.** Coolify runs Compose with `--force-recreate`: the old container is
+   stopped before the new one starts, so every Compose deploy is an outage
+   (measured on dev.datatalks.club, below). A native Application starts the
+   replacement beside the current container and stops the old one only after
+   the replacement is healthy. Release validation, migrations and workers may
+   stay in a private Compose resource whose web has `traefik.enable=false`.
+2. **Health gating.** Docker health command type, interval 2 s, timeout 3 s,
+   retries 60, start period 45 s. The command (`/opt/coolify-healthcheck.py`)
+   probes the app's readiness URL (website and Relay: `/health/ready`,
+   AISL: `/ping`). Coolify waits for `healthy` before it removes the old
+   container; a replacement that never becomes healthy is discarded and the
+   old one keeps serving.
+3. **Proxy gating.** Traefik's active health check probes the readiness agent
+   (`:8099/ready`, every 5 s, 3 s timeout), and Traefik only routes to a
+   container Docker reports healthy. Keep the label namespace stable across
+   image-only deploys: two containers advertising one service with different
+   load-balancer settings make Traefik drop the service (2026-11-10: 42 origin
+   503s).
+4. **Drain, then stop.** Before Coolify terminates the old container, the drain
+   hook marks it not-ready and waits 15 s (three proxy intervals) so Traefik
+   withdraws it while in-flight requests finish. Then TERM, with a 45 s stop
+   grace. Gunicorn's `graceful_timeout` (30 s, `gunicorn.conf.py`) must stay
+   below that grace so workers finish their requests instead of being killed.
+5. **Migrations never block the serving release.** The replacement applies its
+   migrations before Gunicorn binds (`./entrypoint.sh web-migrate`), while the
+   old release keeps serving. So every migration must be backward compatible
+   with the release still running (expand, deploy, contract later), and it runs
+   with `lock_timeout=5000` and `statement_timeout=120000`
+   (`core/management/commands/web_bootstrap.py`): a migration that cannot get
+   its lock within 5 s fails the replacement instead of queueing live queries
+   behind it.
+6. **Capacity for health.** Threaded Gunicorn workers (`--threads 4`), so slow
+   page requests leave slots for the health probe. A saturated single backend
+   still fails its Docker check after 60 × 2 s and drops out of Traefik — see
+   the incident below.
+7. **Nothing long-running inside web.** Imports, backfills and other one-off
+   jobs run in their own container (next section). A process started with
+   `docker exec` in web shares web's memory limit and is SIGKILLed (exit 137)
+   when the next deploy stops that container.
+
+## One-off jobs
+
+Website: `deploy/oneoff.sh` (run from a workstation that has `ssh contabo-a`).
+
+```bash
+deploy/oneoff.sh run --name eventbrite-registrants \
+    --input ~/prod/dtc-data/registrants/eventbrite.json \
+    -- python scripts/prod/import_event_registrants.py \
+       --deployment-target website-production --allow-production-write website-production \
+       --eventbrite-source /oneoff/input/eventbrite.json
+deploy/oneoff.sh status
+deploy/oneoff.sh logs website-oneoff-eventbrite-registrants-<timestamp>
+```
+
+It starts `docker run --rm --detach` from the image of the currently serving,
+healthy web container, with that container's runtime environment (copied by
+variable name in memory, never written or printed), on the same network, with
+labels `website.oneoff=true` and `agent.session=<id>` (`--session` or
+`$AGENT_SESSION`), `traefik.enable=false`, its own swap-free memory limit
+(default 2 GiB) and a low CPU weight so it cannot starve web. Inputs are copied
+to the host and mounted read-only at `/oneoff/input/`. Output and the exit code
+stay on the host in `/data/website-oneoff/<job>/out/`. A deploy replaces web
+and leaves the job running. `--target staging` runs against dev.
+
+AISL and Relay: same shape — `docker run --rm` from the serving image, the
+serving container's environment, the app network, a labelled name, its own
+memory limit, no Traefik route.
+
+## Relay newsletter sends and website deploys
+
+Owner rule: if Relay is sending a newsletter, postpone the deploy. For **Relay's
+own** deploys that guard belongs in Relay's release path. A **website** deploy
+does not touch a Relay send:
+
+- Newsletter sends run on Relay's workers against Relay's audience
+  (`accounts/services/newsletter_relay.py`: "Relay owns send-time subscription
+  truth"); the website only pushes consent changes as leased, retried jobs.
+- Relay's delivery callbacks to the website (`/internal/mail/callback`) come
+  from a durable outbox with retries (`relay: mailing/services/client_callbacks.py`),
+  so a rejected callback is redelivered, not lost.
+- The website's boot steps touch Relay only through `import_mail_templates`
+  (website transactional templates, published only when changed) and, on dev
+  only, `sync_relay_schedules` (production sets `RELAY_SYNC_SCHEDULES=false`).
+- The production website worker is a separate resource that the web rollout
+  does not restart.
+
+What a send does depend on is the website **serving**: recipients click through
+to datatalks.club pages and tracking routes. That is what zero-downtime
+deploys protect; a pre-deploy wait would not. Relay has no API that lists
+in-progress campaign sends today; if one is added for Relay's own guard, the
+website's production follower can reuse it.
+
+## Verify
+
+Production acceptance (machine-management): `deployments/verify-coolify-rolling.py
+--app website --url https://datatalks.club/health/ready --deploy`. It samples
+public readiness every ~300 ms across a native redeploy and fails on any
+non-200, and checks the Docker lifecycle order start → healthy → drain → stop.
+
+Any app, by hand: poll a real page and the readiness URL once a second across a
+deploy and count non-200s. The answer must be zero.
+
+```bash
+while sleep 1; do
+  for path in / /health/ready; do
+    printf '%s %s %s\n' "$(date -u +%T)" "$path" \
+      "$(curl -s -o /dev/null -m 10 -w '%{http_code}' "https://datatalks.club$path?zd=$(date +%s)")"
+  done
+done | tee .tmp/zero-downtime-poll.log
+```
+
+## Incident 2026-12-05 (release 20261205-221851-01bef9f)
+
+Times UTC. Traefik access log, VictoriaLogs and Coolify deployment records.
+
+- ~22:10 a registrant import is started with `docker exec` in the production web
+  container. The container sits at its 1 GiB limit; its swap grows from 31 MB to
+  374 MB by 22:35.
+- 22:28:49 a single crawler (one user agent, through CloudFront) starts fetching
+  uncached podcast pages at ~45 req/s against ~10 req/s of capacity. CloudFront
+  gives up after 30 s (5,882 `499`s in ten minutes).
+- 22:31:37 the backlog is full and Traefik's 1 s dials fail: `504` after ~10 s
+  (two stacked retry middlewares, 3 × 3 attempts). 1,383 `504`s.
+- 22:33:37 after 60 × 2 s failed checks Docker marks the old container unhealthy,
+  Traefik drops it, and the service has no server: 376 `503`s until 22:34:16.
+- 22:33:37 → 22:34:23 the replacement (deployment `cxsslmzaljsbbk4vkb6agtdv`,
+  built from 22:31:52) boots, becomes healthy and takes traffic; the old
+  container is drained (22:34:24), sent TERM (22:34:44) and stopped (22:35:17).
+  The exec'd import dies with it (exit 137).
+
+The rolling replacement worked as designed and ended the outage; it was not its
+cause. The causes were a memory-starved single backend (the in-web import) meeting
+a crawler burst. Fixes: the one-off runner, and a crawler rate limit at the edge
+(website routers have none; AISL's `aishl-rate-limit@file` is the model) owned by
+machine-management.
+
+## Dev is not zero-downtime
+
+dev.datatalks.club is served by `website-staging`
+(`wodajblzizrjunwme3ossav3`), a Compose application, because it is the release
+source the production follower promotes from. Each staging deploy stops the
+old web and worker (22:29:56 → 22:30:47 on 2026-12-05), starts the new ones
+(22:30:50) and admits traffic once healthy (22:31:24): about 85 s without a
+dev backend. `start_interval: 2s` in `docker-compose.coolify.yaml` shortens the
+admission part; removing the gap needs a native dev Application fed the same
+way as production (machine-management change).
