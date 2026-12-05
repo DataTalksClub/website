@@ -1,0 +1,8 @@
+{% comment %}
+  The confirmation a Studio form shows after a successful save. The caller
+  passes the sentence: {% include "studio/_saved_notice.html" with message="…" %}
+{% endcomment %}
+<div class="admin-notice admin-notice-success" role="status">
+  <p class="mono-label">Saved</p>
+  <p>{{ message }}</p>
+</div>

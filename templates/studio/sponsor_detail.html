@@ -29,10 +29,7 @@
   {% include "studio/_section_nav.html" %}
 
   {% if saved %}
-    <div class="admin-notice admin-notice-success" role="status">
-      <p class="mono-label">Saved</p>
-      <p>Sponsor saved.</p>
-    </div>
+    {% include "studio/_saved_notice.html" with message="Sponsor saved." %}
   {% endif %}
 
   {% if error_message %}
