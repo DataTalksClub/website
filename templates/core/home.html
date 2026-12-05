@@ -201,12 +201,7 @@
         padding-top: var(--space-2);
       }
 
-      /* --- promises ----------------------------------------------------- */
-
-      .promise-grid {
-        display: grid;
-        gap: var(--space-4);
-      }
+      /* --- sponsors ----------------------------------------------------- */
 
       .sponsor-grid {
         display: grid;
@@ -233,40 +228,6 @@
         .sponsor-grid {
           grid-template-columns: repeat(4, minmax(0, 1fr));
         }
-      }
-
-      .promise {
-        display: grid;
-        gap: 0.15rem;
-        grid-template-columns: auto 1fr;
-        column-gap: var(--space-2);
-        font-size: 0.85rem;
-      }
-
-      /* Drawn, not struck — the 4a mockup's lopsided radius, the same one the
-         climb steps carry, so the two marks on this page were made by the same
-         hand.  Each of the three gets its own rotation of it: three identical
-         wobbles in a row read as a repeated asset rather than as drawing. */
-      .promise-mark {
-        background: var(--indigo-soft);
-        border: var(--border-strong);
-        border-radius: var(--drawn-circle);
-        grid-row: span 2;
-        height: 1.35rem;
-        margin-top: 0.15rem;
-        width: 1.35rem;
-      }
-
-      .promise:nth-child(2) .promise-mark {
-        border-radius: var(--drawn-circle-b);
-      }
-
-      .promise:nth-child(3) .promise-mark {
-        border-radius: var(--drawn-circle-c);
-      }
-
-      .promise h3 {
-        font-size: 0.95rem;
       }
 
       /* --- events ------------------------------------------------------- */
@@ -515,12 +476,6 @@
         }
       }
 
-      @media (min-width: 36rem) {
-        .promise-grid {
-          grid-template-columns: repeat(3, minmax(0, 1fr));
-        }
-      }
-
       /* Tablet tier: the drawing stacks under the words between 36rem and
          56rem, centred and capped near its desktop size; from 56rem, where
          the copy column still holds both actions on one line, it sits beside
@@ -728,7 +683,24 @@
         </div>
       </section>
 
-      <section class="band band-lavender" aria-labelledby="climb-heading">
+      {% if tour_content.hero_intro %}
+        {% comment %}
+          The About page's own one-line definition (the same published record the
+          About page renders), so the homepage states it once, right under the hero.
+        {% endcomment %}
+        <section class="band band-lavender home-what" aria-labelledby="what-heading">
+          <div class="shell">
+            <div class="band-head">
+              <div>
+                <h2 id="what-heading">What is DataTalks.Club?</h2>
+              </div>
+            </div>
+            <p class="about-intro">{{ tour_content.hero_intro }}</p>
+          </div>
+        </section>
+      {% endif %}
+
+      <section class="band band-cream" aria-labelledby="climb-heading">
         <div class="shell">
           <div class="band-head">
             <div>
@@ -740,29 +712,6 @@
             {% include "core/_stage_card.html" with step_index=1 heading="Where do I go from here?" description="I want to learn a new area of data or AI, and tutorials alone won't get me there." illustration_template="core/_home_illustration.html" illustration_variant="stuck" %}
             {% include "core/_stage_card.html" with step_index=2 heading="I’m building, with help along the way" description="I put each lesson into practice, with a community to help when I get stuck." illustration_template="core/_home_illustration.html" illustration_variant="learning" %}
             {% include "core/_stage_card.html" with step_index=3 heading="I built this. What’s next?" description="I’ve built a working project I’m proud of. Now I’m ready for the next one." illustration_template="core/_home_illustration.html" illustration_variant="shipping" %}
-          </div>
-        </div>
-      </section>
-
-      <section class="band band-cream" aria-labelledby="promises-heading">
-        <div class="shell">
-          <h2 id="promises-heading" class="sr-only">How you’ll learn</h2>
-          <div class="promise-grid">
-            <div class="promise">
-              <span class="promise-mark" aria-hidden="true"></span>
-              <h3>Learn by building</h3>
-              <p>Free courses with hands-on homework, peer review, and a leaderboard.</p>
-            </div>
-            <div class="promise">
-              <span class="promise-mark" aria-hidden="true"></span>
-              <h3>Find your people</h3>
-              <p>Ask questions, share what you’re working on, and talk careers in Slack.</p>
-            </div>
-            <div class="promise">
-              <span class="promise-mark" aria-hidden="true"></span>
-              <h3>Learn from practitioners</h3>
-              <p>Join live talks and Q&amp;A sessions, or explore ideas through our podcast.</p>
-            </div>
           </div>
         </div>
       </section>
@@ -971,23 +920,21 @@
 
       {% if tour_content.stats or tour_content.founder_name %}
         {% comment %}
-          What the community is, answered with the About page's own blocks: its
-          one-line introduction, the survey figures and the founder story.  All
-          three are the same published record that page renders, so the homepage
-          states nothing the About page does not, and with no record published
-          (or no database to read one) the whole band is absent.
+          How the community started, answered with the About page's own blocks: the
+          founder's origin line, his quote and the survey figures.  All of them are
+          the same published record that page renders, so the homepage states
+          nothing the About page does not, and with no record published (or no
+          database to read one) the whole band is absent.  The About page's
+          one-line definition sits in its own band under the hero.
         {% endcomment %}
         <section class="band band-lavender home-about" aria-labelledby="about-heading">
           <div class="shell about-grid">
             <div class="band-head about-head">
               <div>
-                <h2 id="about-heading">What is DataTalks.Club?</h2>
+                <h2 id="about-heading">How it started</h2>
               </div>
             </div>
             <div class="about-story">
-              {% if tour_content.hero_intro %}
-                <p class="about-intro">{{ tour_content.hero_intro }}</p>
-              {% endif %}
               {% if tour_content.founder_context %}
                 <p class="about-origin">{{ tour_content.founder_context }}</p>
               {% endif %}

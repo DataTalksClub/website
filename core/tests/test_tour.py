@@ -366,8 +366,18 @@ class HomepageAboutBandTests(PublishedTourPage):
 
     def test_homepage_reuses_the_about_page_intro_figures_and_founder_story(self):
         body = self.body()
-        self.assertIn('<h2 id="about-heading">What is DataTalks.Club?</h2>', body)
-        self.assertIn(self.page["hero_intro"], body)
+        # The definition is its own short band under the hero, read from the
+        # same record; the founder story, quote and figures sit lower, under
+        # a heading that does not repeat it.
+        self.assertIn('<h2 id="what-heading">What is DataTalks.Club?</h2>', body)
+        self.assertIn(f'<p class="about-intro">{self.page["hero_intro"]}</p>', body)
+        self.assertEqual(body.count(self.page["hero_intro"]), 1)
+        self.assertLess(body.index('id="hero-heading"'), body.index('id="what-heading"'))
+        self.assertLess(body.index('id="what-heading"'), body.index('id="climb-heading"'))
+        self.assertLess(body.index('id="climb-heading"'), body.index('id="about-heading"'))
+        self.assertIn('<h2 id="about-heading">How it started</h2>', body)
+        self.assertEqual(body.count("What is DataTalks.Club?"), 1)
+        self.assertIn("From our 2025 community survey", body)
         # The About page's own shared includes, not a homepage redraw: the
         # figures as the base 2x2 tiles, the founder card quote-only (the
         # band tells how it started in its own prose, without a mono label).
