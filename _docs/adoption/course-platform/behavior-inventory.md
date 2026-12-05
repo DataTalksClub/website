@@ -10,11 +10,11 @@ and verifies all copied destination checksums.
 
 | Surface | Mounted URLconf | Routes |
 | --- | --- | ---: |
-| Accounts | `accounts.urls` | 13 |
+| Accounts | `accounts.urls` | 15 |
 | Compatibility API | `api.urls` | 28 |
 | Studio Courses | `studio_courses.urls` | 24 |
-| Public courses | `courses.urls` | 58 |
-| **Total** |  | **123** |
+| Public courses | `courses.urls` | 65 |
+| **Total** |  | **132** |
 
 The compatibility API and Studio Courses rows below retain the complete adopted
 behavior. Issues #115 and #116 change the management mount, names, and package
@@ -30,6 +30,8 @@ Mounted from `accounts.urls`.
 | --- | --- | --- |
 | `/accounts/settings/` | `account_settings` | `accounts.views.account_settings.account_settings` |
 | `/accounts/welcome/` | `account_welcome` | `accounts.views.welcome.welcome` |
+| `/accounts/profile/review/` | `account_profile_review` | `accounts.views.welcome.profile_review` |
+| `/accounts/newsletter/confirm/` | `newsletter_confirm` | `accounts.views.newsletter.newsletter_confirm` |
 | `/accounts/home/dismiss/` | `dismiss_home_item` | `accounts.views.home_dismissals.dismiss_home_item` |
 | `/accounts/login/` | `login` | `accounts.views.login.SiteLoginView` |
 | `/accounts/signed-in/` | `login_popup_done` | `accounts.views.signed_in.login_popup_done` |
@@ -114,6 +116,28 @@ Mounted from `courses.urls`.
 
 | Route | Name | Callback |
 | --- | --- | --- |
+| `/<slug:course_slug>/calendar.ics` | `course_calendar` | `courses.views.course_calendar.course_calendar_view` |
+| `/<slug:course_slug>/projects/all` | `family_projects` | `courses.views.site_project_gallery.family_projects_redirect` |
+| `/<slug:course_slug>/projects` | `projects` | `courses.views.site_project_gallery.cohort_projects_redirect` |
+| `/<slug:course_slug>/leaderboard` | `leaderboard` | `courses.views.course_leaderboard.leaderboard_view` |
+| `/<slug:course_slug>/leaderboard/<int:enrollment_id>/` | `leaderboard_score_breakdown` | `courses.views.course_leaderboard.leaderboard_score_breakdown_view` |
+| `/<slug:course_slug>/leaderboard/<int:enrollment_id>/report` | `leaderboard_complaint` | `courses.views.course_leaderboard.leaderboard_complaint_view` |
+| `/<slug:course_slug>/enrollment/toggle` | `update_enrollment_toggle` | `courses.views.course_enrollment.update_enrollment_toggle` |
+| `/<slug:course_slug>/enrollment` | `enrollment` | `courses.views.course_enrollment.enrollment_view` |
+| `/<slug:course_slug>/dashboard` | `dashboard` | `courses.views.dashboard.dashboard_view` |
+| `/<slug:course_slug>/project/<slug:project_slug>` | `project` | `courses.views.project.project_view` |
+| `/<slug:course_slug>/project/<slug:project_slug>/list` | `project_list` | `courses.views.site_project_gallery.project_gallery_view` |
+| `/<slug:course_slug>/project/<slug:project_slug>/eval` | `projects_eval` | `courses.views.project_eval.projects_eval_view` |
+| `/<slug:course_slug>/project/<slug:project_slug>/results` | `project_results` | `courses.views.project_results.project_results` |
+| `/<slug:course_slug>/project/<slug:project_slug>/stats` | `project_statistics` | `courses.views.project_statistics.project_statistics` |
+| `/<slug:course_slug>/project/<slug:project_slug>/submissions` | `project_submissions` | `courses.views.project_submissions.project_submissions` |
+| `/<slug:course_slug>/project/<slug:project_slug>/eval/<int:review_id>` | `projects_eval_submit` | `courses.views.project_eval_submit.projects_eval_submit` |
+| `/<slug:course_slug>/project/<slug:project_slug>/eval/add/<int:submission_id>` | `projects_eval_add` | `courses.views.project_eval_actions.projects_eval_add` |
+| `/<slug:course_slug>/project/<slug:project_slug>/eval/delete/<int:review_id>` | `projects_eval_delete` | `courses.views.project_eval_actions.projects_eval_delete` |
+| `/<slug:course_slug>/homework/<slug:homework_slug>` | `homework` | `courses.views.homework.homework_view` |
+| `/<slug:course_slug>/homework/<slug:homework_slug>/stats` | `homework_statistics` | `courses.views.homework_statistics.homework_statistics` |
+| `/<slug:course_slug>/homework/<slug:homework_slug>/submissions` | `homework_submissions` | `courses.views.homework_submissions.homework_submissions` |
+| `/<slug:course_slug>/homework/<slug:homework_slug>/<str:homework_step>` | `homework_step` | `courses.views.homework.homework_view` |
 | `/<slug:course_slug>/<slug:cohort_identifier>/homework/<slug:homework_slug>/solution` | `cohort_homework_solution` | `courses.views.homework_solution.homework_solution` |
 | `/<slug:course_slug>/<slug:cohort_identifier>/calendar.ics` | `cohort_calendar` | `courses.views.course_calendar.course_calendar_view` |
 | `/<slug:course_slug>/<slug:cohort_identifier>/homework/<slug:homework_slug>` | `cohort_homework` | `courses.views.homework.homework_view` |
@@ -133,32 +157,13 @@ Mounted from `courses.urls`.
 | `/<slug:course_slug>/<slug:cohort_identifier>/project/<slug:project_slug>` | `cohort_project` | `courses.views.project.project_view` |
 | `/<slug:course_slug>/<slug:cohort_identifier>/project/<slug:project_slug>/list` | `cohort_project_list` | `courses.views.site_project_gallery.project_gallery_view` |
 | `/<slug:course_slug>/<slug:cohort_identifier>/project/<slug:project_slug>/eval` | `cohort_projects_eval` | `courses.views.project_eval.projects_eval_view` |
+| `/<slug:course_slug>/<slug:cohort_identifier>/project/<slug:project_slug>/criteria` | `cohort_project_criteria` | `courses.views.project_criteria.project_criteria` |
 | `/<slug:course_slug>/<slug:cohort_identifier>/project/<slug:project_slug>/results` | `cohort_project_results` | `courses.views.project_results.project_results` |
 | `/<slug:course_slug>/<slug:cohort_identifier>/project/<slug:project_slug>/stats` | `cohort_project_statistics` | `courses.views.project_statistics.project_statistics` |
 | `/<slug:course_slug>/<slug:cohort_identifier>/project/<slug:project_slug>/submissions` | `cohort_project_submissions` | `courses.views.project_submissions.project_submissions` |
 | `/<slug:course_slug>/<slug:cohort_identifier>/project/<slug:project_slug>/eval/<int:review_id>` | `cohort_projects_eval_submit` | `courses.views.project_eval_submit.projects_eval_submit` |
 | `/<slug:course_slug>/<slug:cohort_identifier>/project/<slug:project_slug>/eval/add/<int:submission_id>` | `cohort_projects_eval_add` | `courses.views.project_eval_actions.projects_eval_add` |
 | `/<slug:course_slug>/<slug:cohort_identifier>/project/<slug:project_slug>/eval/delete/<int:review_id>` | `cohort_projects_eval_delete` | `courses.views.project_eval_actions.projects_eval_delete` |
-| `/<slug:course_slug>/calendar.ics` | `course_calendar` | `courses.views.course_calendar.course_calendar_view` |
-| `/<slug:course_slug>/projects/all` | `family_projects` | `courses.views.site_project_gallery.family_projects_redirect` |
-| `/<slug:course_slug>/leaderboard` | `leaderboard` | `courses.views.course_leaderboard.leaderboard_view` |
-| `/<slug:course_slug>/leaderboard/<int:enrollment_id>/` | `leaderboard_score_breakdown` | `courses.views.course_leaderboard.leaderboard_score_breakdown_view` |
-| `/<slug:course_slug>/leaderboard/<int:enrollment_id>/report` | `leaderboard_complaint` | `courses.views.course_leaderboard.leaderboard_complaint_view` |
-| `/<slug:course_slug>/enrollment/toggle` | `update_enrollment_toggle` | `courses.views.course_enrollment.update_enrollment_toggle` |
-| `/<slug:course_slug>/enrollment` | `enrollment` | `courses.views.course_enrollment.enrollment_view` |
-| `/<slug:course_slug>/dashboard` | `dashboard` | `courses.views.dashboard.dashboard_view` |
-| `/<slug:course_slug>/project/<slug:project_slug>` | `project` | `courses.views.project.project_view` |
-| `/<slug:course_slug>/project/<slug:project_slug>/eval` | `projects_eval` | `courses.views.project_eval.projects_eval_view` |
-| `/<slug:course_slug>/project/<slug:project_slug>/results` | `project_results` | `courses.views.project_results.project_results` |
-| `/<slug:course_slug>/project/<slug:project_slug>/stats` | `project_statistics` | `courses.views.project_statistics.project_statistics` |
-| `/<slug:course_slug>/project/<slug:project_slug>/submissions` | `project_submissions` | `courses.views.project_submissions.project_submissions` |
-| `/<slug:course_slug>/project/<slug:project_slug>/eval/<int:review_id>` | `projects_eval_submit` | `courses.views.project_eval_submit.projects_eval_submit` |
-| `/<slug:course_slug>/project/<slug:project_slug>/eval/add/<int:submission_id>` | `projects_eval_add` | `courses.views.project_eval_actions.projects_eval_add` |
-| `/<slug:course_slug>/project/<slug:project_slug>/eval/delete/<int:review_id>` | `projects_eval_delete` | `courses.views.project_eval_actions.projects_eval_delete` |
-| `/<slug:course_slug>/homework/<slug:homework_slug>` | `homework` | `courses.views.homework.homework_view` |
-| `/<slug:course_slug>/homework/<slug:homework_slug>/stats` | `homework_statistics` | `courses.views.homework_statistics.homework_statistics` |
-| `/<slug:course_slug>/homework/<slug:homework_slug>/submissions` | `homework_submissions` | `courses.views.homework_submissions.homework_submissions` |
-| `/<slug:course_slug>/homework/<slug:homework_slug>/<str:homework_step>` | `homework_step` | `courses.views.homework.homework_view` |
 | `/<slug:course_slug>/<slug:cohort_identifier>` | `cohort` | `courses.views.course.course_view` |
 | `/<slug:course_slug>/<slug:module_slug>` | `shared_module` | `courses.views.shared_course.shared_module_view` |
 | `/<slug:course_slug>/<slug:module_slug>/<slug:lesson_slug>` | `shared_lesson` | `courses.views.shared_course.shared_lesson_view` |
@@ -171,6 +176,10 @@ Mounted from `courses.urls`.
 | `/register/<slug:campaign_slug>/also/` | `registration_cross_sell` | `courses.views.registration.registration_cross_sell_view` |
 | `/wrapped/<int:year>/` | `wrapped` | `courses.views.wrapped.wrapped_view` |
 | `/wrapped/<int:year>/<int:student_id>/` | `user_wrapped` | `courses.views.wrapped.user_wrapped_view` |
+| `/wrapped/<int:year>/share/create/` | `wrapped_share_create` | `courses.views.wrapped.wrapped_share_create_view` |
+| `/wrapped/<int:year>/share/revoke/` | `wrapped_share_revoke` | `courses.views.wrapped.wrapped_share_revoke_view` |
+| `/wrapped/<int:year>/s/<str:token>/` | `wrapped_shared` | `courses.views.wrapped.shared_wrapped_view` |
+| `/wrapped/<int:year>/s/<str:token>/card.png` | `wrapped_shared_card` | `courses.views.wrapped.shared_wrapped_card_view` |
 | `/<slug:course_slug>` | `course_family` | `courses.views.course.course_family_view` |
 
 ## Management commands
@@ -189,6 +198,7 @@ Mounted from `courses.urls`.
 | `seed_local_project_review` | `courses` | Seed a synthetic DE Zoomcamp Project 1 scenario and assign peer reviews in local/test SQLite only. |
 | `seed_local_questions` | `courses` | Seed representative homework questions for a local development form. |
 | `seed_local_social_providers` | `accounts` | Seed the local development database with placeholder Google, GitHub and Slack sign-in apps so /accounts/signup/ and /accounts/login/ render their provider buttons. The credentials are inert placeholders, not secrets. |
+| `send_application_digest` | `courses` | Send today's operator digest of new course applications (once per Berlin day). |
 | `send_deadline_reminders` | `courses` | Send deadline reminders through the package mail app. |
 | `set_project_state` | `courses` | Set a project state (collecting_submissions, peer_reviewing, completed, closed). |
 | `shared_curriculum_inventory` | `courses` | Build the per-cohort shared-curriculum rollout inventory for one course family, optionally validating reviewed keep/archive decisions. |
