@@ -674,10 +674,14 @@
               replace the one you have.
             </p>
           {% endif %}
-          {% get_providers as socialaccount_providers %}
-          {% if socialaccount_providers %}
+          {% comment %}
+            Only the configured providers this account is not linked to yet
+            (accounts.services.social_connections.connectable_providers): a
+            connected provider is already a row above, with its Disconnect.
+          {% endcomment %}
+          {% if connectable_providers %}
             <h3 class="sign-in-methods-add">Add a sign-in method</h3>
-            {% include "account/_social_provider_choices.html" with provider_list=socialaccount_providers provider_url_mode="allauth" provider_process="connect" provider_action="Connect" %}
+            {% include "account/_social_provider_choices.html" with provider_list=connectable_providers provider_url_mode="allauth" provider_process="connect" provider_action="Connect" %}
           {% endif %}
         </div>
       </section>

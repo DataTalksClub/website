@@ -351,7 +351,8 @@ def test_sign_in_methods_moved_out_of_the_account_menu_into_settings(
     expect(github_row.locator(".connection-name")).to_have_text("GitHub")
     expect(github_row.locator(".connection-address")).to_have_text("student")
     expect(section.get_by_role("button", name="Disconnect GitHub")).to_be_visible()
-    expect(section.get_by_role("button", name="Connect GitHub", exact=True)).to_be_visible()
+    # GitHub is already linked, so it is not offered again under "Add a sign-in method".
+    expect(section.get_by_role("button", name="Connect GitHub", exact=True)).to_have_count(0)
     _screenshot(page, "sign-in-methods", suffix)
 
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")

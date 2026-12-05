@@ -51,6 +51,27 @@ def list_social_connections(user) -> list[SocialConnection]:
     ]
 
 
+def connectable_providers(request, connections: list[SocialConnection]) -> list:
+    """The configured providers this account is not linked to yet.
+
+    The same list allauth's ``{% get_providers %}`` tag gives (configured for
+    the site, not hidden, by name), less every provider already in
+    ``connections``: "Add a sign-in method" offers only a way in the member
+    does not have.
+    """
+
+    from allauth.socialaccount.adapter import get_adapter
+
+    connected = {connection.provider_id for connection in connections}
+    providers = [
+        provider
+        for provider in get_adapter().list_providers(request)
+        if provider.id not in connected
+        and (not provider.uses_apps or not provider.app.settings.get("hidden"))
+    ]
+    return sorted(providers, key=lambda provider: provider.name)
+
+
 def provider_name(provider_id: str) -> str:
     """The provider's display name, without resolving its configured app.
 

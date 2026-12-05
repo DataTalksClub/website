@@ -346,6 +346,43 @@ class AccountSignInMethodsViewTestCase(AccountSettingsViewTestBase):
             body.index('id="email-subscriptions-heading"'),
         )
 
+    def add_slack_app(self):
+        SocialApp.objects.create(
+            provider="slack",
+            name="Slack",
+            client_id="client",
+            secret="secret",
+        ).sites.add(Site.objects.get_current())
+
+    def add_section(self, body):
+        start = body.index('id="sign-in-methods"')
+        return body[start : body.index("</section>", start)]
+
+    def test_add_a_sign_in_method_offers_only_unconnected_providers(self):
+        """Owner feedback: Google and Slack were offered though both were linked."""
+
+        self.add_slack_app()
+        self.link_github()
+        self.client.force_login(self.user)
+
+        section = self.add_section(self.client.get(reverse("account_settings")).content.decode())
+
+        self.assertIn("Add a sign-in method", section)
+        self.assertIn("Connect Slack", section)
+        self.assertNotIn("Connect GitHub", section)
+
+    def test_every_provider_connected_hides_the_add_heading(self):
+        self.add_slack_app()
+        self.link_github()
+        SocialAccount.objects.create(user=self.user, provider="slack", uid="U42")
+        self.client.force_login(self.user)
+
+        section = self.add_section(self.client.get(reverse("account_settings")).content.decode())
+
+        self.assertNotIn("Add a sign-in method", section)
+        self.assertNotIn("Connect ", section)
+        self.assertIn("Disconnect", section)
+
     def test_no_stale_signed_in_message_on_the_settings_page(self):
         """allauth's "Successfully signed in as ..." is never queued.
 

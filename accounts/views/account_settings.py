@@ -3,7 +3,10 @@ from django.shortcuts import redirect, render
 
 from accounts.email_preferences import EMAIL_PREFERENCE_CATEGORIES
 from accounts.forms import AccountSettingsForm
-from accounts.services.social_connections import list_social_connections
+from accounts.services.social_connections import (
+    connectable_providers,
+    list_social_connections,
+)
 from accounts.services.timezones import browser_timezone_name, get_timezone_label
 from accounts.views.account_toggles import LOCAL_ACCOUNT_TOGGLE_FIELDS
 from course_management.mail_payloads import normalized_user_email
@@ -66,6 +69,7 @@ def _account_settings_context(request, user, form):
     )
     preferred_timezone_label = get_timezone_label(user.preferred_timezone)
     browser_timezone_label = _browser_timezone_label(request, user)
+    social_connections = list_social_connections(user)
 
     return {
         "form": form,
@@ -76,7 +80,9 @@ def _account_settings_context(request, user, form):
         "browser_timezone_label": browser_timezone_label,
         "email_preference_categories": EMAIL_PREFERENCE_CATEGORIES,
         # Sign-in methods moved here from the separate /accounts/3rdparty/ page.
-        "social_connections": list_social_connections(user),
+        "social_connections": social_connections,
+        # Only providers the member has not linked yet are offered to connect.
+        "connectable_providers": connectable_providers(request, social_connections),
     }
 
 
