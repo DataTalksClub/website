@@ -350,8 +350,10 @@ Trigger: `my_cohorts` empty.
    course list uses (`courses/views/course_list.py:82-105`): active cohorts
    first ("you can still join"), then open-registration cohorts. Card
    contents per `core/home_content.py:315-353` catalogue entries: title,
-   `mono-label` cohort label ("2026 cohort"), start date when future, one
-   `band-link` "View course". Cap at 4 cards; the full list is one click
+   `mono-label` cohort label ("2026 cohort"), start date when future. The
+   whole card is the link (`stretched-card-link` with the shared
+   `interactive-card` cue), never a title link plus a "View course" link to
+   the same page (owner: "aren't these buttons the same?"). Cap at 4 cards; the full list is one click
    away.
 3. **Upcoming events** — `band-head` h2 "Upcoming events" with band-link
    `see all events →` to `/events`; up to 3 `list-row`s (title link, date
