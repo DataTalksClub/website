@@ -230,6 +230,14 @@ class ProjectSubmission(models.Model):
     passed = models.BooleanField(default=False)
     volunteer_review_only = models.BooleanField(default=False)
 
+    class Meta:
+        indexes = [
+            # The project gallery's "Recently submitted" sort: PostgreSQL walks
+            # this index and stops after one page instead of sorting every
+            # submission (courses/views/project_gallery_groups.py).
+            models.Index(fields=["-submitted_at", "-id"], name="projsub_recent_idx"),
+        ]
+
     def __str__(self):
         return f"project submission for enrollment {self.enrollment.id}"
 
