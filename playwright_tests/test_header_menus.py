@@ -101,17 +101,14 @@ def test_arrow_keys_move_an_open_menu_to_the_neighbouring_group(page: Page, live
     expect(community).to_have_attribute("aria-expanded", "false")
 
 
-@pytest.mark.parametrize(
-    ("viewport", "suffix"),
-    (({"width": 1440, "height": 900}, "desktop"), ({"width": 390, "height": 844}, "mobile")),
-)
+@pytest.mark.parametrize(("width", "suffix"), ((1440, "desktop"), (390, "mobile")))
 def test_the_account_menu_switches_the_theme_on_the_account(
     page: Page,
     live_server,
-    viewport: dict[str, int],
+    width: int,
     suffix: str,
 ) -> None:
-    page.set_viewport_size(viewport)
+    page.set_viewport_size({"width": width, "height": 900})
     email = f"menu-theme-{suffix}@example.invalid"
     member = User.objects.create_user(username=email, email=email)
     LearnerProfile.objects.create(user=member, dark_mode=False)

@@ -186,8 +186,9 @@ def navigation_entries(body: str) -> list[tuple[str, str, bool]]:
     return entries
 
 
-class DesignFiveAShellTests(TestCase):
-    """Render every page in the system and compare their shells to each other."""
+class PublicPageFixtures(TestCase):
+    """The fixture records and the main public URLs, shared with
+    core/tests/test_document_titles.py.  No tests of its own."""
 
     course: Cohort
     episode: dict[str, Any]
@@ -260,6 +261,10 @@ class DesignFiveAShellTests(TestCase):
             # The page that lost the Slack link when the shell was copied.
             "slack": reverse("slack"),
         }
+
+
+class DesignFiveAShellTests(PublicPageFixtures):
+    """Render every page in the system and compare their shells to each other."""
 
     def rendered_pages(self) -> dict[str, str]:
         bodies = {}

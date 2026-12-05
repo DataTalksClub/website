@@ -12,22 +12,18 @@ from __future__ import annotations
 import html
 import re
 
-from django.test import TestCase
 from django.urls import reverse
 
 # The module, not the class: a TestCase imported into this namespace would be
-# collected and run a second time here.
+# collected here as well.
 from core.tests import test_design_system_shell as shell
 
 HEAD = re.compile(r"<head>(.*?)</head>", re.S)
 TITLE = re.compile(r"<title[^>]*>(.*?)</title>", re.S)
 
 
-class PublicDocumentTitleTests(TestCase):
+class PublicDocumentTitleTests(shell.PublicPageFixtures):
     """Reuses the shell comparison's fixtures and page list, plus /about."""
-
-    setUpTestData = classmethod(shell.DesignFiveAShellTests.setUpTestData.__func__)  # type: ignore[attr-defined]
-    page_paths = shell.DesignFiveAShellTests.page_paths
 
     def title_paths(self) -> dict[str, str]:
         return {**self.page_paths(), "about": reverse("about")}
