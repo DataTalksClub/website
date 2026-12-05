@@ -9,8 +9,8 @@ reviewed.
 
 ``/static/`` has no Django view — WhiteNoise answers it before URL resolution —
 so the fingerprinted-static class stays owned by the edge policy, not this
-registry.  Deployed TTLs remain pinned to zero by the development SEO policy;
-this file changes what an origin response may *declare*, not any TTL.
+registry.  This module classifies routes; the apex response policy owns the shared
+TTL for anonymous public pages and images.
 """
 
 from __future__ import annotations
@@ -18,6 +18,20 @@ from __future__ import annotations
 from urllib.parse import parse_qsl
 
 ROUTE_CACHE_POLICY_VERSION = 1
+
+# Credential-bearing requests bypass both cache layers. CloudFront keys the
+# public representation by normalized Accept-Encoding, and the origin page
+# cache stores the uncompressed representation.
+PUBLIC_CACHE_VARY_FIELDS = frozenset({"accept-encoding", "authorization", "cookie"})
+
+
+def cache_control_directives(value: str) -> frozenset[str]:
+    return frozenset(part.partition("=")[0].strip().lower() for part in value.split(","))
+
+
+def cache_vary_fields(value: str) -> frozenset[str]:
+    return frozenset(field.strip().lower() for field in value.split(",") if field.strip())
+
 
 # Route classes, named after spec 02's "Route cache and canonical contract" table.
 STABLE_RELEASE_ASSET = "stable_release_asset"

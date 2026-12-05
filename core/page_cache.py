@@ -73,7 +73,13 @@ from django.conf import settings
 from django.core.cache import caches
 from django.http import HttpRequest, HttpResponse
 
-from core.cache_policy import QUERY_ALLOWLISTS, request_query_keys
+from core.cache_policy import (
+    PUBLIC_CACHE_VARY_FIELDS,
+    QUERY_ALLOWLISTS,
+    cache_control_directives,
+    cache_vary_fields,
+    request_query_keys,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -91,7 +97,7 @@ _GENERATION_TTL_SECONDS = 2 * PAGE_CACHE_TTL_SECONDS
 
 #: Code-owned key version.  Bump when the stored entry shape changes so older
 #: entries (which carry a different version in their key) stop matching.
-PAGE_CACHE_KEY_VERSION = 2
+PAGE_CACHE_KEY_VERSION = 3
 
 #: Largest body kept.  The biggest public page is a few hundred kilobytes;
 #: anything larger re-renders rather than risking cache-memory pressure.
@@ -324,7 +330,12 @@ def _storable_response(response: HttpResponse) -> bool:
     content_type = response.get("Content-Type", "")
     if not content_type.startswith("text/html"):
         return False
-    if response.cookies:
+    if response.cookies or response.has_header("Set-Cookie"):
+        return False
+    directives = cache_control_directives(response.get("Cache-Control", ""))
+    if directives.intersection({"private", "no-store", "no-cache"}):
+        return False
+    if not cache_vary_fields(response.get("Vary", "")) <= PUBLIC_CACHE_VARY_FIELDS:
         return False
     try:
         body = response.content
@@ -352,6 +363,7 @@ def store_response(key: str, response: HttpResponse) -> None:
         "body": bytes(response.content),
         "content_type": response.get("Content-Type", "text/html; charset=utf-8"),
         "cache_control": response.get("Cache-Control", ""),
+        "vary": response.get("Vary", ""),
     }
     try:
         _backend().set(key, entry, PAGE_CACHE_TTL_SECONDS)
@@ -385,6 +397,9 @@ def cached_response(key: str) -> HttpResponse | None:
     cache_control = entry.get("cache_control", "")
     if cache_control:
         response["Cache-Control"] = cache_control
+    vary = entry.get("vary", "")
+    if vary:
+        response["Vary"] = vary
     response["X-Page-Cache"] = "HIT"
     return response
 

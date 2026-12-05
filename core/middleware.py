@@ -415,7 +415,7 @@ def response_may_stay_shareable(request: HttpRequest, response: HttpResponse) ->
     status = response.status_code
     if status in _ERROR_CACHE_VETO_STATUSES or status >= 500:
         return False
-    if response.cookies:
+    if response.cookies or response.has_header("Set-Cookie"):
         return False
     vary_tokens = {token.strip() for token in response.headers.get("Vary", "").split(",")}
     if "*" in vary_tokens:

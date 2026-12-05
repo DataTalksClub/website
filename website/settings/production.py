@@ -60,6 +60,6 @@ if APEX_CUTOVER_ENABLED:
 # and container restarts cannot drop the stored pages.  Credentialed requests
 # bypass lookup and store alike, and any database write bumps the shared
 # generation once it commits so the next anonymous request after a content
-# sync re-renders.  The origin still answers every edge revalidation itself
-# (views keep max-age=0), only much faster.
+# sync re-renders. The apex policy adds a short shared-cache TTL to eligible
+# responses; edge misses use this origin page cache.
 ANONYMOUS_PAGE_CACHE_ENABLED = True

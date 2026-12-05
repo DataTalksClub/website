@@ -17,6 +17,7 @@ from typing import Any
 
 from django.contrib.auth import get_user_model
 from django.db import connection
+from django.http import HttpResponse
 from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 
@@ -26,7 +27,9 @@ from core import migrations as core_migrations
 from core.page_cache import (
     CACHEABLE_VIEWS,
     cache_generation,
+    cached_response,
     reset_page_cache_state,
+    store_response,
 )
 
 
@@ -66,6 +69,25 @@ class AnonymousPageCacheTests(TestCase):
                     path,
                 )
                 self.assertIn("Cookie", second.headers.get("Vary", ""), path)
+
+    def test_store_preserves_cache_vary_and_rejects_vetoed_headers(self) -> None:
+        for headers in (
+            {"Set-Cookie": "opaque=value; Secure"},
+            {"Vary": "Accept-Language"},
+            {"Vary": "*"},
+            {"Cache-Control": "private"},
+            {"Cache-Control": "no-store"},
+            {"Cache-Control": "no-cache"},
+        ):
+            with self.subTest(headers=headers):
+                store_response("eligible", HttpResponse("", headers=headers))
+                self.assertIsNone(cached_response("eligible"))
+
+        store_response("eligible", HttpResponse("", headers={"Vary": "Cookie, Authorization"}))
+        response = cached_response("eligible")
+        self.assertIsNotNone(response)
+        assert response is not None
+        self.assertEqual(response["Vary"], "Cookie, Authorization")
 
     def test_shared_backend_table_names_agree(self) -> None:
         """The settings alias, the module constant and the migration are one table."""

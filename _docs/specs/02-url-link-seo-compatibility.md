@@ -311,6 +311,13 @@ implicitly public.
 | Operational | Health/readiness/metrics, webhooks/callbacks, jobs/providers | Disabled | `private, no-store` or an explicit operational equivalent | None |
 | Unsafe/error | Unsafe methods; 400/401/403/405/409/429/5xx; or responses containing `Set-Cookie`, `private`, `no-store`, `Vary: *`, CSRF, identity, PII, or capability state | Disabled | `no-store` | None |
 
+The initial production rollout opts in successful query-free HTTPS apex HTML
+and stable public images for 60 seconds at the edge. The route class still
+comes from the registry and the edge may deploy a narrower path allowlist.
+Credential-bearing requests bypass lookup. An explicit private, no-store,
+or no-cache response, a response cookie, or an unsupported Vary field
+prevents opt-in. The class-specific TTLs above describe the broader policy.
+
 Only `GET` and `HEAD` are eligible in public classes. All policies retain `min_ttl = 0`, so an
 origin/edge no-store decision wins. CloudFront does not cache a new origin error merely because a
 successful object exists. Stale-if-error serves only a previously cached anonymous public
