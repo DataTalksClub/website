@@ -266,7 +266,11 @@
             <div class="transcript-body" data-transcript-body>
               {% for entry in episode.transcript %}
                 {% if entry.header %}
-                  <h3 class="transcript-section{% if forloop.counter > 40 %} is-later{% endif %}" id="{{ entry.anchor }}">
+                  {% if forloop.counter > 40 %}
+                    <h3 class="transcript-section is-later" id="{{ entry.anchor }}">
+                  {% else %}
+                    <h3 class="transcript-section" id="{{ entry.anchor }}">
+                  {% endif %}
                     {% if entry.seek_href %}
                       <a
                         class="transcript-time-link"
@@ -280,7 +284,11 @@
                     <span>{{ entry.header }}</span>
                   </h3>
                 {% else %}
-                  <div class="transcript-turn{% if forloop.counter > 40 %} is-later{% endif %}" id="{{ entry.anchor }}" data-transcript-line>
+                  {% if forloop.counter > 40 %}
+                    <div class="transcript-turn is-later" id="{{ entry.anchor }}" data-transcript-line>
+                  {% else %}
+                    <div class="transcript-turn" id="{{ entry.anchor }}" data-transcript-line>
+                  {% endif %}
                     {% if entry.new_turn %}
                       <p class="transcript-speaker">{{ entry.who }}</p>
                     {% endif %}
