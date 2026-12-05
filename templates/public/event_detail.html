@@ -167,6 +167,12 @@
         line-height: 1.12;
       }
 
+      /* The course cohort the event is part of: one link chip under the
+         title, the same `a.chip-link` a podcast episode's topics wear. */
+      .event-cohort {
+        margin: var(--space-2) 0 0;
+      }
+
       /* The facts under the picture, one row each: a small square tile on the
          left (a calendar leaf for the date, an icon for a link), the fact in
          two lines beside it. */
@@ -649,6 +655,11 @@
               {% url 'events' as events_url %}
               {% breadcrumbs "Events" events_url %}
               <h1 id="event-heading">{{ event.title }}</h1>
+              {% if event.cohort %}
+                <p class="event-cohort">
+                  {% include "public/_event_cohort_chip.html" with cohort=event.cohort only %}
+                </p>
+              {% endif %}
             </header>
 
             {% comment %}
@@ -761,8 +772,14 @@
                         </svg>
                       </span>
                       <span class="event-fact-text">
-                        <strong>Questions</strong>
-                        <a class="band-link" href="{{ qna_url }}">Event Q&amp;A</a>
+                        {% if qna_shared %}
+                          <strong>Course Q&amp;A</strong>
+                          <a class="band-link" href="{{ qna_url }}" data-testid="event-qna-link">Ask a question</a>
+                          <span class="event-fact-sub">One room for every event of this course</span>
+                        {% else %}
+                          <strong>Q&amp;A</strong>
+                          <a class="band-link" href="{{ qna_url }}" data-testid="event-qna-link">Ask a question</a>
+                        {% endif %}
                       </span>
                     </li>
                   {% endif %}

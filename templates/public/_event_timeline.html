@@ -144,6 +144,11 @@
                   </li>
                 {% endif %}
               </ul>
+              {% if event.cohort %}
+                <p class="event-item-cohort">
+                  {% include "public/_event_cohort_chip.html" with cohort=event.cohort only %}
+                </p>
+              {% endif %}
             </div>
             {% if event.banner_url %}
               <img

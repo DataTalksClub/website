@@ -1,0 +1,10 @@
+{% comment %}
+  The course cohort an event is part of, as a link chip to the cohort's page
+  (`events.cohorts.cohort_entry`: `title`, `path`).  The event card and the
+  event page both draw it, so the two cannot drift.
+
+      {% include "public/_event_cohort_chip.html" with cohort=event.cohort only %}
+{% endcomment %}
+<a class="chip chip-plain chip-link event-cohort-chip" href="{{ cohort.path }}" data-testid="event-cohort-chip">
+  <span class="sr-only">Part of the course </span>{{ cohort.title }}
+</a>

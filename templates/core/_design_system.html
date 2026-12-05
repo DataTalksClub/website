@@ -3551,6 +3551,18 @@ Rules for editing:
         width: 1rem;
       }
 
+      /* The course cohort an event is part of: a link chip under the meta
+         rows, lifted above the card's whole-card title link like the
+         person chips. */
+      .event-item-cohort {
+        margin: var(--space-2) 0 0;
+      }
+
+      .event-item-cohort .chip-link {
+        position: relative;
+        z-index: 1;
+      }
+
       /* A sponsored event: the sponsor's logo in the meta row, small, on the
          light plate sponsor marks are drawn for (--chart-ground). */
       .event-item-sponsors {

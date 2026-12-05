@@ -43,6 +43,7 @@ from content.models import EventSource
 from event_registrants.models import EventOperatorConfig
 from event_registrants.models import EventRegistration as ProviderRegistration
 
+from .cohorts import cohort_entry
 from .identity import (
     EventIdentityNotFound,
     decode_display_tags,
@@ -95,6 +96,9 @@ def _record(event: Event) -> dict[str, Any]:
         "sponsor_name": config.sponsor_name if config is not None else "",
         # A sponsored event's directory sponsors: name, logo URL, link.
         "sponsors": sponsor_entries(event),
+        # The course cohort the event is part of (``events.cohorts``): the
+        # chip on the card and the page links its public cohort page.
+        "cohort": cohort_entry(event),
         "speakers": [
             {
                 "key": link.host.external_ref,
@@ -217,7 +221,7 @@ def _published() -> Any:
     return (
         Event.objects.filter(status__in=PUBLISHED_STATUSES)
         .annotate(registration_count=_registration_count())
-        .select_related("source_identity", "operator_config")
+        .select_related("source_identity", "operator_config", "cohort_link__cohort__course")
         .prefetch_related(
             Prefetch(
                 "event_host_links",
@@ -259,7 +263,7 @@ def _stamp(model: Any, field: str) -> tuple[int, str]:
 
 
 def _event_stamp() -> tuple[int, str]:
-    """The ``Event`` stamp, joined with the event sponsor links and their directory rows."""
+    """The ``Event`` stamp, joined with the sponsor links, their directory rows and cohort links."""
 
     agg = Event.objects.aggregate(
         total=Count("id", distinct=True),
@@ -267,11 +271,13 @@ def _event_stamp() -> tuple[int, str]:
         links=Count("event_sponsors", distinct=True),
         link_latest=Max("event_sponsors__created_at"),
         sponsor_latest=Max("event_sponsors__sponsor__updated_at"),
+        cohort_links=Count("cohort_link", distinct=True),
+        cohort_latest=Max("cohort_link__updated_at"),
     )
     return (
         int(agg["total"] or 0),
         f"{agg['latest'] or ''}|{agg['links']}|{agg['link_latest'] or ''}"
-        f"|{agg['sponsor_latest'] or ''}",
+        f"|{agg['sponsor_latest'] or ''}|{agg['cohort_links']}|{agg['cohort_latest'] or ''}",
     )
 
 

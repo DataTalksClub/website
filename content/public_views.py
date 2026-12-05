@@ -40,9 +40,9 @@ from core.sensitive_query import has_sensitive_query_key
 from core.sponsors import public_events_hub_sponsors
 from course_management.observability import record_event
 from courses.models import Cohort, Course, SharedLesson, SharedModule
-from event_qna.models import EventQnaSession
 from event_registrants.newsletter_contacts import queue_event_newsletter_consent
 from event_registrants.registrant_mail import send_registration_confirmed
+from events.cohorts import public_qna_link
 from events.identity import (
     EventIdentityNotFound,
     canonical_detail_path,
@@ -641,13 +641,11 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
         ]
     if event["ends_at"]:
         entity["endDate"] = event["ends_at"]
-    qna_url = ""
-    qna_session = EventQnaSession.objects.filter(event_id=identity.pk).first()
-    if qna_session is not None and qna_session.state in {
-        EventQnaSession.State.OPEN,
-        EventQnaSession.State.CLOSED,
-    }:
-        qna_url = f"{event['public_path']}/qna/"
+    # The page's Q&A link: the website's own room -- the cohort's shared one
+    # when the event belongs to a cohort that has one, else the event's own
+    # (``events.cohorts.public_qna_link``).  Never an external Q&A service.
+    qna_link = public_qna_link(identity)
+    qna_url = qna_link.path if qna_link is not None else ""
     # A signed-in visitor registers in one click with the account's address, so
     # the card needs to know whether that account already holds a seat.
     viewer = request.user
@@ -757,6 +755,7 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
             # login page.
             "inline_password_login": True,
             "qna_url": qna_url,
+            "qna_shared": bool(qna_link and qna_link.shared),
             "og_type": "event",
             "og_image_url": (_canonical(event["banner_url"]) if event["banner_url"] else ""),
             "structured_data": _json_ld(

@@ -23,6 +23,7 @@ from accounts.studio_authorization import (
 from accounts.studio_sessions import session_reference
 from core.audit import AuditWriteContext
 from core.models import RevisionConflict
+from events.cohorts import cohort_entry, shared_room_redirect
 from events.lifecycle import is_published
 from management_registry import CAPABILITY_REGISTRY
 from studio.auth import audit_capability_denial
@@ -229,6 +230,11 @@ def _config(session: Any, *, moderator: bool) -> dict[str, Any]:
     return services.serialize_public_config(session, moderator=moderator)
 
 
+def _hosted_cohort(event: Any) -> dict[str, Any] | None:
+    cohort = cohort_entry(event)
+    return cohort if cohort is not None and cohort["hosts_qna"] else None
+
+
 def _render_public_qna(
     request: HttpRequest,
     event: Any,
@@ -247,6 +253,8 @@ def _render_public_qna(
             {
                 "event": event,
                 "session": session,
+                # The cohort whose shared room this is, when the event hosts one.
+                "qna_cohort": _hosted_cohort(event),
                 "qna_config": _config(session, moderator=actor is not None),
                 "moderator": actor is not None,
                 "form_error": form_error,
@@ -320,6 +328,14 @@ def public_qna(request: HttpRequest, event_id: str, slug: str) -> HttpResponse:
         event, redirect = _event(event_id, slug, redirect=request.method in {"GET", "HEAD"})
         if redirect is not None:
             return redirect
+        if request.method in {"GET", "HEAD"}:
+            # An event of a cohort that shares one Q&A room has no room of its
+            # own to show: its page sends visitors (and its QR code) to the
+            # shared room, so every event of the cohort collects questions in
+            # one place.  Temporary, because the cohort's host can change.
+            shared_path = shared_room_redirect(event)
+            if shared_path is not None:
+                return _private(HttpResponseRedirect(shared_path))
         session, actor = _route_session(event, request)
         if request.method == "POST":
             return _submit_question_html(request, event, session, actor)
