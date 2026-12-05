@@ -1,10 +1,11 @@
 from datetime import datetime
 
+from community_base.events.models import Event
+from community_base.events.models import EventRegistration as SiteRegistration
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
-from community_base.events.models import Event, EventRegistration as SiteRegistration
 from courses.models import (
     User,
     UserWrappedStatistics,
@@ -161,9 +162,7 @@ class WrappedShareTests(TestCase):
 
 class WrappedEventSourceTests(TestCase):
     def make_event(self, slug, start, status="completed"):
-        return Event.objects.create(
-            slug=slug, title=slug, start_datetime=start, status=status
-        )
+        return Event.objects.create(slug=slug, title=slug, start_datetime=start, status=status)
 
     def register(self, user, event, status):
         return SiteRegistration.objects.create(
@@ -175,7 +174,9 @@ class WrappedEventSourceTests(TestCase):
         )
 
     def test_events_keep_registration_apart_from_attendance(self):
-        user = User.objects.create_user(username="e@example.com", email="e@example.com", password="x")
+        user = User.objects.create_user(
+            username="e@example.com", email="e@example.com", password="x"
+        )
         came = self.make_event("came", in_2026(3))
         skipped = self.make_event("skipped", in_2026(4))
         old = self.make_event("old", timezone.make_aware(datetime(2025, 5, 1)))
@@ -194,7 +195,9 @@ class WrappedEventSourceTests(TestCase):
         self.assertFalse(stats.sharing_enabled)
 
     def test_imported_registrations_count_only_for_connected_accounts_and_never_as_attendance(self):
-        user = User.objects.create_user(username="i@example.com", email="i@example.com", password="x")
+        user = User.objects.create_user(
+            username="i@example.com", email="i@example.com", password="x"
+        )
         event = self.make_event("imported", in_2026(2))
         declined = self.make_event("declined", in_2026(2))
         connected = EventRegistrantIdentity.objects.create(account=user)

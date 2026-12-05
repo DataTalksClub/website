@@ -385,6 +385,10 @@ module = [
     # Issue #515: the one-time Astro Academy to content-repository converter.
     "scripts.convert_academy_source",
     "scripts.build_academy_syllabus_pdfs",
+    # Wrapped 2026: event sources and the member share service.
+    "courses.wrapped_statistics.events",
+    "courses.wrapped_statistics.share",
+    "courses.tests.test_wrapped_share",
 ]
 ignore_errors = false
 

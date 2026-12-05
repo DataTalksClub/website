@@ -13,6 +13,7 @@ import io
 
 from django.db import transaction
 from django.utils import timezone
+from PIL import Image, ImageDraw
 
 from content.person_social import (
     _CREAM,
@@ -30,8 +31,6 @@ from content.person_social import (
 from courses.models.wrapped import UserWrappedStatistics, WrappedShare, WrappedStatistics
 from courses.views.wrapped_context import wrapped_page_display_name
 
-from PIL import Image, ImageDraw
-
 
 def sharing_open(stats: WrappedStatistics | None) -> bool:
     """Whether members may share this year's Wrapped at all."""
@@ -40,9 +39,7 @@ def sharing_open(stats: WrappedStatistics | None) -> bool:
 
 
 def active_share(user, year: int) -> WrappedShare | None:
-    return WrappedShare.objects.filter(
-        user=user, year=year, revoked_at__isnull=True
-    ).first()
+    return WrappedShare.objects.filter(user=user, year=year, revoked_at__isnull=True).first()
 
 
 @transaction.atomic
@@ -56,9 +53,7 @@ def create_share(user, year: int) -> WrappedShare:
 
 
 def revoke_share(user, year: int) -> None:
-    for share in WrappedShare.objects.filter(
-        user=user, year=year, revoked_at__isnull=True
-    ):
+    for share in WrappedShare.objects.filter(user=user, year=year, revoked_at__isnull=True):
         share.revoke()
 
 
@@ -80,9 +75,7 @@ def resolve_share(year: int, token: str):
     stats = WrappedStatistics.objects.filter(year=year).first()
     if not sharing_open(stats):
         return None
-    user_wrapped = UserWrappedStatistics.objects.filter(
-        wrapped=stats, user=share.user
-    ).first()
+    user_wrapped = UserWrappedStatistics.objects.filter(wrapped=stats, user=share.user).first()
     if user_wrapped is None:
         return None
     return share, stats, user_wrapped
@@ -168,13 +161,13 @@ def render_share_card(projection: dict) -> bytes:
     tile_w, tile_y = 255, 380
     for index, (figure, label) in enumerate(tiles):
         x = 64 + index * (tile_w + 16)
-        draw.rounded_rectangle(
-            (x, tile_y, x + tile_w, tile_y + 150), radius=16, fill=_LAVENDER
-        )
+        draw.rounded_rectangle((x, tile_y, x + tile_w, tile_y + 150), radius=16, fill=_LAVENDER)
         draw.text((x + 24, tile_y + 20), figure, font=figure_font, fill=_INK)
         draw.text((x + 24, tile_y + 104), label, font=label_font, fill=_MUTED)
     if not tiles:
-        draw.text((64, tile_y + 20), "A year of learning with the community.", font=note_font, fill=_MUTED)
+        draw.text(
+            (64, tile_y + 20), "A year of learning with the community.", font=note_font, fill=_MUTED
+        )
 
     footer = "DataTalks.Club"
     if not projection["is_final"] and projection["data_through"]:

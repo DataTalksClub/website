@@ -46,6 +46,9 @@ PLAYWRIGHT_EXCLUSIONS: Final = (
 # These lists used to live in Makefile variables. They are part of the quality
 # gate, so keep them next to the command that consumes them.
 ADOPTION_INTEGRATION_PYTHON: Final = (
+    "courses/wrapped_statistics/events.py",
+    "courses/wrapped_statistics/share.py",
+    "courses/tests/test_wrapped_share.py",
     "accounts/tests/test_unconfigured_provider.py",
     "scripts/cutover_preflight.py",
     "scripts/tests/test_cutover_preflight.py",

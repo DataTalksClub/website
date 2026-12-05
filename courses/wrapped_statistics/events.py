@@ -32,9 +32,10 @@ def wrapped_event_activity(year_start, year_end) -> dict:
     """`{user_id: MemberEventActivity}` for events starting in the window."""
 
     from community_base.events.models import EventRegistration as SiteRegistration
+
     from event_registrants.models import EventRegistration as ImportedRegistration
 
-    activity = defaultdict(MemberEventActivity)
+    activity: defaultdict[int, MemberEventActivity] = defaultdict(MemberEventActivity)
     in_year = {
         "event__start_datetime__gte": year_start,
         "event__start_datetime__lte": year_end,
@@ -51,9 +52,7 @@ def wrapped_event_activity(year_start, year_end) -> dict:
             activity[user_id].attended.add(event_id)
 
     imported_rows = (
-        ImportedRegistration.objects.filter(
-            identity__account__isnull=False, **in_year, **not_draft
-        )
+        ImportedRegistration.objects.filter(identity__account__isnull=False, **in_year, **not_draft)
         .exclude(status__in=IMPORTED_NOT_REGISTERED_STATUSES)
         .values_list("identity__account_id", "event_id")
     )
