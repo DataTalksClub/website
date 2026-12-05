@@ -344,9 +344,11 @@ repository everything editorial is moving to. §10 says how.
 `wiki_graph.json`, `wiki_search.json`, and 14 wiki assets. Read at
 `scripts/build_public_projection.py:2154, 2163, 2164` and `_write_wiki_assets` (2725).
 
-Note the direction, which is easy to get backwards: **`/podwiki` is a deliberate
-404 and the legacy `/podwiki/` path redirects away, but `/wiki` is served by this
-application** from that projection — `content/public_urls.py:213-228` routes the
+Note the direction, which is easy to get backwards: **the legacy `/podwiki/` mount
+redirects away (native `/wiki` pages, or the GitHub Pages archive for the 407 course-wiki
+notes and the skill page that were never imported -- the `wiki_course_archive` row the
+podwiki sync writes from `_course_wiki/` and `skills/`; see spec 02), but `/wiki` is served
+by this application** from that projection — `content/public_urls.py:213-228` routes the
 hub, detail, search corpus, graph, special pages, feed, sitemap, robots and assets.
 Owner ruling: **the wiki source stays in podwiki.** The serving stays ours.
 
@@ -526,7 +528,8 @@ The redirect behaviour is documented in
 > 302 fires first, so those Django routes are shadowed. Both facts are true and
 > they point in opposite directions: either the routes are dead weight and
 > should go, or the redirects should. Nobody should discover this mid-migration.
-> `/podwiki` is a deliberate 404 (`conftest.py:82`).
+> `/podwiki` was a deliberate 404 (`conftest.py:82`) before the exact-equivalent redirects
+> landed; see spec 02 "Canonical Wiki route" for the current rule.
 
 ---
 

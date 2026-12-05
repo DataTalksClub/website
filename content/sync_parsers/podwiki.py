@@ -50,7 +50,15 @@ CONTENT_KIND = "wiki"
 GRAPH_KIND = "wiki_graph"
 SEARCH_KIND = "wiki_search"
 ASSET_KIND = "wiki_assets"
+COURSE_ARCHIVE_KIND = "wiki_course_archive"
 WIKI_ROOT = "_wiki"
+COURSE_WIKI_ROOT = "_course_wiki"
+SKILLS_ROOT = "skills"
+#: The retired companion archive: the GitHub Pages build of the podwiki
+#: repository.  The course-wiki notes and the agent skill page were never
+#: imported as pages; their old ``datatalks.club/podwiki/...`` addresses
+#: resolve to the archive copy there, which canonicalizes to itself.
+ARCHIVE_ORIGIN = "https://datatalksclub.github.io/podwiki"
 GRAPH_SOURCE_PATH = "graph/graph.json"
 SEARCH_SOURCE_PATH = "search/search-corpus.json"
 ASSET_PUBLIC_PREFIX = "/wiki/assets/"
@@ -62,6 +70,7 @@ SINGLETON_PUBLIC_PATHS = {
     GRAPH_KIND: f"/-/podwiki/{GRAPH_KIND}",
     SEARCH_KIND: f"/-/podwiki/{SEARCH_KIND}",
     ASSET_KIND: f"/-/podwiki/{ASSET_KIND}",
+    COURSE_ARCHIVE_KIND: f"/-/podwiki/{COURSE_ARCHIVE_KIND}",
 }
 
 #: Engine-visible item keys.  ``$`` is outside the wiki slug alphabet, so a
@@ -194,6 +203,7 @@ class PodwikiParser:
         items.append(self._singleton_item(checkout, GRAPH_SOURCE_PATH, GRAPH_KIND, graph))
         items.append(self._singleton_item(checkout, SEARCH_SOURCE_PATH, SEARCH_KIND, search))
         items.append(self._asset_item(checkout))
+        items.append(self._course_archive_item(checkout))
         return items
 
     def upsert(self, item, source, media):
@@ -475,6 +485,52 @@ class PodwikiParser:
                 "public_path": SINGLETON_PUBLIC_PATHS[kind],
                 "source_path": source_path,
                 "checksum": _derived_checksum(base.checksum_of(checkout, source_path), record),
+            },
+        )
+
+    def _course_archive_item(self, checkout) -> SourceItem:
+        """The archive-only pages: the course-wiki notes and the skill page.
+
+        The source tree is the inventory: ``_course_wiki/<slug>.md`` publishes
+        at ``/course-wiki/<slug>/`` in the archive and
+        ``skills/<name>/SKILL.md`` at ``/skills/<name>/SKILL/``.  The route
+        redirects only a path named here, so it never sends a reader to an
+        archive address nobody verified.
+        """
+
+        course_slugs: list[str] = []
+        skill_pages: list[str] = []
+        for relative in checkout.files():
+            path = PurePosixPath(str(relative))
+            if path.parts[:1] == (COURSE_WIKI_ROOT,) and len(path.parts) == 2:
+                if path.suffix == ".md":
+                    course_slugs.append(builder._safe_key(path.stem, field="course wiki slug"))
+            elif (
+                path.parts[:1] == (SKILLS_ROOT,)
+                and len(path.parts) == 3
+                and path.name == "SKILL.md"
+            ):
+                skill_pages.append(
+                    f"{SKILLS_ROOT}/{builder._safe_key(path.parts[1], field='skill name')}/SKILL"
+                )
+        record = {
+            "archive_origin": ARCHIVE_ORIGIN,
+            "course_wiki": sorted(course_slugs),
+            "pages": sorted(skill_pages),
+        }
+        source_checksum = builder._sha256_bytes(
+            json.dumps(record, sort_keys=True, ensure_ascii=False).encode()
+        )
+        return SourceItem(
+            key=SINGLETON_ITEM_KEYS[COURSE_ARCHIVE_KIND],
+            path=COURSE_WIKI_ROOT,
+            data={
+                "content_kind": COURSE_ARCHIVE_KIND,
+                "record": record,
+                "stable_key": COURSE_ARCHIVE_KIND,
+                "public_path": SINGLETON_PUBLIC_PATHS[COURSE_ARCHIVE_KIND],
+                "source_path": f"{COURSE_WIKI_ROOT}/",
+                "checksum": _derived_checksum(source_checksum, record),
             },
         )
 

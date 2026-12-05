@@ -401,6 +401,13 @@ def load_synced_wiki() -> int:
         # The synced asset row carries the declared paths the staged manifest
         # published: the same mapping, one authority behind.
         "wiki_assets": {"wiki_assets": catalogue["manifest"]["wiki_assets"]},
+        # The companion archive's archive-only pages: synthetic names, never
+        # the real inventory.
+        "wiki_course_archive": {
+            "archive_origin": "https://datatalksclub.github.io/podwiki",
+            "course_wiki": ["synthetic-archive-note"],
+            "pages": ["skills/synthetic-skill/SKILL"],
+        },
     }
     SyncedDocument.objects.bulk_create(
         SyncedDocument(

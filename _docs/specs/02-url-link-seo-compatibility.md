@@ -59,7 +59,7 @@ application renders.
   catalogue and redirect permanently in one hop to the canonical, preserving the raw
   query: season/episode numbers first when the slug carries them, otherwise an exact
   source-slug hit, the import boundary's `.md`-stripped slug, or the canonical public
-  tail (owner decision 2026-12-05: every legacy address with a real equivalent redirects
+  tail (owner requirement 2026-12-05: every legacy address with a real equivalent redirects
   to it). A slug with no episode behind it is a real `404` without a redirect. An
   unknown season or episode returns `404`. The bounded public course catalog uses `/courses/<slug>`; established
   `/tools/<slug>.html` and `/conferences/<slug>.html` routes remain unchanged where they currently
@@ -179,9 +179,11 @@ only for an existing non-latest season. All other canonical-query rejection rema
 ### Canonical Wiki route
 
 The product owner selected `/wiki` as the sole podcast-Wiki route family on 2026-08-09. The
-short-lived `/podwiki/` mount is not a content family: every path beneath it resolves to
-the exact equivalent the database publishes, or is a real `404` (owner decision 2026-12-05:
-a retired page without an equivalent is honestly countable, never a generic hub redirect):
+short-lived `/podwiki/` mount is not a content family, but every address it ever published that
+still works must keep working (owner requirement 2026-12-05: all old working links resolve; the
+404 rule is not an owner decision -- an earlier revision of this section wrongly recorded it as
+one). Every path beneath `/podwiki/` resolves to the exact equivalent -- native or archived --
+or is a real `404` because nothing ever answered there:
 
 - canonical, alternate, navigation, content, forms, graph/search, sitemap, asset, and other
   generated internal URLs use the clean `/wiki` family directly;
@@ -189,13 +191,27 @@ a retired page without an equivalent is honestly countable, never a generic hub 
   redirect permanently in one hop to their `/wiki` counterparts;
 - a `/podwiki/podcasts/<slug>` with an episode behind it redirects to the episode's
   canonical; a `/podwiki/people/<slug>` or `/podwiki/books/<slug>` with a record behind
-  it redirects to that record's canonical; a `/podwiki/course-wiki/<slug>` the wiki still
-  publishes redirects to the wiki page, and one a visible course family owns redirects to
-  `/courses/<family>`;
+  it redirects to that record's canonical;
 - a `/podwiki/special-pages/<category>` with a reviewed category redirects to the wiki
   special page;
-- anything else beneath `/podwiki/` -- a retired course-wiki note, a retired episode,
-  profile, book, wiki page, or skill -- is a real `404` without a redirect.
+- a `/podwiki/course-wiki/<slug>/` note, or the `/podwiki/skills/<name>/SKILL/` page, that
+  the synced companion-archive inventory names -- the archive holds the exact article, and a
+  wiki page or course landing page that merely shares the slug is a different document (the
+  `wiki_course_archive` row the podwiki parser writes from `_course_wiki/` and `skills/`)
+  redirects permanently in one hop, without its query, to the same path on the archive
+  `https://datatalksclub.github.io/podwiki/`. The archive canonicalizes each such page to
+  itself (podwiki repository `_layouts/default.html`), so the redirect is never circular, and
+  the route only redirects to inventory-named addresses -- it never fetches one;
+- a `/podwiki/course-wiki/<slug>` the archive never published falls back to the wiki page
+  that owns the slug, or to the visible `/courses/<family>` that does;
+- anything else beneath `/podwiki/` -- a retired episode, profile, book, wiki page, or any
+  path the inventory does not name -- is a real `404` without a redirect.
+
+Of the 702 paths in the old `https://datatalks.club/podwiki/sitemap.xml`, 284 are `/wiki`
+hub or page paths that redirect natively, 407 are course-wiki notes and 1 is the skill page
+(408 archive redirects), and the remaining 10 are the hub, six special-page, graph and search
+paths (nine redirect natively) plus `/podwiki/404.html`, the static error page, which stays a
+`404`.
 
 This is a route migration, not a source-identity rename: the editorial repository and adapter may
 continue to be called Podwiki where provenance requires it.

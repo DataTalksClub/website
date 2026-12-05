@@ -129,7 +129,7 @@ def explain_404(path: str) -> tuple[str, str]:
     if clean_path == "/podwiki" or clean_path.startswith("/podwiki/"):
         return (
             "404_explained",
-            "Retired /podwiki/* page with no equivalent (exact match or 404 rule).",
+            "Retired /podwiki/* page that no native page or archive inventory entry names.",
         )
     if clean_path in {"/people", "/people/", "/people.html"} or clean_path.startswith("/people/"):
         return (

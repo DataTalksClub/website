@@ -261,17 +261,45 @@ def _podwiki_podcast_target(slug: str) -> str | None:
     return None
 
 
+def _podwiki_archive_target(normalized: str) -> str | None:
+    """The archive address of a retired page that only the archive still holds.
+
+    The course-wiki notes and the agent skill page were never imported as
+    native pages; the GitHub Pages archive publishes them and canonicalizes
+    each to itself, so a redirect there is exact and not circular.  Only a
+    path the synced inventory names redirects: the route never sends a reader
+    to an address nobody verified, and never fetches one to find out.
+    """
+
+    inventory = catalogue.wiki_course_archive()
+    origin = inventory.get("archive_origin")
+    if not isinstance(origin, str) or not origin:
+        return None
+    if normalized.startswith("course-wiki/"):
+        slug = normalized.removeprefix("course-wiki/")
+        if slug in inventory.get("course_wiki", ()):
+            return f"{origin}/course-wiki/{slug}/"
+    elif normalized in inventory.get("pages", ()):
+        return f"{origin}/{normalized}/"
+    return None
+
+
 def _podwiki_course_target(slug: str) -> str | None:
     """Resolve a legacy ``/podwiki/course-wiki/<slug>`` to its real equivalent.
 
-    The retired course wiki named both course families and topic notes.  A
-    slug the wiki still publishes answers at its wiki page; a slug a visible
-    course family owns answers at the family landing page.  Anything else has
-    no equivalent: it is a real 404, never a generic hub redirect.
+    A note the companion archive published answers at its archive page: that
+    is the exact article, whereas a wiki page or course landing page that
+    merely shares the slug is a different document (the course note on ``dbt``
+    is not the podcast wiki's ``dbt`` guide).  A slug the archive never
+    published falls back to a wiki page or visible course family that owns it,
+    and anything else is a real 404 -- never a generic hub redirect.
     """
 
     if not slug:
         return None
+    archived = _podwiki_archive_target(f"course-wiki/{slug}")
+    if archived is not None:
+        return archived
     page = wiki_reader.wiki_page(slug)
     if page is not None:
         return str(page["public_path"])
@@ -313,6 +341,8 @@ def _podwiki_target(normalized: str) -> str | None:
         if record is None and slug:
             record = catalogue.book_at(f"/books/{slug}.html")
         return str(record["public_path"]) if record is not None else None
+    if normalized.startswith("skills/"):
+        return _podwiki_archive_target(normalized)
     slug = normalized
     for prefix in _PODWIKI_WIKI_PREFIXES:
         if normalized.startswith(prefix):
@@ -332,7 +362,10 @@ def podwiki_redirect(request: HttpRequest, rest: str = "") -> HttpResponse:
     target = _podwiki_target(normalized)
     if target is None:
         raise Http404
-    return permanent_public_redirect(request, target=target)
+    # The archive is another host: its address takes no query from this one.
+    return permanent_public_redirect(
+        request, target=target, preserve_query=not target.startswith("https://")
+    )
 
 
 @require_safe

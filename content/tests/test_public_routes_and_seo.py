@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+from unittest import mock
 from urllib.parse import urlsplit
 from xml.etree import ElementTree
 
@@ -247,7 +248,7 @@ class PublicRouteAndSeoTests(TestCase):
             "/podwiki/people/retired-person/",
             "/podwiki/books/retired-book/",
             "/podwiki/404.html",
-            "/podwiki/skills/podcast-episode-integration/SKILL/",
+            "/podwiki/skills/unlisted-skill/SKILL/",
         ):
             with self.subTest(source=source):
                 for method in ("GET", "HEAD"):
@@ -255,6 +256,51 @@ class PublicRouteAndSeoTests(TestCase):
                     self.assertEqual(response.status_code, 404)
                     self.assertNotIn("Location", response.headers)
                 self.assertEqual(self.client.post(source).status_code, 405)
+
+    def test_podwiki_archive_only_pages_redirect_to_their_archive_page(self) -> None:
+        """A page only the companion archive holds redirects to that archive page.
+
+        The archive canonicalizes each such page to itself, so the redirect is
+        one hop and never circular.  The archive host takes no query from this
+        site, and a path the synced inventory does not name stays a real 404.
+        """
+
+        origin = "https://datatalksclub.github.io/podwiki"
+        for source, target in (
+            ("/podwiki/course-wiki/synthetic-archive-note/", "course-wiki/synthetic-archive-note/"),
+            ("/podwiki/course-wiki/synthetic-archive-note", "course-wiki/synthetic-archive-note/"),
+            ("/podwiki/skills/synthetic-skill/SKILL/", "skills/synthetic-skill/SKILL/"),
+        ):
+            with self.subTest(source=source):
+                for method in ("GET", "HEAD"):
+                    response = self.client.generic(method, f"{source}?q=1", follow=False)
+                    self.assertEqual(response.status_code, 301)
+                    self.assertEqual(response.headers["Location"], f"{origin}/{target}")
+                self.assertEqual(self.client.post(source).status_code, 405)
+                sensitive = self.client.get(f"{source}?preview_token=secret", follow=False)
+                self.assertEqual(sensitive.status_code, 400)
+        for unlisted in (
+            "/podwiki/course-wiki/synthetic-archive-note/extra/",
+            "/podwiki/skills/synthetic-skill/",
+            "/podwiki/skills/synthetic-skill/OTHER/",
+        ):
+            with self.subTest(unlisted=unlisted):
+                self.assertEqual(self.client.get(unlisted, follow=False).status_code, 404)
+
+    def test_podwiki_archived_note_wins_over_a_same_slug_native_page(self) -> None:
+        """The archived note is the exact article; a same-slug wiki page is another document."""
+
+        listed = {
+            "archive_origin": "https://datatalksclub.github.io/podwiki",
+            "course_wiki": ["a-a-testing"],
+            "pages": [],
+        }
+        with mock.patch.object(catalogue, "wiki_course_archive", return_value=listed):
+            response = self.client.get("/podwiki/course-wiki/a-a-testing/", follow=False)
+        self.assertEqual(
+            response.headers["Location"],
+            "https://datatalksclub.github.io/podwiki/course-wiki/a-a-testing/",
+        )
 
     def test_podwiki_course_wiki_family_redirects_to_the_family_page(self) -> None:
         """A retired ``course-wiki`` family page redirects to its family."""

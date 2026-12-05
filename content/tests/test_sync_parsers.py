@@ -1262,6 +1262,11 @@ class PodwikiParserTests(_CheckoutCase):
             "graph/graph.json": _wiki_graph(),
             "search/search-corpus.json": _wiki_search(),
             "assets/og-default.png": b"\x89PNG\r\n\x1a\npng-bytes",
+            "_course_wiki/archive-note.md": b"---\ntitle: Archive Note\n---\nBody.\n",
+            "_course_wiki/another-note.md": b"---\ntitle: Another\n---\nBody.\n",
+            "_course_wiki/nested/ignored.md": b"---\ntitle: Ignored\n---\nBody.\n",
+            "skills/some-skill/SKILL.md": b"Skill body.\n",
+            "skills/some-skill/README.md": b"Not the skill page.\n",
         }
         with self.checkout(tree) as checkout:
             items = parser.discover(checkout, source)
@@ -1273,6 +1278,7 @@ class PodwikiParserTests(_CheckoutCase):
                     "$wiki_graph",
                     "$wiki_search",
                     "$wiki_assets",
+                    "$wiki_course_archive",
                 ],
             )
             page = items[1].data["record"]
@@ -1294,6 +1300,15 @@ class PodwikiParserTests(_CheckoutCase):
             self.assertEqual(relations["wiki"]["href"], "/wiki/hello-second")
             self.assertEqual(relations["citation"]["href"], "/podcast/s3e11/test-episode.html")
             self.assertEqual(relations["person"]["href"], "/people/fixture-person.html")
+            archive = items[5].data["record"]
+            self.assertEqual(
+                archive,
+                {
+                    "archive_origin": "https://datatalksclub.github.io/podwiki",
+                    "course_wiki": ["another-note", "archive-note"],
+                    "pages": ["skills/some-skill/SKILL"],
+                },
+            )
             graph = items[2].data["record"]
             self.assertEqual(graph["counts"], {"guides": 0, "nodes": 2, "links": 1, "podcasts": 1})
             self.assertEqual(
@@ -1329,6 +1344,7 @@ class PodwikiParserTests(_CheckoutCase):
             ),
             [
                 ("wiki_assets", "wiki_assets"),
+                ("wiki_course_archive", "wiki_course_archive"),
                 ("wiki_graph", "wiki_graph"),
                 ("wiki_search", "wiki_search"),
             ],
@@ -1346,7 +1362,7 @@ class PodwikiParserTests(_CheckoutCase):
         with self.checkout(tree) as checkout:
             for item in parser.discover(checkout, source):
                 self.assertEqual(parser.upsert(item, source, media_store()).action, "unchanged")
-        self.assertEqual(parser.soft_delete_missing(set(), source), 4)
+        self.assertEqual(parser.soft_delete_missing(set(), source), 5)
         self.assertFalse(SyncedDocument.objects.filter(source=source).exists())
         self.assertFalse(
             KnowledgeBasePage.objects.filter(section=SECTION_WIKI, status=STATUS_PUBLISHED).exists()

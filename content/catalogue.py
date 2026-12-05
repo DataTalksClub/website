@@ -80,7 +80,7 @@ COUNT_KEYS = (*COLLECTION_NAMES, "transcripts")
 #: retired. The wiki pages themselves are not here: they are knowledge base
 #: pages, read by :mod:`content.wiki_reader` (D7.1).
 WIKI_SOURCE_SLUG = "dtc-podwiki"
-WIKI_SINGLETON_KINDS = ("wiki_graph", "wiki_search", "wiki_assets")
+WIKI_SINGLETON_KINDS = ("wiki_graph", "wiki_search", "wiki_assets", "wiki_course_archive")
 WIKI_SYNCED_KINDS = WIKI_SINGLETON_KINDS
 
 #: Kinds this module published before their storage moved elsewhere. They are
@@ -686,6 +686,17 @@ def wiki_asset_paths() -> frozenset[str]:
 
     declared = singleton("wiki_assets").get("wiki_assets", {})
     return frozenset(declared) if isinstance(declared, dict) else frozenset()
+
+
+def wiki_course_archive() -> Record:
+    """The retired companion archive's pages that have no native equivalent.
+
+    The synced ``wiki_course_archive`` row names the course-wiki notes and the
+    skill page the GitHub Pages archive publishes; an un-ingested database
+    names none, which every reader treats as absent.
+    """
+
+    return singleton("wiki_course_archive")
 
 
 def courses() -> tuple[Record, ...]:
