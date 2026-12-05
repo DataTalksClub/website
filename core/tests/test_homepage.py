@@ -1322,13 +1322,19 @@ class HomepageDesignReviewTests(TestCase):
         return match.group(1)
 
     def test_the_featured_label_hugs_its_words_instead_of_filling_the_grid(self) -> None:
-        self.assertIn("justify-self: start;", self.rule(self.design_system, ".featured-main > .chip"))
+        self.assertIn(
+            "justify-self: start;", self.rule(self.design_system, ".featured-main > .chip")
+        )
 
     def test_explore_free_courses_is_the_page_s_only_primary_link(self) -> None:
         body = self.home.split("</style>", 1)[1]
-        self.assertEqual(re.findall(r'<a class="cta cta-primary[^"]*"[^>]*>([^<]*)<', body),
-                         ["Explore free courses"])
-        self.assertRegex(body, r'<a class="cta cta-secondary[^"]*" href="\{\{ featured_cohort_path \}\}">')
+        self.assertEqual(
+            re.findall(r'<a class="cta cta-primary[^"]*"[^>]*>([^<]*)<', body),
+            ["Explore free courses"],
+        )
+        self.assertRegex(
+            body, r'<a class="cta cta-secondary[^"]*" href="\{\{ featured_cohort_path \}\}">'
+        )
         response = self.client.get(reverse("home"))
         self.assertContains(
             response,
@@ -1339,7 +1345,9 @@ class HomepageDesignReviewTests(TestCase):
 
     def test_course_cards_keep_their_facts_level_and_never_end_a_line_on_a_dot(self) -> None:
         self.assertIn("min-height: 2lh;", self.rule(self.home, ".course-cohort"))
-        self.assertIn('content: "· " / "";', self.rule(self.home, ".course-facts span + span::before"))
+        self.assertIn(
+            'content: "· " / "";', self.rule(self.home, ".course-facts span + span::before")
+        )
         self.assertNotIn(":not(:last-child)::after", self.home)
 
     def test_every_band_heading_shares_one_size(self) -> None:
@@ -1361,7 +1369,8 @@ class HomepageDesignReviewTests(TestCase):
     def test_a_phone_shows_three_event_tiles(self) -> None:
         self.assertRegex(
             self.home,
-            r"@media \(max-width: 35\.99rem\) \{\s*\.home-event:nth-child\(n \+ 4\) \{\s*display: none;",
+            r"@media \(max-width: 35\.99rem\) \{\s*"
+            r"\.home-event:nth-child\(n \+ 4\) \{\s*display: none;",
         )
 
     def test_dark_sponsor_tiles_sit_on_the_light_cream_with_an_edge(self) -> None:
