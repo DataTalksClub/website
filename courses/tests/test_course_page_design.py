@@ -127,6 +127,22 @@ class CoursePageRenderTests(CourseDetailViewTestBase):
         # Nothing on the page has to be opened to read a deadline or a state.
         self.assertNotIn("<details", page)
 
+    def test_assignment_table_columns_have_fixed_widths(self):
+        """Every row of the Homework and Projects tables is its own grid.
+
+        A content-sized (``auto``) column is sized per row, so a long status
+        pill in one row pushed its deadline sideways against the next row's
+        (owner audit 2026-12-06).  The deadline and status columns are fixed.
+        """
+
+        body = self.client.get(self.course_url()).content.decode()
+        columns = re.search(r"\.course-rows\s*\{\s*--row-cols:\s*([^;]+);", body)
+        self.assertIsNotNone(columns)
+        assert columns is not None
+        tracks = columns.group(1).split()
+        self.assertNotIn("auto", tracks)
+        self.assertEqual(tracks[-2:], ["14rem", "10rem"])
+
     def test_header_has_one_primary_action_and_cohort_tabs(self):
         self.import_materials()
 

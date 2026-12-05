@@ -183,13 +183,16 @@
       /* The two tables the page carried before the port, drawn with the design
          system's dashed row list: one row per assignment, its deadline and its
          state readable without opening anything.  The column set is stated once
-         on the list because custom properties inherit; the status column sizes
-         to its widest pill so a long state name never squeezes the title. */
+         on the list because custom properties inherit.  Every row is its own
+         grid, so each column has a fixed width: an `auto` status column sized
+         to each row's own pill and pushed the deadline sideways whenever two
+         rows' state names differed in length (owner audit 2026-12-06).  10rem
+         holds the longest state name, "Review completed", on one line. */
       /* 14rem holds the longest deadline ("14 September 2026 (Mon), 21:59")
          on one line; at 11.5rem every September deadline broke its clock onto
          a second line (owner audit 2026-11-23). */
       .course-rows {
-        --row-cols: minmax(0, 1fr) 14rem auto;
+        --row-cols: minmax(0, 1fr) 14rem 10rem;
       }
 
       .course-rows--guest {
@@ -587,15 +590,7 @@
                                   </div>
                                   {% if is_authenticated %}
                                     <div class="course-row-state">
-                                      {% if hw.learner_state %}
-                                        {% include "courses/_homework_state_pill.html" with homework_state=hw.learner_state score=hw.score %}
-                                      {% else %}
-                                        {% if hw.learner_state %}
-                          {% include "courses/_homework_state_pill.html" with homework_state=hw.learner_state score=hw.score %}
-                        {% else %}
-                          <span class="status-pill {{ hw.badge_pill }}">{{ hw.badge_state_name }}</span>
-                        {% endif %}
-                                      {% endif %}
+                                      <span class="status-pill {{ hw.badge_pill }}">{{ hw.badge_state_name }}</span>
                                     </div>
                                   {% endif %}
                                 </div>
@@ -728,11 +723,7 @@
                     </div>
                     {% if is_authenticated %}
                       <div class="course-row-state">
-                        {% if hw.learner_state %}
-                          {% include "courses/_homework_state_pill.html" with homework_state=hw.learner_state score=hw.score %}
-                        {% else %}
-                          <span class="status-pill {{ hw.badge_pill }}">{{ hw.badge_state_name }}</span>
-                        {% endif %}
+                        <span class="status-pill {{ hw.badge_pill }}">{{ hw.badge_state_name }}</span>
                       </div>
                     {% endif %}
                   </div>

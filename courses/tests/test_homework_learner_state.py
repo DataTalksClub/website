@@ -3,6 +3,7 @@
 from community_base.homework_steps.models import HomeworkDraft
 from django.contrib.auth import get_user_model
 from django.urls import reverse
+from django.utils import timezone
 
 from courses.models import HomeworkState, Question, QuestionTypes, Submission
 from courses.tests.homework_view_base import HomeworkDetailViewTestBase, credentials
@@ -83,15 +84,19 @@ class LearnerHomeworkStateTests(HomeworkDetailViewTestBase):
         classic = self.client.get(f"{self.homework_url()}?homework_view=classic")
         self.assertContains(classic, state_label("not_submitted", "Not submitted"))
 
-    def test_course_homework_rows_show_the_learner_status(self):
+    def test_course_homework_rows_use_the_course_platform_names(self):
+        """The course table says what the old course management platform said.
+
+        The shared learner state ("Closed — not submitted", "Draft", ...) stays
+        on the homework page; the course table reads the platform's own words.
+        """
+
         self.create_submission_with_answers()
 
         response = self.client.get(self.cohort_url())
 
-        self.assertContains(
-            response,
-            '<span class="status-pill status-pill-live">' + state_label("submitted", "Submitted"),
-        )
+        self.assertContains(response, '<span class="status-pill status-pill-live">Submitted</span>')
+        self.assertNotContains(response, "data-homework-state=")
 
     def test_course_rows_batch_their_queries(self):
         for index in range(3):
@@ -110,6 +115,78 @@ class LearnerHomeworkStateTests(HomeworkDetailViewTestBase):
         with self.assertNumQueries(4):  # no submissions, so no answers query
             states = learner_homework_states(self.user, self.course, homeworks)
         self.assertEqual(len(states), 4)
+
+
+class CourseTableHomeworkStatusTests(HomeworkDetailViewTestBase):
+    """The course table's homework states, one for one with the old platform.
+
+    CMP's course page: ``CL`` reads "Closed" (also a homework not opened yet,
+    whose deadline is still ahead); a scored homework reads "Scored (N)" with
+    the learner's score, "Scored" without a submission; a submitted one reads
+    "Submitted"; anything else "Open".
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.client.login(**credentials)
+
+    def cohort_url(self):
+        return reverse(
+            "cohort",
+            kwargs={
+                "course_slug": self.course.course.slug,
+                "cohort_identifier": self.course.identifier,
+            },
+        )
+
+    def set_state(self, state):
+        self.homework.state = state.value
+        self.homework.save(update_fields=["state"])
+
+    def status_cell(self, response):
+        body = response.content.decode()
+        start = body.index('<div class="course-row-state">')
+        return body[start : body.index("</div>", start)]
+
+    def assert_status(self, label, pill):
+        cell = self.status_cell(self.client.get(self.cohort_url()))
+        self.assertIn(f'<span class="status-pill {pill}">{label}</span>', cell)
+        self.assertNotIn("not submitted", cell.lower())
+
+    def test_open_homework_without_a_submission_reads_open(self):
+        self.assert_status("Open", "status-pill-open")
+
+    def test_not_yet_open_homework_with_a_future_deadline_reads_closed(self):
+        self.set_state(HomeworkState.CLOSED)
+        self.assertGreater(self.homework.due_date, timezone.now())
+
+        response = self.client.get(self.cohort_url())
+
+        self.assertIn(
+            '<span class="status-pill status-pill-wait">Closed</span>', self.status_cell(response)
+        )
+        self.assertNotContains(response, "Closed — not submitted")
+        # A closed homework is not linked from the table, as in the platform.
+        self.assertNotContains(response, f'href="{self.homework_url()}"')
+
+    def test_closed_homework_with_a_submission_still_reads_closed(self):
+        self.create_submission_with_answers()
+        self.set_state(HomeworkState.CLOSED)
+        self.assert_status("Closed", "status-pill-wait")
+
+    def test_submitted_homework_reads_submitted(self):
+        self.create_submission_with_answers()
+        self.assert_status("Submitted", "status-pill-live")
+
+    def test_scored_homework_with_a_submission_reads_its_score(self):
+        self.create_submission_with_answers()
+        Submission.objects.filter(homework=self.homework, student=self.user).update(total_score=7)
+        self.set_state(HomeworkState.SCORED)
+        self.assert_status("Scored (7)", "status-pill-mint")
+
+    def test_scored_homework_without_a_submission_reads_scored(self):
+        self.set_state(HomeworkState.SCORED)
+        self.assert_status("Scored", "status-pill-mint")
 
 
 class RailHomeworkStateTests(SharedWorldTestCase):

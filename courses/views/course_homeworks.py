@@ -4,7 +4,6 @@ from django.utils import timezone
 from courses import coursework_badges
 from courses.models.cohort import Cohort
 from courses.models.homework import Homework, HomeworkState, Submission
-from courses.views.homework_states import learner_homework_states
 
 
 def get_homeworks_for_course(course: Cohort, user) -> list[Homework]:
@@ -26,12 +25,8 @@ def get_homeworks_for_course(course: Cohort, user) -> list[Homework]:
     )
 
     homeworks = list(homeworks)
-    states = learner_homework_states(user, course, homeworks)
     for homework in homeworks:
         update_homework_with_additional_info(homework)
-        # The shared learner status (Draft, Submitted, Scored, ...) for a
-        # signed-in reader; the row falls back to the badge without one.
-        homework.learner_state = states.get(homework.pk)
 
     return homeworks
 
@@ -59,10 +54,17 @@ def update_homework_with_additional_info(homework: Homework) -> None:
 
 
 def homework_badge(homework: Homework) -> tuple[str, str]:
-    """The words and the pill for one homework's state.
+    """The words and the pill for one homework's state in a course table.
 
-    Reads :mod:`courses.coursework_badges`, the same vocabulary the project
-    rows read, so the two tables a course page stacks agree.
+    The words and the rules are the course management platform's own course
+    page, one for one (owner feedback 2026-12-06: "use the same names as in
+    old CMP"): a homework in the ``CL`` state, which is also the state of a
+    homework not opened yet, reads "Closed" whatever its deadline; a scored
+    one reads "Scored (N)" with the learner's score or "Scored" without a
+    submission; a submitted one reads "Submitted"; anything else reads
+    "Open".  The pill reads :mod:`courses.coursework_badges`, the same
+    vocabulary the project rows read, so the two tables a course page stacks
+    agree.
     """
 
     if homework.state == HomeworkState.CLOSED.value:
