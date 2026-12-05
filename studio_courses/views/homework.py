@@ -240,8 +240,16 @@ def homework_save_answers(request, course_slug, homework_slug):
     for question in questions:
         field_name = f"correct_answer_{question.id}"
         if question.has_choice_answers():
-            indices = request.POST.getlist(field_name)
-            correct_answer = ",".join(indices)
+            # The panel posts a hidden empty input next to the checkboxes;
+            # joining it in stored ",1" and lost the answers (CMP c2df172).
+            indices = sorted(
+                {
+                    int(value)
+                    for value in request.POST.getlist(field_name)
+                    if value.strip().isdigit()
+                }
+            )
+            correct_answer = ",".join(str(index) for index in indices)
         else:
             correct_answer = request.POST.get(field_name, "")
         answer_type = request.POST.get(

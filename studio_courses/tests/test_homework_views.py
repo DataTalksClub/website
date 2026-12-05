@@ -507,6 +507,55 @@ class HomeworkStudioCoursesInlineAnswersTests(HomeworkStudioCoursesViewTestBase)
         self.assertEqual(len(messages), 1)
         self.assertIn("updated", messages[0].message.lower())
 
+    def test_save_choice_answers_ignores_the_hidden_empty_input(self):
+        # CMP c2df172: the browser posts the hidden empty field too; it used
+        # to be stored as ",1,3" and every checkbox rendered cleared.
+        cb_question = Question.objects.create(
+            homework=self.homework,
+            text="Select all that apply",
+            question_type=QuestionTypes.CHECKBOXES.value,
+            possible_answers="Alpha\nBeta\nGamma",
+            correct_answer="",
+            scores_for_correct_answer=1,
+        )
+        self.login_admin()
+        save_url = reverse(
+            "studio_courses_homework_save_answers",
+            kwargs={
+                "course_slug": self.course.slug,
+                "homework_slug": self.homework.slug,
+            },
+        )
+        self.client.post(
+            save_url,
+            {
+                f"correct_answer_{self.question1.id}": "4",
+                f"answer_type_{self.question1.id}": "INT",
+                f"correct_answer_{self.question2.id}": ["", "2"],
+                f"correct_answer_{cb_question.id}": ["", "3", "1"],
+            },
+        )
+
+        cb_question.refresh_from_db()
+        self.question2.refresh_from_db()
+        self.assertEqual(cb_question.correct_answer, "1,3")
+        self.assertEqual(self.question2.correct_answer, "2")
+        response = self.client.get(self.submissions_url())
+        self.assertContains(
+            response, f'id="correct_answer_{cb_question.id}_1"'
+        )
+        self.assertEqual(cb_question.get_correct_answer_indices(), {1, 3})
+
+    def test_legacy_blank_segment_answer_still_parses(self):
+        self.question2.correct_answer = ",2"
+        self.question2.save()
+
+        self.assertEqual(self.question2.get_correct_answer_indices(), {2})
+        self.assertEqual(self.question2.zero_based_correct_answer_indices(), [1])
+        self.login_admin()
+        response = self.client.get(self.submissions_url())
+        self.assertContains(response, "checked")
+
     def test_submissions_page_renders_checkboxes_for_choice_question(self):
         self.login_admin()
         response = self.client.get(self.submissions_url())
