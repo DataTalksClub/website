@@ -10,8 +10,8 @@ from content.docs_reader import docs_page
 from content.faq_data import faq_course_for_family_slug, render_faq_answer
 from courses.course_page_content import (
     CourseSpec,
+    cohort_facts,
     course_modules,
-    course_specs,
     family_edition_rows,
     family_outcome_stats,
     family_project_cards,
@@ -48,6 +48,7 @@ from courses.services.registration_counts import (
 )
 from courses.views.course_homepage import add_course_homepage_info
 from courses.views.course_homeworks import get_homeworks_for_course
+from courses.views.course_primary_action import cohort_primary_action
 from courses.views.course_projects import get_projects_for_course
 from courses.views.project_gallery_groups import family_project_submissions
 from courses.views.site_project_gallery import _repository_identity
@@ -156,6 +157,18 @@ def course_user_context(
     )
 
 
+def assignments_visible_to(course: Cohort, user) -> bool:
+    """Return whether this reader sees the cohort's assignment rows.
+
+    A cohort its source has not published yet is still being prepared -- the
+    homework is drafted and its deadlines move -- so a signed-out visitor gets
+    the modules alone, without assignment links and countdowns that are not
+    final.  A signed-in learner keeps every path they work from.
+    """
+
+    return bool(user.is_authenticated or course.visible)
+
+
 def registered_learner_count(
     registration_campaign: RegistrationCampaign | None,
 ) -> int | None:
@@ -207,6 +220,12 @@ def course_page_context(data: CoursePageData) -> dict:
                 args=[data.course.course.slug, first_module.slug],
             )
             materials_on_platform = True
+    user_context = course_user_context(
+        data.user,
+        data.course,
+        data.registration_campaign,
+    )
+    wall_context = registration_wall_context(data.course, data.user)
     context = {
         "course": data.course,
         "course_family": data.course.course,
@@ -219,15 +238,24 @@ def course_page_context(data: CoursePageData) -> dict:
         "is_module_curriculum": is_module_curriculum,
         "materials_url": materials_url,
         "materials_on_platform": materials_on_platform,
-        "course_specs": course_specs(
+        "course_facts": cohort_facts(
             data.course,
-            homework_count=len(data.homeworks),
-            project_count=len(data.projects),
-            signup_count=signup_count,
+            today=timezone.localdate(),
+            registered=signup_count,
+        ),
+        "primary_action": cohort_primary_action(
+            registration_wall_blocked=wall_context["registration_wall_blocked"],
+            registration_campaign=data.registration_campaign,
+            next_edition_campaign=data.next_edition_campaign,
+            has_enrollment=user_context["has_enrollment"],
+            has_registration=user_context["has_registration"],
+            materials_url=materials_url,
+            materials_on_platform=materials_on_platform,
         ),
         "signup_count": signup_count,
         "has_completed_projects": has_completed_course_projects,
         "is_authenticated": data.user.is_authenticated,
+        "assignments_visible": assignments_visible_to(data.course, data.user),
         "registration_campaign": data.registration_campaign,
         "next_edition_campaign": data.next_edition_campaign,
     }
@@ -236,13 +264,8 @@ def course_page_context(data: CoursePageData) -> dict:
     context["other_course_editions"] = [
         edition for edition in course_editions if edition.pk != data.course.pk
     ]
-    user_context = course_user_context(
-        data.user,
-        data.course,
-        data.registration_campaign,
-    )
     context.update(user_context)
-    context.update(registration_wall_context(data.course, data.user))
+    context.update(wall_context)
     # The submitted counts are this learner's own, so the bar is only drawn for the
     # signed-in learner whose enrolment produced them.
     context["submission_progress"] = (

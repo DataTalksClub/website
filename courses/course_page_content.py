@@ -14,18 +14,17 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
+from courses.models.cohort import DeliveryMode
+
 
 @dataclass(frozen=True, slots=True)
 class CourseSpec:
-    """One label-over-value fact in the hero's dashed fact strip."""
+    """One label-and-value fact: over its value in a fact strip, beside it in a dateline."""
 
     label: str
     value: str
     classes: str = ""
 
-
-# How the design writes a course date: "Mon, Sep 14, 2026".
-SPEC_DATE_FORMAT = "%a, %b %-d, %Y"
 
 # How the family landing writes a span: compact, like the mock's register card —
 # "Sep 14 — Jan 25, 2027" inside one year, "Sep 14, 2026 — Jan 25, 2027" across two.
@@ -40,36 +39,55 @@ def family_date_span(start: Any, end: Any) -> str:
     return f"{start.strftime(FAMILY_DATE_FORMAT)} — {end.strftime(FAMILY_DATE_FORMAT)}"
 
 
-def course_specs(
-    course: Any,
-    homework_count: int,
-    project_count: int,
-    signup_count: int | None,
-) -> tuple[CourseSpec, ...]:
-    """Return only the facts this course actually has.
+def cohort_delivery_fact(course: Any, *, today: date) -> CourseSpec | None:
+    """Return how and when this cohort runs, as the one fact its dateline leads with.
 
-    Every value is read from the course record or counted from its own rows.  A course
-    without a start date simply has no "starts" fact; the strip is never padded with a
-    placeholder, and an empty strip is not rendered at all.
+    The words are the cohort's own record read against ``today``: a self-paced
+    edition says so, a finished one carries the span it ran, and a live cohort
+    starts or has started on the date it names.  Nothing here is a derived
+    length — the calendar span of an edition is not the length of its course —
+    and a cohort the records cannot date draws no fact rather than a guess.
     """
 
-    specs: list[CourseSpec] = []
-    if course.start_date:
-        specs.append(
-            CourseSpec("starts", course.start_date.strftime(SPEC_DATE_FORMAT), "spec-date")
-        )
-    if course.end_date:
-        specs.append(CourseSpec("ends", course.end_date.strftime(SPEC_DATE_FORMAT), "spec-date"))
-    duration = getattr(course, "home_duration_label", "TBA")
-    if duration and duration != "TBA":
-        specs.append(CourseSpec("length", duration))
-    if homework_count:
-        specs.append(CourseSpec("homework", str(homework_count)))
-    if project_count:
-        specs.append(CourseSpec("projects", str(project_count)))
-    if signup_count:
-        specs.append(CourseSpec("registered", f"{signup_count} people"))
-    return tuple(specs)
+    if course.delivery_mode == DeliveryMode.SELF_PACED.value:
+        return CourseSpec("Self-paced", "Start anytime")
+    started_on = course.start_date
+    ended_on = course.end_date
+    finished = bool(course.finished) or bool(ended_on and ended_on < today)
+    if finished:
+        if started_on and ended_on:
+            return CourseSpec("Finished", family_date_span(started_on, ended_on))
+        if ended_on:
+            return CourseSpec("Finished", f"Ended {ended_on.strftime(FAMILY_DATE_FORMAT)}")
+        return None
+    if not started_on:
+        return None
+    start = started_on.strftime(FAMILY_DATE_FORMAT)
+    if started_on > today:
+        return CourseSpec("Live cohort", f"Starts {start}")
+    return CourseSpec("Live cohort", f"Started {start}")
+
+
+def cohort_facts(
+    course: Any,
+    *,
+    today: date,
+    registered: int | None = None,
+) -> tuple[CourseSpec, ...]:
+    """Return the facts under the cohort page's title, only the ones the records back.
+
+    When the cohort runs leads; the published registration count follows when the
+    campaign has one.  An empty count is not a fact worth a line: "0 people"
+    reads as a warning.  An undated cohort with no count has no dateline at all.
+    """
+
+    facts: list[CourseSpec] = []
+    delivery = cohort_delivery_fact(course, today=today)
+    if delivery is not None:
+        facts.append(delivery)
+    if registered:
+        facts.append(CourseSpec("Registered", f"{registered} people"))
+    return tuple(facts)
 
 
 @dataclass(frozen=True, slots=True)

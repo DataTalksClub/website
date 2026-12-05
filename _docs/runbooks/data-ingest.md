@@ -228,8 +228,11 @@ done yet. Run in this order against production only when the owner schedules it:
    or let the push webhook do it. Expected counts: 1 cohort, 4 shared modules,
    19 lessons, 3 homework, 27 questions, 1 criteria set, 2 projects. The cohort becomes
    `curriculum_format=shared`; `visible` and `requires_registration_approval` are kept.
-   The importer replaces the cohort `description` with the derived schema-2 text
-   ("The 2026 live delivery of ..."), as for every schema-2 cohort.
+   A cohort with no `description` yet gets the derived schema-2 text
+   ("<course title> 2026 cohort."), as every schema-2 cohort does; a stored
+   description — the curated CMP one included — is left as it is. The cohort
+   page skips that derived text (`is_derived_cohort_description`) when it
+   resolves its lede, and falls back to the family outcome.
 3. Take a fresh CMP export that includes the cohort's Homework 1 — see "Taking a
    fresh export" under §12 (the RDS SnapshotExport stopped on 2026-10-22; the
    Contabo backup conversion is the current path).

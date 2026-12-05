@@ -1,0 +1,88 @@
+"""The one action a cohort page offers a reader, chosen by the registration state.
+
+Registration always happens on this site, so the order is fixed: an approved
+application when the cohort gates participation, the campaign that promotes this
+exact edition, the course's next edition for a closed one, and — only when no
+registration is on offer — the course itself.  The hero button and the
+workspace navigation both read this one decision, so the navigation can never
+repeat the destination the button already carries.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from django.urls import reverse
+
+APPROVAL = "approval"
+REGISTER = "register"
+NEXT_EDITION = "next_edition"
+MATERIALS = "materials"
+REPOSITORY = "repository"
+
+
+@dataclass(frozen=True, slots=True)
+class CohortPrimaryAction:
+    """Where the cohort hero's one button goes and what it says.
+
+    ``kind`` is the registration state that chose it; ``href`` is empty only
+    for ``APPROVAL``, whose panel the template draws from the reader's own
+    application status.
+    """
+
+    kind: str
+    label: str
+    href: str = ""
+    target: str = ""
+    rel: str = ""
+
+
+def cohort_primary_action(
+    *,
+    registration_wall_blocked: bool,
+    registration_campaign,
+    next_edition_campaign,
+    has_enrollment: bool,
+    has_registration: bool,
+    materials_url: str,
+    materials_on_platform: bool,
+) -> CohortPrimaryAction | None:
+    """Return the cohort's single primary action for this reader, or nothing.
+
+    The materials are the action in two different readings.  A learner already
+    enrolled or registered opens the course where it is; a visitor whom no
+    registration is offered starts it at the first module, the words the course
+    family landing uses for the same destination.  A cohort with no materials at
+    all offers nothing rather than a link off this site.
+    """
+
+    if registration_wall_blocked:
+        return CohortPrimaryAction(kind=APPROVAL, label="")
+    if registration_campaign is not None and not has_enrollment and not has_registration:
+        return CohortPrimaryAction(
+            kind=REGISTER,
+            label="Register for the cohort",
+            href=reverse("registration_campaign", args=[registration_campaign.slug]),
+        )
+    if next_edition_campaign is not None and not has_enrollment:
+        return CohortPrimaryAction(
+            kind=NEXT_EDITION,
+            label="Register for the next edition",
+            href=reverse("registration_campaign", args=[next_edition_campaign.slug]),
+        )
+    if materials_on_platform:
+        learner = has_enrollment or has_registration
+        return CohortPrimaryAction(
+            kind=MATERIALS,
+            label="Course materials" if learner else "Start module 1",
+            href=materials_url,
+        )
+    if materials_url:
+        return CohortPrimaryAction(
+            kind=REPOSITORY,
+            label="Open the course on GitHub",
+            href=materials_url,
+            target="_blank",
+            rel="noopener noreferrer",
+        )
+    return None

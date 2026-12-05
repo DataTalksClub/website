@@ -15,6 +15,7 @@ from courses.models import (
     Project,
     ProjectState,
     Unit,
+    User,
 )
 
 
@@ -254,3 +255,84 @@ class CoursePageCurriculumRenderingTests(TestCase):
         self.assertContains(response, project_x.submission_due_date.strftime("%Y-%m-%d"))
         self.assertContains(response, 'data-deadline=')
         self.assertNotIn("<details", main)
+
+    def make_unpublished_module_cohort(self):
+        """A cohort its source has not published yet: drafted work, moving deadlines."""
+
+        cohort = self.make_cohort("unpublished-rendering", CurriculumFormat.MODULES)
+        cohort.visible = False
+        cohort.save(update_fields=["visible"])
+        homework = self.make_homework(cohort, "draft-homework", "Module A Homework [DRAFT]", 44)
+        project = self.make_project(
+            cohort,
+            "draft-project",
+            "Project Attempt 1",
+            ProjectState.COLLECTING_SUBMISSIONS.value,
+            90,
+        )
+        module = Module.objects.create(
+            cohort=cohort,
+            position=10,
+            slug="module-a",
+            title="Module A",
+            terminal_homework=homework,
+        )
+        CurriculumFlowItem.objects.create(cohort=cohort, position=10, module=module)
+        CurriculumFlowItem.objects.create(cohort=cohort, position=20, project=project)
+        return cohort
+
+    def test_an_unpublished_cohort_shows_a_visitor_the_modules_alone(self):
+        cohort = self.make_unpublished_module_cohort()
+
+        response = self.course_response(cohort)
+
+        # The syllabus is the course's own, published or not.  The assignments
+        # are not final, so their links, deadlines and countdowns stay out of
+        # the signed-out landing, and so does the feed a hidden cohort does not
+        # serve.
+        self.assertContains(response, "Module A</a>")
+        self.assertNotContains(response, "[DRAFT]")
+        self.assertNotContains(response, "Project Attempt 1")
+        self.assertNotContains(response, ">Homework</p>")
+        self.assertNotContains(response, 'class="time-left"')
+        self.assertNotContains(response, "Calendar feed")
+        self.assertNotContains(response, "All deadlines are shown in your timezone.")
+
+    def test_an_unpublished_cohort_keeps_every_assignment_for_a_signed_in_learner(self):
+        cohort = self.make_unpublished_module_cohort()
+        User.objects.create_user(
+            username="learner@example.invalid",
+            email="learner@example.invalid",
+            password="example-password",
+        )
+        self.client.login(username="learner@example.invalid", password="example-password")
+
+        response = self.course_response(cohort)
+
+        self.assertContains(response, "Module A</a>")
+        self.assertContains(response, "Module A Homework [DRAFT]")
+        self.assertContains(response, "Project Attempt 1")
+        self.assertContains(response, 'class="time-left"')
+        # The timezone note stays; the feed is served for a published cohort only.
+        self.assertContains(response, "All deadlines are shown in your")
+        self.assertNotContains(response, "Calendar feed")
+
+    def test_an_unpublished_legacy_cohort_shows_a_visitor_no_assignment_tables(self):
+        cohort = self.make_cohort("unpublished-legacy", CurriculumFormat.LEGACY)
+        cohort.visible = False
+        cohort.save(update_fields=["visible"])
+        self.make_homework(cohort, "legacy-homework", "Legacy Homework", 3)
+        self.make_project(
+            cohort,
+            "legacy-project",
+            "Legacy Project",
+            ProjectState.COLLECTING_SUBMISSIONS.value,
+            5,
+        )
+
+        response = self.course_response(cohort)
+
+        self.assertNotContains(response, 'id="homework-heading"')
+        self.assertNotContains(response, 'id="projects-heading"')
+        self.assertNotContains(response, "Legacy Homework")
+        self.assertNotContains(response, "Legacy Project")

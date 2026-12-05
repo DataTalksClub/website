@@ -5,7 +5,7 @@ from datetime import timedelta
 from pathlib import Path
 from uuid import UUID
 
-from django.test import TestCase
+from django.test import SimpleTestCase, TestCase
 from django.utils import timezone
 
 from content_sync.course_repository import (
@@ -39,9 +39,12 @@ from courses.models import (
 from courses.services.curriculum_import import (
     CurriculumImportCommand,
     CurriculumImportError,
+    derived_cohort_description,
     import_course_repository_curriculum,
+    is_derived_cohort_description,
 )
 from courses.services.curriculum_source import HomeworkSummarySource
+from courses.tests.test_shared_curriculum_import import fixture_snapshot, make_command
 
 FIXTURE_ROOT = (
     Path(__file__).parents[2]
@@ -152,6 +155,18 @@ class CurriculumImportServiceTests(TestCase):
             course.description,
             "A free course about building production-style applications with language models.",
         )
+
+    def test_assigns_the_cohort_description_the_manifest_states(self):
+        """A stated description is the repository's own; it replaces the stored copy.
+
+        This first-schema manifest carries the sentence itself.  The page then
+        reads it as a placeholder by its shape, the same as the derived one.
+        """
+
+        _, _, cohort, _ = self.import_fixture_with_project()
+
+        self.assertEqual(cohort.description, "The 2026 live delivery of LLM Zoomcamp.")
+        self.assertTrue(is_derived_cohort_description(cohort.description))
 
     def test_keeps_the_stored_description_when_the_repository_publishes_no_site_md(self):
         """A repository with no ``SITE.md`` must not disturb curated catalogue copy.
@@ -694,3 +709,116 @@ class CurriculumImportServiceTests(TestCase):
         self.assertEqual(question.scores_for_correct_answer, 1)
         rejected = CourseCurriculumImportRun.objects.get(commit_sha=SECOND_COMMIT)
         self.assertEqual(rejected.state, CourseCurriculumImportRun.State.REJECTED)
+
+
+class DerivedCohortDescriptionTests(SimpleTestCase):
+    """The placeholder the schema-2 importer stores in the required ``Cohort.description``."""
+
+    def test_live_and_self_paced_cohorts_get_their_own_wording(self):
+        self.assertEqual(
+            derived_cohort_description(
+                course_title="Data Engineering Zoomcamp", identifier="2027", self_paced=False
+            ),
+            "Data Engineering Zoomcamp 2027 cohort.",
+        )
+        self.assertEqual(
+            derived_cohort_description(
+                course_title="Data Engineering Zoomcamp", identifier="self-paced", self_paced=True
+            ),
+            "Data Engineering Zoomcamp self-paced edition.",
+        )
+
+    def test_every_generated_description_is_recognised(self):
+        for course_title in (
+            "Data Engineering Zoomcamp",
+            "C++ (advanced)",
+            "LLM Zoomcamp.",
+            "Machine Learning Zoomcamp [2027]",
+            "dlt + dbt: pipelines*",
+            "Data Engineering\nZoomcamp",
+        ):
+            for identifier, self_paced in (
+                ("2027", False),
+                ("spring-2027", False),
+                ("self-paced", True),
+            ):
+                with self.subTest(course_title=course_title, identifier=identifier):
+                    description = derived_cohort_description(
+                        course_title=course_title, identifier=identifier, self_paced=self_paced
+                    )
+
+                    self.assertTrue(is_derived_cohort_description(description))
+
+    def test_the_wording_earlier_imports_stored_is_still_recognised(self):
+        for description in (
+            "The 2027 live delivery of Data Engineering Zoomcamp.",
+            "The self-paced delivery of Data Engineering Zoomcamp.",
+            "The 2027 live delivery of C++ (advanced).",
+            "The self-paced delivery of C++ (advanced).",
+        ):
+            with self.subTest(description=description):
+                self.assertTrue(is_derived_cohort_description(description))
+
+    def test_an_authored_description_is_not_recognised(self):
+        for description in (
+            "Free nine-week course on production LLM systems.",
+            "Existing cohort",
+            "The 2025 delivery of LLM Zoomcamp.",
+            # The placeholder's shape with an author's copy around it is not the placeholder.
+            "The 2027 live delivery of Data Engineering Zoomcamp. Registration is open.",
+            "About the 2027 live delivery of Data Engineering Zoomcamp.",
+        ):
+            with self.subTest(description=description):
+                self.assertFalse(is_derived_cohort_description(description))
+
+
+class ImportedCohortDescriptionTests(TestCase):
+    """What the schema-2 import stores in a cohort's required ``description``."""
+
+    def test_every_delivery_gets_a_derived_description(self):
+        import_course_repository_curriculum(make_command(fixture_snapshot()))
+
+        self.assertEqual(
+            Cohort.objects.get(identifier="2026").description,
+            "LLM Zoomcamp 2026 cohort.",
+        )
+        for identifier in ("2026", "self-paced", "2025"):
+            with self.subTest(identifier=identifier):
+                description = Cohort.objects.get(identifier=identifier).description
+
+                self.assertTrue(is_derived_cohort_description(description))
+
+    def test_a_reimport_leaves_the_stored_description_alone(self):
+        """A manifest that states no description has no opinion on the stored copy.
+
+        Assigning the absent value is what replaced every curated cohort
+        description with the placeholder on each import, the way the family's
+        curated text was once replaced (``CurriculumImportServiceTests``).
+        """
+
+        family = Course.objects.create(slug="llm-zoomcamp", title="LLM Zoomcamp")
+        authored = Cohort.objects.create(
+            course=family,
+            slug="llm-zoomcamp-2026",
+            identifier="2026",
+            year=2026,
+            title="LLM Zoomcamp 2026",
+            description="The authored cohort description.",
+        )
+        # The wording earlier imports stored stays as it is, and still reads as derived.
+        placeholder = Cohort.objects.create(
+            course=family,
+            slug="llm-zoomcamp-2025",
+            identifier="2025",
+            year=2025,
+            title="LLM Zoomcamp 2025",
+            description="The 2025 live delivery of LLM Zoomcamp.",
+        )
+
+        import_course_repository_curriculum(make_command(fixture_snapshot()))
+
+        authored.refresh_from_db()
+        placeholder.refresh_from_db()
+        self.assertEqual(authored.description, "The authored cohort description.")
+        self.assertEqual(placeholder.description, "The 2025 live delivery of LLM Zoomcamp.")
+        self.assertTrue(is_derived_cohort_description(placeholder.description))

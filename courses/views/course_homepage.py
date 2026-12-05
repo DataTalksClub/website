@@ -1,12 +1,14 @@
 from django.utils import timezone
 
 from courses.models.cohort import Cohort
+from courses.services.curriculum_import import is_derived_cohort_description
 
 ASSIGNMENT_TYPE_ORDER = {
     "homework": 1,
     "project": 2,
     "peer_review": 3,
 }
+
 
 def add_course_homepage_info(
     course: Cohort,
@@ -20,9 +22,7 @@ def add_course_homepage_info(
     course.home_year = course_year(course)
     course.home_duration_label = course_duration_label(course)
     course.home_registration_open = (
-        bool(course.registration_url)
-        and bool(course.start_date)
-        and today < course.start_date
+        bool(course.registration_url) and bool(course.start_date) and today < course.start_date
     )
     if include_assignments:
         (
@@ -36,9 +36,14 @@ def add_course_homepage_info(
 
 def get_course_outcome(course: Cohort) -> str:
     family = getattr(course, "course", None)
+    # The importer's placeholder cohort description is not copy a lede can
+    # show; an authored one still stands ahead of the family's text.
+    description = course.description
+    if is_derived_cohort_description(description):
+        description = ""
     return (
         course.outcome
-        or course.description
+        or description
         or getattr(family, "outcome", "")
         or getattr(family, "description", "")
         or ""

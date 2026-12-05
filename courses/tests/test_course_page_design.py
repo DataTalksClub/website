@@ -1,66 +1,92 @@
 """Contracts for the design system course page (issue #179, mockup 6b).
 
-The page's *arrangement* is the one it carried before the design system port and the
-one the reference course page still has: a left-aligned hero, one row of every
-action the course offers, then a Homework table and a Projects table whose
-deadlines and states are all readable at once.  Mockup 6b's centred hero and
-single module accordion are not part of that contract; its colours, pills, mono
-labels and panels are.
+The hero is the course family landing's -- the title, the cohort's own
+dateline, the course's written promise and one primary action -- and the
+cohort's workspace opens under it with its own navigation row and the Homework
+and Projects tables whose deadlines and states are all readable at once.
+Mockup 6b's centred hero and single module accordion are not part of that
+contract; its colours, pills, mono labels and panels are.
 """
 
 import re
+from datetime import date
 
 from django.urls import reverse
-from django.utils import timezone
 
 from courses.course_page_content import (
+    cohort_delivery_fact,
+    cohort_facts,
     course_modules,
-    course_specs,
     submission_progress,
 )
-from courses.models import Cohort, HomeworkState, ProjectState
+from courses.models import (
+    Cohort,
+    DeliveryMode,
+    HomeworkState,
+    ProjectState,
+    RegistrationCampaign,
+    SharedCurriculum,
+    SharedModule,
+)
 from courses.tests.course_view_base import CourseDetailViewTestBase, credentials
+from courses.views.course_primary_action import cohort_primary_action
 
 
 class CoursePageEditorialContentTests(CourseDetailViewTestBase):
-    def test_specs_carry_only_the_facts_the_course_record_has(self):
-        self.course.start_date = timezone.datetime(2026, 9, 14).date()
-        self.course.end_date = None
-        self.course.home_duration_label = "TBA"
+    def test_the_dateline_names_a_live_cohort_by_its_start_and_nothing_derived(self):
+        self.course.start_date = date(2027, 1, 18)
+        self.course.end_date = date(2027, 4, 12)
 
-        specs = course_specs(
-            self.course,
-            homework_count=3,
-            project_count=0,
-            signup_count=None,
+        facts = cohort_facts(self.course, today=date(2026, 12, 5))
+
+        # The calendar span is not the length of the course, so no week count
+        # is derived from it, and the end date is left to the schedule.
+        self.assertEqual(
+            [(fact.label, fact.value) for fact in facts],
+            [
+                ("Live cohort", "Starts Jan 18, 2027"),
+            ],
         )
+
+    def test_the_dateline_reads_the_cohort_against_today(self):
+        self.course.start_date = date(2027, 1, 18)
+
+        under_way = cohort_delivery_fact(self.course, today=date(2027, 1, 18))
 
         self.assertEqual(
-            [(spec.label, spec.value) for spec in specs],
-            [("starts", "Mon, Sep 14, 2026"), ("homework", "3")],
+            (under_way.label, under_way.value), ("Live cohort", "Started Jan 18, 2027")
         )
 
-    def test_specs_include_every_fact_that_is_present(self):
-        self.course.start_date = timezone.datetime(2026, 9, 14).date()
-        self.course.end_date = timezone.datetime(2027, 1, 25).date()
-        self.course.home_duration_label = "19 weeks"
+        # An edition whose end date has passed reads as finished even before
+        # its flag is set, the way the family landing's edition rows do.
+        self.course.end_date = date(2027, 4, 12)
+        finished = cohort_delivery_fact(self.course, today=date(2027, 4, 13))
 
-        specs = course_specs(
-            self.course,
-            homework_count=9,
-            project_count=2,
-            signup_count=643,
-        )
+        self.assertEqual((finished.label, finished.value), ("Finished", "Jan 18 — Apr 12, 2027"))
+
+    def test_a_self_paced_edition_says_so_without_a_date(self):
+        self.course.delivery_mode = DeliveryMode.SELF_PACED.value
+
+        facts = cohort_facts(self.course, today=date(2026, 12, 5))
 
         self.assertEqual(
-            [spec.label for spec in specs],
-            ["starts", "ends", "length", "homework", "projects", "registered"],
+            [(fact.label, fact.value) for fact in facts], [("Self-paced", "Start anytime")]
         )
-        self.assertEqual(specs[-1].value, "643 people")
-        self.assertEqual(
-            [spec.classes for spec in specs],
-            ["spec-date", "spec-date", "", "", "", ""],
-        )
+
+    def test_the_published_registration_count_follows_when_there_is_one(self):
+        self.course.start_date = date(2027, 1, 18)
+
+        facts = cohort_facts(self.course, today=date(2026, 12, 5), registered=643)
+
+        self.assertEqual(facts[-1].label, "Registered")
+        self.assertEqual(facts[-1].value, "643 people")
+        # An empty count is not a fact worth a line.
+        self.assertEqual(len(cohort_facts(self.course, today=date(2026, 12, 5), registered=0)), 1)
+
+    def test_an_undated_cohort_draws_no_dateline(self):
+        self.assertIsNone(self.course.start_date)
+
+        self.assertEqual(cohort_facts(self.course, today=date(2026, 12, 5)), ())
 
     def test_modules_number_homework_then_projects_continuously(self):
         modules = course_modules(["a", "b"], ["c"])
@@ -159,19 +185,25 @@ class CoursePageRenderTests(CourseDetailViewTestBase):
         self.assertNotIn("<details", page)
 
     def test_header_has_one_primary_action_and_cohort_tabs(self):
+        self.import_materials()
+
         response = self.client.get(self.course_url())
         body = response.content.decode()
         actions_start = body.index('class="course-actions"')
         actions_end = body.index("</div>", actions_start)
         actions_block = body[actions_start:actions_end]
 
-        # At most one CTA button in the header actions; workspace links live in tabs.
-        self.assertLessEqual(actions_block.count('class="cta'), 1)
+        # One CTA button in the header actions; workspace links live in tabs.
+        self.assertEqual(actions_block.count('class="cta'), 1)
         self.assertContains(response, 'class="cohort-tabs"')
         self.assertContains(response, 'aria-current="page">Overview</a>')
         self.assertContains(response, "Course leaderboard")
         self.assertContains(response, "Course dashboard")
         self.assertContains(response, "Project submissions")
+        # The row wears the design system's own filter pill, one per destination,
+        # rather than a pill of this page's own.
+        self.assertContains(response, 'class="filter-pill"', count=4)
+        self.assertNotContains(response, "cohort-tab\"")
 
     def test_a_course_row_carries_its_deadline_beside_its_title(self):
         homework = self.homeworks[-1]
@@ -206,8 +238,9 @@ class CoursePageRenderTests(CourseDetailViewTestBase):
                 self.assertIn("content-shell", shell)
 
     def test_the_course_profile_is_an_action_beside_the_others(self):
-        """Workspace navigation sits in the cohort tab strip below the primary action."""
+        """Workspace navigation is one row that opens the cohort's workspace."""
 
+        self.import_materials()
         self.client.login(**credentials)
 
         body = self.client.get(self.course_url()).content.decode()
@@ -219,13 +252,21 @@ class CoursePageRenderTests(CourseDetailViewTestBase):
                 "cohort_identifier": self.course.identifier,
             },
         )
-        self.assertLess(body.index('class="course-actions"'), body.index('class="cohort-tabs"'))
+        # The hero ends on the learner's own line; the navigation row follows
+        # it, above the modules it leads into.
+        self.assertLess(
+            body.index('class="course-actions"'), body.index("Your work in this course")
+        )
+        self.assertLess(body.index("Your work in this course"), body.index('class="cohort-tabs"'))
         self.assertLess(body.index('class="cohort-tabs"'), body.index(profile_url))
-        self.assertLess(body.index(profile_url), body.index("Your work in this course"))
+        self.assertLess(
+            body.index('class="cohort-tabs"'), body.index('id="curriculum-flow-heading"')
+        )
 
     def test_cohort_header_has_single_primary_action_and_workspace_tabs(self):
         """Course header carries at most one primary button; LMS links live in tabs."""
 
+        self.import_materials()
         body = self.client.get(self.course_url()).content.decode()
 
         actions_match = re.search(
@@ -370,13 +411,92 @@ class CoursePageRenderTests(CourseDetailViewTestBase):
         self.assertContains(response, "Questions before you start?")
         self.assertContains(response, 'href="https://example.invalid/course-faq"')
 
-    def test_the_fact_strip_is_absent_when_the_course_has_no_facts(self):
+    def test_the_dateline_is_absent_when_the_records_cannot_date_the_cohort(self):
         self.homeworks_queryset_cleanup()
 
         response = self.client.get(self.course_url())
 
-        self.assertEqual(response.context["course_specs"], ())
-        self.assertNotContains(response, 'class="spec-strip course-specs"')
+        self.assertEqual(response.context["course_facts"], ())
+        self.assertNotContains(response, 'class="course-when"')
+
+    def test_the_dateline_is_read_from_the_cohort_record(self):
+        self.course.start_date = date(2027, 1, 18)
+        self.course.end_date = date(2027, 4, 12)
+        self.course.save(update_fields=["start_date", "end_date"])
+
+        response = self.client.get(self.course_url())
+
+        dateline = re.search(
+            r'<dl class="course-when">(.*?)</dl>', response.content.decode(), re.DOTALL
+        )
+        self.assertIsNotNone(dateline)
+        assert dateline is not None
+        # One fact, the verified start; no end date and no derived length.
+        self.assertIn("Live cohort", dateline.group(1))
+        self.assertIn("Jan 18, 2027", dateline.group(1))
+        self.assertNotIn("Apr", dateline.group(1))
+        self.assertNotIn("weeks", dateline.group(1))
+
+    def test_the_lede_is_the_written_promise_never_a_derived_description(self):
+        """The importer fills a required field with a placeholder; it is not copy."""
+        self.course.course.outcome = "Build production-grade data pipelines."
+        self.course.course.save(update_fields=["outcome"])
+        self.course.description = (
+            f"The {self.course.identifier} live delivery of {self.course.course.title}."
+        )
+
+        response = self.client.get(self.course_url())
+
+        self.assertContains(response, "Build production-grade data pipelines.")
+        self.assertNotContains(response, "live delivery")
+
+    def test_the_navigation_never_repeats_the_primary_action(self):
+        """No link on the page says the same thing twice."""
+        module = self.import_materials()
+        module_url = f'href="/courses/{self.course.course.slug}/{module.slug}"'
+
+        body = self.client.get(self.course_url()).content.decode()
+
+        self.assertEqual(body.count(module_url), 1)
+        self.assertEqual(body.count("Course materials"), 0)
+
+    def test_the_navigation_offers_the_materials_when_registration_does(self):
+        module = self.import_materials()
+        RegistrationCampaign.objects.create(
+            slug="test-course", title="Test Course", current_course=self.course
+        )
+
+        response = self.client.get(self.course_url())
+
+        # Registration is the primary action, so the materials need their own
+        # way in: one secondary link, in the navigation row.
+        self.assertContains(response, "Register for the cohort")
+        self.assertContains(response, "Course materials")
+        self.assertEqual(
+            response.content.decode().count(
+                f'href="/courses/{self.course.course.slug}/{module.slug}"'
+            ),
+            1,
+        )
+
+    def test_an_enrolled_learner_opens_the_course_materials_under_their_own_name(self):
+        self.import_materials()
+        # The base fixture already enrols the signed-in learner in this cohort.
+        self.client.login(**credentials)
+
+        response = self.client.get(self.course_url())
+
+        self.assertContains(response, "Course materials")
+        self.assertNotContains(response, "Start module 1")
+
+    def test_a_cohort_with_nothing_to_open_draws_no_button(self):
+        """No registration and no materials is no destination, not an empty action row."""
+
+        response = self.client.get(self.course_url())
+
+        self.assertIsNone(response.context["primary_action"])
+        self.assertNotContains(response, 'class="course-actions"')
+        self.assertContains(response, 'class="cohort-tabs"')
 
     def homeworks_queryset_cleanup(self):
         self.course.homework_set.all().delete()
@@ -384,6 +504,90 @@ class CoursePageRenderTests(CourseDetailViewTestBase):
         self.course.start_date = None
         self.course.end_date = None
         self.course.save()
+
+    def import_materials(self):
+        """Give the cohort a repository and one module on the platform; return the module."""
+
+        self.course.github_repo_url = "https://github.com/DataTalksClub/test-course"
+        self.course.curriculum_format = Cohort.CurriculumFormat.SHARED
+        self.course.save()
+        curriculum = SharedCurriculum.objects.create(course=self.course.course)
+        return SharedModule.objects.create(
+            curriculum=curriculum, position=0, slug="module-one", title="Module One"
+        )
+
+
+class CohortPrimaryActionTests(CourseDetailViewTestBase):
+    """One decision for the hero button and the workspace navigation."""
+
+    def action(self, **overrides):
+        arguments = {
+            "registration_wall_blocked": False,
+            "registration_campaign": None,
+            "next_edition_campaign": None,
+            "has_enrollment": False,
+            "has_registration": False,
+            "materials_url": "/courses/test-course/module-one",
+            "materials_on_platform": True,
+        }
+        return cohort_primary_action(**{**arguments, **overrides})
+
+    def test_a_visitor_whom_no_registration_is_offered_starts_the_first_module(self):
+        action = self.action()
+
+        self.assertEqual(
+            (action.kind, action.label, action.href),
+            (
+                "materials",
+                "Start module 1",
+                "/courses/test-course/module-one",
+            ),
+        )
+
+    def test_an_enrolled_or_registered_learner_opens_the_materials(self):
+        for state in ({"has_enrollment": True}, {"has_registration": True}):
+            with self.subTest(state):
+                self.assertEqual(self.action(**state).label, "Course materials")
+
+    def test_a_campaign_promoting_this_edition_is_the_action(self):
+        campaign = RegistrationCampaign.objects.create(slug="test-course", title="Test Course")
+
+        action = self.action(registration_campaign=campaign)
+
+        self.assertEqual((action.kind, action.label), ("register", "Register for the cohort"))
+        self.assertEqual(action.href, reverse("registration_campaign", args=[campaign.slug]))
+
+    def test_the_next_edition_is_offered_only_when_this_one_is_closed(self):
+        campaign = RegistrationCampaign.objects.create(slug="next", title="Next")
+
+        action = self.action(next_edition_campaign=campaign)
+
+        self.assertEqual(
+            (action.kind, action.label), ("next_edition", "Register for the next edition")
+        )
+        # An enrolled learner stays on this cohort's materials.
+        self.assertEqual(
+            self.action(next_edition_campaign=campaign, has_enrollment=True).kind, "materials"
+        )
+
+    def test_an_approval_gate_comes_before_anything_else(self):
+        campaign = RegistrationCampaign.objects.create(slug="test-course", title="Test Course")
+
+        action = self.action(registration_wall_blocked=True, registration_campaign=campaign)
+
+        self.assertEqual((action.kind, action.href), ("approval", ""))
+
+    def test_a_family_without_imported_materials_opens_its_repository(self):
+        action = self.action(
+            materials_url="https://github.com/DataTalksClub/test-course",
+            materials_on_platform=False,
+        )
+
+        self.assertEqual((action.kind, action.label), ("repository", "Open the course on GitHub"))
+        self.assertEqual(action.target, "_blank")
+
+    def test_a_cohort_with_no_materials_at_all_offers_nothing(self):
+        self.assertIsNone(self.action(materials_url="", materials_on_platform=False))
 
 
 class CoursePageBreadcrumbTests(CourseDetailViewTestBase):

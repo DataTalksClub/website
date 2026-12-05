@@ -178,6 +178,44 @@ def _rewrite_image_references(markdown: str, asset_paths: Mapping[str, str]) -> 
     return pattern.sub(replace, markdown)
 
 
+# Every shape ``derived_cohort_description`` has written: the current wording
+# and the earlier one still stored by imports that ran before it changed.
+# Matched by shape, never against the family's present title, so a title
+# edited after the import does not make the stored placeholder look authored.
+# ``(?s)`` lets a title that contains a line break match, ``\.?`` one that ends
+# in a period.  The title holds no sentence end otherwise, so an author's
+# sentence that merely begins like the placeholder is not taken for it.
+_DERIVED_TITLE = r"(?:[^.]|\.(?!\s))+"
+_DERIVED_COHORT_DESCRIPTION = re.compile(
+    rf"(?s)(?:"
+    rf"{_DERIVED_TITLE}\.? \S+ cohort\."
+    rf"|{_DERIVED_TITLE}\.? self-paced edition\."
+    rf"|The \S+ live delivery of {_DERIVED_TITLE}\.?\."
+    rf"|The self-paced delivery of {_DERIVED_TITLE}\.?\."
+    rf")"
+)
+
+
+def derived_cohort_description(*, course_title: str, identifier: str, self_paced: bool) -> str:
+    """Return the placeholder ``Cohort.description`` of a schema-2 cohort.
+
+    A schema-2 manifest no longer states a cohort description while
+    ``Cohort.description`` is still required, so the importer stores this
+    neutral text.  ``is_derived_cohort_description`` tells it apart from copy
+    an author wrote.
+    """
+
+    if self_paced:
+        return f"{course_title} self-paced edition."
+    return f"{course_title} {identifier} cohort."
+
+
+def is_derived_cohort_description(text: str) -> bool:
+    """Return whether ``text`` is a description ``derived_cohort_description`` wrote."""
+
+    return _DERIVED_COHORT_DESCRIPTION.fullmatch(text) is not None
+
+
 @dataclass(frozen=True, slots=True)
 class CurriculumImportDiagnostic:
     """One bounded diagnostic safe to persist and return to a caller."""
@@ -573,7 +611,12 @@ class _CurriculumImporter:
         if not (existing and self.command.preserve_existing_records):
             cohort.year = source.year or cohort.year
             cohort.title = source.title or cohort.title
-            cohort.description = source.description or ""
+            # The family's rule, a few lines up: a manifest that states no cohort
+            # description has no opinion, so the stored copy stands.  Assigning
+            # ``""`` unconditionally replaced every curated cohort description
+            # with the derived placeholder on each import.
+            if source.description is not None:
+                cohort.description = source.description
             cohort.start_date = source.start_date
             cohort.end_date = source.end_date
             cohort.visible = bool(source.published)
@@ -642,9 +685,11 @@ class _CurriculumImporter:
         return f"{course.title} {source.identifier}"
 
     def _display_cohort_description(self, course: Course, source: CohortSource) -> str:
-        if source.delivery == DeliveryMode.SELF_PACED:
-            return f"The self-paced delivery of {course.title}."
-        return f"The {source.identifier} live delivery of {course.title}."
+        return derived_cohort_description(
+            course_title=course.title,
+            identifier=source.identifier,
+            self_paced=source.delivery == DeliveryMode.SELF_PACED,
+        )
 
     def _derived_archive_url(self, notice_path: str | None, *, source_path: str) -> str:
         """Derive the immutable GitHub blob URL for an archive notice.

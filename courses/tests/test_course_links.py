@@ -54,7 +54,8 @@ class CourseDetailLinksTest(CourseDetailViewTestBase):
         self.assertEqual(response.status_code, 200)
         # Design system (issue #179) dropped the copied Font Awesome glyphs with the rest of
         # the adopted stylesheet, so the action is asserted by its own words and target.
-        self.assertContains(response, "Course materials on GitHub")
+        # The words are the course family landing's for the same destination.
+        self.assertContains(response, "Open the course on GitHub")
         self.assertContains(
             response,
             'href="https://github.com/DataTalksClub/test-course"',
@@ -77,10 +78,13 @@ class CourseDetailLinksTest(CourseDetailViewTestBase):
         response = self.client.get(self.course_url())
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Course materials")
-        self.assertNotContains(response, "Course materials on GitHub")
-        self.assertContains(
-            response,
-            f'href="/courses/{self.course.course.slug}/{module.slug}"',
-        )
+        # A visitor whom no registration is offered starts the course at its
+        # first module, under the family landing's name for that action.
+        self.assertContains(response, "Start module 1")
+        self.assertNotContains(response, "Course materials")
+        self.assertNotContains(response, "Open the course on GitHub")
+        module_url = f'href="/courses/{self.course.course.slug}/{module.slug}"'
+        # The destination is offered once: the workspace navigation never
+        # repeats the primary action.
+        self.assertEqual(response.content.decode().count(module_url), 1)
         self.assertNotContains(response, "https://github.com/DataTalksClub/test-course")

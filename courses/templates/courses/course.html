@@ -38,19 +38,18 @@
        * first, then the rules that shape this page only.  It deliberately
        * loads none of the older site CSS.
        *
-       * The arrangement is the one this page had before the port — a
-       * left-aligned hero, one row of actions, then a Homework table and a
-       * Projects table whose deadlines and states are all visible at once —
-       * drawn entirely in the design system vocabulary.  Mockup 6b's centred hero
-       * and single module accordion hid the assignment list behind a click on
-       * a page whose whole job is to show it.
+       * The hero is the course family landing's: the title, the cohort's
+       * dateline, the written promise and one primary action.  Under it the
+       * cohort's workspace opens with its own navigation row, then a Homework
+       * table and a Projects table whose deadlines and states are all visible
+       * at once.  Mockup 6b's centred hero and single module accordion hid the
+       * assignment list behind a click on a page whose whole job is to show it.
        * ------------------------------------------------------------------ */
 
       /* ------------------------------------------------------------------ *
        * Course-page-specific rules.  Every shared primitive this page uses —
-       * .shell-reading, .row-list/.list-row, .spec-strip, .status-pill,
-       * .progress, .panel, .cta, .mono-label — lives in the
-       * partial above.
+       * .shell-reading, .row-list/.list-row, .status-pill, .progress, .panel,
+       * .cta, .mono-label — lives in the partial above.
        * ------------------------------------------------------------------ */
 
       /* --page follows the cool ground, since that is what the tail below the
@@ -69,12 +68,11 @@
         margin-top: calc(var(--space-3) * -1);
       }
 
-      /* One left-aligned column, the shape this page carried before the design
-         5a port and the shape the reference course page still has: the
-         title, the description, one row of actions,
-         the operator link, this learner's own line and then the fact strip.
-         Everything the reader came for — the assignments — starts directly
-         under it. */
+      /* One left-aligned column, the shape of the course family landing's
+         hero: the title, the cohort's own dateline, the course's written
+         promise, one primary action, and — for a signed-in learner — this
+         learner's own line.  The cohort's workspace navigation opens the
+         content band below, beside the work it leads to. */
       .course-hero-inner {
         display: grid;
         gap: var(--space-3);
@@ -85,9 +83,40 @@
         letter-spacing: -0.03em;
       }
 
+      /* The cohort's dateline: how this edition runs and when it starts, in one
+         quiet line under the title.  Each fact is a term beside its value, and
+         the dot between two facts is drawn here so it is never read out. */
+      .course-when {
+        align-items: baseline;
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-1) var(--space-2);
+        margin: 0;
+      }
+
+      .course-when-fact {
+        align-items: baseline;
+        display: inline-flex;
+        gap: var(--space-2);
+      }
+
+      .course-when-fact + .course-when-fact::before {
+        color: var(--muted);
+        content: "·";
+        margin-right: var(--space-2);
+      }
+
+      .course-when dd {
+        color: var(--ink);
+        font-size: 0.95rem;
+        font-weight: 700;
+        margin: 0;
+      }
+
       .course-lede {
         color: var(--body-text);
-        font-size: 1rem;
+        font-size: clamp(0.95rem, 1.5vw, 1.05rem);
+        line-height: 1.6;
       }
 
       .course-lede p {
@@ -98,107 +127,33 @@
         margin-bottom: 0;
       }
 
-      /* One primary header button (registration when open, or materials once
-         enrolled), followed by a wrapping row of compact link pills for cohort
-         workspace navigation (materials, leaderboard, dashboard, submissions,
-         profile, certificate). */
+      /* Exactly one primary button: registration while this site offers it,
+         otherwise the course itself.  It says where it goes, so the
+         navigation below never repeats that destination. */
       .course-actions {
         display: flex;
         flex-wrap: wrap;
         gap: var(--space-2);
       }
 
-      /* The cohort workspace links are the site's filter-pill pattern, compact:
-         they wrap onto as many lines as the width needs, so every link stays
-         visible on a phone and the page never scrolls sideways.  The current
-         page is the filled pill, as in every other .filter-pills row. */
+      /* --- the cohort's workspace navigation ---------------------------- */
+
+      /* One row of the design system's filter pills, worn as they are: the
+         page itself filled ink, every other destination on the soft card
+         edge.  Wide, every destination is in view.  On a phone the row takes
+         the catalogue scroller's shape -- one line that scrolls sideways
+         instead of wrapping into three, with the gutter that primitive pays
+         for the focus ring and the snap. */
       .cohort-tabs {
         display: flex;
         flex-wrap: wrap;
         gap: var(--space-2);
-        margin-top: var(--space-2);
-      }
-
-      .cohort-tab {
-        align-items: center;
-        background: var(--card);
-        border: var(--border-strong);
-        border-radius: var(--radius-pill);
-        color: var(--ink);
-        display: inline-flex;
-        font-size: 0.88rem;
-        font-weight: 700;
-        justify-content: center;
-        max-width: 100%;
-        min-height: 2.5rem;
-        padding: var(--space-1) var(--space-3);
-        text-align: center;
-        text-decoration: none;
-      }
-
-      .cohort-tab:hover,
-      .cohort-tab:focus-visible {
-        border-color: var(--ink);
-      }
-
-      .cohort-tab[aria-current="page"] {
-        background: var(--ink);
-        border-color: var(--ink);
-        color: var(--cream);
+        margin-bottom: var(--space-5);
       }
 
       .course-fineprint {
         color: var(--muted);
         font-size: 0.92rem;
-      }
-
-      /* --- course facts ------------------------------------------------- */
-
-      /* The facts remain a semantic dl, but the detail page gives the shared
-         spec primitive a stronger sense of place: one quiet card in the hero,
-         with dates highlighted and the workload facts easy to scan. */
-      .course-specs {
-        background: var(--card);
-        border: var(--border-soft);
-        border-radius: var(--radius-card);
-        gap: 0;
-        grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr));
-        margin-top: var(--space-2);
-        overflow: hidden;
-        padding: 0;
-        text-align: left;
-        width: 100%;
-      }
-
-      .course-specs .spec {
-        align-content: start;
-        border-left: var(--rule);
-        gap: var(--space-2);
-        min-width: 0;
-        padding: var(--space-4) var(--space-4) var(--space-4);
-      }
-
-      .course-specs .spec:first-child {
-        border-left: 0;
-      }
-
-      .course-specs .spec-date {
-        background: var(--lavender);
-      }
-
-      .course-specs .spec-date dt {
-        color: var(--indigo);
-      }
-
-      .course-specs .spec strong {
-        display: block;
-        font-size: 1rem;
-        line-height: 1.35;
-        overflow-wrap: anywhere;
-      }
-
-      .course-specs dd {
-        margin: 0;
       }
 
       /* --- the signed-in learner's own line ----------------------------- */
@@ -428,40 +383,40 @@
         }
       }
 
-      /* On a phone, two columns keep the dates together while giving each
-         workload fact its own breathing room.  The narrowest screens switch
-         to one row per fact and put the value beside its label. */
+      /* On a phone the workspace row scrolls sideways in one line, the way the
+         homepage's catalogue does: a pill cut by the screen edge says there is
+         more, where three wrapped rows of pills only buried the modules.  The
+         gutter is paid in padding and taken back with the same negative margin,
+         so the first pill rests on the content edge with room for its focus
+         ring, and scroll-padding keeps the snap there. */
       @media (max-width: 47.99rem) {
-        .course-specs {
-          grid-template-columns: repeat(2, minmax(0, 1fr));
+        .cohort-tabs {
+          flex-wrap: nowrap;
+          margin-inline: calc(var(--space-2) * -1);
+          overflow-x: auto;
+          padding: var(--space-2);
+          scroll-padding-inline: var(--space-2);
+          scroll-snap-type: x proximity;
+          scrollbar-width: none;
         }
 
-        .course-specs .spec:nth-child(odd) {
-          border-left: 0;
+        .cohort-tabs::-webkit-scrollbar {
+          display: none;
         }
 
-        .course-specs .spec:nth-child(n + 3) {
-          border-top: var(--rule);
+        .cohort-tabs > .filter-pill {
+          flex: 0 0 auto;
+          scroll-snap-align: start;
+          white-space: nowrap;
         }
       }
 
-      @media (max-width: 30rem) {
-        .course-specs {
-          grid-template-columns: 1fr;
-        }
-
-        .course-specs .spec {
-          align-items: baseline;
-          border-left: 0;
-          grid-template-columns: minmax(6rem, 0.8fr) minmax(0, 1.2fr);
-        }
-
-        .course-specs .spec:first-child {
-          border-top: 0;
-        }
-
-        .course-specs .spec:nth-child(n + 2) {
-          border-top: var(--rule);
+      /* A phone gives the one primary action the whole column, as the course
+         family landing does. */
+      @media (max-width: 35.99rem) {
+        .course-actions .cta {
+          justify-content: center;
+          width: 100%;
         }
       }
 {% endblock %}
@@ -484,52 +439,43 @@
         {% breadcrumbs "Courses" course_list_url course_family.title course_family_url %}
         <div class="course-hero-inner">
           <h1 id="course-heading">{{ course.title }}</h1>
+          {% comment %}
+            The cohort's own dateline, where an importer's placeholder sentence
+            used to sit: how this edition runs and when it starts, read from the
+            record.  An undated cohort draws none.
+          {% endcomment %}
+          {% if course_facts %}
+            <dl class="course-when">
+              {% for fact in course_facts %}
+                <div class="course-when-fact">
+                  <dt class="mono-label">{{ fact.label }}</dt>
+                  <dd>{{ fact.value }}</dd>
+                </div>
+              {% endfor %}
+            </dl>
+          {% endif %}
+          {% comment %}
+            The lede is the course's written promise, never a cohort
+            description the importer derived to fill a required field.
+          {% endcomment %}
           {% if course.home_outcome %}
             <div class="course-lede">{{ course.home_outcome|urlize_target_blank }}</div>
           {% endif %}
           {% comment %}
-            Page goal: registration is the single primary CTA in the header
-            while open (or course materials once enrolled/registered). LMS
-            workspace links sit in the secondary tab strip below rather than
-            competing as equal-weight buttons in one cluster.
+            Page goal: one primary action, chosen by the registration state and
+            resolved once in the view — registration while this site offers it,
+            otherwise the course itself.  The workspace links open the content
+            band below, and never repeat this action's destination.
           {% endcomment %}
-          <div class="course-actions">
-            {% if registration_wall_blocked %}
-              {% include "courses/_registration_approval.html" %}
-            {% elif registration_campaign and not has_enrollment and not has_registration %}
-              {% url 'registration_campaign' registration_campaign.slug as registration_campaign_url %}
-              {% include "core/_button.html" with href=registration_campaign_url label="Register for the cohort" variant="primary" compact=True %}
-            {% elif next_edition_campaign and not has_enrollment %}
-              {% url 'registration_campaign' next_edition_campaign.slug as next_edition_campaign_url %}
-              {% include "core/_button.html" with href=next_edition_campaign_url label="Register for the next edition" variant="primary" compact=True %}
-            {% elif materials_on_platform %}
-              {% include "core/_button.html" with href=materials_url label="Course materials" variant="primary" compact=True %}
-            {% elif materials_url %}
-              {% include "core/_button.html" with href=materials_url label="Course materials on GitHub" variant="primary" compact=True target="_blank" rel="noopener noreferrer" %}
-            {% endif %}
-          </div>
-          <nav class="cohort-tabs" aria-label="Cohort navigation">
-            {% url 'cohort' course.course.slug course.identifier as cohort_overview_url %}
-            <a class="cohort-tab" href="{{ cohort_overview_url }}" aria-current="page">Overview</a>
-            {% if materials_on_platform %}
-              <a class="cohort-tab" href="{{ materials_url }}">Course materials</a>
-            {% elif materials_url %}
-              <a class="cohort-tab" href="{{ materials_url }}" target="_blank" rel="noopener noreferrer">Course materials on GitHub</a>
-            {% endif %}
-            {% url 'cohort_leaderboard' course.course.slug course.identifier as course_leaderboard_url %}
-            <a class="cohort-tab" href="{{ course_leaderboard_url }}">Course leaderboard</a>
-            {% url 'cohort_dashboard' course.course.slug course.identifier as course_dashboard_url %}
-            <a class="cohort-tab" href="{{ course_dashboard_url }}">Course dashboard</a>
-            {% cohort_projects_url course as project_submissions_url %}
-            <a class="cohort-tab" href="{{ project_submissions_url }}">Project submissions</a>
-            {% if is_authenticated and has_enrollment %}
-              {% url 'cohort_enrollment' course.course.slug course.identifier as enrollment_url %}
-              <a class="cohort-tab" href="{{ enrollment_url }}">Edit course profile</a>
-            {% endif %}
-            {% if is_authenticated and certificate_url %}
-              <a class="cohort-tab" href="{{ certificate_url }}" target="_blank" rel="noopener noreferrer">Download Certificate</a>
-            {% endif %}
-          </nav>
+          {% if primary_action %}
+            <div class="course-actions">
+              {% if primary_action.kind == "approval" %}
+                {% include "courses/_registration_approval.html" %}
+              {% else %}
+                {% include "core/_button.html" with href=primary_action.href label=primary_action.label variant="primary" compact=True target=primary_action.target rel=primary_action.rel %}
+              {% endif %}
+            </div>
+          {% endif %}
           {% if can_access_course_studio %}
             <p class="course-operator">
               <a class="band-link" href="{% url 'studio_courses_course' course.slug %}">
@@ -572,29 +518,53 @@
               {% endif %}
             </div>
           {% endif %}
-          {% if course_specs %}
-            <dl class="spec-strip course-specs">
-              {% for spec in course_specs %}
-                <div class="spec {{ spec.classes }}">
-                  <dt class="mono-label">{{ spec.label }}</dt>
-                  <dd>
-                    <strong>{{ spec.value }}</strong>
-                  </dd>
-                </div>
-              {% endfor %}
-            </dl>
-          {% endif %}
         </div>
 {% endblock %}
 
 {% block page_content %}
       {% comment %}
-        The assignments, as two tables under one content band: Homework then
-        Projects, the arrangement the page carried before the design system port.
-        Every deadline and every state is on the page at once, and the title is
-        the link to the page work is handed in on — nothing has to be opened to
-        find out when something is due.
+        The cohort's workspace, opened by its own navigation: the page itself,
+        then every other destination a learner works from.  A destination the
+        hero's primary action already carries is left out, so no link on this
+        page says the same thing twice.
       {% endcomment %}
+      <nav class="cohort-tabs" aria-label="Cohort navigation">
+        {% url 'cohort' course.course.slug course.identifier as cohort_overview_url %}
+        <a class="filter-pill" href="{{ cohort_overview_url }}" aria-current="page">Overview</a>
+        {% if materials_url and primary_action.href != materials_url %}
+          {% if materials_on_platform %}
+            <a class="filter-pill" href="{{ materials_url }}">Course materials</a>
+          {% else %}
+            <a class="filter-pill" href="{{ materials_url }}" target="_blank" rel="noopener noreferrer">Course materials on GitHub</a>
+          {% endif %}
+        {% endif %}
+        {% url 'cohort_leaderboard' course.course.slug course.identifier as course_leaderboard_url %}
+        <a class="filter-pill" href="{{ course_leaderboard_url }}">Course leaderboard</a>
+        {% url 'cohort_dashboard' course.course.slug course.identifier as course_dashboard_url %}
+        <a class="filter-pill" href="{{ course_dashboard_url }}">Course dashboard</a>
+        {% cohort_projects_url course as project_submissions_url %}
+        <a class="filter-pill" href="{{ project_submissions_url }}">Project submissions</a>
+        {% if is_authenticated and has_enrollment %}
+          {% url 'cohort_enrollment' course.course.slug course.identifier as enrollment_url %}
+          <a class="filter-pill" href="{{ enrollment_url }}">Edit course profile</a>
+        {% endif %}
+        {% if is_authenticated and certificate_url %}
+          <a class="filter-pill" href="{{ certificate_url }}" target="_blank" rel="noopener noreferrer">Download Certificate</a>
+        {% endif %}
+      </nav>
+          {% comment %}
+            The assignments, as two tables under one content band: Homework then
+            Projects, the arrangement the page carried before the design system port.
+            Every deadline and every state is on the page at once, and the title is
+            the link to the page work is handed in on — nothing has to be opened to
+            find out when something is due.
+
+            A cohort its source has not published yet is still being prepared: the
+            homework is drafted and its deadlines move.  A signed-out visitor then
+            gets the modules alone, the syllabus, without assignment links and
+            countdowns that are not final; a signed-in learner keeps every path
+            they work from.
+          {% endcomment %}
           {% if is_module_curriculum %}
             <section aria-labelledby="curriculum-flow-heading">
               <div class="band-head">
@@ -611,6 +581,7 @@
                           <h3>
                             <a class="band-link" href="{{ flow_item.url }}">{{ flow_item.module.title }}</a>
                           </h3>
+                          {% if assignments_visible %}
                           <div class="course-flow-terminal">
                             <p class="mono-label">Homework</p>
                             <div
@@ -662,9 +633,10 @@
                               {% endwith %}
                             </div>
                           </div>
+                          {% endif %}
                         </div>
                       </li>
-                    {% elif flow_item.kind == "project" %}
+                    {% elif flow_item.kind == "project" and assignments_visible %}
                       {% with project=flow_item.project %}
                         <li
                           class="list-row course-rows course-flow-project
@@ -739,7 +711,7 @@
               {% endif %}
             </section>
           {% else %}
-          {% if homeworks %}
+          {% if homeworks and assignments_visible %}
             <section aria-labelledby="homework-heading">
               <div class="band-head">
                 <div>
@@ -799,7 +771,7 @@
               </div>
             </section>
           {% endif %}
-          {% if projects %}
+          {% if projects and assignments_visible %}
             <section aria-labelledby="projects-heading">
               <div
                 class="band-head
@@ -927,25 +899,24 @@
                 campaign that promotes this cohort means it is genuinely open; a closed
                 edition offers the course's next one rather than a call to action for a
                 cohort the reader is standing in the archive of; and a course with no
-                campaign offers nothing rather than a link off this site.
+                campaign offers nothing rather than a link off this site.  The states
+                are the hero's own decision, read from its action's kind.
               {% endcomment %}
-              {% if registration_wall_blocked %}
+              {% if primary_action.kind == "approval" %}
                 <div class="panel panel-mint panel-outlined course-register-panel">
                   {% include "courses/_registration_approval.html" %}
                 </div>
-              {% elif registration_campaign and not has_enrollment and not has_registration %}
+              {% elif primary_action.kind == "register" %}
                 <div class="panel panel-mint panel-outlined course-register-panel">
                   <h3>Register for {{ course.title }}</h3>
                   <p>Free, no card. Registration takes a minute and opens the cohort Slack channel.</p>
-                  {% url 'registration_campaign' registration_campaign.slug as registration_campaign_url %}
-                  {% include "core/_button.html" with href=registration_campaign_url label="Register for the cohort" variant="primary" compact=True %}
+                  {% include "core/_button.html" with href=primary_action.href label=primary_action.label variant="primary" compact=True %}
                 </div>
-              {% elif next_edition_campaign and not has_enrollment %}
+              {% elif primary_action.kind == "next_edition" %}
                 <div class="panel panel-mint panel-outlined course-register-panel">
                   <h3>Register for the next {{ course_family.title }} edition</h3>
                   <p>This edition is closed. Register and we will let you know when the next cohort is announced.</p>
-                  {% url 'registration_campaign' next_edition_campaign.slug as next_edition_campaign_url %}
-                  {% include "core/_button.html" with href=next_edition_campaign_url label="Register for the next edition" variant="primary" compact=True %}
+                  {% include "core/_button.html" with href=primary_action.href label=primary_action.label variant="primary" compact=True %}
                 </div>
               {% elif has_registration and not has_enrollment %}
                 <div class="panel panel-mint panel-outlined course-register-panel">
@@ -971,18 +942,24 @@
             </div>
             {% comment %}
               The page's last line, as it was before the port: where the times
-              come from, and the feed that puts them in a calendar.
+              come from, and the feed that puts them in a calendar.  A reader
+              shown no deadlines has no use for it, and the feed is served for a
+              published cohort only.
             {% endcomment %}
-            <p class="course-fineprint">
-              {% if is_authenticated %}
-                All deadlines are shown in your
-                {% url 'account_settings' as course_account_settings_url %}
-                <a class="band-link" href="{{ course_account_settings_url }}#display-preferences-section">account timezone</a>.
-              {% else %}
-                All deadlines are shown in your timezone.
-              {% endif %}
-              <a class="band-link" href="{% url 'cohort_calendar' course.course.slug course.identifier %}">Calendar feed</a>
-            </p>
+            {% if assignments_visible %}
+              <p class="course-fineprint">
+                {% if is_authenticated %}
+                  All deadlines are shown in your
+                  {% url 'account_settings' as course_account_settings_url %}
+                  <a class="band-link" href="{{ course_account_settings_url }}#display-preferences-section">account timezone</a>.
+                {% else %}
+                  All deadlines are shown in your timezone.
+                {% endif %}
+                {% if course.visible %}
+                  <a class="band-link" href="{% url 'cohort_calendar' course.course.slug course.identifier %}">Calendar feed</a>
+                {% endif %}
+              </p>
+            {% endif %}
           </section>
 {% endblock %}
 
