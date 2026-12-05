@@ -107,7 +107,7 @@ class CourseStudioCoursesViewTests(TestCase):
         self.client.login(**credentials)
         response = self.client.get(url)
 
-        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.status_code, 403)
 
     def test_course_list_staff_allowed(self):
         """Test that staff users can access course list"""

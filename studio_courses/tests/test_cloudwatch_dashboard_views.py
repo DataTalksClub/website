@@ -82,7 +82,7 @@ class CloudWatchDashboardViewTests(TestCase):
         self.client.login(**USER_CREDENTIALS)
         response = self.client.get(url)
 
-        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.status_code, 403)
 
     def test_course_list_links_to_cloudwatch_dashboard(self):
         Cohort.objects.create(

@@ -32,6 +32,13 @@ class StudioCourseRouteTests(TestCase):
             roles=("course_operator",),
         )
 
+    def assert_signed_in_denied(self, response) -> None:
+        # A signed-in account without the role gets a 403, never the login
+        # redirect: the login view forwards a signed-in user back to ``next``,
+        # so that redirect would loop.  No Location header leaks a destination.
+        self.assertEqual(response.status_code, 403)
+        self.assertNotIn("Location", response.headers)
+
     def _route_kwargs(self, route: str) -> dict[str, object]:
         candidates: dict[str, object] = {
             "campaign_slug": "campaign",
@@ -250,8 +257,11 @@ class StudioCourseRouteTests(TestCase):
                 if user is not None:
                     self.client.force_login(user)
                 response = self.client.get(legacy)
-                self.assertEqual(response.status_code, 302)
-                self.assertNotEqual(response.headers["Location"], canonical)
+                if user is None:
+                    self.assertEqual(response.status_code, 302)
+                    self.assertNotEqual(response.headers["Location"], canonical)
+                else:
+                    self.assert_signed_in_denied(response)
                 self.client.logout()
 
     def test_canonical_courses_require_staff_authentication(self) -> None:
@@ -265,8 +275,11 @@ class StudioCourseRouteTests(TestCase):
                 if user is not None:
                     self.client.force_login(user)
                 response = self.client.get(canonical)
-                self.assertEqual(response.status_code, 302)
-                self.assertIn("/accounts/login/", response.headers["Location"])
+                if user is None:
+                    self.assertEqual(response.status_code, 302)
+                    self.assertIn("/accounts/login/", response.headers["Location"])
+                else:
+                    self.assert_signed_in_denied(response)
                 self.client.logout()
 
     def test_only_course_operator_and_site_admin_roles_can_use_course_operations(
@@ -349,33 +362,16 @@ class StudioCourseRouteTests(TestCase):
                         canonical_mutation,
                         payload,
                     )
-                    self.assertEqual(canonical_response.status_code, 302)
-                    self.assertIn(
-                        "/accounts/login/",
-                        canonical_response.headers["Location"],
-                    )
+                    self.assert_signed_in_denied(canonical_response)
 
                     legacy_response = getattr(client, method)(
                         legacy_mutation,
                         payload,
                     )
-                    self.assertEqual(legacy_response.status_code, 302)
-                    self.assertIn(
-                        "/accounts/login/",
-                        legacy_response.headers["Location"],
-                    )
-                    self.assertNotIn(
-                        "/studio/courses",
-                        legacy_response.headers["Location"],
-                    )
+                    self.assert_signed_in_denied(legacy_response)
 
-                self.assertEqual(client.get(canonical_list).status_code, 302)
-                legacy_list_response = client.get(legacy_list)
-                self.assertEqual(legacy_list_response.status_code, 302)
-                self.assertNotIn(
-                    "/studio/courses",
-                    legacy_list_response.headers["Location"],
-                )
+                self.assert_signed_in_denied(client.get(canonical_list))
+                self.assert_signed_in_denied(client.get(legacy_list))
                 self.assertFalse(
                     RegistrationCampaign.objects.filter(
                         slug=valid_mutation_payload["slug"]
@@ -404,25 +400,13 @@ class StudioCourseRouteTests(TestCase):
                         canonical,
                         {"probe": "body"},
                     )
-                    self.assertEqual(canonical_response.status_code, 302)
-                    self.assertIn(
-                        "/accounts/login/",
-                        canonical_response.headers["Location"],
-                    )
+                    self.assert_signed_in_denied(canonical_response)
 
                     legacy_response = getattr(client, method)(
                         legacy,
                         {"probe": "body"},
                     )
-                    self.assertEqual(legacy_response.status_code, 302)
-                    self.assertIn(
-                        "/accounts/login/",
-                        legacy_response.headers["Location"],
-                    )
-                    self.assertNotIn(
-                        "/studio/courses",
-                        legacy_response.headers["Location"],
-                    )
+                    self.assert_signed_in_denied(legacy_response)
 
     def test_course_operator_reaches_courses_from_studio(self) -> None:
         operator = make_studio_user(

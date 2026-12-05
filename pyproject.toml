@@ -272,6 +272,7 @@ module = [
     "scripts.prod.import_podcast_episode_pictures",
     "scripts.tests.test_scoring_import_submitted_at",
     "studio_courses.tests.test_enrollment_sorting",
+    "studio_courses.tests.test_signed_in_access_has_no_redirect_loop",
     "courses.tests.test_course_external_links",
     "courses.tests.test_course_family_landing",
     "courses.tests.test_d53a_source_routes",

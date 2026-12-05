@@ -2,21 +2,20 @@
 
 import json
 
-from django.contrib.auth.decorators import user_passes_test
 from django.http import HttpResponseRedirect
 from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_POST
 
-from accounts.navigation import can_access_course_studio
+from accounts.navigation import course_studio_required
 
 from . import services
 from .definition import clean_contact, clean_submission, resolve_definition
 from .models import Survey
 from .views import render_form
 
-staff_required = user_passes_test(can_access_course_studio, login_url="/accounts/login/")
+staff_required = course_studio_required
 
 
 def _detail(slug):

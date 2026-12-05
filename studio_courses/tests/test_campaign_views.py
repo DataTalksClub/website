@@ -64,7 +64,7 @@ class CampaignStudioCoursesViewTests(CampaignStudioCoursesViewBase):
 
         response = self.client.get(url)
 
-        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.status_code, 403)
         campaign_exists = RegistrationCampaign.objects.exists()
         self.assertFalse(campaign_exists)
 
@@ -232,6 +232,6 @@ class CampaignStudioCoursesViewTests(CampaignStudioCoursesViewBase):
         self.client.login(**credentials)
         response = self.client.post(url, {"campaign_action": "stop_registration"})
 
-        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.status_code, 403)
         campaign.refresh_from_db()
         self.assertEqual(campaign.current_course, self.course)

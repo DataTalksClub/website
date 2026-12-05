@@ -171,6 +171,7 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "scripts/tests/test_import_email_audience_merge.py",
     "courses/tests/test_enrollment_error_accessibility.py",
     "studio_courses/tests/test_enrollment_sorting.py",
+    "studio_courses/tests/test_signed_in_access_has_no_redirect_loop.py",
     "courses/tests/test_course_external_links.py",
     "courses/tests/test_course_family_landing.py",
     "courses/tests/test_d53a_source_routes.py",

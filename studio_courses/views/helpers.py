@@ -1,11 +1,9 @@
-from django.contrib.auth.decorators import user_passes_test
 from django.core.paginator import Paginator
 from django.db.models import Count
 from django.shortcuts import redirect
 from django.utils.http import url_has_allowed_host_and_scheme
 
-from accounts.navigation import can_access_course_studio
-
+from accounts.navigation import can_access_course_studio, course_studio_required
 
 STUDIO_COURSES_PAGE_SIZE = 25
 
@@ -54,11 +52,7 @@ def is_course_studio_operator(user):
 
 def staff_required(function):
     """Require one of the two roles authorized for Studio course operations."""
-    actual_decorator = user_passes_test(
-        is_course_studio_operator,
-        login_url="/accounts/login/",
-    )
-    return actual_decorator(function)
+    return course_studio_required(function)
 
 
 def count_by(queryset, field):

@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from functools import wraps
 from urllib.parse import quote, unquote, urlencode, urlsplit, urlunsplit
 
 from django.conf import settings
+from django.contrib.auth.views import redirect_to_login
+from django.http import HttpResponseForbidden
 from django.urls import reverse
 from django.urls.exceptions import NoReverseMatch
 
@@ -204,6 +207,33 @@ def can_access_course_studio(user) -> bool:
     if user.is_staff:
         group_names = set(user.groups.values_list("name", flat=True))
     return bool(group_names.intersection({"site_admin", "course_operator"}))
+
+
+COURSE_STUDIO_DENIED_MESSAGE = (
+    "Studio access denied: this account does not have the site admin or "
+    "course operator role."
+)
+
+
+def course_studio_required(view):
+    """Gate a view on the course Studio roles without a sign-in loop.
+
+    Only an anonymous visitor is sent to sign in.  A signed-in account that
+    lacks the role gets a 403: sending it to the login page would bounce it
+    straight back here (the login view forwards an authenticated user to
+    ``next``) and the browser would stop with "too many redirects".
+    """
+
+    @wraps(view)
+    def wrapped(request, *args, **kwargs):
+        user = getattr(request, "user", None)
+        if user is None or not user.is_authenticated:
+            return redirect_to_login(request.get_full_path(), settings.LOGIN_URL)
+        if not can_access_course_studio(user):
+            return HttpResponseForbidden(COURSE_STUDIO_DENIED_MESSAGE)
+        return view(request, *args, **kwargs)
+
+    return wrapped
 
 
 def account_navigation(request):
