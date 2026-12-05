@@ -143,6 +143,11 @@ def family_primary_action(
     if continue_action is not None and offered_cohort is not None:
         if offered_cohort.pk == running_cohort.pk:
             return continue_action
+    # Behind an approval wall a registration is an application: until it is
+    # approved the reader sees its status (or the way to apply), never
+    # "registered".
+    if registration_wall_blocked:
+        return FamilyPrimaryAction(kind=APPROVAL, cohort=offered_cohort)
     if registered_for_offer:
         return FamilyPrimaryAction(
             kind=REGISTERED,
@@ -151,8 +156,6 @@ def family_primary_action(
         )
     if continue_action is not None:
         return continue_action
-    if registration_wall_blocked:
-        return FamilyPrimaryAction(kind=APPROVAL, cohort=offered_cohort)
     if registration_campaign is not None:
         return FamilyPrimaryAction(
             kind=REGISTER,

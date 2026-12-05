@@ -4402,11 +4402,22 @@ Rules for editing:
         width: 100%;
       }
 
+      /* The badge sits beside the heading's first line, not the middle of
+         the whole heading: top-aligned, with the heading padded so its first
+         line is centred on the badge however many lines follow (the
+         `.steps-title` recipe).  A one-line heading reads exactly as before. */
       .stage-card-step {
-        align-items: center;
+        align-items: start;
         display: flex;
         gap: var(--space-3);
         margin-top: auto;
+      }
+
+      .stage-card:not(.stage-card-rail) h3 {
+        line-height: 1.25;
+        margin: 0;
+        padding-top: calc((var(--step-badge-size) - 1lh) / 2);
+        text-wrap: balance;
       }
 
       .stage-card-rail {
@@ -4507,7 +4518,7 @@ Rules for editing:
           display: grid;
           grid-template-columns: auto minmax(0, 1fr);
           padding: 0 0 var(--space-3);
-          row-gap: 0.1rem;
+          row-gap: var(--space-1);
         }
 
         .stage-card:not(.stage-card-rail) .stage-card-step {
@@ -4564,6 +4575,33 @@ Rules for editing:
         .stage-card:not(.stage-card-rail) > p {
           align-self: start;
           grid-column: 2;
+        }
+      }
+
+      /* From 48rem the cards in a row share their rows (subgrid): every
+         drawing, step heading and description starts at the same height
+         across the row, whatever the length of each card's heading.  A
+         card that does not fit a narrower slot is fixed here, in the
+         component -- never by a page restyling it upward. */
+      @media (min-width: 48rem) {
+        .card-grid-3:has(> .stage-card:not(.stage-card-rail)) {
+          grid-template-rows: auto auto 1fr;
+          row-gap: 0;
+        }
+
+        .stage-card:not(.stage-card-rail) {
+          display: grid;
+          grid-row: span 3;
+          grid-template-rows: subgrid;
+          row-gap: var(--space-tight);
+        }
+
+        .stage-card:not(.stage-card-rail) .stage-card-step {
+          margin-top: 0;
+        }
+
+        .stage-card:not(.stage-card-rail) > p {
+          align-self: start;
         }
       }
 

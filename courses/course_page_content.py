@@ -243,8 +243,37 @@ GROUPED_PROJECT_FALLBACK_TITLE = "Project"
 _PARENTHETICAL_ATTEMPT = re.compile(r"\s*\([^)]*\battempt\b[^)]*\)", re.IGNORECASE)
 
 
+_MARKDOWN_HEADING = re.compile(r"^\s*#{1,6}\s")
+_MARKDOWN_IMAGE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
+_MARKDOWN_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+_MARKDOWN_LINE_MARKER = re.compile(r"^\s*(?:>+|[-*+]|\d+[.)])\s+", re.MULTILINE)
+_MARKDOWN_EMPHASIS = re.compile(r"(\*\*|__|\*|`)")
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s")
+
+
+def plain_summary(text: str, *, first_sentence: bool = False) -> str:
+    """A one-line summary as plain text: Markdown never reaches a template.
+
+    Text that opens with a heading is a document body, not a summary, so it
+    yields nothing.  Otherwise links keep their words, images, quote and list
+    markers and emphasis go, and whitespace collapses; ``first_sentence``
+    keeps only the opening sentence.
+    """
+
+    if not text or _MARKDOWN_HEADING.match(text):
+        return ""
+    plain = _MARKDOWN_IMAGE.sub("", text)
+    plain = _MARKDOWN_LINK.sub(r"\1", plain)
+    plain = _MARKDOWN_LINE_MARKER.sub("", plain)
+    plain = _MARKDOWN_EMPHASIS.sub("", plain)
+    plain = re.sub(r"\s+", " ", plain).strip()
+    if first_sentence:
+        plain = _SENTENCE_END.split(plain, maxsplit=1)[0]
+    return plain
+
+
 def _usable_summary(text: str) -> str:
-    summary = (text or "").strip()
+    summary = plain_summary((text or "").strip())
     if not summary or _BARE_URL.match(summary):
         return ""
     return summary
@@ -294,7 +323,11 @@ def _project_group_row(projects: list, urls: list[str]) -> FamilySyllabusRow:
     first = projects[0]
     base = project_base_title(first.title)
     description = (getattr(first, "description", "") or "").strip()
-    summary = _usable_summary(_PARENTHETICAL_ATTEMPT.sub("", description))
+    # A project's description is often its whole brief in Markdown; the row
+    # shows one plain sentence of it, or nothing when it is a document.
+    summary = _usable_summary(
+        plain_summary(_PARENTHETICAL_ATTEMPT.sub("", description), first_sentence=True)
+    )
     if len(summary.split()) < 2:
         # A one-word placeholder ("TBA") says nothing about the project.
         summary = ""

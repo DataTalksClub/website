@@ -12,6 +12,7 @@ from playwright.sync_api import Page, expect
 from accounts.models import User
 from courses.models import (
     Cohort,
+    Course,
     CourseRegistration,
     RegistrationCampaign,
 )
@@ -461,6 +462,11 @@ def test_registration_pages_emit_exact_production_canonicals(
     live_server,
     cmp_registration_campaign: RegistrationCampaign,
 ) -> None:
+    # A registration page's canonical is its course family page.
+    family = Course.objects.create(slug="ml-zoomcamp", title="Machine Learning Zoomcamp")
+    cohort = cmp_registration_campaign.current_course
+    cohort.course = family
+    cohort.save(update_fields=["course"])
     campaigns = [
         RegistrationCampaign.objects.create(
             slug="ml-zoomcamp",
@@ -488,14 +494,9 @@ def test_registration_pages_emit_exact_production_canonicals(
         assert response.headers["x-robots-tag"] == "noindex, nofollow"
         canonical = page.locator('link[rel="canonical"]')
         expect(canonical).to_have_count(1)
-        expect(canonical).to_have_attribute(
-            "href",
-            f"https://datatalks.club/register/{campaign.slug}",
-        )
+        expect(canonical).to_have_attribute("href", "https://datatalks.club/courses/ml-zoomcamp")
         assert page.locator('link[rel="canonical"][href^="https://web.dtcdev.click/"]').count() == 0
-        assert (
-            page.locator(f'link[rel="canonical"][href$="/register/{campaign.slug}/"]').count() == 0
-        )
+        assert page.locator('link[rel="canonical"][href*="/register/"]').count() == 0
 
 
 @pytest.mark.parametrize("viewport_width", (320, 390, 414))

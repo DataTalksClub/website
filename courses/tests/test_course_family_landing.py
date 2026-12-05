@@ -817,12 +817,13 @@ class CourseFamilyProjectGalleryTests(TestCase):
         self.assertContains(response, 'class="card-grid card-grid-2 family-proof-gallery"')
         self.assertContains(
             response,
-            'class="card family-proof-card stretched-card-link interactive-card interactive-lift"',
+            'class="card family-proof-card interactive-card interactive-lift"',
         )
         self.assertContains(response, submission.enrollment.display_name)
         self.assertContains(response, submission.github_link)
-        # The card names the repository, not the host it lives on.
-        self.assertContains(response, ">example/\u200bgallery-repo-1<")
+        # The card names the repository itself: no host, owner or branch path.
+        self.assertContains(response, ">gallery-\u200brepo-\u200b1</a>")
+        self.assertNotContains(response, ">example/")
         self.assertContains(response, f"· {self.cohort.identifier} cohort")
         self.assertContains(
             response,
@@ -853,7 +854,7 @@ class CourseFamilyProjectGalleryTests(TestCase):
 
         self.assertEqual(list(response.context["family_gallery_submissions"]), [])
         self.assertNotContains(response, 'class="card-grid card-grid-3 family-proof-gallery"')
-        self.assertNotContains(response, "family-proof-card")
+        self.assertNotContains(response, 'class="card family-proof-card')
 
     def test_a_family_with_only_unpassed_submissions_hides_the_inline_gallery(self):
         """The section itself still shows (the outcome stats and stage-3 proof
@@ -866,18 +867,18 @@ class CourseFamilyProjectGalleryTests(TestCase):
         self.assertEqual(list(response.context["family_gallery_submissions"]), [])
         self.assertContains(response, 'id="built-heading"')
         self.assertNotContains(response, 'class="card-grid card-grid-3 family-proof-gallery"')
-        self.assertNotContains(response, "family-proof-card")
+        self.assertNotContains(response, 'class="card family-proof-card')
 
-    def test_inline_gallery_caps_at_six_even_with_more_real_submissions(self):
+    def test_inline_gallery_caps_at_four_even_with_more_real_submissions(self):
         for _ in range(9):
             self.add_submission()
 
         response = self.client.get(self.url)
 
-        self.assertEqual(len(response.context["family_gallery_submissions"]), 6)
+        self.assertEqual(len(response.context["family_gallery_submissions"]), 4)
         self.assertEqual(
-            response.content.decode().count("family-proof-card"),
-            6,
+            response.content.decode().count('class="card family-proof-card'),
+            4,
         )
 
 
