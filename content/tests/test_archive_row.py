@@ -308,13 +308,13 @@ class ArchiveRowSurfaceTests(TestCase):
         # and is never cut off.
         design_system = DESIGN_SYSTEM.read_text(encoding="utf-8")
         title_rule = re.search(r"\.event-item :is\(h3, h4\) \{[^}]*\}", design_system)
-        self.assertIsNotNone(title_rule)
+        assert title_rule is not None
         self.assertIn("text-wrap: balance;", title_rule.group(0))
         self.assertNotIn("line-clamp", title_rule.group(0))
         clamp_rule = re.search(
             r"\.event-item \.archive-title,\s*\.podcast-episode-card h3 \{[^}]*\}", design_system
         )
-        self.assertIsNotNone(clamp_rule)
+        assert clamp_rule is not None
         self.assertIn("-webkit-line-clamp: 2;", clamp_rule.group(0))
         self.assertIn("overflow: hidden;", clamp_rule.group(0))
 
