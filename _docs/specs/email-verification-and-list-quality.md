@@ -18,9 +18,10 @@ sign of reading, leave the newsletter.
 opt-in."
 
 An address is **confirmed** only when the person clicked a confirmation link
-we sent them. The one exception is a recorded explicit double opt-in click in
-Mailchimp, and only where the export proves it for that contact. Everyone
-else confirms again. It follows that:
+we sent them: on the website, or on CMP after the 2026-10-24 backfill window.
+There are no exceptions. Mailchimp never had double opt-in configured, so no
+Mailchimp contact counts as confirmed. Everyone else confirms again. It
+follows that:
 
 - **Replies never confirm.** A "Got it" reply is a deliverability signal
   only. Replies are not processed.
@@ -44,7 +45,7 @@ Two separate facts are tracked, and they are easy to mix up:
 | Fact | Proved by | Used for |
 | --- | --- | --- |
 | Account address verified (allauth `EmailAddress.verified`) | our confirmation link, or a provider-verified social sign-in | sign-in, Slack, account features |
-| Address confirmed (double opt-in) | our confirmation link only (or a proven Mailchimp double opt-in click) | the states below, the newsletter, the in-mail prompt |
+| Address confirmed (double opt-in) | our confirmation link only (website, or CMP after the backfill window) | the states below, the newsletter, the in-mail prompt |
 
 ## The owner's rules
 
@@ -92,8 +93,9 @@ evidence record.
 - A CMP registration confirmed by a real click (the rule is below). A CMP
   allauth `EmailAddress` marked verified is not enough on its own: it may come
   from a social sign-in, which proves the account but is not an opt-in.
-- A Mailchimp double opt-in click, only where the export records it for that
-  contact (open question 3).
+
+Mailchimp never had double opt-in configured (owner, 2026-12-06). Every
+Mailchimp and older Relay contact is `assumed` and must confirm.
 
 ### CMP contacts (owner decision 2026-12-06)
 
@@ -218,8 +220,7 @@ campaigns.
 | Week 8 | Campaign 1: "Please confirm you still want our emails" | `assumed` |
 | Week 10 | Campaign 2: shorter reminder | `assumed`, not confirmed after campaign 1 |
 | Week 12 | Campaign 3, final notice: "This is the last newsletter you'll get unless you confirm by {date}" | `assumed` |
-| Week 14 | Sunset tier 1: remove `assumed` addresses with no open and no click in the last 6 months | as stated |
-| Week 26 | Sunset tier 2: remove the rest of the `assumed` addresses that have no click, reply or site sign-in in the last 6 months, after one more final notice | as stated |
+| Week 14 | Sunset: remove `assumed` addresses with no click in the last 6 months (one round) | see removal criteria |
 
 Campaign rules:
 
@@ -238,18 +239,15 @@ Campaign rules:
 An address is removed by the sunset step only when all of these hold:
 
 - its state is still `assumed` (never confirmed);
-- it received all three explicit campaigns (or the tier 2 final notice);
-- tier 1: no tracked open and no click in the last 6 months; tier 2: no
-  click, no reply and no site sign-in in the last 6 months;
+- it received all three explicit campaigns;
+- it has no click in any of our emails in the last 6 months. Opens don't
+  count, because Apple Mail and security scanners open mail automatically;
 - it is not registered for a cohort that is running or starting within 60
   days. Those people get course mail anyway, and the registration
-  confirmation verifies them.
+  confirmation is their chance to confirm.
 
-The two tiers stay the proposal for now. On 2026-12-06 the owner was offered
-a simpler single rule instead: remove an address that never confirmed and has
-no click in the last 6 months (opens don't count), with the same cohort
-exemption, in one sunset step after the final notice. That choice is pending
-(open question 1).
+This is one round at week 14 (owner, 2026-12-06), replacing the earlier
+two-tier proposal.
 
 ### What "removed" means
 
@@ -429,24 +427,17 @@ user-visible change.
 
 ## Open questions for the owner
 
-1. **Removal threshold.** 6 months without engagement, in two tiers: tier 1
-   (week 14) removes people with no opens and no clicks; tier 2 (week 26)
-   also removes people who only "open". Apple Mail opens are automatic, so an
-   open alone doesn't show reading. Pending: the owner asked what the tiers
-   mean, and was offered the single rule instead (never confirmed and no
-   click in 6 months, opens don't count, cohort exemption). Keep the two
-   tiers, or switch to the single rule?
+1. **Answered 2026-12-06: one removal rule.** Never confirmed and no click in
+   the last 6 months (opens don't count), with the running/upcoming cohort
+   exemption, removed in one round at week 14.
 2. **Answered 2026-12-06: CMP backfill confirmations.** CMP addresses
    confirmed by a click after the 2026-10-24 backfill window (~5,031) are
    `confirmed`. Addresses with only backfill-stamped confirmations (~34,100)
    are `assumed` and asked to confirm. See "CMP contacts" above.
-3. **Answered in principle 2026-12-06: Mailchimp double opt-in.** A
-   Mailchimp double opt-in click counts only where the export proves it for
-   that contact. Otherwise the contact confirms again. Still open: whether
-   the exports prove it. The 2026-11-26 API dump has `timestamp_opt` but no
-   confirm time. The September UI export has `CONFIRM_TIME`, but whether a
-   value there always means a click (and not an import) must be checked in
-   the inventory step.
+3. **Answered 2026-12-06: Mailchimp.** Mailchimp never had double opt-in
+   configured; only CMP did, from 2026-10-24. No Mailchimp contact counts as
+   confirmed. All Mailchimp and older Relay contacts are `assumed` and must
+   confirm.
 4. **Answered 2026-12-06: replies are not confirmation.** A "Got it" reply is
    a deliverability signal only. Replies are not processed.
 5. **Answered 2026-12-06: the button comes first.** The confirm button is at

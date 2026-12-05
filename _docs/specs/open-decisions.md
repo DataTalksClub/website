@@ -388,8 +388,9 @@ history; where they differ, this amendment wins. The full plan, states, schedule
   top of every email we send them, with a confirm button.
 - Confirmation is mandatory and follows double opt-in (owner: "I want to keep confirmation
   mandatory. I want to make sure we follow double opt-in."). An address is confirmed only when the
-  person clicked a confirmation link we sent, or where a Mailchimp export proves an explicit double
-  opt-in click for that contact. Everyone else confirms again.
+  person clicked a confirmation link we sent: on the website, or on CMP after the 2026-10-24
+  backfill window. Mailchimp never had double opt-in configured, so every Mailchimp and older Relay
+  contact is assumed and must confirm.
 - The 2026-08-27 silent upgrade is withdrawn. Neither a logged-in interaction nor a
   recipient-specific newsletter-link interaction moves an address from assumed to confirmed. Sign-in
   alone never confirms. A "Got it" reply is a deliverability signal only and is not processed.
@@ -400,9 +401,10 @@ history; where they differ, this amendment wins. The full plan, states, schedule
   passive period, a few explicit confirmation campaigns. The removal plan (#595) is how the ones
   who never confirm leave the list.
 - Verification is still not a delivery prerequisite during the passive period and the campaigns.
-  After a final notice, addresses that never confirmed and show no engagement are removed from the
-  newsletter: suppressed in Relay with a reason, never erased, and resubscribed if they confirm
-  later. Course mail is not affected by this removal.
+  After a final notice, one removal round takes off the newsletter every address that never
+  confirmed and has no click in the last 6 months (opens don't count), except people in a running
+  or upcoming cohort. Removed addresses are suppressed in Relay with a reason, never erased, and
+  resubscribed if they confirm later. Course mail is not affected by this removal.
 - The personal verification email keeps no optional unsubscribe. The explicit confirmation
   campaigns are newsletter bulk mail and carry the normal unsubscribe link and one-click header.
 - "Legacy/imported contacts bypass this sequence" means only that an import never triggers
