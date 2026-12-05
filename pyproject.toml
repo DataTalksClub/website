@@ -386,6 +386,7 @@ module = [
     "accounts.tests.provider_fixtures",
     "accounts.tests.test_account_entry",
     "accounts.tests.test_unconfigured_provider",
+    "accounts.tests.test_login_never_loops_a_signed_in_user",
     "courses.tests.test_registration_gate_production",
     # Email + password accounts and the per-event picture requirement.
     "accounts.tests.test_password_accounts",

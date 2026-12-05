@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import time
 from urllib.parse import urlencode
 
 from allauth.account.views import LoginView as AllauthLoginView
@@ -11,6 +12,7 @@ from django.core.cache import cache
 from django.shortcuts import render
 from django.urls import reverse
 from django.urls.exceptions import NoReverseMatch
+from django.utils.cache import add_never_cache_headers
 
 from accounts.account_entry import log_missing_providers, signup_is_open
 from accounts.development_owner import DEVELOPMENT_OWNER_PRINCIPAL
@@ -86,6 +88,35 @@ def _optional_reset_url() -> str | None:
 
 THROTTLED_MESSAGE = "Too many sign-in attempts. Wait a minute and try again."
 
+#: Session key remembering where the login view last forwarded a signed-in
+#: user, and when.  A second forward to the same place inside the window means
+#: that page sent the user straight back to sign in: a redirect loop.
+AUTHENTICATED_FORWARD_SESSION_KEY = "accounts_login_authenticated_forward"
+AUTHENTICATED_FORWARD_LOOP_SECONDS = 5
+NO_ACCESS_MESSAGE = (
+    "You are already signed in, but this account cannot open that page. "
+    "Sign in with a different account, or ask a site admin for access."
+)
+
+
+def _forwarded_again(request, target: str) -> bool:
+    """Record a forward of a signed-in user; True when it repeats a fresh one."""
+
+    session = request.session
+    previous = session.get(AUTHENTICATED_FORWARD_SESSION_KEY)
+    now = time.time()
+    repeated = (
+        isinstance(previous, dict)
+        and previous.get("target") == target
+        and isinstance(previous.get("at"), (int, float))
+        and 0 <= now - previous["at"] <= AUTHENTICATED_FORWARD_LOOP_SECONDS
+    )
+    if repeated:
+        session.pop(AUTHENTICATED_FORWARD_SESSION_KEY, None)
+    else:
+        session[AUTHENTICATED_FORWARD_SESSION_KEY] = {"target": target, "at": now}
+    return repeated
+
 
 class SiteLoginView(AllauthLoginView):
     """The sign-in page: social providers and allauth's email + password form.
@@ -110,7 +141,23 @@ class SiteLoginView(AllauthLoginView):
                 self.template_name,
                 {**self._site_context(), "password_login_available": False},
             )
+        if request.user.is_authenticated:
+            # allauth forwards a signed-in user to ``next``.  If that page
+            # sends them back here (it denies this account by redirecting to
+            # sign in), forwarding again would loop until the browser gives
+            # up.  The second forward to the same place renders the page
+            # with a no-access notice instead.
+            target = self.get_authenticated_redirect_url()
+            if _forwarded_again(request, target):
+                return self._no_access_response()
         return super().dispatch(request, *args, **kwargs)
+
+    def _no_access_response(self):
+        form = self.get_form_class()(request=self.request)
+        context = self.get_context_data(form=form, no_access_notice=NO_ACCESS_MESSAGE)
+        response = self.render_to_response(context, status=403)
+        add_never_cache_headers(response)
+        return response
 
     def post(self, request, *args, **kwargs):
         try:

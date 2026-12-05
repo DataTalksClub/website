@@ -6,6 +6,11 @@
 
 {% block auth_header %}
   <h1 id="auth-heading">Sign In</h1>
+  {% if no_access_notice %}
+    <div class="auth-notice" id="no-access-notice" role="alert">
+      <p>{{ no_access_notice }}</p>
+    </div>
+  {% endif %}
   {% if providers %}
     <p class="auth-lede">
       {% if password_login_available %}
