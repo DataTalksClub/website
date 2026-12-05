@@ -2,6 +2,7 @@
 
 import contextlib
 import re
+from collections.abc import Sequence
 from io import StringIO
 from unittest import mock
 
@@ -20,21 +21,26 @@ CMP = "https-0-cmp-web-2567@docker"
 SITE = "website-web@docker"
 
 
-def render(**overrides):
-    arguments = {
-        "cohort_slugs": ["de-zoomcamp-2026", "llm-zoomcamp-2026"],
-        "family_slugs": ["de-zoomcamp", "llm-zoomcamp"],
-        "campaign_slugs": ["de-zoomcamp"],
-        "cmp_service": CMP,
-        "website_service": SITE,
-    }
-    arguments.update(overrides)
-    return render_traefik_config(**arguments)
+def render(
+    *,
+    cohort_slugs: Sequence[str] = ("de-zoomcamp-2026", "llm-zoomcamp-2026"),
+    family_slugs: Sequence[str] = ("de-zoomcamp", "llm-zoomcamp"),
+    campaign_slugs: Sequence[str] = ("de-zoomcamp",),
+) -> str:
+    return render_traefik_config(
+        cohort_slugs=cohort_slugs,
+        family_slugs=family_slugs,
+        campaign_slugs=campaign_slugs,
+        cmp_service=CMP,
+        website_service=SITE,
+    )
 
 
-def regex_of(config: dict, router: str) -> re.Pattern:
+def regex_of(config: dict, router: str) -> re.Pattern[str]:
     rule = config["http"]["routers"][router]["rule"]
-    return re.compile(re.search(r"PathRegexp\(`(.+?)`\)", rule).group(1))
+    match = re.search(r"PathRegexp\(`(.+?)`\)", rule)
+    assert match is not None, router
+    return re.compile(match.group(1))
 
 
 class RoutingFileTests(TestCase):
@@ -91,7 +97,7 @@ class RoutingFileTests(TestCase):
             "https://courses.datatalks.club/?utm_source=x": "https://datatalks.club/courses?utm_source=x",
         }.items():
             match = re.match(redirect["regex"], url)
-            self.assertIsNotNone(match, url)
+            assert match is not None, url
             self.assertEqual(
                 redirect["replacement"].replace("${1}", match.group(1) or ""), expected
             )
@@ -139,9 +145,9 @@ class RenderCommandTests(TestCase):
 
 
 class LegacyHostMiddlewareTests(TestCase):
-    HOST = {"HTTP_HOST": "courses.datatalks.club"}
+    HOST = "courses.datatalks.club"
 
-    def settings(self, enabled: bool):
+    def routing_settings(self, enabled: bool) -> override_settings:
         return override_settings(
             ALLOWED_HOSTS=["courses.datatalks.club", "testserver"],
             CMP_BASE_URL="https://courses.datatalks.club",
@@ -150,20 +156,20 @@ class LegacyHostMiddlewareTests(TestCase):
         )
 
     def test_it_is_inert_by_default(self) -> None:
-        with self.settings(False):
-            response = self.client.get("/", **self.HOST)
+        with self.routing_settings(False):
+            response = self.client.get("/", HTTP_HOST=self.HOST)
         self.assertNotEqual(response.status_code, 301)
 
     def test_enabled_it_sends_the_root_read_to_the_apex_catalogue_with_its_query(self) -> None:
-        with self.settings(True):
-            response = self.client.get("/?utm_source=x", **self.HOST)
+        with self.routing_settings(True):
+            response = self.client.get("/?utm_source=x", HTTP_HOST=self.HOST)
         self.assertEqual(response.status_code, 301)
         self.assertEqual(
             response.headers["Location"], "https://datatalks.club/courses?utm_source=x"
         )
 
     def test_enabled_it_leaves_other_hosts_other_paths_and_writes_alone(self) -> None:
-        with self.settings(True):
+        with self.routing_settings(True):
             self.assertNotEqual(self.client.get("/").status_code, 301)
-            self.assertNotEqual(self.client.get("/api/", **self.HOST).status_code, 301)
-            self.assertNotEqual(self.client.post("/", **self.HOST).status_code, 301)
+            self.assertNotEqual(self.client.get("/api/", HTTP_HOST=self.HOST).status_code, 301)
+            self.assertNotEqual(self.client.post("/", HTTP_HOST=self.HOST).status_code, 301)

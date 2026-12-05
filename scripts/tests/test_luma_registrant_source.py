@@ -15,20 +15,19 @@ import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 
+from community_base.events.models import Event
 from django.conf import settings
 from django.test import SimpleTestCase, TestCase
 
 from accounts.models import User
-from event_registrants.models import EventRegistrantIdentity, EventRegistration
-from community_base.events.models import Event
 from content.models import EventSource
+from event_registrants.models import EventRegistrantIdentity, EventRegistration
+from events.identity import create_event_identity
 from scripts.prod.registrant_import import (
     RegistrantImportError,
     create_provider_event_identity,
     import_registrants,
 )
-
-STARTS_AT = datetime(2026, 8, 10, 15, 0, tzinfo=UTC)
 from scripts.prod.registration_sources.luma_registrants import (
     PROVIDER,
     CanonicalLumaIdentity,
@@ -39,8 +38,9 @@ from scripts.prod.registration_sources.luma_registrants import (
     read_luma_event_metadata,
     read_luma_registrant_rows,
 )
-from events.identity import create_event_identity
 from test_support.event_pictures import TEST_EVENT_DESCRIPTION, TEST_EVENT_PICTURE
+
+STARTS_AT = datetime(2026, 8, 10, 15, 0, tzinfo=UTC)
 
 _COLUMNS = (
     "guest_id",
@@ -398,7 +398,9 @@ class LoadResolvedLumaIdentitiesTests(SimpleTestCase):
 class NativeLumaIdentityLoadTests(SimpleTestCase):
     """A resolved entry may name a site-native event by its UUID instead of a source triple."""
 
-    def _load(self, entries: list[dict[str, str]]) -> dict[str, object]:
+    def _load(
+        self, entries: list[dict[str, str]]
+    ) -> dict[str, CanonicalLumaIdentity | NativeLumaIdentity]:
         with tempfile.TemporaryDirectory(dir=Path(settings.BASE_DIR) / ".tmp") as root:
             return load_resolved_luma_identities(
                 _write_luma_identities(Path(root), entries=entries)

@@ -13,6 +13,8 @@ from courses.models import Cohort
 
 
 class LegacyCmpPathTests(TestCase):
+    cohort: Cohort
+
     @classmethod
     def setUpTestData(cls) -> None:
         cls.cohort = Cohort.objects.create(

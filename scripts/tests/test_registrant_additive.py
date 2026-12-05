@@ -12,10 +12,10 @@ from io import StringIO
 from pathlib import Path
 from unittest import mock
 
+from community_base.events.models import Event
 from django.test import TestCase
 
 from accounts.models import User
-from community_base.events.models import Event
 from event_registrants.models import EventRegistrantImportProgress, EventRegistration
 from scripts.prod import import_event_registrants
 from scripts.prod.registrant_import import (
@@ -137,7 +137,9 @@ class AdditiveImportTests(LumaRegistrantExportMixin, TestCase):
         self._assert_held_rows_untouched()
         added = EventRegistration.objects.filter(event=self.event).exclude(pk__in=self.before)
         self.assertEqual(
-            sorted((r.identity.normalized_email, r.status, r.source_event_identifier) for r in added),
+            sorted(
+                (r.identity.normalized_email, r.status, r.source_event_identifier) for r in added
+            ),
             [
                 ("new-one@example.invalid", "approved", "evt-newer"),
                 ("new-two@example.invalid", "declined", "evt-newer"),
