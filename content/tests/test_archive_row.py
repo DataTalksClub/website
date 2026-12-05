@@ -301,3 +301,28 @@ class ArchiveRowSurfaceTests(TestCase):
         self.assertIn(".interactive-card::before {", design_system)
         self.assertIn('content: "→";', design_system)
         self.assertIn("@media (prefers-reduced-motion: reduce)", design_system)
+
+    def test_card_titles_clamp_records_and_never_orphan_an_event_number(self) -> None:
+        # An article's or an episode's title stops at two lines; an event's is
+        # balanced instead, so "Pre-Course Q&A 1" never leaves the "1" alone
+        # and is never cut off.
+        design_system = DESIGN_SYSTEM.read_text(encoding="utf-8")
+        title_rule = re.search(r"\.event-item :is\(h3, h4\) \{[^}]*\}", design_system)
+        self.assertIsNotNone(title_rule)
+        self.assertIn("text-wrap: balance;", title_rule.group(0))
+        self.assertNotIn("line-clamp", title_rule.group(0))
+        clamp_rule = re.search(
+            r"\.event-item \.archive-title,\s*\.podcast-episode-card h3 \{[^}]*\}", design_system
+        )
+        self.assertIsNotNone(clamp_rule)
+        self.assertIn("-webkit-line-clamp: 2;", clamp_rule.group(0))
+        self.assertIn("overflow: hidden;", clamp_rule.group(0))
+
+        # The clamp hides text only visually; the whole title stays the link
+        # text and its hover tooltip.
+        for partial, anchor in (
+            ("_archive_row.html", 'title="{{ row_title }}">{{ row_title }}</a>'),
+            ("_podcast_episode_card.html", 'title="{{ episode.title }}">{{ episode.title }}</a>'),
+        ):
+            source = (REPOSITORY_ROOT / "templates/public" / partial).read_text(encoding="utf-8")
+            self.assertIn(anchor, source)
