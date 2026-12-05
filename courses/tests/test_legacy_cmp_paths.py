@@ -123,21 +123,21 @@ class LegacyCmpPathTests(TestCase):
 class LegacyCmpAliasParityTests(TestCase):
     @classmethod
     def setUpTestData(cls) -> None:
-        cls.ai_family = Course.objects.create(
+        ai_family = Course.objects.create(
             slug="ai-dev-tools-zoomcamp",
             title="AI Dev Tools Zoomcamp",
             visible=True,
         )
-        cls.ai_2025 = Cohort.objects.create(
-            course=cls.ai_family,
+        Cohort.objects.create(
+            course=ai_family,
             identifier="2025",
             year=2025,
             slug="ai-dev-tools-zoomcamp-2025",
             title="AI Dev Tools 2025",
             visible=True,
         )
-        cls.ai_2026 = Cohort.objects.create(
-            course=cls.ai_family,
+        ai_2026 = Cohort.objects.create(
+            course=ai_family,
             identifier="2026",
             year=2026,
             slug="ai-dev-tools-zoomcamp-2026",
@@ -145,36 +145,36 @@ class LegacyCmpAliasParityTests(TestCase):
             visible=True,
         )
         now = timezone.now()
-        cls.ai_hw1 = Homework.objects.create(
-            course=cls.ai_2026,
+        Homework.objects.create(
+            course=ai_2026,
             slug="hw1",
             title="Homework 1",
             due_date=now,
         )
-        cls.ai_proj2 = Project.objects.create(
-            course=cls.ai_2026,
+        Project.objects.create(
+            course=ai_2026,
             slug="project2",
             title="Project 2",
             submission_due_date=now,
             peer_review_due_date=now,
         )
 
-        cls.llm_family = Course.objects.create(
+        llm_family = Course.objects.create(
             slug="llm-zoomcamp",
             title="LLM Zoomcamp",
             visible=True,
         )
-        cls.llm_2024 = Cohort.objects.create(
-            course=cls.llm_family,
+        llm_2024 = Cohort.objects.create(
+            course=llm_family,
             identifier="2024",
             year=2024,
             slug="llm-zoomcamp-2024",
             title="LLM Zoomcamp 2024",
             visible=True,
         )
-        Homework.objects.create(course=cls.llm_2024, slug="hw1", title="HW 1", due_date=now)
-        cls.llm_2026 = Cohort.objects.create(
-            course=cls.llm_family,
+        Homework.objects.create(course=llm_2024, slug="hw1", title="HW 1", due_date=now)
+        llm_2026 = Cohort.objects.create(
+            course=llm_family,
             identifier="2026",
             year=2026,
             slug="llm-zoomcamp-2026",
@@ -182,16 +182,16 @@ class LegacyCmpAliasParityTests(TestCase):
             visible=True,
         )
         Homework.objects.create(
-            course=cls.llm_2026, slug="homework-01", title="Homework 1", due_date=now
+            course=llm_2026, slug="homework-01", title="Homework 1", due_date=now
         )
 
-        cls.de_family = Course.objects.create(
+        de_family = Course.objects.create(
             slug="de-zoomcamp",
             title="Data Engineering Zoomcamp",
             visible=True,
         )
-        cls.de_2024 = Cohort.objects.create(
-            course=cls.de_family,
+        de_2024 = Cohort.objects.create(
+            course=de_family,
             identifier="2024",
             year=2024,
             slug="de-zoomcamp-2024",
@@ -199,26 +199,26 @@ class LegacyCmpAliasParityTests(TestCase):
             visible=True,
         )
         Homework.objects.create(
-            course=cls.de_2024,
+            course=de_2024,
             slug="leaderboard",
             title="Leaderboard Homework",
             due_date=now,
         )
         Project.objects.create(
-            course=cls.de_2024,
+            course=de_2024,
             slug="project1",
             title="Project 1",
             submission_due_date=now,
             peer_review_due_date=now,
         )
 
-        cls.genmedia_family = Course.objects.create(
+        genmedia_family = Course.objects.create(
             slug="production-ai-agents-generative-media",
             title="Generative Media",
             visible=True,
         )
-        cls.genmedia_2026 = Cohort.objects.create(
-            course=cls.genmedia_family,
+        genmedia_2026 = Cohort.objects.create(
+            course=genmedia_family,
             identifier="2026",
             year=2026,
             slug="production-ai-agents-generative-media-2026",
@@ -226,10 +226,10 @@ class LegacyCmpAliasParityTests(TestCase):
             visible=True,
         )
         Homework.objects.create(
-            course=cls.genmedia_2026, slug="module1", title="Module 1", due_date=now
+            course=genmedia_2026, slug="module1", title="Module 1", due_date=now
         )
         Project.objects.create(
-            course=cls.genmedia_2026,
+            course=genmedia_2026,
             slug="project-attempt-1",
             title="Capstone",
             submission_due_date=now,
