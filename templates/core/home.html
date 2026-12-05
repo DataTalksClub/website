@@ -662,30 +662,7 @@
               <h2 id="courses-heading">Free courses</h2>
             </div>
             {% if catalog_courses %}
-            <div class="scroller-controls" aria-label="Course catalogue controls">
-              <button
-                class="scroller-button interactive-lift"
-                type="button"
-                data-scroll="-1"
-                data-scroll-target="catalog-scroller"
-                aria-label="Scroll catalogue left"
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-                  <path d="M15 5l-7 7 7 7"/>
-                </svg>
-              </button>
-              <button
-                class="scroller-button interactive-lift"
-                type="button"
-                data-scroll="1"
-                data-scroll-target="catalog-scroller"
-                aria-label="Scroll catalogue right"
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-                  <path d="M9 5l7 7-7 7"/>
-                </svg>
-              </button>
-            </div>
+            {% include "core/_scroller_controls.html" with target="catalog-scroller" subject="catalogue" label="Course catalogue controls" %}
             {% endif %}
           </div>
           {% if featured_catalog_entry %}
@@ -883,30 +860,7 @@
               <div>
                 <h2 id="stories-heading">What people say</h2>
               </div>
-              <div class="scroller-controls">
-                <button
-                  class="scroller-button interactive-lift"
-                  type="button"
-                  data-scroll="-1"
-                  data-scroll-target="stories-scroller"
-                  aria-label="Scroll member stories left"
-                >
-                  <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-                    <path d="M15 5l-7 7 7 7"/>
-                  </svg>
-                </button>
-                <button
-                  class="scroller-button interactive-lift"
-                  type="button"
-                  data-scroll="1"
-                  data-scroll-target="stories-scroller"
-                  aria-label="Scroll member stories right"
-                >
-                  <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-                    <path d="M9 5l7 7-7 7"/>
-                  </svg>
-                </button>
-              </div>
+              {% include "core/_scroller_controls.html" with target="stories-scroller" subject="member stories" %}
             </div>
             <div
               class="stories-scroller"
