@@ -347,7 +347,7 @@ def test_the_transcript_page_searches_and_its_times_play_the_episode(
     expect(page.locator("[data-transcript-line]:not([hidden])")).to_have_count(total)
 
     # A time in the conversation plays the episode from there, in place, and
-    # the chapter it falls in is marked in the side list.
+    # the player marks the chapter it falls in.
     time_link = page.locator("[data-transcript-body] a.transcript-time-link").nth(5)
     seconds = int(time_link.get_attribute("data-seconds") or "0")
     time_link.click()
@@ -356,7 +356,17 @@ def test_the_transcript_page_searches_and_its_times_play_the_episode(
         " return a && a.currentTime >= s; }",
         arg=seconds,
     )
-    expect(page.locator(".transcript-rail a.is-current")).to_have_count(1)
+    expect(page.locator("[data-chapter-start].is-current")).to_have_count(1)
+    # No chapter rail: the conversation is the episode page's one column.
+    expect(page.locator(".transcript-rail")).to_have_count(0)
+    # The conversation opens on its first part; "Load more" shows the rest.
+    more = page.get_by_role("button", name="Load more")
+    if total > 40:
+        expect(page.locator("[data-transcript-line]").last).to_be_hidden()
+        while more.is_visible():
+            more.click()
+    expect(more).to_be_hidden()
+    expect(page.locator("[data-transcript-line]").last).to_be_visible()
     # Scrolled down while playing, the bar docks at the foot of the screen.
     page.locator("[data-transcript-line]").last.scroll_into_view_if_needed()
     expect(page.locator("[data-player]")).to_have_class(re.compile(r"\bis-docked\b"))
