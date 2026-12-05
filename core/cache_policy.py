@@ -332,6 +332,8 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "courses.views.site_project_gallery.project_gallery_view": PRIVATE_DYNAMIC,
     "courses.views.registration.registration_campaign_view": PRIVATE_DYNAMIC,
     "courses.views.registration.registration_cross_sell_view": PRIVATE_DYNAMIC,
+    "courses.views.referrals.referral_dashboard_view": PRIVATE_DYNAMIC,
+    "courses.views.referrals.referral_invite_view": PRIVATE_DYNAMIC,
     "courses.views.registration_confirmation.registration_confirm_view": (PRIVATE_DYNAMIC),
     "courses.views.registration_confirmation."
     "registration_confirmation_resend_view": PRIVATE_DYNAMIC,
@@ -457,6 +459,7 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "studio_courses.urls.course_list_slash_redirect": PRIVATE_DYNAMIC,
     "studio_courses.views.campaigns.campaign_create": PRIVATE_DYNAMIC,
     "studio_courses.views.campaigns.campaign_edit": PRIVATE_DYNAMIC,
+    "studio_courses.views.campaign_referrals.campaign_referrals": PRIVATE_DYNAMIC,
     "studio_courses.views.campaigns.campaign_registrations": PRIVATE_DYNAMIC,
     "studio_courses.views.course_admin.course_admin": PRIVATE_DYNAMIC,
     "studio_courses.views.course_admin.course_list": PRIVATE_DYNAMIC,

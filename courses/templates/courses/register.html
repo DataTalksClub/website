@@ -613,6 +613,19 @@
         gap: var(--space-2);
       }
 
+      /* The invite row's copy result (_registration_done.html): the words
+         carry the result, the colour only reinforces it. */
+      .registration-invite-copy-status {
+        color: var(--green-ship);
+        flex-basis: 100%;
+        font-weight: 700;
+        min-height: 1.25rem;
+      }
+
+      .registration-invite-copy-status[data-copy-failed="true"] {
+        color: var(--olive);
+      }
+
       @media (max-width: 47.99rem) {
         .registration-next-step-actions {
           justify-content: space-between;
@@ -859,6 +872,9 @@
 
 {% block page_scripts %}
     <script src="{% static 'country_combobox.js' %}"></script>
+    {% if referral_invite_url %}
+      <script src="{% static 'referral_copy.js' %}"></script>
+    {% endif %}
     {% if campaign.slug == 'production-ai-agents-generative-media' %}
     <script>
       (function () {

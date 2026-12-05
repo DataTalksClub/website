@@ -10,6 +10,7 @@ from . import (  # noqa: F401
     learner_profile,
     project,
     project_repo_enrichment,
+    referral,
     shared_curriculum,
     testimonial,
     wrapped,
@@ -75,6 +76,7 @@ from .project import (
     criteria_for_project,
 )
 from .project_repo_enrichment import ProjectRepoEnrichment
+from .referral import ReferralAttribution, ReferralLink, ReferralProgram
 from .shared_curriculum import (
     CohortSharedModule,
     CurriculumRouteAlias,
@@ -132,6 +134,9 @@ __all__ = (
     "Question",
     "QuestionTypes",
     "RegistrationCampaign",
+    "ReferralAttribution",
+    "ReferralLink",
+    "ReferralProgram",
     "ReviewCriteria",
     "ReviewCriteriaTypes",
     "LearningFlowItem",

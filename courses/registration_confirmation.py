@@ -83,6 +83,11 @@ def mark_registration_confirmed(registration, now=None):
             "email_confirmation_confirmed_at",
         ]
     )
+    # The confirmed address is what an invite needs before it may be credited
+    # (``courses.referrals``); the call is a no-op for an uninvited registration.
+    from courses import referrals
+
+    referrals.registration_state_changed(registration)
     return True
 
 

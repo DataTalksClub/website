@@ -1,0 +1,306 @@
+{% extends "core/content_page.html" %}
+{% load accessibility breadcrumbs seo static %}
+
+{% comment %}
+  A campaign's invites page (courses/views/referrals.py, rules in
+  _docs/runbooks/referrals.md). One page, one goal: a registered member shares
+  their personal invite link. The single primary action follows the visitor:
+  copy the link for a member who may invite, register for everyone else. A
+  member only ever sees how many invites they have, never who the invitees
+  are, and the leaderboard shows reviewed names, never contacts.
+{% endcomment %}
+
+{% block document_title %}
+  Invite friends · {{ campaign.title }} · DataTalks.Club
+{% endblock %}
+
+{% block metadata %}
+    <meta name="robots" content="noindex">
+    {% canonical_link canonical_url %}
+{% endblock %}
+
+{% block page_styles %}
+      :root {
+        --page: var(--lavender);
+      }
+
+      .referrals-hero .breadcrumbs {
+        margin-bottom: var(--space-eyebrow);
+        margin-top: calc(var(--space-3) * -1);
+      }
+
+      .referrals-lede {
+        color: var(--body-text);
+        font-size: clamp(0.95rem, 1.5vw, 1.05rem);
+        line-height: 1.6;
+        margin-top: var(--space-stack);
+      }
+
+      /* One rhythm for every section: the dashed seam and a band head, the
+         same chapter frame the registration page uses. */
+      .referrals-section + .referrals-section {
+        border-top: var(--seam);
+        margin-top: var(--space-section);
+        padding-top: var(--space-section);
+      }
+
+      .referrals-section .band-head {
+        margin-bottom: var(--space-head);
+      }
+
+      /* The link and its copy button are one control on a desktop: the field
+         gives way, the button keeps its size. A phone stacks them full width. */
+      .referral-link-row {
+        display: grid;
+        gap: var(--space-3);
+        grid-template-columns: minmax(0, 1fr);
+      }
+
+      .referral-link-row > * {
+        min-width: 0;
+      }
+
+      .referral-link-row .field-input {
+        font-family: var(--font-mono);
+        font-size: 0.85rem;
+        text-overflow: ellipsis;
+      }
+
+      .referral-copy-status {
+        color: var(--green-ship);
+        font-weight: 700;
+        margin: 0;
+        min-height: 1.5rem;
+      }
+
+      .referral-copy-status[data-copy-failed="true"] {
+        color: var(--olive);
+      }
+
+      .referral-counts {
+        color: var(--ink);
+        margin: 0;
+      }
+
+      .referral-counts span {
+        color: var(--body-text);
+      }
+
+      .referral-rank {
+        color: var(--muted);
+        font-family: var(--font-mono);
+      }
+
+      .referral-row-count {
+        text-align: right;
+        white-space: nowrap;
+      }
+
+      @media (min-width: 36rem) {
+        .referral-link-row {
+          align-items: center;
+          grid-template-columns: minmax(0, 1fr) auto;
+        }
+      }
+
+      @media (max-width: 35.99rem) {
+        .referral-link-row .cta {
+          justify-content: center;
+          width: 100%;
+        }
+      }
+{% endblock %}
+
+{% block header_band_class %}
+  referrals-hero
+{% endblock %}
+
+{% block header_attributes %}
+  aria-labelledby="referrals-heading"
+{% endblock %}
+
+{% block page_header %}
+        {% comment %}
+          The trail stops at the course this campaign registers for. A campaign
+          that promotes no cohort yet names no course, so it carries the hub
+          alone, the way the course family page does.
+        {% endcomment %}
+        {% url 'course_list' as course_list_url %}
+        {% if course %}
+          {% url 'course_family' course.course.slug as course_family_url %}
+          {% breadcrumbs "Courses" course_list_url course.course.title course_family_url %}
+        {% else %}
+          {% breadcrumbs "Courses" course_list_url %}
+        {% endif %}
+        <h1 id="referrals-heading">Invite friends</h1>
+        <p class="referrals-lede">
+          Share your link to {{ campaign.title }}. You get credit for each friend who registers with it and confirms their email.
+        </p>
+{% endblock %}
+
+{% block page_content %}
+      {% comment %}
+        The first block is the page's one primary action. For a member who may
+        invite it is the link and its copy button; for everyone else it is the
+        registration the link is earned by. Everything after it is secondary.
+      {% endcomment %}
+      <div class="referrals-section">
+        {% if link %}
+          <div class="card" data-referral-link-card>
+            <label class="field-label" for="invite-link">Your invite link</label>
+            <div class="referral-link-row">
+              <input
+                class="field-input"
+                type="text"
+                id="invite-link"
+                name="invite_link"
+                value="{{ invite_url }}"
+                readonly
+                data-invite-url
+              >
+              {% comment %}
+                The copy button is drawn here rather than through the shared
+                button partial because it carries the link and its status hook.
+                It starts disabled; static/referral_copy.js switches it on.
+              {% endcomment %}
+              <button
+                type="button"
+                class="cta cta-primary interactive-lift referral-copy-button"
+                id="copy-invite-link"
+                data-copy-invite-link
+                data-invite-url="{{ invite_url }}"
+                aria-describedby="copy-invite-status"
+                disabled
+              >
+                Copy invite link
+              </button>
+            </div>
+            <p
+              class="referral-copy-status"
+              id="copy-invite-status"
+              role="status"
+              aria-live="polite"
+              data-copy-status
+            ></p>
+            <p class="referral-counts">
+              <strong>{{ counts.confirmed }}</strong> confirmed {{ counts.confirmed|pluralize:"invite,invites" }}
+              <span>· {{ counts.waiting }} waiting for confirmation</span>
+            </p>
+          </div>
+        {% elif excluded %}
+          <div class="callout callout-attention">
+            <h2>Your invite link is not active</h2>
+            <p>Invites are not being credited to your account right now.</p>
+          </div>
+        {% elif registration_state == "unconfirmed" %}
+          <div class="callout callout-info">
+            <h2>Confirm your email to get your link</h2>
+            <p>
+              We sent a confirmation link when you registered. It expires after 7 days.
+            </p>
+            {% if primary_cta.href %}
+              {% include "core/_button.html" with href=primary_cta.href label=primary_cta.label variant="primary" %}
+            {% endif %}
+          </div>
+        {% elif registration_state == "rejected" %}
+          <div class="callout callout-info">
+            <h2>Your application was not accepted</h2>
+            <p>An invite link comes with an accepted place on the course.</p>
+          </div>
+        {% elif registration_state == "pending" %}
+          <div class="callout callout-info">
+            <h2>Your application is being reviewed</h2>
+            <p>Your invite link appears here once your application is approved.</p>
+          </div>
+        {% else %}
+          <div class="callout callout-info">
+            <h2>Get your own link</h2>
+            <p>Register for {{ campaign.title }} and your invite link appears here.</p>
+            {% if primary_cta.href %}
+              {% include "core/_button.html" with href=primary_cta.href label=primary_cta.label variant="primary" %}
+            {% endif %}
+          </div>
+        {% endif %}
+      </div>
+
+      {% if link and leaderboard_published %}
+        <section class="referrals-section" aria-labelledby="referral-name-heading">
+          <div class="band-head">
+            <div>
+              <h2 id="referral-name-heading">Your name on the leaderboard</h2>
+              <p>
+                {% if link.alias_status == "approved" %}
+                  {{ link.alias }} is on the leaderboard.
+                {% elif link.alias_status == "pending" %}
+                  {{ link.alias }} is waiting for a moderator to check it.
+                {% elif link.alias_status == "rejected" %}
+                  {{ link.alias }} was not accepted. Try a different name.
+                {% else %}
+                  Pick a name or a handle to be listed under.
+                {% endif %}
+              </p>
+            </div>
+          </div>
+          <form method="post" class="cmp-form">
+            {% csrf_token %}
+            {% accessibility_error_summary alias_form %}
+            <div class="cmp-form-fields">
+              {% accessibility_help_id alias_form.alias as alias_help_id %}
+              {% accessibility_error_id alias_form.alias as alias_error_id %}
+              <div class="field">
+                {% accessible_widget alias_form.alias %}
+                {% if alias_form.alias.errors %}
+                  <p id="{{ alias_error_id }}" class="a11y-error">
+                    <span class="sr-only">Error:</span>
+                    {{ alias_form.alias.errors|join:" " }}
+                  </p>
+                {% endif %}
+                <p id="{{ alias_help_id }}" class="field-hint">
+                  {{ alias_form.alias.help_text }}
+                </p>
+              </div>
+            </div>
+            <div class="cmp-form-actions">
+              {% include "core/_button.html" with tag="button" type="submit" label="Save name" variant="secondary" %}
+            </div>
+          </form>
+        </section>
+      {% endif %}
+
+      {% if leaderboard_published %}
+        <section class="referrals-section" aria-labelledby="referral-leaderboard-heading">
+          <div class="band-head">
+            <div>
+              <h2 id="referral-leaderboard-heading">Leaderboard</h2>
+              <p>Members with the most confirmed invites.</p>
+            </div>
+          </div>
+          {% if leaderboard %}
+            <div class="row-list">
+              {% for row in leaderboard %}
+                <div class="list-row" style="--row-cols: 3rem minmax(0, 1fr) auto">
+                  <span class="referral-rank">{{ row.position }}</span>
+                  <span>
+                    {{ row.alias }}
+                    {% if link and link.alias == row.alias %}
+                      <span class="status-pill">you</span>
+                    {% endif %}
+                  </span>
+                  <span class="referral-row-count">
+                    <strong>{{ row.confirmed }}</strong> {{ row.confirmed|pluralize:"confirmed invite,confirmed invites" }}
+                  </span>
+                </div>
+              {% endfor %}
+            </div>
+          {% else %}
+            <div class="callout callout-quiet">
+              <p>No confirmed invites yet.</p>
+            </div>
+          {% endif %}
+        </section>
+      {% endif %}
+{% endblock %}
+
+{% block page_scripts %}
+    <script src="{% static 'referral_copy.js' %}"></script>
+{% endblock %}

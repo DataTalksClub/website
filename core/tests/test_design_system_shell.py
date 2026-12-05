@@ -74,6 +74,7 @@ DESIGN_SYSTEM_TEMPLATES = (
     "courses/dashboard.html",
     "courses/enrollment.html",
     "courses/register.html",
+    "courses/referrals.html",
     "courses/wrapped.html",
     "courses/user_wrapped.html",
     # The scoring and submission surfaces below a course: the leaderboard, one

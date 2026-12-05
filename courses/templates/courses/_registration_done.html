@@ -102,6 +102,42 @@
           <a class="cta cta-compact cta-secondary interactive-lift" href="{% url 'slack' %}">Join Slack</a>
         </div>
       </div>
+      {% comment %}
+        The invitation row (courses/referrals.py) extends the share step below
+        with a personal link. It is drawn only for a registration that is both
+        email-confirmed and approved, on a campaign whose invitation program is
+        on; an excluded member is offered no link. The copy button starts
+        disabled and static/referral_copy.js switches it on.
+      {% endcomment %}
+      {% if referral_invite_url %}
+        <div class="list-row registration-next-step-row" data-referral-invite-row>
+          <div>
+            <p class="registration-next-step-title">Invite a friend</p>
+            <p class="registration-next-step-description">
+              Share your link. An invite counts when your friend confirms their registration.
+            </p>
+          </div>
+          <div class="registration-next-step-actions">
+            <button
+              type="button"
+              class="cta cta-compact cta-secondary interactive-lift"
+              data-copy-invite-link
+              data-invite-url="{{ referral_invite_url }}"
+              aria-describedby="registration-invite-copy-status"
+              disabled
+            >
+              Copy invite link
+            </button>
+            <a class="band-link" href="{{ referrals_url }}">Your invites →</a>
+            <span
+              class="registration-invite-copy-status"
+              id="registration-invite-copy-status"
+              role="status"
+              aria-live="polite"
+            ></span>
+          </div>
+        </div>
+      {% endif %}
       <div class="list-row registration-next-step-row">
         <div>
           <p class="registration-next-step-title">Tell people you're in</p>

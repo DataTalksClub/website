@@ -42,6 +42,7 @@ TRAILED = (
     "courses/templates/courses/shared_module.html",
     "courses/templates/courses/shared_lesson.html",
     "courses/templates/courses/register.html",
+    "courses/templates/courses/referrals.html",
     "courses/templates/courses/dashboard.html",
     "courses/templates/courses/enrollment.html",
     "courses/templates/courses/leaderboard.html",
@@ -82,6 +83,7 @@ TRAILED = (
     "templates/studio/sponsor_detail.html",
     "studio_courses/templates/studio_courses/base.html",
     "studio_courses/templates/studio_courses/campaign_form.html",
+    "studio_courses/templates/studio_courses/campaign_referrals.html",
     "studio_courses/templates/studio_courses/campaign_registrations.html",
     "studio_courses/templates/studio_courses/cloudwatch_dashboard.html",
     "studio_courses/templates/studio_courses/course_admin.html",
@@ -192,6 +194,10 @@ DRAWN_CURRENT = {
         "studio_courses/templates/studio_courses/campaign_registrations.html",
         'current="registrations"',
     ): "the h1 names the campaign; the crumb says this is its registration list",
+    (
+        "studio_courses/templates/studio_courses/campaign_referrals.html",
+        'current="invitations"',
+    ): "the h1 names the campaign; the crumb says this is its invitation program",
     ("studio_courses/templates/studio_courses/campaign_form.html", "current=campaign.title"): (
         "the h1 says 'Edit registration landing page'; the crumb names which campaign"
     ),

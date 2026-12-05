@@ -5,6 +5,7 @@ from django.shortcuts import resolve_url
 from django.urls import URLPattern, path
 
 from .views import (
+    campaign_referrals,
     campaigns,
     course_admin,
     enrollment,
@@ -28,6 +29,11 @@ ROUTE_DEFINITIONS: tuple[RouteDefinition, ...] = (
         "registrations/<slug:campaign_slug>/",
         campaigns.campaign_registrations,
         "campaign_registrations",
+    ),
+    (
+        "registrations/<slug:campaign_slug>/referrals/",
+        campaign_referrals.campaign_referrals,
+        "campaign_referrals",
     ),
     (
         "cloudwatch/",

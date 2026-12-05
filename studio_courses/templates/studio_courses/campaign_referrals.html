@@ -1,0 +1,274 @@
+{% extends 'studio_courses/base.html' %}
+{% load breadcrumbs accessibility %}
+{% comment %}
+  One registration campaign's invitation program (courses/referrals.py, rules
+  in _docs/runbooks/referrals.md): whether it is on, what it has counted, and
+  the members who hold a link with the two decisions an operator makes about a
+  member -- is their leaderboard name acceptable, and may they keep inviting.
+
+  The page shows counts and the names members asked to be listed under. It
+  never shows who the invitees are: that is not recorded for display anywhere.
+{% endcomment %}
+
+{% block title %}
+  {{ campaign.title }} invitations · Courses · Studio
+{% endblock %}
+
+{% block extra_styles %}
+  /* A member's name is their own text and may be one long word: it wraps
+     inside its column instead of widening the row on a narrow screen. */
+  .invitation-member-alias {
+    overflow-wrap: anywhere;
+  }
+{% endblock %}
+
+{% block breadcrumb_trail %}
+  {% url 'studio_courses_course' course.slug as studio_course_url %}
+  {% url 'studio_courses_campaign_edit' campaign.slug as studio_campaign_url %}
+  {% breadcrumbs "Studio" studio_home_url "Courses" studio_courses_url course.title studio_course_url campaign.title studio_campaign_url current="invitations" %}
+{% endblock %}
+
+{% block page_head %}
+  <div class="admin-head">
+    <h1>{{ campaign.title }} invitations</h1>
+    <p class="admin-lede">
+      {% if program and program.is_enabled %}
+        Invitations are on.
+        {% if program.leaderboard_published %}
+          The leaderboard is public.
+        {% else %}
+          The leaderboard is visible only to members.
+        {% endif %}
+      {% else %}
+        Invitations are off. No member gets a link and nothing is counted.
+      {% endif %}
+    </p>
+    <div class="admin-toolbar">
+      <a href="{% url 'studio_courses_campaign_edit' campaign.slug %}" class="cta cta-secondary cta-compact">
+        Edit landing page
+      </a>
+      <a href="{% url 'studio_courses_campaign_registrations' campaign.slug %}" class="cta cta-secondary cta-compact">
+        Registrations
+      </a>
+      {% if program and program.is_enabled %}
+        <a href="{% url 'referral_dashboard' campaign.slug %}" class="cta cta-secondary cta-compact">
+          Invites page
+        </a>
+      {% endif %}
+    </div>
+  </div>
+{% endblock %}
+
+{% block studio_courses_content %}
+  <section class="admin-section" aria-labelledby="invitation-program-heading">
+    <div class="admin-section-head">
+      <h2 id="invitation-program-heading">Invitation program</h2>
+      <p class="admin-note">
+        An invite is counted once, when the invited person's registration is both email-confirmed and approved.
+      </p>
+    </div>
+    <form method="post" class="admin-form">
+      {% csrf_token %}
+      <input type="hidden" name="referral_action" value="settings">
+      {% accessibility_error_summary settings_form %}
+      {% if settings_form.non_field_errors %}
+        <div class="admin-notice admin-notice-error">
+          <p class="mono-label">Error</p>
+          {{ settings_form.non_field_errors }}
+        </div>
+      {% endif %}
+      <div>
+        {% accessibility_help_id settings_form.is_enabled as enabled_help_id %}
+        {% accessibility_error_id settings_form.is_enabled as enabled_error_id %}
+        <div class="admin-check">
+          {% accessible_widget settings_form.is_enabled %}
+          <div>
+            <label class="field-label" for="{{ settings_form.is_enabled.id_for_label }}">
+              {{ settings_form.is_enabled.label }}
+            </label>
+            <p id="{{ enabled_help_id }}" class="field-hint">
+              {{ settings_form.is_enabled.help_text }}
+            </p>
+          </div>
+        </div>
+        {% if settings_form.is_enabled.errors %}
+          <p id="{{ enabled_error_id }}" class="a11y-error">
+            <span class="sr-only">Error:</span>
+            {{ settings_form.is_enabled.errors|join:" " }}
+          </p>
+        {% endif %}
+      </div>
+      <div>
+        {% accessibility_help_id settings_form.leaderboard_published as published_help_id %}
+        {% accessibility_error_id settings_form.leaderboard_published as published_error_id %}
+        <div class="admin-check">
+          {% accessible_widget settings_form.leaderboard_published %}
+          <div>
+            <label class="field-label" for="{{ settings_form.leaderboard_published.id_for_label }}">
+              {{ settings_form.leaderboard_published.label }}
+            </label>
+            <p id="{{ published_help_id }}" class="field-hint">
+              {{ settings_form.leaderboard_published.help_text }}
+            </p>
+          </div>
+        </div>
+        {% if settings_form.leaderboard_published.errors %}
+          <p id="{{ published_error_id }}" class="a11y-error">
+            <span class="sr-only">Error:</span>
+            {{ settings_form.leaderboard_published.errors|join:" " }}
+          </p>
+        {% endif %}
+      </div>
+      <div class="admin-form-actions">
+        <button type="submit" class="cta cta-primary cta-compact">
+          Save invitation settings
+        </button>
+      </div>
+    </form>
+    {% if aggregates %}
+      <dl class="admin-facts">
+        <div>
+          <dt>Invite links</dt>
+          <dd>{{ aggregates.links }}</dd>
+        </div>
+        <div>
+          <dt>Excluded members</dt>
+          <dd>{{ aggregates.excluded }}</dd>
+        </div>
+        <div>
+          <dt>Invited registrations</dt>
+          <dd>{{ aggregates.attributed }}</dd>
+        </div>
+        <div>
+          <dt>Confirmed invites</dt>
+          <dd>{{ aggregates.confirmed }}</dd>
+        </div>
+        <div>
+          <dt>Names awaiting review</dt>
+          <dd>{{ aggregates.aliases_pending }}</dd>
+        </div>
+        <div>
+          <dt>Names approved</dt>
+          <dd>{{ aggregates.aliases_approved }}</dd>
+        </div>
+      </dl>
+    {% else %}
+      <p class="admin-empty">
+        This campaign has no invitation program yet. Turn invitations on to create it.
+      </p>
+    {% endif %}
+  </section>
+
+  {% if members_page %}
+    <section class="admin-section" aria-labelledby="invitation-members-heading">
+      <div class="admin-section-head">
+        <h2 id="invitation-members-heading">Members</h2>
+        <p class="admin-note">{{ members_page.paginator.count }} invite links</p>
+      </div>
+      <div class="filter-pills" role="group" aria-label="Filter members">
+        <a class="filter-pill" href="?show=all" {% if show == 'all' %}aria-current="page"{% endif %}>
+          All
+        </a>
+        <a class="filter-pill" href="?show=pending" {% if show == 'pending' %}aria-current="page"{% endif %}>
+          Names to review
+        </a>
+        <a class="filter-pill" href="?show=excluded" {% if show == 'excluded' %}aria-current="page"{% endif %}>
+          Excluded
+        </a>
+      </div>
+      {% if members_page.object_list %}
+        <div class="row-list">
+          {% for member in members_page.object_list %}
+            <article class="list-row" style="--row-cols: minmax(0, 1.2fr) 8rem 12rem auto">
+              <div>
+                <h3 class="invitation-member-alias">
+                  {% if member.alias %}
+                    {{ member.alias }}
+                  {% else %}
+                    No name requested
+                  {% endif %}
+                </h3>
+                <p class="admin-note">
+                  Link #{{ member.pk }}
+                  {% if member.excluded_at %}
+                    · <strong>excluded</strong>
+                  {% endif %}
+                </p>
+              </div>
+              <p class="admin-note">
+                {% if member.alias_status == 'pending' %}
+                  Name awaiting review
+                {% elif member.alias_status == 'approved' %}
+                  Name approved
+                {% elif member.alias_status == 'rejected' %}
+                  Name rejected
+                {% else %}
+                  Not on the leaderboard
+                {% endif %}
+              </p>
+              <p class="admin-note">
+                {{ member.confirmed }} confirmed
+                <br>
+                {{ member.waiting }} waiting
+              </p>
+              <div class="admin-toolbar">
+                {% if member.alias %}
+                  <form method="post">
+                    {% csrf_token %}
+                    <input type="hidden" name="link_id" value="{{ member.pk }}">
+                    <input type="hidden" name="referral_action" value="approve_alias">
+                    <button
+                      type="submit"
+                      class="cta cta-compact cta-secondary"
+                      {% if member.alias_status == 'approved' %}disabled{% endif %}
+                    >
+                      Approve name
+                    </button>
+                  </form>
+                  <form method="post">
+                    {% csrf_token %}
+                    <input type="hidden" name="link_id" value="{{ member.pk }}">
+                    <input type="hidden" name="referral_action" value="reject_alias">
+                    <button
+                      type="submit"
+                      class="cta cta-compact cta-secondary"
+                      {% if member.alias_status == 'rejected' %}disabled{% endif %}
+                    >
+                      Reject name
+                    </button>
+                  </form>
+                {% endif %}
+                <form method="post">
+                  {% csrf_token %}
+                  <input type="hidden" name="link_id" value="{{ member.pk }}">
+                  {% if member.excluded_at %}
+                    <input type="hidden" name="referral_action" value="restore">
+                    <button type="submit" class="cta cta-compact cta-secondary">
+                      Restore
+                    </button>
+                  {% else %}
+                    <input type="hidden" name="referral_action" value="exclude">
+                    <button type="submit" class="cta cta-compact cta-subtle">
+                      Exclude
+                    </button>
+                  {% endif %}
+                </form>
+              </div>
+            </article>
+          {% endfor %}
+        </div>
+        {% include 'include/pagination.html' with pagination_page=members_page pagination_range=page_range pagination_querystring=pagination_querystring pagination_label='Member pages' %}
+      {% else %}
+        <p class="admin-empty">
+          {% if show == 'all' %}
+            No invite links yet. A member's link is created the first time they open the invites page.
+          {% elif show == 'pending' %}
+            No names are waiting for a review.
+          {% else %}
+            No member is excluded.
+          {% endif %}
+        </p>
+      {% endif %}
+    </section>
+  {% endif %}
+{% endblock %}

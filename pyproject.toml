@@ -389,6 +389,14 @@ module = [
     "courses.wrapped_statistics.events",
     "courses.wrapped_statistics.share",
     "courses.tests.test_wrapped_share",
+    "courses.referrals",
+    "courses.models.referral",
+    "courses.views.referrals",
+    "courses.tests.referral_support",
+    "courses.tests.test_referrals",
+    "courses.tests.test_referral_pages",
+    "studio_courses.views.campaign_referrals",
+    "studio_courses.tests.test_campaign_referrals",
 ]
 ignore_errors = false
 

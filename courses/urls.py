@@ -22,6 +22,7 @@ from .views import (
     project_results,
     project_statistics,
     project_submissions,
+    referrals,
     registration,
     registration_confirmation,
     shared_course,
@@ -199,6 +200,19 @@ urlpatterns = [
         "register/<slug:campaign_slug>/also/",
         registration.registration_cross_sell_view,
         name="registration_cross_sell",
+    ),
+    # Campaign invitations (courses/referrals.py). The invite link is its own
+    # path, not a query parameter: it is remembered in the session, so nothing
+    # about who invited a visitor ever travels in a shareable or cached URL.
+    path(
+        "invite/<str:token>/",
+        referrals.referral_invite_view,
+        name="referral_invite",
+    ),
+    path(
+        "register/<slug:campaign_slug>/referrals/",
+        referrals.referral_dashboard_view,
+        name="referral_dashboard",
     ),
     path("wrapped/<int:year>/", wrapped.wrapped_view, name="wrapped"),
     path("wrapped/<int:year>/<int:student_id>/", wrapped.user_wrapped_view, name="user_wrapped"),

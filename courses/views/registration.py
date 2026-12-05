@@ -14,6 +14,7 @@ from course_management.observability import record_event
 from course_management.package_mail import (
     send_registration_confirmation_mail,
 )
+from courses import referrals
 from courses.models.cohort import CourseRegistration, RegistrationCampaign
 from courses.models.homework import Homework
 from courses.models.project import Project
@@ -221,6 +222,33 @@ def _registration_share_text(campaign: RegistrationCampaign) -> str:
     return f"I just registered for {campaign.title} on DataTalks.Club!"
 
 
+def _referral_context(
+    request: HttpRequest,
+    campaign: RegistrationCampaign,
+    registration: CourseRegistration | None,
+) -> dict:
+    """The success panel's invite row: a shareable link, or nothing.
+
+    A link is offered only for a registration that is both email-confirmed and
+    approved, on a campaign whose invitation program is on. An excluded member
+    keeps a registration but is offered no link.
+    """
+
+    link = None
+    if registration is not None and referrals.registration_qualifies(registration):
+        program = referrals.active_program(campaign)
+        if program is not None:
+            link = referrals.link_for_registration(registration, program)
+            if link is not None and link.excluded_at is not None:
+                link = None
+    if link is None:
+        return {"referral_invite_url": "", "referrals_url": ""}
+    return {
+        "referral_invite_url": referrals.invite_url(request, link),
+        "referrals_url": reverse("referral_dashboard", kwargs={"campaign_slug": campaign.slug}),
+    }
+
+
 def _registration_context(
     request: HttpRequest,
     campaign: RegistrationCampaign,
@@ -257,6 +285,7 @@ def _registration_context(
         "registration_email_verified": _registration_email_verified(registration),
         "registration_share_text": _registration_share_text(campaign),
         **_cross_sell_context(request, campaign, registration),
+        **_referral_context(request, campaign, registration),
     }
 
 
@@ -368,6 +397,9 @@ def registration_campaign_view(
         registration = _save_registration_if_valid(form)
         saved_fresh = registration is not None
         if saved_fresh:
+            # The invite this visitor opened, if any, is stamped on the new
+            # registration now and never afterwards (``courses.referrals``).
+            referrals.attribute_registration(request, registration)
             link_source = cross_sell.pop_link_source(request, campaign)
             if link_source:
                 registration.source = link_source

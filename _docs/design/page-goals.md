@@ -170,6 +170,33 @@ first-time visitors.
      attempt placed in the module.
   4. **Further material:** workshop recordings, the code link, community notes.
 
+#### 2e. Campaign invites page (`/courses/register/<campaign>/referrals/`, `courses/templates/courses/referrals.html`)
+
+Rules and operating notes: `_docs/runbooks/referrals.md`. The page exists only
+for a campaign whose invitation program an operator switched on in Studio.
+
+- **Primary goal:** **Get a registered member to share their personal invite
+  link** to the campaign.
+- **Primary CTA:** One `.cta-primary`, `Copy invite link`, beside the link.
+- **What is secondary or moved elsewhere:** the member's leaderboard name
+  (`.cta-secondary`, below the link); the leaderboard itself (a list, no
+  action); the registration (`_registration_done.html` keeps its own share and
+  cross-sell steps; the invite is one secondary row there). The operator's
+  view — counts, alias review, exclusion — lives on the campaign's Studio page,
+  never here.
+- **Roles the page plays:**
+  1. **The link:** the member's link, how an invite counts, and two figures of
+     their own (confirmed, waiting for confirmation) — never who the invitees
+     are.
+  2. **Leaderboard name:** an opt-in name or handle, moderated before it is
+     shown.
+  3. **Leaderboard:** members by confirmed invites, under reviewed names only.
+- **The primary action follows the visitor:** a member who may not invite yet
+  (not confirmed, pending or rejected) and an anonymous visitor get the
+  campaign's registration as their one `.cta-primary`, with the reason the link
+  is not there yet. An anonymous visitor is asked to sign in unless the
+  leaderboard is public.
+
 ---
 
 ### 3. Events

@@ -20,6 +20,7 @@ DIRECT_CHILDREN = (
     "courses/templates/courses/module.html",
     "courses/templates/courses/unit.html",
     "courses/templates/courses/register.html",
+    "courses/templates/courses/referrals.html",
     "courses/templates/courses/wrapped.html",
     "courses/templates/courses/user_wrapped.html",
     "courses/templates/homework/stats.html",

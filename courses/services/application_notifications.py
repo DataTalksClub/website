@@ -240,6 +240,12 @@ def review_registration(registration, decision):
     if changed:
         locked.status = decision
         locked.save(update_fields=["status", "updated_at"])
+        if decision == CourseRegistration.Status.APPROVED:
+            # Approval is the second half of what an invite needs before it may
+            # be credited (``courses.referrals``); a no-op for an uninvited one.
+            from courses import referrals
+
+            referrals.registration_state_changed(locked)
     sender = _DECISION_SENDERS[decision]
     delivery = sender(locked)
     logger.info(
