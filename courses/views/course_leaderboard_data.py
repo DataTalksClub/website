@@ -99,16 +99,19 @@ def completed_project_submissions_prefetch():
 def project_positions(course):
     """Map each of this cohort's project ids to its 1-based cohort position.
 
-    Position is the project's declared order in the cohort — the same
-    ascending-id order `courses.views.course_projects.get_projects_for_course`
-    already uses to list a cohort's projects — not anything derived from one
+    Position is the project's order in the cohort — the same
+    submission-deadline-then-id order
+    `courses.views.course_projects.get_projects_for_course` uses to list a
+    cohort's projects (CMP 1fb16f5) — not anything derived from one
     learner's own submission order. That keeps "project 2" naming the same
     project for every learner on this leaderboard, and keeps a project's
     position stable even if a learner skipped an earlier project or a later
     project has not completed review yet.
     """
     ordered_project_ids = (
-        Project.objects.filter(course=course).order_by("id").values_list("id", flat=True)
+        Project.objects.filter(course=course)
+        .order_by("submission_due_date", "id")
+        .values_list("id", flat=True)
     )
     positions = {}
     for position, project_id in enumerate(ordered_project_ids, 1):

@@ -55,7 +55,9 @@ def get_projects_for_course(
     projects = (
         Project.objects.filter(course=course)
         .prefetch_related(submissions_prefetch)
-        .order_by("id")
+        # Deadline order, like the Homework section, so "Attempt 0" lists
+        # before Attempts 1 and 2 whatever order the rows were created in.
+        .order_by("submission_due_date", "id")
     )
 
     for project in projects:

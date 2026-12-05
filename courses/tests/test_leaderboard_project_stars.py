@@ -71,6 +71,18 @@ class ProjectPositionsTests(TestCase):
             {first.id: 1, second.id: 2, third.id: 3},
         )
 
+    def test_positions_follow_the_cohort_page_deadline_order(self):
+        # "Attempt 0" created last but due first is project 1, as it is on
+        # the cohort page (CMP 1fb16f5).
+        attempt_1 = self.create_project("attempt-1", "Attempt 1")
+        attempt_0 = self.create_project("attempt-0", "Attempt 0")
+        attempt_0.submission_due_date = timezone.now() + timedelta(days=1)
+        attempt_0.save()
+
+        positions = project_positions(self.course)
+
+        self.assertEqual(positions, {attempt_0.id: 1, attempt_1.id: 2})
+
     def test_positions_are_stable_regardless_of_project_state(self):
         # A project's position names the same project everywhere on the
         # leaderboard even while it is still collecting submissions or under
