@@ -4,7 +4,7 @@ from datetime import date, timedelta
 from typing import Any
 
 from django.conf import settings
-from django.db import DatabaseError, connection
+from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 from django.http import (
     Http404,
@@ -126,9 +126,8 @@ def home(request: HttpRequest):
     # page are gone, so there is one cohort page and the hero links to it.
     featured_entry = featured_course(catalog)
     featured_cohort_path = featured_entry.public_path if featured_entry is not None else ""
-    # The About band reuses the About page's own record and founder story
-    # (``/about``): one read of a published editorial record, and nothing at all
-    # when no record is published or the database is unreachable.
+    # The one-line definition under the hero is the About page's own record
+    # (``/about``): nothing when no record is published or the database is unreachable.
     tour_content = homepage_tour_page()
     podcast_card = hub_episode(podcast) if podcast else None
     return render(
@@ -159,7 +158,6 @@ def home(request: HttpRequest):
             "counts": catalogue.collection_counts(),
             "sponsors": public_home_sponsors(),
             "tour_content": tour_content,
-            "founder": _homepage_founder_chip() if tour_content.get("founder_name") else None,
         },
     )
 
@@ -233,19 +231,6 @@ def _founder_chip() -> PersonChip | None:
 
     person = catalogue.people_by_slug().get(FOUNDER_SLUG)
     return person_chip(person) if person else None
-
-
-def _homepage_founder_chip() -> PersonChip | None:
-    """The same chip for the homepage's About band, or nothing without a database.
-
-    The people catalogue refuses to let an outage read as an empty catalogue,
-    so it raises; the homepage answers anyway and the band drops the portrait.
-    """
-
-    try:
-        return _founder_chip()
-    except DatabaseError:
-        return None
 
 
 def _development_seo_response(body: str, content_type: str) -> HttpResponse:

@@ -258,7 +258,7 @@ class TourPageTests(PublishedTourPage):
         }
         self.path.write_text(json.dumps({"schema_version": 1, "page": page}))
         self.assertTrue(run(path=self.path)["applied"])
-        for url in ("/", "/about"):
+        for url in ("/about",):
             with self.subTest(url=url):
                 body = self.client.get(url).content.decode()
                 found = re.search(r'<figure class="card founder-story">.*?</figure>', body, re.S)
@@ -364,45 +364,25 @@ class HomepageAboutBandTests(PublishedTourPage):
         self.assertEqual(response.status_code, 200)
         return response.content.decode()
 
-    def test_homepage_reuses_the_about_page_intro_figures_and_founder_story(self):
+    def test_homepage_states_the_about_page_definition_and_nothing_else_of_it(self):
         body = self.body()
-        # The definition is its own short band under the hero, read from the
-        # same record; the founder story, quote and figures sit lower, under
-        # a heading that does not repeat it.
         self.assertIn('<h2 id="what-heading">What is DataTalks.Club?</h2>', body)
         self.assertIn(f'<p class="about-intro">{self.page["hero_intro"]}</p>', body)
         self.assertEqual(body.count(self.page["hero_intro"]), 1)
         self.assertLess(body.index('id="hero-heading"'), body.index('id="what-heading"'))
         self.assertLess(body.index('id="what-heading"'), body.index('id="climb-heading"'))
-        self.assertLess(body.index('id="climb-heading"'), body.index('id="about-heading"'))
-        self.assertIn('<h2 id="about-heading">How it started</h2>', body)
-        self.assertEqual(body.count("What is DataTalks.Club?"), 1)
-        self.assertIn("From our 2025 community survey", body)
-        # The About page's own shared includes, not a homepage redraw: the
-        # figures as the base 2x2 tiles, the founder card quote-only (the
-        # band tells how it started in its own prose, without a mono label).
-        self.assertIn('class="stat-tiles community-stats"', body)
-        self.assertIn('class="card founder-story"', body)
-        self.assertIn(f'<p class="about-origin">{self.page["founder_context"]}</p>', body)
-        card = re.search(r'<figure class="card founder-story">.*?</figure>', body, re.DOTALL)
-        assert card is not None
-        self.assertIn(self.page["founder_quote"], card.group())
-        self.assertNotIn(self.page["founder_context"], card.group())
-        self.assertNotIn("mono-label", card.group())
-        for stat in self.page["stats"]:
-            self.assertIn(f"<strong>{stat['value']}</strong>", body)
-            self.assertIn(stat["label"], body)
-        self.assertIn(
-            f'<a class="band-link" href="{reverse("about")}">about DataTalks.Club →</a>', body
-        )
-        self.assertIn('href="/blog/datatalks-club-community-demographics.html"', body)
+        # The founder story and the survey figures live on /about only.
+        self.assertNotIn('id="about-heading"', body)
+        self.assertNotIn("How it started", body)
+        self.assertNotIn("From our 2025 community survey", body)
+        self.assertNotIn('<figure class="card founder-story">', body)
+        self.assertNotIn(self.page["founder_context"], body)
+        self.assertNotIn(self.page["founder_quote"], body)
+        self.assertNotIn("community-stats", body.split("</style>")[-1])
 
     def test_without_a_published_record_the_homepage_has_no_band(self):
         ContentSource.objects.filter(stable_id=TOUR_SOURCE_ID).update(enabled=False)
         body = self.body()
-        # The band's section markup, not the bare class: ``home-about`` also
-        # appears as a selector in the page's <style>.
-        self.assertNotIn('aria-labelledby="about-heading"', body)
         self.assertNotIn("What is DataTalks.Club?", body)
         self.assertNotIn(self.page["hero_intro"], body)
         self.assertNotIn("Synthetic Founder", body)
@@ -422,17 +402,12 @@ class HomepageAboutBandTests(PublishedTourPage):
                 "content.tour_content.tour_page",
                 side_effect=OperationalError("database unavailable"),
             ) as strict_read,
-            mock.patch.object(core_views, "_founder_chip") as founder_chip,
         ):
             response = self.client.get(reverse("home"), follow=False)
         self.assertEqual(response.status_code, 200)
         strict_read.assert_called_once_with()
-        founder_chip.assert_not_called()
         body = response.content.decode()
         self.assertIn("Learn the fundamentals. Build real projects. Share your work.", body)
-        # The band's section markup, not the bare class: ``home-about`` also
-        # appears as a selector in the page's <style>.
-        self.assertNotIn('aria-labelledby="about-heading"', body)
         self.assertNotIn(self.page["hero_intro"], body)
 
     def test_the_homepage_read_answers_an_outage_with_no_record(self):
@@ -444,16 +419,3 @@ class HomepageAboutBandTests(PublishedTourPage):
             "content.tour_content.tour_page", side_effect=OperationalError("database unavailable")
         ):
             self.assertEqual(homepage_tour_page(), {})
-
-    def test_an_unreadable_portrait_costs_the_band_only_its_portrait(self):
-        with mock.patch.object(
-            core_views, "_founder_chip", side_effect=OperationalError("database unavailable")
-        ):
-            body = self.body()
-        card = re.search(r'<figure class="card founder-story">.*?</figure>', body, re.DOTALL)
-        assert card is not None, "the founder story is still published"
-        self.assertIn(self.page["founder_quote"], card.group())
-        self.assertIn(
-            f'<span class="person-chip-name">{self.page["founder_name"]}</span>', card.group()
-        )
-        self.assertNotIn("<img", card.group())
