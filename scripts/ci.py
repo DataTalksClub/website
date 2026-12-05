@@ -287,6 +287,11 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     # notice plus approve/reject applicant mail; new integration code.
     "courses/services/application_notifications.py",
     "courses/tests/test_application_notifications.py",
+    # Daily operator application digest (mirror of CMP's registration digest).
+    "courses/application_digest_jobs.py",
+    "courses/models/application_digest.py",
+    "courses/management/commands/send_application_digest.py",
+    "courses/tests/test_application_digest.py",
     # Async scoring (intake 66c82804): scoring/notify handlers moved off the
     # request path onto jobs_worker; new integration code.
     "courses/scoring_jobs.py",

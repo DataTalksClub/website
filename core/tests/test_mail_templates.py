@@ -30,7 +30,7 @@ EXPECTED_KEYS = frozenset(
         "account-password-reset",
         "account-verify-email",
         "application-approved",
-        "application-pending-operator",
+        "application-digest-operator",
         "application-rejected",
         "certificate-ready",
         "course-announcement",

@@ -8,6 +8,7 @@ class CoursesConfig(AppConfig):
     def ready(self):
         from courses import (  # noqa: F401
             announcement_jobs,
+            application_digest_jobs,
             genmedia_approval,
             registration_jobs,
             scoring_jobs,

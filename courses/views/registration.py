@@ -20,7 +20,6 @@ from courses.models.homework import Homework
 from courses.models.project import Project
 from courses.registration import youtube_embed_url
 from courses.services import cross_sell
-from courses.services.application_notifications import queue_operator_notification
 from courses.services.learner_profile_gate import (
     profile_form_url,
     profile_gate_redirect_url,
@@ -138,12 +137,8 @@ def _save_registration_if_valid(
         )
         transaction.on_commit(email_callback)
     transaction.on_commit(partial(queue_registration_contacts, registration.pk))
-    # Application-style campaigns notify the operators once per pending
-    # registration (mirror of CMP intake 4d0452a8). The service is a
-    # no-op for open campaigns; resend/fix-email paths never create a
-    # registration, so they can never double-notify.
-    operator_callback = partial(queue_operator_notification, registration)
-    transaction.on_commit(operator_callback)
+    # Operators hear about new applications in the daily digest
+    # (courses.application_digest_jobs), never per registration.
     return registration
 
 

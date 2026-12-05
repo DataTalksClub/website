@@ -22,7 +22,7 @@ the deploy step are never edited by hand.
 
 | Key | Purpose | Extra context |
 |---|---|---|
-| `application-pending-operator` | Operator notice for a new pending application (approval campaigns only) | `applicant_name`, `applicant_email`, `campaign_title`, `course_title`, `review_url`, `submitted_at` |
+| `application-digest-operator` | Daily operator digest of new pending applications (approval campaigns only), sent from 09:00 Berlin by the `courses.application-digest` schedule and only when the period has new applications; replaces the old one-email-per-application notice | `application_count_label`, `period_label`, `digest_courses` (block-tag-only list of `title`, `new_label`, `pending_label`, `unconfirmed_label`, `review_url`, one per campaign); `recipient_name` (optional: the operator's account name, empty when unknown) |
 | `application-approved` | Applicant accepted after operator review | `applicant_email`, `course_title`, `course_url` |
 | `application-rejected` | Applicant not offered a place after operator review | `course_title` |
 | `deadline-reminder` | Homework/deadline nudge for an enrolled learner | `course_title`, `course_url`, `deadline` |

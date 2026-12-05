@@ -20,7 +20,7 @@ from django.db import transaction
 logger = logging.getLogger(__name__)
 
 PURPOSE_REGISTRATION_CONFIRMATION = "course-registration-confirmation"
-PURPOSE_APPLICATION_PENDING_OPERATOR = "application-pending-operator"
+PURPOSE_APPLICATION_DIGEST_OPERATOR = "application-digest-operator"
 PURPOSE_APPLICATION_APPROVED = "application-approved"
 PURPOSE_APPLICATION_REJECTED = "application-rejected"
 PURPOSE_DEADLINE_REMINDER = "deadline-reminder"

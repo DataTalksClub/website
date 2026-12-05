@@ -202,7 +202,9 @@ HISTORICAL_WORKFLOW_SHA256 = "d6730d36c41866adcfd933ef733132e26ea67d292ddd0334ca
 # Cutover routing and registrant import enroll six modules in strict mypy.
 # The homepage course band enrolls courses.services.course_catalog_cards in
 # strict mypy (configuration only, no dependency change).
-STUDIO_COURSES_PYPROJECT_SHA256 = "6ee25ab9d09d86c582e067989ebf05dd281ad0ff1e83754e9e41c9e2883e1e7a"
+# The daily operator application digest enrolls its job, model, command and
+# test in strict mypy (configuration only, no dependency change).
+STUDIO_COURSES_PYPROJECT_SHA256 = "7d7a12ae8b03aed502f2ad7c80756b46ebb642d14adef2d48d06240c7217391e"
 # Issue #456's cb v0.5.28 pin bump moved the lock one advisory step
 # (urllib3 2.7.0 -> 2.8.0). Issue #462's v0.5.29 pin bump changes only the
 # community-base entry (tag and commit 22d5fcd0); the reviewed remediation

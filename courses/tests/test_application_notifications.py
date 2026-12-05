@@ -1,9 +1,9 @@
 """Operator and applicant notifications for application-style registration.
 
-Mirror of CMP intake 4d0452a8: operator notice on every new pending
-registration (approval campaigns), applicant email on operator
-approve/reject (single and bulk admin actions), idempotent per decision,
-pending vs approved confirmation copy, and a loud Relay failure path.
+Mirror of CMP intake 4d0452a8: operator recipients, applicant email on
+operator approve/reject (single and bulk admin actions), idempotent per
+decision, pending vs approved confirmation copy, and a loud Relay failure
+path. The operator side is the daily digest in ``test_application_digest``.
 """
 
 from typing import cast
@@ -25,7 +25,6 @@ from courses.models import CourseRegistration
 from courses.services.application_notifications import (
     DEFAULT_OPERATOR_EMAIL,
     operator_recipients,
-    queue_operator_notification,
     review_registration,
 )
 from courses.tests.registration_campaign_base import RegistrationCampaignBase
@@ -58,10 +57,6 @@ def enable_approval(campaign):
     campaign.requires_approval = True
     campaign.application_notice = "Limited seats, medium-advanced level."
     campaign.save(update_fields=["requires_approval", "application_notice"])
-
-
-def operator_deliveries():
-    return EmailDelivery.objects.filter(purpose="application-pending-operator")
 
 
 def approved_deliveries():
@@ -107,111 +102,6 @@ class OperatorRecipientTests(TestCase):
                 "two@example.com",
             ],
         )
-
-
-@override_settings(REGISTRATION_REQUIRES_ACCOUNT=False)
-class OperatorNotificationTests(RegistrationCampaignBase):
-    def setUp(self):
-        super().setUp()
-        enable_approval(self.campaign)
-
-    def post_application(self, **overrides):
-        with self.captureOnCommitCallbacks(execute=True):
-            response = self.client.post(
-                self.campaign_url(),
-                application_payload(**overrides),
-            )
-        self.assertEqual(response.status_code, 200)
-        return response, CourseRegistration.objects.get(
-            email_normalized=application_payload(**overrides)["email"].lower()
-        )
-
-    @override_settings(
-        APPLICATION_NOTIFICATION_OPERATORS=["ops@example.com"],
-        PUBLIC_BASE_URL="https://courses.example.com",
-    )
-    def test_pending_application_notifies_default_and_configured_operators_once(self):
-        _, registration = self.post_application()
-
-        deliveries = list(operator_deliveries().order_by("recipient_email"))
-        self.assertEqual(
-            [delivery.recipient_email for delivery in deliveries],
-            ["alexey@datatalks.club", "ops@example.com"],
-        )
-        keys = {delivery.idempotency_key for delivery in deliveries}
-        self.assertEqual(len(keys), 2)
-        for delivery in deliveries:
-            self.assertTrue(
-                delivery.idempotency_key.startswith(
-                    f"application-pending-operator:{registration.pk}:"
-                )
-            )
-            context = delivery.context_data
-            self.assertEqual(context["applicant_email"], "applicant@example.com")
-            self.assertEqual(context["applicant_name"], "Applicant One")
-            self.assertEqual(context["campaign_title"], self.campaign.title)
-            self.assertIn(self.campaign.slug, context["review_url"])
-            self.assertIn("status=pending", context["review_url"])
-            self.assertTrue(context["review_url"].startswith("https://"))
-
-    @override_settings(PUBLIC_BASE_URL="https://courses.example.com")
-    def test_operator_notification_replay_sends_nothing_new(self):
-        _, registration = self.post_application()
-
-        before = list(operator_deliveries().values_list("pk", flat=True))
-        again = queue_operator_notification(registration)
-
-        self.assertEqual([delivery.pk for delivery in again], before)
-        self.assertEqual(operator_deliveries().count(), len(before))
-
-    @override_settings(PUBLIC_BASE_URL="https://courses.example.com")
-    def test_open_campaign_registrations_notify_no_operator(self):
-        self.campaign.requires_approval = False
-        self.campaign.save(update_fields=["requires_approval"])
-
-        with self.captureOnCommitCallbacks(execute=True):
-            response = self.client.post(self.campaign_url(), self.registration_payload())
-        self.assertEqual(response.status_code, 200)
-        registration = CourseRegistration.objects.get()
-        self.assertEqual(registration.status, CourseRegistration.Status.APPROVED)
-        self.assertEqual(operator_deliveries().count(), 0)
-
-    @override_settings(PUBLIC_BASE_URL="https://courses.example.com")
-    def test_rolled_back_registration_notifies_nobody(self):
-        with self.assertRaises(RuntimeError):
-            with transaction.atomic():
-                registration = CourseRegistration.objects.create(
-                    campaign=self.campaign,
-                    email="rollback@example.com",
-                    name="Rollback",
-                    country="Germany",
-                    region="Europe",
-                    role=CourseRegistration.Role.ML_ENGINEER,
-                )
-                queue_operator_notification(registration)
-                raise RuntimeError("roll back")
-
-        self.assertEqual(CourseRegistration.objects.count(), 0)
-        self.assertEqual(operator_deliveries().count(), 0)
-
-    @override_settings(
-        APPLICATION_NOTIFICATION_OPERATORS=["not-an-email"],
-        PUBLIC_BASE_URL="https://courses.example.com",
-    )
-    def test_invalid_operator_address_fails_loudly_without_silent_send(self):
-        # A broken operator address must propagate instead of being
-        # swallowed: the registration still exists, but no operator
-        # delivery was recorded.
-        with self.assertRaises(MailError):
-            with self.captureOnCommitCallbacks(execute=True):
-                self.client.post(
-                    self.campaign_url(),
-                    application_payload(email="loud@example.com"),
-                )
-        self.assertTrue(
-            CourseRegistration.objects.filter(email_normalized="loud@example.com").exists()
-        )
-        self.assertEqual(operator_deliveries().count(), 0)
 
 
 class ReviewDecisionTests(RegistrationCampaignBase):

@@ -2,6 +2,7 @@ from .homework_solution import HomeworkSolution
 from django.contrib.auth import get_user_model
 
 from . import (  # noqa: F401
+    application_digest,
     cmp_import,
     cohort,
     curriculum,
@@ -14,6 +15,7 @@ from . import (  # noqa: F401
     testimonial,
     wrapped,
 )
+from .application_digest import ApplicationDigest
 from .certificate import CertificateTemplate
 from .cmp_import import (
     CmpHistoryClaim,
@@ -92,6 +94,7 @@ User = get_user_model()
 __all__ = (
     "WrappedShare",
     "Answer",
+    "ApplicationDigest",
     "AnswerTypes",
     "CertificateTemplate",
     "CmpHistoryClaim",
