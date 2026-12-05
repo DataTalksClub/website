@@ -943,7 +943,7 @@
           <div>
             <h2 id="newsletter-heading">Get the weekly DataTalks.Club digest</h2>
             <p>
-              Subscribe to our weekly newsletter. We'll keep you informed
+              Join 155,000+ subscribers to our weekly newsletter. We'll keep you informed
               about our events, articles, courses, and everything else happening in the Club.
             </p>
             <p class="band-more newsletter-more">
@@ -973,15 +973,15 @@
           <div>
             <h2 id="closing-heading">
               {% if course_family_count %}
-                One free account. {{ course_family_word|capfirst }} course{{ course_family_count|pluralize }}. 155,000+ subscribers and 100,000+ in Slack.
+                One free account. {{ course_family_word|capfirst }} course{{ course_family_count|pluralize }}. 155,000+ people learning with you.
               {% else %}
-                One free account. 155,000+ subscribers and 100,000+ in Slack.
+                One free account. 155,000+ people learning with you.
               {% endif %}
             </h2>
             <p>
               Homework, leaderboards, weekly events — and
               <a class="closing-link" href="{% url 'slack' %}">the Slack</a>
-              whenever you want it.
+              with 100,000+ members whenever you want it.
             </p>
           </div>
           <a class="cta cta-primary interactive-lift" href="{{ account_entry.landing_create_url }}">Create free account</a>
