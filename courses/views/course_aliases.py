@@ -1,8 +1,9 @@
+from collections.abc import Iterable
 from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.http import Http404, HttpRequest, HttpResponse, HttpResponsePermanentRedirect
-from django.urls import Resolver404, resolve, reverse
+from django.urls import Resolver404, URLPattern, path, resolve, reverse
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods, require_safe
 
@@ -197,27 +198,47 @@ def _page_behind_courses_prefix(path: str) -> str | None:
 
 @csrf_exempt
 @require_http_methods(["GET", "HEAD", "POST"])
-def legacy_cohort_subpath_redirect(
-    request: HttpRequest, course_slug: str, rest: str
-) -> HttpResponse:
-    """Answer ``/<cohort-slug>/<page>`` and ``/<family>/<identifier>/<page>``."""
+def legacy_cmp_redirect(request: HttpRequest, **route_kwargs: object) -> HttpResponse:
+    """Answer one of the exact CMP root URL shapes built by :func:`legacy_cmp_url_patterns`."""
 
-    names_a_course = (
+    course_slug = route_kwargs.get("course_slug")
+    if course_slug is not None and not (
         Cohort.objects.filter(slug=course_slug).exists()
         or Course.objects.filter(slug=course_slug).exists()
-    )
-    target = _page_behind_courses_prefix(f"{course_slug}/{rest}") if names_a_course else None
+    ):
+        raise Http404("No course matches the given query.")
+    target = _page_behind_courses_prefix(request.path_info.lstrip("/"))
     if target is None:
         raise Http404("No page matches the given query.")
     return _legacy_redirect(request, target)
 
 
-@csrf_exempt
-@require_http_methods(["GET", "HEAD", "POST"])
-def legacy_platform_path_redirect(request: HttpRequest, section: str, rest: str) -> HttpResponse:
-    """Answer ``/register/...`` and ``/wrapped/...``, which now live under ``/courses/``."""
+def legacy_cmp_url_patterns(course_patterns: Iterable[URLPattern]) -> list[URLPattern]:
+    """The CMP root URLs, one exact pattern per real CMP page and nothing broader.
 
-    target = _page_behind_courses_prefix(f"{section}/{rest}")
-    if target is None:
-        raise Http404("No page matches the given query.")
-    return _legacy_redirect(request, target)
+    Each pattern is the adopted course URLconf's own, mounted at the root instead of ``/courses/``:
+    ``<slug>/leaderboard``, ``<slug>/<id>/homework/<slug>``, ``register/<campaign>/``,
+    ``wrapped/<year>/`` and so on.  A free-form ``<slug>/<path>`` catch-all would capture reserved
+    prefixes (``/studio/...``, ``/api/...``) and the test-only fixture paths the site must never
+    mount, so only shapes with a literal page word after the course part are taken, and the
+    catch-all routes (a bare cohort, module or lesson) are not.
+    """
+
+    patterns: list[URLPattern] = []
+    for pattern in course_patterns:
+        route = str(pattern.pattern)
+        if (
+            pattern.name is None
+            or pattern.name in CATCH_ALL_ROUTES
+            or pattern.name == "course_list"
+        ):
+            continue
+        if not route.startswith(("register/", "wrapped/")):
+            tail = route.removeprefix("<slug:course_slug>/")
+            if tail == route:
+                continue
+            tail = tail.removeprefix("<slug:cohort_identifier>/")
+            if not tail or tail.startswith("<"):
+                continue
+        patterns.append(path(route, legacy_cmp_redirect, name=f"legacy-{pattern.name}"))
+    return patterns

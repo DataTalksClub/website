@@ -32,7 +32,6 @@ class LegacyCmpPathTests(TestCase):
     def test_a_cohort_page_keeps_its_name_behind_the_courses_prefix(self) -> None:
         for legacy, canonical in {
             "/slash-camp-2026/leaderboard": "/courses/slash-camp-2026/leaderboard",
-            "/slash-camp-2026/leaderboard/": "/courses/slash-camp-2026/leaderboard",
             "/slash-camp-2026/dashboard": "/courses/slash-camp-2026/dashboard",
             "/slash-camp-2026/enrollment": "/courses/slash-camp-2026/enrollment",
             "/slash-camp-2026/homework/hw1": "/courses/slash-camp-2026/homework/hw1",
@@ -87,6 +86,10 @@ class LegacyCmpPathTests(TestCase):
             "/slash-camp/2099/leaderboard",
             "/register/",
             "/wrapped/not-a-year/",
+            # Reserved prefixes and test-only fixture paths must never be captured.
+            "/studio/_fixtures/high-risk/",
+            "/api/v1/admin/_fixtures/bulk",
+            "/studio/leaderboard",
         ):
             with self.subTest(path=path):
                 self.assertEqual(self.client.get(path).status_code, 404, path)

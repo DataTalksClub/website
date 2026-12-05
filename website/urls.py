@@ -290,23 +290,7 @@ urlpatterns = [
         course_aliases.legacy_course_redirect,
         name="legacy-course",
     ),
-    # The course-management platform's root-level pages (``courses.datatalks.club`` paths).
-    # Last on purpose: every route the site serves itself has already matched by here.
-    path(
-        "register/<path:rest>",
-        course_aliases.legacy_platform_path_redirect,
-        {"section": "register"},
-        name="legacy-register-path",
-    ),
-    path(
-        "wrapped/<path:rest>",
-        course_aliases.legacy_platform_path_redirect,
-        {"section": "wrapped"},
-        name="legacy-wrapped-path",
-    ),
-    path(
-        "<slug:course_slug>/<path:rest>",
-        course_aliases.legacy_cohort_subpath_redirect,
-        name="legacy-cohort-subpath",
-    ),
+    # The course-management platform's root-level pages (``courses.datatalks.club`` paths):
+    # exact shapes only, each from the adopted course URLconf, so no reserved prefix is captured.
+    *course_aliases.legacy_cmp_url_patterns(course_urls.urlpatterns),
 ]
