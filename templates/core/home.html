@@ -838,7 +838,9 @@
               </article>
             {% endfor %}
           </div>
-          <p class="band-more"><a class="band-link" href="{% url 'course_list' %}">see all courses →</a></p>
+          <p class="band-more">
+            <a class="band-link" href="{% url 'course_list' %}">see all courses →</a>
+          </p>
           {% elif not featured_catalog_entry %}
             {% comment %}
               The courses index's empty state in this band's own words, so a database
