@@ -2,7 +2,7 @@ from functools import partial
 from urllib.parse import quote
 
 from django.conf import settings
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -40,6 +40,8 @@ from .registration_form import (
     authenticated_registration_identity,
     campaign_requires_approval,
     missing_profile_field_names,
+    normalized_registration_email,
+    registration_email_taken,
     registration_question_fields,
 )
 
@@ -141,7 +143,20 @@ def _save_registration_if_valid(
         mark_registration_confirmed,
     )
 
-    registration = form.save()
+    try:
+        # Duplicate validation can race another request's insert (CMP
+        # bfe9924). Roll back the failed save before querying, keeping the
+        # outer transaction usable.
+        with transaction.atomic():
+            registration = form.save()
+    except IntegrityError:
+        if not registration_email_taken(
+            form.campaign,
+            normalized_registration_email(form.cleaned_data["email"]),
+        ):
+            raise
+        form.add_error("email", "You have already registered for this course.")
+        return None
     if registration_email_already_verified(registration):
         # A signed-in member whose account address is already verified (a
         # provider-verified social sign-in, or an email they confirmed) has
