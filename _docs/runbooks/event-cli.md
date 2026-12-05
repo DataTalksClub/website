@@ -104,6 +104,8 @@ This document answers all 10 open questions in `bots-management/agents/contracts
     - `--collect-company` / `--no-collect-company`
     - `--sponsor-name` (who registrants consent to share their email with, section 6)
     - `--sponsor` (sponsored event: comma-separated sponsor directory keys, section 6a)
+    - `--cohort` (course cohort as `<course-slug>/<cohort-identifier>`, `''` unlinks, section 6b)
+    - `--cohort-qna-host` / `--no-cohort-qna-host` (this event's Q&A is the cohort's shared room, section 6b)
     - `--publish` / `--no-publish` (on `update`, `--no-publish` on a published event is the takedown:
       it archives the event, even a past one with no picture or description, sends no email and
       cannot be combined with other edits; archived events are exempt from the completeness rule)
@@ -224,6 +226,46 @@ using `--description-file` and `--picture`.
   `/events` card shows the logo in its meta row, and both link to the sponsor's
   `/sponsors` entry (or its own site when it is not listed there).
 - `dtc events create` adds the first sponsor's logo to the standard picture.
+
+## 6b. Course cohort and the event Q&A
+
+Every event has the website's own Q&A room at `/events/<public_id>/<slug>/qna/`
+(it opens with the event; the event page links it as **Q&A → Ask a question**,
+a secondary fact under the picture, never competing with Register). No event
+links the old external Q&A host (`qna.dtcdev.click`) any more: do not put such
+a link in a description.
+
+- An event that is part of a course cohort names it, as
+  `<course-slug>/<cohort-identifier>` (the two segments of the cohort's page
+  `/courses/<course-slug>/<cohort-identifier>`):
+  ```bash
+  dtc events update <event> --cohort de-zoomcamp/2027
+  dtc events update <event> --cohort ''   # unlink
+  ```
+  The `/events` card and the event page then carry a chip linking the cohort
+  page. An unknown cohort is refused (`unknown_cohort`).
+- One event of a cohort can be its **Q&A host**: its room becomes the room every
+  event of the cohort shares (the "Course Q&A" — e.g. all DE Zoomcamp 2027
+  pre-course sessions collect questions in one place):
+  ```bash
+  dtc events update <first-pre-course-qa> --cohort de-zoomcamp/2027 --cohort-qna-host
+  dtc events create ... --cohort de-zoomcamp/2027        # later sessions just join the cohort
+  ```
+  At most one host per cohort; naming a new host moves the room's role to it
+  (the old room keeps its questions). Every other event of the cohort links the
+  host's room, and its own `/qna/` page redirects there, so a link or QR code
+  printed for any event of the cohort lands in the shared room.
+- The admin API takes the same `cohort` (string, `""` or `null` unlinks) and
+  `cohort_qna_host` (boolean) on create and update, and returns `cohort`
+  (`ref`, `title`, `path`, `hosts_qna`), `qna_url` (the absolute link the page
+  shows: the shared room or the event's own, `""` when none is public) and
+  `qna_shared`. `qna_url` is derived, never set by hand. `dtc events list
+  --format table` shows `qna_url`.
+- Moderation, co-hosts and presentation mode stay per room: open them on the
+  host event in Studio (`/studio/events/<id>/qna/`) or through
+  `/api/v1/admin/events/<uuid>/qna`.
+- Bulk linking from history is the reviewed ingest
+  `scripts/prod/import_event_cohorts.py` ([data-ingest §28](data-ingest.md)).
 
 ---
 

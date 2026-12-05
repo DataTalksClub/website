@@ -16,7 +16,7 @@ The website specifications are authoritative: [platform architecture](../specs/0
 
 ## User flow and ownership boundary
 
-1. An authorized Event service creates an Event. In the same transaction it ensures one Q&A session in `draft` and one durable provisioning intent keyed by the Event UUID. Replayed Event imports and the existing-Event backfill use the same ensure operation.
+1. An authorized Event service creates an Event. In the same transaction it ensures one Q&A session in `open` (owner decision 2026-12-05: every event has an on-site Q&A from the moment it exists; the Event visibility gate below still hides it until the Event is published) and one durable provisioning intent keyed by the Event UUID. Sessions created before that decision stay `draft` until opened; `scripts/prod/import_event_cohorts.py --open-upcoming-qna` opens the ones of upcoming events. Replayed Event imports and the existing-Event backfill use the same ensure operation.
 2. An event operator opens the Q&A from the website Event/Studio surface, sets the supported session settings, and receives the website-hosted share URL and QR URL. The operator can move the Q&A through its lifecycle, moderate questions, and open presentation mode.
 3. An attendee follows the share URL or scans the QR code. The website serves the adapted participant page without account, email, or external Q&A-host knowledge. The page issues an anonymous signed participant cookie, asks for a question, optionally collects a display name according to the session settings, and lets the participant upvote or withdraw a vote.
 4. An authorized event operator or a redeemed room-scoped co-host invite moderates the same question queue. They can mark a question answered, pin one question, delete it, fix a typo within the permitted admin operation, and open the presentation view. Event operators own Q&A settings and lifecycle; the exact settings/lifecycle scope of a co-host remains an explicit compatibility decision recorded below and is not assumed by this architecture slice.
@@ -97,7 +97,7 @@ The native implementation uses a proposed unique `EventQnaSession` relation owne
 ```text
 Event command transaction
   ├─ Event identity and fields
-  ├─ get-or-create one EventQnaSession (draft)
+  ├─ get-or-create one EventQnaSession (open)
   └─ dispatch_after_commit(events.qna.provision, event_id, stable dedupe key)
              │ commit
              └─ on_commit best-effort wake
@@ -126,6 +126,17 @@ draft ──open──> open ──close──> closed ──archive──> arch
 The compatibility rules are `draft -> open|archived`, `open -> closed|archived`, `closed -> open|archived`, and `archived -> open|closed`. Expiry closes an open Q&A; expiry alone never deletes it. An archived session is `410` to participants but remains visible to its authorized hosts for reopening. The reference archive undo/delete clock is seven days and the reference default retention is 365 days; the implementation must map those values to a website-approved Q&A retention class and make any privacy-owner tightening explicit. `null`/indefinite retention is not enabled by accident.
 
 The Event visibility gate is additional: a Q&A cannot become public through an open session while its Event is draft, cancelled, or archived. Event cancellation/archive hides the public share route without granting a new Q&A state transition; authorized Event management can inspect the session and apply the normal Q&A lifecycle. This avoids making a Q&A state silently rewrite Event lifecycle or public identity.
+
+## Shared cohort Q&A rooms
+
+Owner decision 2026-12-05: the website's own Q&A replaces the separate DataQnA host (`qna.dtcdev.click`). No event page links an external Q&A service; a stored description that still carries such a link is cleaned by `scripts/prod/import_event_cohorts.py --clean-qna-links` (see the [data-ingest runbook](../runbooks/data-ingest.md)).
+
+An event can belong to one course cohort (`event_registrants.EventCohort`: `event` one-to-one, `cohort` → `courses.Cohort`). One linked event of a cohort may be the cohort's **Q&A host** (`hosts_cohort_qna`, at most one per cohort, a partial unique constraint). That host event's ordinary room is the cohort's shared room; there is no second session model and no cohort-level route:
+
+- `events.cohorts.public_qna_link(event)` decides the event page's "Q&A" fact: the shared room while it is public (host event published; room `open`, or `closed` with questions), else the event's own room (`open` while the event is ahead or under way, and afterwards only if it holds questions). A `draft` or `archived` room is never linked.
+- `GET /events/<id>/<slug>/qna/` of a non-host event of such a cohort answers a private `302` to the shared room, so a link or QR code printed for any event of the cohort lands in one room. API, co-host, host-console and presentation routes are not redirected: they stay per-event.
+- The shared room's page names the cohort ("Course Q&A — shared by every <cohort> event").
+- The cohort link and host flag are written only through `events.cohorts` — the admin events API (`cohort`, `cohort_qna_host`), the `dtc events create/update --cohort/--cohort-qna-host` options and the reviewed ingest. The Q&A URL itself is derived and read-only (`qna_url`, `qna_shared` in the admin event payload).
 
 ## Behavior preservation and website adaptations
 

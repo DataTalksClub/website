@@ -194,8 +194,8 @@ first-time visitors.
 - **Primary CTA:** `Register` submit button on the event registration form
   (`.cta-primary`).
 - **What is secondary:** Event Q&A link, add-to-calendar, YouTube/recording
-  links, and related content use secondary controls (`.cta-secondary` /
-  `.band-link`).
+  links, the course-cohort chip, and related content use secondary controls
+  (`.cta-secondary` / `.band-link` / `a.chip-link`).
 - **Roles the page plays:**
   1. **Event overview:** Title, date/time in the visitor's timezone, event type,
      and what will be covered.
@@ -203,6 +203,12 @@ first-time visitors.
      friction.
   3. **Speaker credibility:** Speaker bios and links.
   4. **Participation & follow-up:** Q&A link and recording embed once available.
+     The Q&A is always the website's own room (`Q&A → Ask a question`); for an
+     event of a course cohort with a shared room it reads `Course Q&A` and
+     opens that room. Never an external Q&A service.
+  5. **Course context:** an event that is part of a course cohort carries one
+     chip under the title linking the cohort page (the same chip on its
+     `/events` card).
 - **Layout:** two columns, after the homepage event tiles. Left: the event art
   drawn in HTML (`public/_event_art.html`: kind pill, speaker portraits, names,
   date and time, no title), then the facts as a short list (where to watch or

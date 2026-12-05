@@ -125,6 +125,7 @@ that way since the database cutover, so a row in §2 never carries it.
 | 21 | `rds-aisl_prod` — second production database | **Not addressed** | — | **Undecided** |
 | 22 | Project gallery repository enrichment | One-time | Database | One-off export |
 | 24 | Academy session signups (Hireable With AI) | One-time | Database | Explicit protected import |
+| 28 | Event → course cohort mapping, external Q&A link cleanup | One-time | Database | Explicit protected import |
 
 Sources 3–6 are separate upstream repositories that the owner's original list
 folded into "`DataTalksClub/content`". They are not in that repository and never
@@ -1781,6 +1782,64 @@ export**. The counts are for the same 170,167 addresses:
 The bulk import covers 19,862 addresses: 19,026 are subscribed and 836 stay
 out because of an opt-out. On the website it would set 9,175 accounts to not
 subscribed (−432) and 0 to subscribed.
+
+### 28 — Event course cohorts and the website Q&A (2026-12-05)
+
+Events now belong to course cohorts (`event_registrants.EventCohort`, schema
+migration `event_registrants.0010_eventcohort`) and every event's Q&A is the
+website's own room, the cohort's shared one when the cohort has a Q&A host
+(`events.cohorts`, [event-qna-integration](../architecture/event-qna-integration.md#shared-cohort-qa-rooms)).
+No migration carries data: the links, the hosts and the description cleanup
+come through this one reviewed script.
+
+| | |
+| --- | --- |
+| **Upstream** | A reviewed mapping JSON under `~/prod/dtc-data/event-cohort-mapping-<date>/mapping.json` (2026-12-05: 52 entries — 34 high, 15 medium, 3 low — with `summary.md` beside it). Format in `events/cohort_mapping.py`: a list of `{event_id \| event_public_id \| event_path \| content_id, course_slug, cohort_identifier \| cohort: "<course>/<id>", confidence: high\|medium\|low\|0..1, evidence[, qna_host]}`; extra keys such as `event_title` are ignored, and several event identifiers in one entry must name the same event |
+| **Script** | `scripts/prod/import_event_cohorts.py` — three steps, each by its flag: `--mapping` (link events to cohorts; `--min-confidence`, default `high`; `--replace` to move an event already linked elsewhere; `--assign-qna-hosts` gives each mapped cohort without a host its earliest linked event still ahead), `--clean-qna-links` (drop the `qna.dtcdev.click` lines/paragraphs from `description` and `description_html`), `--open-upcoming-qna` (open the still-`draft` rooms of published events not yet ended — rooms made before 2026-12-05 were created `draft`) |
+| **Writes** | `event_registrants_eventcohort` rows; `events_event.description`/`description_html` of events with external Q&A links (with `update_fields`, one redacted `core.AuditEvent` `events.qna_links_cleaned` each, digests only); `event_qna_eventqnasession.state` `draft → open` for upcoming events (lifecycle audit) |
+| **Idempotency** | Safe. A replay reports `unchanged`, `cleaned: 0`, `opened: 0`. Nothing outside the mapping is ever unlinked; an event linked to a different cohort is refused (`conflict_existing_link`) unless `--replace`; one event mapped to two cohorts is refused (`conflicting_entries`). A link inside a longer paragraph is reported `needs_manual_edit` and that event is left untouched |
+| **Bootstrap** | **No.** It links existing events to existing cohorts |
+| **Report** | JSON on stdout and `--output`: per-entry outcome, host choices, cleaned event ids and the external room slugs they named — no description text, no personal data |
+
+1. Rehearse on a copy (never the shared preview file) — `--database` is any
+   local SQLite path:
+
+   ```bash
+   PUBLIC_MEDIA_STORE_BACKEND=local \
+   PUBLIC_MEDIA_LOCAL_ROOT=.tmp/production-prep-dataset/media-store \
+   uv run --frozen python scripts/prod/import_event_cohorts.py \
+       --database .tmp/<copy>.sqlite3 \
+       --mapping ~/prod/dtc-data/event-cohort-mapping-2026-12-05/mapping.json \
+       --assign-qna-hosts --clean-qna-links --open-upcoming-qna \
+       --output ~/prod/dtc-data/event-cohort-mapping-2026-12-05/run-<timestamp>-dry.json
+   ```
+
+   Review the medium/low entries in `summary.md`; to take medium ones too, rerun
+   with `--min-confidence medium` (low ones should be promoted to `high` in the
+   file by a person, not taken wholesale).
+2. Add `--apply`, then run it once more to see the replay change nothing.
+3. Production, the same flags with the target:
+
+   ```bash
+   uv run --frozen python scripts/prod/import_event_cohorts.py \
+       --deployment-target website-production \
+       --allow-production-write website-production \
+       --mapping ~/prod/dtc-data/event-cohort-mapping-2026-12-05/mapping.json \
+       --assign-qna-hosts --clean-qna-links --open-upcoming-qna --apply
+   ```
+
+   Needs a release with `event_registrants.0010_eventcohort`. Re-run
+   `--clean-qna-links` after any later description import (Luma, Eventbrite,
+   reviewed content), which may carry the old link back.
+
+Local copy of the preview dataset, 2026-12-05, `--min-confidence high`: 34
+linked, 18 skipped below the floor; 1 event cleaned (public id 547, room
+`production-ai-agents-for-generative-media`, one line and one paragraph); 2
+upcoming draft rooms opened; no cohort host assigned, because every
+high-confidence mapped event is already past (a host is only auto-chosen among
+events still ahead — name one with `qna_host: true` in the mapping or
+`dtc events update <event> --cohort-qna-host`). The replay reported 34
+`unchanged`, 0 cleaned, 0 opened.
 
 ---
 
