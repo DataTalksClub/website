@@ -72,6 +72,10 @@ QUERY_ALLOWLISTS: dict[str, frozenset[str]] = {
     # itself rejects every other combination.
     "content.public_views.events": frozenset({"filter"}),
     "content.public_views.events_past": frozenset({"page"}),
+    # The site-wide project gallery shares its pagination only; course,
+    # cohort, assignment and sort filters stay private (spec 02: arbitrary
+    # filters are not cached).
+    "courses.views.site_project_gallery.site_project_gallery_view": frozenset({"page"}),
 }
 
 #: Every resolved Django view, classified.  Views join the registry at review
@@ -191,6 +195,11 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     # paths stay private: shared lessons are canonical at the cohort-free
     # path and `?cohort=` context is a private variant).
     "courses.views.course_list.course_list": PUBLIC_CATALOG_DETAIL,
+    # `/courses/projects` and its `?page=N` pages: identical for every
+    # anonymous reader (staff-only review notes need a session, which
+    # bypasses every shared cache). The assignment-scoped gallery routes
+    # (`project_gallery_view`) carry viewer state and stay private below.
+    "courses.views.site_project_gallery.site_project_gallery_view": PUBLIC_CATALOG_DETAIL,
     "courses.views.shared_course.shared_lesson_view": PUBLIC_CATALOG_DETAIL,
     "courses.views.shared_course.shared_module_view": PUBLIC_CATALOG_DETAIL,
     "courses.views.wrapped.wrapped_view": PUBLIC_CATALOG_DETAIL,

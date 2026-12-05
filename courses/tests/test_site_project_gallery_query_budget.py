@@ -31,7 +31,9 @@ GALLERY_QUERY_BUDGET = 12
 PER_FAMILY_COHORT_SUBMISSIONS = 15
 
 
-class GalleryQueryBudgetTests(TestCase):
+class GalleryDatasetTestBase(TestCase):
+    """Four cohorts of passed submissions with reviews, votes and enrichment."""
+
     @classmethod
     def setUpTestData(cls):
         due = timezone.now() + timedelta(days=7)
@@ -110,6 +112,8 @@ class GalleryQueryBudgetTests(TestCase):
             **fields,
         )
 
+
+class GalleryQueryBudgetTests(GalleryDatasetTestBase):
     def _queries(self, query):
         url = reverse("all_projects")
         self.client.get(url, query)  # warm per-process caches (settings, navigation)

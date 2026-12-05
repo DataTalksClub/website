@@ -1,0 +1,151 @@
+"""Shared caching of the site-wide project gallery (``/courses/projects``).
+
+The anonymous gallery and its ``?page=N`` pages are the same bytes for every
+logged-out reader, so they ride the origin anonymous page cache and, without
+a query, the apex edge TTL.  Filters, malformed or out-of-range pages,
+credentialed readers and the assignment-scoped gallery routes stay
+``private, no-store``.
+"""
+
+from django.contrib.auth import get_user_model
+from django.db import connection
+from django.test import override_settings
+from django.test.utils import CaptureQueriesContext
+from django.urls import resolve, reverse
+
+from core.page_cache import reset_page_cache_state
+from courses.models.project_repo_enrichment import ProjectRepoEnrichment
+from courses.tests.test_site_project_gallery_query_budget import GalleryDatasetTestBase
+from courses.views.project_gallery_groups import site_project_submissions
+
+PRIVATE = {"private", "no-store"}
+
+
+def _directives(response):
+    return {part.strip().casefold() for part in response.get("Cache-Control", "").split(",")}
+
+
+@override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
+class SiteGalleryAnonymousPageCacheTests(GalleryDatasetTestBase):
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        # The first row of page one carries a staff-only reviewer note.
+        first_row = site_project_submissions().filter(passed=True).first()
+        repo = first_row.github_link.removeprefix("https://github.com/")
+        ProjectRepoEnrichment.objects.create(
+            repo=repo,
+            repo_lower=repo.lower(),
+            card_summary="A pipeline",
+            confidence="high",
+            improvements="Staff-only reviewer note",
+        )
+
+    def setUp(self):
+        super().setUp()
+        reset_page_cache_state()
+
+    def tearDown(self):
+        reset_page_cache_state()
+        super().tearDown()
+
+    def _url(self, query=""):
+        return reverse("all_projects") + query
+
+    def test_route_has_its_own_view_for_the_cache_registry(self):
+        match = resolve(reverse("all_projects"))
+        self.assertEqual(
+            f"{match.func.__module__}.{match.func.__name__}",
+            "courses.views.site_project_gallery.site_project_gallery_view",
+        )
+
+    def test_anonymous_gallery_and_its_pages_are_served_from_the_page_cache(self):
+        for query in ("", "?page=2", "?page=3"):
+            with self.subTest(query=query):
+                first = self.client.get(self._url(query))
+                self.assertEqual(first.status_code, 200)
+                self.assertNotIn("X-Page-Cache", first.headers)
+                self.assertFalse(PRIVATE & _directives(first), first.get("Cache-Control"))
+                with CaptureQueriesContext(connection) as captured:
+                    second = self.client.get(self._url(query))
+                self.assertEqual(second.headers.get("X-Page-Cache"), "HIT")
+                self.assertLessEqual(len(captured), 2)
+                self.assertEqual(second.content, first.content)
+
+    def test_filtered_malformed_and_out_of_range_requests_are_never_shared(self):
+        for query in (
+            "?course=de-zoomcamp",
+            "?course=de-zoomcamp&cohort=2025",
+            "?sort=votes",
+            "?hide_unavailable=on",
+            "?page=abc",
+            "?page=0",
+            "?page=02",
+            "?page=999",
+            "?page=2&page=3",
+            "?page=2&utm_source=x",
+        ):
+            with self.subTest(query=query):
+                for _ in range(2):
+                    response = self.client.get(self._url(query))
+                    self.assertEqual(response.status_code, 200)
+                    self.assertNotIn("X-Page-Cache", response.headers)
+                    self.assertTrue(PRIVATE <= _directives(response), response["Cache-Control"])
+
+    def test_signed_in_staff_bypass_the_cache_and_see_their_reviewer_notes(self):
+        anonymous = self.client.get(self._url())
+        self.assertNotContains(anonymous, "Staff-only reviewer note")
+        self.assertEqual(self.client.get(self._url()).headers.get("X-Page-Cache"), "HIT")
+
+        staff = get_user_model().objects.create_user(
+            username="gallery-staff", email="gallery-staff@example.invalid", is_staff=True
+        )
+        self.client.force_login(staff)
+        response = self.client.get(self._url())
+        self.assertNotIn("X-Page-Cache", response.headers)
+        self.assertTrue(PRIVATE <= _directives(response))
+        self.assertContains(response, "Staff-only reviewer note")
+
+        # The staff render never primes the anonymous entry either.
+        self.client.logout()
+        reset_page_cache_state()
+        self.client.force_login(staff)
+        self.client.get(self._url())
+        self.client.logout()
+        fresh = self.client.get(self._url())
+        self.assertNotIn("X-Page-Cache", fresh.headers)
+        self.assertNotContains(fresh, "Staff-only reviewer note")
+
+    def test_assignment_scoped_gallery_stays_private(self):
+        url = reverse(
+            "cohort_project_list",
+            kwargs={
+                "course_slug": "de-zoomcamp",
+                "cohort_identifier": "2025",
+                "project_slug": "capstone",
+            },
+        )
+        for _ in range(2):
+            response = self.client.get(url)
+            self.assertNotIn("X-Page-Cache", response.headers)
+            self.assertTrue(PRIVATE <= _directives(response), response.get("Cache-Control"))
+
+
+@override_settings(
+    ALLOWED_HOSTS=["datatalks.club"],
+    APEX_CUTOVER_ENABLED=True,
+)
+class SiteGalleryEdgeCacheTests(GalleryDatasetTestBase):
+    def test_query_free_gallery_opts_in_to_the_short_edge_ttl(self):
+        response = self.client.get(reverse("all_projects"), HTTP_HOST="datatalks.club", secure=True)
+        self.assertEqual(response.status_code, 200)
+        for directive in ("public", "max-age=0", "s-maxage=60"):
+            self.assertIn(directive, _directives(response))
+
+    def test_paginated_and_filtered_gallery_get_no_edge_ttl(self):
+        for query in ("?page=2", "?course=de-zoomcamp"):
+            with self.subTest(query=query):
+                response = self.client.get(
+                    reverse("all_projects") + query, HTTP_HOST="datatalks.club", secure=True
+                )
+                self.assertNotIn("s-maxage=60", _directives(response))

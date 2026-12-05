@@ -144,6 +144,7 @@ CACHEABLE_VIEWS = frozenset(
         "content.review_views.faq_course",
         "content.review_views.slack",
         "courses.views.course_list.course_list",
+        "courses.views.site_project_gallery.site_project_gallery_view",
         "courses.views.course.course_family_view",
         "courses.views.shared_course.shared_lesson_view",
         "courses.views.shared_course.shared_module_view",

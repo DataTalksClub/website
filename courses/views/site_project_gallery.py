@@ -9,6 +9,7 @@ from django.shortcuts import get_object_or_404, render
 from django.urls import NoReverseMatch, reverse
 from django.views.decorators.http import require_http_methods
 
+from core.middleware import apply_private_no_store
 from courses.models.cohort import Cohort, Course
 from courses.models.project import Project
 from courses.models.project_repo_enrichment import ProjectRepoEnrichment
@@ -453,6 +454,11 @@ def project_gallery_view(
             submissions, request.GET.get("page"), SITE_PROJECT_SUBMISSIONS_PAGE_SIZE
         )
         paginator = submissions_page.paginator
+        requested_pages = request.GET.getlist("page")
+        if requested_pages and requested_pages != [str(submissions_page.number)]:
+            # A malformed, duplicated or out-of-range page renders the nearest
+            # real page; that variant must never become a shared cache entry.
+            request.private_response_required = True
         context.update(
             {
                 "submissions": submissions_page.object_list,
@@ -494,4 +500,23 @@ def project_gallery_view(
     return render(request, "projects/site_gallery.html", context)
 
 
-site_project_gallery_view = project_gallery_view
+def site_project_gallery_view(request):
+    """``/courses/projects``: the gallery route whose anonymous pages are cacheable.
+
+    A separate view (not an alias of :func:`project_gallery_view`) so the route
+    cache registry and the anonymous page cache can classify the site-wide
+    route on its own: its query-free and ``?page=N`` anonymous responses are
+    the same for every anonymous reader, while the assignment-scoped routes
+    that share the renderer carry viewer state and stay private.  Filtered
+    queries stay outside the reviewed ``page`` grammar, so they are never
+    shared; a credentialed request bypasses both cache layers.
+    """
+
+    response = project_gallery_view(request)
+    if getattr(request, "private_response_required", False):
+        apply_private_no_store(response)
+    elif not response.has_header("Cache-Control"):
+        # Spec 02's catalogue browser policy; ResponsePolicyMiddleware still
+        # makes every filtered or credentialed response private on the way out.
+        response["Cache-Control"] = "max-age=0, must-revalidate"
+    return response
