@@ -190,7 +190,7 @@
       }
 
       .player-tick-time {
-        font-family: var(--font-mono);
+        font-family: var(--font-sans);
         font-variant-numeric: tabular-nums;
         margin-right: var(--space-1);
       }
@@ -215,16 +215,19 @@
       }
 
       /* The time keeps one shape for the whole episode ("0:00:00 / 1:07:00"
-         from the start), in tabular figures, so the scrub bar never changes
-         length as it counts. */
+         from the start) in a box that fits the widest figures, so the scrub
+         bar never changes length as it counts.  Quicksand has no tabular
+         figures, so the box, not `tabular-nums`, holds the width: "0" is
+         its widest digit and the whole string is under 13 of them. */
       .player-time {
         color: var(--muted);
-        font-family: var(--font-mono);
+        font-family: var(--font-sans);
         font-size: 0.78rem;
         font-variant-numeric: tabular-nums;
         grid-area: time;
         justify-self: end;
         margin: 0;
+        min-width: 13ch;
         text-align: right;
         white-space: nowrap;
       }
@@ -252,7 +255,7 @@
          moves the scrub bar. */
       .player-speed {
         flex: none;
-        font-family: var(--font-mono);
+        font-family: var(--font-sans);
         font-variant-numeric: tabular-nums;
         padding: 0;
         width: 4rem;

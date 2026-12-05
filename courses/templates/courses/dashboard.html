@@ -179,7 +179,7 @@
         color: var(--muted);
         cursor: help;
         display: inline-flex;
-        font: 700 0.7rem/1 var(--font-mono);
+        font: 700 0.7rem/1 var(--font-sans);
         height: 1.15rem;
         justify-content: center;
         padding: 0;
@@ -306,8 +306,9 @@
       .range-scale {
         color: var(--muted);
         display: flex;
-        font-family: var(--font-mono);
+        font-family: var(--font-sans);
         font-size: 0.7rem;
+        font-variant-numeric: tabular-nums;
         justify-content: space-between;
       }
 
@@ -370,8 +371,9 @@
         align-items: center;
         display: flex;
         flex-shrink: 0;
-        font-family: var(--font-mono);
+        font-family: var(--font-sans);
         font-size: 0.72rem;
+        font-variant-numeric: tabular-nums;
         font-weight: 700;
         justify-content: flex-start;
         letter-spacing: 0.04em;
@@ -444,8 +446,9 @@
 
       .deadline-mark span {
         color: var(--muted);
-        font-family: var(--font-mono);
+        font-family: var(--font-sans);
         font-size: 0.7rem;
+        font-variant-numeric: tabular-nums;
         position: absolute;
         top: 0;
       }
@@ -497,7 +500,7 @@
 
       .share-legend .n {
         color: var(--ink);
-        font-family: var(--font-mono);
+        font-family: var(--font-sans);
         font-variant-numeric: tabular-nums;
         font-weight: 700;
         text-align: right;
@@ -505,7 +508,7 @@
 
       .share-legend .p {
         color: var(--muted);
-        font-family: var(--font-mono);
+        font-family: var(--font-sans);
         font-variant-numeric: tabular-nums;
         min-width: 3.5rem;
         text-align: right;
@@ -564,7 +567,7 @@
 
       .meter-num {
         color: var(--ink);
-        font-family: var(--font-mono);
+        font-family: var(--font-sans);
         font-size: 0.85rem;
         font-variant-numeric: tabular-nums;
         font-weight: 700;
@@ -628,7 +631,7 @@
 
         .hw-head span {
           color: var(--body-text);
-          font-family: var(--font-mono);
+          font-family: var(--font-sans);
           font-size: 0.66rem;
           font-weight: 700;
           letter-spacing: 0.09em;
@@ -742,7 +745,8 @@
 
       .chart-frame svg {
         display: block;
-        font-family: var(--font-mono);
+        font-family: var(--font-sans);
+        font-variant-numeric: tabular-nums;
         height: auto;
         width: 100%;
       }
@@ -821,14 +825,15 @@
 
       .week-table th {
         color: var(--body-text);
-        font-family: var(--font-mono);
+        font-family: var(--font-sans);
         font-size: 0.66rem;
+        font-weight: 700;
         letter-spacing: 0.09em;
         text-transform: uppercase;
       }
 
       .week-table-numeric {
-        font-family: var(--font-mono);
+        font-family: var(--font-sans);
         font-variant-numeric: tabular-nums;
         text-align: right;
       }

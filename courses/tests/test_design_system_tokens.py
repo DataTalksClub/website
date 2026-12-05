@@ -44,7 +44,7 @@ THEME_NEUTRAL_TOKENS = {
     "--drawn-circle",
     "--drawn-circle-b",
     "--drawn-circle-c",
-    "--font-mono",
+    "--font-code",
     "--font-sans",
     "--form-measure",
     "--gold",

@@ -157,13 +157,16 @@ Rules for editing:
            `.steps-badge` (and the steps list's title alignment). */
         --step-badge-size: 2.1rem;
         --field-edge: color-mix(in srgb, var(--line) 52%, var(--card));
-        /* Extended tokens introduced with the 6-series pages (courses, course
-           detail, events, podcast).  The mono face carries machine-flavoured
-           metadata: status pills, spec labels, timestamps and due dates.  The
-           mockups set it in JetBrains Mono; the site keeps the system stack
-           (owner decision). */
-        --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas,
+        /* Code only: `<pre>`, `<code>` and code blocks inside a body (`.prose`)
+           and the Studio's machine literals (`.admin-code`: JSON, one-time
+           tokens).  The UI has no monospace (owner decision 2026-12-06):
+           labels, pills, dates, times and counts are set in --font-sans, and
+           core/tests/test_no_monospace_ui.py keeps this token on code
+           selectors. */
+        --font-code: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas,
           "Liberation Mono", monospace;
+        /* Extended tokens introduced with the 6-series pages (courses, course
+           detail, events, podcast). */
         --lavender-deep: #dfe2f7;
         --sand: #f3f0e8;
         --olive: #6b6034;
@@ -651,7 +654,7 @@ Rules for editing:
          does not clear 4.5:1 in the dark theme. */
       .faq-list-permalink {
         color: var(--body-text);
-        font-family: var(--font-mono);
+        font-family: var(--font-sans);
         font-size: 0.8rem;
       }
 
@@ -2503,7 +2506,7 @@ Rules for editing:
       }
 
       @media (max-width: 47.99rem) {
-        /* A member story states its transition as one mono line. */
+        /* A member story states its transition as one quiet line. */
         .story-transition {
           font-size: 0.8rem;
           gap: var(--space-1);
@@ -3866,7 +3869,7 @@ Rules for editing:
         color: var(--cream);
       }
 
-      /* Status pills: mono uppercase state markers (ACTIVE, REGISTRATION OPEN,
+      /* Status pills: uppercase state markers (ACTIVE, REGISTRATION OPEN,
          NEXT COHORT · …, WAITLIST, SEASON 24 · EPISODE 9).  Unlike the round
          .chip, a status pill is a soft rectangle.  The bare class is the quiet
          cream variant ("enrolled · week 9 of 10"). */
@@ -3877,7 +3880,7 @@ Rules for editing:
         border-radius: var(--radius-sm);
         color: var(--body-text);
         display: inline-flex;
-        font-family: var(--font-mono);
+        font-family: var(--font-sans);
         font-size: 0.66rem;
         font-weight: 700;
         gap: var(--space-2);
@@ -4055,12 +4058,18 @@ Rules for editing:
         height: 100%;
       }
 
-      /* Mono metadata: uppercase mono labels (NEXT ASSIGNMENT, page kickers
-         in the 6-series) and small mono notes (dates, "7 of 9 homeworks"). */
+      /* Metadata voice: small uppercase labels (NEXT ASSIGNMENT, spec and
+         table heads) and small notes (dates, "7 of 9 homeworks").  The
+         `mono-` prefix is historical: these were once set in a monospace
+         face; they are now the body face, and the weight, size and tracking
+         keep them reading as labels.  Quicksand has no tabular figures, so
+         `tabular-nums` only takes effect in the fallback faces; number
+         columns align by `text-align: end`, not by figure width. */
       .mono-label {
         color: var(--muted);
-        font-family: var(--font-mono);
+        font-family: var(--font-sans);
         font-size: 0.66rem;
+        font-weight: 700;
         letter-spacing: 0.1em;
         text-transform: uppercase;
       }
@@ -4075,18 +4084,21 @@ Rules for editing:
 
       .mono-note {
         color: var(--muted);
-        font-family: var(--font-mono);
+        font-family: var(--font-sans);
         font-size: 0.78rem;
+        font-variant-numeric: tabular-nums;
       }
 
-      /* An inline literal inside running copy: a Slack channel, a command, a
-         file name.  It sets the run in the mono face at the surrounding size
-         and carries no surface of its own, so it reads on every band.  It
-         belongs on the <code> element the content already deserves. */
+      /* An inline literal inside running copy: a Slack channel, a commit, an
+         id or a link to copy.  It is a name, not code, so it overrides the
+         <code> element's monospace with the body face, set bold in ink at the
+         surrounding size, and carries no surface of its own, so it reads on
+         every band.  Real code in a body stays monospace (`.prose code`). */
       .mono-code {
         color: var(--ink);
-        font-family: var(--font-mono);
-        font-size: 0.92em;
+        font-family: var(--font-sans);
+        font-size: 1em;
+        font-weight: 700;
       }
 
       /* Spec rows: label-over-value facts (STARTS / LENGTH / PRICE / …). */
@@ -4319,8 +4331,9 @@ Rules for editing:
         color: var(--indigo);
         cursor: pointer;
         display: flex;
-        font-family: var(--font-mono);
+        font-family: var(--font-sans);
         font-size: 0.78rem;
+        font-weight: 700;
         gap: var(--space-2);
         letter-spacing: 0.06em;
         list-style: none;
@@ -4411,7 +4424,7 @@ Rules for editing:
         );
       }
 
-      /* Timestamp rows: mono time mark plus text, dashed separators.
+      /* Timestamp rows: time mark plus text, dashed separators.
          The same shape carries transcript rows with a speaker mark. */
       .timestamp-row {
         border-bottom: var(--rule);
@@ -4423,8 +4436,9 @@ Rules for editing:
 
       .timestamp-mark {
         color: var(--indigo);
-        font-family: var(--font-mono);
+        font-family: var(--font-sans);
         font-size: 0.78rem;
+        font-variant-numeric: tabular-nums;
         padding-top: 0.15rem;
       }
 
@@ -4838,8 +4852,9 @@ Rules for editing:
          lavender, where the dark theme's muted grey does not hold 4.5:1. */
       .module-due {
         color: var(--body-text);
-        font-family: var(--font-mono);
+        font-family: var(--font-sans);
         font-size: 0.75rem;
+        font-variant-numeric: tabular-nums;
         grid-row: span 2;
         white-space: nowrap;
       }
@@ -4883,8 +4898,9 @@ Rules for editing:
 
       .module-fact dt {
         color: var(--indigo);
-        font-family: var(--font-mono);
+        font-family: var(--font-sans);
         font-size: 0.68rem;
+        font-weight: 700;
         letter-spacing: 0.06em;
         padding-top: var(--space-1);
         text-transform: uppercase;
@@ -5325,7 +5341,7 @@ Rules for editing:
       /* Date rail: the events-index date block beside each event card.  It is
          a column, not a marked-up block, so it is distinguished the way every
          other dated index distinguishes its date (`.date-rail`): position, the
-         bold date line and the mono day/clock beneath it.  The `--bubble` left
+         bold date line and the small day/clock beneath it.  The `--bubble` left
          rule it used to draw is the accent rail the system does not use. */
       .when {
         align-content: start;
@@ -5343,23 +5359,25 @@ Rules for editing:
 
       .when-day {
         color: var(--muted);
-        font-family: var(--font-mono);
+        font-family: var(--font-sans);
         font-size: 0.72rem;
+        font-weight: 700;
         letter-spacing: 0.05em;
         text-transform: uppercase;
       }
 
       .when-time {
         color: var(--indigo);
-        font-family: var(--font-mono);
+        font-family: var(--font-sans);
         font-size: 0.72rem;
+        font-variant-numeric: tabular-nums;
       }
 
       /* The event's kind as a word in the rail, set like the homepage card's
          `.event-type`: bold uppercase indigo, no box. */
       .when-kind {
         color: var(--indigo);
-        font-family: var(--font-mono);
+        font-family: var(--font-sans);
         font-size: 0.72rem;
         font-weight: 700;
         letter-spacing: 0.08em;
@@ -5942,7 +5960,7 @@ Rules for editing:
         border: var(--border-soft);
         border-radius: var(--radius-sm);
         color: var(--ink);
-        font-family: var(--font-mono);
+        font-family: var(--font-code);
         font-size: 0.85em;
         padding: 0.1rem var(--space-1);
       }
@@ -5961,7 +5979,7 @@ Rules for editing:
         border: var(--border-soft);
         border-radius: var(--radius-media);
         color: var(--ink);
-        font-family: var(--font-mono);
+        font-family: var(--font-code);
         font-size: 0.82rem;
         line-height: 1.6;
         margin: 0;

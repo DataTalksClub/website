@@ -50,8 +50,7 @@ header { display: flex; justify-content: space-between; align-items: center; pos
   padding: 12px 28px; border: 3px solid #1e2136; border-radius: 999px;
   background: %(badge_bg)s; color: %(badge_fg)s; box-shadow: 5px 5px 0 rgba(30,33,54,.9); }
 main { margin: auto 0; position: relative; }
-.eyebrow { font-family: ui-monospace, "DejaVu Sans Mono", "Liberation Mono", monospace;
-  font-size: 21px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase;
+.eyebrow { font-size: 21px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase;
   color: %(eyebrow)s; margin-bottom: 18px; }
 h1 { font-size: %(title_px)spx; line-height: 1.05; font-weight: 700; letter-spacing: -.02em; }
 .lede { font-size: 29px; line-height: 1.35; font-weight: 500; color: #4c5066;
@@ -62,8 +61,7 @@ footer { display: flex; justify-content: space-between; align-items: flex-end; p
 .when { background: #ffffff; border: 3px solid #1e2136; border-radius: 18px;
   padding: 18px 28px; box-shadow: 7px 7px 0 rgba(30,33,54,.9); }
 .when i { font-style: normal; display: block; font-size: 20px; font-weight: 700;
-  letter-spacing: .14em; text-transform: uppercase; color: #2b7a35;
-  font-family: ui-monospace, "DejaVu Sans Mono", "Liberation Mono", monospace; }
+  letter-spacing: .14em; text-transform: uppercase; color: #2b7a35; }
 .when b { display: block; font-size: 36px; }
 .when span { font-size: 20px; color: #5c6076; font-weight: 500; }
 """

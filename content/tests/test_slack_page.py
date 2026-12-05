@@ -110,7 +110,7 @@ class SlackPageTests(TestCase):
         self.assertEqual(main.count("cta-primary"), len(joins))
 
     def test_every_benefit_channel_is_a_chip_holding_a_mono_literal(self) -> None:
-        """A channel name is a literal, so it keeps the system's `.mono-code` face."""
+        """A channel name is a literal, so it keeps the system's `.mono-code` voice."""
 
         channels = [channel for benefit in self.page["benefits"] for channel in benefit["channels"]]
         self.assertTrue(channels)
