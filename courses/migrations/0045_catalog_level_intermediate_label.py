@@ -5,7 +5,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("courses", "0043_announcement_fanout"),
+        ("courses", "0044_wrapped_sharing"),
     ]
 
     operations = [
