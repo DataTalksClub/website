@@ -8,7 +8,7 @@ the rendered page, for anonymous and signed-in readers alike.
 
 from datetime import date, datetime, timedelta
 
-from django.test import SimpleTestCase, TestCase
+from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
@@ -19,7 +19,6 @@ from courses.models import (
     RegistrationCampaign,
     User,
 )
-from courses.views.course_page_context import family_hero_facts
 from test_support.course_catalog import make_cohort
 
 CAMPAIGN_URL = "https://courses.datatalks.club/register/de-zoomcamp/"
@@ -187,59 +186,39 @@ class FamilyPrimaryActionTests(TestCase):
         self.assertNotContains(response, "workspace")
 
 
-class FamilyHeroFactsTests(TestCase):
+class FamilyHeroNextCohortTests(TestCase):
+    """The hero states one fact -- when the next cohort starts -- on the action's line."""
+
     def setUp(self):
         self.family = Course.objects.create(
             slug="facts-course",
             title="Facts Course",
             github_repo_url="https://github.com/example/facts-course",
             weekly_commitment="10–15 hours a week",
-            docs_url="https://datatalks.club/docs/courses/ai-dev-tools-zoomcamp/",
         )
         self.url = reverse("course_family", args=[self.family.slug])
 
-    def facts(self, response) -> list[tuple[str, str]]:
-        return [(fact.label, fact.value) for fact in response.context["family_facts"]]
+    def hero(self, response) -> str:
+        body = response.content.decode()
+        start = body.index('class="family-hero-inner"')
+        return body[start : body.index('class="family-hero-art', start)]
 
-    def test_next_cohort_reads_the_upcoming_cohort_and_docs_is_not_a_fact(self):
+    def test_the_upcoming_start_date_sits_under_the_action(self):
         start = timezone.localdate() + timedelta(days=43)
         make_cohort(self.family, start.year + 1, start_date=start)
 
         response = self.client.get(self.url)
-        facts = self.facts(response)
 
-        self.assertEqual([label for label, _ in facts], ["Cost", "Next cohort", "Format", "Time"])
-        self.assertIn(("Next cohort", start.strftime("%b %-d, %Y")), facts)
-        self.assertIn(("Time", "10–15 hours a week"), facts)
-        body = response.content.decode()
-        strip = body[body.index('class="spec-strip family-facts"') :]
-        strip = strip[: strip.index("</dl>")]
-        self.assertNotIn("Docs", strip)
-        self.assertNotIn("docs", strip)
+        self.assertIn(
+            f'<p class="family-hero-next">Next cohort starts {start.strftime("%b %-d, %Y")}</p>',
+            self.hero(response),
+        )
+        self.assertNotContains(response, "family-facts")
 
     def test_a_started_cohort_is_not_the_next_cohort(self):
         make_cohort(self.family, 2026, start_date=timezone.localdate() - timedelta(days=5))
 
-        labels = [label for label, _ in self.facts(self.client.get(self.url))]
+        response = self.client.get(self.url)
 
-        self.assertNotIn("Next cohort", labels)
-
-
-class FamilyHeroFactsUnitTests(SimpleTestCase):
-    def test_time_is_stated_once_and_cost_once(self):
-        facts = family_hero_facts(
-            next_cohort=None,
-            format_label="Live cohort or self-paced",
-            syllabus_fact="7 modules, 71 lessons",
-            weekly_commitment="10–15 hours a week",
-        )
-
-        self.assertEqual(
-            [(fact.label, fact.value) for fact in facts],
-            [
-                ("Cost", "Free"),
-                ("Format", "Live cohort or self-paced"),
-                ("Syllabus", "7 modules, 71 lessons"),
-                ("Time", "10–15 hours a week"),
-            ],
-        )
+        self.assertNotContains(response, "Next cohort starts")
+        self.assertNotContains(response, "family-facts")

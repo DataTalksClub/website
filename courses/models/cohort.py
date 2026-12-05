@@ -69,8 +69,8 @@ class Course(SourceProvenanceModel):
         default="",
         help_text=(
             "The weekly time a cohort asks, alone and short (e.g. "
-            "'10–15 hours a week'): the family hero's Time fact. Cost is its "
-            "own fact, so never repeat 'Free' here. Owned by course.yaml "
+            "'10–15 hours a week'). Cost is stated on its own, so never "
+            "repeat 'Free' here. Owned by course.yaml "
             "weekly_commitment when the repository publishes it; preserved "
             "when an import omits it."
         ),

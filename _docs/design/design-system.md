@@ -1313,8 +1313,7 @@ section, is the blueprint in `_docs/design/landing-pages.md`.
 - **The hero is the course family hero's title block**: heading and a 2-3
   sentence lede, one primary action (the waitlist, or "Choose my sessions"),
   one credibility line (portrait and sentence), and the key facts at its foot
-  as the compact `.spec-strip` a course family landing closes its title block
-  with (label over value), two rows of three. Only the home hero carries a
+  as a compact `.spec-strip` (label over value), two rows of three. Only the home hero carries a
   drawing (light/dark `.doodle-variants`, dropped below 48rem as the homepage
   hero drops its own). No form, link list or status pill beside or above the
   copy.
@@ -1486,9 +1485,13 @@ content column (`--content-width`, the same column as the Academy pages) from th
 title to the closing action, and **every block fills that column** — no chapter is
 capped narrower than the column it sits in, so none leaves a dead strip on its right.
 The hero is the title, the 2–3 sentence lede, **one** primary action and the drawing
-(scaled to the column, never widening it), closed by the course's facts as a
-`.spec-strip` — format, syllabus size, weekly time, the docs link — the way an Academy
-program closes its title block. The hero carries no secondary text links.
+(scaled to the column, never widening it). There is no facts strip (owner,
+2026-12): the one fact the registration decision needs, when the next cohort starts,
+is a quiet line under the action ("Next cohort starts Jan 18, 2027"); the course
+docs link closes the syllabus as its `.band-more`. The action follows the upcoming
+cohort, never a finished one (`courses/views/family_primary_action.py`): registered
+for it, the reader sees that state and the materials; enrolled in a running cohort,
+they continue; otherwise they register. The hero carries no secondary text links.
 
 Every chapter below is the same frame — a dashed seam above, a real `.band-head`,
 then the site's own components. The chapter order is fixed: about the course (the
