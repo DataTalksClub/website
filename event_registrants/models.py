@@ -425,3 +425,42 @@ class EventBannerUploadChunk(models.Model):
 
     def __str__(self) -> str:
         return f"banner-chunk:{self.upload_id}:{self.chunk_index}/{self.chunk_count}"
+
+
+class EventCohort(models.Model):
+    """The course cohort an ``events.Event`` belongs to, and its shared Q&A.
+
+    A pre-course Q&A, a launch stream or a course workshop is part of one
+    dated delivery of a course (``courses.Cohort``).  This row records that,
+    so the event card and page carry a chip back to the cohort, and so every
+    event of the cohort can share one Q&A room.
+
+    The shared room is the website's own event Q&A (``event_qna``): one linked
+    event of the cohort is the *Q&A host* (``hosts_cohort_qna``), and every
+    event linked to the cohort sends its Q&A link to that event's room.  At
+    most one host per cohort.  Written only by ``events.cohorts`` (the admin
+    API/``dtc`` CLI and the reviewed ingest ``scripts/prod/import_event_cohorts``).
+    """
+
+    event = models.OneToOneField(
+        "events.Event", on_delete=models.CASCADE, related_name="cohort_link"
+    )
+    cohort = models.ForeignKey(
+        "courses.Cohort", on_delete=models.CASCADE, related_name="event_links"
+    )
+    hosts_cohort_qna = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ("cohort_id", "event_id")
+        constraints = [
+            models.UniqueConstraint(
+                fields=("cohort",),
+                condition=Q(hosts_cohort_qna=True),
+                name="event_registrants_event_cohort_one_qna_host",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"event-cohort:{self.event_id}:{self.cohort_id}"
