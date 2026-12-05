@@ -312,3 +312,14 @@ readable at the ~290px the event page shows it. Fields are documented in that re
 | Podcast transcripts | `DataTalksClub/content` (`podcasts/transcripts/<slug>.yaml`, synced via `dtc-content` webhook) |
 | Speaker profiles (`/people/<short>.html`) | Interim: `DataTalksClub/datatalksclub.github.io` (`_people/<short>.md`, synced by the Content Sync workflow, source `dtc-main-site`) + `dtc events speakers create` |
 | `_data/events.yaml` + Luma scraping (no longer edited; the old file is frozen at 2026-11-25) | Website database via `dtc events list --upcoming --format json` (update `week_sources.py` / `week_sources.rb` to read this instead of `_data/events.yaml`) |
+
+---
+
+## 11. Canonical confirmed-status contract (Website vs DataOps)
+
+- **Website (`DataTalksClub/website`)** owns public event publication and registration readiness: stored statuses are `draft`, `published`, `cancelled`, and `archived`; published events derive `upcoming`, `in_progress`, and `past` from `start_datetime`/`end_datetime`. Website has no `proposed` status.
+- **DataOps (`DataTalksClub/dataops`)** owns scheduling/hold confirmation state: calendar hold `status` (`proposed` -> `approved` -> `released`), `podcastEpisodes.recordingEventStatus`, and `calendar-items` `timeStatus` (`proposed` vs `confirmed`), which newsletter readiness checks read.
+- **Confirmed-status contract:**
+  - Only confirmed holds/episodes (`hold.status == "approved"` / `recordingEventStatus == "approved"` -> `timeStatus == "confirmed"`) are eligible for newsletter event inclusion. Never treat all `proposed` events as `confirmed`.
+  - A `reschedule` transition in DataOps returns a hold and `recordingEventStatus` to `proposed` until `approve` (or calendar-accept auto-approval) completes.
+  - When a future event is already published on `prod.datatalks.club` (`upcoming`) and `announced` on its DataOps Card while its DataOps hold/episode remains `proposed` (for example due to a pending/deferred `reschedule` operation), **DataOps** owns reconciling/approving that hold/episode.

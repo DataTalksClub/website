@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import uuid
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -556,3 +557,100 @@ class EventAdminAPITests(TestCase):
         self.assertEqual(resp3.status_code, 500)
         self.assertIn("RuntimeError", resp3.json()["error"]["message"])
         self.assertIn("allocator boom", resp3.json()["error"]["message"])
+
+    def test_legacy_event_missing_description_and_picture_repairs_via_combined_patch(self) -> None:
+        from community_base.events.models import Event
+
+        from event_registrants.models import EventOperatorConfig
+        from events.admin_services import publish_event_action
+        from events.identity import create_event_identity
+        from test_support.event_pictures import TEST_EVENT_PICTURE
+
+        start = (timezone.now() + timedelta(days=10)).replace(microsecond=0)
+        event = create_event_identity(
+            picture=TEST_EVENT_PICTURE,
+            title="Synthetic Incomplete Event",
+            event_type="podcast",
+            speakers=[("louisfrancoisbouchard", "Louis-Francois Bouchard")],
+            description="Placeholder.",
+            fields={
+                "slug": "synthetic-incomplete-event",
+                "platform": "zoom",
+                "start_datetime": start,
+                "end_datetime": start + timedelta(hours=1),
+            },
+        )
+        publish_event_action(event_id=event.content_id)
+        Event.objects.filter(pk=event.pk).update(description="")
+        EventOperatorConfig.objects.filter(event=event).delete()
+        event.refresh_from_db()
+
+        # Description-only PATCH is refused with event_picture_required.
+        desc_only = self.client.patch(
+            f"/api/v1/admin/events/{event.content_id}",
+            data=json.dumps({"description": "Full event description."}),
+            content_type="application/json",
+            headers=self.auth_headers,
+        )
+        self.assertEqual(desc_only.status_code, 409, desc_only.content)
+        self.assertEqual(desc_only.json()["error"]["code"], "event_picture_required")
+
+        # Banner-only upload is refused with event_incomplete (missing description).
+        banner_only = self.client.post(
+            f"/api/v1/admin/events/{event.content_id}/banner",
+            data=json.dumps(
+                {
+                    "content_type": "image/png",
+                    "image_base64": base64.b64encode(TINY_PNG).decode("ascii"),
+                }
+            ),
+            content_type="application/json",
+            headers=self.auth_headers,
+        )
+        self.assertEqual(banner_only.status_code, 409, banner_only.content)
+        self.assertEqual(banner_only.json()["error"]["code"], "event_incomplete")
+
+        # Stage picture chunks, then send combined PATCH with description + picture.upload_id.
+        upload_id = str(uuid.uuid4())
+        staged = self.client.post(
+            "/api/v1/admin/events",
+            data=json.dumps(
+                {
+                    "picture_chunk": {
+                        "upload_id": upload_id,
+                        "chunk_index": 0,
+                        "chunk_count": 1,
+                        "content_type": "image/png",
+                        "chunk_base64": base64.b64encode(TINY_PNG).decode("ascii"),
+                    }
+                }
+            ),
+            content_type="application/json",
+            headers=self.auth_headers,
+        )
+        self.assertEqual(staged.status_code, 200, staged.content)
+
+        repaired = self.client.patch(
+            f"/api/v1/admin/events/{event.content_id}",
+            data=json.dumps(
+                {
+                    "description": "Full event description.",
+                    "picture": {"upload_id": upload_id},
+                }
+            ),
+            content_type="application/json",
+            headers=self.auth_headers,
+        )
+        self.assertEqual(repaired.status_code, 200, repaired.content)
+        payload = repaired.json()["event"]
+        self.assertEqual(payload["description"], "Full event description.")
+        self.assertEqual(payload["banner_url"], f"/events/{event.public_id}/banner")
+
+        banner_resp = self.client.get(f"/events/{event.public_id}/banner")
+        self.assertEqual(banner_resp.status_code, 200)
+        self.assertEqual(banner_resp.content, TINY_PNG)
+
+        public_resp = self.client.get(payload["public_path"])
+        self.assertEqual(public_resp.status_code, 200)
+        self.assertContains(public_resp, "Full event description.")
+        self.assertContains(public_resp, f"/events/{event.public_id}/banner")
