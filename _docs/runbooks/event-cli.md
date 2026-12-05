@@ -1,6 +1,6 @@
 # Event management CLI (`dtc`) — Operator & Orin reference
 
-Status: **live** (mirrors AI Shipping Labs `asl` CLI). The full table of where each content type is authored is in [content authoring](../content-authoring.md). New live event listings are created only on the DTC site, with `dtc events create` on prod.datatalks.club, and people register only through the site's own registration form. There is no Luma (owner decision, 2026-11-25): never put a Luma, Eventbrite or other third-party registration link in an event's materials. `_data/events.yaml` is not a path for event listings.
+Status: **live** (mirrors AI Shipping Labs `asl` CLI). The full table of where each content type is authored is in [content authoring](../content-authoring.md). Publish new live events with `dtc events create` on `https://prod.datatalks.club`. Use the website's event page for registration. After the DNS cutover, use `https://datatalks.club` as the CLI origin. Existing Luma events follow the [legacy listing rules](#9-existing-luma-events-and-new-listings).
 
 This document answers all 10 open questions in `bots-management/agents/contracts/orin/dtc-website-events.md`.
 
@@ -19,19 +19,19 @@ This document answers all 10 open questions in `bots-management/agents/contracts
   ```
 - **Login (device approval flow or token):**
   ```bash
-  dtc login                          # opens browser /device approval for https://prod.datatalks.club
-  dtc login --url https://prod.datatalks.club
+  dtc login --url https://prod.datatalks.club  # prints the browser approval URL
   dtc login --token-stdin            # non-interactive / bot login via stdin
   dtc whoami                         # verify active token & server health
   dtc logout                         # remove ~/.config/dtc/credentials.json
   ```
   Environment overrides: `DTC_URL`, `DTC_TOKEN`, `DTC_PROFILE_PATH`.
 
-- **Orin on production (service token):** browser device approval needs a staff
-  sign-in, and production currently has no Google/GitHub/Slack `SocialApp` rows
-  (they were deliberately not imported at the Coolify cutover and have not been
-  configured since). Orin therefore signs in with a scoped service token kept in
-  the dataops secrets store, never with a personal login:
+- **Orin on production:** open the device approval URL in Orin's browser
+  session. The site account must be active and have the explicit
+  `event_registrants.manage_events` permission to approve an event-management
+  credential. Run `dtc whoami` and `dtc events list --upcoming` after approval.
+  Use the scoped Orin service token from DataOps when browser approval is
+  unavailable:
   ```bash
   dataops secrets get website-production.orin-dtc-token --field token \
     | dtc login --url https://prod.datatalks.club --token-stdin
@@ -53,18 +53,11 @@ This document answers all 10 open questions in `bots-management/agents/contracts
     `in_progress` (started, not yet ended) and `past` (ended; no stored end means one hour after the
     start) are derived from the schedule and are what `status` reports in every response.
   - **Get:** `dtc events get <event>` (returns `public_url`, `public_id`, `id` UUID, `speakers`, `banner_url`, `reminder_intervals`, `registration_counts`, etc.)
-  - **Create** (published by default; pass `--no-publish` for `draft`). Every event is created with
-    a description and its picture, in one transaction; the server refuses a create without either
-    (`event_description_required`, `event_picture_required`). Pass `--banner FILE` for your own
-    1000x1000 picture; without it the CLI renders the standard picture locally with banner-generator
-    (`dtc-event-speaker`, from the title, type, speakers' names and portraits, and the start time in
-    `--timezone`) and sends it with the create call. The renderer is the banner-generator checkout at
-    `--banner-generator-dir`, `$DTC_BANNER_GENERATOR_DIR`, or `~/git/banner-generator` (it needs the
-    `dtc-event-speaker` template, banner-generator `main` from 9533fea on). `--banner-output PATH` keeps
-    the rendered PNG so you can look at it. The picture goes up in WAF-sized chunks
-    (`{"picture_chunk": ...}` on `POST /api/v1/admin/events`), then the create call names it by
-    `"picture": {"upload_id": ...}`; a direct API caller can instead send
-    `"picture": {"image_base64": ..., "content_type": ...}` inline.
+  - **Create** (published by default; pass `--no-publish` for `draft`). Supply the description
+    and verified speakers. The CLI automatically renders and uploads the standard picture in
+    the same command. Omit `--banner` for routine events. The CLI finds the renderer via
+    `--banner-generator-dir`, `DTC_BANNER_GENERATOR_DIR`, or `~/git/banner-generator`. Use a
+    checkout with the `dtc-event-speaker` template (banner-generator `main` from 9533fea on).
     ```bash
     dtc events create \
       --title "Event Title" \
@@ -122,67 +115,18 @@ This document answers all 10 open questions in `bots-management/agents/contracts
 
 ---
 
-## 3. Event banner: uploaded, size, and command
+## 3. Automatic event picture
 
-- Every event has a picture from the moment it exists (`events/pictures.py`): it is sent with the
-  create call (above), it can be replaced with `upload-banner`, and it can never be cleared. An event
-  written before this rule that still has no picture accepts no other edit until one is uploaded.
-  One missing both its description and its picture can take neither alone, so send both in one
-  update, which commits them together (the picture is staged in chunks first, as for create):
+`dtc events create` renders the standard artwork from the title, event type,
+verified speakers, and local start time. The site stores it with the event and
+serves it at `/events/<public_id>/banner`. Operators create the event in one
+command and verify the image on the public page.
 
-  ```bash
-  dtc events update <event> --description-file ./description.md --picture ./banner-1000x1000.png
-  ```
-
-  On PostgreSQL the completeness triggers (`event_registrants` migrations 0005/0007) also refuse to
-  commit an event without a type, speaker, description or picture.
-- Studio's create endpoint (`studio:event-create`) takes the picture as a required `picture` file
-  field (multipart) or the same JSON `picture` object. There is no "Generate standard picture" button:
-  banner-generator documents no HTTP render endpoint the site can call (its Lambda Function URL is
-  private and token-protected), so the standard picture is rendered locally by the CLI.
-- **Size & format:** `1000x1000` square PNG, JPEG, or WebP (max 5 MB).
-- **Replace a picture:**
-  ```bash
-  dtc events upload-banner <event> --file ./banner-1000x1000.png
-  ```
-- **Public URL:** served at `/events/<public_id>/banner` and automatically wired into the event page and `og:image`.
-
-### Render the standard event picture
-
-The standard picture is the speaker-led `dtc-event-speaker` template in
-[`banner-generator`](https://github.com/AI-Shipping-Labs/banner-generator) (`~/git/banner-generator`).
-It shows the speaker portraits, names, type pill, weekday + date, local time and title, sized to stay
-readable at the ~290px the event page shows it. Fields are documented in that repo's README.
-
-1. Get the event's facts: `dtc events get <event>` (title, speakers, start time). Download each
-   speaker's portrait from `/images/authors/<short>.jpg` into a local folder.
-2. Write a spec (outside the repo, e.g. `.tmp/`), using the event's own timezone for the date and time:
-   ```json
-   {
-     "template": "dtc-event-speaker",
-     "size": "luma",
-     "output": "/abs/path/.tmp/event-banner.png",
-     "kind": "workshop",
-     "title": "Observing Python Applications Using Prometheus",
-     "date_label": "Tue 13 Dec 2022",
-     "time_label": "17:00 CET",
-     "speakers": [
-       {"name": "Jessica Greene", "image_url": "file:///abs/path/.tmp/jessicagreene.jpg"},
-       {"name": "Vanessa Aguilar", "image_url": "file:///abs/path/.tmp/vanessaaguilar.jpg"}
-     ]
-   }
-   ```
-   `kind` is `webinar`, `workshop`, `podcast` or `conference`. Add `"crop": {"zoom": 1.5, "x": 65, "y": 20}`
-   to a speaker to zoom a portrait that has stray edge content. With no speakers, use `"speakers": []`.
-3. Render it: `cd ~/git/banner-generator && uv run banner-generator render /abs/path/.tmp/event-spec.json`.
-   Look at the PNG at ~290px wide before uploading.
-4. Upload it with `dtc events upload-banner <event> --file /abs/path/.tmp/event-banner.png`, from the
-   Studio event page's banner upload (`studio:event-banner`), or through the API:
-   `POST /api/v1/admin/events/<event_id>/banner` with JSON `{"image_base64": "...", "content_type": "image/png"}`
-   (capability `events.manage.banner`; the CLI chunks large files for you).
-
-`"size": "og"` renders the same picture as a 1200x630 social card (LinkedIn, X, Slack). The site's
-`og:image` still uses the square banner.
+For an existing event whose image needs an explicit replacement, the CLI
+supports `dtc events upload-banner <event> --file <file>` (1000x1000 PNG, JPEG,
+or WebP, up to 5 MB). Some historical events lack a picture or a description.
+When both are missing, supply them together in one `dtc events update` call
+using `--description-file` and `--picture`.
 
 ---
 
@@ -265,9 +209,7 @@ readable at the ~290px the event page shows it. Fields are documented in that re
 - The event page shows "Sponsored by" with the logo under the picture, the
   `/events` card shows the logo in its meta row, and both link to the sponsor's
   `/sponsors` entry (or its own site when it is not listed there).
-- `dtc events create` renders the picture with the first sponsor's logo
-  ("Sponsored by" row of banner-generator's `dtc-event-speaker`). For an existing
-  event, re-render the picture and `dtc events upload-banner` it.
+- `dtc events create` adds the first sponsor's logo to the standard picture.
 
 ---
 
@@ -300,7 +242,7 @@ readable at the ~290px the event page shows it. Fields are documented in that re
 
 - Already-published Luma event links stay valid on Luma until those events happen. Do not delete or break them.
 - Historical Luma events and past registrations are imported by Developer using `scripts/prod/import_events.py` and `scripts/prod/import_event_registrants.py`.
-- During the transition, every new public DataTalks.Club live event (podcast, webinar, workshop, and other live events) is created on both Luma and the DTC site. The DTC site listing is created on `prod.datatalks.club` with `dtc events create`. If the DTC site step is blocked, still publish the event on Luma and add the site listing as soon as it works. Luma is removed from the process only when Alexey says the migration is complete.
+- Publish new podcasts, webinars, workshops and other public events with `dtc events create`. Use the returned `public_url` for registration wherever the event is promoted. If the CLI or site blocks publication, record the error in the owning DataOps task and resume publication once the issue is resolved.
 
 ---
 
