@@ -165,7 +165,8 @@ class NumberedStepsContractTests(SimpleTestCase):
         for variant in ("--drawn-circle-b", "--drawn-circle-c"):
             self.assertRegex(
                 css,
-                r"\.steps-item:nth-child\([^)]*\) > \.steps-badge \{\s*border-radius: var\(" + variant,
+                r"\.steps-item:nth-child\([^)]*\) > \.steps-badge \{\s*"
+                r"border-radius: var\(" + variant,
             )
 
     def test_the_tag_renders_a_real_ordered_list(self):
