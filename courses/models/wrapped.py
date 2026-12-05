@@ -10,31 +10,34 @@ User = get_user_model()
 
 class WrappedStatistics(models.Model):
     """Pre-calculated statistics for DataTalks.Club Wrapped"""
-    
-    year = models.IntegerField(unique=True, help_text="The year for which statistics are calculated")
-    
+
+    year = models.IntegerField(
+        unique=True, help_text="The year for which statistics are calculated"
+    )
+
     # Control flags
     is_visible = models.BooleanField(
-        default=False,
-        help_text="Whether to display this wrapped on the main page"
+        default=False, help_text="Whether to display this wrapped on the main page"
     )
-    
+
     # Platform-wide statistics
     total_participants = models.IntegerField(default=0)
     total_enrollments = models.IntegerField(default=0)
     total_hours = models.FloatField(default=0)
     total_certificates = models.IntegerField(default=0)
     total_points = models.IntegerField(default=0)
-    
+
     # Campaign controls.  Visibility shows the page; sharing lets members mint
     # share links; finality says the year is closed and the figures checked.
     # Until `is_final`, every page labels the numbers as "so far".
     sharing_enabled = models.BooleanField(
         default=False,
+        db_default=False,
         help_text="Whether members may create a public share link for their Wrapped",
     )
     is_final = models.BooleanField(
         default=False,
+        db_default=False,
         help_text="The year is over and the figures are checked; otherwise pages say 'so far'",
     )
     data_through = models.DateTimeField(
@@ -42,30 +45,26 @@ class WrappedStatistics(models.Model):
         blank=True,
         help_text="Activity up to this moment is included in the figures",
     )
-    total_event_registrations = models.IntegerField(default=0)
-    total_event_attendances = models.IntegerField(default=0)
+    total_event_registrations = models.IntegerField(default=0, db_default=0)
+    total_event_attendances = models.IntegerField(default=0, db_default=0)
 
     # Course popularity data (JSON field)
     course_stats = models.JSONField(
-        default=list,
-        help_text="List of courses with enrollment counts"
+        default=list, help_text="List of courses with enrollment counts"
     )
-    
+
     # Leaderboard data (JSON field, top 100)
-    leaderboard = models.JSONField(
-        default=list,
-        help_text="Top 100 users by total score"
-    )
-    
+    leaderboard = models.JSONField(default=list, help_text="Top 100 users by total score")
+
     # Metadata
     calculated_at = models.DateTimeField(auto_now=True)
     created_at = models.DateTimeField(auto_now_add=True)
-    
+
     class Meta:
         verbose_name = "Wrapped Statistics"
         verbose_name_plural = "Wrapped Statistics"
-        ordering = ['-year']
-    
+        ordering = ["-year"]
+
     def __str__(self):
         if self.is_visible:
             visibility_label = "Visible"
@@ -76,11 +75,9 @@ class WrappedStatistics(models.Model):
 
 class UserWrappedStatistics(models.Model):
     """Pre-calculated statistics for individual user wrapped pages"""
-    
+
     wrapped = models.ForeignKey(
-        WrappedStatistics,
-        on_delete=models.CASCADE,
-        related_name='user_statistics'
+        WrappedStatistics, on_delete=models.CASCADE, related_name="user_statistics"
     )
     user = models.ForeignKey(
         User,
@@ -88,9 +85,9 @@ class UserWrappedStatistics(models.Model):
         # D5.1: cb_coursework.UserWrappedStatistics claims the bare
         # "wrapped_statistics" accessor; nothing site-side reads the
         # reverse relation, so the site table's accessor is prefixed.
-        related_name='site_wrapped_statistics'
+        related_name="site_wrapped_statistics",
     )
-    
+
     # User statistics
     total_points = models.IntegerField(default=0)
     total_hours = models.FloatField(default=0)
@@ -100,30 +97,27 @@ class UserWrappedStatistics(models.Model):
     learning_in_public_count = models.IntegerField(default=0)
     faq_contributions_count = models.IntegerField(default=0)
     certificates_earned = models.IntegerField(default=0)
-    events_registered = models.IntegerField(default=0)
-    events_attended = models.IntegerField(default=0)
-    
+    events_registered = models.IntegerField(default=0, db_default=0)
+    events_attended = models.IntegerField(default=0, db_default=0)
+
     # Courses data (JSON field)
-    courses = models.JSONField(
-        default=list,
-        help_text="List of courses with scores"
-    )
-    
+    courses = models.JSONField(default=list, help_text="List of courses with scores")
+
     # Rank
     rank = models.IntegerField(null=True, blank=True)
-    
+
     # Display name
     display_name = models.CharField(max_length=200, blank=True)
-    
+
     # Metadata
     calculated_at = models.DateTimeField(auto_now=True)
-    
+
     class Meta:
         verbose_name = "User Wrapped Statistics"
         verbose_name_plural = "User Wrapped Statistics"
-        unique_together = [['wrapped', 'user']]
-        ordering = ['rank']
-    
+        unique_together = [["wrapped", "user"]]
+        ordering = ["rank"]
+
     def __str__(self):
         return f"{self.display_name} - Wrapped {self.wrapped.year}"
 
@@ -141,13 +135,9 @@ class WrappedShare(models.Model):
     token, so a link that was revoked can never come back.
     """
 
-    user = models.ForeignKey(
-        User, on_delete=models.CASCADE, related_name="wrapped_shares"
-    )
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="wrapped_shares")
     year = models.IntegerField()
-    token = models.CharField(
-        max_length=64, unique=True, default=_new_share_token, editable=False
-    )
+    token = models.CharField(max_length=64, unique=True, default=_new_share_token, editable=False)
     created_at = models.DateTimeField(auto_now_add=True)
     revoked_at = models.DateTimeField(null=True, blank=True)
 

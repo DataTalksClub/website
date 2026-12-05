@@ -62,6 +62,7 @@ _MANDATORY_RELATIONS = (
     AccountRelationSpec("courses.LeaderboardComplaint", "resolved_by", "reparent"),
     AccountRelationSpec("courses.ProjectVote", "voter", "reparent"),
     AccountRelationSpec("courses.UserWrappedStatistics", "user", "reparent"),
+    AccountRelationSpec("courses.WrappedShare", "user", "reparent"),
     AccountRelationSpec("account.EmailAddress", "user", "verified_only"),
     AccountRelationSpec("socialaccount.SocialAccount", "user", "verified_only"),
     # D3.3: the rest of this tuple was found by deriving the guard from

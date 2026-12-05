@@ -18,6 +18,8 @@ from dataclasses import dataclass, field
 
 from django.contrib.auth import get_user_model
 
+from events.lifecycle import PUBLISHED_STATUSES
+
 SITE_REGISTERED_STATUSES = ("confirmed", "attended")
 IMPORTED_NOT_REGISTERED_STATUSES = ("declined",)
 
@@ -40,10 +42,10 @@ def wrapped_event_activity(year_start, year_end) -> dict:
         "event__start_datetime__gte": year_start,
         "event__start_datetime__lte": year_end,
     }
-    not_draft = {"event__status__in": ("upcoming", "completed", "archived")}
+    published = {"event__status__in": PUBLISHED_STATUSES}
 
     site_rows = SiteRegistration.objects.filter(
-        user__isnull=False, **in_year, **not_draft
+        user__isnull=False, **in_year, **published
     ).values_list("user_id", "event_id", "status", "attended_at")
     for user_id, event_id, status, attended_at in site_rows:
         if status in SITE_REGISTERED_STATUSES or attended_at is not None:
@@ -52,7 +54,7 @@ def wrapped_event_activity(year_start, year_end) -> dict:
             activity[user_id].attended.add(event_id)
 
     imported_rows = (
-        ImportedRegistration.objects.filter(identity__account__isnull=False, **in_year, **not_draft)
+        ImportedRegistration.objects.filter(identity__account__isnull=False, **in_year, **published)
         .exclude(status__in=IMPORTED_NOT_REGISTERED_STATUSES)
         .values_list("identity__account_id", "event_id")
     )

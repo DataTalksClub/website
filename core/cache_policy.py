@@ -339,6 +339,12 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "registration_confirmation_fix_email_view": PRIVATE_DYNAMIC,
     "courses.views.unit.unit_view": PRIVATE_DYNAMIC,
     "courses.views.wrapped.user_wrapped_view": PRIVATE_DYNAMIC,
+    "courses.views.wrapped.wrapped_share_create_view": PRIVATE_DYNAMIC,
+    "courses.views.wrapped.wrapped_share_revoke_view": PRIVATE_DYNAMIC,
+    # A share link is public to whoever holds it but revocable, so a response
+    # must never be stored: revoking has to take effect on the next request.
+    "courses.views.wrapped.shared_wrapped_view": PRIVATE_DYNAMIC,
+    "courses.views.wrapped.shared_wrapped_card_view": PRIVATE_DYNAMIC,
     "django.contrib.admin.options.add_view": PRIVATE_DYNAMIC,
     "django.contrib.admin.options.change_view": PRIVATE_DYNAMIC,
     "django.contrib.admin.options.changelist_view": PRIVATE_DYNAMIC,

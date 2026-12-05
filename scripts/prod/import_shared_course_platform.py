@@ -2084,12 +2084,17 @@ def _import_wrapped(site: Any, maps: _Maps, report: _Report) -> None:
     user_rows_total = site.UserWrappedStatistics.objects.count()
     report.family("wrapped", len(rows))
     report.family("user_wrapped", user_rows_total)
+    # Only the fields the shared model also has move across: the site's campaign
+    # controls (sharing, finality) and event counts are site-side state.
+    shared_head = {field.name for field in WrappedStatistics._meta.concrete_fields}
+    shared_user = {field.name for field in UserWrappedStatistics._meta.concrete_fields}
     head_fields = [
         field.name
         for field in site.WrappedStatistics._meta.get_fields()
         if getattr(field, "concrete", False)
         and not field.primary_key
         and field.name not in {"calculated_at", "created_at"}
+        and field.name in shared_head
     ]
     user_fields = [
         field.name
@@ -2097,6 +2102,7 @@ def _import_wrapped(site: Any, maps: _Maps, report: _Report) -> None:
         if getattr(field, "concrete", False)
         and not field.primary_key
         and field.name not in {"wrapped", "user", "calculated_at"}
+        and field.name in shared_user
     ]
     for row in rows:
         values = {name: getattr(row, name) for name in head_fields}
