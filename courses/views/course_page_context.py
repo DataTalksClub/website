@@ -185,6 +185,32 @@ def registered_learner_count(
     return public_count.count
 
 
+def cohort_materials_link(cohort: Cohort) -> tuple[str, bool]:
+    """Return where this cohort's materials start, and whether that is on this site.
+
+    Same reasoning as the family landing's materials link: a cohort whose
+    curriculum was imported (real SharedModule rows) keeps the visitor on
+    the platform instead of sending them to the source repository.
+    """
+
+    if cohort.curriculum_format == CurriculumFormat.SHARED:
+        first_module = (
+            SharedModule.objects.filter(
+                curriculum__course=cohort.course,
+                published=True,
+                retired_at__isnull=True,
+            )
+            .order_by("position", "id")
+            .first()
+        )
+        if first_module is not None:
+            return (
+                reverse("shared_module", args=[cohort.course.slug, first_module.slug]),
+                True,
+            )
+    return cohort.github_repo_url, False
+
+
 def course_page_context(data: CoursePageData) -> dict:
     has_completed_course_projects = has_completed_projects(data.projects)
     modules = course_modules(data.homeworks, data.projects)
@@ -198,27 +224,7 @@ def course_page_context(data: CoursePageData) -> dict:
         data.projects,
     )
     signup_count = registered_learner_count(data.registration_campaign)
-    # Same reasoning as the family landing's materials link: a cohort whose
-    # curriculum was imported (real SharedModule rows) keeps the visitor on
-    # the platform instead of sending them to the source repository.
-    materials_url = data.course.github_repo_url
-    materials_on_platform = False
-    if data.course.curriculum_format == CurriculumFormat.SHARED:
-        first_module = (
-            SharedModule.objects.filter(
-                curriculum__course=data.course.course,
-                published=True,
-                retired_at__isnull=True,
-            )
-            .order_by("position", "id")
-            .first()
-        )
-        if first_module is not None:
-            materials_url = reverse(
-                "shared_module",
-                args=[data.course.course.slug, first_module.slug],
-            )
-            materials_on_platform = True
+    materials_url, materials_on_platform = cohort_materials_link(data.course)
     user_context = course_user_context(
         data.user,
         data.course,

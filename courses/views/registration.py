@@ -7,6 +7,7 @@ from django.db.models import Q
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
+from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from accounts.services.email_verification import is_account_email_verified
@@ -26,6 +27,7 @@ from courses.services.learner_profile_gate import (
 )
 from courses.services.registration_contacts import queue_registration_contacts
 from courses.services.registration_counts import public_course_registration_count
+from courses.views.course_page_context import cohort_materials_link
 from courses.views.registration_marketing import (
     application_notice_in_copy,
     registration_marketing,
@@ -56,9 +58,28 @@ def registration_is_gated(request: HttpRequest) -> bool:
     return bool(getattr(settings, "REGISTRATION_REQUIRES_ACCOUNT", True))
 
 
-def campaign_course_is_open(campaign: RegistrationCampaign) -> bool:
+def campaign_course_starts_on(campaign: RegistrationCampaign):
+    """The promoted cohort's start date while it is still ahead, else ``None``."""
+
     course = campaign.current_course
-    if course is None:
+    if course is None or course.finished or course.start_date is None:
+        return None
+    if course.start_date <= timezone.localdate():
+        return None
+    return course.start_date
+
+
+def campaign_course_is_open(campaign: RegistrationCampaign) -> bool:
+    """Whether the promoted cohort is running now, so a visitor can start today.
+
+    A cohort that has not started yet is not open, even when its homework is
+    already published (a new edition is set up ahead of its start): the page
+    then registers for an upcoming cohort and offers the materials as a
+    secondary way in.
+    """
+
+    course = campaign.current_course
+    if course is None or campaign_course_starts_on(campaign) is not None:
         return False
 
     return (
@@ -225,6 +246,10 @@ def _registration_context(
     start_course_url = _start_course_url(campaign)
     country_options = ordered_countries()
     course_is_open = campaign_course_is_open(campaign)
+    course_starts_on = campaign_course_starts_on(campaign)
+    materials_url = ""
+    if course_starts_on is not None:
+        materials_url, _ = cohort_materials_link(campaign.current_course)
     public_count = public_course_registration_count(campaign)
     user = request.user
 
@@ -232,6 +257,8 @@ def _registration_context(
         "campaign": campaign,
         "course": campaign.current_course,
         "course_is_open": course_is_open,
+        "course_starts_on": course_starts_on,
+        "materials_url": materials_url,
         "signup_count": public_count.count if public_count is not None else None,
         "form": form,
         "registration": registration,

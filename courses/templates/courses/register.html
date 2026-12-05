@@ -661,6 +661,14 @@
               <p class="registration-note">
                 You can start now, and register if you want to receive course updates.
               </p>
+            {% elif course and course_starts_on %}
+              <p class="registration-state-title">Registration is open. Starts {{ course_starts_on|date:"M j, Y" }}.</p>
+              <p class="registration-note">
+                Register to join the cohort. We will send course updates by email before it starts.
+              </p>
+              {% if materials_url %}
+                <p class="registration-note">You can also start the materials now.</p>
+              {% endif %}
             {% elif course and start_course_url %}
               <p class="registration-state-title">Registration is open.</p>
               <p class="registration-note">
@@ -680,6 +688,8 @@
               {% endif %}
               {% if course_is_open and start_course_url %}
                 {% include "core/_button.html" with href=start_course_url label="Start course" variant="secondary" %}
+              {% elif course_starts_on and materials_url %}
+                {% include "core/_button.html" with href=materials_url label="Start the materials now" variant="secondary" %}
               {% endif %}
             </div>
           </div>
