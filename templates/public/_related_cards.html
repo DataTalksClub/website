@@ -1,0 +1,21 @@
+{% comment %}
+  The related-page cards an article or a wiki topic lists under its body: each
+  card is the linked page's title and, when its record has one, its one-line
+  summary. The caller owns the section and its heading; pass `related_cards`.
+{% endcomment %}
+<div class="card-grid related-grid">
+  {% for card in related_cards %}
+    <article class="event-item interactive-card interactive-lift related-card">
+      <div class="event-item-body">
+        {% spaceless %}
+        <h3>
+          <a href="{{ card.url }}">{{ card.title }}</a>
+        </h3>
+        {% endspaceless %}
+        {% if card.summary %}
+          <p>{{ card.summary }}</p>
+        {% endif %}
+      </div>
+    </article>
+  {% endfor %}
+</div>

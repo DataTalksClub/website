@@ -416,22 +416,7 @@
               {% endcomment %}
               <section class="article-related shell-breakout shell-breakout-cards" aria-labelledby="related-heading">
                 <h2 id="related-heading">{{ related_heading }}</h2>
-                <div class="card-grid related-grid">
-                  {% for card in related_cards %}
-                    <article class="event-item interactive-card interactive-lift related-card">
-                      <div class="event-item-body">
-                        {% spaceless %}
-                        <h3>
-                          <a href="{{ card.url }}">{{ card.title }}</a>
-                        </h3>
-                        {% endspaceless %}
-                        {% if card.summary %}
-                          <p>{{ card.summary }}</p>
-                        {% endif %}
-                      </div>
-                    </article>
-                  {% endfor %}
-                </div>
+                {% include "public/_related_cards.html" %}
               </section>
             {% endif %}
           </div>

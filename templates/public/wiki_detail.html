@@ -240,22 +240,7 @@
           {% if related_cards %}
             <section class="wiki-related shell-breakout shell-breakout-cards" id="related-pages" aria-labelledby="related-heading">
               <h2 class="wiki-section-title" id="related-heading">Related topics</h2>
-              <div class="card-grid related-grid">
-                {% for topic in related_cards %}
-                  <article class="event-item interactive-card interactive-lift related-card">
-                    <div class="event-item-body">
-                      {% spaceless %}
-                      <h3>
-                        <a href="{{ topic.url }}">{{ topic.title }}</a>
-                      </h3>
-                      {% endspaceless %}
-                      {% if topic.summary %}
-                        <p>{{ topic.summary }}</p>
-                      {% endif %}
-                    </div>
-                  </article>
-                {% endfor %}
-              </div>
+              {% include "public/_related_cards.html" %}
             </section>
           {% endif %}
           {% if topic_episodes %}
