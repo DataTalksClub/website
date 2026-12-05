@@ -12,6 +12,7 @@ from content.faq_data import faq_course_for_family_slug, render_faq_answer
 from course_management.mail_payloads import normalized_user_email
 from courses.course_page_content import (
     course_modules,
+    course_state_line,
     family_edition_rows,
     family_outcome_stats,
     family_project_cards,
@@ -848,6 +849,15 @@ def course_family_page_context(family: Course, user) -> dict:
         materials_url=materials_url,
         materials_on_platform=materials_on_platform,
     )
+    # When the next cohort starts: the upcoming edition, or the edition a
+    # campaign promotes while its start is still ahead.
+    hero_next_cohort = next_cohort or (
+        registration_cohort
+        if registration_cohort is not None
+        and registration_cohort.start_date
+        and registration_cohort.start_date >= today
+        else None
+    )
     return {
         "course_family": family,
         "is_authenticated": is_authenticated,
@@ -855,14 +865,19 @@ def course_family_page_context(family: Course, user) -> dict:
         # When the next cohort starts: the upcoming edition, or the edition a
         # campaign promotes while its start is still ahead.  The one fact the
         # hero states, beside its action.
-        "family_next_cohort": next_cohort
-        or (
-            registration_cohort
-            if registration_cohort is not None
-            and registration_cohort.start_date
-            and registration_cohort.start_date >= today
-            else None
+        "family_state_line": course_state_line(
+            next_cohort=hero_next_cohort,
+            running_cohort=(
+                front_cohort
+                if front_cohort is not None
+                and front_cohort.delivery_mode == DeliveryMode.LIVE.value
+                and cohort_is_running(front_cohort, today)
+                else None
+            ),
+            duration_weeks=family.catalog_duration_weeks,
+            hours_per_week=family.catalog_hours_per_week,
         ),
+        "family_next_cohort": hero_next_cohort,
         "family_offered_cohort": offered_cohort,
         "family_register_label": f"Register for {cohort_words(offered_cohort)}",
         **wall,

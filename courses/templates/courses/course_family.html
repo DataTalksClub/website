@@ -93,11 +93,12 @@
         margin-top: var(--space-head);
       }
 
-      /* The start date of the next cohort, on the action's own line. */
-      .family-hero-next {
-        color: var(--muted);
-        font-size: 0.9rem;
-        margin-top: var(--space-3);
+      /* The hero's one state line (when, how long, how much time, the
+         price): it replaces the old facts grid, said once above the action. */
+      .family-hero-state {
+        color: var(--ink);
+        font-weight: 700;
+        margin-top: var(--space-stack);
       }
 
       /* The registered state stands where the primary button would. */
@@ -650,17 +651,15 @@
             {% comment %}
               One goal per page: the hero carries the single primary action,
               drawn by the same include as the closing panel so the two can
-              never disagree.  The one fact the registration decision needs --
-              when the next cohort starts -- sits on the action's own line; the
-              rest of the course is the page below (the docs link closes the
-              syllabus).
+              never disagree.  The facts a registration decision needs are
+              one state line above it ("Starts Jan 18, 2027 · 17 weeks ·
+              free"); the rest of the course is the page below (the docs link
+              closes the syllabus).
             {% endcomment %}
+            <p class="family-hero-state">{{ family_state_line }}</p>
             <div class="family-hero-actions">
               {% include "courses/_family_primary_action.html" %}
             </div>
-            {% if family_next_cohort and family_action.kind != "continue" %}
-              <p class="family-hero-next">Next cohort starts {{ family_next_cohort.start_date|date:"M j, Y" }}</p>
-            {% endif %}
           </div>
           <div class="family-hero-art family-course-art">
             {% include "core/_course_illustration.html" with family_slug=course_family.slug only %}

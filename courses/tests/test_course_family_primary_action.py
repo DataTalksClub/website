@@ -8,10 +8,11 @@ the rendered page, for anonymous and signed-in readers alike.
 
 from datetime import date, datetime, timedelta
 
-from django.test import TestCase
+from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
 from django.utils import timezone
 
+from courses.course_page_content import course_state_line
 from courses.models import (
     Course,
     CourseRegistration,
@@ -186,15 +187,17 @@ class FamilyPrimaryActionTests(TestCase):
         self.assertNotContains(response, "workspace")
 
 
-class FamilyHeroNextCohortTests(TestCase):
-    """The hero states one fact -- when the next cohort starts -- on the action's line."""
+class FamilyHeroStateLineTests(TestCase):
+    """The hero states its facts in one line above the action (design review D3)."""
 
     def setUp(self):
         self.family = Course.objects.create(
             slug="facts-course",
             title="Facts Course",
             github_repo_url="https://github.com/example/facts-course",
-            weekly_commitment="10–15 hours a week",
+            weekly_commitment="Free. Plan for 10 to 15 hours a week during the cohort.",
+            catalog_duration_weeks=10,
+            catalog_hours_per_week="10–15",
         )
         self.url = reverse("course_family", args=[self.family.slug])
 
@@ -203,22 +206,41 @@ class FamilyHeroNextCohortTests(TestCase):
         start = body.index('class="family-hero-inner"')
         return body[start : body.index('class="family-hero-art', start)]
 
-    def test_the_upcoming_start_date_sits_under_the_action(self):
+    def test_the_upcoming_cohort_leads_the_state_line(self):
         start = timezone.localdate() + timedelta(days=43)
         make_cohort(self.family, start.year + 1, start_date=start)
 
         response = self.client.get(self.url)
+        hero = self.hero(response)
 
         self.assertIn(
-            f'<p class="family-hero-next">Next cohort starts {start.strftime("%b %-d, %Y")}</p>',
-            self.hero(response),
+            f'<p class="family-hero-state">Starts {start.strftime("%b %-d, %Y")}'
+            " · 10 weeks · 10–15 h/week · free</p>",
+            hero,
         )
+        # One line, not a grid, and never the weekly_commitment prose.
         self.assertNotContains(response, "family-facts")
+        self.assertNotContains(response, "Plan for 10 to 15 hours")
+        self.assertLess(hero.index("family-hero-state"), hero.index("family-hero-actions"))
 
-    def test_a_started_cohort_is_not_the_next_cohort(self):
-        make_cohort(self.family, 2026, start_date=timezone.localdate() - timedelta(days=5))
+    def test_a_running_cohort_says_when_it_ends(self):
+        today = timezone.localdate()
+        cohort = make_cohort(self.family, 2026, start_date=today - timedelta(days=5))
+        cohort.end_date = today + timedelta(days=60)
+        cohort.save(update_fields=["end_date"])
 
-        response = self.client.get(self.url)
+        hero = self.hero(self.client.get(self.url))
 
-        self.assertNotContains(response, "Next cohort starts")
-        self.assertNotContains(response, "family-facts")
+        self.assertIn(
+            f"Running now · ends {cohort.end_date.strftime('%b %-d, %Y')} · 10 weeks", hero
+        )
+        self.assertNotIn("Starts", hero)
+
+
+class CourseStateLineUnitTests(SimpleTestCase):
+    def test_only_backed_parts_are_said(self):
+        self.assertEqual(course_state_line(), "free")
+        self.assertEqual(
+            course_state_line(duration_weeks=1, hours_per_week=" 8–10 "),
+            "1 week · 8–10 h/week · free",
+        )
