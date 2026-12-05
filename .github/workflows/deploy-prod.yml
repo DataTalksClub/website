@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       confirm_production:
-        description: Promote the latest release proven in dev to prod.datatalks.club
+        description: Promote the latest release proven in dev to datatalks.club
         required: true
         default: false
         type: boolean
@@ -38,7 +38,7 @@ jobs:
     runs-on: ubuntu-24.04
     environment:
       name: production
-      url: https://prod.datatalks.club
+      url: https://datatalks.club
     permissions:
       contents: read
       actions: read

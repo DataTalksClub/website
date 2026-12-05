@@ -489,20 +489,19 @@ _WEBSITE_SANDBOX = DeploymentTarget(
 )
 
 # The production stack, reviewed against DataTalksClub/aws-infra main/website.
-# prod.datatalks.club is staging for its whole life: it stays non-indexable and
-# declares the production apex canonical, so the corpus cannot be indexed twice
-# while the apex still serves the legacy site.  Its AWS-generated identifiers
-# are supplied at deploy time and are deliberately not pinned here.
+# The AWS stack is the legacy path (the live apex is served by Coolify), but its
+# profile still names the apex, which is the public host.  Its AWS-generated
+# identifiers are supplied at deploy time and are deliberately not pinned here.
 _WEBSITE_PRODUCTION = DeploymentTarget(
     name="website-production",
     aws_account_id="387546586013",
     aws_region="eu-west-1",
-    hostname="prod.datatalks.club",
+    hostname="datatalks.club",
     resource_namespace="website-production",
     settings_module="website.settings.production",
     dtc_environment="production",
     canonical_origin="https://datatalks.club",
-    robots_noindex=True,
+    robots_noindex=False,
     github_environment="production",
     terraform_root="main/website",
     terraform_state_bucket="dtc-terraform-state-387546586013",
@@ -524,7 +523,7 @@ _WEBSITE_PRODUCTION = DeploymentTarget(
 # (_docs/runbooks/production-hosting-and-dns-migration.md §9.2), so its
 # services, task families and secrets live in the ``website-dev`` namespace
 # inside the production cluster and its releases publish to the shared
-# website-production ECR repository.  Like prod.datatalks.club it stays
+# website-production ECR repository.  It stays
 # non-indexable and declares the production apex canonical (spec 02).
 _WEBSITE_DEVELOPMENT = DeploymentTarget(
     name="website-development",

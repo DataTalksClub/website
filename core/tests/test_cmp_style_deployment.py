@@ -37,7 +37,7 @@ class CmpStyleDeploymentWorkflowTests(TestCase):
         self.assertNotIn("push:", prod)
         self.assertIn("confirm_production", prod)
         self.assertIn("name: production", prod)
-        self.assertIn("https://prod.datatalks.club", prod)
+        self.assertIn("https://datatalks.club", prod)
         self.assertIn("dev-release-*", prod)
 
     # Backward compatibility alias for earlier runbook or test invocations
@@ -170,7 +170,7 @@ class TargetRegistryProfileTests(TestCase):
         self.assertEqual(development["PROJECT_TAG"], "dtc-website")
         self.assertEqual(development["ENVIRONMENT_TAG"], "dev")
         production = profile_fields(registered_target("website-production"))
-        self.assertEqual(production["BASE_URL"], "https://prod.datatalks.club")
+        self.assertEqual(production["BASE_URL"], "https://datatalks.club")
         # Production tasks must not carry the development hostname variable.
         self.assertEqual(production["DEVELOPMENT_HOSTNAME"], "")
         self.assertEqual(

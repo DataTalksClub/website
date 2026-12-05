@@ -130,7 +130,7 @@ class ProductionTargetTests(SimpleTestCase):
         )
 
     def test_production_runtime_contract(self) -> None:
-        self.assertEqual(PRODUCTION.hostname, "prod.datatalks.club")
+        self.assertEqual(PRODUCTION.hostname, "datatalks.club")
         self.assertEqual(PRODUCTION.settings_module, "website.settings.production")
         self.assertEqual(PRODUCTION.dtc_environment, "production")
         self.assertEqual(PRODUCTION.web_desired_count, 2)
@@ -140,12 +140,10 @@ class ProductionTargetTests(SimpleTestCase):
         self.assertEqual(PRODUCTION.github_environment, "production")
         self.assertEqual(PRODUCTION.terraform_root, "main/website")
 
-    def test_a_staging_host_still_declares_the_apex_canonical_and_stays_noindex(self) -> None:
-        # prod.datatalks.club serves the same corpus the apex still serves, so it
-        # must consolidate to the apex and must not be indexable (spec 02).
+    def test_production_serves_the_apex_and_is_indexable(self) -> None:
         self.assertEqual(PRODUCTION.canonical_origin, "https://datatalks.club")
-        self.assertNotEqual(PRODUCTION.canonical_origin, PRODUCTION.origin)
-        self.assertTrue(PRODUCTION.robots_noindex)
+        self.assertEqual(PRODUCTION.canonical_origin, PRODUCTION.origin)
+        self.assertFalse(PRODUCTION.robots_noindex)
 
     def test_production_pins_no_aws_generated_identifier(self) -> None:
         # These are generated at apply time; inventing them here would be a guess.
