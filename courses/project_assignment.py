@@ -15,6 +15,7 @@ from courses.models.project import (
     Project,
     ProjectState,
     ProjectSubmission,
+    project_has_review_criteria,
 )
 from courses.project_assignment_selection import (
     select_random_assignment as _select_random_assignment,
@@ -31,6 +32,15 @@ PROJECT_NOT_COLLECTING_SUBMISSIONS_MESSAGE = (
 FUTURE_SUBMISSION_DUE_DATE_MESSAGE = (
     "The submission due date is in the future. "
     "Update the due date to assign peer reviews."
+)
+
+
+# A peer review with no criteria cannot be filled in or scored (CMP 0eccff9).
+# CMP checks the cohort's ReviewCriteria rows; here criteria may also come
+# from the project's criteria set or inline YAML criteria.
+NO_REVIEW_CRITERIA_MESSAGE = (
+    "Cannot assign peer reviews: this course has no review criteria defined. "
+    "Add review criteria before starting peer reviews."
 )
 
 
@@ -57,6 +67,9 @@ def _assignment_precondition_failure(
             ProjectActionStatus.FAIL,
             PROJECT_NOT_COLLECTING_SUBMISSIONS_MESSAGE,
         )
+
+    if not project_has_review_criteria(project):
+        return (ProjectActionStatus.FAIL, NO_REVIEW_CRITERIA_MESSAGE)
 
     now = timezone.now()
     if project.submission_due_date > now:

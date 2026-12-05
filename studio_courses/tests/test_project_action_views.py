@@ -2,8 +2,9 @@ from datetime import timedelta
 from unittest.mock import patch
 
 from django.urls import reverse
+from django.utils import timezone
 
-from courses.models import ProjectState
+from courses.models import PeerReview, ProjectState, ReviewCriteria
 from courses.project_assignment import ProjectActionStatus
 from studio_courses.tests.project_view_base import ProjectStudioCoursesViewTestBase
 
@@ -84,6 +85,34 @@ class ProjectActionViewTests(ProjectStudioCoursesViewTestBase):
 
         self.assertRedirects(response, next_url)
         send_assignment_notification.assert_not_called()
+
+    @patch(
+        "studio_courses.views.projects.send_peer_review_assignment_notification"
+    )
+    def test_project_assign_reviews_blocked_without_review_criteria(
+        self,
+        send_assignment_notification,
+    ):
+        # CMP 0eccff9.
+        ReviewCriteria.objects.filter(course=self.course).delete()
+        self.project.submission_due_date = timezone.now() - timedelta(hours=1)
+        self.project.save()
+        self.login_admin()
+
+        response = self.client.post(
+            self.studio_courses_project_assign_reviews_url(), follow=True
+        )
+
+        self.assertRedirects(response, self.studio_courses_course_url())
+        messages = [m.message for m in response.context["messages"]]
+        self.assertEqual(len(messages), 1)
+        self.assertIn("no review criteria", messages[0].lower())
+        send_assignment_notification.assert_not_called()
+        self.assertEqual(PeerReview.objects.count(), 0)
+        self.project.refresh_from_db()
+        self.assertEqual(
+            self.project.state, ProjectState.COLLECTING_SUBMISSIONS.value
+        )
 
 
 class ProjectExtendDeadlineViewTests(ProjectStudioCoursesViewTestBase):

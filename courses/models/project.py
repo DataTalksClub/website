@@ -437,6 +437,18 @@ def criteria_for_project(project):
     ).order_by("id")
 
 
+def project_has_review_criteria(project) -> bool:
+    """Whether reviewers of ``project`` would have any criteria to fill in.
+
+    A project is reviewed against its criteria set / inline YAML criteria or,
+    failing that, its ordered ``criteria_for_project`` rubric.
+    """
+
+    if project_yaml_criteria(project):
+        return True
+    return criteria_for_project(project).exists()
+
+
 class PeerReviewState(Enum):
     TO_REVIEW = "TR"
     SUBMITTED = "SU"
