@@ -183,6 +183,24 @@ class MemberHomeStateTests(TestCase):
         self.assertIn("You're ready to go", body)
         self.assertGreater(body.index('id="checklist-heading"'), body.index("Your courses"))
 
+    def test_the_checklist_marks_done_items_and_leaves_one_action_per_open_item(self):
+        self.member.home_dismissals = {"getting_started_slack_done": True}
+        self.member.save(update_fields=["home_dismissals"])
+
+        body = self.client.get(reverse("home")).content.decode()
+        start = body.index('id="checklist-heading"')
+        card = body[start : body.index("</section>", start)]
+
+        self.assertIn("1 of 3 done", card)
+        self.assertEqual(card.count("checklist-mark checklist-mark-done"), 1)
+        self.assertEqual(card.count("checklist-row-done"), 1)
+        # The done item is quiet: no description and no action of its own.
+        self.assertNotIn("Where course questions get asked and answered.", card)
+        self.assertNotIn("Join Slack", card)
+        self.assertEqual(card.count("cta cta-compact cta-primary"), 2)
+        self.assertNotIn('role="progressbar"', card)
+        self.assertNotIn("mono-", card)
+
     def test_an_open_homework_deadline_reaches_the_card_and_a_submitted_one_does_not(self):
         cohort = _module_cohort(slug="ml-zoomcamp", year=2026, title="ML Zoomcamp")
         Enrollment.objects.create(student=self.member, course=cohort)

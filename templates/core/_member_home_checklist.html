@@ -2,7 +2,9 @@
   The "Getting started" checklist (signed-in-home spec §7.2).  Appears in
   every state until dismissed; once every item is complete or skipped it
   swaps once to the "You're ready to go" card, which itself carries the only
-  dismiss control.
+  dismiss control.  Each item leads with its state mark (a filled green check
+  when done, an empty drawn circle when open); a done item drops to a quiet
+  title, so the open items and their one action are what the eye finds.
 {% endcomment %}
 {% if not checklist_dismissed %}
   <section class="member-home-section" aria-labelledby="checklist-heading">
@@ -18,52 +20,46 @@
         </div>
         <p class="dashboard-note">Your courses and deadlines will appear here.</p>
       {% else %}
-        <div>
+        <div class="checklist-head">
           <h2 id="checklist-heading">Getting started</h2>
-          <p class="mono-note">Set up your account</p>
+          <p class="checklist-count">{{ checklist_done_count }} of 3 done</p>
         </div>
-        <div
-          class="progress"
-          role="progressbar"
-          aria-valuemin="0"
-          aria-valuemax="3"
-          aria-valuenow="{{ checklist_done_count }}"
-          aria-label="Getting started progress"
-        >
-          <div class="progress-fill" style="width: {% widthratio checklist_done_count 3 100 %}%"></div>
-        </div>
-        <p class="mono-note">{{ checklist_done_count }} of 3 complete</p>
-        <div class="row-list">
+        <ol class="row-list checklist-list">
           {% for item in checklist_items %}
-            <div class="list-row checklist-row">
-              <div>
+            <li class="list-row checklist-row{% if item.complete %} checklist-row-done{% endif %}">
+              <span class="checklist-mark{% if item.complete %} checklist-mark-done{% endif %}">
+                {% if item.complete %}<span aria-hidden="true">✓</span><span class="sr-only">Done:</span>{% else %}<span class="sr-only">To do:</span>{% endif %}
+              </span>
+              <div class="checklist-row-text">
                 <p class="checklist-item-title">{{ item.title }}</p>
-                <p class="checklist-item-description">{{ item.description }}</p>
-              </div>
-              <div class="checklist-row-actions">
-                {% if item.complete %}
-                  <span class="mono-note">Done</span>
-                {% elif item.key == "slack" %}
-                  <form method="post" action="{% url 'dismiss_home_item' %}">
-                    {% csrf_token %}
-                    <input type="hidden" name="key" value="getting_started_slack_done">
-                    <input type="hidden" name="redirect_to" value="slack">
-                    <button class="cta cta-compact cta-secondary interactive-lift" type="submit">{{ item.action_label }}</button>
-                  </form>
-                {% else %}
-                  <a class="cta cta-compact cta-secondary interactive-lift" href="{{ item.action_url }}">{{ item.action_label }}</a>
-                {% endif %}
-                {% if not item.complete and item.skip_key %}
-                  <form method="post" action="{% url 'dismiss_home_item' %}">
-                    {% csrf_token %}
-                    <input type="hidden" name="key" value="{{ item.skip_key }}">
-                    <button class="checklist-skip interactive-lift" type="submit">Skip</button>
-                  </form>
+                {% if not item.complete %}
+                  <p class="checklist-item-description">{{ item.description }}</p>
                 {% endif %}
               </div>
-            </div>
+              {% if not item.complete %}
+                <div class="checklist-row-actions">
+                  {% if item.key == "slack" %}
+                    <form method="post" action="{% url 'dismiss_home_item' %}">
+                      {% csrf_token %}
+                      <input type="hidden" name="key" value="getting_started_slack_done">
+                      <input type="hidden" name="redirect_to" value="slack">
+                      <button class="cta cta-compact cta-primary interactive-lift" type="submit">{{ item.action_label }}</button>
+                    </form>
+                  {% else %}
+                    <a class="cta cta-compact cta-primary interactive-lift" href="{{ item.action_url }}">{{ item.action_label }}</a>
+                  {% endif %}
+                  {% if item.skip_key %}
+                    <form method="post" action="{% url 'dismiss_home_item' %}">
+                      {% csrf_token %}
+                      <input type="hidden" name="key" value="{{ item.skip_key }}">
+                      <button class="checklist-skip interactive-lift" type="submit" aria-label="Skip: {{ item.title }}">Skip</button>
+                    </form>
+                  {% endif %}
+                </div>
+              {% endif %}
+            </li>
           {% endfor %}
-        </div>
+        </ol>
       {% endif %}
     </div>
   </section>

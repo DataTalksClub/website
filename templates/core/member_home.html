@@ -29,12 +29,24 @@
 
       /* --- checklist ------------------------------------------------------ */
 
-      .checklist-ready-head,
-      .checklist-card > div:first-child {
+      .checklist-ready-head {
         align-items: center;
         display: flex;
         justify-content: space-between;
         gap: var(--space-4);
+      }
+
+      .checklist-head {
+        align-items: baseline;
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-1) var(--space-3);
+      }
+
+      .checklist-count {
+        color: var(--muted);
+        font-size: 0.95rem;
+        margin: 0;
       }
 
       .checklist-dismiss {
@@ -51,14 +63,70 @@
         padding: 0;
       }
 
+      /* One item: state mark, words, actions.  The row keeps the list's rule
+         between items but not after the last one, and the same block padding
+         as the course rows below. */
+      .checklist-list {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+      }
+
+      .checklist-list > :last-child {
+        border-bottom: 0;
+        padding-bottom: 0;
+      }
+
       .checklist-row {
-        --row-cols: minmax(0, 1fr) auto;
+        --row-cols: auto minmax(0, 1fr) auto;
+        align-items: start;
+      }
+
+      .checklist-row-actions {
+        align-self: center;
+      }
+
+      /* The drawn-mark family (design-system "Borders": .step-number,
+         .module-number): a hand-drawn circle, empty while open, filled green
+         with a check once done.  Each item takes its own rotation of the
+         radius so three marks in a column still read as drawn. */
+      .checklist-mark {
+        align-items: center;
+        background: var(--card);
+        border: var(--border-strong);
+        border-radius: var(--drawn-circle);
+        color: var(--on-green);
+        display: inline-flex;
+        flex: none;
+        font-size: 0.8rem;
+        font-weight: 800;
+        height: 1.6rem;
+        justify-content: center;
+        margin-top: -0.05rem;
+        width: 1.6rem;
+      }
+
+      .checklist-row:nth-child(2) .checklist-mark {
+        border-radius: var(--drawn-circle-b);
+      }
+
+      .checklist-row:nth-child(3) .checklist-mark {
+        border-radius: var(--drawn-circle-c);
+      }
+
+      .checklist-mark-done {
+        background: var(--green);
       }
 
       .checklist-item-title {
         color: var(--ink);
         font-weight: 700;
         margin: 0;
+      }
+
+      .checklist-row-done .checklist-item-title {
+        color: var(--muted);
+        font-weight: 500;
       }
 
       .checklist-item-description {
@@ -71,27 +139,36 @@
         align-items: center;
         display: flex;
         flex-wrap: wrap;
-        gap: var(--space-2);
+        gap: var(--space-2) var(--space-3);
       }
 
       .checklist-skip {
         appearance: none;
         background: transparent;
         border: 0;
-        color: var(--body-text);
+        color: var(--muted);
         cursor: pointer;
         font: inherit;
-        font-size: 0.85rem;
+        font-size: 0.88rem;
         min-height: 1.5rem;
         min-width: 1.5rem;
-        padding: var(--space-1) var(--space-1);
+        padding: var(--space-1);
         text-decoration: underline;
         text-underline-offset: 0.2em;
       }
 
+      .checklist-skip:hover {
+        color: var(--indigo);
+      }
+
+      /* Narrow: the actions drop under the words, aligned with them. */
       @media (max-width: 47.99rem) {
+        .checklist-row {
+          grid-template-columns: auto minmax(0, 1fr);
+        }
+
         .checklist-row-actions {
-          justify-content: space-between;
+          grid-column: 2;
         }
       }
 

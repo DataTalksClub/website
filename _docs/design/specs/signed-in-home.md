@@ -488,11 +488,22 @@ would fail the build regardless).
 
 ### 7.2 The "Getting started" checklist (on the member home)
 
-A single `.card`, h2 **Getting started**, subtitle line
-*Set up your account*, progress bar + mono-note
-`{{ done }} of 3 complete`. Three `list-row`s, each: bold title, one-line
-description, action button (`cta cta-compact cta-secondary`), and — where
-marked — a quiet `Skip` text-button.
+A single `.card` with a compact head: h2 **Getting started** and, on the
+same baseline, plain muted text `{{ done }} of 3 done` (no mono label, no
+subtitle, no progress bar: the item marks carry the progress). Then an
+ordered `row-list` of three `list-row`s with the list's rule between items
+but none after the last, at the course rows' block padding. Each item
+(owner: "design looks a bit off"):
+
+- leads with its state mark, from the drawn-mark family (`.step-number`):
+  an empty hand-drawn circle while open, filled `--green` with a check once
+  done, with screen-reader text "Done:" / "To do:";
+- a **done** item is quiet: its title in `--muted` at normal weight, no
+  description and no action;
+- an **open** item is prominent: bold ink title, one-line description, its
+  action as `cta cta-compact cta-primary`, and — where marked — a quiet
+  `Skip` text link beside it, vertically centred with the button. Below 48rem
+  the actions drop under the words, aligned with them.
 
 | # | Copy (title — description) | Action | Completes when | Skippable |
 | --- | --- | --- | --- | --- |
