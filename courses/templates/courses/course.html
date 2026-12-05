@@ -20,18 +20,6 @@
 {% endblock %}
 
 {% block page_styles %}
-      {% include "courses/_certificate_styles.html" %}
-
-      .course-certificate {
-        display: grid;
-        gap: var(--space-5);
-        margin-top: var(--space-section);
-      }
-
-      .course-certificate p {
-        max-width: 38rem;
-      }
-
       /* ------------------------------------------------------------------ *
        * Course page, design system (issue #179).  Like the homepage, this page
        * carries its own complete stylesheet: the shared design system partial
@@ -819,15 +807,12 @@
             </div>
           {% endif %}
           {% endif %}
-          {% if course.delivery_mode == 'live' and not course.finished and projects %}
-            <section class="course-certificate" aria-labelledby="certificate-heading">
-              <div>
-                <h2 id="certificate-heading">A certificate for completing the cohort</h2>
-                <p>Certificate eligibility depends on this cohort's completion requirements. Reading the materials on your own does not earn a certificate.</p>
-              </div>
-              {% include "courses/_certificate_preview.html" %}
-            </section>
-          {% endif %}
+          {% comment %}
+            No sample certificate here: the preview motivates joining, so it
+            lives on the course landing only (owner feedback 2026-12-06).  A
+            learner's own issued certificate is the "Download Certificate"
+            workspace link above.
+          {% endcomment %}
           {% if other_course_editions %}
             <section aria-labelledby="other-editions-heading">
               <div class="band-head band-head-secondary">

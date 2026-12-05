@@ -32,18 +32,20 @@ COLOR_LITERAL = re.compile(r"#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?)\(")
 
 
 class CertificateSectionContractTests(SimpleTestCase):
-    def test_both_landing_pages_include_the_certificate(self) -> None:
-        for page in (COHORT_LANDING, FAMILY_LANDING):
-            with self.subTest(page=page.name):
-                source = page.read_text()
-                self.assertIn(
-                    '{% include "courses/_certificate_styles.html" %}',
-                    source,
-                )
-                self.assertIn(
-                    '{% include "courses/_certificate_preview.html" %}',
-                    source,
-                )
+    def test_only_the_course_landing_shows_the_sample_certificate(self) -> None:
+        """The sample motivates joining; a cohort's learners have not earned it.
+
+        Owner, 2026-12-06: the cohort page shows no certificate preview, only
+        the learner's own issued certificate link.
+        """
+
+        source = FAMILY_LANDING.read_text()
+        self.assertIn('{% include "courses/_certificate_styles.html" %}', source)
+        self.assertIn('{% include "courses/_certificate_preview.html" %}', source)
+        cohort = COHORT_LANDING.read_text()
+        self.assertNotIn("_certificate_styles.html", cohort)
+        self.assertNotIn("_certificate_preview.html", cohort)
+        self.assertNotIn("certificate-heading", cohort)
 
     def test_certificate_names_the_course_from_the_database(self) -> None:
         """The course line is data, never a hardcoded course name."""
