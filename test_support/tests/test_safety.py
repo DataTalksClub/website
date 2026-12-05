@@ -697,6 +697,29 @@ def test_the_target_class_must_agree_with_the_derived_class() -> None:
         authorization.authorize_request("POST", "https://prod.datatalks.club/synthetic")
 
 
+@pytest.mark.parametrize("target_class", ["isolated_development", "production_stack_staging"])
+@pytest.mark.parametrize("marker", sorted(SAFETY_MARKERS))
+def test_the_production_apex_is_never_a_remote_test_target(marker: str, target_class: str) -> None:
+    # The apex serves production.  It is absent from the closed remote-host
+    # allowlist, so no marker and no caller-supplied target class can address
+    # it; only a reviewed registry entry could, and none exists.
+    assert "datatalks.club" not in REMOTE_TARGET_POLICY
+    environment = {
+        **_safe_environment(marker),
+        "DTC_TEST_BASE_URL": "https://datatalks.club",
+        "DTC_TEST_TARGET_CLASS": target_class,
+    }
+    with (
+        patch.object(socket, "getaddrinfo") as resolve,
+        patch.object(socket, "create_connection") as connect,
+        patch.dict(os.environ, environment, clear=True),
+        pytest.raises(TestSafetyError, match="allowlist"),
+    ):
+        authorize_from_environment(marker)
+    resolve.assert_not_called()
+    connect.assert_not_called()
+
+
 def test_live_email_requires_secret_recipient_reference_without_printing_it() -> None:
     environment = {
         **_safe_environment("live_email"),

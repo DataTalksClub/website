@@ -80,7 +80,7 @@ class EventAdminAPITests(TestCase):
         self.auth_headers = {"Authorization": f"Bearer {self.token}"}
         self.client = Client()
 
-    @override_settings(CANONICAL_ORIGIN="https://prod.datatalks.club")
+    @override_settings(CANONICAL_ORIGIN="https://datatalks.club")
     def test_full_event_lifecycle_speakers_banner_registrants_and_reminders(self) -> None:
         set_operational_setting(
             key="site.origin.canonical",

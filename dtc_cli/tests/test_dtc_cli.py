@@ -328,10 +328,10 @@ def test_client_formats_cloudfront_403_clearly() -> None:
             headers={"server": "CloudFront", "x-amz-cf-id": "test-cf-id"},
         )
 
-    client = DtcClient("https://prod.datatalks.club", "tok")
+    client = DtcClient("https://datatalks.club", "tok")
     client._force_ipv4 = True
     client._http = httpx.Client(
-        base_url="https://prod.datatalks.club", transport=httpx.MockTransport(handler)
+        base_url="https://datatalks.club", transport=httpx.MockTransport(handler)
     )
     with pytest.raises(APIError) as exc_info:
         client.get("/api/v1/admin/health")

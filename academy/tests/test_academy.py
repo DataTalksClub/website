@@ -869,7 +869,7 @@ class AcademyPageTests(TestCase):
         self.assertEqual(self.client.get("/academy/sessions/unknown.ics").status_code, 404)
         self.assertEqual(resolve("/academy/").app_name, "academy")
 
-    @override_settings(ALLOWED_HOSTS=["prod.datatalks.club"])
+    @override_settings(ALLOWED_HOSTS=["datatalks.club"])
     def test_analytics_follow_the_shared_consent_and_skip_tokens(self) -> None:
         from core.source_policy import umami_public_path
 
@@ -878,10 +878,10 @@ class AcademyPageTests(TestCase):
         self.assertFalse(umami_public_path("/academy/confirm/"))
         self.assertFalse(umami_public_path("/academy/sessions/materials/"))
         self.assertTrue(umami_public_path("/academy/guides/synthetic-guide/"))
-        home = self.client.get("/academy/", HTTP_HOST="prod.datatalks.club")
+        home = self.client.get("/academy/", HTTP_HOST="datatalks.club")
         self.assertContains(home, 'data-umami-page-path="/academy/"')
         confirm = self.client.get(
-            "/academy/confirm/?token=opaque-test-token", HTTP_HOST="prod.datatalks.club"
+            "/academy/confirm/?token=opaque-test-token", HTTP_HOST="datatalks.club"
         )
         self.assertNotContains(confirm, "data-umami-script-url")
         self.assertNotContains(confirm, "opaque-test-token")
