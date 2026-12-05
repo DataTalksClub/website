@@ -95,11 +95,55 @@ Still open — needs the operator and the phase-one owner, because `website/cuto
 2. `https://courses.datatalks.club/` itself (the homepage) needs a host rule that redirects to
    `https://datatalks.club/courses`; without it the apex homepage would be served under the old
    host.
-3. `/api/…` and `/accounts/…` must be **served in place** on the old host, not redirected: GitHub
+3. `/api/…` and `/accounts/…` must stay reachable on the old host, not redirected (today they stay on CMP, §3a, §3b): GitHub
    Actions and other API consumers call `https://courses.datatalks.club/api/...` with a bearer
    token, and OAuth callbacks are registered against that host. The routes exist at the root of
    the site (probed on dev: 401 for unauthenticated API calls, which is the expected answer).
 4. Rotate the API tokens the old consumers hold; do not copy CMP tokens (checklist, Accounts).
+
+### 3a. The prepared routing change (inactive, reversible)
+
+`scripts/render_courses_host_routing.py` (over `courses/services/courses_host_routing.py`) prints
+one Traefik file-provider file, the same mechanism as `cmp-ratelimit.yml` on contabo-a. Installing
+it at `/data/coolify/proxy/dynamic/courses-host-website.yml` is a hot reload and **is the switch**;
+**deleting it is the rollback** (Coolify's own routers at priority 110 answer again, i.e. CMP).
+Nothing installs it, and no DNS, shadow write or CMP change is part of it.
+
+It is an allowlist: CMP keeps everything not named. Priorities: 400 pins the five D25 cohorts
+(`ai-bootcamp-2025`, `ai-hero-2025`, `ai-hero-2026`, `ai-buildcamp-2`, `ai-buildcamp-3`) to CMP —
+the renderer refuses to route one of them to the site — 300 sends `GET`/`HEAD` `/` to
+`https://datatalks.club/courses` (query kept), 290 sends the visible cohort and family slugs,
+`/register/<campaign>` for campaigns with a current course, and `/wrapped/…` to the site, which
+answers each with one 301 (308 for a POST, so the form and its query survive). Unnamed, so still
+on CMP: `/api/…`, `/accounts/…` (OAuth), `/admin/…`, `/register/confirm|resend-confirmation|fix-email`
+(links already mailed carry CMP-issued tokens) and any unknown path. The site's
+`LEGACY_COURSES_HOST_ROUTING_ENABLED` (default **off**) adds the same root rule inside the
+application. Tests: `courses/tests/test_courses_host_routing.py`. Not verified here: the file has
+not been loaded by a Traefik instance (the `PathRegexp` and `Method` matchers need a Traefik
+dry-run on contabo-a), and the site's Traefik service name is an operator-supplied argument.
+
+Excluded cohorts keep live access until their **served native destination is proven**; lifting
+the pin is a reviewed change to `SKIPPED_COHORTS`, never an edit of the generated file.
+
+### 3b. Sign-in continuity is a readiness gate (OAuth)
+
+Live finding: CMP `/accounts/login/` offers Google, GitHub and Slack; the website offers
+email/password only, and every provider route 404s on it. `SocialApp` credentials are
+intentionally not imported, and no credential record dedicated to website production OAuth exists.
+Therefore legacy auth paths stay on CMP (the routing above never names `/accounts/`), and the
+courses switch is blocked until all four hold, none by copying a source `SocialApp`, token or
+another project's client:
+
+1. legitimate provider credentials created for the website production origin (Google, GitHub,
+   Slack) and stored through the approved secret store;
+2. the callback URLs registered with each provider for the production host;
+3. a canary: an operator-owned test account signs in through each provider on the website and
+   resolves to the intended existing account (`production-data-migration.md` §5), with the
+   email-reauth fallback shown to work;
+4. only then is `/accounts/` moved, as its own reviewed routing change.
+
+Phase one is unaffected: it proceeds on its public and email/reauth checks once old URL
+acceptance passes.
 
 ## 4. Registration proof
 

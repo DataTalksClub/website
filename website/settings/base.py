@@ -196,6 +196,8 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     "website.cutover.ApexCutoverMiddleware",
+    # Off unless LEGACY_COURSES_HOST_ROUTING_ENABLED; see website/legacy_courses_host.py.
+    "website.legacy_courses_host.LegacyCoursesHostMiddleware",
     # This policy must wrap short-circuits from health, SecurityMiddleware,
     # WhiteNoise, URL resolution, and error handlers.
     "core.middleware.ResponsePolicyMiddleware",
@@ -358,6 +360,8 @@ AUTH_PASSWORD_VALIDATORS = [
 # owner can turn it off on evidence rather than on argument, without a code
 # change.  Default on.
 REGISTRATION_REQUIRES_ACCOUNT = env_flag("REGISTRATION_REQUIRES_ACCOUNT", default=True)
+# Phase 2: the retired courses.datatalks.club host. Inert until the operator's switch.
+LEGACY_COURSES_HOST_ROUTING_ENABLED = env_flag("LEGACY_COURSES_HOST_ROUTING_ENABLED", default=False)
 # Course registration needs a complete learner profile; a profile last saved or
 # confirmed longer ago than this asks "Is this still up to date?" first.
 LEARNER_PROFILE_CONFIRMATION_MAX_AGE_DAYS = int(
