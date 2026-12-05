@@ -159,7 +159,9 @@ class NumberedStepsContractTests(SimpleTestCase):
         shared = css[start : css.index("}", start)]
         self.assertIn("border: var(--border-strong);", shared)
         self.assertIn("border-radius: var(--drawn-circle);", shared)
-        own = re.search(r"[^,]\n      \.steps-badge \{([^}]*)\}", css).group(1)
+        match = re.search(r"[^,]\n      \.steps-badge \{([^}]*)\}", css)
+        assert match is not None
+        own = match.group(1)
         self.assertNotIn("border-radius", own)
         self.assertNotIn("height", own)
         for variant in ("--drawn-circle-b", "--drawn-circle-c"):
