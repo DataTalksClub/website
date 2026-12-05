@@ -186,6 +186,8 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "content.public_views.podwiki_redirect": PERMANENT_REDIRECT,
     "core.views.management_slash_redirect": PERMANENT_REDIRECT,
     "courses.views.course_aliases.legacy_course_redirect": PERMANENT_REDIRECT,
+    "courses.views.course_aliases.legacy_cohort_subpath_redirect": PERMANENT_REDIRECT,
+    "courses.views.course_aliases.legacy_platform_path_redirect": PERMANENT_REDIRECT,
     # Trailing-slash spellings of rendered detail pages: each resolves the record the
     # canonical serves and 301s to that canonical once, so the Location carries only the
     # stable public path plus the raw (credential-free) query.

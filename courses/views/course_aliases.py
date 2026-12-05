@@ -1,6 +1,7 @@
 from django.http import Http404, HttpRequest, HttpResponse, HttpResponsePermanentRedirect
-from django.urls import reverse
-from django.views.decorators.http import require_safe
+from django.urls import Resolver404, resolve, reverse
+from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.http import require_http_methods, require_safe
 
 from content.public_views import permanent_public_redirect
 from courses.models import Cohort, Course, SharedLesson, SharedModule
@@ -36,7 +37,9 @@ def legacy_course_redirect(request: HttpRequest, course_slug: str) -> HttpRespon
 
     cohort = Cohort.objects.filter(slug=course_slug).first()
     if cohort is not None:
-        return _permanent_redirect(request, reverse("cohort", kwargs=canonical_cohort_url_kwargs(cohort)))
+        return _permanent_redirect(
+            request, reverse("cohort", kwargs=canonical_cohort_url_kwargs(cohort))
+        )
 
     if Course.objects.filter(slug=course_slug, visible=True).exists():
         return _permanent_redirect(
@@ -104,3 +107,99 @@ def shared_lesson_slash_redirect(
             },
         ),
     )
+
+
+# -- The course-management platform's root-level URLs -------------------------------------------
+#
+# ``courses.datatalks.club`` served ``/<cohort>/leaderboard``, ``/<cohort>/homework/<slug>``,
+# ``/register/<campaign>/`` and ``/wrapped/<year>/``.  This site mounts the same URLconf under
+# ``/courses/``, so each old spelling has exactly one new address: the same path behind that
+# prefix.  Links already sent to learners (homework reminders, registration confirmations, Wrapped
+# pages) carry the old spellings, so each answers with one permanent hop -- and only when a real
+# page serves the target.  The catch-all routes (``cohort``, ``shared_lesson``, ...) match almost
+# any two or three segments, so "the target resolves" alone proves nothing; those are refused, and
+# a path that names nothing here stays a 404, the same rule as the aliases above.
+#
+# A POST cannot ride a 301 (clients replay it as a GET), so a form posted to an old address --
+# a homework or project submission started before the move -- is answered with 308, which keeps
+# the method and body.  The view changes nothing itself, so it is exempt from CSRF: the token
+# in such a form belongs to the old host and can never validate here.
+
+#: Routes that accept nearly any path of their shape and so prove no page exists.
+CATCH_ALL_ROUTES = frozenset(
+    {
+        "cohort",
+        "course",
+        "course_family",
+        "course-page-slash-redirect",
+        "shared_lesson",
+        "shared_module",
+        "shared-lesson-slash-redirect",
+    }
+)
+
+
+def _legacy_redirect(request: HttpRequest, target: str) -> HttpResponse:
+    query = request.META.get("QUERY_STRING", "")
+    if query:
+        target = f"{target}?{query}"
+    if request.method in {"GET", "HEAD"}:
+        return HttpResponsePermanentRedirect(target)
+    response = HttpResponse(status=308)
+    response["Location"] = target
+    return response
+
+
+def _page_behind_courses_prefix(path: str) -> str | None:
+    """``/courses`` + ``path`` in the slash spelling a real page answers to, else ``None``.
+
+    ``path`` is tried as received first, then with the trailing slash flipped, because the
+    adopted URLconf mixes both (``leaderboard`` has none, ``register/<campaign>/`` has one).
+    """
+
+    stripped = path.rstrip("/")
+    for candidate in (f"/courses/{path}", f"/courses/{stripped}", f"/courses/{stripped}/"):
+        try:
+            match = resolve(candidate)
+        except Resolver404:
+            continue
+        if match.url_name in CATCH_ALL_ROUTES:
+            continue
+        identifier = match.kwargs.get("cohort_identifier")
+        if (
+            identifier is not None
+            and not Cohort.objects.filter(
+                course__slug=match.kwargs.get("course_slug"), identifier=identifier
+            ).exists()
+        ):
+            continue
+        return candidate
+    return None
+
+
+@csrf_exempt
+@require_http_methods(["GET", "HEAD", "POST"])
+def legacy_cohort_subpath_redirect(
+    request: HttpRequest, course_slug: str, rest: str
+) -> HttpResponse:
+    """Answer ``/<cohort-slug>/<page>`` and ``/<family>/<identifier>/<page>``."""
+
+    names_a_course = (
+        Cohort.objects.filter(slug=course_slug).exists()
+        or Course.objects.filter(slug=course_slug).exists()
+    )
+    target = _page_behind_courses_prefix(f"{course_slug}/{rest}") if names_a_course else None
+    if target is None:
+        raise Http404("No page matches the given query.")
+    return _legacy_redirect(request, target)
+
+
+@csrf_exempt
+@require_http_methods(["GET", "HEAD", "POST"])
+def legacy_platform_path_redirect(request: HttpRequest, section: str, rest: str) -> HttpResponse:
+    """Answer ``/register/...`` and ``/wrapped/...``, which now live under ``/courses/``."""
+
+    target = _page_behind_courses_prefix(f"{section}/{rest}")
+    if target is None:
+        raise Http404("No page matches the given query.")
+    return _legacy_redirect(request, target)
