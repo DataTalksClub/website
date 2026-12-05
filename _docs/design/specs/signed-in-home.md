@@ -380,20 +380,23 @@ card carries its own.
 
 **Content band, in order:**
 
-1. **Your courses** — h2 `Your courses`. One `.card` per active cohort in
-   `card-grid card-grid-2` (single card spans naturally at one). Each card:
-   - h3: cohort title, linked to the cohort page;
-   - `status-pill` (bare): `enrolled` when an Enrollment exists, else
-     `status-pill status-pill-open`: `registered` — same vocabulary as the
-     cohort page's own pills (`courses/templates/courses/course.html:451-456`);
-   - progress bar + mono-note `{{ submitted }} of {{ total }} modules
-     submitted` (module-format cohorts with an enrollment only; omit
-     otherwise — never an empty track);
-   - a `list-row`: `mono-label` **Next deadline**, then
-     `{{ due|user_datetime }}` plus the `time-left` span; row omitted when
-     no actionable deadline;
-   - actions: `cta cta-compact cta-ink` Continue/Start/Open per §4, and
-     `band-link` `Course page →`.
+1. **Your courses** — h2 `Your courses`. One full-width row per active
+   cohort in a `row-list` (owner feedback: "lines like in AISL" — the
+   structure of AI Shipping Labs' "Continue learning" list, drawn with DTC
+   tokens). The whole row is the link (`stretched-card-link`: the title is the
+   one real anchor) to the §4 resume target. Each row, in order:
+   - h3: cohort title, with the `status-pill` beside it: bare `enrolled`
+     when an Enrollment exists, else `status-pill status-pill-open`
+     `registered` — same vocabulary as the cohort page's own pills. The pill
+     sits beside the title, never above it (no eyebrows);
+   - the progress bar, when the learner has modules to count (enrollment
+     only; never an empty track);
+   - one `mono-note` line joining `{{ submitted }} of {{ total }} modules
+     submitted` and `Next deadline {{ due|user_datetime }}` plus the
+     `time-left` span, each part omitted when it has nothing to say;
+   - an indigo `→` in its own column at every width.
+   The same rows serve one cohort or ten; there is no separate card or
+   volume variant.
 2. **Due soon** — only when **two or more** active cohorts (progressive
    disclosure: with one cohort the card's deadline row already says it).
    h2 `Due soon`, then a `row-list` of every actionable deadline in the next
@@ -406,12 +409,6 @@ card carries its own.
 5. **More free courses** — h2 with band-link `all courses →`; catalogue
    cards for families the user has no cohort in; cap 3. Omit when empty.
 6. **Upcoming events** — as state 1.
-
-**Progressive disclosure at volume:** with **four or more** active cohorts,
-section 1 switches from cards to a `row-list` — one `list-row` per cohort
-(title link · progress mono-note · next deadline · Continue as
-`cta cta-compact`) — so five enrolments read as a table, not a wall of
-cards. No other change.
 
 ### State 3 — only finished cohorts (returning learner between editions)
 
@@ -441,19 +438,18 @@ Trigger: `my_cohorts` non-empty, none active or upcoming.
 
 ### State 4 — a registered cohort that has not opened (ml-zoomcamp-2026)
 
-This is a *card variant* inside state 2/3's "Your courses" section, not a
-page state: any cohort classified **upcoming** (§4) renders as:
+This is a *row variant* inside state 2/3's "Your courses" section, not a
+page state: any cohort classified **upcoming** (§4) renders as the same row:
 
-- h3: cohort title, linked to the cohort page — safe even while empty,
-  because an empty cohort page redirects non-staff to its campaign
+- h3: cohort title, the row linking to the cohort page — safe even while
+  empty, because an empty cohort page redirects non-staff to its campaign
   (`courses/views/course.py:14-26`);
-- `status-pill status-pill-open`: `registered`;
-- `list-row`: `mono-label` **Starts** + `{{ start_date|date }}`;
-- note (`.dashboard-note` typography): *Materials aren't published yet.
-  We'll email you when the course opens.* — true today: registration
-  confirmation and course updates go through Datamailer
+- its `enrolled` / `registered` pill;
+- the `mono-note` line: *Starts {{ start_date|date }} · Materials aren't
+  published yet. We'll email you when the course opens.* — true today:
+  registration confirmation and course updates go through Datamailer
   (`courses/views/registration.py:88-100`);
-- no progress bar, no Continue, no deadline row.
+- no progress bar and no deadline.
 
 If the user's only cohorts are upcoming ones, the hero lede reads:
 
@@ -472,7 +468,7 @@ nothing here is a wide table). Hero: eyebrow, h1, lede, action row
 (`display:flex; gap:0.75rem`, the cohort page's `.course-actions` pattern).
 Content: sections separated by the standard dashed rule the content page
 already draws between siblings (`courses/templates/courses/dashboard.html:54-58`
-shows the pattern); cards in `card-grid card-grid-2`; checklist and Due-soon
+shows the pattern); catalogue cards in `card-grid card-grid-2`; Your courses, checklist and Due-soon
 as `row-list`.
 
 **Mobile (<48rem).** Everything single-column (card-grid collapses on its

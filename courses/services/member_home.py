@@ -511,8 +511,6 @@ def build_member_home_context(request) -> dict:
     if not active_cards and upcoming_cards:
         next_upcoming_cohort = min(upcoming_cards, key=lambda card: card.cohort.start_date)
 
-    your_courses_variant = "row_list" if len(active_cards) >= 4 else "cards"
-
     unconfirmed_registrations = list(
         CourseRegistration.objects.filter(
             Q(user=user) | Q(email_normalized=(user.email or "").strip().lower()),
@@ -528,7 +526,6 @@ def build_member_home_context(request) -> dict:
         "upcoming_cards": upcoming_cards,
         "finished_cards": finished_cards,
         "your_courses_cards": active_cards + upcoming_cards,
-        "your_courses_variant": your_courses_variant,
         "due_soon": due_soon,
         "show_due_soon": len(active_cards) >= 2,
         "discover_cards": discover,

@@ -120,34 +120,55 @@
         }
       }
 
-      /* --- your courses ---------------------------------------------------- */
+      /* --- your courses ---------------------------------------------------- *
+       *
+       * One row per cohort between the row-list's rules; the title's overlay
+       * (stretched-card-link) makes the whole row the link.  The row is a
+       * whole-card destination, so it wears the shared cue (interactive-card +
+       * interactive-lift); a row has no card edge to find it by, so its arrow
+       * stays visible, centred at the right edge in space the row reserves.
+       */
+
+      .your-course-row {
+        --interactive-card-bottom: calc(50% - 0.675rem);
+        --interactive-card-right: 0;
+        grid-template-columns: minmax(0, 1fr);
+        padding-right: var(--space-6);
+      }
+
+      .your-course-row::before {
+        opacity: 1;
+      }
+
+      .your-course-body {
+        display: grid;
+        gap: var(--space-2);
+      }
 
       .your-course-head {
         align-items: center;
         display: flex;
-        justify-content: space-between;
-        gap: var(--space-3);
-      }
-
-      .your-course-progress {
-        margin-top: var(--space-1);
-      }
-
-      /* A course card is half a content-shell wide, and the shared two-column
-         list-row cannot fit a mono label beside a full timestamp at that width:
-         the `minmax(0, 1fr)` label track collapses to zero and the label paints
-         on top of the date. Card rows therefore keep the stacked single-column
-         shape that the same row already uses below 48rem. */
-      .your-course-card .list-row {
-        --row-cols: minmax(0, 1fr);
-      }
-
-      .your-course-actions {
-        align-items: center;
-        display: flex;
         flex-wrap: wrap;
-        gap: var(--space-3);
-        margin-top: var(--space-1);
+        gap: var(--space-1) var(--space-3);
+      }
+
+      .your-course-head h3 {
+        font-size: 1.1rem;
+        margin: 0;
+      }
+
+      .your-course-row .course-link {
+        color: var(--ink);
+      }
+
+      .your-course-row .mono-note {
+        margin: 0;
+      }
+
+      @media (hover: hover) and (pointer: fine) {
+        .your-course-row:hover .course-link {
+          color: var(--indigo);
+        }
       }
 
       .finished-course-row .finished-course-actions,
