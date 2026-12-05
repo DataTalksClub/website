@@ -408,7 +408,7 @@ class CourseFamilyLandingTests(TestCase):
         enrollment_url = reverse(
             "cohort_enrollment", args=[self.family.slug, self.cohort.identifier]
         )
-        self.assertContains(response, "Register for the course", count=2)
+        self.assertContains(response, f"Register for the {self.cohort.identifier} cohort", count=2)
         self.assertContains(response, f'href="{enrollment_url}"', count=2)
         self.assertContains(response, "Start module 1")
         self.assertContains(

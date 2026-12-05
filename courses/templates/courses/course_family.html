@@ -93,9 +93,15 @@
         margin-top: var(--space-head);
       }
 
-      /* The course's facts close its title block, as an Academy program's do. */
+      /* The course's facts close its title block, as an Academy program's do:
+         label over value, left-aligned, one row of equal cells on a wide
+         screen and a two-column grid on a phone.  Facts only -- a link is not
+         a fact, so the docs link closes the syllabus instead. */
       .family-facts {
+        gap: var(--space-4) var(--space-5);
+        grid-template-columns: repeat(2, minmax(0, 1fr));
         margin-top: var(--space-6);
+        text-align: left;
       }
 
       .family-facts dt {
@@ -106,12 +112,19 @@
         color: var(--ink);
         font-size: 0.95rem;
         font-weight: 700;
+        line-height: 1.35;
         margin: 0;
+        text-wrap: balance;
       }
 
-      .family-facts .band-link {
+      /* The registered state stands where the primary button would. */
+      .family-action-status {
         align-items: center;
+        color: var(--ink);
         display: inline-flex;
+        font-weight: 700;
+        gap: var(--space-2);
+        margin: 0;
         min-height: 2.75rem;
       }
 
@@ -547,6 +560,13 @@
           max-width: 12rem;
         }
 
+        /* However many facts the course has, one row of equal cells. */
+        .family-facts {
+          grid-auto-columns: minmax(0, 1fr);
+          grid-auto-flow: column;
+          grid-template-columns: none;
+        }
+
         /* Two side-by-side option cards: join a live cohort vs learn
            self-paced now, equal height with clear comparison lists. */
         .family-join.has-two {
@@ -628,18 +648,6 @@
           padding-inline: var(--space-4);
         }
 
-        /* Three short facts share one row on a phone; four make two rows of
-           two rather than three and an orphan. */
-        .family-facts {
-          gap: var(--space-3);
-          grid-template-columns: repeat(3, minmax(0, 1fr));
-        }
-
-        .family-facts:has(.spec:nth-child(4)),
-        .family-facts:not(:has(.spec:nth-child(3))) {
-          grid-template-columns: repeat(2, minmax(0, 1fr));
-        }
-
         /* A linked title keeps its 44px target as padding the layout does
            not see, so a one-line title and a wrapped one sit at the same
            distance from the index above and the summary below. */
@@ -689,28 +697,18 @@
             {% comment %}
               One goal per page: the hero carries the single primary action,
               drawn by the same include as the closing panel so the two can
-              never disagree.  The docs live in the facts below, the syllabus
-              is the page itself.
+              never disagree.  The facts below are facts only; the docs link
+              closes the syllabus, which is the page itself.
             {% endcomment %}
             <div class="family-hero-actions">
               {% include "courses/_family_primary_action.html" %}
-              {% if not enrolled_cohort and family_registration or not enrolled_cohort and enroll_cohort %}
-                {% if self_paced_cohort %}
-                  {% url 'cohort' course_family.slug self_paced_cohort.identifier as hero_self_paced_url %}
-                  {% include "core/_button.html" with href=hero_self_paced_url label="Start self-paced now" variant="secondary" %}
-                {% elif materials_on_platform %}
-                  {% include "core/_button.html" with href=materials_url label="Start module 1" variant="secondary" %}
-                {% elif materials_url %}
-                  {% include "core/_button.html" with href=materials_url label="Open on GitHub" variant="secondary" target="_blank" rel="noopener noreferrer" %}
-                {% endif %}
-              {% endif %}
             </div>
           </div>
           <div class="family-hero-art family-course-art">
             {% include "core/_course_illustration.html" with family_slug=course_family.slug only %}
           </div>
         </div>
-        {% if family_facts or family_docs_path %}
+        {% if family_facts %}
           <dl class="spec-strip family-facts" aria-label="Course facts">
             {% for fact in family_facts %}
               <div class="spec">
@@ -718,14 +716,6 @@
                 <dd>{{ fact.value }}</dd>
               </div>
             {% endfor %}
-            {% if family_docs_path %}
-              <div class="spec">
-                <dt class="mono-label">Docs</dt>
-                <dd>
-                  <a class="band-link" href="{{ family_docs_path }}">Course docs</a>
-                </dd>
-              </div>
-            {% endif %}
           </dl>
         {% endif %}
 {% endblock %}
@@ -833,10 +823,10 @@
           <div class="family-join{% if self_paced_cohort or materials_url %} has-two{% endif %}">
             <article class="featured family-register-card family-register-cohort{% if registration_wall_blocked %} has-approval-notice{% endif %}">
               <div class="featured-main">
-                {% if registration_cohort %}
-                  <span class="chip chip-ink">Cohort {{ registration_cohort.identifier }}</span>
-                  {% if registration_cohort.start_date %}
-                    <h3>Join the cohort · starts {{ registration_cohort.start_date|date:"M j, Y" }}</h3>
+                {% if family_offered_cohort %}
+                  <span class="chip chip-ink">Cohort {{ family_offered_cohort.identifier }}</span>
+                  {% if family_offered_cohort.start_date %}
+                    <h3>Join the cohort · starts {{ family_offered_cohort.start_date|date:"M j, Y" }}</h3>
                   {% else %}
                     <h3>Join the live cohort</h3>
                   {% endif %}
@@ -864,12 +854,15 @@
                 {% endif %}
                 {% url 'registration_campaign' family_registration.campaign.slug as family_registration_url %}
                 <div class="featured-actions family-card-actions">
-                  {% if registration_wall_blocked %}
+                  {% if family_action.kind == "registered" %}
+                    <p class="family-action-status" role="status">
+                      <span class="status-dot" aria-hidden="true"></span>
+                      {{ family_action.status }}
+                    </p>
+                  {% elif registration_wall_blocked %}
                     {% include "courses/_registration_approval.html" with registration_campaign=family_registration.campaign %}
-                  {% elif registration_cohort %}
-                    {% include "core/_button.html" with href=family_registration_url label="Register for the "|add:registration_cohort.identifier|add:" cohort" variant="primary" %}
                   {% else %}
-                    {% include "core/_button.html" with href=family_registration_url label="Register interest" variant="primary" %}
+                    {% include "core/_button.html" with href=family_registration_url label=family_register_label variant="primary" %}
                   {% endif %}
                 </div>
               </div>
@@ -943,6 +936,11 @@
               </li>
             {% endfor %}
           </ol>
+          {% if family_docs_path %}
+            <p class="band-more">
+              <a class="band-link" href="{{ family_docs_path }}">Read the course docs →</a>
+            </p>
+          {% endif %}
         </section>
       {% endif %}
 
@@ -1160,15 +1158,17 @@
         </section>
       {% endif %}
 
-      {% if family_registration or self_paced_cohort or materials_url or enrolled_cohort %}
+      {% if family_action %}
         <section class="family-chapter family-close" aria-labelledby="close-heading">
           <div class="panel panel-mint panel-outlined family-close-panel">
             <div>
               <h2 id="close-heading">Ready to start {{ course_family.title }}?</h2>
-              {% if enrolled_cohort %}
-                <p>Jump straight back into your {{ enrolled_cohort.identifier }} cohort workspace.</p>
-              {% elif registration_cohort.start_date %}
-                <p>Cohort {{ registration_cohort.identifier }} starts {{ registration_cohort.start_date|date:"M j, Y" }} — or start learning at your own pace right now.</p>
+              {% if family_action.kind == "continue" %}
+                <p>Jump straight back into your {{ family_action.cohort.identifier }} cohort workspace.</p>
+              {% elif family_action.kind == "registered" %}
+                <p>{{ family_action.status }}. The materials are open now, so you can get a head start.</p>
+              {% elif family_action.asks_to_sign_up and family_next_cohort %}
+                <p>Cohort {{ family_next_cohort.identifier }} starts {{ family_next_cohort.start_date|date:"M j, Y" }} — or start learning at your own pace right now.</p>
               {% elif registration_cohort %}
                 <p>Registration for cohort {{ registration_cohort.identifier }} is open — or start learning at your own pace right now.</p>
               {% elif family_registration %}
@@ -1183,16 +1183,6 @@
             </div>
             <div class="family-close-actions">
               {% include "courses/_family_primary_action.html" %}
-              {% if not enrolled_cohort and family_registration or not enrolled_cohort and enroll_cohort %}
-                {% if self_paced_cohort %}
-                  {% url 'cohort' course_family.slug self_paced_cohort.identifier as close_self_paced_url %}
-                  {% include "core/_button.html" with href=close_self_paced_url label="Start self-paced now" variant="secondary" %}
-                {% elif materials_on_platform %}
-                  {% include "core/_button.html" with href=materials_url label="Start module 1" variant="secondary" %}
-                {% elif materials_url %}
-                  {% include "core/_button.html" with href=materials_url label="Open on GitHub" variant="secondary" target="_blank" rel="noopener noreferrer" %}
-                {% endif %}
-              {% endif %}
             </div>
           </div>
         </section>
