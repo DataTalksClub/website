@@ -41,7 +41,7 @@ class SeoCutoverTests(TestCase):
     def test_command_is_preview_first_audited_idempotent_and_preserves_source_identity(self):
         set_operational_setting(
             key="site.origin.canonical",
-            value="https://prod.datatalks.club",
+            value="https://dev.datatalks.club",
             source="test",
             expected_revision=0,
         )
@@ -64,7 +64,7 @@ class SeoCutoverTests(TestCase):
             },
         )
         call_command("prepare_public_seo", stdout=StringIO())
-        self.assertEqual(get_setting("site.origin.canonical"), "https://prod.datatalks.club")
+        self.assertEqual(get_setting("site.origin.canonical"), "https://dev.datatalks.club")
         row.refresh_from_db()
         self.assertEqual(row.slug, "mentoring.md")
         call_command("prepare_public_seo", apply=True, stdout=StringIO())

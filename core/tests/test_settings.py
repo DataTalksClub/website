@@ -100,10 +100,10 @@ class ProductionSettingsTests(SimpleTestCase):
             {
                 "DTC_ENVIRONMENT": "production",
                 "DATABASE_URL": "postgresql://check:check@127.0.0.1:5432/check",
-                "DJANGO_ALLOWED_HOSTS": "datatalks.club,prod.datatalks.club",
-                "DJANGO_CSRF_TRUSTED_ORIGINS": "https://datatalks.club,https://prod.datatalks.club",
+                "DJANGO_ALLOWED_HOSTS": "datatalks.club,dev.datatalks.club",
+                "DJANGO_CSRF_TRUSTED_ORIGINS": "https://datatalks.club,https://dev.datatalks.club",
                 "DJANGO_SECRET_KEY": secrets.token_urlsafe(64),
-                "CANONICAL_ORIGIN": "https://prod.datatalks.club",
+                "CANONICAL_ORIGIN": "https://dev.datatalks.club",
             }
         )
         command = (
@@ -111,7 +111,7 @@ class ProductionSettingsTests(SimpleTestCase):
             "print(json.dumps([s.CANONICAL_ORIGIN, s.PUBLIC_BASE_URL, "
             "s.COMMUNITY_BASE['SITE_URL']]))"
         )
-        for enabled, domain in (("false", "prod.datatalks.club"), ("true", "datatalks.club")):
+        for enabled, domain in (("false", "dev.datatalks.club"), ("true", "datatalks.club")):
             with self.subTest(enabled=enabled):
                 result = subprocess.run(
                     [sys.executable, "-c", command],

@@ -12,7 +12,6 @@ from website.cutover import ApexCutoverMiddleware, _public_success
     ALLOWED_HOSTS=[
         "datatalks.club",
         "www.datatalks.club",
-        "prod.datatalks.club",
         "dev.datatalks.club",
     ],
     NOINDEX=True,
@@ -26,8 +25,9 @@ class ApexCutoverTests(TestCase):
         response = self.get("/courses")
         self.assertEqual(response.status_code, 200)
         self.assertNotIn("X-Robots-Tag", response)
-        for host in ("prod.datatalks.club", "dev.datatalks.club"):
-            self.assertEqual(self.get("/courses", host)["X-Robots-Tag"], "noindex, nofollow")
+        self.assertEqual(
+            self.get("/courses", "dev.datatalks.club")["X-Robots-Tag"], "noindex, nofollow"
+        )
 
     @override_settings(APEX_CUTOVER_ENABLED=False)
     def test_default_is_still_noindex_and_robots_disallow(self):
@@ -39,7 +39,7 @@ class ApexCutoverTests(TestCase):
         self.assertContains(response, "Sitemap: https://datatalks.club/sitemap.xml")
         self.assertNotContains(response, "Disallow: /\n")
         self.assertEqual(response["X-Content-Type-Options"], "nosniff")
-        self.assertContains(self.get("/robots.txt", "prod.datatalks.club"), "Disallow: /")
+        self.assertContains(self.get("/robots.txt", "dev.datatalks.club"), "Disallow: /")
 
     def test_private_errors_and_sensitive_query_keep_noindex(self):
         for path in ("/accounts/login/", "/missing-page", "/courses?token=opaque"):
@@ -94,7 +94,6 @@ class ApexCutoverTests(TestCase):
 
         for path, host in (
             ("/courses", "www.datatalks.club"),
-            ("/courses", "prod.datatalks.club"),
             ("/courses", "dev.datatalks.club"),
             ("/courses?preview=opaque", "datatalks.club"),
             ("/courses?unknown=1", "datatalks.club"),
@@ -184,10 +183,10 @@ class ApexCutoverTests(TestCase):
 
         with patch.object(page_cache, "cached_response", recording):
             apex = self.get("/")
-            prod = self.get("/", "prod.datatalks.club")
+            dev = self.get("/", "dev.datatalks.club")
         self.assertEqual(hits, [True, True])
         self.assertEqual(apex.status_code, 200)
         self.assertNotIn("X-Robots-Tag", apex)
         self.assertEqual(apex["Cache-Control"], cold["Cache-Control"])
-        self.assertEqual(prod["X-Robots-Tag"], "noindex, nofollow")
-        self.assertNotIn("s-maxage", prod.get("Cache-Control", ""))
+        self.assertEqual(dev["X-Robots-Tag"], "noindex, nofollow")
+        self.assertNotIn("s-maxage", dev.get("Cache-Control", ""))
