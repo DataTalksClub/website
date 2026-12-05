@@ -176,3 +176,55 @@ def confirm_from_token(token: str, now=None):
         user.save(update_fields=list(_FIELDS))
         _push_if_active(user)
     return user
+
+
+# The one switch for a member with no recorded newsletter decision: whether a
+# course or event registration must tick the newsletter box.  Owner ruling
+# 2026-09-02 (signed-in-home.md §8.4 / §13-Q1) keeps it required; spec 04
+# ("marketing consent is never required") says optional.  Flip to False to
+# make the box optional for undecided members.
+UNDECIDED_REGISTRATION_CONSENT_REQUIRED = True
+
+
+def has_newsletter_decision(user) -> bool:
+    """Whether this account already answered the newsletter question.
+
+    Owner direction (2026-12-06): a member who is already subscribed -- or who
+    already said no -- is not asked again when registering for a course or an
+    event, and registering never changes that answer.  An account has a
+    decision when it is subscribed or a confirmation is pending, when it
+    changed the preference itself (``newsletter_preference_changed_at``), or
+    when an earlier course or event registration of its ticked the box.
+
+    Known gap: an unsubscribe applied by the Mailchimp import (``bulk_update``,
+    no stamp) on an account with no ticked registration is indistinguishable
+    from "never asked", so that member still sees the box.
+    """
+
+    if user is None or not getattr(user, "is_authenticated", False):
+        return False
+    if newsletter_state(user) != STATE_OFF:
+        return True
+    if user.newsletter_preference_changed_at is not None:
+        return True
+    from community_base.events.models import EventRegistration
+    from django.db.models import Q
+
+    from courses.models.cohort import CourseRegistration
+
+    email = (user.email or "").strip().lower()
+    identity = Q(user=user)
+    if email:
+        identity |= Q(email_normalized=email)
+    if CourseRegistration.objects.filter(identity, accepted_newsletter=True).exists():
+        return True
+    event_identity = Q(user=user)
+    if email:
+        event_identity |= Q(normalized_email=email)
+    return EventRegistration.objects.filter(event_identity, newsletter_consent=True).exists()
+
+
+def registration_asks_newsletter(user) -> bool:
+    """Whether a registration form shows the newsletter box to this visitor."""
+
+    return not has_newsletter_decision(user)

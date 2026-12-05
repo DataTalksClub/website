@@ -214,6 +214,7 @@ def configure_authenticated_registration_user(form, user):
     form.fields["email"].initial = user.email
     form.fields["email"].disabled = True
     form.fields["email"].help_text = "Using your account email."
+    configure_member_newsletter_field(form, user)
 
     for field_name in PROFILE_OWNED_REGISTRATION_FIELDS:
         form.fields.pop(field_name, None)
@@ -221,6 +222,29 @@ def configure_authenticated_registration_user(form, user):
     for field_name in REGISTRATION_QUESTION_KEYS:
         if field_name not in asked:
             form.fields.pop(field_name, None)
+
+
+def configure_member_newsletter_field(form, user):
+    """The newsletter box: hidden once the member decided, else per the switch.
+
+    Owner direction 2026-12-06: a member who is already subscribed, or who
+    already said no, is not asked again, and registering never changes that
+    answer (``accounts.services.newsletter_consent.has_newsletter_decision``).
+    For a member with no decision the box follows
+    ``UNDECIDED_REGISTRATION_CONSENT_REQUIRED`` (§8.4 owner ruling: required).
+    """
+
+    from accounts.services.newsletter_consent import (
+        UNDECIDED_REGISTRATION_CONSENT_REQUIRED,
+        has_newsletter_decision,
+    )
+
+    if "accepted_newsletter" not in form.fields:
+        return
+    if has_newsletter_decision(user):
+        form.fields.pop("accepted_newsletter")
+        return
+    form.fields["accepted_newsletter"].required = UNDECIDED_REGISTRATION_CONSENT_REQUIRED
 
 
 def apply_profile_to_registration(registration, user):
@@ -451,9 +475,9 @@ class CourseRegistrationForm(forms.ModelForm):
 
     def clean_accepted_newsletter(self):
         accepted_newsletter = self.cleaned_data["accepted_newsletter"]
-        if not accepted_newsletter:
+        if self.fields["accepted_newsletter"].required and not accepted_newsletter:
             raise forms.ValidationError("This field is required.")
-        return accepted_newsletter
+        return bool(accepted_newsletter)
 
     def clean_accepted_nebius_sharing(self):
         accepted_nebius_sharing = self.cleaned_data.get("accepted_nebius_sharing")

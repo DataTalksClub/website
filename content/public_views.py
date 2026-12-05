@@ -751,6 +751,8 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
             "account_ready": viewer.is_authenticated
             and request.session.get(QUICK_ACCOUNT_READY_SESSION_KEY) == str(identity.pk),
             "newsletter_invalid": request.GET.get("registered") == "newsletter_required",
+            "event_asks_newsletter": _event_asks_newsletter(viewer),
+            "newsletter_consent_optional": not _newsletter_consent_required(),
             # Email + password sign-in, next to the providers, as on the
             # login page.
             "inline_password_login": True,
@@ -838,6 +840,22 @@ def podcast_episode_picture(request: HttpRequest, slug: str, route: str) -> Http
     return response
 
 
+def _newsletter_consent_required() -> bool:
+    from accounts.services.newsletter_consent import UNDECIDED_REGISTRATION_CONSENT_REQUIRED
+
+    return UNDECIDED_REGISTRATION_CONSENT_REQUIRED
+
+
+def _event_asks_newsletter(viewer) -> bool:
+    """Whether the signed-in one-click event form shows the newsletter box."""
+
+    if not getattr(viewer, "is_authenticated", False):
+        return True
+    from accounts.services.newsletter_consent import registration_asks_newsletter
+
+    return registration_asks_newsletter(viewer)
+
+
 def event_register(request: HttpRequest, event_id: str, slug: str) -> HttpResponse:
     from community_base.events.models import EventRegistration
     from django.core.exceptions import ValidationError
@@ -867,27 +885,35 @@ def event_register(request: HttpRequest, event_id: str, slug: str) -> HttpRespon
     # address and the name, and the seat is tied to the account.  Everyone else
     # posts the one-off email form.
     #
-    # Registering means agreeing to the newsletter: the email form always asks,
-    # and the one-click form asks only an account that is not subscribed (an
-    # account's subscription is its consent on record, so its registration does
-    # not record a second one).
+    # The newsletter question: the email form always asks, and the one-click
+    # form asks only an account with no recorded decision
+    # (``registration_asks_newsletter``, owner direction 2026-12-06): a member
+    # already subscribed, or one who already said no, is not asked and their
+    # answer never changes here.  Whether the box must be ticked follows the
+    # one switch ``UNDECIDED_REGISTRATION_CONSENT_REQUIRED``.
+    from accounts.services.newsletter_consent import (
+        UNDECIDED_REGISTRATION_CONSENT_REQUIRED,
+        registration_asks_newsletter,
+    )
+
     account = request.user if request.user.is_authenticated and request.user.email else None
     agreed = request.POST.get("newsletter_consent") in {"on", "true", "1", "yes"}
     if account is not None:
         email = account.email.strip()
         display_name = (account.get_full_name() or account.username).strip()[:200]
-        consent_required = not account.newsletter_subscribed
+        asked = registration_asks_newsletter(account)
     else:
         email = str(request.POST.get("email") or "").strip()
         display_name = str(request.POST.get("display_name") or "").strip()[:200]
-        consent_required = True
+        asked = True
     normalized_email = email.lower()
     try:
         validate_email(normalized_email)
     except ValidationError:
         return redirect(f"{canonical}?registered=invalid_email")
-    if consent_required and not agreed:
+    if asked and UNDECIDED_REGISTRATION_CONSENT_REQUIRED and not agreed:
         return redirect(f"{canonical}?registered=newsletter_required")
+    consent_required = asked and agreed
     newsletter_consent: bool | None = True if consent_required else None
     consent_version = settings.EVENT_NEWSLETTER_CONSENT_VERSION if consent_required else ""
     if account is not None and consent_required:
