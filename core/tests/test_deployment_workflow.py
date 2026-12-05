@@ -208,7 +208,9 @@ HISTORICAL_WORKFLOW_SHA256 = "d6730d36c41866adcfd933ef733132e26ea67d292ddd0334ca
 # mypy (configuration only, no dependency change).
 # The signed-in Studio redirect-loop fix enrolls its regression tests in
 # strict mypy (configuration only, no dependency change).
-STUDIO_COURSES_PYPROJECT_SHA256 = "be99bf769c0c6723018f51a337bd8c8e6d9b4c448367fad3da2488b031cacc63"
+# The pre-push gate modules (scripts.prepush_gate, scripts.install_git_hooks) enroll in
+# strict mypy (configuration only, no dependency change).
+STUDIO_COURSES_PYPROJECT_SHA256 = "473accd36b0aa69af59542e9e969027fa4329434fd086015b503f098147bd35b"
 # Issue #456's cb v0.5.28 pin bump moved the lock one advisory step
 # (urllib3 2.7.0 -> 2.8.0). Issue #462's v0.5.29 pin bump changes only the
 # community-base entry (tag and commit 22d5fcd0); the reviewed remediation
