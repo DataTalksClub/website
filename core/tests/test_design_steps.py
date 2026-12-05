@@ -152,6 +152,22 @@ class NumberedStepsContractTests(SimpleTestCase):
         ]
         self.assertEqual(found, [])
 
+    def test_the_badge_is_the_shared_drawn_step_badge(self):
+        """One badge rule: the steps list draws the stage card's hand-drawn disc."""
+        css = (ROOT / DESIGN_SYSTEM).read_text(encoding="utf-8")
+        start = css.index("\n      .step-number,\n      .steps-badge {")
+        shared = css[start : css.index("}", start)]
+        self.assertIn("border: var(--border-strong);", shared)
+        self.assertIn("border-radius: var(--drawn-circle);", shared)
+        own = re.search(r"[^,]\n      \.steps-badge \{([^}]*)\}", css).group(1)
+        self.assertNotIn("border-radius", own)
+        self.assertNotIn("height", own)
+        for variant in ("--drawn-circle-b", "--drawn-circle-c"):
+            self.assertRegex(
+                css,
+                r"\.steps-item:nth-child\([^)]*\) > \.steps-badge \{\s*border-radius: var\(" + variant,
+            )
+
     def test_the_tag_renders_a_real_ordered_list(self):
         html = Template(
             "{% load steps %}{% steps heading_level=4 %}"

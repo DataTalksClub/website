@@ -1000,9 +1000,13 @@ component: the `<ol>` that `templates/core/_steps.html` draws, styled once in th
 seven hand-made versions (heavy ink rules over a green mono "01", drawn discs on
 cards, "01" rows behind a rule, numbered lines in a card).
 
-**Shape.** Each step is a small round badge (a `1.75rem` `--radius-pill` disc,
-`--indigo-soft` fill, ink digit, tabular numerals, plain "1" never "01"), the step
-title on the badge's line, and the body directly under the title. No line
+**Shape.** Each step is the site's drawn step badge: a `--step-badge-size` (`2.1rem`)
+mark with the `--border-strong` ink outline on a lopsided `--drawn-circle` radius,
+turning through `--drawn-circle` / `-b` / `-c` by position so neighbours never repeat
+one shape. The list fills it `--indigo-soft` with an ink digit (tabular numerals, plain
+"1" never "01"). It is one CSS rule with the stage card's `.step-number`
+(`.step-number, .steps-badge` in `_design_system.html`), never a second copy. The step
+title sits on the badge's line and the body directly under the title. No line
 connects the steps, stacked or in a row: the numbers carry the order (owner,
 2026-12-03). There is no heavy ink rule (that weight
 belongs to calls to action), no mono caps index and no eyebrow.

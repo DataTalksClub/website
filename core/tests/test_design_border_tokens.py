@@ -330,5 +330,6 @@ class BorderTokenTests(SimpleTestCase):
                 block = text[start : text.index("}", start)]
                 self.assertIn("border: var(--border-soft);", block)
         partial = (ROOT / "templates/core/_design_system.html").read_text(encoding="utf-8")
-        start = partial.index("\n      .step-number {")
+        # One drawn badge rule for the stage card and the numbered-steps list.
+        start = partial.index("\n      .step-number,\n      .steps-badge {")
         self.assertIn("var(--border-strong)", partial[start : partial.index("}", start)])

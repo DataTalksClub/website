@@ -153,6 +153,9 @@ Rules for editing:
         --drawn-circle: 50% 44% 55% 46%;
         --drawn-circle-b: 46% 55% 44% 50%;
         --drawn-circle-c: 55% 46% 50% 44%;
+        /* The drawn step badge's diameter, shared by `.step-number` and
+           `.steps-badge` (and the steps list's title alignment). */
+        --step-badge-size: 2.1rem;
         --field-edge: color-mix(in srgb, var(--line) 52%, var(--card));
         /* Extended tokens introduced with the 6-series pages (courses, course
            detail, events, podcast).  The mono face carries machine-flavoured
@@ -4333,27 +4336,36 @@ Rules for editing:
         padding-top: 0.15rem;
       }
 
-      /* Numbered step disc (the homepage climb; modules use .module-number). */
-      /* The step disc is drawn, not struck: a lopsided radius rather than a true
-         circle, so it reads as a mark someone made by hand next to a drawing
-         that was.  The value is the 4a mockup's own (`50% 44% 55% 46%`), which
-         the final sheet dropped for a perfect circle.
+      /* Numbered step badge: the one badge rule behind every numbered step on
+         the site -- the stage card's `.step-number` (homepage climb, course
+         family journey) and the numbered-steps list's `.steps-badge`
+         (core/_steps.html).  Modules use .module-number.
+
+         The badge is drawn, not struck: an ink outline on a lopsided radius
+         rather than a true circle, so it reads as a mark someone made by hand
+         next to a drawing that was.  The value is the 4a mockup's own
+         (`50% 44% 55% 46%`), which the final sheet dropped for a perfect
+         circle.
 
          Each step is given its own rotation of that radius.  One shared value
          repeated three times down a column stops looking hand-drawn and starts
          looking like a repeated asset — the wobble has to differ for the effect
-         to survive being seen three times at once. */
-      .step-number {
+         to survive being seen three times at once.  The stage card picks its
+         rotation with `.step-number-2` / `.step-number-3`; the steps list
+         rotates by position (see "numbered steps" below). */
+      .step-number,
+      .steps-badge {
         align-items: center;
         border: var(--border-strong);
         border-radius: var(--drawn-circle);
         display: inline-flex;
         flex: none;
         font-size: 0.8rem;
+        font-variant-numeric: tabular-nums;
         font-weight: 700;
-        height: 2.1rem;
+        height: var(--step-badge-size);
         justify-content: center;
-        width: 2.1rem;
+        width: var(--step-badge-size);
       }
 
       .step-number-2 {
@@ -4573,7 +4585,7 @@ Rules for editing:
       }
 
       .steps {
-        --steps-badge: 1.75rem;
+        --steps-badge: var(--step-badge-size);
         --steps-gap: var(--space-5);
         display: grid;
         gap: var(--steps-gap);
@@ -4593,20 +4605,24 @@ Rules for editing:
         row-gap: var(--space-1);
       }
 
+      /* The badge is the shared drawn step badge (`.step-number, .steps-badge`
+         above): this rule only seats it and gives it the list's lavender fill.
+         Its wobble turns with the step's position, the same three rotations
+         the stage card uses, so a row of four never repeats one shape side by
+         side. */
       .steps-badge {
-        align-items: center;
         background: var(--indigo-soft);
-        border-radius: var(--radius-pill);
         color: var(--ink);
-        display: inline-flex;
-        font-size: 0.85rem;
-        font-variant-numeric: tabular-nums;
-        font-weight: 700;
         grid-column: 1;
         grid-row: 1;
-        height: var(--steps-badge);
-        justify-content: center;
-        width: var(--steps-badge);
+      }
+
+      .steps-item:nth-child(3n + 2) > .steps-badge {
+        border-radius: var(--drawn-circle-b);
+      }
+
+      .steps-item:nth-child(3n) > .steps-badge {
+        border-radius: var(--drawn-circle-c);
       }
 
       /* The title's first line is centred on the badge, so a title that

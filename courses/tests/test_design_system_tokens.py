@@ -72,6 +72,8 @@ THEME_NEUTRAL_TOKENS = {
     "--space-card",
     "--space-section",
     "--space-band",
+    # The drawn step badge's diameter: a size, not a colour.
+    "--step-badge-size",
     # One date-column width for every timeline: a measure, not a colour.
     "--timeline-day-col",
 }
