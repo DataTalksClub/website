@@ -6,6 +6,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from courses.models import (
+    ProjectRepoEnrichment,
     Course,
     CourseRegistration,
     DeliveryMode,
@@ -828,6 +829,30 @@ class CourseFamilyProjectGalleryTests(TestCase):
         self.assertNotIn("status-pill", section)
         self.assertNotIn(">Passed<", section)
         self.assertNotIn(">Not passed<", section)
+
+    def enrich(self, submission, **fields):
+        repo = submission.github_link.removeprefix("https://github.com/")
+        defaults = {"card_summary": "Batch pipeline for taxi trips.", "confidence": "high"}
+        return ProjectRepoEnrichment.objects.create(
+            repo=repo, repo_lower=repo.lower(), **{**defaults, **fields}
+        )
+
+    def test_a_card_shows_the_enrichment_summary_as_a_clamped_line(self):
+        self.enrich(self.add_submission())
+
+        section = self.proof_section(self.client.get(self.url))
+
+        self.assertIn('<p class="archive-summary">Batch pipeline for taxi trips.</p>', section)
+
+    def test_an_ungrounded_or_missing_enrichment_draws_no_summary(self):
+        self.enrich(self.add_submission(), confidence="low")
+        self.enrich(self.add_submission(), confidence="baseline")
+        self.add_submission()
+
+        section = self.proof_section(self.client.get(self.url))
+
+        self.assertIn("gallery-repo-3", section)
+        self.assertNotIn("archive-summary", section)
 
     def test_a_family_with_no_real_submissions_hides_the_gallery_gracefully(self):
         self.add_submission(volunteer=True)

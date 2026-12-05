@@ -284,7 +284,7 @@ def _apply_filters(submissions, filters):
     return submissions.order_by(*submissions.query.order_by, "pk")
 
 
-def _decorate_rows(submissions, family=None, cohort=None, project=None):
+def decorate_gallery_rows(submissions, family=None, cohort=None, project=None):
     slugs: dict[str, ProjectRepoEnrichment | None] = {}
     for submission in submissions:
         submission.cohort = cohort or submission.project.course
@@ -469,7 +469,7 @@ def project_gallery_view(
             }
         )
 
-    _decorate_rows(submissions_page.object_list, family, cohort, project)
+    decorate_gallery_rows(submissions_page.object_list, family, cohort, project)
     query = ""
     if filters.is_valid():
         query = urlencode(

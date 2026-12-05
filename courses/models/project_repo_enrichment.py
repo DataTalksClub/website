@@ -74,5 +74,17 @@ class ProjectRepoEnrichment(models.Model):
         return self.repo
 
     @property
+    def public_summary(self) -> str:
+        """The one-line "what it does" a project card may show, or "".
+
+        A repository that is gone, or a write-up the analysis could not ground
+        (``low``) or only templated (``baseline``), shows no summary.
+        """
+
+        if self.is_unavailable or self.confidence in {"low", "baseline"}:
+            return ""
+        return self.card_summary
+
+    @property
     def topic_list(self) -> list[str]:
         return [topic for topic in self.topics.split(",") if topic]

@@ -64,7 +64,7 @@ from courses.views.family_primary_action import (
 )
 from courses.views.project_gallery_groups import family_project_submissions
 from courses.views.registration_marketing import registration_marketing
-from courses.views.site_project_gallery import _repository_identity
+from courses.views.site_project_gallery import decorate_gallery_rows
 from courses.views.url_utils import get_cohort_or_404
 
 
@@ -734,14 +734,11 @@ def course_family_page_context(family: Course, user) -> dict:
         gallery_submissions = list(
             family_submissions.filter(passed=True)[:FAMILY_GALLERY_PREVIEW_LIMIT]
         )
+        # The same decoration the full gallery applies: the cohort alias, the
+        # repository identity (following a rename) and its enrichment row,
+        # whose short "what it does" line the card shows.
+        decorate_gallery_rows(gallery_submissions, family)
         for submission in gallery_submissions:
-            # ``Project.course`` is the submission's cohort (confusingly
-            # named; see courses/models/project.py) -- alias it as
-            # ``.cohort`` the same way the full family/site galleries do.
-            submission.cohort = submission.project.course
-            submission.repository_label, submission.repository_url = _repository_identity(
-                submission.github_link
-            )
             # The card names the repository itself -- not the host, the
             # owner (the byline names the learner) or a /tree/<branch> path.
             submission.repository_label = repository_name(submission.repository_label)
