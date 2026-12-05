@@ -53,19 +53,15 @@ def inspect_webp(path: Path) -> list[str]:
                 )
             if hue_range > 30.0:
                 issues.append(
-                    f"{path.name}: inconsistent green hue across elements (R-B p95-p5={hue_range:.1f} > 30.0)"
+                    f"{path.name}: inconsistent green hue across elements "
+                    f"(R-B p95-p5={hue_range:.1f} > 30.0)"
                 )
 
     # Light-mode illustrations must use crisp neutral white (#ffffff) for heads,
     # whiteboards, and cards — never warm cream (#f4f1ea), which is dark-mode only.
     if not path.name.endswith("-dark.webp"):
         white_mask = (
-            (a > 245)
-            & (r > 230)
-            & (g > 225)
-            & (b > 205)
-            & (np.abs(r - g) < 12)
-            & ((r - b) > -8)
+            (a > 245) & (r > 230) & (g > 225) & (b > 205) & (np.abs(r - g) < 12) & ((r - b) > -8)
         )
         if white_mask.sum() > 200:
             eroded_w = (
@@ -114,7 +110,10 @@ def main() -> int:
             print(f"FAIL: {issue}")
         return 1
 
-    print(f"OK: {len(paths)} illustration WebP files passed lossless, chroma-spill, fill-noise, and green-hue checks.")
+    print(
+        f"OK: {len(paths)} illustration WebP files passed lossless, chroma-spill, "
+        "fill-noise, and green-hue checks."
+    )
     return 0
 
 
