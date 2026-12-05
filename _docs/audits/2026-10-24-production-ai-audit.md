@@ -6,7 +6,7 @@ Website issue #469 mirrors primary CMP intake f663f70a (website intake bf2371c4)
 
 On 2026-10-24 the apex `datatalks.club` answers both `/courses/` and
 `/courses/production-ai-agents-generative-media/` with an S3 404 through CloudFront.
-The replacement Django host `datatalks.club` answers the family and 2026
+The replacement Django host `prod.datatalks.club` answers the family and 2026
 cohort with 200; its slashed family alias permanently redirects to the slashless
 canonical page. The application routes exist and the replacement production
 database has published course rows. The apex is still serving the legacy static
