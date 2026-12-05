@@ -110,7 +110,7 @@ def home(request: HttpRequest):
     # An empty catalogue is a normal state, not a failure: content arrives by
     # ingest, and a database that has not been ingested yet still has a homepage.
     # The template drops the panel whose record is missing.
-    article = next(iter(catalogue.articles()), None)
+    article = catalogue.home_article()
     podcast = next(iter(ordered_podcasts()), None)
     # The tiles draw the event picture's top in HTML (`public/_event_art.html`)
     # from fields every event record already carries.

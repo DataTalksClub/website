@@ -138,6 +138,7 @@ class ArticlesParser:
             # recovery and stays with the pinned-corpus gates, not here.
             "faq": faq,
             "sponsor": self._sponsor(metadata.get("sponsor"), relative),
+            "show_on_home": self._show_on_home(metadata.get("show_on_home"), relative),
             "image_source": builder._string(
                 metadata.get("image"), field="article image", maximum=500, optional=True
             ),
@@ -220,6 +221,21 @@ class ArticlesParser:
             if not (checkout.root / path).is_file():
                 base.fail("article preview file missing", source_path)
         return value, social
+
+    @staticmethod
+    def _show_on_home(value, source_path: str) -> bool:
+        """The optional frontmatter ``show_on_home:`` flag; an article is shown by default.
+
+        ``show_on_home: false`` keeps an article out of the homepage's latest-article
+        slot (a sales page for sponsors, say) and nowhere else: the blog, feeds,
+        sitemap, search and the article page are unaffected.
+        """
+
+        if value is None:
+            return True
+        if not isinstance(value, bool):
+            base.fail("article show_on_home rejected", source_path)
+        return value
 
     @staticmethod
     def _sponsor(value, source_path: str) -> dict[str, str] | None:

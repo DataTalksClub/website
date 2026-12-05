@@ -433,6 +433,12 @@ def articles() -> tuple[Record, ...]:
     return records("article")
 
 
+def home_article() -> Record | None:
+    """The newest article an editor has not kept off the homepage, or ``None``."""
+
+    return next((a for a in articles() if a.get("show_on_home", True)), None)
+
+
 def article(slug: str) -> Record | None:
     """One article, or ``None`` when the catalogue does not publish it."""
 

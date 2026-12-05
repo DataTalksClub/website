@@ -419,6 +419,16 @@ class ArticlesParserTests(_CheckoutCase):
         )
         self.assertIsNone(self._discover_one(_article_markdown())["sponsor"])
 
+    def test_frontmatter_show_on_home_defaults_to_shown_and_false_hides(self) -> None:
+        self.assertIs(self._discover_one(_article_markdown())["show_on_home"], True)
+        hidden = _article_markdown().replace("---\n", "---\nshow_on_home: false\n", 1)
+        self.assertIs(self._discover_one(hidden)["show_on_home"], False)
+        shown = _article_markdown().replace("---\n", "---\nshow_on_home: true\n", 1)
+        self.assertIs(self._discover_one(shown)["show_on_home"], True)
+        wrong = _article_markdown().replace("---\n", "---\nshow_on_home: nope\n", 1)
+        with self.assertRaises(ContentParserError):
+            self._discover_one(wrong)
+
     def test_frontmatter_preview_names_the_thumbnail_and_derives_the_social_card(self) -> None:
         parser = get_parser("article")
         markdown = _article_markdown().replace(

@@ -1216,3 +1216,56 @@ class ClubOrganizationEverywhereTests(TestCase):
     def test_the_homepage_and_events_pages_are_checked(self) -> None:
         for path in ("/", "/events"):
             self.assertEqual(Client().get(path, follow=True).status_code, 200, path)
+
+
+class HomepageLatestArticleTests(TestCase):
+    """The latest-article slot skips articles an editor kept off the homepage."""
+
+    def _set_shown(self, slug: str, shown: bool) -> None:
+        from content.models import SyncedDocument
+
+        row = SyncedDocument.objects.get(content_kind="article", slug=slug)
+        row.record = {**row.record, "show_on_home": shown}
+        row.save()
+
+    def _hide_every_article(self) -> None:
+        from content.models import SyncedDocument
+
+        for row in SyncedDocument.objects.filter(content_kind="article"):
+            row.record = {**row.record, "show_on_home": False}
+            row.save()
+
+    def test_a_hidden_newest_article_gives_way_to_the_next_one(self) -> None:
+        from content import catalogue
+
+        newest, following = catalogue.articles()[:2]
+        self.assertEqual(catalogue.home_article()["slug"], newest["slug"])
+
+        self._set_shown(newest["slug"], False)
+
+        self.assertEqual(catalogue.home_article()["slug"], following["slug"])
+        response = self.client.get(reverse("home"))
+        self.assertEqual(response.context["article"]["slug"], following["slug"])
+        self.assertNotContains(response, newest["public_path"])
+        self.assertContains(response, following["public_path"])
+
+    def test_the_blog_still_lists_the_hidden_article(self) -> None:
+        from content import catalogue
+
+        newest = catalogue.articles()[0]
+        self._set_shown(newest["slug"], False)
+
+        response = self.client.get(reverse("articles"))
+
+        self.assertContains(response, newest["public_path"])
+
+    def test_no_card_is_drawn_when_every_article_is_hidden(self) -> None:
+        from content import catalogue
+
+        self._hide_every_article()
+
+        self.assertIsNone(catalogue.home_article())
+        response = self.client.get(reverse("home"))
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(response.context["article"])
+        self.assertNotContains(response, 'class="record-row')
