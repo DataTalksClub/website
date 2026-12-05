@@ -59,7 +59,6 @@ import json
 import sys
 from collections import Counter
 from datetime import UTC, datetime
-from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -67,6 +66,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from scripts.prod.academy_backend_export import BackendExportError, read_items  # noqa: E402
 from scripts.prod.target import add_target_arguments, configure_target  # noqa: E402
 
 SYNC_MODEL = "one-time"
@@ -83,52 +83,6 @@ class AcademySignupsImportError(RuntimeError):
 
 
 # --- reading the export -----------------------------------------------------------
-
-
-def _plain(value: Any) -> Any:
-    """A DynamoDB typed attribute value as plain JSON; plain values pass through."""
-
-    if isinstance(value, dict) and len(value) == 1:
-        (kind, inner), *_ = value.items()
-        if kind in ("S", "B"):
-            return inner
-        if kind == "N":
-            number = Decimal(str(inner))
-            return int(number) if number == number.to_integral_value() else float(number)
-        if kind == "BOOL":
-            return bool(inner)
-        if kind == "NULL":
-            return None
-        if kind in ("SS", "NS", "BS"):
-            return [_plain({kind[0]: item}) for item in inner]
-        if kind == "L":
-            return [_plain(item) for item in inner]
-        if kind == "M":
-            return {key: _plain(item) for key, item in inner.items()}
-    if isinstance(value, dict):
-        return {key: _plain(item) for key, item in value.items()}
-    return value
-
-
-def read_items(path: Path) -> list[dict[str, Any]]:
-    try:
-        text = path.read_text(encoding="utf-8")
-    except OSError as error:
-        raise AcademySignupsImportError("signups_unreadable") from error
-    stripped = text.lstrip()
-    try:
-        if stripped.startswith("{") and '"Items"' in stripped[:2000]:
-            document = json.loads(stripped)
-            rows = document.get("Items") if isinstance(document, dict) else None
-        elif stripped.startswith("["):
-            rows = json.loads(stripped)
-        else:
-            rows = [json.loads(line) for line in text.splitlines() if line.strip()]
-    except json.JSONDecodeError as error:
-        raise AcademySignupsImportError("signups_not_json") from error
-    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
-        raise AcademySignupsImportError("signups_not_a_list_of_objects")
-    return [_plain(row) for row in rows]
 
 
 def _flag(value: object) -> bool:
@@ -225,7 +179,10 @@ def run(*, signups: Path, apply: bool) -> dict[str, Any]:
     from academy.models import AcademySignup
     from content import catalogue
 
-    items = read_items(signups)
+    try:
+        items = read_items(signups)
+    except BackendExportError as error:
+        raise AcademySignupsImportError(str(error)) from error
     pages = catalogue.academy_pages()
     programs = {str(item["slug"]) for item in presentation.programs(pages)}
     sessions_page = presentation.sessions_page_of(pages)
@@ -264,7 +221,8 @@ def run(*, signups: Path, apply: bool) -> dict[str, Any]:
                     else:
                         report["already_present"] += 1
                     continue
-                answers = item.get("answers") if isinstance(item.get("answers"), dict) else {}
+                raw_answers = item.get("answers")
+                answers: dict[str, Any] = raw_answers if isinstance(raw_answers, dict) else {}
                 lang = _text(item.get("lang"), 40)
                 AcademySignup.objects.create(
                     **request,

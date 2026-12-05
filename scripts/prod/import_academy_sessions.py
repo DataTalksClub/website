@@ -108,6 +108,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from scripts.prod.academy_backend_export import BackendExportError, read_items  # noqa: E402
 from scripts.prod.target import add_target_arguments, configure_target  # noqa: E402
 
 SYNC_MODEL = "one-time"
@@ -120,6 +121,9 @@ ACADEMY_SESSIONS_HOSTS = frozenset({"datatalks.club", "www.datatalks.club"})
 ACADEMY_SESSIONS_PATH = "/academy/sessions/"
 #: ``acquisition_metadata["source"]`` on every registration this writes.
 REGISTRATION_SOURCE = "academy-sessions"
+#: The backend's sort key of a session signup; other items in a full scan are
+#: waitlist, syllabus or page-view rows (``import_academy_signups``).
+SESSION_SIGNUP_SORT_KEY = "SOURCE#layoff_proof"
 
 
 class AcademySessionsImportError(RuntimeError):
@@ -185,23 +189,19 @@ def is_academy_sessions_link(url: object) -> bool:
 
 
 def read_signups(path: Path) -> list[dict[str, Any]]:
-    """The export's rows, as a JSON array or JSON Lines; nothing is echoed back."""
+    """The export's session-signup rows; nothing is echoed back.
+
+    A plain JSON array or JSON Lines of session signups, or a full ``aws
+    dynamodb scan`` of the table (typed values are flattened), of which only
+    the ``sk = SOURCE#layoff_proof`` items are session signups.
+    """
 
     try:
-        text = path.read_text(encoding="utf-8")
-    except OSError as error:
-        raise AcademySessionsImportError("signups_unreadable") from error
-    stripped = text.lstrip()
-    try:
-        if stripped.startswith("["):
-            rows = json.loads(stripped)
-        else:
-            rows = [json.loads(line) for line in text.splitlines() if line.strip()]
-    except json.JSONDecodeError as error:
-        raise AcademySessionsImportError("signups_not_json") from error
-    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
-        raise AcademySessionsImportError("signups_not_a_list_of_objects")
-    return rows
+        rows = read_items(path)
+    except BackendExportError as error:
+        raise AcademySessionsImportError(str(error)) from error
+    session_key = SESSION_SIGNUP_SORT_KEY
+    return [row for row in rows if row.get("sk", session_key) == session_key]
 
 
 def _instant(value: object) -> datetime | None:

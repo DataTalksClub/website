@@ -186,6 +186,37 @@ class AcademySessionsImportTests(TestCase):
         )
         self.assertEqual(EventRegistration.objects.filter(event=self.three).count(), 2)
 
+    def test_a_full_typed_table_scan_reads_only_the_session_signups(self) -> None:
+        path = self.directory / "scan.json"
+        path.write_text(
+            json.dumps(
+                {
+                    "Items": [
+                        {
+                            "pk": {"S": "SIGNUP#ada@example.invalid"},
+                            "sk": {"S": "SOURCE#layoff_proof"},
+                            "email": {"S": "ada@example.invalid"},
+                            "sessions": {"L": [{"S": "session-2"}]},
+                            "confirmed": {"BOOL": True},
+                            "is_test": {"BOOL": False},
+                        },
+                        {
+                            "pk": {"S": "SIGNUP#wait@example.invalid"},
+                            "sk": {"S": "TRACK#ai-engineering"},
+                            "email": {"S": "wait@example.invalid"},
+                            "sessions": {"L": [{"S": "session-2"}]},
+                            "confirmed": {"BOOL": True},
+                        },
+                    ],
+                    "Count": 2,
+                }
+            ),
+            encoding="utf-8",
+        )
+        report = entry_point.run(signups=path, apply=True)
+        self.assertEqual(report.signup_rows, 1)
+        self.assertEqual(report.registrations_created, {"session-2": 1})
+
     def test_it_is_a_typed_dry_run_first_operator_command(self) -> None:
         args = entry_point._parser().parse_args(["--database", ".tmp/x.sqlite3"])
         self.assertFalse(args.apply)

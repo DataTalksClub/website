@@ -230,7 +230,13 @@ SCRIPT_COMMAND_EXCLUSIONS: dict[str, str] = {
 # `event_pictures` looks up the picture every created event must carry in the
 # directory those entry points are pointed at.
 LIBRARY_MODULES = frozenset(
-    {"event_pictures", "identity_manifest", "registrant_import", "reviewed_release"}
+    {
+        "academy_backend_export",
+        "event_pictures",
+        "identity_manifest",
+        "registrant_import",
+        "reviewed_release",
+    }
 )
 
 __all__ = [
