@@ -59,7 +59,7 @@ class DevelopmentTargetCoherenceTests(SimpleTestCase):
             if not target.retired and target.hostname != PRODUCTION_APEX
         }
         self.assertEqual(REMOTE_HOSTS, PERMITTED_DEVELOPMENT_HOSTNAMES | deployable)
-        self.assertIn(SELECTED_TARGET.hostname, REMOTE_HOSTS)
+        self.assertNotIn(PRODUCTION_APEX, REMOTE_HOSTS)
 
     def test_remote_test_policy_classifies_every_host_explicitly(self) -> None:
         # CI-05: adding a deployment target must not silently grant it remote
