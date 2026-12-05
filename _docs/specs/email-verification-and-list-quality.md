@@ -57,13 +57,30 @@ evidence record.
 - Social sign-in where the provider marks that exact address verified (the
   rule `ConsolidatingSocialAccountAdapter` already applies).
 - CMP: an allauth `EmailAddress` row CMP had marked verified, or a CMP
-  registration whose `email_confirmed` came from a click. Not the 2026-10-24
-  CMP backfill that set `email_confirmed` on the 2026-08-25 bulk import
-  (19,862 addresses; see [email audience merge](../architecture/email-audience-merge.md)):
-  that was a data fix, not a click, so those addresses start as `assumed`
-  unless other evidence exists (open question 2).
+  registration confirmed by a real click. The rule for CMP registrations is
+  below.
 - A click on a recipient-specific tokenized link in any email we sent
   (newsletter or course). The link proves the mail reached that mailbox.
+
+### CMP contacts (owner decision 2026-12-06)
+
+Every CMP registration has `email_confirmation_confirmed_at` set, but most of
+those stamps come from CMP's 2026-10-24 backfill, which marked every
+registration made before address confirmation existed. Counts from the
+2026-12-05 CMP export (read-only):
+
+| `email_confirmation_confirmed_at` | Registrations | Distinct addresses | State |
+| --- | --- | --- | --- |
+| 2026-10-24 18:52 (the backfill run) | 37,969 | ~34,100 | `assumed`, asked to confirm |
+| after 2026-10-24 19:10 (real clicks) | 7,057 | ~5,031 | `verified` |
+
+Rule: a CMP registration counts as verification only when its confirmation
+time is after the backfill window (2026-10-24 18:52–19:10). A backfill stamp
+is not evidence. An address with both kinds of row is `verified`. An address
+that has only backfill-stamped rows is `assumed` unless other evidence above
+applies (a social sign-in, for example). This includes the whole 2026-08-25
+bulk import (19,862 addresses; see
+[email audience merge](../architecture/email-audience-merge.md)).
 
 Not evidence: a bare anonymous visit; a signed-in session alone when the
 account's address is itself unverified; an open pixel (Apple Mail Privacy
@@ -194,6 +211,12 @@ An address is removed by the sunset step only when all of these hold:
   days. Those people get course mail anyway, and the registration
   confirmation verifies them.
 
+The two tiers stay the proposal for now. On 2026-12-06 the owner was offered
+a simpler single rule instead: remove an address that never confirmed and has
+no click in the last 6 months (opens don't count), with the same cohort
+exemption, in one sunset step after the final notice. That choice is pending
+(open question 1).
+
 ### What "removed" means
 
 - In Relay: the `dtc` newsletter subscription becomes `unsubscribed` with the
@@ -214,7 +237,8 @@ An address is removed by the sunset step only when all of these hold:
 
 Reported weekly as counts only, never addresses:
 
-- Addresses by state and by source (Mailchimp, CMP, CMP bulk import, site,
+- Addresses by state and by source (Mailchimp, CMP click-confirmed, CMP
+  backfill-only, site,
   Luma), and how many moved to `verified` that week, split by method (silent,
   in-mail prompt, site prompt, campaign 1/2/3).
 - For the newsletter: delivered, unique open rate, unique click rate (the
@@ -305,7 +329,7 @@ The confirm button is a large, high-contrast button, like Mailchimp's
 | 4 | §19, §21, spec 05: "Legacy/imported contacts bypass this sequence"; `slack_access` requires a verified address for everyone | Reads as if legacy contacts skip verification for Slack | Already superseded by [Slack invite approval](slack-invite-approval.md), which requires a verified address. "Bypass" now means only that an import never triggers verification or Slack emails by itself. An assumed account sees the confirm prompt on the Slack page. Code and spec agree. |
 | 5 | §21: "an identifiable logged-in interaction" upgrades legacy -> verified | A session on an account whose address is unverified proves nothing about the mailbox | Counts only when the signed-in account holds that exact address verified (provider-verified social sign-in or a completed confirmation). |
 | 6 | Audience merge import writes `verified=true` for every subscribed row | Relay can't tell assumed from verified | Tag `verify-assumed` from the evidence. `verified_at` keeps meaning "sendable". |
-| 7 | Owner rule 2 ("CMP-verified: don't ask again"), #472 "data migration preserves existing registrations/accounts as confirmed/verified where applicable" | CMP's `email_confirmed` on the 2026-08-25 bulk import is a 2026-10-24 backfill, not a click | CMP evidence counts when it came from a click or a CMP-verified allauth row. Bulk-import-only addresses start as `assumed` (open question 2). |
+| 7 | Owner rule 2 ("CMP-verified: don't ask again"), #472 "data migration preserves existing registrations/accounts as confirmed/verified where applicable" | CMP's confirmation stamp on every registration made before 2026-10-24 (37,969 rows, ~34,100 addresses, including the 2026-08-25 bulk import) is the backfill, not a click | Owner decision 2026-12-06: only confirmations after the backfill window count (7,057 rows, ~5,031 addresses → `verified`). Backfill-only addresses are `assumed`. |
 | 8 | CMP learner import synthesizes `verified=True` `EmailAddress` rows for accounts with none (4 accounts at import time) | Verification without evidence | Kept for the reconciliation gate. The inventory reports them, and they get the prompt if Relay holds them as assumed. |
 | 9 | `MAIL_VERIFY_EMAIL_URL_BUILDER` and the footer slot in `email.html` | Both exist only for the transitional `ses_local` backend. Production sends through the `relay` backend, so wiring the builder alone changes nothing in production. | The verify link is resolved at send time in the worker for the Relay backend too (a community-base change), and Relay renders it for campaigns it sends itself. |
 | 10 | `accounts/services/email_verification.py` docstring and #472 body say `ACCOUNT_EMAIL_VERIFICATION` is `"none"` | It is `"mandatory"` | Docs fix during implementation. |
@@ -366,11 +390,14 @@ user-visible change.
 1. **Removal threshold.** 6 months without engagement, in two tiers: tier 1
    (week 14) removes people with no opens and no clicks; tier 2 (week 26)
    also removes people who only "open". Apple Mail opens are automatic, so an
-   open alone doesn't show reading. Is that right, or should any open keep
-   someone?
-2. **CMP bulk import (2026-08-25, ~19.9k addresses).** Their CMP
-   confirmation was a backfill, not a click. Treat them as `assumed` and ask
-   them to confirm (recommended), or as CMP-verified?
+   open alone doesn't show reading. Pending: the owner asked what the tiers
+   mean, and was offered the single rule instead (never confirmed and no
+   click in 6 months, opens don't count, cohort exemption). Keep the two
+   tiers, or switch to the single rule?
+2. **Answered 2026-12-06: CMP backfill confirmations.** CMP addresses
+   confirmed by a click after the 2026-10-24 backfill window (~5,031) are
+   `verified`. Addresses with only backfill-stamped confirmations (~34,100)
+   are `assumed` and asked to confirm. See "CMP contacts" above.
 3. **Mailchimp double opt-in.** Some Mailchimp subscribers clicked
    Mailchimp's own confirmation when they joined. Ask them again anyway
    (recommended: simpler, and the goal is a fresh, engaged list), or count a

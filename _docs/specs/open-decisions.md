@@ -378,9 +378,11 @@ history; where they differ, this amendment wins. The full plan, states, schedule
 [Email verification and list quality](email-verification-and-list-quality.md); tracked in #594.
 
 - New sign-ups confirm their email (unchanged). Accounts imported from CMP whose address CMP
-  confirmed by a click, or whose CMP allauth address was verified, are not asked again. CMP's
-  2026-10-24 backfill of `email_confirmed` on the 2026-08-25 bulk import is not a click; those
-  addresses start as assumed unless the owner rules otherwise.
+  confirmed by a click, or whose CMP allauth address was verified, are not asked again. Owner
+  decision 2026-12-06: a CMP registration counts as confirmed only when its confirmation time is
+  after the 2026-10-24 backfill window (18:52–19:10), about 5,031 addresses. Addresses with only
+  backfill-stamped confirmations (about 34,100, including the 2026-08-25 bulk import) are assumed
+  and asked to confirm.
 - Legacy/imported contacts are now called `assumed`. They stay sendable for the newsletter as
   before, but are asked to confirm: by a prompt on the website when signed in, and by a line at the
   top of every email we send them, with a confirm button.
