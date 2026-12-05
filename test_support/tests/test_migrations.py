@@ -8,6 +8,7 @@ import textwrap
 import unittest
 from pathlib import Path
 
+import pytest
 from django.conf import settings
 from django.db import connections
 from django.db.migrations.exceptions import IrreversibleError
@@ -132,6 +133,10 @@ class StableMigrationModuleTests(unittest.TestCase):
             assert_stable_migration_module_isolation(unsafe_module)
 
 
+# Under pytest the database blocker refuses any connection to an unmarked
+# unittest case; these tests open their own isolated worker database, so they
+# declare that access explicitly (``manage.py test`` needs no marker).
+@pytest.mark.django_db(transaction=True)
 class IsolatedMigrationExecutorTests(unittest.TestCase):
     """The properties that matter: an empty database reaches the schema, and reverses."""
 
