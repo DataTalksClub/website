@@ -25,7 +25,7 @@ a multi-year family can hold thousands, and the site holds every family's.
 
 from django.core.paginator import Page, Paginator
 from django.db.models import Case, Exists, F, Func, IntegerField, OuterRef, Subquery, Value, When
-from django.db.models.functions import Concat, Lower, StrIndex, Substr
+from django.db.models.functions import Concat, Length, Lower, StrIndex, Substr
 
 from courses.models.cohort import Cohort, Course
 from courses.models.project import (
@@ -87,7 +87,16 @@ def _with_repository_state(submissions):
     repository, whatever order the reader picked.
     """
 
-    submissions = submissions.annotate(repo_slug_norm=_repo_slug_annotation())
+    # A clone URL ("…/name.git") names the same repository as its page URL.
+    submissions = submissions.annotate(repo_slug_raw=_repo_slug_annotation()).annotate(
+        repo_slug_norm=Case(
+            When(
+                repo_slug_raw__endswith=".git",
+                then=Substr("repo_slug_raw", 1, Length("repo_slug_raw") - 4),
+            ),
+            default=F("repo_slug_raw"),
+        )
+    )
     return submissions.annotate(
         repo_gone=Exists(
             ProjectRepoEnrichment.objects.filter(

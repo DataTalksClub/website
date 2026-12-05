@@ -185,6 +185,27 @@ class RepoEnrichmentGalleryTests(TestCase):
         self.assertNotContains(response, "hide_unavailable")
         self.assertNotContains(response, "Hide gone repositories")
 
+    def test_a_clone_url_joins_the_enrichment_of_its_repository(self):
+        clone = self._submission("https://github.com/Learner/Rich-Project.git")
+        gone_clone = self._submission("https://github.com/learner/gone-project.git/")
+
+        response = self.gallery("?sort=recent")
+        row = self.submission_by_repo(response, clone)
+
+        self.assertEqual(row.repo_enrichment, self.rich)
+        listed = self.listed_ids(response)
+        self.assertEqual(set(listed[-2:]), {self.gone_submission.id, gone_clone.id})
+
+    def test_a_repository_named_like_a_domain_keeps_its_name(self):
+        pages = self._enrichment(
+            repo="learner/learner.github.io", card_summary="Personal site.", confidence="high"
+        )
+        submission = self._submission("https://github.com/learner/learner.github.io")
+
+        row = self.submission_by_repo(self.gallery(), submission)
+
+        self.assertEqual(row.repo_enrichment, pages)
+
     def test_reviewer_note_is_staff_only(self):
         anonymous = self.gallery()
         self.assertNotContains(anonymous, "Documents throughput but never states")

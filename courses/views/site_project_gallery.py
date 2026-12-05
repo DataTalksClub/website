@@ -79,7 +79,11 @@ def _github_repo_slug(raw_url: str) -> str:
     parts = [part for part in unquote(parsed.path).strip("/").split("/") if part]
     if len(parts) < 2:
         return ""
-    return f"{parts[0]}/{parts[1]}".lower()
+    name = parts[1].lower().removesuffix(".git")
+    if not name:
+        return ""
+    # A clone URL ("…/name.git") names the same repository as its page URL.
+    return f"{parts[0]}/{name}".lower()
 
 
 def optional_all_projects_url() -> str | None:
