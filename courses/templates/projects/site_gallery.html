@@ -321,60 +321,6 @@
     background: var(--mint);
   }
 
-  .gallery-pagination {
-    align-items: center;
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-2);
-    justify-content: center;
-  }
-
-  .gallery-page-numbers {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-2);
-    justify-content: center;
-  }
-
-  .gallery-page-number,
-  .gallery-page-step,
-  .gallery-page-gap {
-    align-items: center;
-    display: inline-flex;
-    justify-content: center;
-    min-height: 2.75rem;
-  }
-
-  .gallery-page-number,
-  .gallery-page-step {
-    border: var(--border-strong);
-    border-radius: var(--radius-control);
-    color: var(--ink);
-    font-family: var(--font-sans);
-    font-size: 0.75rem;
-    font-variant-numeric: tabular-nums;
-    font-weight: 700;
-    min-width: 2.75rem;
-    padding: var(--space-2) var(--space-3);
-    text-decoration: none;
-  }
-
-  .gallery-page-number.is-current {
-    background: var(--indigo);
-    color: var(--on-indigo);
-  }
-
-  .gallery-page-step.is-disabled {
-    border-color: var(--line-soft);
-    color: var(--muted);
-    opacity: 0.65;
-  }
-
-  .gallery-page-gap {
-    color: var(--muted);
-    min-width: 1.5rem;
-  }
-
   .project-vote-form {
     margin: 0;
   }
@@ -484,20 +430,6 @@
   @media (max-width: 28rem) {
     .gallery-filter-fields {
       grid-template-columns: minmax(0, 1fr);
-    }
-
-    .gallery-pagination {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-    }
-
-    .gallery-page-numbers {
-      grid-column: 1 / -1;
-      grid-row: 1;
-    }
-
-    .gallery-page-step:last-child {
-      justify-self: end;
     }
   }
 {% endblock %}
@@ -737,7 +669,7 @@
           {% endif %}
         </div>
       {% endif %}
-      {% include 'projects/_gallery_pagination.html' with pagination_page=submissions_page pagination_range=page_range pagination_label='Project submission pages' %}
+      {% include 'include/pagination.html' with pagination_page=submissions_page pagination_range=page_range pagination_label='Project submission pages' %}
     </section>
   {% endif %}
   {% if project.state == 'CO' %}

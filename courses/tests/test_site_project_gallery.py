@@ -725,36 +725,39 @@ class SiteProjectGalleryDiscoveryTests(SiteProjectGalleryTestBase):
 
 
 class GalleryPaginationSemanticsTests(SimpleTestCase):
-    def test_first_middle_and_last_pages_keep_live_links_and_disabled_semantics(self):
+    """The gallery draws the site's one paginator, with no rules of its own."""
+
+    template = Path(__file__).resolve().parents[1] / "templates/projects/site_gallery.html"
+
+    def test_the_gallery_includes_the_shared_pagination_partial(self):
+        source = self.template.read_text()
+
+        self.assertIn("{% include 'include/pagination.html' with", source)
+        self.assertFalse(
+            (self.template.parent / "_gallery_pagination.html").exists(),
+            "the page-specific paginator was retired",
+        )
+
+    def test_the_gallery_carries_no_pagination_styles_of_its_own(self):
+        source = self.template.read_text()
+
+        self.assertNotIn("gallery-page", source)
+        self.assertNotIn("gallery-pagination", source)
+
+    def test_the_current_page_is_the_shared_ink_filled_pill(self):
         paginator = Paginator(range(51), 25)
-        for number in (1, 2, 3):
-            with self.subTest(page=number):
-                page = paginator.page(number)
-                markup = render_to_string(
-                    "projects/_gallery_pagination.html",
-                    {
-                        "pagination_page": page,
-                        "pagination_range": paginator.page_range,
-                        "pagination_querystring": "&course=example",
-                        "pagination_label": "Project submission pages",
-                    },
-                )
-                self.assertIn('aria-label="Project submission pages"', markup)
-                for label, destination, relation in (
-                    ("Previous page", number - 1, "prev"),
-                    ("Next page", number + 1, "next"),
-                ):
-                    if destination in paginator.page_range:
-                        self.assertInHTML(
-                            '<a class="gallery-page-step" '
-                            f'href="?page={destination}&amp;course=example" rel="{relation}" '
-                            f'aria-label="{label}">{label.removesuffix(" page")}</a>',
-                            markup,
-                        )
-                    else:
-                        self.assertInHTML(
-                            '<span class="gallery-page-step is-disabled" '
-                            f'aria-disabled="true">{label.removesuffix(" page")}</span>',
-                            markup,
-                        )
-                self.assertNotIn('role="link"', markup)
+        markup = render_to_string(
+            "include/pagination.html",
+            {
+                "pagination_page": paginator.page(2),
+                "pagination_range": paginator.get_elided_page_range(2, on_each_side=1),
+                "pagination_querystring": "&course=example",
+                "pagination_label": "Project submission pages",
+            },
+        )
+
+        self.assertIn('class="pagination filter-pills pagination-pills"', markup)
+        self.assertInHTML(
+            '<span class="filter-pill pagination-number" aria-current="page">2</span>', markup
+        )
+        self.assertIn('href="?page=3&amp;course=example"', markup)
