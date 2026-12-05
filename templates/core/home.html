@@ -164,6 +164,17 @@
         scroll-padding-inline: var(--space-2);
       }
 
+      /* The short lines under the course cards read as notes, not as a caption
+         glued to the cards' bottom edge. */
+      .band-note {
+        margin: var(--space-2) 0 0;
+      }
+
+      .catalog-scroller + .band-note,
+      .featured + .band-note {
+        margin-top: var(--space-4);
+      }
+
       /* --- sponsors ----------------------------------------------------- */
 
       .sponsor-grid {
@@ -585,6 +596,9 @@
             "story facts"
             "more facts";
           grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+          /* The story is short now that the definition lives under the hero, so
+             the links follow it instead of dropping to the figures' bottom edge. */
+          grid-template-rows: auto auto 1fr;
         }
 
         /* The heading lines up with the top of the quote card and the links
@@ -603,7 +617,7 @@
         }
 
         .about-more {
-          align-self: end;
+          align-self: start;
           grid-area: more;
         }
 
