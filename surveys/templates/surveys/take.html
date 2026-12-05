@@ -1,0 +1,98 @@
+{% extends "public/text_page.html" %}
+{% comment %}
+  Public survey page. Primary goal: finish and submit. One primary action (Submit).
+  No account, no third-party script; branching is progressive enhancement over a
+  server that validates every answer itself.
+{% endcomment %}
+{% block document_title %}<title>{{ survey.title }} · DataTalks.Club</title>{% endblock %}
+{% block robots %}<meta name="robots" content="noindex">{% endblock %}
+{% block title %}{{ survey.title }}{% endblock %}
+{% block lede %}{{ definition.intro }}{% endblock %}
+{% block page_styles %}
+<style>
+  .cmp-form fieldset.survey-q { border: 0; padding: 0; margin: 0 0 1.75rem; min-width: 0; }
+  .survey-q[hidden] { display: none; }
+  .cmp-form .survey-q legend, .cmp-form .survey-q .field-label { font-weight: 600; margin-bottom: .5rem; padding: 0; }
+  .survey-scale { display: flex; flex-wrap: wrap; gap: .5rem; }
+  .survey-scale .form-check { min-width: 2.75rem; }
+</style>
+{% endblock %}
+{% block content %}
+<form method="post" class="cmp-form" novalidate id="survey-form">
+  {% csrf_token %}
+  <input type="hidden" name="submission_token" value="{{ token }}">
+  {% if errors or contact_errors %}
+    <section class="a11y-error-summary" role="alert" aria-labelledby="survey-errors" tabindex="-1" data-focus-error-summary>
+      <h2 id="survey-errors">Check the highlighted questions</h2>
+      <ul>{% for q in questions %}{% if q.error %}<li><a href="#{{ q.field }}-group">{{ q.prompt }}: {{ q.error }}</a></li>{% endif %}{% endfor %}</ul>
+    </section>
+  {% endif %}
+  <p class="fineprint"><span class="a11y-required" aria-hidden="true">*</span> Required. Your answers are anonymous: we do not ask who you are and do not store your IP address with them.</p>
+  {% for q in questions %}
+    <fieldset class="survey-q" style="border:0;padding:0;margin:0 0 1.75rem;min-width:0" id="{{ q.field }}-group"{% if q.show_if %} data-show-if="q_{{ q.show_if.question }}" data-show-values="{{ q.show_if.equals|join:'|' }}"{% endif %}{% if not q.visible %} hidden{% endif %}>
+      <legend>{{ q.prompt }}{% if q.required %} <span class="a11y-required" aria-hidden="true">*</span><span class="sr-only">(required)</span>{% endif %}</legend>
+      {% if q.max_choices %}<p class="field-hint">Choose up to {{ q.max_choices }}.</p>{% endif %}
+      {% if q.help %}<p class="field-hint">{{ q.help }}</p>{% endif %}
+      {% if q.type == "single" or q.type == "multiple" %}
+        {% for o in q.options %}
+          <div class="form-check">
+            <input class="form-check-input" type="{% if q.type == 'single' %}radio{% else %}checkbox{% endif %}" id="{{ q.field }}-{{ forloop.counter }}" name="{{ q.field }}" value="{{ o.value }}"{% if o.value in q.selected %} checked{% endif %}>
+            <label class="form-check-label" for="{{ q.field }}-{{ forloop.counter }}">{{ o.label }}</label>
+          </div>
+        {% endfor %}
+      {% elif q.type == "scale" %}
+        <div class="survey-scale">
+          {% for n in q.scale_values %}
+            <div class="form-check">
+              <input class="form-check-input" type="radio" id="{{ q.field }}-{{ n }}" name="{{ q.field }}" value="{{ n }}"{% if q.value == n|stringformat:"d" %} checked{% endif %}>
+              <label class="form-check-label" for="{{ q.field }}-{{ n }}">{{ n }}</label>
+            </div>
+          {% endfor %}
+        </div>
+        {% if q.labels %}<p class="field-hint">{{ q.labels.0 }} → {{ q.labels.1 }}</p>{% endif %}
+      {% elif q.type == "long_text" %}
+        <textarea class="field-input{% if q.error %} is-invalid{% endif %}" id="{{ q.field }}" name="{{ q.field }}" rows="4" maxlength="4000" aria-label="{{ q.prompt }}">{{ q.value }}</textarea>
+      {% elif q.type == "number" %}
+        <input class="field-input{% if q.error %} is-invalid{% endif %}" id="{{ q.field }}" name="{{ q.field }}" type="text" inputmode="numeric" value="{{ q.value }}" aria-label="{{ q.prompt }}">
+      {% else %}
+        <input class="field-input{% if q.error %} is-invalid{% endif %}" id="{{ q.field }}" name="{{ q.field }}" type="text" maxlength="300" value="{{ q.value }}" aria-label="{{ q.prompt }}">
+      {% endif %}
+      {% if q.error %}<p class="a11y-error"><span class="sr-only">Error:</span> {{ q.error }}</p>{% endif %}
+    </fieldset>
+  {% endfor %}
+  {% if follow_ups %}
+    <fieldset class="survey-q" style="border:0;padding:0;margin:0 0 1.75rem;min-width:0">
+      <legend>Optional, separate from your answers</legend>
+      <p class="field-hint">We keep this email apart from your answers, use it only for the purpose below and never subscribe you to anything.</p>
+      {% for f in follow_ups %}
+        <div class="field">
+          <label class="field-label" for="{{ f.field }}">{{ f.label|default:"Email" }}</label>
+          <input class="field-input" id="{{ f.field }}" name="{{ f.field }}" type="email" autocomplete="email" value="{{ f.value }}">
+          {% for purpose, message in contact_errors.items %}{% if purpose == f.purpose %}<p class="a11y-error">{{ message }}</p>{% endif %}{% endfor %}
+        </div>
+      {% endfor %}
+    </fieldset>
+  {% endif %}
+  <div class="cmp-form-actions"><button type="submit" class="cta cta-primary interactive-lift">Submit answers</button></div>
+</form>
+<script>
+(function () {
+  var form = document.getElementById("survey-form");
+  if (!form) return;
+  function selected(name) {
+    var out = [];
+    form.querySelectorAll('[name="' + name + '"]:checked').forEach(function (el) { out.push(el.value); });
+    return out;
+  }
+  function refresh() {
+    form.querySelectorAll("[data-show-if]").forEach(function (group) {
+      var wanted = group.getAttribute("data-show-values").split("|");
+      var show = selected(group.getAttribute("data-show-if")).some(function (v) { return wanted.indexOf(v) !== -1; });
+      group.hidden = !show;
+    });
+  }
+  form.addEventListener("change", refresh);
+  refresh();
+})();
+</script>
+{% endblock %}

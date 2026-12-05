@@ -156,6 +156,24 @@ def register_dtc_studio_destinations() -> None:
     )
     register(
         Section(
+            slug="surveys",
+            title="Surveys",
+            order=36,
+            icon="clipboard-list",
+            destinations=(
+                Destination(
+                    key="surveys",
+                    title="Surveys",
+                    url_name="studio:survey-list",
+                    route_names=("survey-list", "survey-detail", "survey-action"),
+                    order=10,
+                    icon="clipboard-list",
+                ),
+            ),
+        )
+    )
+    register(
+        Section(
             slug="courses",
             title="Courses",
             order=35,

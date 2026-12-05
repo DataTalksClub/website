@@ -1,0 +1,41 @@
+{% extends "studio/base.html" %}
+{% load breadcrumbs %}
+{% block title %}Surveys · Studio · DataTalks.Club{% endblock %}
+{% block breadcrumbs_nav %}{% url 'studio:home' as studio_home_url %}{% breadcrumbs "Studio" studio_home_url %}{% endblock %}
+{% block page_head %}
+  <div class="admin-head">
+    <h1>Surveys</h1>
+    <p class="admin-lede">Reusable first-party surveys. A draft is private until you publish it.</p>
+  </div>
+{% endblock %}
+{% block content %}
+  <section>
+    {% if surveys %}
+      <div class="row-list">
+        {% for survey in surveys %}
+          <article class="list-row" style="--row-cols: minmax(0, 1fr) auto">
+            <div>
+              <h3><a href="{% url 'studio:survey-detail' survey.slug %}">{{ survey.title }}</a></h3>
+              <p class="mono-note">/surveys/{{ survey.slug }}/</p>
+            </div>
+            <p class="admin-toolbar"><span class="status-pill{% if survey.status == 'open' %} status-pill-live{% endif %}">{{ survey.get_status_display }}</span></p>
+          </article>
+        {% endfor %}
+      </div>
+    {% else %}
+      <p class="admin-empty">No surveys yet</p>
+    {% endif %}
+  </section>
+  <section>
+    <h2>New survey</h2>
+    {% if error %}<p class="a11y-error" role="alert">{{ error }}</p>{% endif %}
+    <form method="post" class="cmp-form">
+      {% csrf_token %}
+      <div class="cmp-form-fields">
+        <div class="field"><label class="field-label" for="survey-title">Title</label><input class="field-input" id="survey-title" name="title" maxlength="200" required></div>
+        <div class="field"><label class="field-label" for="survey-slug">Slug</label><input class="field-input" id="survey-slug" name="slug" maxlength="80" required></div>
+      </div>
+      <div class="cmp-form-actions"><button type="submit" class="cta cta-primary cta-compact">Create draft</button></div>
+    </form>
+  </section>
+{% endblock %}

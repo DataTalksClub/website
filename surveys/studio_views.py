@@ -1,0 +1,97 @@
+"""Studio pages: create, edit the draft, publish, close, and read aggregate counts."""
+
+import json
+
+from django.contrib.auth.decorators import user_passes_test
+from django.http import HttpResponseRedirect
+from django.shortcuts import get_object_or_404, render
+from django.urls import reverse
+from django.views.decorators.http import require_http_methods, require_POST
+
+from accounts.navigation import can_access_course_studio
+
+from . import services
+from .models import Survey
+
+staff_required = user_passes_test(can_access_course_studio, login_url="/accounts/login/")
+
+
+def _detail(slug):
+    return HttpResponseRedirect(reverse("studio:survey-detail", args=[slug]))
+
+
+@staff_required
+@require_http_methods(["GET", "HEAD", "POST"])
+def survey_list(request):
+    error = ""
+    if request.method == "POST":
+        slug, title = request.POST.get("slug", "").strip(), request.POST.get("title", "").strip()
+        from django.core.validators import validate_slug
+
+        try:
+            validate_slug(slug)
+            if not title or len(slug) > 80 or Survey.objects.filter(slug=slug).exists():
+                raise ValueError
+        except Exception:
+            error = "Use a title and a unique slug of letters, digits, hyphens or underscores."
+        else:
+            services.create_survey(slug=slug, title=title)
+            return _detail(slug)
+    return render(
+        request,
+        "studio/surveys.html",
+        {"surveys": Survey.objects.all(), "error": error},
+        status=400 if error else 200,
+    )
+
+
+@staff_required
+@require_http_methods(["GET", "HEAD", "POST"])
+def survey_detail(request, slug):
+    survey = get_object_or_404(Survey, slug=slug)
+    problems: list[str] = []
+    text = None
+    if request.method == "POST":
+        text = request.POST.get("definition", "")
+        try:
+            definition = json.loads(text)
+        except ValueError:
+            problems = ["The definition is not valid JSON."]
+        else:
+            problems = services.save_draft(survey, definition)
+            if not problems:
+                return _detail(slug)
+    else:
+        problems = services.validate(survey.draft_definition) if survey.draft_definition else []
+    if text is None:
+        text = json.dumps(survey.draft_definition, indent=2, ensure_ascii=False)
+    return render(
+        request,
+        "studio/survey_detail.html",
+        {
+            "survey": survey,
+            "definition_text": text,
+            "problems": problems,
+            "stats": services.aggregate(survey),
+            "error": request.GET.get("error", ""),
+        },
+        status=400 if request.method == "POST" and problems else 200,
+    )
+
+
+@staff_required
+@require_POST
+def survey_action(request, slug, action):
+    survey = get_object_or_404(Survey, slug=slug)
+    try:
+        if action == "publish":
+            services.publish(survey)
+        elif action == "close":
+            services.close(survey)
+        elif action == "reopen":
+            services.reopen(survey)
+        else:
+            return HttpResponseRedirect(reverse("studio:survey-list"))
+    except services.SurveyError as error:
+        return HttpResponseRedirect(f"{reverse('studio:survey-detail', args=[slug])}?error={error}")
+    return _detail(slug)

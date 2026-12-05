@@ -2625,3 +2625,16 @@ It needs existing homework targets and is excluded from general dataset rebuilds
 Credentials, schema, release/revocation steps and failure behavior are in
 [Publish homework solutions](homework-solutions.md). No private data is staged in
 the website checkout or image.
+
+## Community survey editions (`import_community_surveys`)
+
+Source: the two Google Forms exports in `~/prod/community-surveys/` (mode 0600, never
+copied into the repository, logs or artifacts). `scripts/prod/import_community_surveys.py`
+is dry-run by default and prints counts only; `--apply` creates one closed `surveys.Survey`
+per edition with the original response timestamps (zone not exported, stored as UTC) and
+`results_public` aggregate pages at `/surveys/community-survey-<edition>/results/`.
+Purpose-bound email columns (raffle, results update) are not imported; the report states
+how many populated cells were omitted. Refusals are condition codes:
+`source_schema_changed`, `row_count_mismatch`, `email_cell_count_mismatch`,
+`published_definition_differs`, `reconciliation_failed`. The column kinds are registered
+in `scripts/prod/community_surveys/schema.py`; multi-select cells are split on `", "`.

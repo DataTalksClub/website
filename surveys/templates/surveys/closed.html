@@ -1,0 +1,8 @@
+{% extends "public/text_page.html" %}
+{% block document_title %}<title>{{ survey.title }} · closed</title>{% endblock %}
+{% block robots %}<meta name="robots" content="noindex">{% endblock %}
+{% block title %}{{ survey.title }}{% endblock %}
+{% block content %}
+<p>This survey is closed and no longer accepts answers. Thank you to everyone who took part.</p>
+{% endblock %}
+{% block actions %}{% if survey.results_public %}<a class="cta cta-primary interactive-lift" href="{% url 'surveys:results' survey.slug %}">See the aggregate results</a>{% else %}<a class="cta cta-primary interactive-lift" href="/">Back to DataTalks.Club</a>{% endif %}{% endblock %}

@@ -1,0 +1,14 @@
+{% extends "public/text_page.html" %}
+{% comment %}Archived aggregate results. Primary goal: read the numbers. No raw rows, no free text.{% endcomment %}
+{% block document_title %}<title>{{ survey.title }} · results · DataTalks.Club</title>{% endblock %}
+{% block title %}{{ survey.title }}: results{% endblock %}
+{% block lede %}{{ total }} responses. Counts only: free-text answers and individual rows are not published, and options chosen fewer than {{ min_count }} times are grouped.{% endblock %}
+{% block content %}
+{% for q in questions %}
+  <section>
+    <h2>{{ q.prompt }}</h2>
+    <p class="mono-note">{{ q.answered }} answered</p>
+    <ul>{% for row in q.rows %}{% if row.count %}<li>{{ row.label }}: {{ row.count }}</li>{% endif %}{% endfor %}</ul>
+  </section>
+{% endfor %}
+{% endblock %}

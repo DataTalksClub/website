@@ -2,6 +2,7 @@ from django.urls import path
 
 from event_qna import studio_views as qna_views
 from slack_access import studio_views as slack_views
+from surveys import studio_views as survey_views
 
 from . import certificate_views, event_views, launch_views, peer_review_views, views
 
@@ -15,6 +16,13 @@ urlpatterns = [
         "slack/members/ban/confirm/", slack_views.moderation_action, name="slack-moderation-action"
     ),
     path("slack/joins/", slack_views.report, name="slack-report"),
+    path("surveys/", survey_views.survey_list, name="survey-list"),
+    path("surveys/<slug:slug>/", survey_views.survey_detail, name="survey-detail"),
+    path(
+        "surveys/<slug:slug>/<slug:action>/",
+        survey_views.survey_action,
+        name="survey-action",
+    ),
     path("course-launch/", launch_views.launch_read, name="course-launch-read"),
     path("course-launch/commands/", launch_views.launch_write, name="course-launch-write"),
     path("course-launch/dispatch/", launch_views.launch_send, name="course-launch-send"),

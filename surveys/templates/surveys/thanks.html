@@ -1,0 +1,27 @@
+{% extends "public/text_page.html" %}
+{% block document_title %}<title>Thank you · {{ survey.title }}</title>{% endblock %}
+{% block robots %}<meta name="robots" content="noindex">{% endblock %}
+{% block title %}Thank you{% endblock %}
+{% block content %}
+<p>{{ message|default:"Your answers were recorded." }}</p>
+{% if offer %}
+  <section>
+    <h2>{{ offer.label|default:"Get the results by email" }}</h2>
+    {% if saved %}
+      <p role="status">Saved. We will use this address only to send the results once, and it is stored apart from your answers.</p>
+    {% else %}
+      <p class="field-hint">Optional. Your answers are already saved and stay anonymous: this address is stored separately, used only for this one message and never subscribes you to anything.</p>
+      <form method="post" class="cmp-form" novalidate>
+        {% csrf_token %}
+        <div class="field">
+          <label class="field-label" for="contact_{{ offer.purpose }}">Email</label>
+          <input class="field-input" id="contact_{{ offer.purpose }}" name="contact_{{ offer.purpose }}" type="email" autocomplete="email">
+          {% if error %}<p class="a11y-error"><span class="sr-only">Error:</span> {{ error }}</p>{% endif %}
+        </div>
+        <div class="cmp-form-actions"><button type="submit" class="cta cta-secondary interactive-lift">Send me the results</button></div>
+      </form>
+    {% endif %}
+  </section>
+{% endif %}
+{% endblock %}
+{% block actions %}<a class="cta cta-primary interactive-lift" href="/">Back to DataTalks.Club</a>{% endblock %}

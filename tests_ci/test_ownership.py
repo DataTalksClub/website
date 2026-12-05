@@ -126,6 +126,7 @@ def test_graph_is_valid_deterministic_and_preserves_reviewed_closures() -> None:
         "api": ("api",),
         "academy": ("academy", "core"),
         "slack_access": ("accounts", "core", "management_api", "slack_access", "studio"),
+        "surveys": ("core", "studio", "surveys"),
         "studio_courses": ("studio", "studio_courses"),
         "content": (
             "academy",

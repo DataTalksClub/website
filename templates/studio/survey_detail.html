@@ -1,0 +1,37 @@
+{% extends "studio/base.html" %}
+{% load breadcrumbs %}
+{% block title %}{{ survey.title }} · Surveys · Studio{% endblock %}
+{% block breadcrumbs_nav %}{% url 'studio:home' as studio_home_url %}{% url 'studio:survey-list' as list_url %}{% breadcrumbs "Studio" studio_home_url "Surveys" list_url %}{% endblock %}
+{% block page_head %}
+  <div class="admin-head">
+    <h1>{{ survey.title }}</h1>
+    <p class="admin-lede"><span class="status-pill{% if survey.status == 'open' %} status-pill-live{% endif %}">{{ survey.get_status_display }}</span>
+      {% if survey.status != 'draft' %}<a href="{% url 'surveys:take' survey.slug %}">/surveys/{{ survey.slug }}/</a>{% else %}Not public: a draft returns 404.{% endif %}</p>
+    <div class="admin-toolbar">
+      <form method="post" action="{% url 'studio:survey-action' survey.slug 'publish' %}">{% csrf_token %}<button class="cta cta-primary cta-compact" type="submit">Publish {% if stats.live_version %}new version{% else %}and open{% endif %}</button></form>
+      {% if survey.status == 'open' %}<form method="post" action="{% url 'studio:survey-action' survey.slug 'close' %}">{% csrf_token %}<button class="cta cta-secondary cta-compact" type="submit">Close</button></form>{% endif %}
+      {% if survey.status == 'closed' %}<form method="post" action="{% url 'studio:survey-action' survey.slug 'reopen' %}">{% csrf_token %}<button class="cta cta-secondary cta-compact" type="submit">Reopen</button></form>{% endif %}
+    </div>
+  </div>
+{% endblock %}
+{% block content %}
+  {% if error %}<p class="a11y-error" role="alert">{{ error }}</p>{% endif %}
+  <section>
+    <h2>Responses</h2>
+    <p><strong>{{ stats.total }}</strong> total{% for number, count in stats.per_version %} · v{{ number }}: {{ count }}{% endfor %}. Free-text answers are not shown here.{% for purpose, n in stats.contact_counts.items %} Optional {{ purpose }} contacts: {{ n }} (addresses are not shown).{% endfor %}</p>
+    {% for q in stats.questions %}
+      <h3>{{ q.prompt }} <span class="mono-note">{{ q.answered }} answered</span></h3>
+      <ul>{% for row in q.rows %}<li>{{ row.label }}: {{ row.count }}</li>{% endfor %}</ul>
+    {% endfor %}
+  </section>
+  <section>
+    <h2>Draft definition</h2>
+    {% if problems %}<div class="a11y-error-summary" role="alert"><ul>{% for p in problems %}<li>{{ p }}</li>{% endfor %}</ul></div>{% endif %}
+    <form method="post" class="cmp-form">
+      {% csrf_token %}
+      <div class="field"><label class="field-label" for="definition">Definition (JSON)</label>
+        <textarea class="field-input" id="definition" name="definition" rows="22" spellcheck="false">{{ definition_text }}</textarea></div>
+      <div class="cmp-form-actions"><button type="submit" class="cta cta-secondary cta-compact">Save draft</button></div>
+    </form>
+  </section>
+{% endblock %}

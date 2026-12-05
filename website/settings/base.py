@@ -157,6 +157,7 @@ INSTALLED_APPS = [
     "community_base.coursework",
     "community_base.homework_steps",
     "event_qna",
+    "surveys.apps.SurveysConfig",
     "event_registrants",
     "studio.apps.StudioConfig",
     "management_api.apps.ManagementAPIConfig",

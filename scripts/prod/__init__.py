@@ -118,6 +118,7 @@ BOOTSTRAPPING_ENTRY_POINTS = frozenset(
     {
         "import_cmp_content",
         "import_cmp_learners",
+        "import_community_surveys",
         "import_legacy_zoomcamp",
         "import_production_ai_campaign",
         "import_project_repo_enrichment",
@@ -150,6 +151,10 @@ CMP_LEARNER_ORDER = (
 # Modules that deliberately have no general script command: module name -> why. An entry
 # here is a decision someone has to argue with, not an omission.
 SCRIPT_COMMAND_EXCLUSIONS: dict[str, str] = {
+    "import_community_surveys": (
+        "Reads respondent-level survey exports that hold purpose-bound contact "
+        "emails (never imported); a deliberate, separately invoked run."
+    ),
     "sync_homework_solutions": (
         "Requires a private-repository credential or external private checkout and "
         "existing homework targets; never part of a general dataset rebuild."
