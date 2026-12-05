@@ -294,6 +294,8 @@
           width: 100%;
         }
       }
+
+      {% include "forms/_country_combobox_styles.html" %}
     </style>
   </head>
   {% url 'update_timezone_preference' as timezone_update_url %}
@@ -375,7 +377,16 @@
                     {{ form.country.label }}
                     <span class="settings-optional">(optional)</span>
                   </label>
-                  {% accessible_widget form.country %}
+                  {% comment %}
+                    Registration's country combobox.  Its own block wrapper is
+                    the panel's positioning context: inside the grid .field an
+                    absolute panel would sit at the top of the field, over the
+                    label, instead of under the input.
+                  {% endcomment %}
+                  <div class="country-combobox-field">
+                    {% accessible_widget form.country %}
+                    {% include "forms/_country_combobox.html" %}
+                  </div>
                   <p class="field-hint" id="{{ form.country.id_for_label }}-help">
                     {{ form.country.help_text }}
                   </p>
@@ -843,5 +854,6 @@
     </main>
     {% include "core/_site_shell_foot.html" %}
     <script src="{% static 'settings_toggles.js' %}"></script>
+    <script src="{% static 'country_combobox.js' %}"></script>
   </body>
 </html>

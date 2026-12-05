@@ -288,6 +288,111 @@ class AccountSettingsProfileViewTestCase(AccountSettingsViewTestBase):
         self.assertTrue(LearnerProfile.objects.get(user=self.user).dark_mode)
 
 
+class AccountSettingsRoleAndCountryTestCase(AccountSettingsViewTestBase):
+    """Owner feedback: Role showed a raw "data_engineer" in a text box.
+
+    Role and country offer course registration's own choices: the role select
+    over ``CourseRegistration.Role`` and the shared country combobox.
+    """
+
+    def set_profile(self, **values):
+        LearnerProfile.objects.update_or_create(user=self.user, defaults=values)
+
+    def settings_body(self):
+        self.client.force_login(self.user)
+        return self.client.get(reverse("account_settings")).content.decode()
+
+    def test_role_is_a_select_with_the_stored_value_selected_by_label(self):
+        self.set_profile(registration_role="data_engineer")
+
+        body = self.settings_body()
+
+        select_start = body.index('<select name="registration_role"')
+        select = body[select_start : body.index("</select>", select_start)]
+        self.assertIn('<option value="data_engineer" selected>Data Engineer</option>', select)
+        self.assertIn('<option value="student_stem">Student (STEM)</option>', select)
+        self.assertNotIn('name="registration_role" value="data_engineer"', body)
+
+    def test_a_role_stored_as_its_label_selects_that_option(self):
+        from accounts.forms import AccountSettingsForm
+
+        self.set_profile(registration_role="Data Engineer")
+
+        form = AccountSettingsForm(instance=self.user)
+
+        self.assertEqual(form["registration_role"].value(), "data_engineer")
+
+    def test_an_unknown_stored_role_stays_selectable(self):
+        from accounts.forms import AccountSettingsForm
+
+        self.set_profile(registration_role="astronaut")
+
+        form = AccountSettingsForm(instance=self.user)
+
+        self.assertIn(("astronaut", "astronaut"), form.fields["registration_role"].choices)
+
+    def test_country_uses_the_registration_combobox_and_list(self):
+        self.set_profile(country="Germany")
+
+        body = self.settings_body()
+
+        self.assertIn('<div class="country-combobox-field">', body)
+        self.assertIn("data-country-combobox-input", body)
+        self.assertIn('value="Germany"', body)
+        self.assertIn('<script id="country-options-json" type="application/json">', body)
+        self.assertIn("data-country-combobox-panel", body)
+        self.assertIn("/static/country_combobox.js", body)
+
+    def test_saving_a_country_matches_the_list_and_derives_the_region(self):
+        from core.countries import region_for_country
+
+        self.client.force_login(self.user)
+        payload = {
+            **self.account_settings_profile_payload(),
+            "country": "germany",
+            "registration_role": "data_analyst",
+        }
+
+        response = self.client.post(reverse("account_settings"), payload)
+
+        self.assertRedirects(response, reverse("account_settings"))
+        profile = LearnerProfile.objects.get(user=self.user)
+        self.assertEqual(profile.country, "Germany")
+        self.assertEqual(profile.region, region_for_country("Germany"))
+        self.assertEqual(profile.registration_role, "data_analyst")
+
+    def test_an_unlisted_country_is_refused_but_an_unchanged_one_saves(self):
+        self.set_profile(country="United States of America")
+        self.client.force_login(self.user)
+        payload = self.account_settings_profile_payload()
+
+        refused = self.client.post(
+            reverse("account_settings"), {**payload, "country": "Atlantis"}
+        )
+        self.assertEqual(refused.status_code, 200)
+        self.assertContains(refused, "Select a valid country.")
+
+        kept = self.client.post(
+            reverse("account_settings"), {**payload, "country": "United States of America"}
+        )
+        self.assertRedirects(kept, reverse("account_settings"))
+        self.assertEqual(
+            LearnerProfile.objects.get(user=self.user).country, "United States of America"
+        )
+
+    def test_an_unknown_role_is_refused(self):
+        self.client.force_login(self.user)
+        payload = {**self.account_settings_profile_payload(), "registration_role": "wizard"}
+
+        response = self.client.post(reverse("account_settings"), payload)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Select a valid choice.")
+        self.assertFalse(
+            LearnerProfile.objects.filter(user=self.user, registration_role="wizard").exists()
+        )
+
+
 class AccountSignInMethodsViewTestCase(AccountSettingsViewTestBase):
     """Sign-in methods live in account settings, not on a page of their own."""
 

@@ -132,18 +132,6 @@ CERTIFICATE_NAME_WIDGET = forms.TextInput(
         "placeholder": "Your name for certificates",
     }
 )
-COUNTRY_WIDGET = forms.TextInput(
-    attrs={
-        "class": "form-control",
-        "placeholder": "Your country",
-    }
-)
-REGISTRATION_ROLE_WIDGET = forms.TextInput(
-    attrs={
-        "class": "form-control",
-        "placeholder": "Your role",
-    }
-)
 # The registration form's own country combobox (spec §7.3 names it for the
 # onboarding page); its attributes are defined once in ``core.countries``.
 COUNTRY_COMBOBOX_WIDGET = country_combobox_widget()
@@ -185,6 +173,16 @@ PROFILE_FORM_FIELDS = (
 )
 
 
+def _known_country(value: str) -> str:
+    """The registration list's spelling of ``value``, or "" if it has none."""
+
+    value = (value or "").strip()
+    if region_for_country(value):
+        return value
+    lowered = value.lower()
+    return next((country for country in ordered_countries() if country.lower() == lowered), "")
+
+
 class AccountSettingsForm(forms.ModelForm):
     preferred_timezone = forms.ChoiceField(
         required=False,
@@ -198,19 +196,22 @@ class AccountSettingsForm(forms.ModelForm):
         help_text="Used for certificates across your course enrollments.",
         widget=CERTIFICATE_NAME_WIDGET,
     )
+    # Country and role offer the course registration form's own choices: the
+    # country combobox over ``ordered_countries()`` and the role select over
+    # ``CourseRegistration.Role``, so a stored value shows as its label.
     country = forms.CharField(
         required=False,
         max_length=100,
         label="Country",
         help_text="Used to prefill course registration forms.",
-        widget=COUNTRY_WIDGET,
+        widget=country_combobox_widget(),
     )
-    registration_role = forms.CharField(
+    registration_role = forms.ChoiceField(
         required=False,
-        max_length=40,
         label="Role",
         help_text="Used to prefill course registration forms.",
-        widget=REGISTRATION_ROLE_WIDGET,
+        choices=REGISTRATION_ROLE_CHOICES,
+        widget=REGISTRATION_ROLE_SELECT_WIDGET,
     )
     company_name = forms.CharField(
         required=False,
@@ -275,6 +276,44 @@ class AccountSettingsForm(forms.ModelForm):
                 else profile_field_default(field_name)
             )
             self.fields[field_name].initial = value
+        self._prepare_role_and_country()
+
+    def _prepare_role_and_country(self):
+        """Show a stored role and country as the option they already are.
+
+        A role stored as its label ("Data Engineer") selects that option; one
+        no option knows (an import, a renamed choice) stays selectable as
+        itself rather than silently blanking on the next save.  A country is
+        matched to the registration list case-insensitively.
+        """
+
+        role = self.fields["registration_role"].initial or ""
+        known_roles = {value for value, _label in REGISTRATION_ROLE_CHOICES}
+        roles_by_label = {label.lower(): value for value, label in REGISTRATION_ROLE_CHOICES}
+        if role and role not in known_roles:
+            role = roles_by_label.get(role.strip().lower(), role)
+            self.fields["registration_role"].initial = role
+        if role and role not in known_roles:
+            self.fields["registration_role"].choices = [
+                *REGISTRATION_ROLE_CHOICES,
+                (role, role),
+            ]
+        country = self.fields["country"].initial or ""
+        self.fields["country"].initial = _known_country(country) or country
+
+    def clean_country(self):
+        # Registration's rule, so settings cannot store a country registration
+        # then rejects -- except an unchanged stored value, which must not
+        # block saving the rest of the form.
+        country = (self.cleaned_data.get("country") or "").strip()
+        if not country:
+            return ""
+        known = _known_country(country)
+        if known:
+            return known
+        if country == (self.fields["country"].initial or ""):
+            return country
+        raise forms.ValidationError("Select a valid country.")
 
     def clean_preferred_timezone(self):
         timezone_name = self.cleaned_data.get("preferred_timezone", "")
@@ -287,6 +326,9 @@ class AccountSettingsForm(forms.ModelForm):
         profile = ensure_learner_profile(user)
         for field_name in PROFILE_FORM_FIELDS:
             setattr(profile, field_name, self.cleaned_data.get(field_name))
+        # Region is derived from the country, as onboarding and registration do.
+        if "country" in self.changed_data:
+            profile.region = region_for_country(profile.country or "")
         # Saving a complete profile here confirms it as current, exactly as
         # the onboarding form does; an incomplete one stays unconfirmed so
         # registration still asks for the missing fields.

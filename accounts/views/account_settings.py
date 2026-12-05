@@ -9,6 +9,7 @@ from accounts.services.social_connections import (
 )
 from accounts.services.timezones import browser_timezone_name, get_timezone_label
 from accounts.views.account_toggles import LOCAL_ACCOUNT_TOGGLE_FIELDS
+from core.countries import ordered_countries
 from course_management.mail_payloads import normalized_user_email
 from courses.models import CourseRegistration, Enrollment
 
@@ -79,6 +80,8 @@ def _account_settings_context(request, user, form):
         "preferred_timezone_label": preferred_timezone_label,
         "browser_timezone_label": browser_timezone_label,
         "email_preference_categories": EMAIL_PREFERENCE_CATEGORIES,
+        # The registration form's country list, for the shared combobox.
+        "country_options": ordered_countries(),
         # Sign-in methods moved here from the separate /accounts/3rdparty/ page.
         "social_connections": social_connections,
         # Only providers the member has not linked yet are offered to connect.
