@@ -162,8 +162,21 @@ The faces are system stacks with one self-hosted variable face. **Do not add
 
 | Token | Stack | Used for |
 | --- | --- | --- |
-| `--font-sans` | `"Quicksand", ui-rounded, "Segoe UI", system-ui, …` | everything except mono metadata. Quicksand (variable, 300–700) is self-hosted at `core/static/core/fonts/quicksand-latin-var.woff2` and loaded by the partial |
-| `--font-mono` | `ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, …` | machine-flavoured metadata: status pills, spec labels, timestamps, due dates, dates in list rows, the events date rail |
+| `--font-sans` | `"Quicksand", ui-rounded, "Segoe UI", system-ui, …` | the whole interface, metadata included: labels, status pills, dates, times, counts, countdowns. Quicksand (variable, 300–700) is self-hosted at `core/static/core/fonts/quicksand-latin-var.woff2` and loaded by the partial |
+| `--font-code` | `ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, …` | **code only**: `pre`/`code` inside a rendered body (`.prose`) and the Studio's JSON/token block (`.admin-code`) |
+
+**No monospace in the interface** (owner decision 2026-12-06). The site used to
+set machine-flavoured metadata — status pills, spec labels, timestamps, due dates,
+countdowns, the events date rail — in a monospace face; all of it is now the body
+face. Where a mono rule was a small uppercase label, it keeps its small size and
+letter-spacing and takes weight 700, the `.nav-group-heading` voice, so it still
+reads as a label. Where it carried numbers or times it keeps its size and adds
+`font-variant-numeric: tabular-nums`. Quicksand ships no tabular figures, so that
+only takes effect in the fallback faces: number columns align by `text-align: end`,
+never by switching face. `--font-code` is for code and nothing else; never reach
+for it to make a number, id or label look technical. Enforced by
+`core/tests/test_no_monospace_ui.py`, which allows the code font only on code
+selectors and rejects the retired `--font-mono` token.
 
 The original mockups were set in different faces, so rendered type is close to them
 but will never match exactly. **That is not a bug, and the scale must not be tuned
@@ -186,7 +199,7 @@ The scale (16px root; computed size at 1440px in brackets):
 | Prose lede | `clamp(1.05rem, 2vw, 1.2rem)` | `.prose-lede`, the standfirst |
 | Meta | `0.85–0.92rem` | sublines, notes, fineprint |
 | Chip | `0.72rem` | uppercase, letter-spaced |
-| Status pill / mono label | `0.66rem` | mono, uppercase, `letter-spacing: 0.09–0.1em` |
+| Status pill / mono label | `0.66rem` | body face, weight 700, uppercase, `letter-spacing: 0.09–0.1em` |
 
 Headings are weight 800, `letter-spacing: -0.015em`, `line-height 1.12` (tighter at
 the biggest sizes). The prose rows apply **only inside `.prose`**. A body's own
@@ -712,7 +725,7 @@ restyle `.band-more`. Enforced by `core/tests/test_design_section_links.py`.
 
 ### State and metadata
 
-- **Status pills** — mono uppercase state markers, soft-rectangle (`--radius-sm`),
+- **Status pills** — uppercase state markers, soft-rectangle (`--radius-sm`),
   deliberately distinct from the round `.chip`:
 
   ```html
@@ -734,14 +747,22 @@ restyle `.band-more`. Enforced by `core/tests/test_design_section_links.py`.
   small green disc; `.status-dot-pulse` adds the pulse, which `prefers-reduced-motion`
   disables.
 
-- **`.mono-label`** — uppercase mono label (spec rows, table heads, stat labels;
-  never above a heading — see **No eyebrows**); variants `.mono-label-green`,
-  `.mono-label-indigo`.
-- **`.mono-note`** — small mono note (date ranges, submission counts).
+The `mono-` class names below are historical: they name the metadata voice, not
+a typeface, and all of them are set in `--font-sans`. They keep their names so
+the hundred-odd templates that use them did not churn; do not read them as
+licence to use a monospace face.
+
+- **`.mono-label`** — small uppercase label, weight 700 (spec rows, table heads,
+  stat labels; never above a heading — see **No eyebrows**); variants
+  `.mono-label-green`, `.mono-label-indigo`.
+- **`.mono-note`** — small muted note (date ranges, submission counts), tabular
+  figures where the face has them.
 - **`.mono-code`** — an inline literal inside running copy: a Slack channel, a
-  command, a file name. Mono face at `0.92em`, no surface of its own. Put it on the
-  `code` element the content already deserves. It is a typographic mark, not a state
-  marker (`.status-pill`) and not a metadata line (`.mono-note`).
+  commit, an id, a link to copy. Body face, weight 700, ink, at the surrounding
+  size, no surface of its own. It overrides the monospace of the `code` element it
+  sits on: a name is not code. Real code in a body stays monospace via `.prose code`.
+  It is a typographic mark, not a state marker (`.status-pill`) and not a metadata
+  line (`.mono-note`).
 - **`.ship-line`** — italic bold `--green-ship`; sits directly under a course title
   everywhere a course is sold.
 - **`.stat-tiles` / `.stat-tile`** — white tiles in the soft card frame (`--border-soft`, `--radius-card`, no shadow),
@@ -838,7 +859,7 @@ wraps inside the pill and the pill grows, rather than pushing the page sideways.
 
 - **Date rail (events index)** — set the way `.date-rail` is set: position and type,
   no rule. The event's kind is the rail's last line (`.when-kind`, bold uppercase
-  indigo mono), never a boxed pill above the title; the event page leads its
+  indigo), never a boxed pill above the title; the event page leads its
   dateline with the same word and draws no past/upcoming pill — the date says it.
 
   ```html
@@ -1584,7 +1605,7 @@ with a hero banner (which already sets the title) the `h1` is visually hidden.
 4. Reach for the inventory before writing CSS. New page CSS is for layout that is
    genuinely page-specific. If a primitive is missing, add it to the partial and to
    this document — do not fork it locally.
-5. Colours only via tokens; mono only via `--font-mono`; sizes from the type scale;
+5. Colours only via tokens; no monospace outside code (`--font-code`); sizes from the type scale;
    every margin, padding and gap from the spacing roles or scale (see Spacing).
 6. Design the narrow layout deliberately (reshape, not reflow) in the page's own
    `@media (max-width: 47.99rem)` block.

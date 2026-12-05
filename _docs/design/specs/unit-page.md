@@ -235,14 +235,14 @@ Changes from today's markup (`_module_rail.html:1-51`):
   (`_module_rail_styles.html:14-18` today), plus
   `max-height: calc(100vh - 2rem); overflow-y: auto;` so a 20-unit module
   scrolls inside the rail instead of pushing the sticky box off-screen (§4.7).
-- `.rail-heading`: the mono metadata voice, matching the existing homework label
+- `.rail-heading`: the metadata voice, matching the existing homework label
   treatment it replaces (`_module_rail_styles.html:121-128`) and `.mono-label`
   (`_design_system.html:2085-2092`) but readable as a heading:
-  `font-family: var(--font-mono); font-size: 0.72rem; font-weight: 700;
+  `font-family: var(--font-sans); font-size: 0.72rem; font-weight: 700;
   letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted);`.
   Muted on lavender = 5.50:1 light / 5.90:1 dark ✓. (Element stays `<h2>`.)
 - `.rail-progress`: `.mono-note` treatment (`_design_system.html:2101-2105`) —
-  mono 0.78rem muted. Text "N of M read". No progress bar — the count is
+  body face 0.78rem muted. Text "N of M read". No progress bar — the count is
   glanceable and the `.progress` primitive would re-add visual weight just
   removed; noted as an available option in §9.
 - `.rail-units`: `display: grid; gap: 0.15rem;` — **no per-row border-top**
