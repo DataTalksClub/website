@@ -676,7 +676,11 @@ class PlanTests(LoadedHistory):
             EXTENDED_SOURCE_SCHEMA,
             courses_courseregistration=[
                 stateful_registration(
-                    "STATE-SECRET-NEW-VALUE", token="SECRET-CMP-TOKEN-NEW", confirmed=1
+                    # The full width of ``status`` (16): PostgreSQL refuses a longer
+                    # value where SQLite silently stores it.
+                    "STATE-SECRET-NEW",
+                    token="SECRET-CMP-TOKEN-NEW",
+                    confirmed=1,
                 )
             ],
             **CONTENT,
@@ -699,7 +703,7 @@ class PlanTests(LoadedHistory):
         registration = CourseRegistration.objects.get()
         self.assertEqual(
             (registration.status, registration.email_confirmed),
-            ("STATE-SECRET-NEW-VALUE", True),
+            ("STATE-SECRET-NEW", True),
         )
         self.assertEqual(registration.email_confirmation_token, "SECRET-NATIVE-TOKEN-42")
         self.assertEqual(registration.email_confirmation_resend_count, 3)

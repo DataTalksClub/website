@@ -208,11 +208,35 @@ identity change, no-baseline rows, excluded cohorts and the test campaign, every
 mid-apply rollback, all nine tables, and that no signal or email fires and no claim, progress row
 or binding entry moves.
 
+The row lock is PostgreSQL behaviour that SQLite cannot show, so the service suite also has a
+PostgreSQL half. It takes the `postgres-confirm-regression` CI job's path: a throwaway
+PostgreSQL, `website.settings.test_postgres` and Django's runner. pytest cannot run it: its
+`conftest.py` seeds every test database with the reviewed reference data, which that engine's
+event-completeness trigger refuses.
+
+```
+docker run -d --rm --name dtc-cmp-recon-pg \
+  -e POSTGRES_USER=dtc -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=dtc_test \
+  -p 127.0.0.1:5432:5432 postgres:16-alpine
+until docker exec dtc-cmp-recon-pg pg_isready -h 127.0.0.1 -U dtc -d dtc_test; do sleep 2; done
+DJANGO_SETTINGS_MODULE=website.settings.test_postgres PUBLIC_MEDIA_STORE_BACKEND=memory \
+  uv run --frozen python manage.py test courses.tests.test_cmp_history_reconciliation \
+  --noinput --parallel 1
+docker rm -f dtc-cmp-recon-pg
+```
+
+Remove the container after a failed run too.
+
 ## Not exercised here
 
 * Nothing has been run against a real snapshot or production. The row lock is a no-op on SQLite
-  and takes real locks on PostgreSQL; only SQLite has been exercised.
+  and takes real locks on PostgreSQL; the suite passes on both engines, but two writers
+  contending for one row is not exercised, only the serial path.
 * Which snapshot production is bound to is the operator's to confirm from the binding row;
   `baseline_matches_binding` reports it.
 * The replaced values are not copied anywhere: they are exactly the previous snapshot's, whose
   SHA-256 the manifest records, so that file is the record of the originals. Keep it.
+* No capacity check. A value longer than its column (`status` is 16 characters, the link columns
+  200) raises a database error: the apply stops, the whole transaction rolls back and nothing is
+  written, but the error names the column type only, not the table or row. Plan again without
+  that table (`--table`) and decide its rows by hand.
