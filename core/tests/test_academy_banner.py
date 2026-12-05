@@ -235,8 +235,9 @@ class AcademyBannerShellTests(TestCase):
         self.assertEqual(link_href(banners[0].group("inner")), banner_href("home"))
         self.assertLess(page.index("</header>"), banners[0].start())
         self.assertLess(banners[0].end(), page.index('<main id="main-content"'))
-        # What the bar must not displace: the homepage's own Academy section.
-        self.assertIn('id="academy-comparison"', page)
+        # What the bar must not displace: the homepage's own Academy line.
+        self.assertIn('<a class="band-link" href="/academy/">See the Academy</a>', page)
+        self.assertNotIn('id="academy-comparison"', page)
 
     def test_a_real_allowlisted_article_page_carries_the_bar(self) -> None:
         """The reference fixture happens to hold one of the brief's own articles."""

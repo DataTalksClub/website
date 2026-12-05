@@ -164,43 +164,6 @@
         scroll-padding-inline: var(--space-2);
       }
 
-      /* --- comparison (Free courses vs Academy) --------------------------- */
-
-      .comparison-card {
-        display: flex;
-        flex-direction: column;
-        gap: var(--space-4);
-      }
-
-      .comparison-card h3 {
-        font-size: 1.25rem;
-      }
-
-      .comparison-summary {
-        color: var(--body-text);
-        font-size: 0.94rem;
-      }
-
-      .comparison-points {
-        display: grid;
-        gap: var(--space-2);
-        list-style: none;
-        margin: var(--space-1) 0 var(--space-2);
-        padding: 0;
-      }
-
-      .comparison-points li {
-        align-items: flex-start;
-        display: flex;
-        font-size: 0.92rem;
-        gap: var(--space-2);
-      }
-
-      .comparison-action {
-        margin-top: auto;
-        padding-top: var(--space-2);
-      }
-
       /* --- sponsors ----------------------------------------------------- */
 
       .sponsor-grid {
@@ -836,6 +799,7 @@
           {% endif %}
           <p class="band-note">Comfortable with Python, SQL and the command line? You're ready.</p>
           <p class="band-note">Missed the start? Every course is open to follow at your own pace.</p>
+          <p class="band-note">Want full-time, live instruction? <a class="band-link" href="/academy/">See the Academy</a>.</p>
         </div>
       </section>
 
@@ -1052,80 +1016,8 @@
         </div>
       </section>
 
-      <section class="band band-cream" id="academy-comparison" aria-labelledby="academy-comparison-heading" data-academy-comparison>
-        <div class="shell">
-          <div class="band-head">
-            <div>
-              <h2 id="academy-comparison-heading">Free courses vs Academy</h2>
-              <p>
-                Start with open, community-powered courses — or join a full-time live bootcamp
-                when you want dedicated daily instruction.
-              </p>
-            </div>
-          </div>
-          <div class="card-grid card-grid-2">
-            <article class="card comparison-card">
-              <h3>DataTalks.Club Zoomcamps</h3>
-              <p class="comparison-summary">
-                Open-access zoomcamps in data and AI for learning at your own pace or alongside an
-                annual cohort.
-              </p>
-              <ul class="comparison-points">
-                <li>
-                  <span class="build-check" aria-hidden="true"></span>
-                  <span>Free forever — videos, homework, and code stay open</span>
-                </li>
-                <li>
-                  <span class="build-check" aria-hidden="true"></span>
-                  <span>Self-paced anytime, or cohort-based with deadlines and peer review</span>
-                </li>
-                <li>
-                  <span class="build-check" aria-hidden="true"></span>
-                  <span>Ask questions and get unstuck with 100,000+ peers in Slack</span>
-                </li>
-                <li>
-                  <span class="build-check" aria-hidden="true"></span>
-                  <span>Certificate of completion for cohort projects</span>
-                </li>
-              </ul>
-              <div class="comparison-action">
-                <a class="cta cta-secondary interactive-lift" href="{% url 'course_list' %}">Explore free courses</a>
-              </div>
-            </article>
-            <article class="card comparison-card">
-              <h3>DataTalks.Club Academy</h3>
-              <p class="comparison-summary">
-                A 3-month full-time live bootcamp for experienced developers who want structured
-                daily instruction and direct mentorship.
-              </p>
-              <ul class="comparison-points">
-                <li>
-                  <span class="build-check" aria-hidden="true"></span>
-                  <span>Live classes Mon–Fri, 09:00–16:30 Berlin time</span>
-                </li>
-                <li>
-                  <span class="build-check" aria-hidden="true"></span>
-                  <span>Small cohort of 15 seats</span>
-                </li>
-                <li>
-                  <span class="build-check" aria-hidden="true"></span>
-                  <span>Focused tracks: Agentic Engineering and AI Engineering</span>
-                </li>
-                <li>
-                  <span class="build-check" aria-hidden="true"></span>
-                  <span>Bildungsgutschein funding (coming soon)</span>
-                </li>
-              </ul>
-              <div class="comparison-action">
-                <a class="cta cta-secondary interactive-lift" href="/academy/">Explore the Academy</a>
-              </div>
-            </article>
-          </div>
-        </div>
-      </section>
-
       {% if sponsors %}
-        <section class="band band-lavender" aria-labelledby="sponsors-heading">
+        <section class="band band-cream" aria-labelledby="sponsors-heading">
           <div class="shell">
             <div class="band-head">
               <div>
