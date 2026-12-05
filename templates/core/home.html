@@ -365,6 +365,12 @@
         margin-top: var(--space-3);
       }
 
+      /* The newsletter is a band like the others, so its heading takes the
+         band heading size (.band-head h2) rather than the browser's h2. */
+      .newsletter-panel h2 {
+        font-size: clamp(1.4rem, 3vw, 1.87rem);
+      }
+
       /* --- latest ------------------------------------------------------- */
 
       .latest-grid {
@@ -391,9 +397,44 @@
         padding-bottom: 0;
       }
 
+      /* "Latest podcast episode" and "Latest article" are two sub-heads of one
+         band: one named size, the card-title step the event tiles use. */
+      .latest-grid .band-head h3 {
+        font-size: 1.15rem;
+      }
+
+      /* Beside its thumbnail the article title has the height the podcast card
+         beside it already takes, so it gets a third line before the ellipsis. */
+      .latest-grid .archive-row .archive-title {
+        -webkit-line-clamp: 3;
+        line-clamp: 3;
+      }
+
       /* --- wiki --------------------------------------------------------- */
 
-      /* Three topic links in a row on a wide screen, stacked on a narrow one. */
+      /* Three topic links in a row on a wide screen, stacked on a narrow one.
+         Each is a card like every other on the page: the card inset and grid
+         gap, a card-title name and two lines of its summary. */
+      .wiki-topics {
+        gap: var(--space-grid);
+      }
+
+      .wiki-topics .topic {
+        padding: var(--space-card);
+      }
+
+      .wiki-topics .topic strong {
+        font-size: 1.05rem;
+        line-height: 1.25;
+      }
+
+      .wiki-topics .topic span {
+        font-size: 0.88rem;
+        -webkit-line-clamp: 2;
+        line-clamp: 2;
+        margin-top: var(--space-tight);
+      }
+
       @media (min-width: 48rem) {
         .wiki-topics {
           grid-template-columns: repeat(3, minmax(0, 1fr));

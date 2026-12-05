@@ -1341,3 +1341,19 @@ class HomepageDesignReviewTests(TestCase):
         self.assertIn("min-height: 2lh;", self.rule(self.home, ".course-cohort"))
         self.assertIn('content: "· " / "";', self.rule(self.home, ".course-facts span + span::before"))
         self.assertNotIn(":not(:last-child)::after", self.home)
+
+    def test_every_band_heading_shares_one_size(self) -> None:
+        band = self.rule(self.design_system, ".band-head h2")
+        newsletter = self.rule(self.home, ".newsletter-panel h2")
+        self.assertIn("font-size:", newsletter)
+        self.assertEqual(newsletter.strip(), band.strip())
+        self.assertIn("font-size: 1.15rem;", self.rule(self.home, ".latest-grid .band-head h3"))
+
+    def test_wiki_topics_are_cards_with_a_two_line_summary(self) -> None:
+        self.assertIn("padding: var(--space-card);", self.rule(self.home, ".wiki-topics .topic"))
+        self.assertIn("-webkit-line-clamp: 2;", self.rule(self.home, ".wiki-topics .topic span"))
+
+    def test_the_latest_article_title_gets_a_third_line_beside_its_thumbnail(self) -> None:
+        clamp = self.rule(self.home, ".latest-grid .archive-row .archive-title")
+        self.assertIn("-webkit-line-clamp: 3;", clamp)
+        self.assertIn("line-clamp: 3;", clamp)
