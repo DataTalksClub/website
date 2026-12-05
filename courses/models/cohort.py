@@ -937,6 +937,14 @@ class Enrollment(models.Model):
 
     total_score = models.IntegerField(default=0)
 
+    bonus_points = models.IntegerField(
+        default=0,
+        help_text=(
+            "Historical bonus points (e.g. CMP referral points) preserved across "
+            "leaderboard recomputation."
+        ),
+    )
+
     certificate_url = models.CharField(
         max_length=255, null=True, blank=True
     )

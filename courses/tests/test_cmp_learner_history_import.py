@@ -65,7 +65,7 @@ CREATE TABLE courses_enrollment (
     id INTEGER, enrollment_date TEXT, display_name TEXT, display_on_leaderboard INTEGER,
     certificate_name TEXT, total_score INTEGER, course_id INTEGER, student_id INTEGER,
     position_on_leaderboard INTEGER, certificate_url TEXT, disable_learning_in_public INTEGER,
-    display_public_profile INTEGER
+    display_public_profile INTEGER, bonus_points INTEGER DEFAULT 0
 );
 CREATE TABLE courses_homework (id INTEGER, course_id INTEGER, slug TEXT);
 CREATE TABLE courses_question (id INTEGER, homework_id INTEGER, text TEXT);
@@ -153,6 +153,7 @@ def enrollment_row(
     course_id: int = 1,
     student_id: int = 1,
     certificate_url: str | None = None,
+    bonus_points: int = 0,
 ) -> tuple:
     return (
         source_id,
@@ -167,6 +168,7 @@ def enrollment_row(
         certificate_url,
         0,
         1,
+        bonus_points,
     )
 
 
@@ -532,6 +534,33 @@ class EnrollmentImportTests(HistoryImportFixture):
 
         target.refresh_from_db()
         self.assertEqual(target.certificate_url, "https://certificate.invalid/keep")
+
+    def test_enrollment_copies_bonus_points_on_create_and_attachment(self) -> None:
+        source = self.source(courses_enrollment=[enrollment_row(1, bonus_points=8)])
+        self.run_import(source)
+        created = Enrollment.objects.get(student=self.learner, course=self.cohort)
+        self.assertEqual(created.bonus_points, 8)
+
+    def test_attachment_reconciles_bonus_points_and_preserves_native_activity(self) -> None:
+        target = Enrollment.objects.create(
+            student=self.learner,
+            course=self.cohort,
+            total_score=7,
+        )
+        Submission.objects.create(
+            homework=self.homework,
+            student=self.learner,
+            enrollment=target,
+            questions_score=7,
+            total_score=7,
+        )
+        source = self.source(courses_enrollment=[enrollment_row(1, bonus_points=8)])
+
+        self.run_import(source)
+
+        target.refresh_from_db()
+        self.assertEqual(target.bonus_points, 8)
+        self.assertEqual(target.total_score, 15)
 
     def test_an_enrollment_for_an_unknown_learner_or_cohort_is_bucketed(self) -> None:
         source = self.source(

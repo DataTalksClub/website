@@ -56,6 +56,7 @@ def _update_enrollment_totals(course):
         enrollment.total_score = (
             homework_scores.get(enrollment.id, 0)
             + project_scores.get(enrollment.id, 0)
+            + (enrollment.bonus_points or 0)
         )
 
     enrollments = _rank_enrollments(enrollments)

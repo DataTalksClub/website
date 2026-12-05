@@ -866,6 +866,7 @@ def _enrollment(row: Any, resolution: Resolution) -> Enrollment:
     silently destroy them.
     """
 
+    bonus_points = int(row["bonus_points"] or 0) if "bonus_points" in row.keys() else 0
     return Enrollment(
         student_id=resolution.user(row["student_id"]),
         course_id=resolution.cohort(row["course_id"]),
@@ -876,6 +877,7 @@ def _enrollment(row: Any, resolution: Resolution) -> Enrollment:
         position_on_leaderboard=row["position_on_leaderboard"],
         certificate_name=row["certificate_name"],
         total_score=int(row["total_score"] or 0),
+        bonus_points=bonus_points,
         certificate_url=row["certificate_url"],
         disable_learning_in_public=bool(row["disable_learning_in_public"]),
     )
@@ -1292,6 +1294,38 @@ def _reconcile_attached_enrollment_certificates(
         Enrollment.objects.bulk_update(changed, ("certificate_url",))
 
 
+def _reconcile_attached_enrollment_bonus_points(
+    plan: TablePlan,
+    attached: list[tuple[int, int, Any]],
+) -> None:
+    """Carry non-zero CMP bonus_points onto attached enrollments."""
+
+    if plan.model is not Enrollment:
+        return
+    bonuses = {
+        target_id: int(instance.bonus_points or 0)
+        for _source_id, target_id, instance in attached
+        if instance.bonus_points
+    }
+    if not bonuses:
+        return
+    targets = Enrollment.objects.select_related("course").in_bulk(bonuses)
+    changed = []
+    affected_courses = {}
+    for target_id, source_bonus in bonuses.items():
+        target = targets.get(target_id)
+        if target is not None and target.bonus_points != source_bonus:
+            target.bonus_points = source_bonus
+            changed.append(target)
+            affected_courses[target.course_id] = target.course
+    if changed:
+        Enrollment.objects.bulk_update(changed, ("bonus_points",))
+        from courses.leaderboard import update_leaderboard
+
+        for course in affected_courses.values():
+            update_leaderboard(course)
+
+
 def _restore_stamps(plan: TablePlan, created: Iterable[Any], stamps: list[dict[str, Any]]) -> None:
     """Put the export's own timestamps back on rows Django just clock-stamped.
 
@@ -1384,8 +1418,11 @@ def _import_table(
                         continue
                     if key in pending_by_key:
                         pending_index = pending_by_key[key]
-                        if plan.model is Enrollment and instance.certificate_url:
-                            pending[pending_index][1].certificate_url = instance.certificate_url
+                        if plan.model is Enrollment:
+                            if instance.certificate_url:
+                                pending[pending_index][1].certificate_url = instance.certificate_url
+                            if instance.bonus_points:
+                                pending[pending_index][1].bonus_points = instance.bonus_points
                         attached_to_pending.append((source_id, pending_index))
                         continue
                     pending_by_key[key] = len(pending)
@@ -1394,6 +1431,7 @@ def _import_table(
             created = plan.model.objects.bulk_create([instance for _, instance in pending])
             _restore_stamps(plan, created, stamps)
             _reconcile_attached_enrollment_certificates(plan, attached_to_row)
+            _reconcile_attached_enrollment_bonus_points(plan, attached_to_row)
             progress.last_source_id = int(rows[-1]["id"])
             progress.rows_created += len(created)
             progress.rows_attached += len(attached_to_row) + len(attached_to_pending)

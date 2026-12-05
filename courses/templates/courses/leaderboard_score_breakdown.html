@@ -382,6 +382,27 @@
           </div>
       </section>
 
+      {% if enrollment.bonus_points %}
+        <section aria-labelledby="bonus-points-heading">
+          <div class="band-head">
+            <div>
+              <h2 id="bonus-points-heading">Bonus points</h2>
+              <p>Historical bonus points carried over from the course platform.</p>
+            </div>
+          </div>
+          <div class="row-list">
+            <article class="list-row">
+              <div class="record-row-main">
+                <p class="record-parts">
+                  <strong>Bonus points:</strong>
+                  <span class="record-row-total">{{ enrollment.bonus_points }}</span>
+                </p>
+              </div>
+            </article>
+          </div>
+        </section>
+      {% endif %}
+
     <dialog id="leaderboard-flag-dialog" class="flag-dialog" aria-labelledby="leaderboard-flag-heading">
       <form method="post" id="leaderboard-flag-form">
         {% csrf_token %}
