@@ -20,6 +20,14 @@
 {% endblock %}
 
 {% block page_styles %}
+      {% include "core/_checklist_styles.html" %}
+
+      /* The learner's "Get set up" card opens the workspace, under its tabs
+         and above the assignments. */
+      .cohort-setup {
+        margin-bottom: var(--space-section);
+      }
+
       /* ------------------------------------------------------------------ *
        * Course page, design system (issue #179).  Like the homepage, this page
        * carries its own complete stylesheet: the shared design system partial
@@ -507,6 +515,7 @@
           <a class="filter-pill interactive-lift" href="{{ certificate_url }}" target="_blank" rel="noopener noreferrer">Download Certificate</a>
         {% endif %}
       </nav>
+      {% include "courses/_cohort_setup.html" %}
           {% comment %}
             The assignments, as two tables under one content band: Homework then
             Projects, the arrangement the page carried before the design system port.

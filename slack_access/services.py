@@ -69,6 +69,14 @@ def _actor_user(actor):
     return actor.user if isinstance(actor, APIPrincipal) else actor
 
 
+def is_slack_member(user) -> bool:
+    """Whether the account is a present, unbanned workspace member (no checks raised)."""
+
+    if user is None or not getattr(user, "is_authenticated", False):
+        return False
+    return Membership.objects.filter(user=user, banned_at__isnull=True, present=True).exists()
+
+
 def active_member(user):
     _verified(user)
     _unbanned(user)

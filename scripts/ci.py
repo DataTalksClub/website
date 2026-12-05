@@ -52,6 +52,9 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     # The one share-to-X helper (x.com post intent, course share text).
     "courses/share_links.py",
     "courses/tests/test_share_links.py",
+    # The cohort page's "Get set up" list.
+    "courses/views/cohort_setup.py",
+    "courses/tests/test_cohort_setup.py",
     "accounts/tests/test_unconfigured_provider.py",
     # Certificates intake aa1a414f: per-course templates and generation.
     "courses/admin/certificate.py",

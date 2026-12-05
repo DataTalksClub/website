@@ -48,6 +48,7 @@ from courses.services.registration_counts import (
 )
 from courses.views.course_homepage import add_course_homepage_info, get_course_outcome
 from courses.views.course_homeworks import get_homeworks_for_course
+from courses.views.cohort_setup import cohort_setup_context
 from courses.views.course_primary_action import cohort_primary_action
 from courses.views.course_projects import get_projects_for_course
 from courses.views.project_gallery_groups import family_project_submissions
@@ -298,6 +299,14 @@ def course_page_context(data: CoursePageData) -> dict:
     ]
     context.update(user_context)
     context.update(wall_context)
+    context.update(
+        cohort_setup_context(
+            data.user,
+            data.course,
+            is_learner=user_context["has_enrollment"] or user_context["has_registration"],
+            invite_url=context.get("invite_url", ""),
+        )
+    )
     # The submitted counts are this learner's own, so the bar is only drawn for the
     # signed-in learner whose enrolment produced them.
     context["submission_progress"] = (

@@ -15,6 +15,11 @@ CHECKLIST_SLACK_DONE = "getting_started_slack_done"
 CHECKLIST_SKIP_SLACK = "getting_started_skip_slack"
 CHECKLIST_SKIP_PROFILE = "getting_started_skip_profile"
 CHECKLIST_DISMISSED = "getting_started_checklist"
+# The cohort page's "Get set up" list (courses/views/cohort_setup.py).  Slack
+# shares the checklist's own key, so joining from either surface completes both.
+COURSE_SETUP_YOUTUBE_DONE = "course_setup_youtube_done"
+COURSE_SETUP_SHARE_DONE = "course_setup_share_done"
+COURSE_SETUP_DISMISSED = "course_setup_dismissed"
 
 # The allowlist is the list of dismissals the product can actually make, not a
 # wish list: every key here has a control behind it.  Spec §9's `profile_nudge`
@@ -30,5 +35,8 @@ HOME_DISMISSAL_KEYS = frozenset(
         CHECKLIST_SKIP_SLACK,
         CHECKLIST_SKIP_PROFILE,
         CHECKLIST_DISMISSED,
+        COURSE_SETUP_YOUTUBE_DONE,
+        COURSE_SETUP_SHARE_DONE,
+        COURSE_SETUP_DISMISSED,
     }
 )

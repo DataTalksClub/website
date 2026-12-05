@@ -1,0 +1,83 @@
+      /* --- checklist ------------------------------------------------------ *
+       *
+       * The setup checklist card: the member home's "Getting started"
+       * (`core/_member_home_checklist.html`) and the cohort page's "Get set
+       * up" (`courses/_cohort_setup.html`).  One card, a heading row with an
+       * optional dismiss, a progress bar and a dashed row per step whose
+       * actions sit on the right; a done step reads quietly.
+       * ------------------------------------------------------------------ */
+
+      .checklist-ready-head,
+      .checklist-card > div:first-child {
+        align-items: center;
+        display: flex;
+        justify-content: space-between;
+        gap: var(--space-4);
+      }
+
+      .checklist-dismiss {
+        appearance: none;
+        background: transparent;
+        border: 0;
+        border-radius: var(--radius-sm);
+        color: var(--body-text);
+        cursor: pointer;
+        font-size: 1.1rem;
+        line-height: 1;
+        min-height: 1.5rem;
+        min-width: 1.5rem;
+        padding: 0;
+      }
+
+      .checklist-row {
+        --row-cols: minmax(0, 1fr) auto;
+      }
+
+      .checklist-item-title {
+        color: var(--ink);
+        font-weight: 700;
+        margin: 0;
+      }
+
+      .checklist-item-description {
+        color: var(--body-text);
+        font-size: 0.88rem;
+        margin: 0.15rem 0 0;
+      }
+
+      .checklist-row-actions {
+        align-items: center;
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-2);
+      }
+
+      .checklist-skip {
+        appearance: none;
+        background: transparent;
+        border: 0;
+        color: var(--body-text);
+        cursor: pointer;
+        font: inherit;
+        font-size: 0.85rem;
+        min-height: 1.5rem;
+        min-width: 1.5rem;
+        padding: var(--space-1) var(--space-1);
+        text-decoration: underline;
+        text-underline-offset: 0.2em;
+      }
+
+      @media (max-width: 47.99rem) {
+        .checklist-row-actions {
+          justify-content: space-between;
+        }
+      }
+
+      .checklist-row.is-done .checklist-item-title,
+      .checklist-row.is-done .checklist-item-description {
+        color: var(--muted);
+      }
+
+      .checklist-row.is-done .checklist-item-title {
+        font-weight: 600;
+      }

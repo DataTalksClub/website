@@ -486,11 +486,35 @@ class HomeDismissalTests(TestCase):
                     "getting_started_skip_slack",
                     "getting_started_skip_profile",
                     "getting_started_checklist",
+                    # The cohort page's "Get set up" list.
+                    "course_setup_youtube_done",
+                    "course_setup_share_done",
+                    "course_setup_dismissed",
                 }
             ),
         )
         refused = self.client.post(self.url, {"key": "profile_nudge"})
         self.assertEqual(refused.status_code, 400)
+
+    def test_a_course_page_dismissal_returns_to_that_course_page_only(self):
+        back = self.client.post(
+            self.url,
+            {"key": "course_setup_dismissed", "return_to": "/courses/ml-zoomcamp/2026"},
+        )
+        self.assertRedirects(back, "/courses/ml-zoomcamp/2026", fetch_redirect_response=False)
+
+        for unsafe in (
+            "https://evil.example/courses/x",
+            "//evil.example/courses/x",
+            "/courses\\@evil.example",
+            "/accounts/settings",
+            "/\\evil.example/courses/",
+        ):
+            with self.subTest(return_to=unsafe):
+                response = self.client.post(
+                    self.url, {"key": "course_setup_dismissed", "return_to": unsafe}
+                )
+                self.assertRedirects(response, reverse("home"), fetch_redirect_response=False)
 
     def test_a_dismissal_cannot_be_aimed_at_another_member(self):
         response = self.client.post(
