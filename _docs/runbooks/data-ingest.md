@@ -1646,6 +1646,31 @@ Without `--signups` only the events half runs. On a deployed database use the sh
 target selection (`--deployment-target NAME --allow-production-write NAME`) as for the
 other step-6 importers.
 
+### 24a — Academy waitlist, syllabus and recording requests → `AcademySignup`
+
+| | |
+| --- | --- |
+| **Upstream** | The same retired Academy signup backend (`academy-signup-api` Lambda over the DynamoDB table `academy-signups`, eu-west-1, AWS profile `main`). Until December 2026 the waitlist, "send me the syllabus" and QR recording forms posted there; they post to the site now (`academy.signups`, `_docs/runbooks/academy.md` "Forms") |
+| **Staging** | An operator-pulled scan of every `SIGNUP#` item under `~/prod/dtc-data/academy-signups/` (outside the repository): the raw `aws dynamodb scan` output (typed values are flattened by the script), a JSON array or JSON Lines. The script's docstring holds the read-only scan. Pull it **after** the release that moves the forms is live, so no backend signup is left behind. The 2026-11-25 export holds only the session registrations (§24) and moves nothing here |
+| **Script** | `scripts/prod/import_academy_signups.py` |
+| **Writes** | `academy.AcademySignup` rows (`origin = academy-backend`), confirmed, one per request: `TRACK#<program>` → waitlist (name, payment plan, answers, attribution, consent version), `SOURCE#syllabus-<program>` → syllabus (PDF language), `SOURCE#layoff_proof` → one recording row per session in `qr_sessions`. Its `sessions` are event seats and stay with §24 (counted only) |
+| **Does not read or write** | Unconfirmed, unsubscribed and test items; programs or sessions the synced Academy no longer publishes; page-view counters and the stored PDFs. It sends no mail. A request already present is left alone, except that an unconfirmed one is marked confirmed when the backend had confirmed it |
+| **Idempotency** | Safe. Dry run by default (rolled-back transaction); `--apply` writes; a second `--apply` creates nothing. The report is counts only |
+| **Bootstrap** | **No.** It reads the synced Academy pages (step 4); it belongs to step 6, after §24 |
+
+```
+uv run --frozen python scripts/prod/import_academy_signups.py \
+    --database .tmp/local.sqlite3 \
+    --signups ~/prod/dtc-data/academy-signups/<scan>.json          # dry run
+uv run --frozen python scripts/prod/import_academy_signups.py \
+    --database .tmp/local.sqlite3 \
+    --signups ~/prod/dtc-data/academy-signups/<scan>.json --apply
+```
+
+On production run it through `deploy/oneoff.sh run --input <scan>` with
+`--deployment-target website-production --allow-production-write website-production`
+and `--signups /oneoff/input/<scan>.json`.
+
 ### 25 — Podcast episode pictures
 
 Since 2026-12-05 these pictures are **off-site only**: the episode cards (the
