@@ -451,9 +451,10 @@
           {% comment %}
             Registered versus enrolled is the platform's own bookkeeping, so the
             learner's block names neither (owner feedback 2026-12-06); Studio
-            keeps the distinction.
+            keeps the distinction.  The block is drawn only for a learner with
+            work to show (an enrolment), never as an empty heading.
           {% endcomment %}
-          {% if is_authenticated %}
+          {% if is_authenticated and has_enrollment %}
             <div class="course-learner">
               <h2>Your work in this course</h2>
               {% if course.first_homework_scored %}

@@ -2,11 +2,11 @@
 
 from urllib.parse import parse_qs, urlsplit
 
+from django.apps import apps
 from django.contrib.auth import get_user_model
 from django.urls import reverse
 
 from courses.tests.course_view_base import CourseDetailViewTestBase, credentials
-from slack_access.models import Membership
 
 
 class CohortSetupTests(CourseDetailViewTestBase):
@@ -55,7 +55,8 @@ class CohortSetupTests(CourseDetailViewTestBase):
         self.assertNotIn('class="cohort-setup"', self.page())
 
     def test_a_slack_member_sees_slack_done(self):
-        Membership.objects.create(user=self.user, slack_user_id="U123")
+        membership = apps.get_model("slack_access", "Membership")
+        membership.objects.create(user=self.user, slack_user_id="U123")
         self.client.login(**credentials)
         card = self.setup_card(self.page())
 

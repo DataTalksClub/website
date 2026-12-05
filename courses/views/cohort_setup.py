@@ -4,7 +4,7 @@ The setup steps a registrant used to see once, on the registration done
 state, live where the learner comes back to: the cohort page (owner feedback
 2026-12-06).  Three steps -- join Slack, subscribe on YouTube, tell people --
 drawn with the member home's Getting started checklist rows.  A step is done
-once the learner is a Slack member (``slack_access``), or once they mark it;
+once the learner is a Slack member, or once they mark it;
 the list hides itself when every step is done or when it is dismissed.  The
 marks are the account's ``home_dismissals`` keys, so Slack done on the member
 home is Slack done here.
@@ -26,9 +26,19 @@ from accounts.home_dismissals import (
     COURSE_SETUP_YOUTUBE_DONE,
 )
 from courses.share_links import X_SHARE_LABEL, course_share_text, x_share_url
-from slack_access.services import is_slack_member
 
 YOUTUBE_CHANNEL_URL = "https://www.youtube.com/c/DataTalksClub"
+
+
+def is_slack_member(user) -> bool:
+    """Whether the account is a present, unbanned Slack workspace member.
+
+    Read through the account's ``slack_membership`` relation, so ``courses``
+    keeps no import of the ``slack_access`` app.
+    """
+
+    membership = getattr(user, "slack_membership", None)
+    return bool(membership and membership.present and membership.banned_at is None)
 
 
 @dataclass(frozen=True)

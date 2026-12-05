@@ -505,6 +505,8 @@ class CoursePageRenderTests(CourseDetailViewTestBase):
         )
         self.assertIn("<span>Open in Studio</span>", body)
         self.assertNotIn("Manage course in Studio", body)
+        # Not enrolled, so no empty "Your work" heading either.
+        self.assertNotIn("Your work in this course", body)
         # The pill opens the header band, ahead of the hero's heading.
         self.assertLess(body.index("data-studio-corner-link"), body.index('<h1 id="course-heading">'))
 

@@ -268,8 +268,10 @@ class CourseDetailViewTestBase(TestCase):
         )
 
     def assert_no_enrollment_profile_links(self, response):
-        self.assertContains(response, "Total score")
-        self.assertContains(response, "N/A")
+        # A reader with no enrolment has no work to show: no "Your work"
+        # block and no "Total score N/A" line (owner feedback 2026-12-06).
+        self.assertNotContains(response, "Your work in this course")
+        self.assertNotContains(response, '<p class="course-score">')
         self.assertNotContains(response, "None")
         self.assertNotContains(response, "Edit course profile")
         enrollment_url = reverse(
