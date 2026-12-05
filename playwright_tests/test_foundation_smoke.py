@@ -86,7 +86,10 @@ def test_public_home_and_hubs(
     expect(page.get_by_role("heading", name=HOME_HEADING)).to_be_visible()
     expect(page.get_by_role("heading", name=CLIMB_HEADING, exact=True)).to_be_visible()
     expect(page.get_by_role("heading", name="Events", exact=True)).to_be_visible()
-    expect(page.get_by_role("heading", name="Latest podcast episode", exact=True)).to_be_visible()
+    # The heading reads "From the podcast" once the shown episode is over 30 days old.
+    expect(
+        page.get_by_role("heading", name=re.compile(r"^(Latest podcast episode|From the podcast)$"))
+    ).to_be_visible()
     expect(page.get_by_role("heading", name="Latest article", exact=True)).to_be_visible()
     expect(page.get_by_role("heading", name="Wiki", exact=True)).to_be_visible()
     featured_course = page.locator("[data-featured-course]")

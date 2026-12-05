@@ -1,6 +1,6 @@
 import json
 import time
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
 from django.conf import settings
@@ -80,6 +80,21 @@ def management_slash_redirect(request: HttpRequest) -> HttpResponse:
     return HttpResponsePermanentRedirect(destination)
 
 
+#: An episode older than this many days no longer deserves the heading "Latest".
+PODCAST_STALE_AFTER_DAYS = 30
+
+
+def podcast_is_stale(published: date | None, today: date) -> bool:
+    """Whether the shown episode was published more than 30 days before ``today``.
+
+    An episode with no known date is not called stale: nothing says it is old.
+    """
+
+    if published is None:
+        return False
+    return today - published > timedelta(days=PODCAST_STALE_AFTER_DAYS)
+
+
 @require_safe
 def home(request: HttpRequest):
     if request.user.is_authenticated:
@@ -114,6 +129,7 @@ def home(request: HttpRequest):
     # (``/about``): one read of a published editorial record, and nothing at all
     # when no record is published or the database is unreachable.
     tour_content = homepage_tour_page()
+    podcast_card = hub_episode(podcast) if podcast else None
     return render(
         request,
         "core/home.html",
@@ -134,7 +150,10 @@ def home(request: HttpRequest):
             "member_stories": homepage_testimonials(),
             "article": article,
             "article_dateline": article_dateline(article) if article else "",
-            "podcast": hub_episode(podcast) if podcast else None,
+            "podcast": podcast_card,
+            "podcast_is_stale": bool(
+                podcast_card and podcast_is_stale(podcast_card.date, timezone.localdate())
+            ),
             "wiki_topics": wiki_topics(),
             "counts": catalogue.collection_counts(),
             "sponsors": public_home_sponsors(),

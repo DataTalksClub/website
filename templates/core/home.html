@@ -861,7 +861,7 @@
           <div class="latest-grid">
             <div>
               <div class="band-head">
-                <h3>Latest podcast episode</h3>
+                <h3>{% if podcast_is_stale %}From the podcast{% else %}Latest podcast episode{% endif %}</h3>
               </div>
               {% if podcast %}
                 {% include "public/_podcast_episode_card.html" with item=podcast only %}

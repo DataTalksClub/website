@@ -1,6 +1,6 @@
 import json
 import re
-from datetime import timedelta
+from datetime import date, timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -1135,6 +1135,42 @@ class AcademyLinkTests(TestCase):
         self.assertIn("Explore free courses", body)
         self.assertNotIn("data-academy-cta", body)
         self.assertNotIn("tour-cta-heading", body)
+
+
+class PodcastStalenessTests(TestCase):
+    """The podcast card says "Latest" only while the episode is at most 30 days old."""
+
+    TODAY = date(2026, 12, 5)
+
+    def test_the_threshold_is_more_than_thirty_days(self) -> None:
+        self.assertFalse(core_views.podcast_is_stale(self.TODAY, self.TODAY))
+        self.assertFalse(core_views.podcast_is_stale(self.TODAY - timedelta(days=30), self.TODAY))
+        self.assertTrue(core_views.podcast_is_stale(self.TODAY - timedelta(days=31), self.TODAY))
+
+    def test_an_undated_episode_is_not_called_stale(self) -> None:
+        self.assertFalse(core_views.podcast_is_stale(None, self.TODAY))
+
+    def _heading_for(self, today: date) -> str:
+        with mock.patch.object(core_views.timezone, "localdate", return_value=today):
+            body = self.client.get(reverse("home")).content.decode()
+        return (
+            "From the podcast"
+            if "<h3>From the podcast</h3>" in body
+            else ("Latest podcast episode" if "<h3>Latest podcast episode</h3>" in body else "")
+        )
+
+    def test_the_homepage_heading_follows_the_episode_age(self) -> None:
+        from content.podcast_content import ordered_podcasts
+        from content.podcast_hub import hub_episode
+
+        record = next(iter(ordered_podcasts()), None)
+        assert record is not None, "the reviewed catalogue publishes a podcast episode"
+        published = hub_episode(record).date
+        assert published is not None, "the latest episode carries a date"
+        self.assertEqual(
+            self._heading_for(published + timedelta(days=30)), "Latest podcast episode"
+        )
+        self.assertEqual(self._heading_for(published + timedelta(days=31)), "From the podcast")
 
 
 class HomepageSchemaTests(TestCase):
