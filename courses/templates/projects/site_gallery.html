@@ -39,70 +39,54 @@
     color: var(--ink);
   }
 
+  /* One filter bar: four selects and the two actions share a row on a
+     desktop, wrap to two columns on a tablet and stack on a phone. Every
+     control is the design system's own .field-input / .cta-compact, so they
+     are one height (2.75rem) and the select draws the system chevron. A
+     disabled select's hint sits under the whole bar, never inside a field,
+     so it cannot push one column's control out of line with the rest. */
   .gallery-filters {
-    background: color-mix(in srgb, var(--card) 80%, transparent);
+    background: var(--card);
     border: var(--border-soft);
     border-radius: var(--radius-card);
     display: grid;
-    gap: var(--space-4);
+    gap: var(--space-3);
     margin-top: var(--space-5);
     padding: var(--space-4);
   }
 
-  /* Top-align, not end-align: the cohort/assignment fields grow an extra
-     .field-hint line while disabled, so end-aligning would bottom-anchor
-     every field to the tallest one's baseline and shove the shorter
-     fields' labels down out of row with their siblings. */
-  .gallery-filter-fields {
-    align-items: start;
+  .gallery-filter-bar {
     display: grid;
     gap: var(--space-3);
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1.5fr) minmax(0, 1.2fr);
   }
 
-  .gallery-filter-fields .field {
+  .gallery-filter-foot {
+    align-items: center;
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2) var(--space-4);
+    justify-content: space-between;
+  }
+
+  .gallery-filter-bar .field {
     min-width: 0;
   }
 
-  .gallery-select-shell {
-    position: relative;
-  }
-
-  .gallery-select-shell::after {
-    border-bottom: 2px solid currentColor;
-    border-right: 2px solid currentColor;
-    content: "";
-    height: 0.45rem;
-    pointer-events: none;
-    position: absolute;
-    right: 1rem;
-    top: calc(50% - 0.35rem);
-    transform: rotate(45deg);
-    width: 0.45rem;
-  }
-
-  .gallery-select-shell .field-input {
-    appearance: none;
-    background: var(--page);
-    border: var(--border-field);
-    border-radius: var(--radius-control);
-    color: var(--ink);
-    cursor: pointer;
-    font-weight: 700;
-    min-height: 3rem;
+  .gallery-filter-bar select.field-input {
     overflow: hidden;
-    padding: var(--space-3) var(--space-7) var(--space-3) var(--space-3);
     text-overflow: ellipsis;
     white-space: nowrap;
-    width: 100%;
   }
 
-  /* Form controls never move on hover -- the .interactive-lift travel is a
-     card/button affordance, not something a select field should do; it reads
-     as the field shifting under the pointer while you are choosing a value. */
-  .gallery-select-shell .field-input:focus-visible {
-    outline: var(--outline-focus);
-    outline-offset: 3px;
+  .gallery-filter-hints {
+    color: var(--muted);
+    display: flex;
+    flex: 1 1 16rem;
+    flex-wrap: wrap;
+    font-size: 0.8rem;
+    gap: var(--space-1) var(--space-4);
+    margin: 0;
   }
 
   .gallery-filter-actions,
@@ -169,11 +153,10 @@
 
   .gallery-table thead th {
     border-bottom: var(--rule);
-    color: var(--body-text);
-    font-family: var(--font-sans);
-    font-size: 0.66rem;
+    color: var(--muted);
+    font-size: 0.75rem;
     font-weight: 700;
-    letter-spacing: 0.09em;
+    letter-spacing: 0.06em;
     padding-block: var(--space-2) var(--space-2);
     text-transform: uppercase;
     white-space: nowrap;
@@ -183,7 +166,23 @@
   .gallery-table tbody td {
     border-bottom: var(--rule);
     color: var(--body-text);
-    overflow-wrap: anywhere;
+  }
+
+  /* Words never break mid-word. The repository column takes every spare
+     inch; the short facts keep to one line, and the author and assignment
+     wrap only between words. Only a repository path, which has no spaces,
+     may break inside itself, and only when nothing else fits. */
+  .gallery-table .gallery-cell-repository {
+    overflow-wrap: break-word;
+    width: 100%;
+  }
+
+  .gallery-table .gallery-cell-fact {
+    white-space: nowrap;
+  }
+
+  .gallery-table .gallery-cell-words {
+    min-width: 8rem;
   }
 
   .gallery-table tbody tr:last-child th,
@@ -201,22 +200,12 @@
 
   .gallery-cell-repository {
     font-weight: 700;
-    min-width: 12rem;
+    min-width: 16rem;
   }
 
-  .gallery-cell-repository .repo-gone-chip,
-  .gallery-cell-repository .repo-kind-chip {
-    border: var(--border-quiet);
-    border-radius: var(--radius-pill);
+  .gallery-cell-repository > .chip {
     color: var(--muted);
-    display: inline-block;
-    font-family: var(--font-sans);
-    font-size: 0.62rem;
-    font-weight: 700;
-    letter-spacing: 0.08em;
     margin-inline-start: var(--space-2);
-    padding: 0.05rem var(--space-2);
-    text-transform: uppercase;
     vertical-align: middle;
   }
 
@@ -229,54 +218,24 @@
   }
 
   .repo-summary {
-    font-size: 0.82rem;
+    font-size: 0.88rem;
     font-weight: 400;
     margin: var(--space-1) 0 0;
-    max-width: 38ch;
+    max-width: var(--measure);
   }
 
+  /* Topics and pipeline facts are the design system's plain chips. */
   .repo-topics {
-    align-content: start;
-    align-items: start;
     display: flex;
     flex-wrap: wrap;
+    font-weight: 400;
     gap: var(--space-1);
-    margin: var(--space-1) 0 0;
+    margin: var(--space-2) 0 0;
     padding: 0;
   }
 
-  .repo-topic {
-    border: var(--border-soft);
-    border-radius: var(--radius-pill);
+  .repo-topics .chip {
     color: var(--muted);
-    font-family: var(--font-sans);
-    font-size: 0.62rem;
-    font-weight: 400;
-    letter-spacing: 0.04em;
-    padding: 0 var(--space-2);
-    white-space: nowrap;
-  }
-
-  .repo-pipeline {
-    align-content: start;
-    align-items: start;
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-1);
-    margin: var(--space-1) 0 0;
-    padding: 0;
-  }
-
-  .repo-pipeline-item {
-    border: var(--border-soft);
-    border-radius: var(--radius-pill);
-    color: var(--muted);
-    font-family: var(--font-sans);
-    font-size: 0.62rem;
-    font-weight: 400;
-    letter-spacing: 0.04em;
-    padding: 0 var(--space-2);
-    white-space: nowrap;
   }
 
   .repo-reviewer-note {
@@ -288,10 +247,9 @@
 
   .gallery-group-row th {
     color: var(--muted);
-    font-family: var(--font-sans);
-    font-size: 0.66rem;
+    font-size: 0.75rem;
     font-weight: 700;
-    letter-spacing: 0.08em;
+    letter-spacing: 0.06em;
     padding-top: var(--space-4);
     text-transform: uppercase;
   }
@@ -350,7 +308,7 @@
   }
 
   @media (max-width: 62rem) {
-    .gallery-filter-fields {
+    .gallery-filter-bar {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
   }
@@ -405,10 +363,9 @@
     .gallery-table .gallery-submission-row > td::before {
       color: var(--muted);
       content: attr(data-label);
-      font-family: var(--font-sans);
-      font-size: 0.65rem;
+      font-size: 0.75rem;
       font-weight: 700;
-      letter-spacing: 0.08em;
+      letter-spacing: 0.06em;
       text-transform: uppercase;
     }
 
@@ -417,8 +374,14 @@
       grid-template-columns: minmax(0, 1fr);
     }
 
-    .gallery-cell-repository {
+    .gallery-table .gallery-cell-repository,
+    .gallery-table .gallery-cell-words {
       min-width: 0;
+      width: auto;
+    }
+
+    .gallery-table .gallery-cell-fact {
+      white-space: normal;
     }
 
     .gallery-group-row,
@@ -428,7 +391,7 @@
   }
 
   @media (max-width: 28rem) {
-    .gallery-filter-fields {
+    .gallery-filter-bar {
       grid-template-columns: minmax(0, 1fr);
     }
   }
@@ -485,25 +448,30 @@
   </div>
   <form class="gallery-filters" action="{{ gallery_url }}" method="get" aria-label="Filter learner projects">
     {% include "accessibility/error_summary.html" with form=gallery_filters %}
-    <div class="gallery-filter-fields">
+    <div class="gallery-filter-bar">
       {% for field in gallery_filters %}
         <div class="field">
           <label class="field-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
-          <div class="gallery-select-shell">{{ field }}</div>
-          {% if field.name == 'cohort' and field.field.widget.attrs.disabled %}
-            <p class="field-hint" id="id_cohort-help">Pick a course to see its cohorts.</p>
-          {% elif field.name == 'project' and field.field.widget.attrs.disabled %}
-            <p class="field-hint" id="id_project-help">Pick a cohort to see its assignments.</p>
-          {% endif %}
+          {{ field }}
           {{ field.errors }}
         </div>
       {% endfor %}
     </div>
-    <div class="gallery-filter-actions">
-      <button class="cta cta-primary cta-compact interactive-lift" type="submit">Apply filters</button>
-      {% if gallery_has_filters %}
-        <a class="band-link" href="{{ gallery_url }}">Clear filters</a>
-      {% endif %}
+    <div class="gallery-filter-foot">
+      <p class="gallery-filter-hints">
+        {% if gallery_filters.cohort.field.widget.attrs.disabled %}
+          <span id="id_cohort-help">Pick a course to see its cohorts.</span>
+        {% endif %}
+        {% if gallery_filters.project.field.widget.attrs.disabled %}
+          <span id="id_project-help">Pick a cohort to see its assignments.</span>
+        {% endif %}
+      </p>
+      <div class="gallery-filter-actions">
+        <button class="cta cta-primary cta-compact interactive-lift" type="submit">Apply filters</button>
+        {% if gallery_has_filters %}
+          <a class="band-link" href="{{ gallery_url }}">Clear filters</a>
+        {% endif %}
+      </div>
     </div>
   </form>
 {% endblock %}
@@ -527,8 +495,12 @@
           <table class="gallery-table">
             <thead>
               <tr>
-                <th scope="col">Course</th>
-                <th scope="col">Cohort</th>
+                {% if not course_family %}
+                  <th scope="col">Course</th>
+                {% endif %}
+                {% if not course %}
+                  <th scope="col">Cohort</th>
+                {% endif %}
                 <th scope="col">Repository</th>
                 <th scope="col">Assignment</th>
                 <th scope="col">Author</th>
@@ -547,12 +519,16 @@
                   </tr>
                 {% endif %}
                 <tr class="gallery-submission-row">
-                  <td data-label="Course">{{ submission.family.title }}</td>
-                  <td data-label="Cohort">{{ submission.cohort.identifier }}</td>
+                  {% if not course_family %}
+                    <td class="gallery-cell-words" data-label="Course">{{ submission.family.title }}</td>
+                  {% endif %}
+                  {% if not course %}
+                    <td class="gallery-cell-fact" data-label="Cohort">{{ submission.cohort.identifier }}</td>
+                  {% endif %}
                   <td class="gallery-cell-repository" data-label="Repository">
                     {% with enrichment=submission.repo_enrichment %}
                       {% if enrichment and enrichment.is_unavailable %}
-                        <span class="repo-gone-chip">gone</span>
+                        <span class="chip">gone</span>
                         <p class="repo-gone-note">Repository no longer available — kept for cohort history.</p>
                       {% elif submission.repository_url %}
                         <a href="{{ submission.repository_url }}" target="_blank" rel="noopener noreferrer" aria-label="Open repository">
@@ -562,23 +538,23 @@
                         Repository link unavailable
                       {% endif %}
                       {% if enrichment and enrichment.is_coursework %}
-                        <span class="repo-kind-chip">coursework</span>
+                        <span class="chip">coursework</span>
                       {% endif %}
-                      {% if enrichment and not enrichment.is_unavailable and enrichment.card_summary and enrichment.confidence != "low" and enrichment.confidence != "baseline" %}
-                        <p class="repo-summary">{{ enrichment.card_summary }}</p>
+                      {% if enrichment.public_summary %}
+                        <p class="repo-summary">{{ enrichment.public_summary }}</p>
                         {% if enrichment.topic_list %}
                           <p class="repo-topics">
                             {% for topic in enrichment.topic_list|slice:":4" %}
-                              <span class="repo-topic">{{ topic }}</span>
+                              <span class="chip chip-plain">{{ topic }}</span>
                             {% endfor %}
                           </p>
                         {% endif %}
                       {% endif %}
                       {% if enrichment.structured.course_fields and not enrichment.is_unavailable and enrichment.confidence != "low" and enrichment.confidence != "baseline" %}
-                        <p class="repo-pipeline">
+                        <p class="repo-topics">
                           {% for key, field in enrichment.structured.course_fields.items %}
                             {% if field.value and forloop.counter0 < 4 %}
-                              <span class="repo-pipeline-item">{{ key }}: {{ field.value|truncatechars:32 }}</span>
+                              <span class="chip chip-plain">{{ key }}: {{ field.value|truncatechars:32 }}</span>
                             {% endif %}
                           {% endfor %}
                         </p>
@@ -591,14 +567,14 @@
                       {% endif %}
                     {% endwith %}
                   </td>
-                  <td data-label="Assignment">{{ submission.assignment.title }}</td>
-                  <td data-label="Author">
+                  <td class="gallery-cell-words" data-label="Assignment">{{ submission.assignment.title }}</td>
+                  <td class="gallery-cell-words" data-label="Author">
                     <a href="{% url 'cohort_leaderboard_score_breakdown' course_slug=submission.family.slug cohort_identifier=submission.cohort.identifier enrollment_id=submission.enrollment.id %}">
                       {{ submission.enrollment.display_name }}
                     </a>
                   </td>
-                  <td data-label="Reviews">{{ submission.review_count }}</td>
-                  <td data-label="Status">
+                  <td class="gallery-cell-fact" data-label="Reviews">{{ submission.review_count }}</td>
+                  <td class="gallery-cell-fact" data-label="Status">
                     {% if submission.passed %}
                       <span class="status-pill gallery-status is-passed">Passed</span>
                     {% else %}

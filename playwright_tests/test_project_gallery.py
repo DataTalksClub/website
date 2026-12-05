@@ -133,7 +133,7 @@ def test_project_gallery_dependency_table_and_statuses_in_both_themes(
         )
         for target in page.locator(
             ".gallery-filters select, .gallery-filters button, .gallery-filters a, "
-            ".gallery-pagination a"
+            ".pagination a"
         ).all():
             box = target.bounding_box()
             assert box is not None and box["height"] >= 44
@@ -194,8 +194,8 @@ def test_gallery_compact_pagination_in_both_themes(
             expect(page.locator(".gallery-submission-row")).to_have_count(count)
             navigation = page.get_by_role("navigation", name="Project submission pages")
             expect(navigation.locator('[aria-current="page"]')).to_contain_text(str(number))
-            previous = navigation.locator(".gallery-page-step").filter(has_text="Previous")
-            following = navigation.locator(".gallery-page-step").filter(has_text="Next")
+            previous = navigation.get_by_label("Previous page")
+            following = navigation.get_by_label("Next page")
             if number == 1:
                 expect(previous).to_have_attribute("aria-disabled", "true")
             else:

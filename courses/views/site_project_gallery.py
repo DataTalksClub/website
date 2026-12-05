@@ -272,6 +272,14 @@ def decorate_gallery_rows(submissions, family=None, cohort=None, project=None):
         submission.repository_label, submission.repository_url = _repository_identity(
             submission.github_link
         )
+        # A card names the repository, not the host it lives on. A path has
+        # no spaces to wrap at; a zero-width break after each separator lets
+        # a long one wrap at "/" or "_" rather than mid-word.
+        submission.repository_label = (
+            submission.repository_label.removeprefix("github.com/")
+            .replace("/", "/\u200b")
+            .replace("_", "_\u200b")
+        )
         slug = _github_repo_slug(submission.github_link)
         submission.repo_slug = slug
         if slug:
@@ -441,7 +449,7 @@ def project_gallery_view(
                 "submissions": submissions_page.object_list,
                 "submissions_page": submissions_page,
                 "page_range": paginator.get_elided_page_range(
-                    submissions_page.number, on_each_side=1
+                    submissions_page.number, on_each_side=1, on_ends=1
                 ),
             }
         )
