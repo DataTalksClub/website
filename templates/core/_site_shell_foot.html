@@ -94,14 +94,14 @@
   returns focus to the summary when Escape closed a menu that held it.
 {% endcomment %}
 <script src="{% static 'user_menu.js' %}"></script>
-{% if request.user.is_authenticated %}
-  {# The account menu's Dark mode row; it posts to the account. #}
-  <script src="{% static 'core/account_theme_toggle.js' %}"></script>
-{% endif %}
 <script src="{% static 'core/media_fallback.js' %}"></script>
 <script src="{% static 'core/site_navigation.js' %}"></script>
 <script src="{% static 'core/accessibility.js' %}"></script>
 <script src="{% static 'core/analytics_preferences.js' %}"></script>
+{% if request.user.is_authenticated %}
+  {# The account menu's Dark mode row. After the shared set, which the shell tests pin. #}
+  <script src="{% static 'core/account_theme_toggle.js' %}"></script>
+{% endif %}
 {% if unit %}
   {% include "courses/_mermaid.html" %}
 {% endif %}
