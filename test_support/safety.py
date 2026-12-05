@@ -32,20 +32,13 @@ class RemoteTargetPolicy:
 
 #: The one reviewed policy per remote origin.  ``dev.datatalks.club`` is the
 #: disposable development stack whose synthetic namespaces own what they touch.
-#: ``prod.datatalks.club`` shares the production deployment stack (it is the
-#: reviewed staging hostname, non-indexable, per ``deploy.deployment_targets``):
-#: shared infrastructure is not isolation, so it is classified
-#: ``production_stack_staging`` and permitted read-only diagnostics only.
-#: Granting it any further marker requires a reviewed owner decision recorded
+#: The production apex ``datatalks.club`` is deliberately absent: it serves
+#: production, so no test may address it.  A new host needs a reviewed entry
 #: here, not an environment variable.
 REMOTE_TARGET_POLICY = {
     "dev.datatalks.club": RemoteTargetPolicy(
         isolation_class="isolated_development",
         permitted_markers=SAFETY_MARKERS,
-    ),
-    "prod.datatalks.club": RemoteTargetPolicy(
-        isolation_class="production_stack_staging",
-        permitted_markers=frozenset({"remote_readonly"}),
     ),
 }
 # Closed allowlist of hosts an opt-in remote test may address.  It is pinned here

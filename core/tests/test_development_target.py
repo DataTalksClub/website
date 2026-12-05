@@ -46,10 +46,17 @@ class DevelopmentTargetSelectionTests(SimpleTestCase):
         self.assertNotIn("datatalks.club", PERMITTED_DEVELOPMENT_HOSTNAMES)
 
 
+# The apex serves production, so it is never a remote test target even though the
+# legacy production deployment target names it.
+PRODUCTION_APEX = "datatalks.club"
+
+
 class DevelopmentTargetCoherenceTests(SimpleTestCase):
     def test_remote_test_allowlist_covers_exactly_the_reviewed_hostnames(self) -> None:
         deployable = {
-            target.hostname for target in DEPLOYMENT_TARGETS.values() if not target.retired
+            target.hostname
+            for target in DEPLOYMENT_TARGETS.values()
+            if not target.retired and target.hostname != PRODUCTION_APEX
         }
         self.assertEqual(REMOTE_HOSTS, PERMITTED_DEVELOPMENT_HOSTNAMES | deployable)
         self.assertIn(SELECTED_TARGET.hostname, REMOTE_HOSTS)
@@ -58,13 +65,13 @@ class DevelopmentTargetCoherenceTests(SimpleTestCase):
         # CI-05: adding a deployment target must not silently grant it remote
         # test authority.  Every deployable host carries an explicit policy;
         # only the disposable development stacks are isolated and only they
-        # may take mutation/live markers -- the shared production-stack
-        # staging hostname stays read-only until an owner decision records a
-        # namespace-isolation boundary here.
+        # may take mutation/live markers.
         from test_support.safety import REMOTE_TARGET_POLICY, SAFETY_MARKERS
 
         deployable = {
-            target.hostname for target in DEPLOYMENT_TARGETS.values() if not target.retired
+            target.hostname
+            for target in DEPLOYMENT_TARGETS.values()
+            if not target.retired and target.hostname != PRODUCTION_APEX
         }
         self.assertEqual(set(REMOTE_TARGET_POLICY), PERMITTED_DEVELOPMENT_HOSTNAMES | deployable)
         isolated = {

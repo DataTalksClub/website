@@ -1,5 +1,7 @@
 # Production hosting, DNS, and content migration runbook
 
+> **Completed 2026-12-05: the site is live on datatalks.club; prod.datatalks.club was removed and does not resolve. The staging-then-swap plan below (the `prod.` staging host, its parity gate and the stage-2 apex swap) is finished history, not a procedure to follow.**
+
 Status: draft for owner review — D1–D3, D13 and D18–D27 resolved by the owner 2026-09-02
 (§3.1); remaining BLOCKED markers reference the still-open decisions in §3.2
 Date: 2026-09-02 (updated same day after owner resolutions D1–D3, then again in the evening
@@ -280,7 +282,7 @@ End state after all phases (hostnames verified live 2026-09-02 unless marked *ne
 | `dev.courses.datatalks.club` | CMP dev ECS (`app_dev.tf:157-167`) | Retired with CMP | [aws-infra] `main/cmp` |
 | `join.datatalks.club` | GoDaddy forwarder `301 →` execute-api → Slack invite (`main/slack-redirect/README.md:11-19`) | Same behavior, hop served by API Gateway custom domain (GoDaddy forwarding dies with the NS move) | [aws-infra] `main/slack-redirect` |
 | `dev.datatalks.club` *new* | — | Minimal dev service **sharing the production stack's ALB/VPC/RDS via host routing** (D2, AISL/CMP pattern — §9.2); replaces `web.dtcdev.click` | [aws-infra] production website root |
-| `prod.datatalks.club` *new* | — | Django **staging** pre-apex-swap, `noindex` throughout; after the stage-2 swap it 301s to the apex and is retired (D1, §9.4) | [aws-infra] `main/dtc-website` |
+| `prod.datatalks.club` *new* | — | Removed 2026-12-05 (was Django staging pre-apex-swap); no longer resolves and has no redirect (D1, §9.4) | [aws-infra] `main/dtc-website` |
 | `mail.datatalks.club` | MX → `feedback-smtp.eu-west-1.amazonses.com` (SES MAIL FROM, `main/cmp/iam_ses.tf:67-71`) | Unchanged, record carried into Route 53; all Relay sending aligns through it (§11E E.0) | [aws-infra] `main/dns` |
 | `relay.datatalks.club` *new* | — (sandbox Relay lives at `relay.dtcdev.click`) | Production Relay host (Phase E; `main/relay`, single SSM-managed EC2) | [aws-infra] `main/relay` |
 | `web.dtcdev.click` | Sandbox Django stack (`sandbox/website`, zone `Z05963572WVWFHDQZH5NE`) | **Retired after migration** — owner: "sandbox infra will be gone once we migrate" (Phase 7 steps 7.5–7.7); dev moves to `dev.datatalks.club` first | [aws-infra] `sandbox/website` (destroyed) |
@@ -1041,6 +1043,8 @@ policy is already shaped for it (`media.tf:101-116`). Public URLs never change (
 
 ## 9. Phase 4 — `prod.` staging, minimal `dev.`, the production stack, and the stage-2 apex swap
 
+> Completed 2026-12-05: the site is live on datatalks.club; prod.datatalks.club was removed and does not resolve.
+
 D1 and D2 are resolved (§3.1); this phase is no longer decision-blocked. It has four parts:
 the production root (9.1), the minimal shared dev (9.2), staging discipline while `prod.` and the
 apex coexist (9.3), and the stage-2 swap itself (9.4) — the real cutover moment of the whole plan.
@@ -1113,6 +1117,8 @@ full release cycle there, and only then start the sandbox decommission (7.5).
 
 ### 9.3 Staging discipline while `prod.` and the apex both serve content
 
+> Completed 2026-12-05: the site is live on datatalks.club; prod.datatalks.club was removed and does not resolve. These controls no longer apply to `prod.`; non-apex hosts such as `dev.datatalks.club` still stay noindex.
+
 From the moment `prod.datatalks.club` serves real pages until the stage-2 swap, the same corpus
 exists twice (S3 legacy on apex, Django on `prod.`). Duplicate-content risk (#7 in §16) is
 controlled by construction, all four controls mandatory:
@@ -1126,6 +1132,8 @@ controlled by construction, all four controls mandatory:
 - the apex (S3 legacy) remains the indexed, canonical site throughout; nothing on it changes.
 
 ### 9.4 The stage-2 apex swap — the real cutover
+
+> Completed 2026-12-05: the site is live on datatalks.club; prod.datatalks.club was removed and does not resolve. The swap is done; nothing below is pending.
 
 This is milestone 8's step 5 (spec 09:161-180) with the mechanics owned here. At the instant of
 the swap the Django site must serve **all 2,937 preserved URLs plus every approved

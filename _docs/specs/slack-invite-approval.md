@@ -7,8 +7,7 @@ automatic shared-link onboarding in `open-decisions.md` sections 19/21 and
 
 ## Deployment boundary
 
-Build, enable, and verify the flow on `https://prod.datatalks.club`. It is a
-release candidate, and enabling there is explicitly wanted. Do not change
+The flow was built before go-live on a staging host that no longer exists (Completed 2026-12-05: the site is live on datatalks.club). It runs on `https://datatalks.club`. Do not change
 `join.datatalks.club`, current signup emails, DNS, or Slack workspace settings.
 Do not post to Slack or send test invites/emails to real people. Every controlled
 test recipient must match `dev+...@dtcdev.click`. Preserve newsletter subscription

@@ -27,7 +27,7 @@ Exactly one component owns each release concern:
 The reviewed targets are `website-development` (dev.datatalks.club; its
 services and secrets live in the `website-dev` namespace inside the shared
 production cluster and it publishes to the shared `website-production` ECR
-repository) and `website-production` (prod.datatalks.club).
+repository) and `website-production` (the legacy AWS production profile; the live apex runs on Coolify).
 `website-sandbox` — the destroyed 2026-08 sandbox stack — stays in the
 registry **retired**: it can be read for historical evidence but can never be
 selected for a deployment.
@@ -71,7 +71,7 @@ order:
 is statically disabled. The live website production application is deployed by
 the Coolify rolling follower described in
 [`coolify-production-deployments.md`](coolify-production-deployments.md). Do not
-dispatch or re-enable the AWS workflow for `prod.datatalks.club`.
+dispatch or re-enable the AWS workflow.
 
 The inactive workflow previously:
 

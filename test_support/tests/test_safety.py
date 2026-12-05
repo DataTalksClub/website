@@ -653,26 +653,6 @@ def test_markers_follow_the_registry_policy_per_host(hostname: str, marker: str)
             connect.assert_not_called()
 
 
-def test_a_production_stack_host_never_inherits_isolated_development_authority() -> None:
-    # The audit's probe: copy a valid isolated-development remote_mutation
-    # environment and change only the base URL to the shared production-stack
-    # staging hostname.  The caller's isolated_development label must not
-    # establish authority the registry does not derive.
-    environment = {
-        **_safe_environment("remote_mutation"),
-        "DTC_TEST_BASE_URL": "https://prod.datatalks.club",
-    }
-    with (
-        patch.object(socket, "getaddrinfo") as resolve,
-        patch.object(socket, "create_connection") as connect,
-        patch.dict(os.environ, environment, clear=True),
-        pytest.raises(TestSafetyError),
-    ):
-        authorize_from_environment("remote_mutation")
-    resolve.assert_not_called()
-    connect.assert_not_called()
-
-
 def test_the_target_class_must_agree_with_the_derived_class() -> None:
     dev = _safe_environment("remote_readonly") | {"DTC_TEST_TARGET_CLASS": "production"}
     with (
@@ -680,21 +660,6 @@ def test_the_target_class_must_agree_with_the_derived_class() -> None:
         pytest.raises(TestSafetyError, match="registry derives"),
     ):
         authorize_from_environment("remote_readonly")
-
-    staging = _safe_environment("remote_readonly") | {
-        "DTC_TEST_BASE_URL": "https://prod.datatalks.club",
-    }
-    # The isolated_development label does not turn the shared stack into an
-    # isolated one, even for a read-only marker.
-    with patch.dict(os.environ, staging, clear=True), pytest.raises(TestSafetyError):
-        authorize_from_environment("remote_readonly")
-
-    agreed = {**staging, "DTC_TEST_TARGET_CLASS": "production_stack_staging"}
-    with patch.dict(os.environ, agreed, clear=True):
-        authorization = authorize_from_environment("remote_readonly")
-    authorization.authorize_request("GET", "https://prod.datatalks.club/api/health/")
-    with pytest.raises(TestSafetyError, match="state-changing"):
-        authorization.authorize_request("POST", "https://prod.datatalks.club/synthetic")
 
 
 @pytest.mark.parametrize("target_class", ["isolated_development", "production_stack_staging"])

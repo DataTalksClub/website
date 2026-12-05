@@ -1,5 +1,7 @@
 # Production deployment bootstrap
 
+> Completed 2026-12-05: the site is live on datatalks.club; prod.datatalks.club was removed and does not resolve.
+>
 > **ARCHIVED EVIDENCE — NOT A CURRENT PROCEDURE (REL-19).** This is the
 > one-time bootstrap that stood the production pipeline up in September 2026;
 > it describes GitHub and AWS state as measured on 2026-09-03 and procedures
@@ -247,7 +249,7 @@ conflict — #43 touches only `main/website/terraform.tfvars.example`, #44 touch
 `grep CANONICAL_ORIGIN main/website/terraform.tfvars.example` shows `https://datatalks.club`, and
 `grep -c DEVELOPMENT_ main/website/outputs.tf` is non-zero.
 
-**Failed when:** `CANONICAL_ORIGIN` still reads `https://prod.datatalks.club`. Do not proceed —
+**Failed when:** `CANONICAL_ORIGIN` does not read `https://datatalks.club`. Do not proceed —
 `deploy/smoke.py` asserts the apex canonical byte-exactly on `/` and `/courses`, so the first
 release would deploy successfully and then fail its own smoke, triggering a rollback.
 
@@ -584,7 +586,7 @@ Spot-check the values that the pipeline compares byte-exactly against
 | Variable | Required value |
 | --- | --- |
 | `DEVELOPMENT_AWS_REGION` | `eu-west-1` |
-| `DEVELOPMENT_BASE_URL` | `https://prod.datatalks.club` |
+| `DEVELOPMENT_BASE_URL` | `https://datatalks.club` |
 | `DEVELOPMENT_ECR_REPOSITORY_NAME` | `website-production` |
 | `DEVELOPMENT_ECR_REPOSITORY_URI` | `387546586013.dkr.ecr.eu-west-1.amazonaws.com/website-production` |
 | `DEVELOPMENT_PUBLISHER_ROLE_ARN` | `arn:aws:iam::387546586013:role/website-production-github-publisher` |
@@ -692,8 +694,6 @@ curl -fsS https://datatalks.club/ | grep -o '<link rel="canonical"[^>]*>'
 # expect exactly: <link rel="canonical" href="https://datatalks.club/">
 ```
 
-Note that `prod.datatalks.club` is `noindex` for its whole life by design; the apex canonical is
-correct there and is what #43 fixes.
 
 **Failed when:** see §5. The most likely first failure by a wide margin is §5.1.
 
@@ -797,7 +797,7 @@ Common cause is an unpopulated secret container (§4 step 3), surfacing as
 **The two to expect on a first production release:**
 
 - `home page production canonical differs` — #43 did not land, so `CANONICAL_ORIGIN` is still
-  `https://prod.datatalks.club` and the emitted `<link rel="canonical">` is not the apex.
+  not `https://datatalks.club` and the emitted `<link rel="canonical">` is not the apex.
 - `home page footer lacks the exact version` — the running task is not the image just published,
   which means `update-service` succeeded but the old task definition is still serving. Check the
   ECS service's deployment list.

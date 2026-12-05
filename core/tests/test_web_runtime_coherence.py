@@ -24,13 +24,12 @@ from deploy.contracts import (
 from deploy.deployment_targets import SELECTED_TARGET
 from test_support.safety import REMOTE_TARGET_POLICY, authorize_from_environment
 
-#: The isolation class is a fact about the selected host, derived from the
-#: reviewed registry (CI-05).  The smoke environment carries the registry's
-#: class for whatever target is selected -- it used to pin the destroyed
-#: sandbox's class and failed closed once production became the only
-#: deployable reviewed target.
+#: The isolation class is a fact about the smoke host, derived from the reviewed
+#: registry (CI-05).  The selected production target names the apex, which is
+#: never a remote test target, so the smoke runs against the development host.
+SMOKE_ORIGIN = "https://dev.datatalks.club"
 SELECTED_TARGET_ISOLATION_CLASS = REMOTE_TARGET_POLICY[
-    urlsplit(SELECTED_TARGET.origin).hostname or ""
+    urlsplit(SMOKE_ORIGIN).hostname or ""
 ].isolation_class
 
 SOURCE_SHA = "a" * 40
@@ -239,7 +238,7 @@ def config(*, poll_seconds: int = 10, timeout_seconds: int = 180) -> AwsReleaseC
         subnet_ids=["subnet-0123456789abcdef0"],
         security_group_ids=["sg-0123456789abcdef0"],
         assign_public_ip=True,
-        base_url=SELECTED_TARGET.origin,
+        base_url=SMOKE_ORIGIN,
         screenshot_directory=Path(".tmp/deployed-smoke"),
         timeout_seconds=timeout_seconds,
         poll_seconds=poll_seconds,
@@ -367,10 +366,10 @@ class WebRuntimeCoherenceTests(SimpleTestCase):
         self.assertEqual(environment["DTC_TEST_SAFETY_COMMAND"], "remote_readonly")
         self.assertEqual(environment["DTC_TEST_TARGET_CLASS"], SELECTED_TARGET_ISOLATION_CLASS)
         self.assertEqual(environment["DTC_TEST_REMOTE_NAMESPACE"], "deploy-12345678-1")
-        self.assertEqual(environment["DTC_TEST_BASE_URL"], SELECTED_TARGET.origin)
+        self.assertEqual(environment["DTC_TEST_BASE_URL"], SMOKE_ORIGIN)
         with patch.dict("os.environ", environment, clear=True):
             authorization = authorize_from_environment("remote_readonly")
-        self.assertEqual(authorization.base_url, SELECTED_TARGET.origin)
+        self.assertEqual(authorization.base_url, SMOKE_ORIGIN)
 
     def test_eventual_visibility_freezes_two_samples_around_public_health(self) -> None:
         events: list[str] = []
