@@ -8,11 +8,13 @@ from typing import Any
 from community_base.kernel.services import ServiceContext
 from django.http import JsonResponse
 
-from events.admin_services import EventAdminError
+from events.admin_services import DataOpsCardKey, EventAdminError
 from events.pictures import EventPictureRequired
+from management_api.authentication import authorize
 from management_api.dispatch import admin_capability
-from management_api.errors import APIError
+from management_api.errors import APIError, permission_denied
 from management_api.json_input import parse_json_object
+from management_auth.models import APIPrincipal
 from management_registry import CAPABILITY_REGISTRY
 
 BANNER_MAX_JSON_BYTES = 7 * 1024 * 1024
@@ -64,7 +66,30 @@ def event_create(request: Any) -> JsonResponse:
         if request.headers.get("X-Banner-Upload-Chunk") == "1":
             payload = {**payload, "_is_continuation_chunk": True}
         return _invoke(request, "events.manage.create", payload, status=200)
+    payload = {k: v for k, v in payload.items() if k != "_dataops_card_key"}
+    if "dataops_card_id" in payload:
+        payload["_dataops_card_key"] = _dataops_card_key(request, payload.pop("dataops_card_id"))
     return _invoke(request, "events.manage.create", payload, status=201)
+
+
+def _dataops_card_key(request: Any, raw: Any) -> DataOpsCardKey:
+    """The retry key for a Card; only a service principal may supply one."""
+    if request.api_identity.principal.kind != APIPrincipal.Kind.SERVICE:
+        raise permission_denied()
+    try:
+        card_id = uuid.UUID(raw) if isinstance(raw, str) else None
+    except ValueError:
+        card_id = None
+    if card_id is None or str(card_id) != raw.lower() or card_id.variant != uuid.RFC_4122:
+        raise APIError(400, "invalid_dataops_card_id", "dataops_card_id must be a UUID.")
+    detail = CAPABILITY_REGISTRY.require("events.manage.detail")
+    try:
+        authorize(request.api_identity, detail)
+    except APIError as exc:
+        if exc.status != 403:
+            raise
+        return DataOpsCardKey(card_id, include_details=False)
+    return DataOpsCardKey(card_id, include_details=True)
 
 
 @admin_capability("events.manage.detail")

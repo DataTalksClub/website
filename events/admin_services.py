@@ -18,12 +18,13 @@ from community_base.events.services import cancel_event, publish_event
 from community_base.kernel.services import ServiceContext
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.mail import send_mail
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from django.utils.text import slugify
 
 from content.catalogue import people_by_slug
+from content.models import EventMergedIdentity
 from core.audit import AuditWriteContext, record_audit_event
 from core.cyrillic import CYRILLIC_PATTERN
 from core.models import AuditEvent
@@ -521,11 +522,87 @@ def get_event_detail(
     return {"event": serialize_admin_event(event, include_registrations=True)}
 
 
-@transaction.atomic
+# Private namespace for event identities derived from a DataOps Card UUID.
+# Never change it: the derived ``Event.content_id`` is the retry key.
+DATAOPS_CARD_EVENT_NAMESPACE = uuid.UUID("5d0d9a63-6f0b-5c77-9a52-1c3f6b1e7a42")
+
+
+class DataOpsCardKey:
+    """Marks a ``content_id`` derived from an authorised DataOps Card.
+
+    Only ``management_api`` builds one, after checking the caller is a service
+    principal; a JSON payload cannot carry this type, so Studio and other
+    callers can never set it.
+    """
+
+    __slots__ = ("content_id", "include_details")
+
+    def __init__(self, card_id: uuid.UUID, *, include_details: bool) -> None:
+        self.content_id = uuid.uuid5(DATAOPS_CARD_EVENT_NAMESPACE, str(card_id))
+        self.include_details = include_details
+
+
+def _existing_card_event(key: DataOpsCardKey) -> dict[str, Any] | None:
+    event = Event.objects.filter(content_id=key.content_id).first()
+    if event is None:
+        return None
+    if key.include_details:
+        return {"event": serialize_admin_event(event, include_registrations=True)}
+    return {
+        "event": {
+            "id": str(event.content_id),
+            "public_id": event.public_id,
+            "public_url": _public_url(event),
+            "status": derived_status(event),
+        }
+    }
+
+
 def create_event(
     payload: Mapping[str, Any], *, context: ServiceContext | None = None
 ) -> dict[str, Any]:
+    key = (payload or {}).get("_dataops_card_key")
+    if not isinstance(key, DataOpsCardKey):
+        return _create_event(payload, context=context)
+    # Replay returns the current event before any other requirement (picture).
+    replay = _existing_card_event(key)
+    if replay is not None:
+        return replay
+    _refuse_retired_card_identity(key.content_id)
+    try:
+        # The savepoint rolls back a lost duplicate race so the surrounding
+        # transaction stays usable for the recovery read.
+        with transaction.atomic():
+            return _create_event(payload, context=context)
+    except (IntegrityError, EventAdminError) as exc:
+        # A concurrent client may have committed the deterministic event and
+        # consumed the staged picture (picture_required) or hit the unique key.
+        if isinstance(exc, EventAdminError) and exc.code != PICTURE_REQUIRED:
+            raise
+        replay = _existing_card_event(key)
+        if replay is None:
+            raise
+        return replay
+
+
+def _refuse_retired_card_identity(content_id: uuid.UUID) -> None:
+    """A reviewed merge retired this UUID; never resurrect it silently."""
+    if EventMergedIdentity.objects.filter(content_id=content_id).exists():
+        raise EventAdminError(
+            "This DataOps Card's event was merged into another event; "
+            "explicit re-adoption is required.",
+            status=409,
+            code="dataops_card_identity_retired",
+        )
+
+
+@transaction.atomic
+def _create_event(
+    payload: Mapping[str, Any], *, context: ServiceContext | None = None
+) -> dict[str, Any]:
     data = dict(payload or {})
+    card_key = data.get("_dataops_card_key")
+    card_event_id = card_key.content_id if isinstance(card_key, DataOpsCardKey) else None
     if "picture_chunk" in data:
         # A chunk of the picture this create call will name by upload_id.
         return stage_event_picture_chunk(
@@ -614,6 +691,7 @@ def create_event(
             episode=episode,
             display_tags=display_tags,
             status="draft",
+            event_id=card_event_id,
             description=description,
             picture=picture,
             operator_config={
@@ -637,6 +715,9 @@ def create_event(
         )
     except EventIdentityError as exc:
         raise EventAdminError(str(exc), code=str(exc)) from exc
+    if card_event_id is not None:
+        # A concurrent merge can retire the ID while this insert is waiting.
+        _refuse_retired_card_identity(card_event_id)
     _consume_staged_picture(data.get("picture"))
     if data.get("sponsors") is not None:
         _apply_sponsors(event, data["sponsors"])

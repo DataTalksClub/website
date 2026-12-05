@@ -270,7 +270,23 @@ using `--description-file` and `--picture`.
 
 ---
 
-## 11. Canonical confirmed-status contract (Website vs DataOps)
+## 11. DataOps event creation
+
+The DataOps integration can submit `dataops_card_id` as a Card UUID on the final
+`POST /api/v1/admin/events` request. It uses a service credential with
+`events.manage.create`. Banner staging stays the same and uses its own upload ID.
+
+A repeated create for that Card returns the same event ID without requiring
+another picture. The response includes the public ID, public URL and current
+status. Credentials with `events.manage.detail` also receive full event detail.
+Use the event ID for `PATCH` when the Card changes. For a Card already linked to a published event, look up the numeric
+public ID with `GET /api/v1/admin/events?public_id=...`. If the website event
+was merged, a retired identity returns 409 and the Card needs to be explicitly
+linked to the correct current event.
+
+---
+
+## 12. Canonical confirmed-status contract (Website vs DataOps)
 
 - **Website (`DataTalksClub/website`)** owns public event publication and registration readiness: stored statuses are `draft`, `published`, `cancelled`, and `archived`; published events derive `upcoming`, `in_progress`, and `past` from `start_datetime`/`end_datetime`. Website has no `proposed` status.
 - **DataOps (`DataTalksClub/dataops`)** owns scheduling/hold confirmation state: calendar hold `status` (`proposed` -> `approved` -> `released`), `podcastEpisodes.recordingEventStatus`, and `calendar-items` `timeStatus` (`proposed` vs `confirmed`), which newsletter readiness checks read.
