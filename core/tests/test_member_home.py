@@ -11,6 +11,7 @@ from __future__ import annotations
 from datetime import UTC, date, datetime, timedelta
 
 from django.contrib.auth import get_user_model
+from django.template.defaultfilters import date as date_filter
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
@@ -107,7 +108,6 @@ class HomeBranchTests(TestCase):
 
         body = self.client.get(reverse("home")).content.decode()
 
-        self.assertIn("Welcome to DataTalks.Club", body)
         self.assertIn("Getting started", body)
         # §2/§5: an empty section is omitted, never rendered as "nothing here yet".
         self.assertNotIn("Your courses", body)
@@ -122,26 +122,48 @@ class MemberHomeStateTests(TestCase):
         self.member = _member()
         self.client.force_login(self.member)
 
-    def test_an_active_enrolment_becomes_a_card_with_a_resume_target(self):
+    def test_an_active_enrolment_becomes_a_row_linking_to_the_resume_target(self):
         cohort = _module_cohort(slug="llm-zoomcamp", year=2026, title="LLM Zoomcamp")
         Enrollment.objects.create(student=self.member, course=cohort)
+        first_unit, second_unit = Unit.objects.filter(module__cohort=cohort).order_by(
+            "module__position", "position"
+        )
 
         body = self.client.get(reverse("home")).content.decode()
 
-        self.assertIn("Welcome back", body)
         self.assertIn("Your courses", body)
-        self.assertIn(cohort.title, body)
         self.assertIn("enrolled", body)
-        # No unit read yet, so the first unit is a start rather than a resume.
-        self.assertIn("Start course", body)
+        # No unit read yet, so the row opens the first unit.
+        first_url = self._unit_url(cohort, first_unit)
+        self.assertIn(f'<a class="course-link" href="{first_url}">{cohort.title}</a>', body)
 
-        first_unit = Unit.objects.filter(module__cohort=cohort).order_by(
-            "module__position", "position"
-        )[0]
         UnitReadState.objects.create(user=self.member, unit=first_unit)
 
         body = self.client.get(reverse("home")).content.decode()
-        self.assertIn("Continue", body)
+        self.assertIn(f'href="{self._unit_url(cohort, second_unit)}"', body)
+
+    def test_the_page_opens_on_its_content_with_a_hidden_page_heading(self):
+        """The hero band is gone; the h1 stays for structure, visually hidden."""
+
+        body = self.client.get(reverse("home")).content.decode()
+
+        self.assertNotIn("content-page-header", body)
+        self.assertEqual(body.count("<h1"), 1)
+        self.assertIn('<h1 class="sr-only" id="member-home-heading">', body)
+        self.assertNotIn("Welcome back", body)
+        self.assertNotIn("Pick up where you left off", body)
+
+    @staticmethod
+    def _unit_url(cohort: Cohort, unit: Unit) -> str:
+        return reverse(
+            "cohort_unit",
+            kwargs={
+                "course_slug": cohort.course.slug,
+                "cohort_identifier": cohort.identifier,
+                "module_slug": unit.module.slug,
+                "unit_slug": unit.slug,
+            },
+        )
 
     def test_an_unfinished_checklist_leads_and_the_ready_card_follows_the_courses(self):
         cohort = _module_cohort(slug="zoomcamp-first", year=2026, title="Zoomcamp First")
@@ -208,18 +230,16 @@ class MemberHomeStateTests(TestCase):
         Enrollment.objects.create(student=self.member, course=cohort)
         return cohort
 
-    def test_the_hero_never_claims_progress_a_member_could_not_have_made(self):
-        """§5: "pick up where you left off" is true only when something is running."""
-
+    def test_upcoming_cohorts_say_when_they_start_and_claim_no_progress(self):
         self._upcoming_cohort("later-zoomcamp", "Later Zoomcamp", 2027, days=60)
-        self._upcoming_cohort("sooner-zoomcamp", "Sooner Zoomcamp", 2027, days=30)
+        sooner = self._upcoming_cohort("sooner-zoomcamp", "Sooner Zoomcamp", 2027, days=30)
 
         body = self.client.get(reverse("home")).content.decode()
 
-        self.assertNotIn("Pick up where you left off", body)
-        # The lede names the cohort that opens first, and says what happens next.
-        self.assertIn("You're registered for Sooner Zoomcamp", body)
-        self.assertIn("we'll email you when materials open", body)
+        self.assertIn("Sooner Zoomcamp", body)
+        self.assertIn(f"Starts {date_filter(sooner.start_date)}", body)
+        self.assertNotIn("modules submitted", body)
+        self.assertNotIn("Next deadline", body)
 
     def test_an_upcoming_cohort_beside_a_finished_one_still_reads_honestly(self):
         family = make_family("done-zoomcamp", "Done Zoomcamp")
@@ -231,8 +251,9 @@ class MemberHomeStateTests(TestCase):
 
         body = self.client.get(reverse("home")).content.decode()
 
-        self.assertNotIn("Pick up where you left off", body)
-        self.assertIn("You're registered for Next Zoomcamp", body)
+        self.assertIn("Your courses", body)
+        self.assertIn("Next Zoomcamp", body)
+        self.assertIn("Your finished courses", body)
 
     def test_only_finished_cohorts_show_the_score_and_certificate(self):
         family = make_family("mlops-zoomcamp", "MLOps Zoomcamp")
@@ -249,7 +270,7 @@ class MemberHomeStateTests(TestCase):
 
         body = self.client.get(reverse("home")).content.decode()
 
-        self.assertIn("Your last cohort has finished.", body)
+        self.assertNotIn("Your courses", body)
         self.assertIn("Your finished courses", body)
         self.assertIn("87", body)
         self.assertIn("https://example.invalid/cert.pdf", body)

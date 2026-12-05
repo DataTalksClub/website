@@ -62,6 +62,12 @@ centred card on a single lavender band), but its content surface stays lavender.
 leaderboard, homework or statistics page, module/unit page and project page are all
 ordinary pages and use the shared parent.
 
+One child draws no cream header: the **signed-in home**
+(`templates/core/member_home.html`) overrides the parent's `header_band` block with
+nothing, so it opens on the lavender content surface under the masthead (the owner
+struck its hero). It keeps a visually hidden `h1`. No other page uses
+`header_band`; a page with a title fills `page_header`.
+
 Enforced by `courses/tests/test_content_page_shell.py`.
 
 ## Colour tokens

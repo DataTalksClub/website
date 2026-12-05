@@ -207,10 +207,15 @@ Sign-out returns to the marketing home automatically
 ### Shell
 
 New template `templates/core/member_home.html` **extending
-`core/content_page.html`** — cream hero band, lavender content band, normal
-`content-shell` width. The member home is an ordinary content page, *not* a
-third top-level layout exception; `AGENTS.md`'s exception list
-(marketing homepage, auth pages) stays as it is. No breadcrumbs: the settled
+`core/content_page.html`** — lavender content band, normal `content-shell`
+width, and **no cream hero band**: the owner struck the "Welcome back" hero
+("not sure why we would need it"), so the page opens on the content ground
+directly under the masthead (and the site-wide announcement banner, which
+stays), overriding the parent's `header_band` block with nothing. It is still
+not a third top-level layout exception: the shared parent owns the document,
+the masthead, the content band and the width. The page keeps one h1 for
+structure, visually hidden (`<h1 class="sr-only">Your DataTalks.Club
+home</h1>`), ahead of the first section. No breadcrumbs: the settled
 pattern is "the trail lists ancestors, the h1 says where you are", and a
 top-level page has no ancestors — omit the `<nav class="breadcrumbs">`
 entirely (precedent: `/courses`). Document title: `Home — DataTalks.Club`.
@@ -324,21 +329,18 @@ One template, four data-driven states. Sections render only when they have
 content; the *only* written empty state is state 1's designed lead. The
 "Getting started" checklist (§7) appears in **every** state until completed
 or dismissed, and while any item is still open it **leads the content band in
-every state**, directly under the hero (owner feedback: "it should be at the
+every state**, as the page's first section (owner feedback: "it should be at the
 top"). Once every item is complete or skipped, the one-off "You're ready to go"
 card takes the checklist's later slot listed per state below.
 
-Common hero (cream band): eyebrow `<p class="mono-label mono-label-indigo">Home</p>`.
+There is no hero in any state (see §4, Shell): no visible h1, lede or hero
+actions. What a hero lede used to say lives in the sections — an upcoming
+cohort's row says when it starts, an active cohort's row links to its resume
+target.
 
 ### State 1 — signed in, no course ties (the common case, and the onboarding surface)
 
 Trigger: `my_cohorts` empty.
-
-**Hero**
-
-> h1: **Welcome to DataTalks.Club**
-> lede: You're signed in. Pick a course and you're in it — everything here
-> is free.
 
 **Content band, in order:**
 
@@ -361,22 +363,6 @@ not as an empty dashboard. There is deliberately no "your courses" heading
 with placeholder text.
 
 ### State 2 — one or more active cohorts (the intended case)
-
-**Hero**
-
-> h1: **Welcome back**
-> lede (exactly one active cohort): Pick up where you left off in
-> {cohort.title}.
-> lede (two or more): Pick up where you left off, or see what's due next.
-
-Hero actions (actions belong to the title block —
-`_docs/design/design-system.md`), only when **exactly one** active
-cohort: primary `cta cta-ink interactive-lift` labelled per §4's Continue
-rules ("Continue" / "Start course" / "Open course") linking to the resume
-target — `cta-ink` is documented as the "Continue course" variant
-(`design-system.md`); secondary `cta cta-secondary cta-compact`
-"Course page". With multiple active cohorts the hero carries no CTAs; each
-card carries its own.
 
 **Content band, in order:**
 
@@ -414,12 +400,6 @@ card carries its own.
 
 Trigger: `my_cohorts` non-empty, none active or upcoming.
 
-**Hero**
-
-> h1: **Welcome back**
-> lede: Your last cohort has finished. Your scores and certificates stay
-> right here — and the next editions are open.
-
 **Content band, in order:**
 
 1. **Your finished courses** — h2. `row-list`, one `list-row` per finished
@@ -451,30 +431,22 @@ page state: any cohort classified **upcoming** (§4) renders as the same row:
   (`courses/views/registration.py:88-100`);
 - no progress bar and no deadline.
 
-If the user's only cohorts are upcoming ones, the hero lede reads:
-
-> You're registered for {cohort.title}. It starts {start_date} — we'll email
-> you when materials open.
-
-and section 2 of state 1 (courses to join) follows, so the page is not one
-lonely card.
+If the user's only cohorts are upcoming ones, the "More free courses"
+section follows their rows, so the page is not one lonely row.
 
 ---
 
 ## 6. Layout
 
 **Desktop (≥48rem).** Ordinary `content-shell` column (no `shell-breakout` —
-nothing here is a wide table). Hero: eyebrow, h1, lede, action row
-(`display:flex; gap:0.75rem`, the cohort page's `.course-actions` pattern).
-Content: sections separated by the standard dashed rule the content page
+nothing here is a wide table). No hero: the first section starts at the
+content band's own top padding under the masthead. Content: sections separated by the standard dashed rule the content page
 already draws between siblings (`courses/templates/courses/dashboard.html:54-58`
 shows the pattern); catalogue cards in `card-grid card-grid-2`; Your courses, checklist and Due-soon
 as `row-list`.
 
 **Mobile (<48rem).** Everything single-column (card-grid collapses on its
-own). Hero action row becomes `display:grid` so CTAs take full width — the
-exact reshape the cohort dashboard already does
-(`courses/templates/courses/dashboard.html:220-226`). Checklist rows stack:
+own). Checklist rows stack:
 title+description above, action + Skip below, each target ≥24×24 CSS px
 (`.cta-compact` is 2.75rem tall — comfortably above the floor; the Skip
 text-button must get explicit `min-height/min-width` to clear it).
@@ -888,7 +860,7 @@ that can ship with it:
   text-buttons need explicit `min-height: 24px; min-width: 24px` padding —
   `playwright_tests/accessibility_support.py:348-380` will fail them
   otherwise.
-- **Structure:** one h1 per state; sections labelled by their h2 via
+- **Structure:** one visually hidden h1 (no hero); sections labelled by their h2 via
   `aria-labelledby`; progress bars use the documented
   `role="progressbar"` + mono-note pairing (`design-system.md`);
   `row-fold` disclosures are native `<details>`; no breadcrumbs (§4).

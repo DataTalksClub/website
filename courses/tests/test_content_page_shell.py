@@ -79,6 +79,21 @@ class ContentPageShellContractTests(SimpleTestCase):
                 self.assertIn('{% extends "courses/_submission_page.html" %}', source)
                 self.assertNotIn("<!DOCTYPE html>", source)
 
+    def test_only_the_signed_in_home_drops_the_cream_header(self) -> None:
+        member_home = self.read("templates/core/member_home.html")
+        self.assertIn("{% block header_band %}{% endblock %}", member_home)
+        self.assertIn('<h1 class="sr-only"', member_home)
+
+        users = sorted(
+            str(path.relative_to(REPOSITORY_ROOT))
+            for root in ("templates", "courses/templates", "accounts/templates", "academy")
+            for path in (REPOSITORY_ROOT / root).rglob("*.html")
+            if "{% block header_band %}" in path.read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            users, ["templates/core/content_page.html", "templates/core/member_home.html"]
+        )
+
     def test_homepage_remains_an_explicit_layout_exception(self) -> None:
         homepage = self.read("templates/core/home.html")
         self.assertNotIn('{% extends "core/content_page.html" %}', homepage)

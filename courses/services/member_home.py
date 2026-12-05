@@ -503,14 +503,6 @@ def build_member_home_context(request) -> dict:
     checklist_complete = all(item.complete for item in checklist)
     checklist_dismissed = bool(dismissals.get(CHECKLIST_DISMISSED))
 
-    # The hero speaks for the cohorts the member actually has.  "Pick up where
-    # you left off" is only true when something is running: with no active
-    # cohort the hero names the next one that opens instead, which is §5's
-    # state-4 lede and is honest whether there is one upcoming cohort or five.
-    next_upcoming_cohort = None
-    if not active_cards and upcoming_cards:
-        next_upcoming_cohort = min(upcoming_cards, key=lambda card: card.cohort.start_date)
-
     unconfirmed_registrations = list(
         CourseRegistration.objects.filter(
             Q(user=user) | Q(email_normalized=(user.email or "").strip().lower()),
@@ -537,8 +529,5 @@ def build_member_home_context(request) -> dict:
         "checklist_complete": checklist_complete,
         "checklist_dismissed": checklist_dismissed,
         "checklist_done_count": sum(1 for item in checklist if item.complete),
-        "single_active_cohort": active_cards[0] if len(active_cards) == 1 else None,
-        "next_upcoming_cohort": next_upcoming_cohort,
-        "multi_active_cohorts": len(active_cards) > 1,
         "unconfirmed_registrations": unconfirmed_registrations,
     }

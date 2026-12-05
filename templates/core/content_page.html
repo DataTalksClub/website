@@ -58,12 +58,19 @@
   >
     {% include "core/_site_shell_head.html" %}
     <main id="main-content" tabindex="-1">
+      {% comment %}
+        `header_band` exists for one page only, the signed-in home, which
+        opens straight on the content ground (design-system.md, "The ordinary
+        content-page shell"); every other child fills `page_header`.
+      {% endcomment %}
+      {% block header_band %}
       <section class="band band-cream content-page-header {% block header_band_class %}{% endblock %}" {% block header_attributes %}{% endblock %}>
         <div class="shell content-shell">
           {% block page_header %}
           {% endblock %}
         </div>
       </section>
+      {% endblock %}
       <section class="band band-lavender content-page-content {% block content_band_class %}{% endblock %}" {% block content_attributes %}{% endblock %}>
         <div class="shell content-shell">
           {% block page_content %}

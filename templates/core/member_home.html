@@ -1,10 +1,10 @@
 {% extends "core/content_page.html" %}
 {% load static %}
 {% comment %}
-  The signed-in home (`_docs/design/specs/signed-in-home.md`).  An ordinary
-  content page, not a third top-level layout exception: cream header, lavender
-  content surface, normal content-shell width.  No breadcrumbs — a top-level
-  page has no ancestors.
+  The signed-in home (`_docs/design/specs/signed-in-home.md`).  A content
+  page that draws no cream header band: it opens on the lavender content
+  surface at the normal content-shell width, under the masthead.  No
+  breadcrumbs — a top-level page has no ancestors.
 
   One template, four data-driven states (§5), built by
   courses.services.member_home.build_member_home_context.  Sections render
@@ -25,31 +25,6 @@
         border-top: var(--seam);
         margin-top: var(--space-section);
         padding-top: var(--space-section);
-      }
-
-      .member-home-hero h1 {
-        font-size: clamp(1.9rem, 4.2vw, 2.9rem);
-        letter-spacing: -0.025em;
-        margin-top: var(--space-eyebrow);
-      }
-
-      .member-home-lede {
-        font-size: clamp(0.95rem, 1.5vw, 1.05rem);
-        margin-top: var(--space-stack);
-        max-width: 46rem;
-      }
-
-      .member-home-hero-actions {
-        display: flex;
-        flex-wrap: wrap;
-        gap: var(--space-3);
-        margin-top: var(--space-head);
-      }
-
-      @media (max-width: 47.99rem) {
-        .member-home-hero-actions {
-          display: grid;
-        }
       }
 
       /* --- checklist ------------------------------------------------------ */
@@ -184,53 +159,15 @@
       }
 {% endblock %}
 
-{% block header_band_class %}member-home-hero{% endblock %}
-{% block header_attributes %}aria-labelledby="member-home-heading"{% endblock %}
-
-{% block page_header %}
-        {% if member_home_state == "state_1" %}
-          <h1 id="member-home-heading">Welcome to DataTalks.Club</h1>
-          <p class="member-home-lede">
-            You're signed in. Pick a course and you're in it — everything here
-            is free.
-          </p>
-        {% elif member_home_state == "state_2" %}
-          <h1 id="member-home-heading">Welcome back</h1>
-          {% if next_upcoming_cohort %}
-            <p class="member-home-lede">
-              You're registered for {{ next_upcoming_cohort.cohort.title }}.
-              It starts {{ next_upcoming_cohort.cohort.start_date|date:"N j, Y" }}
-              — we'll email you when materials open.
-            </p>
-          {% elif single_active_cohort %}
-            <p class="member-home-lede">
-              Pick up where you left off in {{ single_active_cohort.cohort.title }}.
-            </p>
-          {% else %}
-            <p class="member-home-lede">
-              Pick up where you left off, or see what's due next.
-            </p>
-          {% endif %}
-          {% if single_active_cohort %}
-            <div class="member-home-hero-actions">
-              <a class="cta cta-ink interactive-lift" href="{{ single_active_cohort.cta_url }}">
-                {{ single_active_cohort.cta_label }}
-              </a>
-              <a class="cta cta-secondary cta-compact interactive-lift" href="{{ single_active_cohort.course_url }}">
-                Course page
-              </a>
-            </div>
-          {% endif %}
-        {% else %}
-          <h1 id="member-home-heading">Welcome back</h1>
-          <p class="member-home-lede">
-            Your last cohort has finished. Your scores and certificates stay
-            right here — and the next editions are open.
-          </p>
-        {% endif %}
-{% endblock %}
+{% comment %}
+  No hero band (owner: "not sure why we would need it"): the page opens on
+  the content ground under the masthead, with the checklist or the member's
+  courses first.  The page keeps its h1 for structure, visually hidden.
+{% endcomment %}
+{% block header_band %}{% endblock %}
 
 {% block page_content %}
+      <h1 class="sr-only" id="member-home-heading">Your DataTalks.Club home</h1>
       {% comment %}
         The "Getting started" checklist leads every state while it still has
         something to do.  Once complete it becomes the one-off "You're ready to
