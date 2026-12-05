@@ -115,15 +115,24 @@ def optional_all_projects_url() -> str | None:
 
 def _scope_objects(course_slug, cohort_identifier, project_slug):
     family = cohort = project = None
-    if course_slug:
-        family = get_object_or_404(Course, slug=course_slug, visible=True)
-    if cohort_identifier:
+    if course_slug and cohort_identifier is None and project_slug:
         cohort = get_object_or_404(
             Cohort,
-            course=family,
-            identifier=str(cohort_identifier),
+            slug=course_slug,
             visible=True,
+            course__visible=True,
         )
+        family = cohort.course
+    else:
+        if course_slug:
+            family = get_object_or_404(Course, slug=course_slug, visible=True)
+        if cohort_identifier:
+            cohort = get_object_or_404(
+                Cohort,
+                course=family,
+                identifier=str(cohort_identifier),
+                visible=True,
+            )
     if project_slug:
         project = get_object_or_404(Project, course=cohort, slug=project_slug)
     return family, cohort, project
@@ -359,8 +368,19 @@ def _compatibility_gallery_query(request, family: Course, cohort: Cohort | None 
 
 
 @require_http_methods(["GET", "HEAD"])
-def cohort_projects_redirect(request, course_slug: str, cohort_identifier: str) -> HttpResponse:
-    family, cohort, _project = _scope_objects(course_slug, cohort_identifier, None)
+def cohort_projects_redirect(
+    request, course_slug: str, cohort_identifier: str | None = None
+) -> HttpResponse:
+    if cohort_identifier is None:
+        cohort = get_object_or_404(
+            Cohort,
+            slug=course_slug,
+            visible=True,
+            course__visible=True,
+        )
+        family = cohort.course
+    else:
+        family, cohort, _project = _scope_objects(course_slug, cohort_identifier, None)
     query = _compatibility_gallery_query(request, family, cohort)
     return HttpResponsePermanentRedirect(f"{reverse('all_projects')}?{query}")
 

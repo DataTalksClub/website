@@ -1,5 +1,5 @@
 from collections.abc import Iterable
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 from django.conf import settings
 from django.http import Http404, HttpRequest, HttpResponse, HttpResponsePermanentRedirect
@@ -8,8 +8,35 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods, require_safe
 
 from content.public_views import permanent_public_redirect
-from courses.models import Cohort, Course, SharedLesson, SharedModule
+from courses.models import Cohort, Course, Homework, Project, SharedLesson, SharedModule
 from courses.views.url_utils import canonical_cohort_url_kwargs
+
+#: Exact finite legacy CMP cohort slugs whose canonical Cohort.slug differs on this site.
+LEGACY_COHORT_SLUG_ALIASES: dict[str, str] = {
+    "ai-dev-tools-2025": "ai-dev-tools-zoomcamp-2025",
+    "ai-dev-tools-2026": "ai-dev-tools-zoomcamp-2026",
+    "production-ai-agents-generative-media": "production-ai-agents-generative-media-2026",
+}
+
+#: Exact finite legacy CMP course-family slugs whose canonical Course.slug differs on this site.
+LEGACY_COURSE_SLUG_ALIASES: dict[str, str] = {
+    "ai-dev-tools": "ai-dev-tools-zoomcamp",
+}
+
+#: Exact finite (course_family_slug, legacy_homework_slug) -> repository homework_slug aliases.
+LEGACY_HOMEWORK_SLUG_ALIASES: dict[tuple[str, str], str] = {
+    ("llm-zoomcamp", "hw1"): "homework-01",
+    ("llm-zoomcamp", "hw2"): "homework-02",
+    ("llm-zoomcamp", "hw3"): "homework-03",
+    ("llm-zoomcamp", "hw4"): "homework-04",
+    ("llm-zoomcamp", "hw5"): "homework-05",
+}
+
+#: Exact finite (course_family_slug, legacy_project_slug) -> repository project_slug aliases.
+LEGACY_PROJECT_SLUG_ALIASES: dict[tuple[str, str], str] = {
+    ("production-ai-agents-generative-media", "capstone"): "project-attempt-1",
+    ("production-ai-agents-generative-media", "capstone2"): "project-attempt-2",
+}
 
 
 def _on_the_legacy_courses_host(request: HttpRequest) -> bool:
@@ -53,14 +80,17 @@ def legacy_course_redirect(request: HttpRequest, course_slug: str) -> HttpRespon
     """
 
     cohort = Cohort.objects.filter(slug=course_slug).first()
+    if cohort is None and course_slug in LEGACY_COHORT_SLUG_ALIASES:
+        cohort = Cohort.objects.filter(slug=LEGACY_COHORT_SLUG_ALIASES[course_slug]).first()
     if cohort is not None:
         return _permanent_redirect(
             request, reverse("cohort", kwargs=canonical_cohort_url_kwargs(cohort))
         )
 
-    if Course.objects.filter(slug=course_slug, visible=True).exists():
+    canonical_family = LEGACY_COURSE_SLUG_ALIASES.get(course_slug, course_slug)
+    if Course.objects.filter(slug=canonical_family, visible=True).exists():
         return _permanent_redirect(
-            request, reverse("course_family", kwargs={"course_slug": course_slug})
+            request, reverse("course_family", kwargs={"course_slug": canonical_family})
         )
 
     raise Http404("No course matches the given query.")
@@ -159,7 +189,8 @@ CATCH_ALL_ROUTES = frozenset(
 def _legacy_redirect(request: HttpRequest, target: str) -> HttpResponse:
     query = request.META.get("QUERY_STRING", "")
     if query:
-        target = f"{target}?{query}"
+        separator = "&" if "?" in target else "?"
+        target = f"{target}{separator}{query}"
     if _on_the_legacy_courses_host(request):
         target = settings.ACCOUNT_CANONICAL_ORIGIN.rstrip("/") + target
     if request.method in {"GET", "HEAD"}:
@@ -196,20 +227,102 @@ def _page_behind_courses_prefix(path: str) -> str | None:
     return None
 
 
+def _replace_segment_after(path: str, marker: str, old_value: str, new_value: str) -> str:
+    parts = path.split("/")
+    for idx in range(len(parts) - 1):
+        if parts[idx] == marker and parts[idx + 1] == old_value:
+            parts[idx + 1] = new_value
+            break
+    return "/".join(parts)
+
+
 @csrf_exempt
 @require_http_methods(["GET", "HEAD", "POST"])
 def legacy_cmp_redirect(request: HttpRequest, **route_kwargs: object) -> HttpResponse:
     """Answer one of the exact CMP root URL shapes built by :func:`legacy_cmp_url_patterns`."""
 
+    path_info = request.path_info.lstrip("/")
     course_slug = route_kwargs.get("course_slug")
-    if course_slug is not None and not (
-        Cohort.objects.filter(slug=course_slug).exists()
-        or Course.objects.filter(slug=course_slug).exists()
-    ):
-        raise Http404("No course matches the given query.")
-    target = _page_behind_courses_prefix(request.path_info.lstrip("/"))
+    cohort_identifier = route_kwargs.get("cohort_identifier")
+    cohort: Cohort | None = None
+
+    if course_slug is not None:
+        course_slug_str = str(course_slug)
+        if cohort_identifier is not None:
+            canonical_family = LEGACY_COURSE_SLUG_ALIASES.get(course_slug_str, course_slug_str)
+            cohort = (
+                Cohort.objects.filter(
+                    course__slug=canonical_family, identifier=str(cohort_identifier)
+                )
+                .select_related("course")
+                .first()
+            )
+            if cohort is None:
+                raise Http404("No course matches the given query.")
+            if course_slug_str != canonical_family:
+                path_info = f"{canonical_family}/{path_info.split('/', 1)[1]}"
+        else:
+            cohort = Cohort.objects.filter(slug=course_slug_str).select_related("course").first()
+            if cohort is None and course_slug_str in LEGACY_COHORT_SLUG_ALIASES:
+                cohort = (
+                    Cohort.objects.filter(slug=LEGACY_COHORT_SLUG_ALIASES[course_slug_str])
+                    .select_related("course")
+                    .first()
+                )
+                if cohort is not None:
+                    tail = path_info.split("/", 1)[1]
+                    path_info = f"{cohort.course.slug}/{cohort.identifier}/{tail}"
+            if cohort is None:
+                canonical_family = LEGACY_COURSE_SLUG_ALIASES.get(
+                    course_slug_str, course_slug_str
+                )
+                if not Course.objects.filter(slug=canonical_family).exists():
+                    raise Http404("No course matches the given query.")
+                if course_slug_str != canonical_family:
+                    tail = path_info.split("/", 1)[1]
+                    path_info = f"{canonical_family}/{tail}"
+
+    if cohort is not None:
+        homework_slug = route_kwargs.get("homework_slug")
+        if homework_slug is not None:
+            hw_slug_str = str(homework_slug)
+            if not Homework.objects.filter(course=cohort, slug=hw_slug_str).exists():
+                mapped_hw = LEGACY_HOMEWORK_SLUG_ALIASES.get((cohort.course.slug, hw_slug_str))
+                if mapped_hw and Homework.objects.filter(course=cohort, slug=mapped_hw).exists():
+                    path_info = _replace_segment_after(
+                        path_info, "homework", hw_slug_str, mapped_hw
+                    )
+                elif Homework.objects.filter(course=cohort).exists():
+                    raise Http404("No homework matches the given query.")
+
+        project_slug = route_kwargs.get("project_slug")
+        if project_slug is not None:
+            proj_slug_str = str(project_slug)
+            if not Project.objects.filter(course=cohort, slug=proj_slug_str).exists():
+                mapped_proj = LEGACY_PROJECT_SLUG_ALIASES.get(
+                    (cohort.course.slug, proj_slug_str)
+                )
+                if mapped_proj and Project.objects.filter(course=cohort, slug=mapped_proj).exists():
+                    path_info = _replace_segment_after(
+                        path_info, "project", proj_slug_str, mapped_proj
+                    )
+                elif Project.objects.filter(course=cohort).exists():
+                    raise Http404("No project matches the given query.")
+
+    target = _page_behind_courses_prefix(path_info)
     if target is None:
         raise Http404("No page matches the given query.")
+
+    if (
+        request.method in {"GET", "HEAD"}
+        and cohort is not None
+        and resolve(target).url_name in {"projects", "cohort_projects"}
+    ):
+        if not (cohort.visible and cohort.course.visible):
+            raise Http404("No course matches the given query.")
+        query = urlencode({"course": cohort.course.slug, "cohort": cohort.identifier})
+        target = f"{reverse('all_projects')}?{query}"
+
     return _legacy_redirect(request, target)
 
 

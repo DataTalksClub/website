@@ -8,8 +8,9 @@ and is a 404 -- never a guess -- when nothing here serves the target.
 """
 
 from django.test import Client, TestCase, override_settings
+from django.utils import timezone
 
-from courses.models import Cohort
+from courses.models import Cohort, Course, Homework, Project
 
 
 class LegacyCmpPathTests(TestCase):
@@ -117,3 +118,213 @@ class LegacyCmpPathTests(TestCase):
                     response = self.client.get(path, HTTP_HOST="courses.datatalks.club")
                     self.assertEqual(response.status_code, 301)
                     self.assertEqual(response.headers["Location"], target)
+
+
+class LegacyCmpAliasParityTests(TestCase):
+    @classmethod
+    def setUpTestData(cls) -> None:
+        cls.ai_family = Course.objects.create(
+            slug="ai-dev-tools-zoomcamp",
+            title="AI Dev Tools Zoomcamp",
+            visible=True,
+        )
+        cls.ai_2025 = Cohort.objects.create(
+            course=cls.ai_family,
+            identifier="2025",
+            year=2025,
+            slug="ai-dev-tools-zoomcamp-2025",
+            title="AI Dev Tools 2025",
+            visible=True,
+        )
+        cls.ai_2026 = Cohort.objects.create(
+            course=cls.ai_family,
+            identifier="2026",
+            year=2026,
+            slug="ai-dev-tools-zoomcamp-2026",
+            title="AI Dev Tools 2026",
+            visible=True,
+        )
+        now = timezone.now()
+        cls.ai_hw1 = Homework.objects.create(
+            course=cls.ai_2026,
+            slug="hw1",
+            title="Homework 1",
+            due_date=now,
+        )
+        cls.ai_proj2 = Project.objects.create(
+            course=cls.ai_2026,
+            slug="project2",
+            title="Project 2",
+            submission_due_date=now,
+            peer_review_due_date=now,
+        )
+
+        cls.llm_family = Course.objects.create(
+            slug="llm-zoomcamp",
+            title="LLM Zoomcamp",
+            visible=True,
+        )
+        cls.llm_2024 = Cohort.objects.create(
+            course=cls.llm_family,
+            identifier="2024",
+            year=2024,
+            slug="llm-zoomcamp-2024",
+            title="LLM Zoomcamp 2024",
+            visible=True,
+        )
+        Homework.objects.create(course=cls.llm_2024, slug="hw1", title="HW 1", due_date=now)
+        cls.llm_2026 = Cohort.objects.create(
+            course=cls.llm_family,
+            identifier="2026",
+            year=2026,
+            slug="llm-zoomcamp-2026",
+            title="LLM Zoomcamp 2026",
+            visible=True,
+        )
+        Homework.objects.create(
+            course=cls.llm_2026, slug="homework-01", title="Homework 1", due_date=now
+        )
+
+        cls.de_family = Course.objects.create(
+            slug="de-zoomcamp",
+            title="Data Engineering Zoomcamp",
+            visible=True,
+        )
+        cls.de_2024 = Cohort.objects.create(
+            course=cls.de_family,
+            identifier="2024",
+            year=2024,
+            slug="de-zoomcamp-2024",
+            title="DE Zoomcamp 2024",
+            visible=True,
+        )
+        Homework.objects.create(
+            course=cls.de_2024,
+            slug="leaderboard",
+            title="Leaderboard Homework",
+            due_date=now,
+        )
+        Project.objects.create(
+            course=cls.de_2024,
+            slug="project1",
+            title="Project 1",
+            submission_due_date=now,
+            peer_review_due_date=now,
+        )
+
+        cls.genmedia_family = Course.objects.create(
+            slug="production-ai-agents-generative-media",
+            title="Generative Media",
+            visible=True,
+        )
+        cls.genmedia_2026 = Cohort.objects.create(
+            course=cls.genmedia_family,
+            identifier="2026",
+            year=2026,
+            slug="production-ai-agents-generative-media-2026",
+            title="Generative Media 2026",
+            visible=True,
+        )
+        Homework.objects.create(
+            course=cls.genmedia_2026, slug="module1", title="Module 1", due_date=now
+        )
+        Project.objects.create(
+            course=cls.genmedia_2026,
+            slug="project-attempt-1",
+            title="Capstone",
+            submission_due_date=now,
+            peer_review_due_date=now,
+        )
+
+    def test_ai_dev_tools_old_cohort_prefixes_resolve_to_canonical_destinations(self) -> None:
+        cases = {
+            "/ai-dev-tools/": "/courses/ai-dev-tools-zoomcamp",
+            "/ai-dev-tools-2025/": "/courses/ai-dev-tools-zoomcamp/2025",
+            "/ai-dev-tools-2026/": "/courses/ai-dev-tools-zoomcamp/2026",
+            "/ai-dev-tools-2026/calendar.ics": "/courses/ai-dev-tools-zoomcamp/2026/calendar.ics",
+            "/ai-dev-tools-2026/dashboard": "/courses/ai-dev-tools-zoomcamp/2026/dashboard",
+            "/ai-dev-tools-2026/leaderboard": "/courses/ai-dev-tools-zoomcamp/2026/leaderboard",
+            "/ai-dev-tools-2026/homework/hw1": "/courses/ai-dev-tools-zoomcamp/2026/homework/hw1",
+            "/ai-dev-tools-2026/homework/hw1/stats": (
+                "/courses/ai-dev-tools-zoomcamp/2026/homework/hw1/stats"
+            ),
+            "/ai-dev-tools-2026/project/project2": (
+                "/courses/ai-dev-tools-zoomcamp/2026/project/project2"
+            ),
+            "/ai-dev-tools-2026/project/project2/list": (
+                "/courses/ai-dev-tools-zoomcamp/2026/project/project2/list"
+            ),
+            "/ai-dev-tools-2026/projects?utm_source=test": (
+                "/courses/projects?course=ai-dev-tools-zoomcamp&cohort=2026&utm_source=test"
+            ),
+        }
+        for legacy, target in cases.items():
+            with self.subTest(legacy=legacy):
+                response = self.client.get(legacy, follow=False)
+                self.assertEqual(response.status_code, 301, legacy)
+                self.assertEqual(response.headers["Location"], target, legacy)
+
+    def test_generative_media_unsuffixed_cohort_aliases_resolve(self) -> None:
+        cases = {
+            "/production-ai-agents-generative-media/": (
+                "/courses/production-ai-agents-generative-media/2026"
+            ),
+            "/production-ai-agents-generative-media/calendar.ics": (
+                "/courses/production-ai-agents-generative-media/2026/calendar.ics"
+            ),
+            "/production-ai-agents-generative-media/leaderboard": (
+                "/courses/production-ai-agents-generative-media/2026/leaderboard"
+            ),
+            "/production-ai-agents-generative-media/homework/module1": (
+                "/courses/production-ai-agents-generative-media/2026/homework/module1"
+            ),
+            "/production-ai-agents-generative-media/project/capstone": (
+                "/courses/production-ai-agents-generative-media/2026/project/project-attempt-1"
+            ),
+        }
+        for legacy, target in cases.items():
+            with self.subTest(legacy=legacy):
+                response = self.client.get(legacy, follow=False)
+                self.assertEqual(response.status_code, 301, legacy)
+                self.assertEqual(response.headers["Location"], target, legacy)
+
+    def test_homework_aliases_resolve_only_when_target_exists_and_preserve_existing_slugs(
+        self,
+    ) -> None:
+        r_2026 = self.client.get("/llm-zoomcamp-2026/homework/hw1?utm_source=mail", follow=False)
+        self.assertEqual(r_2026.status_code, 301)
+        self.assertEqual(
+            r_2026.headers["Location"],
+            "/courses/llm-zoomcamp-2026/homework/homework-01?utm_source=mail",
+        )
+
+        # 2024 actually has hw1, so it must NOT be rewritten to homework-01.
+        r_2024 = self.client.get("/llm-zoomcamp-2024/homework/hw1", follow=False)
+        self.assertEqual(r_2024.status_code, 301)
+        self.assertEqual(r_2024.headers["Location"], "/courses/llm-zoomcamp-2024/homework/hw1")
+
+        # Nonexistent homework on a cohort with homeworks stays a true 404.
+        r_missing = self.client.get("/llm-zoomcamp-2026/homework/nonexistent", follow=False)
+        self.assertEqual(r_missing.status_code, 404)
+
+    def test_de_zoomcamp_homework_leaderboard_projects_and_project_list_arrive_200(self) -> None:
+        r_hw_lb = self.client.get("/de-zoomcamp-2024/homework/leaderboard", follow=True)
+        self.assertEqual(r_hw_lb.status_code, 200)
+        self.assertEqual(
+            r_hw_lb.redirect_chain,
+            [("/courses/de-zoomcamp-2024/homework/leaderboard", 301)],
+        )
+
+        r_projects = self.client.get("/de-zoomcamp-2024/projects", follow=True)
+        self.assertEqual(r_projects.status_code, 200)
+        self.assertEqual(
+            r_projects.redirect_chain,
+            [("/courses/projects?course=de-zoomcamp&cohort=2024", 301)],
+        )
+
+        r_proj_list = self.client.get("/de-zoomcamp-2024/project/project1/list", follow=True)
+        self.assertEqual(r_proj_list.status_code, 200)
+        self.assertEqual(
+            r_proj_list.redirect_chain,
+            [("/courses/de-zoomcamp-2024/project/project1/list", 301)],
+        )

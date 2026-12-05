@@ -248,6 +248,11 @@ urlpatterns = [
         name="family_projects",
     ),
     path(
+        "<slug:course_slug>/projects",
+        site_project_gallery.cohort_projects_redirect,
+        name="projects",
+    ),
+    path(
         "<slug:course_slug>/leaderboard",
         course_leaderboard.leaderboard_view,
         name="leaderboard",
@@ -282,6 +287,11 @@ urlpatterns = [
         "<slug:course_slug>/project/<slug:project_slug>",
         project.project_view,
         name="project",
+    ),
+    path(
+        "<slug:course_slug>/project/<slug:project_slug>/list",
+        site_project_gallery.project_gallery_view,
+        name="project_list",
     ),
     path(
         "<slug:course_slug>/project/<slug:project_slug>/eval",
@@ -368,12 +378,12 @@ def _route_group(pattern: str) -> int:
         return 0
     literal = _has_literal_segment(pattern)
     if pattern == "<slug:course_slug>/<slug:cohort_identifier>":
-        return 2
+        return 3
     if "<slug:cohort_" in pattern:
-        return 1 if literal else 3
+        return 2 if literal else 4
     if pattern.startswith("<slug:course_slug>/"):
-        return 1 if literal else 3
-    return 4
+        return 1 if literal else 4
+    return 5
 
 
 urlpatterns.sort(key=lambda pattern: _route_group(str(pattern.pattern)))
