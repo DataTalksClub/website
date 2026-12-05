@@ -278,7 +278,7 @@ class MainHomepageRoutingTests(TestCase):
         featured = next(entry for entry in course_catalog() if entry.family == FEATURED_FAMILY)
         self.assertContains(response, f'href="{featured.public_path}"')
         self.assertContains(response, "View the syllabus")
-        self.assertNotContains(response, "all courses →")
+        self.assertContains(response, "see all courses →")
         self.assertEqual(
             len(re.findall(r"\sdata-featured-course(?=[\s>])", response.content.decode())),
             1,
