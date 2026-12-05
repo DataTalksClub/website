@@ -198,8 +198,10 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "scripts/dev/check_course_illustrations.py",
     "scripts/tests/test_check_course_illustrations.py",
     "courses/tests/test_cmp_certificate_reconciliation.py",
+    "courses/tests/test_cmp_bonus_points_reconciliation.py",
     "courses/tests/test_course_list_projects_section.py",
     "scripts/tests/test_cmp_certificate_reconciliation_cli.py",
+    "scripts/tests/test_cmp_bonus_points_reconciliation_cli.py",
     "courses/tests/test_dashboard_participation_counts.py",
     "courses/tests/test_leaderboard_project_stars.py",
     "courses/tests/test_course_family_docs_cross_link.py",
@@ -356,7 +358,9 @@ PRODUCTION_IMPORT_PYTHON: Final = (
     "courses/services/cmp_content_import.py",
     "courses/services/cmp_learner_history_import.py",
     "courses/services/cmp_certificate_reconciliation.py",
+    "courses/services/cmp_bonus_points_reconciliation.py",
     "scripts/prod/import_cmp_enrollment_certificates.py",
+    "scripts/prod/import_cmp_enrollment_bonus_points.py",
     "scripts/prod/import_cmp_learner_profiles.py",
     # Listed after the directory so _dedupe_typecheck_paths drops the file
     # for mypy (the directory walk already covers it) while the adoption-gate

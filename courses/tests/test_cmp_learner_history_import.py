@@ -14,10 +14,12 @@ import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 from django.test import TestCase
 
 from accounts.models import User
+from courses.leaderboard import update_leaderboard
 from courses.models import (
     Answer,
     CmpHistoryClaim,
@@ -65,7 +67,7 @@ CREATE TABLE courses_enrollment (
     id INTEGER, enrollment_date TEXT, display_name TEXT, display_on_leaderboard INTEGER,
     certificate_name TEXT, total_score INTEGER, course_id INTEGER, student_id INTEGER,
     position_on_leaderboard INTEGER, certificate_url TEXT, disable_learning_in_public INTEGER,
-    display_public_profile INTEGER
+    display_public_profile INTEGER, bonus_points INTEGER
 );
 CREATE TABLE courses_homework (id INTEGER, course_id INTEGER, slug TEXT);
 CREATE TABLE courses_question (id INTEGER, homework_id INTEGER, text TEXT);
@@ -153,6 +155,9 @@ def enrollment_row(
     course_id: int = 1,
     student_id: int = 1,
     certificate_url: str | None = None,
+    total_score: int = 7,
+    position: int | None = None,
+    bonus_points: int = 0,
 ) -> tuple:
     return (
         source_id,
@@ -160,13 +165,14 @@ def enrollment_row(
         f"Pseudonym {source_id}",
         1,
         None,
-        7,
+        total_score,
         course_id,
         student_id,
-        None,
+        position,
         certificate_url,
         0,
         1,
+        bonus_points,
     )
 
 
@@ -548,6 +554,63 @@ class EnrollmentImportTests(HistoryImportFixture):
         self.assertEqual(report["created"], 1)
         self.assertEqual(report["unresolved"], {"cohort": 1, "user": 1})
         self.assertEqual(Enrollment.objects.count(), 1)
+
+
+class EnrollmentBonusPointsImportTests(HistoryImportFixture):
+    """CMP's accrued referral points survive import and later recomputation."""
+
+    def test_same_cohort_created_and_attached_imports_keep_scores_without_recomputing(
+        self,
+    ) -> None:
+        # Learner one already has the site's own enrollment with newer native work.
+        attached = Enrollment.objects.create(
+            student=self.learner, course=self.cohort, total_score=7, position_on_leaderboard=1
+        )
+        Submission.objects.create(
+            homework=self.homework,
+            student=self.learner,
+            enrollment=attached,
+            questions_score=7,
+            total_score=7,
+        )
+        # Learner two exists only in CMP: the import creates the enrollment, then
+        # its 9-point submission in a later stage.
+        newcomer = User.objects.create_user(username="learner-two", email="two@example.invalid")
+        source = self.source(
+            courses_enrollment=[
+                enrollment_row(1, student_id=1, total_score=8, position=2, bonus_points=8),
+                enrollment_row(2, student_id=2, total_score=10, position=1, bonus_points=1),
+            ],
+            courses_submission=[submission_row(1, enrollment_id=2, student_id=2)],
+        )
+        user_claims = {1: self.learner.pk, 2: newcomer.pk}
+
+        with mock.patch(
+            "courses.leaderboard._update_enrollment_totals",
+            side_effect=AssertionError("the import must not recompute a leaderboard"),
+        ):
+            self.run_import(source, user_claims=user_claims)
+            self.run_import(source, user_claims=user_claims)
+
+        attached.refresh_from_db()
+        created = Enrollment.objects.get(student=newcomer)
+        self.assertEqual(Submission.objects.get(enrollment=created).total_score, 9)
+        # Created: CMP's own total and rank, which already count the bonus.
+        self.assertEqual(
+            (created.total_score, created.bonus_points, created.position_on_leaderboard),
+            (10, 1, 1),
+        )
+        # Attached: native 7 kept, only the bonus added, rank untouched.
+        self.assertEqual(
+            (attached.total_score, attached.bonus_points, attached.position_on_leaderboard),
+            (15, 8, 1),
+        )
+
+        # The site's own recomputation now reproduces both totals.
+        update_leaderboard(self.cohort)
+        attached.refresh_from_db()
+        created.refresh_from_db()
+        self.assertEqual((attached.total_score, created.total_score), (15, 10))
 
 
 class CohortFamilySlugOverrideTests(HistoryImportFixture):

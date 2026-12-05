@@ -100,6 +100,9 @@ BACKEND_PATTERN_EXCEPTIONS: dict[Path, frozenset[str]] = {
     Path("courses/services/cmp_certificate_reconciliation.py"): frozenset(
         {"select_for_update", "pragma "}
     ),
+    Path("courses/services/cmp_bonus_points_reconciliation.py"): frozenset(
+        {"select_for_update", "pragma "}
+    ),
     # Registration double opt-in serializes concurrent confirm/resend/fix
     # writers on a single registration row. On the deployed PostgreSQL
     # engine that is ``select_for_update``; on SQLite (tests, local) the

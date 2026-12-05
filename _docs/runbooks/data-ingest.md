@@ -954,6 +954,9 @@ file's SHA-256, so a later run against a different export is refused.
 5. `scripts/prod/import_cmp_enrollment_certificates.py` is only for re-reconciling
    certificate URLs on one cohort that was imported earlier. A fresh run gets its
    certificates in step 4 through `Enrollment.certificate_url`.
+   `scripts/prod/import_cmp_enrollment_bonus_points.py` is the same kind of one-cohort
+   repair for CMP's accrued referral points (see "Referral points" below). A fresh
+   run gets them in step 4 through `Enrollment.bonus_points`.
 6. Pull the course repositories once more. The repository's prompts, slugs and form
    fields must already agree with what step 1 wrote, so each pull either replays or
    succeeds; a protected-change refusal here is the same disagreement as in step 0.
@@ -984,10 +987,75 @@ before it imports the per-user rows. It is **not** recomputed: the native calcul
 counts different activity (2026-12-05 rehearsal: 4,580 participants and 105,872 hours
 against CMP's published 4,219 and 1,619,768), and the learners' pages and share links
 were built from the published figures. A year the database already holds is left
-untouched. A replay created nothing new. CMP's `Enrollment.bonus_points` (referral
-points, 67 enrollments) has no column here, but CMP already counts it in
-`total_score`, and the import copies `total_score` and `position_on_leaderboard` as
-CMP has them.
+untouched. A replay created nothing new.
+
+**Referral points (`Enrollment.bonus_points`).** CMP stored each learner's accrued
+referral score on the enrollment as `bonus_points` and counted it inside
+`total_score`. The site keeps it in `Enrollment.bonus_points`, and the native
+leaderboard recomputation (`courses/leaderboard.py`) adds it to homework and project
+scores, so a recomputation no longer drops it. Measured read-only on the bound export
+`rds-prod-20261126-153117.db` (53 tables): 67 enrollments have a non-zero
+`bonus_points`, totalling 83, all on `production-ai-agents-generative-media`; the
+separate ledger table `courses_referralreward` (`id, points, created_at, referred_id,
+referrer_id`) has 82 rows. The 2026-12-05 phase-2 export has grown to 89 ledger rows
+and 75 enrollments totalling 91; points accrued after the bound export are outside
+this migration, because every CMP importer refuses an export other than the bound one.
+Production, before this column existed, had exactly four real score gaps, all on
+GenMedia: source total / site total / source bonus were (1, 0, 1) three times and
+(8, 7, 8) once. The site had recomputed those leaderboards and dropped the bonus; in the
+(8, 7, 8) case the 7 is newer native work, so the right total is 15, not CMP's 8.
+
+Three things are kept apart:
+
+* **Retaining accrued points** is in scope: the history import (step 4) and the repair
+  below.
+* **The referral ledger** (`courses_referralreward`, who referred whom and when) is
+  not imported. No site table holds it, and the balances above do not depend on it.
+* **Awarding new referral points** is a feature the site does not have. Nothing here
+  awards, recounts or expires points.
+
+How the history import carries them: a created enrollment gets CMP's `total_score`,
+`position_on_leaderboard` and `bonus_points` as they are (CMP's total already counts the
+bonus). An enrollment the site already had keeps its own `total_score`, which may hold
+newer native work; only the change in `bonus_points` is added to it. The import never
+recomputes a leaderboard: the enrollment stage runs before any submission is imported,
+so a recomputation there would zero every enrollment the same batch just created. No
+position is changed. A replay changes nothing.
+
+**Repair for an already-imported cohort:
+`scripts/prod/import_cmp_enrollment_bonus_points.py`** (over
+`courses/services/cmp_bonus_points_reconciliation.py`).
+
+| | |
+| --- | --- |
+| **Scope** | One `--source-course` and one `--target-cohort`, both required; there is no all-cohorts mode. A finished cohort is refused (`target-cohort-finished`): a closed leaderboard is history and is never re-ranked |
+| **Matching** | The bound export only (`source-digest-mismatch` otherwise), and only enrollments the history import already claimed (`enrollment-claim-gap` otherwise) |
+| **Writes** | For each bonus-bearing enrollment that differs: `bonus_points`, and `total_score` = its current site coursework + the bonus, so newer native work is kept. A total that would go down is refused (`total-score-would-decrease`), never overwritten. Then that one cohort's positions are re-ranked from stored totals; no other enrollment's total is recomputed |
+| **Idempotency** | Dry-run by default; `--apply` writes in one transaction under row locks; a second `--apply` updates nothing |
+| **Output** | Counts only (JSON): `source_bonus_enrollments`, `source_bonus_points`, `already_current`, `updates_required`, `total_score_increases`, `updated`, `applied` |
+
+Production scope is GenMedia only, since every bonus in the bound export is there. The
+default (dry-run) production command is exactly:
+
+```
+uv run --frozen python scripts/prod/import_cmp_enrollment_bonus_points.py \
+    --deployment-target website-production \
+    --allow-production-write website-production \
+    --source <path to rds-prod-20261126-153117.db> \
+    --source-course production-ai-agents-generative-media \
+    --target-cohort production-ai-agents-generative-media-2026
+```
+
+The dry run needs `--allow-production-write website-production` too: the shared target
+selector (`scripts/prod/target`) refuses a deployed target without it before anything is
+read, and it does not look at `--apply`. Without `--apply` nothing is written. Expect
+`source_bonus_enrollments: 67` and `source_bonus_points: 83`; the four known gaps should
+be `total_score_increases: 4`, and any other number needs review before applying.
+`updates_required` is larger (up to 67): it also counts enrollments whose total already
+carried the bonus and only gain the `bonus_points` value. Any refusal stops the run.
+Add `--apply` only when the owner schedules it, after a backup; then a dry run again
+must report `updates_required: 0`. Rehearse first with
+`--database .tmp/<copy>.sqlite3` in place of the two target flags.
 
 **Learner-profile details: `scripts/prod/import_cmp_learner_profiles.py`** (over
 `accounts/services/cmp_learner_profile_import.py`), run after `import_cmp_learners`.

@@ -41,7 +41,9 @@ def _rank_enrollments(enrollments):
     return enrollments
 
 
-def _update_enrollment_totals(course):
+def coursework_scores(course):
+    """Homework and project score per enrollment id, exactly as the leaderboard sums them."""
+
     homework_submissions = Submission.objects.filter(homework__course=course)
     homework_scores = _scores_by_enrollment(homework_submissions)
     project_submissions = ProjectSubmission.objects.filter(
@@ -49,14 +51,19 @@ def _update_enrollment_totals(course):
         volunteer_review_only=False,
     )
     project_scores = _scores_by_enrollment(project_submissions)
+    return {
+        enrollment_id: homework_scores.get(enrollment_id, 0) + project_scores.get(enrollment_id, 0)
+        for enrollment_id in homework_scores.keys() | project_scores.keys()
+    }
+
+
+def _update_enrollment_totals(course):
+    scores = coursework_scores(course)
     enrollment_queryset = Enrollment.objects.filter(course=course)
     enrollments = list(enrollment_queryset)
 
     for enrollment in enrollments:
-        enrollment.total_score = (
-            homework_scores.get(enrollment.id, 0)
-            + project_scores.get(enrollment.id, 0)
-        )
+        enrollment.total_score = scores.get(enrollment.id, 0) + enrollment.bonus_points
 
     enrollments = _rank_enrollments(enrollments)
 
@@ -64,6 +71,14 @@ def _update_enrollment_totals(course):
         enrollments,
         ["total_score", "position_on_leaderboard"],
     )
+
+
+def rerank_leaderboard(course):
+    """Re-rank one cohort by its stored totals without recomputing any total."""
+
+    enrollments = _rank_enrollments(list(Enrollment.objects.filter(course=course)))
+    Enrollment.objects.bulk_update(enrollments, ["position_on_leaderboard"])
+    _invalidate_leaderboard_caches(course)
 
 
 def _invalidate_leaderboard_caches(course):

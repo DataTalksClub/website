@@ -864,6 +864,10 @@ def _enrollment(row: Any, resolution: Resolution) -> Enrollment:
     There is no certificate table in the export: 2,636 certificates exist only
     as ``courses_enrollment.certificate_url``, so dropping that column would
     silently destroy them.
+
+    ``bonus_points`` is CMP's accrued referral score. CMP already counts it in
+    ``total_score``; keeping it separately lets a later native leaderboard
+    recomputation add it back instead of dropping it.
     """
 
     return Enrollment(
@@ -876,6 +880,7 @@ def _enrollment(row: Any, resolution: Resolution) -> Enrollment:
         position_on_leaderboard=row["position_on_leaderboard"],
         certificate_name=row["certificate_name"],
         total_score=int(row["total_score"] or 0),
+        bonus_points=int(row["bonus_points"] or 0) if "bonus_points" in row.keys() else 0,
         certificate_url=row["certificate_url"],
         disable_learning_in_public=bool(row["disable_learning_in_public"]),
     )
@@ -1292,6 +1297,42 @@ def _reconcile_attached_enrollment_certificates(
         Enrollment.objects.bulk_update(changed, ("certificate_url",))
 
 
+def _reconcile_attached_enrollment_bonus_points(
+    plan: TablePlan,
+    attached: list[tuple[int, int, Any]],
+) -> None:
+    """Carry CMP's accrued referral points onto an enrollment the site already had.
+
+    The target's ``total_score`` is the site's own score and may hold native
+    work newer than the export, so it is never replaced by CMP's total and the
+    leaderboard is never recomputed here: this runs in the enrollment stage,
+    before any submission is imported, and a recomputation would zero every
+    enrollment the same batch just created. Only the change in bonus points is
+    added to the stored total; positions are left as they are. A replay changes
+    nothing.
+    """
+
+    if plan.model is not Enrollment:
+        return
+    bonuses = {
+        target_id: instance.bonus_points
+        for _source_id, target_id, instance in attached
+        if instance.bonus_points
+    }
+    if not bonuses:
+        return
+    targets = Enrollment.objects.in_bulk(bonuses)
+    changed = []
+    for target_id, source_bonus in bonuses.items():
+        target = targets.get(target_id)
+        if target is not None and target.bonus_points != source_bonus:
+            target.total_score += source_bonus - target.bonus_points
+            target.bonus_points = source_bonus
+            changed.append(target)
+    if changed:
+        Enrollment.objects.bulk_update(changed, ("bonus_points", "total_score"))
+
+
 def _restore_stamps(plan: TablePlan, created: Iterable[Any], stamps: list[dict[str, Any]]) -> None:
     """Put the export's own timestamps back on rows Django just clock-stamped.
 
@@ -1394,6 +1435,7 @@ def _import_table(
             created = plan.model.objects.bulk_create([instance for _, instance in pending])
             _restore_stamps(plan, created, stamps)
             _reconcile_attached_enrollment_certificates(plan, attached_to_row)
+            _reconcile_attached_enrollment_bonus_points(plan, attached_to_row)
             progress.last_source_id = int(rows[-1]["id"])
             progress.rows_created += len(created)
             progress.rows_attached += len(attached_to_row) + len(attached_to_pending)

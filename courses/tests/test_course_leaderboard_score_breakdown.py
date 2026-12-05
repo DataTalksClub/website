@@ -72,3 +72,16 @@ class CourseLeaderboardScoreBreakdownTests(CourseLeaderboardViewTestBase):
 
         self.assert_score_equations(response)
         self.assert_score_breakdown_links(response)
+        self.assertNotContains(response, "Bonus points")
+
+    def test_score_breakdown_shows_bonus_points_when_nonzero(self):
+        self.enrollment.bonus_points = 8
+        self.enrollment.total_score = 8
+        self.enrollment.save(update_fields=["bonus_points", "total_score"])
+
+        url = self.leaderboard_score_breakdown_url()
+        response = self.client.get(url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Bonus points")
+        self.assertContains(response, "8")
