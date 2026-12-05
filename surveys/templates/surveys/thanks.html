@@ -8,7 +8,7 @@
   <section>
     <h2>Want to change an answer later?</h2>
     <p>Save this private link. Anyone who has it can edit your answers, so do not share it. We show it only once and cannot look it up for you. No email is needed.</p>
-    <p><input class="field-input" type="text" readonly value="{{ edit_url }}" aria-label="Private edit link" onclick="this.select()"></p>
+    <p><textarea class="field-input" readonly rows="3" aria-label="Private edit link" onclick="this.select()" style="word-break:break-all">{{ edit_url }}</textarea></p>
   </section>
 {% elif repeat %}
   <p class="field-hint">This submission was already recorded. Your private edit link was shown the first time.</p>

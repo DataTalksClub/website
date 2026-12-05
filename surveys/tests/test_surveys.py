@@ -179,7 +179,9 @@ EDIT_DEFINITION = {
 def _extract_edit_path(page) -> str:
     import re
 
-    match = re.search(r'value="https?://[^/"]+(/surveys/[^"]+/edit/[^"]+/)"', page.content.decode())
+    match = re.search(
+        r">https?://[^/<]+(/surveys/[^<]+/edit/[^<]+/)</textarea>", page.content.decode()
+    )
     assert match, "confirmation must show the private link"
     return match.group(1)
 
@@ -325,3 +327,25 @@ class PrivacyTests(TestCase):
 
         for path in ("/surveys/x/", "/surveys/x/edit/abc/", "/surveys/x/results/"):
             self.assertFalse(umami_public_path(path), path)
+
+
+class CsrfFlowTests(TestCase):
+    def test_guest_can_submit_and_edit_with_csrf_enforced(self):
+        import re
+
+        survey = services.create_survey(slug="syn-csrf", title="Synthetic csrf")
+        services.save_draft(survey, EDIT_DEFINITION)
+        services.publish(survey)
+        client = self.client_class(enforce_csrf_checks=True)
+        url = reverse("surveys:take", args=["syn-csrf"])
+        page = client.get(url)
+        self.assertIn("csrftoken", client.cookies)
+        found = re.search(r'name="csrfmiddlewaretoken" value="([^"]+)"', page.content.decode())
+        assert found is not None
+        token = found.group(1)
+        done = client.post(
+            url,
+            {"csrfmiddlewaretoken": token, "q_role": "ds", "submission_token": str(uuid.uuid4())},
+        )
+        self.assertEqual(done.status_code, 200)
+        self.assertEqual(client.post(url, {"q_role": "ds"}).status_code, 403)
