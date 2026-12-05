@@ -210,22 +210,36 @@
 {% endblock %}
 
 {% block page_content %}
-      {% if member_home_state == "state_1" %}
+      {% comment %}
+        The "Getting started" checklist leads every state while it still has
+        something to do.  Once complete it becomes the one-off "You're ready to
+        go" card and steps down to its old place after the member's courses.
+      {% endcomment %}
+      {% if not checklist_complete %}
         {% include "core/_member_home_checklist.html" %}
+      {% endif %}
+      {% if member_home_state == "state_1" %}
+        {% if checklist_complete %}
+          {% include "core/_member_home_checklist.html" %}
+        {% endif %}
         {% include "core/_member_home_discover.html" %}
         {% include "core/_member_home_events.html" %}
       {% elif member_home_state == "state_2" %}
         {% include "core/_member_home_unconfirmed.html" %}
         {% include "core/_member_home_your_courses.html" %}
         {% include "core/_member_home_due_soon.html" %}
-        {% include "core/_member_home_checklist.html" %}
+        {% if checklist_complete %}
+          {% include "core/_member_home_checklist.html" %}
+        {% endif %}
         {% include "core/_member_home_finished.html" %}
         {% include "core/_member_home_discover.html" %}
         {% include "core/_member_home_events.html" %}
       {% else %}
         {% include "core/_member_home_unconfirmed.html" %}
         {% include "core/_member_home_finished.html" %}
-        {% include "core/_member_home_checklist.html" %}
+        {% if checklist_complete %}
+          {% include "core/_member_home_checklist.html" %}
+        {% endif %}
         {% include "core/_member_home_discover.html" %}
         {% include "core/_member_home_events.html" %}
       {% endif %}

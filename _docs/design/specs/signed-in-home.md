@@ -323,7 +323,10 @@ should be extracted into the shared service rather than duplicated.
 One template, four data-driven states. Sections render only when they have
 content; the *only* written empty state is state 1's designed lead. The
 "Getting started" checklist (§7) appears in **every** state until completed
-or dismissed — it just stops being the lead once courses exist.
+or dismissed, and while any item is still open it **leads the content band in
+every state**, directly under the hero (owner feedback: "it should be at the
+top"). Once every item is complete or skipped, the one-off "You're ready to go"
+card takes the checklist's later slot listed per state below.
 
 Common hero (cream band): eyebrow `<p class="mono-label mono-label-indigo">Home</p>`.
 
@@ -397,7 +400,8 @@ card carries its own.
    14 days across active cohorts, sorted ascending: each `list-row` has the
    assignment title linked to its homework/project page, a `mono-note` with
    the cohort's course title, and the date + `time-left`. Cap 6 rows.
-3. **Getting started** checklist, if not yet complete/dismissed.
+3. **You're ready to go** card, when the checklist is complete but not yet
+   dismissed (an unfinished checklist leads the band instead, see above).
 4. **Your finished courses** — only if any exist; as state 3's section.
 5. **More free courses** — h2 with band-link `all courses →`; catalogue
    cards for families the user has no cohort in; cap 3. Omit when empty.
@@ -431,8 +435,8 @@ Trigger: `my_cohorts` non-empty, none active or upcoming.
    (`courses/services/registration_campaigns.py:62`) returns a campaign, a
    `cta cta-compact cta-primary` **Register for the next edition** linking
    to `registration_campaign`.
-2. **Getting started** checklist, if incomplete (a returning learner
-   usually has it complete; it will normally be absent).
+2. **You're ready to go** card, when the checklist is complete but not yet
+   dismissed (an unfinished checklist leads the band instead, see above).
 3. **More free courses** and **Upcoming events**, as state 2.
 
 ### State 4 — a registered cohort that has not opened (ml-zoomcamp-2026)

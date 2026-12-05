@@ -143,6 +143,22 @@ class MemberHomeStateTests(TestCase):
         body = self.client.get(reverse("home")).content.decode()
         self.assertIn("Continue", body)
 
+    def test_an_unfinished_checklist_leads_and_the_ready_card_follows_the_courses(self):
+        cohort = _module_cohort(slug="zoomcamp-first", year=2026, title="Zoomcamp First")
+        Enrollment.objects.create(student=self.member, course=cohort)
+
+        body = self.client.get(reverse("home")).content.decode()
+        self.assertLess(body.index('id="checklist-heading"'), body.index("Your courses"))
+
+        self.member.home_dismissals = {
+            "getting_started_slack_done": True,
+            "getting_started_skip_profile": True,
+        }
+        self.member.save(update_fields=["home_dismissals"])
+        body = self.client.get(reverse("home")).content.decode()
+        self.assertIn("You're ready to go", body)
+        self.assertGreater(body.index('id="checklist-heading"'), body.index("Your courses"))
+
     def test_an_open_homework_deadline_reaches_the_card_and_a_submitted_one_does_not(self):
         cohort = _module_cohort(slug="ml-zoomcamp", year=2026, title="ML Zoomcamp")
         Enrollment.objects.create(student=self.member, course=cohort)
