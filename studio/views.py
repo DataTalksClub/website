@@ -77,6 +77,7 @@ from .auth import (
     audit_site_navigation_denial,
     audit_site_settings_denial,
     capability_required,
+    has_studio_capability,
     staff_required,
 )
 
@@ -109,13 +110,7 @@ def _navigation(request: HttpRequest) -> tuple[dict[str, str], ...]:
             }
         ):
             continue
-        try:
-            authorize_studio_request(
-                request_user=request.user,
-                session_reference=session_reference(request),
-                capability=capability,
-            )
-        except (StudioAuthenticationRequired, StudioAuthorizationDenied):
+        if not has_studio_capability(request, capability.key):
             continue
         navigation.append(
             {
@@ -326,19 +321,6 @@ def home(request: HttpRequest) -> HttpResponse:
     )
 
 
-def _site_settings_can_write(request: HttpRequest) -> bool:
-    capability = CAPABILITY_REGISTRY.require("site.settings.write")
-    try:
-        authorize_studio_request(
-            request_user=request.user,
-            session_reference=session_reference(request),
-            capability=capability,
-        )
-    except (StudioAuthenticationRequired, StudioAuthorizationDenied):
-        return False
-    return True
-
-
 def _audit_site_settings_denial(request: HttpRequest, *, reason: str) -> None:
     audit_site_settings_denial(
         request,
@@ -370,7 +352,7 @@ def _site_settings_page_context(
         "message_setting": message,
         "enabled_value": (enabled["value"] if submitted_enabled is None else submitted_enabled),
         "message_value": (message["value"] if submitted_message is None else submitted_message),
-        "can_write": _site_settings_can_write(request),
+        "can_write": has_studio_capability(request, "site.settings.write"),
         "idempotency_key": idempotency_key or uuid.uuid4(),
         "error_message": error_message,
         "field_errors": field_errors or {},
@@ -390,14 +372,7 @@ def site_settings_read(request: HttpRequest) -> HttpResponse:
 
 @capability_required("site.settings.write")
 def site_settings_write(request: HttpRequest) -> HttpResponse:
-    read_capability = CAPABILITY_REGISTRY.require("site.settings.read")
-    try:
-        authorize_studio_request(
-            request_user=request.user,
-            session_reference=session_reference(request),
-            capability=read_capability,
-        )
-    except (StudioAuthenticationRequired, StudioAuthorizationDenied):
+    if not has_studio_capability(request, "site.settings.read"):
         _audit_site_settings_denial(request, reason="permission_denied")
         return HttpResponseForbidden("Studio access denied")
 
@@ -520,19 +495,6 @@ site_settings.management_capability_views = {  # type: ignore[attr-defined]
 }
 
 
-def _site_navigation_can_write(request: HttpRequest) -> bool:
-    capability = CAPABILITY_REGISTRY.require("site.navigation.write")
-    try:
-        authorize_studio_request(
-            request_user=request.user,
-            session_reference=session_reference(request),
-            capability=capability,
-        )
-    except (StudioAuthenticationRequired, StudioAuthorizationDenied):
-        return False
-    return True
-
-
 def _audit_site_navigation_denial(request: HttpRequest, *, reason: str) -> None:
     audit_site_navigation_denial(
         request,
@@ -653,7 +615,7 @@ def _site_navigation_page_context(
         "source_label": _navigation_source_label(result.get("source")),
         "entry_slots": _navigation_slots(display_entries),
         "target_choices": NAVIGATION_TARGETS,
-        "can_write": _site_navigation_can_write(request),
+        "can_write": has_studio_capability(request, "site.navigation.write"),
         "idempotency_key": idempotency_key or uuid.uuid4(),
         "error_message": error_message,
         "field_errors": field_errors or {},
@@ -674,14 +636,7 @@ def site_navigation_read(request: HttpRequest) -> HttpResponse:
 
 @capability_required("site.navigation.write")
 def site_navigation_write(request: HttpRequest) -> HttpResponse:
-    read_capability = CAPABILITY_REGISTRY.require("site.navigation.read")
-    try:
-        authorize_studio_request(
-            request_user=request.user,
-            session_reference=session_reference(request),
-            capability=read_capability,
-        )
-    except (StudioAuthenticationRequired, StudioAuthorizationDenied):
+    if not has_studio_capability(request, "site.navigation.read"):
         _audit_site_navigation_denial(request, reason="permission_denied")
         return HttpResponseForbidden("Studio access denied")
 
@@ -777,18 +732,6 @@ site_navigation.management_capability_views = {  # type: ignore[attr-defined]
 }
 
 
-def _sponsor_can(request: HttpRequest, key: str) -> bool:
-    try:
-        authorize_studio_request(
-            request_user=request.user,
-            session_reference=session_reference(request),
-            capability=CAPABILITY_REGISTRY.require(key),
-        )
-    except (StudioAuthenticationRequired, StudioAuthorizationDenied):
-        return False
-    return True
-
-
 def _audit_page_context(
     request: HttpRequest,
     *,
@@ -808,7 +751,7 @@ def _audit_page_context(
         "error_message": error_message,
         "field_errors": field_errors or {},
         "submitted_reason": submitted_reason,
-        "can_export": _sponsor_can(request, "studio.audit.export"),
+        "can_export": has_studio_capability(request, "studio.audit.export"),
         "studio_navigation": _navigation(request),
     }
 
@@ -899,8 +842,8 @@ def _sponsor_list_context(
         "filters": request.GET,
         "placements": SPONSOR_PLACEMENTS,
         "submitted": submitted or {},
-        "can_write": _sponsor_can(request, "site.sponsors.write"),
-        "can_export": _sponsor_can(request, "site.sponsors.export"),
+        "can_write": has_studio_capability(request, "site.sponsors.write"),
+        "can_export": has_studio_capability(request, "site.sponsors.export"),
         "idempotency_key": idempotency_key or uuid.uuid4(),
         "export_idempotency_key": export_idempotency_key or uuid.uuid4(),
         "error_message": error_message,
@@ -939,7 +882,7 @@ def _sponsor_detail_context(
         "sponsor": sponsor,
         "submitted": submitted or defaults,
         "placements": SPONSOR_PLACEMENTS,
-        "can_write": _sponsor_can(request, "site.sponsors.update"),
+        "can_write": has_studio_capability(request, "site.sponsors.update"),
         "idempotency_key": idempotency_key or uuid.uuid4(),
         "error_message": error_message,
         "field_errors": field_errors or {},
@@ -987,7 +930,7 @@ def sponsor_list_read(request: HttpRequest) -> HttpResponse:
 
 @capability_required("site.sponsors.write")
 def sponsor_list_write(request: HttpRequest) -> HttpResponse:
-    if not _sponsor_can(request, "site.sponsors.read"):
+    if not has_studio_capability(request, "site.sponsors.read"):
         return HttpResponseForbidden("Studio access denied")
     raw_idempotency = request.POST.get("idempotency_key", "")
     try:
@@ -1066,7 +1009,7 @@ def sponsor_detail_read(request: HttpRequest, sponsor_id: uuid.UUID) -> HttpResp
 
 @capability_required("site.sponsors.update")
 def sponsor_detail_write(request: HttpRequest, sponsor_id: uuid.UUID) -> HttpResponse:
-    if not _sponsor_can(request, "site.sponsors.detail"):
+    if not has_studio_capability(request, "site.sponsors.detail"):
         return HttpResponseForbidden("Studio access denied")
     raw_idempotency = request.POST.get("idempotency_key", "")
     try:
@@ -1318,7 +1261,7 @@ def audit_list(request: HttpRequest) -> HttpResponse:
 def audit_export(request: HttpRequest) -> HttpResponse:
     if not _audit_fields_allowed(request):
         return HttpResponseForbidden("Studio access denied")
-    if not _sponsor_can(request, "studio.audit.browse"):
+    if not has_studio_capability(request, "studio.audit.browse"):
         return HttpResponseForbidden("Studio access denied")
     principal = request.studio_principal  # type: ignore[attr-defined]
 
@@ -1590,16 +1533,7 @@ def _event_picture_panel(request: HttpRequest, identity: dict[str, Any]) -> dict
     is only what link previews show, so the panel says so.
     """
 
-    capability = CAPABILITY_REGISTRY.require("events.manage.pictures")
-    try:
-        authorize_studio_request(
-            request_user=request.user,
-            session_reference=session_reference(request),
-            capability=capability,
-        )
-        can_generate = True
-    except (StudioAuthenticationRequired, StudioAuthorizationDenied):
-        can_generate = False
+    can_generate = has_studio_capability(request, "events.manage.pictures")
     public_id = identity.get("public_id")
     status = request.GET.get("picture", "")
     return {

@@ -38,18 +38,24 @@ _AUDITED_COMMAND_CAPABILITIES = frozenset(
 )
 
 
-def package_studio_authorizer(request: HttpRequest) -> bool:
-    """STUDIO_AUTHORIZER for package views: the same role gate as site Studio."""
+def has_studio_capability(request: HttpRequest, key: str) -> bool:
+    """Whether the request's Studio session holds the capability named ``key``."""
 
     try:
         authorize_studio_request(
             request_user=request.user,
             session_reference=session_reference(request),
-            capability=CAPABILITY_REGISTRY.require("studio.home.read"),
+            capability=CAPABILITY_REGISTRY.require(key),
         )
     except (StudioAuthenticationRequired, StudioAuthorizationDenied):
         return False
     return True
+
+
+def package_studio_authorizer(request: HttpRequest) -> bool:
+    """STUDIO_AUTHORIZER for package views: the same role gate as site Studio."""
+
+    return has_studio_capability(request, "studio.home.read")
 
 
 def _safe_login_redirect(request: HttpRequest) -> HttpResponseRedirect:
