@@ -82,7 +82,7 @@ def validate_definition(definition: Any) -> list[str]:
                 problems.append(f"{label}: scale needs integer min < max within 0-10.")
         show_if = question.get("show_if")
         if show_if is not None:
-            source = seen.get(show_if.get("question")) if isinstance(show_if, dict) else None
+            source = seen.get(str(show_if.get("question"))) if isinstance(show_if, dict) else None
             equals = show_if.get("equals") if isinstance(show_if, dict) else None
             if source is None or source.get("type") not in CHOICE_TYPES:
                 problems.append(f"{label}: show_if must refer to an earlier choice question.")
@@ -158,9 +158,9 @@ def _clean_value(question: Mapping[str, Any], qtype: str, raw: Any) -> tuple[Any
         picked = list(dict.fromkeys(raw))
         if not set(picked) <= values:
             return None, "Choose from the options."
-        limit = question.get("max_choices")
-        if limit and len(picked) > limit:
-            return None, f"Choose at most {limit}."
+        max_picked: int = question.get("max_choices") or 0
+        if max_picked and len(picked) > max_picked:
+            return None, f"Choose at most {max_picked}."
         return picked, ""
     if qtype == "scale":
         lo, hi = question.get("min", 1), question.get("max", 5)
@@ -209,7 +209,7 @@ def tally(
             for item in chosen:
                 if str(item) in counts:
                     counts[str(item)] += 1
-        rows = [{"label": label, "count": counts[key]} for key, label in keys]
+        rows: list[dict[str, Any]] = [{"label": label, "count": counts[key]} for key, label in keys]
         if min_count:
             small = [r for r in rows if 0 < r["count"] < min_count]
             rows = [r for r in rows if r["count"] >= min_count]

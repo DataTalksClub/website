@@ -16,7 +16,7 @@ from .models import Survey
 def _form_questions(definition, posted, errors):
     """View-model: each question with its current value, selected set and error."""
     rows = []
-    answers = {}
+    answers: dict[str, list[str]] = {}
     for question in definition["questions"]:
         key = f"q_{question['id']}"
         if question["type"] == "multiple":

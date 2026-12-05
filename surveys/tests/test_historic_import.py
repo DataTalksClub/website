@@ -83,6 +83,7 @@ class ImporterTests(TestCase):
         dump += json.dumps(survey.draft_definition)
         self.assertNotIn("example.test", dump)
         first = SurveyResponse.objects.order_by("submitted_at").first()
+        assert first is not None
         self.assertEqual(first.submitted_at.isoformat(), "2025-01-02T10:00:00+00:00")
         self.assertEqual(first.answers["c003"], ["Spark", "Airflow"])
 
