@@ -58,6 +58,10 @@ class WorkerSettingsTests(SimpleTestCase):
         self.assertEqual(web["stop_grace_period"], "40s")
         self.assertEqual(web["healthcheck"]["interval"], "30s")
         self.assertEqual(web["healthcheck"]["start_period"], "90s")
+        # A ready replacement is admitted within seconds, not at the first
+        # 30 s interval (Traefik skips containers that are still starting).
+        self.assertEqual(web["healthcheck"]["start_interval"], "2s")
+        self.assertEqual(worker["healthcheck"]["start_interval"], "2s")
         self.assertEqual(
             worker["depends_on"]["web"]["condition"],
             "service_healthy",

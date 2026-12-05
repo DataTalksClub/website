@@ -30,6 +30,10 @@ services:
       timeout: 10s
       retries: 5
       start_period: 90s
+      # Probe every 2 s while starting: Traefik routes only to a healthy
+      # container, so the 30 s interval alone kept a ready replacement out
+      # of rotation for up to 30 s after boot.
+      start_interval: 2s
   worker:
     <<: *website
     command: [worker]
@@ -53,6 +57,7 @@ services:
       timeout: 10s
       retries: 3
       start_period: 60s
+      start_interval: 2s
 
 networks:
   coolify:
