@@ -132,10 +132,14 @@
         overflow: hidden;
       }
 
+      /* The state line gets the same two-line box as the title, so the facts
+         under a one-line state ("Running now") start level with the facts
+         under a two-line one ("Running now · ends January 25, 2027"). */
       .course-cohort {
         color: var(--green-text);
         font-size: 0.82rem;
         font-weight: 700;
+        min-height: 2lh;
       }
 
       /* A finished family is stated, not advertised: the muted text token
@@ -150,9 +154,9 @@
       }
 
       /* The /courses catalogue card's facts line (level · weeks · format), in
-         the same muted weight.  The separator rides the end of each fact, so
-         a wrapped line never starts with a dot; its empty alternative keeps
-         it out of speech. */
+         the same muted weight.  The separator opens each fact after the first,
+         so it wraps with the fact it introduces and a line never ends on a
+         dangling dot; its empty alternative keeps it out of speech. */
       .course-facts {
         color: var(--muted);
         font-size: 0.82rem;
@@ -164,8 +168,8 @@
         white-space: nowrap;
       }
 
-      .course-facts span:not(:last-child)::after {
-        content: " ·" / "";
+      .course-facts span + span::before {
+        content: "· " / "";
       }
 
       .course-link {

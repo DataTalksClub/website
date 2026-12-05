@@ -1336,3 +1336,8 @@ class HomepageDesignReviewTests(TestCase):
             "Create free account</a>",
             html=True,
         )
+
+    def test_course_cards_keep_their_facts_level_and_never_end_a_line_on_a_dot(self) -> None:
+        self.assertIn("min-height: 2lh;", self.rule(self.home, ".course-cohort"))
+        self.assertIn('content: "· " / "";', self.rule(self.home, ".course-facts span + span::before"))
+        self.assertNotIn(":not(:last-child)::after", self.home)
