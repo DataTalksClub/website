@@ -416,6 +416,25 @@ def test_events_update_stages_the_picture_and_sends_it_with_the_description(tmp_
     }
 
 
+def test_events_update_sends_the_cohort_and_qna_host() -> None:
+    event_uuid = "11111111-1111-1111-1111-111111111111"
+    fake_client = MagicMock()
+    fake_client.patch.return_value = {"event": {"id": event_uuid}}
+    with patch("dtc_cli.commands.events.get_client", return_value=fake_client):
+        result = CliRunner().invoke(
+            cli,
+            ["events", "update", event_uuid, "--cohort", "de-zoomcamp/2027", "--cohort-qna-host"],
+        )
+        assert result.exit_code == 0, result.output
+        assert fake_client.patch.call_args.kwargs["json_body"] == {
+            "cohort": "de-zoomcamp/2027",
+            "cohort_qna_host": True,
+        }
+        result = CliRunner().invoke(cli, ["events", "update", event_uuid, "--cohort", ""])
+        assert result.exit_code == 0, result.output
+        assert fake_client.patch.call_args.kwargs["json_body"] == {"cohort": ""}
+
+
 def test_events_update_refuses_a_picture_that_is_not_an_image(tmp_path) -> None:
     picture = tmp_path / "picture.png"
     picture.write_bytes(b"not an image")

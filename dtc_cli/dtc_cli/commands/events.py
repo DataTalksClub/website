@@ -94,7 +94,15 @@ def events_list(status: str | None, upcoming: bool, past: bool, fmt: str) -> Non
         emit(
             data.get("items", []),
             "table",
-            columns=["public_id", "type", "status", "start_datetime", "title", "public_url"],
+            columns=[
+                "public_id",
+                "type",
+                "status",
+                "start_datetime",
+                "title",
+                "public_url",
+                "qna_url",
+            ],
         )
     else:
         emit(data, "json")
@@ -184,6 +192,24 @@ def _apply_common_flags(func: Any) -> Any:
             ),
         ),
         click.option(
+            "--cohort",
+            default=None,
+            help=(
+                "Course cohort the event is part of, as <course-slug>/<cohort-identifier> "
+                "(e.g. de-zoomcamp/2027): a chip on the event links the cohort page, and the "
+                "event's Q&A link opens the cohort's shared room when it has one; '' unlinks."
+            ),
+        ),
+        click.option(
+            "--cohort-qna-host/--no-cohort-qna-host",
+            "cohort_qna_host",
+            default=None,
+            help=(
+                "Make this event's website Q&A the room every event of its cohort shares "
+                "(one host per cohort; the previous host stops being one)."
+            ),
+        ),
+        click.option(
             "--publish/--no-publish",
             default=None,
             help=(
@@ -224,6 +250,8 @@ def _build_event_payload(kwargs: dict[str, Any], *, is_create: bool) -> dict[str
         "sponsor_sharing_enabled": "sponsor_sharing_enabled",
         "collect_company": "collect_company",
         "sponsor_name": "sponsor_name",
+        "cohort": "cohort",
+        "cohort_qna_host": "cohort_qna_host",
         "publish": "publish",
     }
     for cli_key, api_key in mapping.items():

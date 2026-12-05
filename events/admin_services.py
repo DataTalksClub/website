@@ -36,6 +36,14 @@ from event_registrants.models import (
     EventRegistrationMeta,
 )
 
+from .cohorts import (
+    UnknownEventCohort,
+    cohort_entry,
+    cohort_link,
+    cohort_ref,
+    public_qna_link,
+    set_event_cohort,
+)
 from .identity import (
     EventIdentityError,
     create_event_identity,
@@ -209,6 +217,12 @@ def serialize_admin_event(event: Event, *, include_registrations: bool = False) 
         "sponsor_name": config.sponsor_name if config is not None else "",
         # Directory sponsors of a sponsored event (``events.sponsors``), in order.
         "sponsors": sponsor_entries(event),
+        # The course cohort (``events.cohorts``): ref, title, page path and
+        # whether this event hosts the cohort's shared Q&A room.
+        "cohort": cohort_entry(event),
+        # The website Q&A room the public page links (derived, read-only):
+        # the cohort's shared room or the event's own, "" when none is public.
+        **_qna_fields(event),
         "published_at": _iso(event.published_at),
         "updated_at": _iso(event.updated_at),
     }
@@ -224,6 +238,36 @@ def serialize_admin_event(event: Event, *, include_registrations: bool = False) 
             ).count(),
         }
     return payload
+
+
+def _qna_fields(event: Event) -> dict[str, Any]:
+    link = public_qna_link(event)
+    if link is None:
+        return {"qna_url": "", "qna_shared": False}
+    origin = get_str_setting("site.origin.canonical").rstrip("/")
+    return {"qna_url": f"{origin}{link.path}", "qna_shared": link.shared}
+
+
+def _apply_cohort(event: Event, data: Mapping[str, Any]) -> None:
+    """Apply ``cohort`` ("<course>/<identifier>"; "" or None clears) and ``cohort_qna_host``."""
+
+    has_cohort = "cohort" in data
+    has_host = "cohort_qna_host" in data and data["cohort_qna_host"] is not None
+    if not has_cohort and not has_host:
+        return
+    host = bool(data["cohort_qna_host"]) if has_host else None
+    if has_cohort:
+        raw = data["cohort"]
+        if raw is not None and not isinstance(raw, str):
+            raise EventAdminError("cohort must be '<course-slug>/<cohort-identifier>' or ''.")
+        ref: str | None = raw
+    else:
+        current = cohort_link(event)
+        ref = cohort_ref(current.cohort) if current is not None else None
+    try:
+        set_event_cohort(event, ref, hosts_qna=host)
+    except UnknownEventCohort as exc:
+        raise EventAdminError(str(exc), code="unknown_cohort") from exc
 
 
 def _resolve_or_create_speaker(short: str) -> Host:
@@ -396,6 +440,7 @@ def _audit_snapshot(event: Event) -> dict[str, Any]:
         "collect_company": config.collect_company if config is not None else None,
         "sponsor_name": config.sponsor_name if config is not None else None,
         "sponsors": [item["key"] for item in sponsor_entries(event)],
+        "cohort": _cohort_audit(event),
         # A replaced picture shows as a changed digest; the bytes stay out of the trail.
         "picture_sha256_12": (
             hashlib.sha256(bytes(config.banner_image)).hexdigest()[:12]
@@ -403,6 +448,13 @@ def _audit_snapshot(event: Event) -> dict[str, Any]:
             else ""
         ),
     }
+
+
+def _cohort_audit(event: Event) -> str | None:
+    entry = cohort_entry(event)
+    if entry is None:
+        return None
+    return f"{entry['ref']} (qna host)" if entry["hosts_qna"] else str(entry["ref"])
 
 
 def _audit_event_write(
@@ -486,7 +538,9 @@ def list_events(
 ) -> dict[str, Any]:
     del context
     params = dict(payload or {})
-    qs = Event.objects.all().order_by("-start_datetime", "pk")
+    qs = Event.objects.select_related("cohort_link__cohort__course").order_by(
+        "-start_datetime", "pk"
+    )
     now = timezone.now()
     status = str(params.get("status") or "").strip()
     if status:
@@ -721,6 +775,7 @@ def _create_event(
     _consume_staged_picture(data.get("picture"))
     if data.get("sponsors") is not None:
         _apply_sponsors(event, data["sponsors"])
+    _apply_cohort(event, data)
 
     if publish_now:
         event = _publish(event)
@@ -848,6 +903,7 @@ def update_event(
         _sync_event_speakers(event, [str(item) for item in data["speakers"]])
     if "sponsors" in data and data["sponsors"] is not None:
         _apply_sponsors(event, data["sponsors"])
+    _apply_cohort(event, data)
 
     config = _require_picture_config(event)
     if "reminder_intervals" in data:
