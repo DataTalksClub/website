@@ -97,7 +97,9 @@ This document answers all 10 open questions in `bots-management/agents/contracts
     - `--collect-company` / `--no-collect-company`
     - `--sponsor-name` (who registrants consent to share their email with, section 6)
     - `--sponsor` (sponsored event: comma-separated sponsor directory keys, section 6a)
-    - `--publish` / `--no-publish`
+    - `--publish` / `--no-publish` (on `update`, `--no-publish` on a published event is the takedown:
+      it archives the event, even a past one with no picture or description, sends no email and
+      cannot be combined with other edits; archived events are exempt from the completeness rule)
   - **Update:** `dtc events update <event> [--title ...] [--start-datetime ...] ...` (only passed flags are sent; schedule/location changes bump `ics_sequence`).
   - **Publish:** `dtc events publish <event>` (`draft` -> published, allocates `public_id`; the event then reports `upcoming`, `in_progress` or `past` from its schedule). A draft has no `public_id` yet, so address it by its UUID or slug until it is published; publishing needs a type and at least one speaker. Before 2026-11-25 every publish on prod failed with `internal_error` (the package's series-enrolment step used `FOR UPDATE` over an outer join, which PostgreSQL rejects); fixed in website PR #558.
   - **Hireable With AI sessions and other Academy sessions:** the public sessions page is `academy/sessions.md` in `DataTalksClub/content` (dates, titles, calendar sequence); the matching event listing is created and rescheduled with `dtc events create` / `dtc events update`. Change both in the same session.

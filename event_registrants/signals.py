@@ -27,6 +27,9 @@ def event_requires_picture(
     del sender, kwargs
     if raw or instance._state.adding or instance.pk is None:
         return
+    if instance.status == "archived":
+        # A retired event is exempt: it may be archived without a picture.
+        return
     from .models import EventOperatorConfig
 
     has_picture = (

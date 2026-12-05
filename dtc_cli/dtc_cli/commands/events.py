@@ -186,7 +186,7 @@ def _apply_common_flags(func: Any) -> Any:
         click.option(
             "--publish/--no-publish",
             default=None,
-            help="Publish immediately (create default: true).",
+            help="Publish immediately (create default: true). On update, --no-publish archives a published event (no emails).",
         ),
     ]
     for opt in reversed(options):

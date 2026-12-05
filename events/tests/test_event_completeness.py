@@ -14,16 +14,20 @@ against a PostgreSQL server (see the ``postgres-confirm-regression`` CI job).
 
 from __future__ import annotations
 
+import base64
 import importlib
 import unittest
+from datetime import timedelta
 
 from community_base.events.models import Event, EventHost
+from django.core import mail
 from django.core.checks import run_checks
 from django.db import IntegrityError, connection, transaction
 from django.test import TestCase
+from django.utils import timezone
 
 from event_registrants.models import EventOperatorConfig
-from events.admin_services import EventAdminError, update_event
+from events.admin_services import EventAdminError, update_event, upload_event_banner
 from events.identity import EventIdentityError, create_event_identity
 from events.pictures import EventPictureRequired
 from events.publication import completeness_gaps, completeness_summary, incomplete_events
@@ -207,6 +211,48 @@ class DescriptionRuleTests(_WithoutSeedEvents):
         )
         event.refresh_from_db()
         self.assertEqual(event.description, "About it.")
+
+
+class UnpublishIncompleteEventTests(_WithoutSeedEvents):
+    """A legacy event without description or picture can still be taken down."""
+
+    def _past_legacy_event(self) -> Event:
+        event = _event(description="", picture=None)
+        Event.objects.filter(pk=event.pk).update(
+            start_datetime=timezone.now() - timedelta(days=5),
+            end_datetime=timezone.now() - timedelta(days=5) + timedelta(hours=1),
+        )
+        return event
+
+    def test_publish_false_archives_a_past_event_without_picture_or_mail(self) -> None:
+        event = self._past_legacy_event()
+        mail.outbox.clear()
+        result = update_event({"publish": False}, event_id=event.content_id)
+        self.assertEqual(result["event"]["status"], "archived")
+        event.refresh_from_db()
+        self.assertEqual(event.status, "archived")
+        self.assertEqual(mail.outbox, [])
+        self.assertEqual(incomplete_events(), [])
+        self.assertEqual(completeness_gaps(event), ())
+
+    def test_publish_false_cannot_be_combined_with_other_edits(self) -> None:
+        event = self._past_legacy_event()
+        with self.assertRaises(EventAdminError) as caught:
+            update_event({"publish": False, "title": "Other"}, event_id=event.content_id)
+        self.assertEqual(caught.exception.code, "unpublish_exclusive")
+
+    def test_banner_upload_names_the_missing_parts_instead_of_an_integrity_error(self) -> None:
+        event = self._past_legacy_event()
+        with self.assertRaises(EventAdminError) as caught:
+            upload_event_banner(
+                {
+                    "image_base64": base64.b64encode(TEST_EVENT_PICTURE.data).decode(),
+                    "content_type": TEST_EVENT_PICTURE.content_type,
+                },
+                event_id=event.content_id,
+            )
+        self.assertEqual(caught.exception.code, "event_incomplete")
+        self.assertIn("description", str(caught.exception))
 
 
 @unittest.skipUnless(connection.vendor == "postgresql", "constraint triggers are PostgreSQL-only")

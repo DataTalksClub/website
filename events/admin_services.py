@@ -60,7 +60,7 @@ from .pictures import (
     EventPictureInvalid,
     EventPictureRequired,
 )
-from .publication import EventNotPublishable, require_publishable
+from .publication import PICTURE, EventNotPublishable, completeness_gaps, require_publishable
 from .sponsors import UnknownEventSponsor, set_event_sponsors, sponsor_entries
 
 DEFAULT_REMINDER_INTERVALS: tuple[str, ...] = ("24h", "20m")
@@ -656,6 +656,8 @@ def update_event(
     if target is None:
         raise EventAdminError("event_id is required.")
     event = _resolve_event(target)
+    if data.get("publish") is False and is_published(event):
+        return _unpublish_event(event, data, context=context)
     _require_picture_config(event)
     before = _audit_snapshot(event)
 
@@ -782,6 +784,31 @@ def update_event(
     return {"event": serialize_admin_event(event, include_registrations=True)}
 
 
+def _unpublish_event(
+    event: Event, data: Mapping[str, Any], *, context: ServiceContext | None
+) -> dict[str, Any]:
+    """Take a published event off the public site: ``publish: false`` archives it.
+
+    Works on a past event and on one that is missing its description, type or
+    picture (legacy rows): an archived event is exempt from the completeness
+    rule, so the takedown never needs a picture first.  Nothing is mailed --
+    unlike :func:`cancel_event_action`, registrants are not notified.
+    """
+
+    extra = sorted(set(data) - {"publish", "event_id"})
+    if extra:
+        raise EventAdminError(
+            "publish=false unpublishes the event and cannot be combined with other "
+            f"edits (got: {', '.join(extra)}).",
+            code="unpublish_exclusive",
+        )
+    before = _audit_snapshot(event)
+    event.status = ARCHIVED
+    event.save(update_fields=("status", "updated_at"))
+    _audit_event_write(action="events.admin.updated", event=event, before=before, context=context)
+    return {"event": serialize_admin_event(event, include_registrations=True)}
+
+
 @transaction.atomic
 def publish_event_action(
     payload: Mapping[str, Any] | None = None,
@@ -875,6 +902,18 @@ def _save_event_banner_bytes(event: Event, raw_bytes: bytes, content_type: str) 
     """Replace the event's picture.  It can be replaced, never cleared."""
 
     picture = _validated_picture(raw_bytes, content_type)
+    # The database refuses to commit an event missing a type, speaker or
+    # description (the picture is what this call adds); say so up front rather
+    # than failing the commit with an opaque database_integrity_error.
+    other_gaps = [gap for gap in completeness_gaps(event) if gap != PICTURE]
+    if other_gaps and event.status != ARCHIVED:
+        raise EventAdminError(
+            "This event cannot be saved with a picture yet: it is also missing "
+            f"{', '.join(other_gaps)}. Add those first (dtc events update), "
+            "or unpublish it (dtc events update --no-publish).",
+            status=409,
+            code="event_incomplete",
+        )
     config = _get_config(event)
     if config is None:
         # An event written before the picture rule: this upload gives it one.

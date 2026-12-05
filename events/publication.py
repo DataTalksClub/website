@@ -139,6 +139,8 @@ REQUIRED_PARTS: tuple[str, ...] = (TYPE, SPEAKERS, DESCRIPTION, PICTURE)
 def completeness_gaps(event: Any) -> tuple[str, ...]:
     """Which of type, speakers, description and picture the event is missing."""
 
+    if event.status == "archived":
+        return ()
     gaps = list(publication_gaps(event))
     if not (event.description or "").strip():
         gaps.append(DESCRIPTION)
@@ -178,8 +180,11 @@ def incomplete_events() -> list[dict[str, Any]]:
         Event.objects.filter(event_host_links__isnull=False).values_list("pk", flat=True)
     )
     incomplete: list[dict[str, Any]] = []
-    for row in Event.objects.order_by("start_datetime", "pk").values(
-        "pk", "public_id", "title", "status", "tags", "description"
+    # Archived events are retired and exempt from the rule.
+    for row in (
+        Event.objects.exclude(status="archived")
+        .order_by("start_datetime", "pk")
+        .values("pk", "public_id", "title", "status", "tags", "description")
     ):
         event_type, _season, _episode = decode_event_tags(row["tags"])
         gaps = []
