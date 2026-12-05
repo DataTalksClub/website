@@ -24,7 +24,8 @@ a multi-year family can hold thousands, and the site holds every family's.
 """
 
 from django.core.paginator import Page, Paginator
-from django.db.models import Case, F, Func, IntegerField, OuterRef, Subquery, Value, When
+from django.db.models import Case, Exists, F, Func, IntegerField, OuterRef, Subquery, Value, When
+from django.db.models.functions import Concat, Lower, StrIndex, Substr
 
 from courses.models.cohort import Cohort, Course
 from courses.models.project import (
@@ -34,6 +35,7 @@ from courses.models.project import (
     ProjectSubmission,
     ProjectVote,
 )
+from courses.models.project_repo_enrichment import ProjectRepoEnrichment
 
 
 def _related_count(model, link_field: str, **conditions):
@@ -59,6 +61,40 @@ def _related_count(model, link_field: str, **conditions):
         .values("total")
     )
     return Subquery(counted, output_field=IntegerField())
+
+
+def _repo_slug_annotation():
+    """The lowercased 'owner/name' slug of a submission's GitHub link, in SQL.
+
+    Lets a queryset match repositories by identity without materializing rows
+    in Python. Links that are not GitHub URLs degrade to a harmless value that
+    matches no real slug.
+    """
+
+    link = Lower("github_link")
+    path = Substr(link, StrIndex(link, Value("github.com/")) + 11)
+    owner_slash = StrIndex(Concat(path, Value("/")), Value("/"))
+    rest = Concat(Substr(path, owner_slash + Value(1)), Value("/"))
+    return Substr(path, Value(1), owner_slash + StrIndex(rest, Value("/")) - Value(1))
+
+
+def _with_repository_state(submissions):
+    """Annotate ``repo_slug_norm`` and ``repo_gone``.
+
+    ``repo_gone`` is the internal mark for a repository the enrichment found
+    deleted, private or otherwise unreachable. The galleries never hide those
+    rows (they are cohort history) but always list them after every available
+    repository, whatever order the reader picked.
+    """
+
+    submissions = submissions.annotate(repo_slug_norm=_repo_slug_annotation())
+    return submissions.annotate(
+        repo_gone=Exists(
+            ProjectRepoEnrichment.objects.filter(
+                is_unavailable=True, repo_lower=OuterRef("repo_slug_norm")
+            )
+        )
+    )
 
 
 def _public_annotations():
@@ -150,8 +186,9 @@ def family_project_submissions(family: Course):
         project__course_id__in=cohort_ids,
         volunteer_review_only=False,
     ).select_related("project", "project__course", "enrollment")
-    submissions = submissions.annotate(**_public_annotations())
+    submissions = _with_repository_state(submissions.annotate(**_public_annotations()))
     return submissions.order_by(
+        "repo_gone",
         "-project__course__year",
         "-project__course_id",
         "project_id",
@@ -190,8 +227,9 @@ def site_project_submissions():
         project__course_id__in=cohort_ids,
         volunteer_review_only=False,
     ).select_related("project", "project__course", "project__course__course", "enrollment")
-    submissions = submissions.annotate(**_public_annotations())
+    submissions = _with_repository_state(submissions.annotate(**_public_annotations()))
     return submissions.order_by(
+        "repo_gone",
         "-project__course__year",
         "project__course__course__title",
         "-project__course_id",

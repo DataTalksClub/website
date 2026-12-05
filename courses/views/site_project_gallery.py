@@ -2,8 +2,6 @@ from typing import cast
 from urllib.parse import unquote, urlencode, urlsplit
 
 from django import forms
-from django.db.models import Value
-from django.db.models.functions import Concat, Lower, StrIndex, Substr
 from django.http import Http404, HttpResponse, HttpResponsePermanentRedirect
 from django.shortcuts import get_object_or_404, render
 from django.urls import NoReverseMatch, reverse
@@ -25,21 +23,6 @@ SITE_PROJECT_SUBMISSIONS_PAGE_SIZE = 25
 GALLERY_SORTS = frozenset({"cohort", "recent", "votes"})
 
 
-def _repo_slug_annotation():
-    """The 'owner/name' slug of a submission's GitHub link, in SQL.
-
-    Lets the queryset exclude (or match) repositories by identity without
-    materializing rows in Python. Links that are not GitHub URLs degrade to
-    a harmless value that matches no real slug.
-    """
-
-    link = Lower("github_link")
-    path = Substr(link, StrIndex(link, Value("github.com/")) + 11)
-    owner_slash = StrIndex(Concat(path, Value("/")), Value("/"))
-    rest = Concat(Substr(path, owner_slash + Value(1)), Value("/"))
-    return Substr(path, Value(1), owner_slash + StrIndex(rest, Value("/")) - Value(1))
-
-
 class ProjectGalleryFilters(forms.Form):
     course = forms.ChoiceField(required=False, widget=forms.Select(attrs={"class": "field-input"}))
     cohort = forms.ChoiceField(required=False, widget=forms.Select(attrs={"class": "field-input"}))
@@ -47,11 +30,6 @@ class ProjectGalleryFilters(forms.Form):
         label="Assignment",
         required=False,
         widget=forms.Select(attrs={"class": "field-input"}),
-    )
-    hide_unavailable = forms.BooleanField(
-        label="Hide gone repositories",
-        required=False,
-        initial=False,
     )
     sort = forms.ChoiceField(
         label="Sort by",
@@ -274,13 +252,10 @@ def _apply_filters(submissions, filters):
         submissions = submissions.filter(project__course__identifier=values["cohort"])
     if values["project"]:
         submissions = submissions.filter(project__slug=values["project"])
-    if values["hide_unavailable"]:
-        gone = ProjectRepoEnrichment.objects.filter(is_unavailable=True).values("repo_lower")
-        submissions = submissions.exclude(repo_slug_norm__in=gone)
     if values["sort"] == "recent":
-        return submissions.order_by("-submitted_at", "-pk")
+        return submissions.order_by("repo_gone", "-submitted_at", "-pk")
     if values["sort"] == "votes":
-        return submissions.order_by("-vote_count", "-submitted_at", "-pk")
+        return submissions.order_by("repo_gone", "-vote_count", "-submitted_at", "-pk")
     return submissions.order_by(*submissions.query.order_by, "pk")
 
 
@@ -403,9 +378,7 @@ def project_gallery_view(
             raise ValueError("Only an assignment-scoped gallery accepts votes")
         return project_vote_response(request, cohort, project)
 
-    all_public_submissions = site_project_submissions().annotate(
-        repo_slug_norm=_repo_slug_annotation()
-    )
+    all_public_submissions = site_project_submissions()
     eligible_submissions = all_public_submissions.filter(passed=True)
     facet_rows = _choice_rows(eligible_submissions)
     requested_course = request.GET.get("course", "")

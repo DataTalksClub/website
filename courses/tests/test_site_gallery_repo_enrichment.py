@@ -152,13 +152,38 @@ class RepoEnrichmentGalleryTests(TestCase):
 
         self.assertIsNone(row.repo_enrichment)
 
-    def test_availability_filter_hides_only_gone_repos(self):
-        response = self.gallery("?hide_unavailable=True")
-        listed = {row.id for row in response.context["submissions"]}
+    def listed_ids(self, response):
+        return [row.id for row in response.context["submissions"]]
 
-        self.assertNotIn(self.gone_submission.id, listed)
-        self.assertIn(self.rich_submission.id, listed)
-        self.assertIn(self.low_submission.id, listed)
+    def test_gone_repos_are_listed_last_in_every_sort(self):
+        # The gone submission was created third, so only the internal mark
+        # can move it to the end of each order.
+        for query in ("", "?sort=recent", "?sort=votes"):
+            with self.subTest(query=query):
+                listed = self.listed_ids(self.gallery(query))
+                self.assertEqual(len(listed), 5)
+                self.assertEqual(listed[-1], self.gone_submission.id)
+
+    def test_the_available_rows_keep_the_chosen_order(self):
+        listed = self.listed_ids(self.gallery("?sort=recent"))
+
+        self.assertEqual(
+            listed[:-1],
+            [
+                self.unknown_submission.id,
+                self.coursework_submission.id,
+                self.low_submission.id,
+                self.rich_submission.id,
+            ],
+        )
+
+    def test_the_retired_hide_gone_parameter_is_ignored(self):
+        response = self.gallery("?hide_unavailable=True")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(self.gone_submission.id, self.listed_ids(response))
+        self.assertNotContains(response, "hide_unavailable")
+        self.assertNotContains(response, "Hide gone repositories")
 
     def test_reviewer_note_is_staff_only(self):
         anonymous = self.gallery()

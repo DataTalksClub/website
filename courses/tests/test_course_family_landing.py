@@ -854,6 +854,28 @@ class CourseFamilyProjectGalleryTests(TestCase):
         self.assertIn("gallery-repo-3", section)
         self.assertNotIn("archive-summary", section)
 
+    def test_gone_repositories_never_take_a_card_while_available_ones_remain(self):
+        gone = self.add_submission()
+        self.enrich(gone, availability="repo no longer exists (404)", is_unavailable=True)
+        for _ in range(6):
+            self.add_submission()
+
+        response = self.client.get(self.url)
+
+        shown = [row.id for row in response.context["family_gallery_submissions"]]
+        self.assertEqual(len(shown), 6)
+        self.assertNotIn(gone.id, shown)
+
+    def test_a_gone_repository_still_fills_a_card_when_nothing_else_can(self):
+        gone = self.add_submission()
+        self.enrich(gone, availability="repo no longer exists (404)", is_unavailable=True)
+        available = self.add_submission()
+
+        response = self.client.get(self.url)
+
+        shown = [row.id for row in response.context["family_gallery_submissions"]]
+        self.assertEqual(shown, [available.id, gone.id])
+
     def test_a_family_with_no_real_submissions_hides_the_gallery_gracefully(self):
         self.add_submission(volunteer=True)
 
