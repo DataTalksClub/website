@@ -603,6 +603,10 @@
         margin-top: 0;
       }
 
+      .about-source {
+        margin: 0 0 var(--space-2);
+      }
+
       .home-about .stat-tile {
         padding: var(--space-3) var(--space-4);
       }
@@ -993,7 +997,11 @@
                 {% include "core/_founder_story.html" with tour_content=tour_content founder=founder quote_only=True only %}
               {% endif %}
               {% if tour_content.stats %}
-                {% include "core/_community_stats.html" with tour_content=tour_content only %}
+                <div>
+                  {# The tour record carries no survey year, so the source line is written here. #}
+                  <p class="cta-hint about-source">From our 2025 community survey</p>
+                  {% include "core/_community_stats.html" with tour_content=tour_content only %}
+                </div>
               {% endif %}
             </div>
             <p class="band-more about-more">
