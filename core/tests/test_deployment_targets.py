@@ -140,10 +140,10 @@ class ProductionTargetTests(SimpleTestCase):
         self.assertEqual(PRODUCTION.github_environment, "production")
         self.assertEqual(PRODUCTION.terraform_root, "main/website")
 
-    def test_production_serves_the_apex_and_is_indexable(self) -> None:
+    def test_production_names_the_apex_and_the_legacy_stack_stays_noindex(self) -> None:
         self.assertEqual(PRODUCTION.canonical_origin, "https://datatalks.club")
         self.assertEqual(PRODUCTION.canonical_origin, PRODUCTION.origin)
-        self.assertFalse(PRODUCTION.robots_noindex)
+        self.assertTrue(PRODUCTION.robots_noindex)
 
     def test_production_pins_no_aws_generated_identifier(self) -> None:
         # These are generated at apply time; inventing them here would be a guess.

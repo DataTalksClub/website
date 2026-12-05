@@ -501,7 +501,9 @@ _WEBSITE_PRODUCTION = DeploymentTarget(
     settings_module="website.settings.production",
     dtc_environment="production",
     canonical_origin="https://datatalks.club",
-    robots_noindex=False,
+    # The legacy AWS stack never serves public traffic; the Terraform source
+    # check (deploy.development_seo_policy) still expects it to stay noindex.
+    robots_noindex=True,
     github_environment="production",
     terraform_root="main/website",
     terraform_state_bucket="dtc-terraform-state-387546586013",
