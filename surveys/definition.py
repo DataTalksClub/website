@@ -91,19 +91,19 @@ def validate_definition(definition: Any) -> list[str]:
                 if not isinstance(equals, list) or not equals or not set(equals) <= allowed:
                     problems.append(f"{label}: show_if equals must list that question's values.")
         seen.setdefault(qid, question)
-    problems += _follow_up_problems(definition.get("follow_ups", []))
+    problems += _contact_problems(definition.get("contact"))
     return problems
 
 
-FOLLOW_UP_PURPOSES = ("results_update", "raffle")
+CONTACT_PURPOSES = ("results_update", "raffle")
 
 
-def _follow_up_problems(follow_ups: Any) -> list[str]:
-    if not isinstance(follow_ups, list):
-        return ["follow_ups must be a list."]
-    purposes = [f.get("purpose") if isinstance(f, dict) else None for f in follow_ups]
-    if not set(purposes) <= set(FOLLOW_UP_PURPOSES) or len(set(purposes)) != len(purposes):
-        return [f"follow_ups: use each purpose once from {', '.join(FOLLOW_UP_PURPOSES)}."]
+def _contact_problems(contact: Any) -> list[str]:
+    """``contact`` is optional: one address field with one declared purpose."""
+    if contact is None:
+        return []
+    if not isinstance(contact, dict) or contact.get("purpose") not in CONTACT_PURPOSES:
+        return [f"contact.purpose must be one of {', '.join(CONTACT_PURPOSES)}."]
     return []
 
 
@@ -225,38 +225,18 @@ def tally(
     return result
 
 
-def clean_follow_ups(
-    definition: Mapping[str, Any], post: Any
-) -> tuple[list[tuple[str, str]], dict]:
-    """Optional contacts: ``[(purpose, email)]``. Blank is fine; a bad email is an error."""
+def clean_contact(definition: Mapping[str, Any], post: Any) -> tuple[str, str]:
+    """Optional address on the response: ``(email, error)``; blank is fine."""
     from django.core.exceptions import ValidationError
     from django.core.validators import validate_email
 
-    contacts, errors = [], {}
-    for follow_up in definition.get("follow_ups", []):
-        if follow_up.get("after_submit"):
-            continue
-        purpose = follow_up["purpose"]
-        value = (post.get(f"contact_{purpose}") or "").strip()
-        if not value:
-            continue
-        try:
-            validate_email(value)
-        except ValidationError:
-            errors[purpose] = "Enter a valid email address or leave it blank."
-        else:
-            contacts.append((purpose, value.lower()))
-    return contacts, errors
-
-
-def clean_contact(post: Any, purpose: str) -> tuple[str, str]:
-    """One email for the after-submit opt-in; returns ``(email, error)``."""
-    from django.core.exceptions import ValidationError
-    from django.core.validators import validate_email
-
-    value = (post.get(f"contact_{purpose}") or "").strip()
+    if not definition.get("contact"):
+        return "", ""
+    value = (post.get("contact_email") or "").strip()
+    if not value:
+        return "", ""
     try:
         validate_email(value)
     except ValidationError:
-        return "", "Enter a valid email address."
+        return "", "Enter a valid email address or leave it blank."
     return value.lower(), ""

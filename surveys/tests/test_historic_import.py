@@ -12,7 +12,7 @@ from django.urls import reverse
 
 from scripts.prod import import_community_surveys as importer
 from scripts.prod.community_surveys.schema import Edition
-from surveys.models import Survey, SurveyContact, SurveyResponse
+from surveys.models import Survey, SurveyResponse
 
 HEADER = [
     "Timestamp",
@@ -78,7 +78,8 @@ class ImporterTests(TestCase):
             (survey.status, survey.edition, survey.results_public), ("closed", "2099-2100", True)
         )
         self.assertEqual(SurveyResponse.objects.count(), 3)
-        self.assertEqual(SurveyContact.objects.count(), 0)
+        self.assertFalse(SurveyResponse.objects.exclude(contact_email="").exists())
+        self.assertFalse(SurveyResponse.objects.exclude(edit_token_digest=None).exists())
         dump = json.dumps([r.answers for r in SurveyResponse.objects.all()])
         dump += json.dumps(survey.draft_definition)
         self.assertNotIn("example.test", dump)

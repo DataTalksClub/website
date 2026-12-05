@@ -1,10 +1,14 @@
-"""Survey lifecycle: create, edit draft, publish a frozen version, close, reopen."""
+"""Survey lifecycle and responses: create, publish, close, submit, edit by private link."""
+
+import hashlib
+import secrets
 
 from django.db import transaction
 from django.db.models import Count, Max
+from django.utils import timezone
 
 from .definition import tally, validate_definition
-from .models import Survey, SurveyContact, SurveyResponse, SurveyVersion
+from .models import Survey, SurveyResponse, SurveyVersion
 
 validate = validate_definition
 
@@ -51,19 +55,51 @@ def reopen(survey: Survey) -> None:
     survey.save(update_fields=["status", "updated_at"])
 
 
-@transaction.atomic
-def submit(version: SurveyVersion, token, answers: dict, contacts=()) -> bool:
-    """Store a response once per token; return False when the token was already used.
+def token_digest(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
 
-    Contacts are written in the same transaction but with no link to the response.
+
+def submit(version: SurveyVersion, token, answers: dict, contact_email: str = "") -> str | None:
+    """Store a response once per submission token.
+
+    Returns the new private edit token (shown once, only its digest is kept), or
+    ``None`` when this submission token was already used (a double submit).
     """
+    edit_token = secrets.token_urlsafe(32)
     _, created = SurveyResponse.objects.get_or_create(
-        version=version, submission_token=token, defaults={"answers": answers}
+        version=version,
+        submission_token=token,
+        defaults={
+            "answers": answers,
+            "edit_token_digest": token_digest(edit_token),
+            "contact_email": contact_email,
+            "contact_purpose": (version.definition.get("contact") or {}).get("purpose", "")
+            if contact_email
+            else "",
+        },
     )
-    if created:
-        for purpose, email in contacts:
-            SurveyContact.objects.get_or_create(version=version, purpose=purpose, email=email)
-    return created
+    return edit_token if created else None
+
+
+def find_editable(slug: str, token: str) -> SurveyResponse | None:
+    """The response a private link belongs to, or None. Never distinguishes why."""
+    if not token or len(token) > 100:
+        return None
+    return (
+        SurveyResponse.objects.select_related("version__survey")
+        .filter(edit_token_digest=token_digest(token), version__survey__slug=slug)
+        .first()
+    )
+
+
+def update_response(response: SurveyResponse, answers: dict, contact_email: str) -> None:
+    """Edit in place: same row, same version, original submitted_at kept."""
+    contact = response.version.definition.get("contact") or {}
+    response.answers = answers
+    response.contact_email = contact_email
+    response.contact_purpose = contact.get("purpose", "") if contact_email else ""
+    response.updated_at = timezone.now()
+    response.save(update_fields=["answers", "contact_email", "contact_purpose", "updated_at"])
 
 
 def aggregate(survey: Survey) -> dict:
@@ -81,18 +117,10 @@ def aggregate(survey: Survey) -> dict:
         questions = tally(live.definition, rows)
     return {
         "total": sum(per_version.values()),
-        "contact_counts": {
-            row["purpose"]: row["n"]
-            for row in SurveyContact.objects.filter(version__survey=survey)
-            .values("purpose")
-            .annotate(n=Count("id"))
-        },
+        "with_results_address": SurveyResponse.objects.filter(version__survey=survey)
+        .exclude(contact_email="")
+        .count(),
         "per_version": sorted(per_version.items()),
         "live_version": live,
         "questions": questions,
     }
-
-
-def add_contact(version: SurveyVersion, purpose: str, email: str) -> None:
-    """Store an after-submit opt-in on its own; nothing ties it to any response."""
-    SurveyContact.objects.get_or_create(version=version, purpose=purpose, email=email)

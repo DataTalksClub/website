@@ -66,6 +66,14 @@ class SurveyResponse(models.Model):
     submission_token = models.UUIDField()
     answers = models.JSONField(default=dict)
     submitted_at = models.DateTimeField(default=timezone.now)
+    # Set only when the respondent edits; submitted_at is never changed.
+    updated_at = models.DateTimeField(null=True, blank=True)
+    # SHA-256 of the private edit token; the token itself is never stored.
+    # Null for imported historic rows, which are read-only to respondents.
+    edit_token_digest = models.CharField(max_length=64, unique=True, null=True, blank=True)
+    # Optional address kept on the response, for one declared purpose only.
+    contact_email = models.EmailField(blank=True, default="")
+    contact_purpose = models.CharField(max_length=20, blank=True, default="")
 
     class Meta:
         ordering = ["-submitted_at"]
@@ -78,32 +86,3 @@ class SurveyResponse(models.Model):
 
     def __str__(self) -> str:
         return f"response {self.id}"
-
-
-class SurveyContact(models.Model):
-    """An optional, purpose-specific contact left beside (never inside) a response.
-
-    Deliberately has no foreign key or token linking it to a SurveyResponse, so
-    answers stay anonymous. It authorises one purpose only (a one-off result
-    notice or a raffle entry); it is not newsletter consent and nothing here
-    sends mail or subscribes anyone.
-    """
-
-    class Purpose(models.TextChoices):
-        RESULTS_UPDATE = "results_update", "Notify me when the results are published"
-        RAFFLE = "raffle", "Enter the prize draw"
-
-    version = models.ForeignKey(SurveyVersion, on_delete=models.PROTECT, related_name="contacts")
-    purpose = models.CharField(max_length=20, choices=Purpose.choices)
-    email = models.EmailField()
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        constraints = [
-            models.UniqueConstraint(
-                fields=["version", "purpose", "email"], name="surveys_contact_unique"
-            )
-        ]
-
-    def __str__(self) -> str:
-        return f"{self.purpose} contact"

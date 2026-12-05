@@ -1,16 +1,30 @@
-"""Public survey taking: no account, no cookies set, no third-party scripts."""
+"""Public survey taking and editing: no account, no email required, no third-party scripts.
+
+A respondent who wants to change an answer later keeps a private link whose token is
+generated server-side and shown once; only its SHA-256 digest is stored.
+"""
 
 import uuid
 
-from django.http import Http404, HttpResponseRedirect
+from django.http import Http404, HttpResponse
+from django.http.request import QueryDict
 from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
 from . import services
-from .definition import clean_contact, clean_follow_ups, clean_submission, is_visible, tally
+from .definition import clean_contact, clean_submission, is_visible, tally
 from .models import Survey
+
+PUBLIC_MIN_COUNT = 5
+
+
+def _private(response: HttpResponse) -> HttpResponse:
+    """Pages that carry or are reached by a private link must not leak it onward."""
+    response["Referrer-Policy"] = "no-referrer"
+    response["X-Robots-Tag"] = "noindex"
+    return response
 
 
 def _form_questions(definition, posted, errors):
@@ -42,6 +56,36 @@ def _form_questions(definition, posted, errors):
     return rows
 
 
+def _prefill(definition, response) -> QueryDict:
+    posted = QueryDict(mutable=True)
+    for question in definition["questions"]:
+        value = response.answers.get(question["id"])
+        if value is None:
+            continue
+        if isinstance(value, list):
+            posted.setlist(f"q_{question['id']}", [str(v) for v in value])
+        else:
+            posted[f"q_{question['id']}"] = str(value)
+    if response.contact_email:
+        posted["contact_email"] = response.contact_email
+    return posted
+
+
+def _render_form(request, survey, definition, *, posted, errors, contact_error, **extra):
+    context = {
+        "survey": survey,
+        "definition": definition,
+        "questions": _form_questions(definition, posted, errors),
+        "errors": errors,
+        "contact": definition.get("contact"),
+        "contact_value": posted.get("contact_email", "") if posted is not None else "",
+        "contact_error": contact_error,
+        **extra,
+    }
+    status = 400 if errors or contact_error else 200
+    return _private(render(request, "surveys/take.html", context, status=status))
+
+
 @never_cache
 @require_http_methods(["GET", "HEAD", "POST"])
 def take(request, slug):
@@ -52,73 +96,114 @@ def take(request, slug):
     if survey.status == Survey.Status.CLOSED:
         return render(request, "surveys/closed.html", {"survey": survey})
     definition = version.definition
-    errors: dict[str, str] = {}
-    contact_errors: dict[str, str] = {}
-    posted = None
-    token = uuid.uuid4()
-    if request.method == "POST":
-        posted = request.POST
-        try:
-            token = uuid.UUID(posted.get("submission_token", ""))
-        except ValueError:
-            token = uuid.uuid4()
-        answers, errors = clean_submission(definition, posted)
-        contacts, contact_errors = clean_follow_ups(definition, posted)
-        if not errors and not contact_errors:
-            services.submit(version, token, answers, contacts)
-            return HttpResponseRedirect(reverse("surveys:thanks", args=[slug]))
-    return render(
-        request,
-        "surveys/take.html",
-        {
-            "survey": survey,
-            "definition": definition,
-            "questions": _form_questions(definition, posted, errors),
-            "errors": errors,
-            "contact_errors": contact_errors,
-            "follow_ups": [
-                {
-                    **f,
-                    "field": f"contact_{f['purpose']}",
-                    "value": posted.get(f"contact_{f['purpose']}", "") if posted else "",
-                }
-                for f in definition.get("follow_ups", [])
-                if not f.get("after_submit")
-            ],
-            "token": token,
-        },
-        status=400 if errors or contact_errors else 200,
+    if request.method != "POST":
+        return _render_form(
+            request,
+            survey,
+            definition,
+            posted=None,
+            errors={},
+            contact_error="",
+            token=uuid.uuid4(),
+        )
+    posted = request.POST
+    try:
+        token = uuid.UUID(posted.get("submission_token", ""))
+    except ValueError:
+        token = uuid.uuid4()
+    answers, errors = clean_submission(definition, posted)
+    email, contact_error = clean_contact(definition, posted)
+    if errors or contact_error:
+        return _render_form(
+            request,
+            survey,
+            definition,
+            posted=posted,
+            errors=errors,
+            contact_error=contact_error,
+            token=token,
+        )
+    edit_token = services.submit(version, token, answers, email)
+    # Rendered directly (not redirected) so the one-time link never goes through a URL.
+    edit_url = (
+        request.build_absolute_uri(reverse("surveys:edit", args=[slug, edit_token]))
+        if edit_token
+        else ""
+    )
+    return _private(
+        render(
+            request,
+            "surveys/thanks.html",
+            {
+                "survey": survey,
+                "message": definition.get("thanks", ""),
+                "edit_url": edit_url,
+                "repeat": edit_token is None,
+            },
+        )
     )
 
 
 @never_cache
-@require_http_methods(["GET", "HEAD", "POST"])
 def thanks(request, slug):
     survey = get_object_or_404(Survey, slug=slug)
     version = survey.live_version
     if survey.status == Survey.Status.DRAFT or version is None:
         raise Http404
-    offer = next(
-        (f for f in version.definition.get("follow_ups", []) if f.get("after_submit")), None
+    return render(
+        request,
+        "surveys/thanks.html",
+        {"survey": survey, "message": version.definition.get("thanks", ""), "edit_url": ""},
     )
-    context = {
-        "survey": survey,
-        "message": version.definition.get("thanks", ""),
-        "offer": offer,
-        "saved": False,
-        "error": "",
-    }
-    if request.method == "POST" and offer and survey.status == Survey.Status.OPEN:
-        email, error = clean_contact(request.POST, offer["purpose"])
-        if error:
-            context["error"] = error
-        else:
-            services.add_contact(version, offer["purpose"], email)
-            context["saved"] = True
-    return render(request, "surveys/thanks.html", context, status=400 if context["error"] else 200)
 
 
-PUBLIC_MIN_COUNT = 5
+@never_cache
+@require_http_methods(["GET", "HEAD", "POST"])
+def edit(request, slug, token):
+    """Respondent edits their own response. Every failure is the same 404."""
+    response = services.find_editable(slug, token)
+    if response is None:
+        raise Http404
+    survey = response.version.survey
+    if survey.status != Survey.Status.OPEN:
+        status = 403 if request.method == "POST" else 200
+        return _private(render(request, "surveys/closed.html", {"survey": survey}, status=status))
+    definition = response.version.definition
+    if request.method != "POST":
+        return _render_form(
+            request,
+            survey,
+            definition,
+            posted=_prefill(definition, response),
+            errors={},
+            contact_error="",
+            editing=True,
+        )
+    answers, errors = clean_submission(definition, request.POST)
+    email, contact_error = clean_contact(definition, request.POST)
+    if errors or contact_error:
+        return _render_form(
+            request,
+            survey,
+            definition,
+            posted=request.POST,
+            errors=errors,
+            contact_error=contact_error,
+            editing=True,
+        )
+    services.update_response(response, answers, email)
+    return _private(
+        render(
+            request,
+            "surveys/thanks.html",
+            {
+                "survey": survey,
+                "message": "Your changes were saved.",
+                "edit_url": "",
+                "edited": True,
+            },
+        )
+    )
 
 
 @never_cache

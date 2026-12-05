@@ -18,7 +18,7 @@
   {% if error %}<p class="a11y-error" role="alert">{{ error }}</p>{% endif %}
   <section>
     <h2>Responses</h2>
-    <p><strong>{{ stats.total }}</strong> total{% for number, count in stats.per_version %} · v{{ number }}: {{ count }}{% endfor %}. Free-text answers are not shown here.{% for purpose, n in stats.contact_counts.items %} Optional {{ purpose }} contacts: {{ n }} (addresses are not shown).{% endfor %}</p>
+    <p><strong>{{ stats.total }}</strong> total{% for number, count in stats.per_version %} · v{{ number }}: {{ count }}{% endfor %}. Free-text answers are not shown here.{% if stats.with_results_address %} {{ stats.with_results_address }} left an optional address (not shown here).{% endif %}</p>
     {% for q in stats.questions %}
       <h3>{{ q.prompt }} <span class="mono-note">{{ q.answered }} answered</span></h3>
       <ul>{% for row in q.rows %}<li>{{ row.label }}: {{ row.count }}</li>{% endfor %}</ul>

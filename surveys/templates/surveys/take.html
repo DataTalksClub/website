@@ -20,14 +20,14 @@
 {% block content %}
 <form method="post" class="cmp-form" novalidate id="survey-form">
   {% csrf_token %}
-  <input type="hidden" name="submission_token" value="{{ token }}">
-  {% if errors or contact_errors %}
+  {% if not editing %}<input type="hidden" name="submission_token" value="{{ token }}">{% endif %}
+  {% if errors or contact_error %}
     <section class="a11y-error-summary" role="alert" aria-labelledby="survey-errors" tabindex="-1" data-focus-error-summary>
       <h2 id="survey-errors">Check the highlighted questions</h2>
       <ul>{% for q in questions %}{% if q.error %}<li><a href="#{{ q.field }}-group">{{ q.prompt }}: {{ q.error }}</a></li>{% endif %}{% endfor %}</ul>
     </section>
   {% endif %}
-  <p class="fineprint"><span class="a11y-required" aria-hidden="true">*</span> Required. Your answers are anonymous: we do not ask who you are and do not store your IP address with them.</p>
+  <p class="fineprint"><span class="a11y-required" aria-hidden="true">*</span> Required. {% if editing %}You are editing your own answers. Keep this page's link private.{% else %}We do not ask who you are and do not store your IP address with your answers. No account or email is needed.{% endif %}</p>
   {% for q in questions %}
     <fieldset class="survey-q" style="border:0;padding:0;margin:0 0 1.75rem;min-width:0" id="{{ q.field }}-group"{% if q.show_if %} data-show-if="q_{{ q.show_if.question }}" data-show-values="{{ q.show_if.equals|join:'|' }}"{% endif %}{% if not q.visible %} hidden{% endif %}>
       <legend>{{ q.prompt }}{% if q.required %} <span class="a11y-required" aria-hidden="true">*</span><span class="sr-only">(required)</span>{% endif %}</legend>
@@ -60,20 +60,15 @@
       {% if q.error %}<p class="a11y-error"><span class="sr-only">Error:</span> {{ q.error }}</p>{% endif %}
     </fieldset>
   {% endfor %}
-  {% if follow_ups %}
-    <fieldset class="survey-q" style="border:0;padding:0;margin:0 0 1.75rem;min-width:0">
-      <legend>Optional, separate from your answers</legend>
-      <p class="field-hint">We keep this email apart from your answers, use it only for the purpose below and never subscribe you to anything.</p>
-      {% for f in follow_ups %}
-        <div class="field">
-          <label class="field-label" for="{{ f.field }}">{{ f.label|default:"Email" }}</label>
-          <input class="field-input" id="{{ f.field }}" name="{{ f.field }}" type="email" autocomplete="email" value="{{ f.value }}">
-          {% for purpose, message in contact_errors.items %}{% if purpose == f.purpose %}<p class="a11y-error">{{ message }}</p>{% endif %}{% endfor %}
-        </div>
-      {% endfor %}
-    </fieldset>
+  {% if contact %}
+    <div class="field">
+      <label class="field-label" for="contact_email">{{ contact.label|default:"Email (optional)" }}</label>
+      <p class="field-hint" id="contact-hint">Optional. Used only for this purpose: {% if contact.purpose == "raffle" %}the prize draw{% else %}sending you the results once{% endif %}. Never shown publicly and never added to a mailing list.</p>
+      <input class="field-input{% if contact_error %} is-invalid{% endif %}" id="contact_email" name="contact_email" type="email" autocomplete="email" aria-describedby="contact-hint" value="{{ contact_value }}">
+      {% if contact_error %}<p class="a11y-error"><span class="sr-only">Error:</span> {{ contact_error }}</p>{% endif %}
+    </div>
   {% endif %}
-  <div class="cmp-form-actions"><button type="submit" class="cta cta-primary interactive-lift">Submit answers</button></div>
+  <div class="cmp-form-actions"><button type="submit" class="cta cta-primary interactive-lift">{% if editing %}Save changes{% else %}Submit answers{% endif %}</button></div>
 </form>
 <script>
 (function () {

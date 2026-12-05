@@ -113,14 +113,11 @@ class PublicFlowTests(TestCase):
         token = str(uuid.uuid4())
         data = {"q_role": "ds", "q_tools": ["a", "b"], "q_mood": "4", "submission_token": token}
         done = self.client.post(self.url(), data)
-        self.assertRedirects(done, reverse("surveys:thanks", args=["syn-test"]))
+        self.assertContains(done, "Synthetic thanks.")
         self.client.post(self.url(), data)  # double submit
         response = SurveyResponse.objects.get()
         self.assertEqual(response.answers, {"role": "ds", "tools": ["a", "b"], "mood": 4})
-        self.assertEqual(
-            {f.name for f in SurveyResponse._meta.fields},
-            {"id", "version", "submission_token", "answers", "submitted_at"},
-        )
+        self.assertEqual(response.contact_email, "")
 
     def test_invalid_post_rerenders_with_errors_and_stores_nothing(self):
         services.publish(self.survey)
@@ -173,53 +170,117 @@ class StudioTests(TestCase):
         self.assertEqual(Survey.objects.get().status, "closed")
 
 
-class FollowUpTests(TestCase):
+EDIT_DEFINITION = {
+    **DEFINITION,
+    "contact": {"purpose": "results_update", "label": "Email me the results (optional)"},
+}
+
+
+def _extract_edit_path(page) -> str:
+    import re
+
+    match = re.search(r'value="https?://[^/"]+(/surveys/[^"]+/edit/[^"]+/)"', page.content.decode())
+    assert match, "confirmation must show the private link"
+    return match.group(1)
+
+
+class EditLinkTests(TestCase):
     def setUp(self):
-        self.survey = services.create_survey(slug="syn-fu", title="Synthetic")
-        definition = {
-            **DEFINITION,
-            "follow_ups": [
-                {"purpose": "results_update", "label": "Results"},
-                {"purpose": "raffle", "label": "Draw"},
-            ],
-        }
-        services.save_draft(self.survey, definition)
-        services.publish(self.survey)
-        self.url = reverse("surveys:take", args=["syn-fu"])
+        self.survey = services.create_survey(slug="syn-edit", title="Synthetic edit")
+        services.save_draft(self.survey, EDIT_DEFINITION)
+        self.version = services.publish(self.survey)
+        self.url = reverse("surveys:take", args=["syn-edit"])
 
-    def test_contacts_are_optional_separate_and_unlinked(self):
-        from surveys.models import SurveyContact
+    def submit(self, **extra):
+        data = {"q_role": "ds", "q_mood": "3", "submission_token": str(uuid.uuid4()), **extra}
+        page = self.client.post(self.url, data)
+        return page, _extract_edit_path(page)
 
-        self.client.post(
-            self.url,
-            {
-                "q_role": "ds",
-                "contact_raffle": "Ann@Example.test",
-                "submission_token": str(uuid.uuid4()),
-            },
-        )
-        contact = SurveyContact.objects.get()
-        self.assertEqual((contact.purpose, contact.email), ("raffle", "ann@example.test"))
-        self.assertNotIn("ann@example.test", str(SurveyResponse.objects.get().answers))
-        self.assertEqual(
-            {f.name for f in SurveyContact._meta.fields} & {"response", "submission_token"}, set()
-        )
+    def test_guest_without_email_gets_link_and_can_edit_once_counted(self):
+        page, path = self.submit()
+        self.assertContains(page, "Referrer-Policy", count=0)
+        self.assertEqual(page["Referrer-Policy"], "no-referrer")
+        original = SurveyResponse.objects.get()
+        self.assertEqual(original.contact_email, "")
+        self.assertIsNone(original.updated_at)
+        form = self.client.get(path)
+        self.assertContains(form, "Save changes")
+        self.assertContains(form, 'value="3" checked')
+        saved = self.client.post(path, {"q_role": "other", "q_other_text": "x", "q_mood": "5"})
+        self.assertContains(saved, "Your changes were saved.")
+        row = SurveyResponse.objects.get()  # still exactly one row
+        self.assertEqual(row.pk, original.pk)
+        self.assertEqual(row.answers, {"role": "other", "other_text": "x", "mood": 5})
+        self.assertEqual(row.submitted_at, original.submitted_at)
+        self.assertIsNotNone(row.updated_at)
+        self.assertEqual(row.version, original.version)
+        self.assertEqual(services.aggregate(self.survey)["total"], 1)
 
-    def test_blank_is_fine_and_bad_email_blocks(self):
-        from surveys.models import SurveyContact
+    def test_only_a_digest_is_stored_and_ids_do_not_authorize(self):
+        _, path = self.submit()
+        token = path.rstrip("/").rsplit("/", 1)[1]
+        row = SurveyResponse.objects.get()
+        self.assertNotEqual(row.edit_token_digest, token)
+        self.assertEqual(row.edit_token_digest, services.token_digest(token))
+        self.assertNotIn(token, str(row.__dict__))
+        for guess in (str(row.pk), str(row.submission_token), "1", token[:-1] + "x"):
+            for method in (self.client.get, lambda u: self.client.post(u, {"q_role": "ds"})):
+                self.assertEqual(method(f"/surveys/syn-edit/edit/{guess}/").status_code, 404)
+        self.assertEqual(self.client.get(f"/surveys/other-slug/edit/{token}/").status_code, 404)
+        self.assertEqual(SurveyResponse.objects.get().answers, {"role": "ds", "mood": 3})
 
-        self.client.post(self.url, {"q_role": "ds", "submission_token": str(uuid.uuid4())})
-        self.assertEqual(SurveyContact.objects.count(), 0)
-        bad = self.client.post(
-            self.url,
-            {"q_role": "ds", "contact_raffle": "nope", "submission_token": str(uuid.uuid4())},
-        )
+    def test_edit_revalidates_branching_and_values(self):
+        _, path = self.submit()
+        bad = self.client.post(path, {"q_role": "other", "q_mood": "9"})
         self.assertEqual(bad.status_code, 400)
-        self.assertEqual(SurveyResponse.objects.count(), 1)
+        self.assertContains(bad, "This question is required.", status_code=400)
+        bad_mail = self.client.post(path, {"q_role": "ds", "contact_email": "nope"})
+        self.assertEqual(bad_mail.status_code, 400)
+        leak = self.client.post(path, {"q_role": "ds", "q_other_text": "hidden"})
+        self.assertEqual(leak.status_code, 200)
+        self.assertEqual(SurveyResponse.objects.get().answers, {"role": "ds"})
+
+    def test_closed_survey_refuses_edits_and_hides_answers(self):
+        _, path = self.submit()
+        services.close(self.survey)
+        view = self.client.get(path)
+        self.assertContains(view, "closed")
+        self.assertNotContains(view, 'name="q_role"')
+        refused = self.client.post(path, {"q_role": "other", "q_other_text": "x"})
+        self.assertEqual(refused.status_code, 403)
+        self.assertEqual(SurveyResponse.objects.get().answers, {"role": "ds", "mood": 3})
+        self.assertIsNone(SurveyResponse.objects.get().updated_at)
+
+    def test_historic_imported_rows_have_no_edit_link(self):
+        row = SurveyResponse.objects.create(
+            version=self.version, submission_token=uuid.uuid4(), answers={}
+        )
+        self.assertIsNone(row.edit_token_digest)
+        self.assertIsNone(services.find_editable("syn-edit", ""))
+
+    def test_optional_address_is_on_the_response_with_its_purpose_and_stays_private(self):
+        page, path = self.submit(contact_email="Ann@Example.test")
+        row = SurveyResponse.objects.get()
+        self.assertEqual(
+            (row.contact_email, row.contact_purpose), ("ann@example.test", "results_update")
+        )
+        self.assertNotContains(page, "ann@example.test")
+        self.assertNotIn("ann@example.test", str(row.answers))
+        self.assertNotIn("ann@example.test", str(services.aggregate(self.survey)))
+        self.assertEqual(services.aggregate(self.survey)["with_results_address"], 1)
+        # editable, and clearable
+        self.assertContains(self.client.get(path), "ann@example.test")
+        self.client.post(path, {"q_role": "ds", "contact_email": ""})
+        row.refresh_from_db()
+        self.assertEqual((row.contact_email, row.contact_purpose), ("", ""))
+
+    def test_invalid_definition_contact_purpose_rejected(self):
+        self.assertTrue(validate_definition({**DEFINITION, "contact": {"purpose": "newsletter"}}))
+        self.assertEqual(validate_definition(EDIT_DEFINITION), [])
 
 
 class AmendmentTests(TestCase):
-    def setUp(self):
+    def test_max_choices_enforced_and_validated(self):
         definition = {
             "questions": [
                 {
@@ -228,24 +289,19 @@ class AmendmentTests(TestCase):
                     "prompt": "Two skills?",
                     "max_choices": 2,
                     "options": [{"value": v, "label": v} for v in ("a", "b", "c")],
-                },
-            ],
-            "follow_ups": [{"purpose": "results_update", "label": "Results", "after_submit": True}],
+                }
+            ]
         }
-        self.survey = services.create_survey(slug="syn-amend", title="Synthetic")
-        services.save_draft(self.survey, definition)
-        services.publish(self.survey)
-        self.url = reverse("surveys:take", args=["syn-amend"])
-
-    def test_max_choices_enforced_and_validated(self):
+        survey = services.create_survey(slug="syn-amend", title="Synthetic")
+        services.save_draft(survey, definition)
+        services.publish(survey)
+        url = reverse("surveys:take", args=["syn-amend"])
         bad = self.client.post(
-            self.url, {"q_skills": ["a", "b", "c"], "submission_token": str(uuid.uuid4())}
+            url, {"q_skills": ["a", "b", "c"], "submission_token": str(uuid.uuid4())}
         )
         self.assertContains(bad, "Choose at most 2.", status_code=400)
-        ok = self.client.post(
-            self.url, {"q_skills": ["a", "c"], "submission_token": str(uuid.uuid4())}
-        )
-        self.assertEqual(ok.status_code, 302)
+        ok = self.client.post(url, {"q_skills": ["a", "c"], "submission_token": str(uuid.uuid4())})
+        self.assertEqual(ok.status_code, 200)
         self.assertTrue(
             validate_definition(
                 {
@@ -262,15 +318,10 @@ class AmendmentTests(TestCase):
             )
         )
 
-    def test_after_submit_optin_is_not_on_the_form_and_is_unlinked(self):
-        from surveys.models import SurveyContact
 
-        self.assertNotContains(self.client.get(self.url), "contact_results_update")
-        self.client.post(self.url, {"q_skills": ["a"], "submission_token": str(uuid.uuid4())})
-        thanks = reverse("surveys:thanks", args=["syn-amend"])
-        self.assertContains(self.client.get(thanks), "contact_results_update")
-        bad = self.client.post(thanks, {"contact_results_update": "nope"})
-        self.assertEqual(bad.status_code, 400)
-        self.client.post(thanks, {"contact_results_update": "Z@Example.test"})
-        self.assertEqual(SurveyContact.objects.get().email, "z@example.test")
-        self.assertEqual(SurveyResponse.objects.get().answers, {"skills": ["a"]})
+class PrivacyTests(TestCase):
+    def test_survey_and_edit_paths_are_never_measured(self):
+        from core.source_policy import umami_public_path
+
+        for path in ("/surveys/x/", "/surveys/x/edit/abc/", "/surveys/x/results/"):
+            self.assertFalse(umami_public_path(path), path)
