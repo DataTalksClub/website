@@ -1,0 +1,46 @@
+      /* The operator's corner Studio pill (`core/_studio_corner_link.html`).
+         A small outlined pill on the card surface, the soft edge every pill in
+         the system wears, so it reads as a tool, not as the page's action.
+         Wide, it sits in the header band's top-right corner, outside the
+         content column; below 80rem the column reaches the corner, so the pill
+         takes its own short row above the breadcrumb, right-aligned, and never
+         covers it. */
+      .content-page-header {
+        position: relative;
+      }
+
+      .studio-corner-link {
+        align-items: center;
+        background: var(--card);
+        border: var(--border-soft);
+        border-radius: var(--radius-pill);
+        color: var(--ink);
+        display: flex;
+        font-size: 0.78rem;
+        font-weight: 700;
+        gap: var(--space-1);
+        margin-bottom: var(--space-2);
+        margin-left: auto;
+        min-height: 2rem;
+        padding: var(--space-1) var(--space-3);
+        text-decoration: none;
+        width: max-content;
+      }
+
+      .studio-corner-link:hover {
+        border-color: var(--line);
+      }
+
+      .studio-corner-icon {
+        flex: none;
+      }
+
+      @media (min-width: 80rem) {
+        .studio-corner-link {
+          margin: 0;
+          position: absolute;
+          right: var(--space-5);
+          top: var(--space-4);
+          z-index: 1;
+        }
+      }

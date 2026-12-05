@@ -242,7 +242,7 @@ class SubmissionTemplateStructureTests(SimpleTestCase):
         self.assertIn('{% extends "courses/_submission_page.html" %}', project)
         self.assertIn('{% extends "courses/_submission_page.html" %}', peer_review)
         self.assertIn('label="Project statistics" variant="subtle"', project)
-        self.assertIn('label="Manage project in Studio" variant="subtle"', project)
+        self.assertIn('include "core/_studio_corner_link.html"', project)
         # The project form is the shared community-base partial (issue #456);
         # the peer review form keeps the local learning-in-public partial.
         self.assertIn('include "coursework/_project_submission_form.html"', project)

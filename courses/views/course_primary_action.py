@@ -3,7 +3,10 @@
 Registration always happens on this site, so the order is fixed: an approved
 application when the cohort gates participation, the campaign that promotes this
 exact edition, the course's next edition for a closed one, and — only when no
-registration is on offer — the course itself.  The hero button and the
+registration is on offer — the course itself.  For a learner already in the
+cohort whose materials live off this site, "the course itself" is the homework
+open for them right now, so continuing the course stays on the platform and the
+repository becomes a secondary link.  The hero button and the
 workspace navigation both read this one decision, so the navigation can never
 repeat the destination the button already carries.
 """
@@ -18,6 +21,7 @@ APPROVAL = "approval"
 REGISTER = "register"
 NEXT_EDITION = "next_edition"
 MATERIALS = "materials"
+HOMEWORK = "homework"
 REPOSITORY = "repository"
 
 
@@ -46,14 +50,17 @@ def cohort_primary_action(
     has_registration: bool,
     materials_url: str,
     materials_on_platform: bool,
+    current_homework_url: str = "",
 ) -> CohortPrimaryAction | None:
     """Return the cohort's single primary action for this reader, or nothing.
 
     The materials are the action in two different readings.  A learner already
     enrolled or registered opens the course where it is; a visitor whom no
     registration is offered starts it at the first module, the words the course
-    family landing uses for the same destination.  A cohort with no materials at
-    all offers nothing rather than a link off this site.
+    family landing uses for the same destination.  A learner whose cohort keeps
+    its materials in a repository continues on the homework open for them
+    (``current_homework_url``) before being sent off the site.  A cohort with no
+    materials at all offers nothing rather than a link off this site.
     """
 
     if registration_wall_blocked:
@@ -76,6 +83,12 @@ def cohort_primary_action(
             kind=MATERIALS,
             label="Course materials" if learner else "Start module 1",
             href=materials_url,
+        )
+    if current_homework_url and (has_enrollment or has_registration):
+        return CohortPrimaryAction(
+            kind=HOMEWORK,
+            label="Open current homework",
+            href=current_homework_url,
         )
     if materials_url:
         return CohortPrimaryAction(

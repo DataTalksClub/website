@@ -11,7 +11,10 @@ contract; its colours, pills, mono labels and panels are.
 import re
 from datetime import date
 
+from django.contrib.auth import get_user_model
 from django.urls import reverse
+
+from accounts.studio_test_support import grant_studio_role
 
 from courses.course_page_content import (
     course_modules,
@@ -414,6 +417,97 @@ class CoursePageRenderTests(CourseDetailViewTestBase):
         self.assertContains(response, "Build production-grade data pipelines.")
         self.assertNotContains(response, "live delivery")
 
+    def test_the_lede_is_the_course_promise_not_a_schedule_description(self):
+        """An authored cohort description can be the edition's schedule.
+
+        Owner, 2026-12-06: dates do not belong in the lede; the course's
+        written outcome is the promise.
+        """
+        self.course.course.outcome = "Build, scale and monitor production agents."
+        self.course.course.save(update_fields=["outcome"])
+        self.course.description = (
+            "A free course. Pre-Course Live Q&A: 10 Nov 2026; starts Mon 16 Nov; "
+            "teaching ends Sun 20 Dec."
+        )
+        self.course.save(update_fields=["description"])
+
+        body = self.client.get(self.course_url()).content.decode()
+        lede = re.search(r'<div class="course-lede">(.*?)</div>', body, re.DOTALL)
+
+        assert lede is not None
+        self.assertIn("Build, scale and monitor production agents.", lede.group(1))
+        self.assertNotIn("starts Mon 16 Nov", body)
+
+    def test_an_enrolled_learner_continues_on_the_current_homework(self):
+        """Materials in a repository: the homework open for them is the action."""
+        self.course.github_repo_url = "https://github.com/DataTalksClub/test-course"
+        self.course.save(update_fields=["github_repo_url"])
+        self.client.login(**credentials)
+
+        body = self.client.get(self.course_url()).content.decode()
+        actions_start = body.index('class="course-actions"')
+        actions = body[actions_start : body.index("</div>", actions_start)]
+
+        homework_url = reverse(
+            "cohort_homework",
+            args=[self.course.course.slug, self.course.identifier, self.homework3.slug],
+        )
+        self.assertIn(f'href="{homework_url}"', actions)
+        self.assertIn("Open current homework", actions)
+        self.assertNotIn("Open the course on GitHub", actions)
+        # The repository stays one step away, as a workspace link.
+        self.assertIn("Course materials on GitHub", body)
+
+    def test_the_registration_count_is_not_shown_beside_a_learner_action(self):
+        campaign = RegistrationCampaign.objects.create(
+            slug="test-course", title="Test Course", current_course=self.course
+        )
+        CourseRegistration.objects.create(
+            campaign=campaign, course=self.course, email="a@example.com"
+        )
+        self.course.github_repo_url = "https://github.com/DataTalksClub/test-course"
+        self.course.save(update_fields=["github_repo_url"])
+        self.client.login(**credentials)
+
+        response = self.client.get(self.course_url())
+
+        self.assertNotContains(response, 'class="course-registered"')
+
+    def test_the_learner_block_never_names_registered_or_enrolled(self):
+        """Owner, 2026-12-06: registered vs enrolled is internal."""
+        self.client.login(**credentials)
+        body = self.client.get(self.course_url()).content.decode()
+        start = body.index('<div class="course-learner">')
+        block = body[start : body.index("</section>", start)]
+
+        self.assertIn("Your work in this course", block)
+        self.assertNotIn("status-pill", block)
+        self.assertNotIn("enrolled", block.lower())
+
+    def test_studio_is_an_operator_corner_pill_never_a_learner_link(self):
+        studio_url = reverse("studio_courses_course", args=[self.course.slug])
+        self.client.login(**credentials)
+        learner = self.client.get(self.course_url()).content.decode()
+        self.assertNotIn("data-studio-corner-link", learner)
+        self.assertNotIn(studio_url, learner)
+
+        operator = get_user_model().objects.create_user(
+            username="operator", email="operator@example.test", password="pw-12345", is_staff=True
+        )
+        grant_studio_role(operator, "course_operator")
+        self.client.force_login(operator)
+        body = self.client.get(self.course_url()).content.decode()
+
+        self.assertIn(
+            f'<a class="studio-corner-link interactive-lift" href="{studio_url}" '
+            "data-studio-corner-link>",
+            body,
+        )
+        self.assertIn("<span>Open in Studio</span>", body)
+        self.assertNotIn("Manage course in Studio", body)
+        # The pill opens the header band, ahead of the hero's heading.
+        self.assertLess(body.index("data-studio-corner-link"), body.index('<h1 id="course-heading">'))
+
     def test_the_navigation_never_repeats_the_primary_action(self):
         """No link on the page says the same thing twice."""
         module = self.import_materials()
@@ -549,6 +643,34 @@ class CohortPrimaryActionTests(CourseDetailViewTestBase):
 
         self.assertEqual((action.kind, action.label), ("repository", "Open the course on GitHub"))
         self.assertEqual(action.target, "_blank")
+
+    def test_a_learner_with_repository_materials_opens_the_current_homework(self):
+        for state in ({"has_enrollment": True}, {"has_registration": True}):
+            with self.subTest(state):
+                action = self.action(
+                    **state,
+                    materials_url="https://github.com/DataTalksClub/test-course",
+                    materials_on_platform=False,
+                    current_homework_url="/courses/test-course/2026/homework/hw1",
+                )
+                self.assertEqual(
+                    (action.kind, action.label, action.href, action.target),
+                    ("homework", "Open current homework", "/courses/test-course/2026/homework/hw1", ""),
+                )
+
+    def test_a_visitor_never_gets_the_homework_action(self):
+        action = self.action(
+            materials_url="https://github.com/DataTalksClub/test-course",
+            materials_on_platform=False,
+            current_homework_url="/courses/test-course/2026/homework/hw1",
+        )
+
+        self.assertEqual(action.kind, "repository")
+
+    def test_platform_materials_stay_ahead_of_the_homework(self):
+        action = self.action(has_enrollment=True, current_homework_url="/hw")
+
+        self.assertEqual(action.kind, "materials")
 
     def test_a_cohort_with_no_materials_at_all_offers_nothing(self):
         self.assertIsNone(self.action(materials_url="", materials_on_platform=False))

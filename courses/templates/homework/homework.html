@@ -109,17 +109,18 @@
   </div>
 {% endblock %}
 
+{% block studio_corner %}
+  {% if can_access_course_studio %}
+    {% url 'studio_courses_homework_submissions' course.slug homework.slug as studio_homework_url %}
+    {% include "core/_studio_corner_link.html" with href=studio_homework_url %}
+  {% endif %}
+{% endblock %}
+
 {% block hero_actions %}
-  {% if homework.is_scored or can_access_course_studio %}
+  {% if homework.is_scored %}
     <div class="submission-actions">
-      {% if homework.is_scored %}
-        {% url 'cohort_homework_statistics' course.course.slug course.identifier homework.slug as homework_statistics_url %}
-        {% include "core/_button.html" with href=homework_statistics_url label="View public statistics" variant="secondary" compact=True %}
-      {% endif %}
-      {% if can_access_course_studio %}
-        {% url 'studio_courses_homework_submissions' course.slug homework.slug as studio_homework_url %}
-        {% include "core/_button.html" with href=studio_homework_url label="Manage homework in Studio" variant="secondary" compact=True %}
-      {% endif %}
+      {% url 'cohort_homework_statistics' course.course.slug course.identifier homework.slug as homework_statistics_url %}
+      {% include "core/_button.html" with href=homework_statistics_url label="View public statistics" variant="secondary" compact=True %}
     </div>
   {% endif %}
 {% endblock %}

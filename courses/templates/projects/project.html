@@ -223,21 +223,24 @@
   </p>
 {% endblock %}
 
+{% block studio_corner %}
+  {% if can_access_course_studio %}
+    {% url 'studio_courses_project_submissions' course.slug project.slug as studio_project_url %}
+    {% include "core/_studio_corner_link.html" with href=studio_project_url %}
+  {% endif %}
+{% endblock %}
+
 {% block hero_actions %}
-  <div class="project-toolbar">
-    {% if project.state == 'CO' %}
+  {% if project.state == 'CO' %}
+    <div class="project-toolbar">
       {% if course.course %}
         {% url 'cohort_project_statistics' course.course.slug course.identifier project.slug as project_statistics_url %}
       {% else %}
         {% url 'cohort_project_statistics' course.slug project.slug as project_statistics_url %}
       {% endif %}
       {% include "core/_button.html" with href=project_statistics_url label="Project statistics" variant="subtle" compact=True %}
-    {% endif %}
-    {% if can_access_course_studio %}
-      {% url 'studio_courses_project_submissions' course.slug project.slug as studio_project_url %}
-      {% include "core/_button.html" with href=studio_project_url label="Manage project in Studio" variant="subtle" compact=True %}
-    {% endif %}
-  </div>
+    </div>
+  {% endif %}
 {% endblock %}
 
 {% block hero_notices %}

@@ -704,6 +704,14 @@ to this document — do not fork it locally.
 - **`.pill-button`** — round bordered control (theme toggle, subscribe links) with an
   optional `.dot` swatch: `.dot-green`, `.dot-bubble`, `.dot-clay`, `.dot-gold`.
 - **`.signup-button`** — the masthead's green sign-up pill.
+- **`.studio-corner-link`** — the operator's "Open in Studio" pill
+  (`templates/core/_studio_corner_link.html`, styles in
+  `_studio_corner_link_styles.html`, which `content_page.html` carries). A page fills
+  `content_page.html`'s `{% block studio_corner %}` with the include, gated on its own
+  operator check (`can_access_course_studio`), so a learner never receives it. From
+  80rem it sits in the header band's top-right corner outside the content column;
+  below that it takes a short right-aligned row above the breadcrumb. A public page
+  never draws an operator link inside its hero or its action row.
 
 #### Section links
 

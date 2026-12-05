@@ -1,0 +1,27 @@
+{% comment %}
+  The operator's way into Studio from a public page: one small outlined pill
+  in the header band's top-right corner, outside the learner's reading flow
+  (the corner "Open in Studio" pill AI Shipping Labs draws).  The caller gates
+  it on its own operator check (`can_access_course_studio`, ...), so a learner
+  never receives the markup.  Pages place it through `content_page.html`'s
+  `studio_corner` block:
+
+    {% block studio_corner %}
+      {% if can_access_course_studio %}
+        {% url 'studio_courses_course' course.slug as studio_url %}
+        {% include "core/_studio_corner_link.html" with href=studio_url %}
+      {% endif %}
+    {% endblock %}
+
+  Its styles are `core/_studio_corner_link_styles.html`, which
+  `content_page.html` carries for every page.
+  Context: href (required), optional label (default "Open in Studio").
+{% endcomment %}
+{% if href %}
+  <a class="studio-corner-link interactive-lift" href="{{ href }}" data-studio-corner-link>
+    <svg class="studio-corner-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
+      <path d="M9 2h5v5M14 2 7.5 8.5M12 9.5V13a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    <span>{{ label|default:"Open in Studio" }}</span>
+  </a>
+{% endif %}

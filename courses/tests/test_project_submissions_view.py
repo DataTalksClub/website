@@ -251,9 +251,13 @@ class ProjectSubmissionsAdminLinkTests(ProjectSubmissionsViewTestBase):
         response = self.client.get(project_url)
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Manage project in Studio")
         studio_courses_submissions_url = self.studio_courses_project_submissions_url()
-        self.assertContains(response, studio_courses_submissions_url)
+        self.assertContains(
+            response,
+            f'<a class="studio-corner-link interactive-lift" '
+            f'href="{studio_courses_submissions_url}" data-studio-corner-link>',
+        )
+        self.assertContains(response, "<span>Open in Studio</span>")
 
     def test_admin_link_not_visible_to_regular_users(self):
         """Test that the admin link is not visible to regular users"""
@@ -262,7 +266,7 @@ class ProjectSubmissionsAdminLinkTests(ProjectSubmissionsViewTestBase):
         response = self.client.get(project_url)
 
         self.assertEqual(response.status_code, 200)
-        self.assertNotContains(response, "Manage project in Studio")
+        self.assertNotContains(response, "data-studio-corner-link")
 
 
 class ProjectSubmissionsPeerReviewTests(ProjectSubmissionsViewTestBase):

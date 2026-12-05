@@ -30,6 +30,7 @@ from courses.models.cohort import (
     Enrollment,
     RegistrationCampaign,
 )
+from courses.models.homework import HomeworkState
 from courses.models.project import ProjectState
 from courses.models.shared_curriculum import CohortSharedModule, SharedLesson, SharedModule
 from courses.models.testimonial import TestimonialPlacement
@@ -45,7 +46,7 @@ from courses.services.registration_counts import (
     public_course_registration_count,
     public_family_registration_count,
 )
-from courses.views.course_homepage import add_course_homepage_info
+from courses.views.course_homepage import add_course_homepage_info, get_course_outcome
 from courses.views.course_homeworks import get_homeworks_for_course
 from courses.views.course_primary_action import cohort_primary_action
 from courses.views.course_projects import get_projects_for_course
@@ -211,6 +212,35 @@ def cohort_materials_link(cohort: Cohort) -> tuple[str, bool]:
     return cohort.github_repo_url, False
 
 
+def course_lede(course: Cohort) -> str:
+    """The cohort page's lede and description: the course's written promise.
+
+    The cohort's own outcome, else the course's.  A cohort description is only
+    the fallback (``get_course_outcome``), because an authored one can be the
+    edition's schedule ("starts Mon 16 Nov; teaching ends ..."), and dates are
+    not a promise; the deadlines below carry them (owner feedback 2026-12-06).
+    """
+
+    family_outcome = getattr(course.course, "outcome", "") if course.course_id else ""
+    return course.outcome or family_outcome or get_course_outcome(course)
+
+
+def current_homework_url(course, homeworks) -> str:
+    """The page of the earliest open homework this reader has not submitted.
+
+    ``homeworks`` are the page's rows, already in deadline order and already
+    carrying ``submitted`` for the signed-in reader.
+    """
+
+    for homework in homeworks:
+        if homework.state == HomeworkState.OPEN.value and not getattr(homework, "submitted", False):
+            return reverse(
+                "cohort_homework",
+                args=[course.course.slug, course.identifier, homework.slug],
+            )
+    return ""
+
+
 def course_page_context(data: CoursePageData) -> dict:
     has_completed_course_projects = has_completed_projects(data.projects)
     modules = course_modules(data.homeworks, data.projects)
@@ -251,6 +281,7 @@ def course_page_context(data: CoursePageData) -> dict:
             has_registration=user_context["has_registration"],
             materials_url=materials_url,
             materials_on_platform=materials_on_platform,
+            current_homework_url=current_homework_url(data.course, data.homeworks),
         ),
         "signup_count": signup_count,
         "has_completed_projects": has_completed_course_projects,
@@ -258,6 +289,7 @@ def course_page_context(data: CoursePageData) -> dict:
         "assignments_visible": assignments_visible_to(data.course, data.user),
         "registration_campaign": data.registration_campaign,
         "next_edition_campaign": data.next_edition_campaign,
+        "course_lede": course_lede(data.course),
     }
     course_editions = visible_course_editions(data.course)
     context["course_editions"] = course_editions
