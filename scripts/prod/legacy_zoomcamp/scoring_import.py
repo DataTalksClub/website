@@ -50,6 +50,7 @@ from .editions import EditionSource, HomeworkSource, ProjectSource
 from .email_recovery import build_hash_to_email_map
 from .homework_content import TopicContent, load_homework_topics
 from .identity import get_or_create_enrollment, get_or_create_learner, sha1_hex
+from .project_urls import load_learner_project_links
 
 IMPORTED_NOTE = (
     "Imported from the archived DataTalksClub/zoomcamp-scoring history. "
@@ -460,25 +461,6 @@ def _import_homework(
     )
 
 
-def _load_assignment_lookup(assignment_csv: Path | None) -> dict[str, dict[str, str]]:
-    if assignment_csv is None:
-        return {}
-    _fieldnames, rows = _read_rows(assignment_csv)
-    lookup = {}
-    for row in rows:
-        key = (row.get("project_hash") or "").strip()
-        if not key:
-            continue
-        lookup[key] = {
-            "github_link": (row.get("project_url") or "").strip(),
-            "commit_id": (row.get("commit") or "").strip(),
-        }
-    return lookup
-
-
-_FALLBACK_GITHUB_LINK = "https://github.com/DataTalksClub/zoomcamp-scoring"
-
-
 def _import_project(
     cohort: Cohort,
     source: ProjectSource,
@@ -486,7 +468,7 @@ def _import_project(
     hash_to_email: dict[str, str],
 ) -> tuple[Project, int]:
     _fieldnames, rows = _read_rows(source.results_csv)
-    assignment_lookup = _load_assignment_lookup(source.assignment_csv)
+    project_links = load_learner_project_links(source)
 
     due_date = _cohort_start(cohort) + timedelta(days=60) + position * _PROJECT_SPACING
 
@@ -510,9 +492,11 @@ def _import_project(
         user, _ = get_or_create_learner(source_key, hash_to_email.get(source_key))
         enrollment, _ = get_or_create_enrollment(user, cohort)
 
-        link_info = assignment_lookup.get(source_key, {})
-        github_link = link_info.get("github_link") or _FALLBACK_GITHUB_LINK
-        commit_id = (link_info.get("commit_id") or "0000000")[:40]
+        # No recoverable URL is recorded as no URL ("repository not
+        # recorded"), never as a placeholder repository.
+        link = project_links.get(source_key)
+        github_link = link.github_link if link is not None else ""
+        commit_id = ((link.commit_id if link is not None else "") or "0000000")[:40]
 
         project_score = _to_int(row.get("project_total"))
         project_lip_score = _to_int(row.get("learning_in_public_project_score"))

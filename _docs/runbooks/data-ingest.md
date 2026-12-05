@@ -1071,8 +1071,7 @@ weekly raw exports and graduate lists and used to *pick the account*, so a histo
 cohort attaches to the account a returning learner already has. Every **displayed**
 identity — leaderboard name, certificate name — is a freshly generated placeholder
 from the platform's own anonymous-name generator. See `legacy_zoomcamp/identity.py`
-and `email_recovery.py`. Only the graded `processed/` exports are read for scores,
-never the free-text `raw/` GitHub links.
+and `email_recovery.py`. Only the graded `processed/` exports are read for scores.
 
 ```
 git clone https://github.com/DataTalksClub/zoomcamp-scoring ~/git/zoomcamp-scoring
@@ -1081,6 +1080,24 @@ uv run --frozen python scripts/prod/import_legacy_zoomcamp.py \
 ```
 
 `--list` reports the discovered editions and writes nothing. Use it first.
+
+A learner's project link comes from the raw project submission export ("Your
+solution", keyed by `sha1(email)`), with the peer-review assignment as a fallback
+(`legacy_zoomcamp/project_urls.py`). A learner with neither gets an empty link
+("repository not recorded"); a DataTalksClub-owned repository is never written.
+Until 2026-12-06 the importer wrote the private `DataTalksClub/zoomcamp-scoring` as a
+placeholder for 237 unmatched learners, and gave ML Zoomcamp 2021 capstone rows
+third-project URLs (`capstone-peer-reviews.csv` is a copy of the third project's
+assignment). `scripts/prod/import_legacy_project_url_repair.py` repairs an existing
+database from the same checkout. It is a dry run unless `--apply` is passed, and it
+writes only publicly reachable repositories:
+
+```
+deploy/oneoff.sh run --name legacy-project-url-repair --input <pruned zoomcamp-scoring copy> \
+    -- python scripts/prod/import_legacy_project_url_repair.py \
+       --deployment-target website-production --allow-production-write website-production \
+       --source-repo /oneoff/input/zoomcamp-scoring [--apply]
+```
 
 ### 14 — Event identity manifest
 

@@ -80,6 +80,12 @@ class ProjectSource:
     title: str
     results_csv: Path
     assignment_csv: Path | None
+    # The raw project submission Google Form export: the learner's own
+    # plaintext email next to the repository URL they submitted ("Your
+    # solution"). This is the authoritative source of a learner's project
+    # URL; ``assignment_csv`` (the peer-review assignment, keyed by the
+    # project hash) is only a fallback for a learner missing from it.
+    raw_csv: Path | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -249,6 +255,8 @@ def _build_pipeline_edition(
             title=f"Project {slug_part}",
             results_csv=path,
             assignment_csv=_optional(data_dir / "project" / f"assignment-{slug_part}.csv"),
+            raw_csv=_optional(data_dir / "raw" / f"project-{slug_part}-submissions.csv")
+            or _optional(data_dir / "raw" / f"project-{slug_part}.csv"),
         )
         for slug_part, path in _sorted_matches(data_dir / "processed", PROJECT_FILE_RE)
     )
@@ -322,10 +330,18 @@ def _build_ml_zoomcamp_2021(repo_root: Path) -> EditionSource:
         for n in (1, 2, 3, 4, 5, 6, 8, 9, 10)
         if (course_dir / f"homework-{n}-results.csv").exists()
     )
+    # (slug_part, title, results, peer-review assignment, raw submissions).
+    # ``capstone-peer-reviews.csv`` is NOT the capstone's assignment: it is a
+    # byte-for-byte copy of ``project-3-peer-reviews.csv`` (as is
+    # ``project-peer-reviews.csv``), so reading it attached learners' third
+    # projects to their capstone rows. The capstone has no assignment file of
+    # its own; its raw ``capstone.csv`` covers every graded learner.
     project_specs = (
-        ("midterm", "Midterm project", "midterm-project-results.csv", None),
-        ("capstone", "Capstone project", "capstone-project-results.csv", "capstone-peer-reviews.csv"),
-        ("project-3", "Third project", "project-3-results.csv", None),
+        ("midterm", "Midterm project", "midterm-project-results.csv",
+         "midterm-peer-reviews.csv", "midterm.csv"),
+        ("capstone", "Capstone project", "capstone-project-results.csv", None, "capstone.csv"),
+        ("project-3", "Third project", "project-3-results.csv",
+         "project-3-peer-reviews.csv", "project_3.csv"),
     )
     projects = tuple(
         ProjectSource(
@@ -333,8 +349,9 @@ def _build_ml_zoomcamp_2021(repo_root: Path) -> EditionSource:
             title=title,
             results_csv=course_dir / results_name,
             assignment_csv=_optional(course_dir / assignment_name) if assignment_name else None,
+            raw_csv=_optional(course_dir / raw_name),
         )
-        for slug_part, title, results_name, assignment_name in project_specs
+        for slug_part, title, results_name, assignment_name, raw_name in project_specs
         if (course_dir / results_name).exists()
     )
 
