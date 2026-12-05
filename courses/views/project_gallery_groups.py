@@ -23,28 +23,85 @@ materializing every submission the site (or one family) has ever collected --
 a multi-year family can hold thousands, and the site holds every family's.
 """
 
-from django.db.models import Case, Count, IntegerField, Q, Value, When
+from django.core.paginator import Page, Paginator
+from django.db.models import Case, F, Func, IntegerField, OuterRef, Subquery, Value, When
 
 from courses.models.cohort import Cohort, Course
-from courses.models.project import PeerReviewState, ProjectState, ProjectSubmission
+from courses.models.project import (
+    PeerReview,
+    PeerReviewState,
+    ProjectState,
+    ProjectSubmission,
+    ProjectVote,
+)
+
+
+def _related_count(model, link_field: str, **conditions):
+    """Count ``model`` rows pointing at the outer submission, as a scalar subquery.
+
+    A correlated subquery instead of ``Count()`` over a join: joining votes
+    and peer reviews multiplied every submission row by its reviews and
+    votes, which forced a ``GROUP BY`` over the *whole* gallery (thousands of
+    rows, every selected column) before ``LIMIT`` could cut one page, and
+    made the paginator's ``COUNT(*)`` group the same fan-out.  The subquery
+    keeps the outer query one row per submission, so counting needs no
+    grouping and PostgreSQL evaluates the subquery only for the rows it
+    returns (or sorts by, for "most voted").
+    """
+
+    # ``Func(COUNT)`` rather than ``Count()``: an aggregate would make Django
+    # add a GROUP BY to the subquery; a bare COUNT over the correlated rows
+    # always returns exactly one row, 0 when nothing matches.
+    counted = (
+        model.objects.filter(**{link_field: OuterRef("pk")}, **conditions)
+        .order_by()
+        .annotate(total=Func(F("pk"), function="COUNT"))
+        .values("total")
+    )
+    return Subquery(counted, output_field=IntegerField())
 
 
 def _public_annotations():
-    """Aggregate public gallery facts without multiplying either join.
+    """Public gallery facts, one scalar subquery each (no join fan-out).
 
     ``review_count`` means completed peer reviews received by this submission.
     Assigned-but-unsubmitted reviews are not scores and are deliberately excluded.
     """
 
     return {
-        "vote_count": Count("votes", distinct=True),
-        "review_count": Count(
-            "reviews_under_evaluation",
-            filter=Q(reviews_under_evaluation__state=PeerReviewState.SUBMITTED.value),
-            distinct=True,
+        "vote_count": _related_count(ProjectVote, "submission"),
+        "review_count": _related_count(
+            PeerReview,
+            "submission_under_evaluation",
+            state=PeerReviewState.SUBMITTED.value,
         ),
         "display_score": _submission_display_score(),
     }
+
+
+def paginate_submissions(submissions, page_number, per_page: int) -> Page:
+    """Cut one gallery page in two narrow steps instead of one wide one.
+
+    The ordering of the full gallery spans the cohort, the family and the
+    submission, so the database must sort every matching row before it can
+    return a page.  Sorting only primary keys keeps that sort small (the
+    wide rows -- every cohort, family and enrollment column -- would
+    otherwise be carried through it); the page's ``per_page`` rows are then
+    loaded with their ``select_related`` columns and annotations by primary
+    key, and returned in the sorted order.  The paginator's count runs on the
+    same narrow queryset, so it is a plain ``COUNT(*)`` with no join to the
+    related rows at all.
+
+    Returns a ``Page`` whose ``object_list`` is the list of hydrated rows, so
+    callers and templates use it exactly like a normal page.
+    """
+
+    paginator = Paginator(submissions.values_list("pk", flat=True), per_page)
+    page = paginator.get_page(page_number)
+    page_ids = list(page.object_list)
+    rows = submissions.order_by().filter(pk__in=page_ids).in_bulk() if page_ids else {}
+    page.object_list = [rows[pk] for pk in page_ids if pk in rows]
+    return page
 
 
 def _submission_display_score():

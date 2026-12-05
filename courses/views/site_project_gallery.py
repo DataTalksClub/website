@@ -2,8 +2,7 @@ from typing import cast
 from urllib.parse import unquote, urlencode, urlsplit
 
 from django import forms
-from django.core.paginator import Paginator
-from django.db.models import Count, Value
+from django.db.models import Value
 from django.db.models.functions import Concat, Lower, StrIndex, Substr
 from django.http import Http404, HttpResponse, HttpResponsePermanentRedirect
 from django.shortcuts import get_object_or_404, render
@@ -13,7 +12,7 @@ from django.views.decorators.http import require_http_methods
 from courses.models.cohort import Cohort, Course
 from courses.models.project import Project
 from courses.models.project_repo_enrichment import ProjectRepoEnrichment
-from courses.views.project_gallery_groups import site_project_submissions
+from courses.views.project_gallery_groups import paginate_submissions, site_project_submissions
 from courses.views.project_submission_listing import (
     project_submissions_page,
     projects_list_context,
@@ -139,6 +138,8 @@ def _scope_objects(course_slug, cohort_identifier, project_slug):
 
 
 def _choice_rows(submissions):
+    # One row per distinct (course, cohort, assignment) facet; a plain
+    # DISTINCT, not a per-group COUNT(DISTINCT ...) nobody reads.
     return list(
         submissions.order_by()
         .values(
@@ -148,7 +149,7 @@ def _choice_rows(submissions):
             "project__slug",
             "project__title",
         )
-        .annotate(total=Count("pk", distinct=True))
+        .distinct()
     )
 
 
@@ -273,13 +274,8 @@ def _apply_filters(submissions, filters):
     if values["project"]:
         submissions = submissions.filter(project__slug=values["project"])
     if values["hide_unavailable"]:
-        gone = set(
-            ProjectRepoEnrichment.objects.filter(is_unavailable=True).values_list(
-                "repo_lower", flat=True
-            )
-        )
-        if gone:
-            submissions = submissions.exclude(repo_slug_norm__in=gone)
+        gone = ProjectRepoEnrichment.objects.filter(is_unavailable=True).values("repo_lower")
+        submissions = submissions.exclude(repo_slug_norm__in=gone)
     if values["sort"] == "recent":
         return submissions.order_by("-submitted_at", "-pk")
     if values["sort"] == "votes":
@@ -419,10 +415,12 @@ def project_gallery_view(
         # are not passed. Add only that exact requested scope; never disclose
         # unrelated failed-only facets.
         facet_rows.extend(
-            row
-            for row in _choice_rows(all_public_submissions)
-            if row["project__course__course__slug"] == requested_course
-            and row["project__course__identifier"] == requested_cohort
+            _choice_rows(
+                all_public_submissions.filter(
+                    project__course__course__slug=requested_course,
+                    project__course__identifier=requested_cohort,
+                )
+            )
         )
     filters, courses = _gallery_filters(request, facet_rows, family, cohort, project)
 
@@ -451,8 +449,10 @@ def project_gallery_view(
             all_public_submissions if cohort_scoped else eligible_submissions,
             filters,
         )
-        paginator = Paginator(submissions, SITE_PROJECT_SUBMISSIONS_PAGE_SIZE)
-        submissions_page = paginator.get_page(request.GET.get("page"))
+        submissions_page = paginate_submissions(
+            submissions, request.GET.get("page"), SITE_PROJECT_SUBMISSIONS_PAGE_SIZE
+        )
+        paginator = submissions_page.paginator
         context.update(
             {
                 "submissions": submissions_page.object_list,
