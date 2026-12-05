@@ -89,8 +89,11 @@ def logout_cmd() -> None:
 @click.command("whoami")
 def whoami_cmd() -> None:
     """Verify current credentials against the server."""
-    profile = read_profile()
-    client = get_client()
+    try:
+        profile = read_profile()
+        client = get_client()
+    except ConfigError as exc:
+        raise click.ClickException(str(exc)) from exc
     health: dict[str, Any] = client.get("/api/v1/admin/health")
     emit(
         {

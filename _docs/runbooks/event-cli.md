@@ -26,6 +26,18 @@ This document answers all 10 open questions in `bots-management/agents/contracts
   ```
   Environment overrides: `DTC_URL`, `DTC_TOKEN`, `DTC_PROFILE_PATH`.
 
+  On Windows, if `dtc whoami` reports that an existing profile is accessible
+  to other Windows accounts, start a new device login with a separate profile
+  in your user directory. The CLI writes the new profile with an ACL that
+  grants access to the current Windows user. Keep `DTC_PROFILE_PATH` set in
+  each shell that will use that profile.
+
+  ```powershell
+  $env:DTC_PROFILE_PATH = Join-Path $env:USERPROFILE ".config\dtc\orin-credentials.json"
+  dtc login --url https://prod.datatalks.club
+  dtc whoami
+  ```
+
 - **Orin on production:** open the device approval URL in Orin's browser
   session. The site account must be active and have the explicit
   `event_registrants.manage_events` permission to approve an event-management

@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, patch
 
 from click.testing import CliRunner
 from dtc_cli.cli import cli
+from dtc_cli.config import ConfigError
 
 
 def test_cli_help() -> None:
@@ -15,6 +16,14 @@ def test_cli_help() -> None:
     assert result.exit_code == 0
     assert "events" in result.output
     assert "login" in result.output
+
+
+def test_whoami_reports_unreadable_profile_as_a_cli_error() -> None:
+    message = "Credential profile is accessible to other Windows accounts."
+    with patch("dtc_cli.commands.auth.read_profile", side_effect=ConfigError(message)):
+        result = CliRunner().invoke(cli, ["whoami"])
+    assert result.exit_code == 1
+    assert result.output == f"Error: {message}\n"
 
 
 PNG_BYTES = b"\x89PNG\r\n\x1a\n" + (b"x" * 10_000)
