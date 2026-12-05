@@ -650,7 +650,7 @@ class HomepageCourseOrderTests(TestCase):
         scroller = body[body.index('id="catalog-scroller"') :]
         scroller = scroller[: scroller.index("</section>")]
 
-        self.assertIsNotNone(featured)
+        assert featured is not None
         self.assertEqual(featured.family, "llm-zoomcamp")
         self.assertNotIn("llm-zoomcamp", [entry.family for entry in band])
         self.assertEqual(len(band), len(catalog) - 1)

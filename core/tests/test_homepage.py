@@ -1264,11 +1264,15 @@ class HomepageLatestArticleTests(TestCase):
         from content import catalogue
 
         newest, following = catalogue.articles()[:2]
-        self.assertEqual(catalogue.home_article()["slug"], newest["slug"])
+        shown = catalogue.home_article()
+        assert shown is not None
+        self.assertEqual(shown["slug"], newest["slug"])
 
         self._set_shown(newest["slug"], False)
 
-        self.assertEqual(catalogue.home_article()["slug"], following["slug"])
+        shown = catalogue.home_article()
+        assert shown is not None
+        self.assertEqual(shown["slug"], following["slug"])
         response = self.client.get(reverse("home"))
         self.assertEqual(response.context["article"]["slug"], following["slug"])
         self.assertNotContains(response, newest["public_path"])
