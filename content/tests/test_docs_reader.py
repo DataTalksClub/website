@@ -652,6 +652,16 @@ class DocsReadModelTests(TestCase):
         for body, digest in after.values():
             self.assertEqual(hashlib.sha256(body.encode("utf-8")).hexdigest(), digest)
 
+    def test_legacy_theme_assets_redirect_to_their_exact_archive_address(self) -> None:
+        asset = "/docs/assets/css/just-the-docs-default.css"
+        response = self.client.get(asset)
+
+        self.assertEqual(response.status_code, 301)
+        self.assertEqual(response.headers["Location"], f"https://datatalksclub.github.io{asset}")
+        self.assertEqual(
+            self.client.get("/docs/assets/css/not-an-archived-style.css").status_code, 404
+        )
+
     def test_referenced_assets_are_served_only_from_the_pinned_allowlist(self) -> None:
         asset = docs_assets()[0]
         public_path = asset["public_path"]

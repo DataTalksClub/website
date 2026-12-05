@@ -9,6 +9,7 @@ from django.http import (
     HttpRequest,
     HttpResponse,
     HttpResponseNotAllowed,
+    HttpResponsePermanentRedirect,
     JsonResponse,
 )
 from django.shortcuts import render
@@ -57,6 +58,18 @@ from .tour_content import tour_page
 #: Route, not content: the page's own address is owned by the URL configuration,
 #: while everything the page says comes from its synced ``slack_page`` row.
 SLACK_PUBLIC_PATH = "/slack"
+
+# Older documentation links can still point directly at the archived site theme.
+DOCS_ARCHIVE_ASSETS = frozenset(
+    {
+        "css/just-the-docs-dark.css",
+        "css/just-the-docs-default.css",
+        "css/just-the-docs-head-nav.css",
+        "css/just-the-docs-light.css",
+        "js/just-the-docs.js",
+        "js/search-data.json",
+    }
+)
 
 
 def _canonical(path: str) -> str:
@@ -198,9 +211,13 @@ def docs_page(request: HttpRequest, doc_path: str) -> HttpResponse:
 
 
 @require_safe
-def docs_asset(request: HttpRequest, asset: str) -> FileResponse:
+def docs_asset(request: HttpRequest, asset: str) -> FileResponse | HttpResponsePermanentRedirect:
     resolved = docs_asset_path(asset)
     if resolved is None:
+        if asset in DOCS_ARCHIVE_ASSETS:
+            return HttpResponsePermanentRedirect(
+                f"https://datatalksclub.github.io/docs/assets/{asset}"
+            )
         raise Http404("Documentation asset is unavailable.")
     path, content_type = resolved
     response = FileResponse(path.open("rb"), content_type=content_type)
