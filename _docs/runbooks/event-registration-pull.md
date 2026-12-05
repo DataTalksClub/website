@@ -42,6 +42,30 @@ provider event identifiers and counts, but never email addresses.
    names the events (\`refresh_removal_guard\`); pass \`--allow-large-removal\` only
    after reviewing them (\`data-ingest.md\` §16/17).
 
+### Luma events that are native site events
+
+An event created on the site with `dtc events create` has no source identity,
+so the `canonical_repository`/`canonical_revision`/`canonical_source_key` triple
+cannot name it, and its site title usually differs from the Luma title, so the
+title-and-start fallback does not match it either. Name it by its UUID instead
+(the `id` that `dtc events get <public_id>` returns):
+
+```json
+{"luma_event_id": "evt-…", "status": "resolved", "canonical_event_id": "<event uuid>"}
+```
+
+An entry with both a UUID and the triple, or with a malformed UUID, is refused.
+An unknown UUID resolves to nothing and the event stays under
+`awaiting_identity_events`. Build the mapping only from a reviewed source (the
+provider event id linked to the site event, at the same start), keep it under
+`~/prod` with the export, and leave any Luma event without a confirmed site
+counterpart out of it, or `unresolved`.
+
+Do not run `import_events.py` discovery (`--discover-new-events-only` or a full
+run) over an export that holds upcoming events already listed natively: it mints
+a second Event for each Luma id it does not recognise. Registrant import alone
+never creates an Event.
+
 The importer requires existing Event identities. Events it cannot resolve are
 reported under \`awaiting_identity_events\` and skipped. Resolve the identity in
 the provider identity input, rerun the Event import if needed, and then rerun the

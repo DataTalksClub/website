@@ -46,6 +46,7 @@ from __future__ import annotations
 import csv
 import json
 import stat
+import uuid
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -235,12 +236,41 @@ class CanonicalLumaIdentity:
     source_key: str
 
 
-def load_resolved_luma_identities(path: Path) -> dict[str, CanonicalLumaIdentity]:
+@dataclass(frozen=True, slots=True)
+class NativeLumaIdentity:
+    """A Luma event that is an event created on the site itself (``dtc events create``).
+
+    Such an event has no ``content.EventSource`` row, so the source-identity
+    triple cannot name it; the reviewed entry names its immutable UUID instead.
+    """
+
+    event_id: uuid.UUID
+
+
+LumaIdentity = CanonicalLumaIdentity | NativeLumaIdentity
+
+
+def _native_identity(value: object) -> NativeLumaIdentity:
+    if not isinstance(value, str):
+        _refuse("identities_payload_invalid")
+    try:
+        return NativeLumaIdentity(event_id=uuid.UUID(value))
+    except ValueError:
+        _refuse("identities_payload_invalid")
+
+
+def load_resolved_luma_identities(path: Path) -> dict[str, LumaIdentity]:
     """Only the ``resolved`` entries of ``luma-event-identities.json``, keyed by Luma event id.
 
     The counterpart of :func:`.eventbrite_registrants.load_resolved_eventbrite_identities`
     -- same shape, built by ``scripts/build_luma_event_identities.py`` instead of
     from ``events.xlsx``, since Luma's export carries no such table.
+
+    A resolved entry names its target either by the source-identity triple
+    (``canonical_repository``/``canonical_revision``/``canonical_source_key``) or,
+    for an event created natively on the site, by ``canonical_event_id`` -- that
+    event's UUID, reviewed against the provider event id.  An entry carrying both,
+    or a malformed UUID, is refused: a reviewed mapping names one target.
     """
 
     resolved_path = safe_path(path, expected_kind="file")
@@ -251,18 +281,24 @@ def load_resolved_luma_identities(path: Path) -> dict[str, CanonicalLumaIdentity
     events = payload.get("events") if isinstance(payload, dict) else None
     if not isinstance(events, list):
         _refuse("identities_payload_invalid")
-    resolved: dict[str, CanonicalLumaIdentity] = {}
+    resolved: dict[str, LumaIdentity] = {}
     for item in events:
         if not isinstance(item, dict) or item.get("status") != "resolved":
             continue
         luma_id = item.get("luma_event_id")
+        if not (isinstance(luma_id, str) and luma_id):
+            _refuse("identities_payload_invalid")
         repository = item.get("canonical_repository")
         revision = item.get("canonical_revision")
         source_key = item.get("canonical_source_key")
+        native_event_id = item.get("canonical_event_id")
+        if native_event_id is not None:
+            if repository or revision or source_key:
+                _refuse("identities_payload_invalid")
+            resolved[luma_id] = _native_identity(native_event_id)
+            continue
         if not (
-            isinstance(luma_id, str)
-            and luma_id
-            and isinstance(repository, str)
+            isinstance(repository, str)
             and repository
             and isinstance(revision, str)
             and revision
@@ -276,10 +312,12 @@ def load_resolved_luma_identities(path: Path) -> dict[str, CanonicalLumaIdentity
     return resolved
 
 
-def _resolve_canonical_event(identity: CanonicalLumaIdentity) -> Event | None:
-    from events.identity import EventIdentityNotFound, resolve_source_identity
+def _resolve_canonical_event(identity: LumaIdentity) -> Event | None:
+    from events.identity import EventIdentityNotFound, resolve_source_identity, resolve_uuid
 
     try:
+        if isinstance(identity, NativeLumaIdentity):
+            return resolve_uuid(identity.event_id)
         return resolve_source_identity(
             repository=identity.repository,
             revision=identity.revision,

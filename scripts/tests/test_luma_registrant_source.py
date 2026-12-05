@@ -32,6 +32,7 @@ STARTS_AT = datetime(2026, 8, 10, 15, 0, tzinfo=UTC)
 from scripts.prod.registration_sources.luma_registrants import (
     PROVIDER,
     CanonicalLumaIdentity,
+    NativeLumaIdentity,
     discover_luma_registrant_files,
     load_resolved_luma_identities,
     luma_registrant_sources,
@@ -394,6 +395,65 @@ class LoadResolvedLumaIdentitiesTests(SimpleTestCase):
                 load_resolved_luma_identities(path)
 
 
+class NativeLumaIdentityLoadTests(SimpleTestCase):
+    """A resolved entry may name a site-native event by its UUID instead of a source triple."""
+
+    def _load(self, entries: list[dict[str, str]]) -> dict[str, object]:
+        with tempfile.TemporaryDirectory(dir=Path(settings.BASE_DIR) / ".tmp") as root:
+            return load_resolved_luma_identities(
+                _write_luma_identities(Path(root), entries=entries)
+            )
+
+    def test_a_canonical_event_id_entry_resolves_to_a_native_identity(self) -> None:
+        event_id = uuid.uuid4()
+        resolved = self._load(
+            [{"luma_event_id": "evt-n", "status": "resolved", "canonical_event_id": str(event_id)}]
+        )
+        self.assertEqual(resolved, {"evt-n": NativeLumaIdentity(event_id=event_id)})
+
+    def test_an_entry_naming_both_a_uuid_and_a_source_triple_is_refused(self) -> None:
+        with self.assertRaises(RegistrantImportError):
+            self._load(
+                [
+                    {
+                        "luma_event_id": "evt-n",
+                        "status": "resolved",
+                        "canonical_event_id": str(uuid.uuid4()),
+                        "canonical_repository": "DataTalksClub/datatalksclub.github.io",
+                        "canonical_revision": "a" * 40,
+                        "canonical_source_key": "2020-11-10-example",
+                    }
+                ]
+            )
+
+    def test_a_malformed_uuid_is_refused(self) -> None:
+        with self.assertRaises(RegistrantImportError):
+            self._load(
+                [{"luma_event_id": "evt-n", "status": "resolved", "canonical_event_id": "471"}]
+            )
+
+    def test_an_unresolved_entry_with_a_uuid_is_ignored(self) -> None:
+        resolved = self._load(
+            [{"luma_event_id": "evt-n", "status": "unresolved", "canonical_event_id": "x"}]
+        )
+        self.assertEqual(resolved, {})
+
+
+def _native_event(*, title: str = "Synthetic native event, Wednesday 9 December") -> Event:
+    """An event created on the site itself: no ``EventSource`` row, no provider identity."""
+
+    event = Event(
+        content_id=uuid.uuid4(),
+        public_id=9_002,
+        title=title,
+        slug="synthetic-native-event",
+        status="upcoming",
+        start_datetime=STARTS_AT,
+    )
+    event.save()
+    return event
+
+
 class LumaIdentityResolutionIntegrationTests(LumaRegistrantExportMixin, TestCase):
     """``--luma-identities`` attaches rows to an existing canonical Event."""
 
@@ -475,6 +535,77 @@ class LumaIdentityResolutionIntegrationTests(LumaRegistrantExportMixin, TestCase
             EventRegistration.objects.filter(provider=PROVIDER).values("event").distinct().count(),
             1,
         )
+
+
+class NativeLumaIdentityIntegrationTests(LumaRegistrantExportMixin, TestCase):
+    """Rows for a Luma event attach to the native site event its reviewed UUID names."""
+
+    def setUp(self) -> None:
+        temporary = scratch_root()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+
+    def _identities(self, event_id: str) -> Path:
+        return _write_luma_identities(
+            self.root,
+            entries=[
+                {
+                    "luma_event_id": "evt-native",
+                    "status": "resolved",
+                    "canonical_event_id": event_id,
+                }
+            ],
+        )
+
+    def test_rows_attach_to_the_native_event_named_by_uuid(self) -> None:
+        event = _native_event()
+        events_before = Event.objects.count()
+        self._write_event(
+            stem="native",
+            event_id="evt-native",
+            rows=[
+                self._row(guest_id="g1", email="one@example.invalid"),
+                self._row(guest_id="g2", email="two@example.invalid"),
+            ],
+        )
+
+        report = import_registrants(
+            provider=PROVIDER,
+            pending=luma_registrant_sources(
+                self.root, identities_path=self._identities(str(event.content_id))
+            ),
+        )
+
+        self.assertEqual(report.events_completed, 1)
+        self.assertEqual(report.events_awaiting_identity, 0)
+        self.assertEqual(
+            EventRegistration.objects.filter(event=event, provider=PROVIDER).count(), 2
+        )
+        # No second event and no provider identity were minted for the Luma id.
+        self.assertEqual(Event.objects.count(), events_before)
+        self.assertEqual(EventSource.objects.filter(source_key="evt-native").count(), 0)
+
+    def test_an_unknown_uuid_leaves_the_event_awaiting_and_attaches_nothing(self) -> None:
+        bystander = _native_event()
+        events_before = Event.objects.count()
+        self._write_event(
+            stem="native",
+            event_id="evt-native",
+            rows=[self._row(guest_id="g1", email="one@example.invalid")],
+        )
+
+        report = import_registrants(
+            provider=PROVIDER,
+            pending=luma_registrant_sources(
+                self.root, identities_path=self._identities(str(uuid.uuid4()))
+            ),
+        )
+
+        self.assertEqual(report.events_completed, 0)
+        self.assertEqual(report.awaiting_identity_events, ("evt-native",))
+        self.assertEqual(EventRegistration.objects.count(), 0)
+        self.assertFalse(EventRegistration.objects.filter(event=bystander).exists())
+        self.assertEqual(Event.objects.count(), events_before)
 
 
 class LumaTitleAndStartFallbackTests(LumaRegistrantExportMixin, TestCase):
