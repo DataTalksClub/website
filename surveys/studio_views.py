@@ -1,4 +1,4 @@
-"""Studio pages: create, edit the draft, publish, close, and read aggregate counts."""
+"""Studio pages: create, edit and preview the draft, publish, close, read aggregate counts."""
 
 import json
 
@@ -6,12 +6,15 @@ from django.contrib.auth.decorators import user_passes_test
 from django.http import HttpResponseRedirect
 from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
+from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_POST
 
 from accounts.navigation import can_access_course_studio
 
 from . import services
+from .definition import clean_contact, clean_submission, resolve_definition
 from .models import Survey
+from .views import render_form
 
 staff_required = user_passes_test(can_access_course_studio, login_url="/accounts/login/")
 
@@ -95,3 +98,59 @@ def survey_action(request, slug, action):
     except services.SurveyError as error:
         return HttpResponseRedirect(f"{reverse('studio:survey-detail', args=[slug])}?error={error}")
     return _detail(slug)
+
+
+@staff_required
+@never_cache
+@require_http_methods(["GET", "HEAD", "POST"])
+def survey_preview(request, slug):
+    """The draft, drawn by the public take template, for staff only.
+
+    A POST runs the same server validation as the public page and redraws the
+    form with its errors, or with a "passed" note. It never stores anything:
+    no response, no draft change, no version.
+    """
+    survey = get_object_or_404(Survey, slug=slug)
+    draft = survey.draft_definition
+    preview = {"preview": True}
+    if not isinstance(draft, dict) or not draft.get("questions"):
+        return render_form(
+            request,
+            survey,
+            {"questions": []},
+            posted=None,
+            errors={},
+            contact_error="",
+            preview_state="empty",
+            **preview,
+        )
+    problems = services.validate(draft)
+    if problems:
+        return render_form(
+            request,
+            survey,
+            {"questions": [], "intro": draft.get("intro", "")},
+            posted=None,
+            errors={},
+            contact_error="",
+            preview_state="invalid",
+            draft_problems=[{"field": "", "message": p} for p in problems],
+            **preview,
+        )
+    definition = resolve_definition(draft)
+    if request.method != "POST":
+        return render_form(
+            request, survey, definition, posted=None, errors={}, contact_error="", **preview
+        )
+    _answers, errors = clean_submission(definition, request.POST)
+    _email, contact_error = clean_contact(definition, request.POST)
+    return render_form(
+        request,
+        survey,
+        definition,
+        posted=request.POST,
+        errors=errors,
+        contact_error=contact_error,
+        preview_checked=not errors and not contact_error,
+        **preview,
+    )

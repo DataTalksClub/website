@@ -7,7 +7,7 @@ from django.db import transaction
 from django.db.models import Count, Max
 from django.utils import timezone
 
-from .definition import tally, validate_definition
+from .definition import resolve_definition, tally, validate_definition
 from .models import Survey, SurveyResponse, SurveyVersion
 
 validate = validate_definition
@@ -35,8 +35,9 @@ def publish(survey: Survey) -> SurveyVersion:
     if problems:
         raise SurveyError(problems[0])
     number = (survey.versions.aggregate(n=Max("number"))["n"] or 0) + 1
+    # Shared option lists (``options_source``) are frozen into the version here.
     version = SurveyVersion.objects.create(
-        survey=survey, number=number, definition=survey.draft_definition
+        survey=survey, number=number, definition=resolve_definition(survey.draft_definition)
     )
     survey.status = Survey.Status.OPEN
     survey.save(update_fields=["status", "updated_at"])

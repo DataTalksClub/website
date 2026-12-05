@@ -1,0 +1,103 @@
+"""A real browser can submit a survey, and the staff draft preview stores nothing.
+
+The Django test client sends no ``Origin`` header, so it cannot see what a
+browser does with the survey pages' referrer policy: under ``no-referrer`` the
+form posted with ``Origin: null`` and the CSRF check refused it. These tests
+submit through Chromium, choosing the country through the registration
+dropdown (``country_combobox.js``) the way a respondent would.
+"""
+
+import pytest
+from django.conf import settings
+from django.test import Client
+from django.urls import reverse
+from playwright.sync_api import Page, expect
+
+from accounts.studio_test_support import make_studio_user
+from surveys import services
+from surveys.models import Survey, SurveyResponse, SurveyVersion
+
+pytestmark = [pytest.mark.core, pytest.mark.django_db(transaction=True)]
+
+DEFINITION = {
+    "intro": "Synthetic browser survey.",
+    "thanks": "Synthetic thanks.",
+    "questions": [
+        {
+            "id": "country",
+            "type": "single",
+            "prompt": "Where do you live?",
+            "required": True,
+            "options_source": "countries",
+        },
+        {
+            "id": "role",
+            "type": "single",
+            "prompt": "Role?",
+            "options": [{"value": "ds", "label": "DS"}, {"value": "other", "label": "Other"}],
+        },
+    ],
+}
+
+
+def _choose_country(page: Page, typed: str, option: str) -> None:
+    field = page.locator("[data-country-combobox-input]")
+    field.click()
+    field.fill(typed)
+    page.locator("[data-country-combobox-panel]").get_by_text(option, exact=True).click()
+    expect(field).to_have_value(option)
+
+
+def _dismiss_consent(page: Page) -> None:
+    button = page.get_by_role("button", name="Keep analytics off")
+    if button.count():
+        button.first.click()
+
+
+def test_respondent_submits_through_the_browser(page: Page, live_server) -> None:
+    survey = services.create_survey(slug="browser-survey", title="Browser survey")
+    services.save_draft(survey, DEFINITION)
+    services.publish(survey)
+
+    page.goto(f"{live_server.url}{reverse('surveys:take', args=['browser-survey'])}")
+    _dismiss_consent(page)
+    _choose_country(page, "Germ", "Germany")
+    page.get_by_label("DS").check()
+    page.get_by_role("button", name="Submit answers").click()
+
+    expect(page.get_by_text("Synthetic thanks.")).to_be_visible()
+    assert SurveyResponse.objects.get().answers == {"country": "Germany", "role": "ds"}
+
+
+def test_staff_preview_checks_answers_in_the_browser_and_stores_nothing(
+    page: Page, live_server
+) -> None:
+    survey = services.create_survey(slug="browser-draft", title="Browser draft")
+    services.save_draft(survey, DEFINITION)
+    staff = make_studio_user(username="browser-staff", roles=("site_admin",))
+    client = Client()
+    client.force_login(staff)
+    page.context.add_cookies(
+        [
+            {
+                "name": settings.SESSION_COOKIE_NAME,
+                "value": client.cookies[settings.SESSION_COOKIE_NAME].value,
+                "url": live_server.url,
+            }
+        ]
+    )
+
+    page.goto(f"{live_server.url}{reverse('studio:survey-preview', args=['browser-draft'])}")
+    _dismiss_consent(page)
+    page.get_by_role("button", name="Check answers").click()
+    expect(page.get_by_text("Check the highlighted questions")).to_be_visible()
+
+    _choose_country(page, "Bra", "Brazil")
+    page.get_by_role("button", name="Check answers").click()
+    expect(page.get_by_text("Every answer passed validation")).to_be_visible()
+
+    assert SurveyResponse.objects.count() == 0
+    assert SurveyVersion.objects.count() == 0
+    assert Survey.objects.get().status == Survey.Status.DRAFT
+    public = page.request.get(f"{live_server.url}/surveys/browser-draft/")
+    assert public.status == 404

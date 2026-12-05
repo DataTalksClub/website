@@ -1,75 +1,122 @@
 {% extends "public/text_page.html" %}
+{% load static %}
 {% comment %}
   Public survey page. Primary goal: finish and submit. One primary action (Submit).
   No account, no third-party script; branching is progressive enhancement over a
   server that validates every answer itself.
+
+  Staff preview (Studio > Surveys > Preview draft) renders this same template
+  with ``preview=True``: the action re-validates and redraws, it never stores a
+  response. ``preview_state`` is "empty" or "invalid" when the draft cannot be
+  drawn yet.
+
+  Field markup is the shared form partials in core/templates/forms/ (required
+  mark, option row, field error, error summary, country dropdown), the same ones
+  registration and homework draw. A question with ``options_source: countries``
+  is the registration country dropdown: same input, hooks, script and panel.
 {% endcomment %}
-{% block document_title %}<title>{{ survey.title }} · DataTalks.Club</title>{% endblock %}
+{% block document_title %}<title>{% if preview %}Preview · {% endif %}{{ survey.title }} · DataTalks.Club</title>{% endblock %}
 {% block robots %}<meta name="robots" content="noindex">{% endblock %}
 {% block title %}{{ survey.title }}{% endblock %}
 {% block lede %}{{ definition.intro }}{% endblock %}
 {% block page_styles %}
-<style>
+  /* Rendered inside the parent's style element: CSS only, no style tags. */
   .cmp-form fieldset.survey-q { border: 0; padding: 0; margin: 0 0 var(--space-6); min-width: 0; }
+  .cmp-form .survey-q { margin: 0 0 var(--space-6); }
   .survey-q[hidden] { display: none; }
-  .cmp-form .survey-q legend, .cmp-form .survey-q .field-label { font-weight: 600; margin-bottom: var(--space-2); padding: 0; }
+  .cmp-form .survey-q legend, .cmp-form .survey-q > .field-label { display: block; font-weight: 600; margin-bottom: var(--space-2); padding: 0; }
   .survey-scale { display: flex; flex-wrap: wrap; gap: var(--space-2); }
   .survey-scale .form-check { min-width: 2.75rem; }
-</style>
+  .survey-preview-notice { margin-bottom: var(--space-6); }
+  {% if country_options %}{% include "forms/_country_combobox_styles.html" %}{% endif %}
+{% endblock %}
+{% block notice %}
+  {% if preview %}
+    {% url 'studio:survey-detail' survey.slug as studio_url %}
+    <div class="survey-preview-notice">
+      {% if preview_checked %}
+        {% include "core/_callout.html" with tone="info" role="status" title="Every answer passed validation" before_link="Preview only: nothing was saved. " link_url=studio_url link_label="Back to the draft" after_link="." %}
+      {% else %}
+        {% include "core/_callout.html" with tone="attention" title="Staff preview of the draft" before_link="Nothing entered here is saved, and the public link stays a 404 until you publish. " link_url=studio_url link_label="Back to the draft" after_link="." %}
+      {% endif %}
+    </div>
+  {% endif %}
 {% endblock %}
 {% block content %}
+{% if preview_state == "empty" %}
+  {% include "core/_callout.html" with tone="info" title="This draft has no questions yet" message="Add questions to the draft definition in Studio, then preview it again." %}
+{% elif preview_state == "invalid" %}
+  {% include "forms/_error_summary.html" with heading_id="survey-draft-problems" title="Fix the draft before it can be previewed" items=draft_problems %}
+{% else %}
 <form method="post" class="cmp-form" novalidate id="survey-form">
   {% csrf_token %}
-  {% if not editing %}<input type="hidden" name="submission_token" value="{{ token }}">{% endif %}
-  {% if errors or contact_error %}
-    <section class="a11y-error-summary" role="alert" aria-labelledby="survey-errors" tabindex="-1" data-focus-error-summary>
-      <h2 id="survey-errors">Check the highlighted questions</h2>
-      <ul>{% for q in questions %}{% if q.error %}<li><a href="#{{ q.field }}-group">{{ q.prompt }}: {{ q.error }}</a></li>{% endif %}{% endfor %}</ul>
-    </section>
+  {% if not editing and not preview %}<input type="hidden" name="submission_token" value="{{ token }}">{% endif %}
+  {% if error_items %}
+    {% include "forms/_error_summary.html" with heading_id="survey-errors" title="Check the highlighted questions" items=error_items %}
   {% endif %}
   <p class="fineprint"><span class="a11y-required" aria-hidden="true">*</span> Required. {% if editing %}You are editing your own answers. Keep this page's link private.{% else %}We do not ask who you are and do not store your IP address with your answers. No account or email is needed.{% endif %}</p>
   {% for q in questions %}
-    <fieldset class="survey-q" style="border:0;padding:0;margin:0 0 var(--space-6);min-width:0" id="{{ q.field }}-group"{% if q.show_if %} data-show-if="q_{{ q.show_if.question }}" data-show-values="{{ q.show_if.equals|join:'|' }}"{% endif %}{% if not q.visible %} hidden{% endif %}>
-      <legend>{{ q.prompt }}{% if q.required %} <span class="a11y-required" aria-hidden="true">*</span><span class="sr-only">(required)</span>{% endif %}</legend>
+    {% if q.country %}
+      <div class="survey-q field" id="{{ q.field }}-group"{% if q.show_if %} data-show-if="q_{{ q.show_if.question }}" data-show-values="{{ q.show_if.equals|join:'|' }}"{% endif %}{% if not q.visible %} hidden{% endif %}>
+        <label class="field-label" for="{{ q.field }}">{{ q.prompt }}{% if q.required %} {% include "forms/_required_mark.html" %}{% endif %}</label>
+        {% if q.help %}<p class="field-hint">{{ q.help }}</p>{% endif %}
+        {% comment %}The design system's .field is a grid, which would pin the absolute panel to the field's top; the plain wrapper keeps it under the input.{% endcomment %}
+        <div class="country-combobox-field">
+          {{ q.country_input }}
+          {% include "forms/_country_combobox.html" %}
+        </div>
+        {% if q.error %}{% include "forms/_field_error.html" with error_id=q.field|add:"-error" message=q.error %}{% endif %}
+      </div>
+    {% else %}
+    <fieldset class="survey-q" id="{{ q.field }}-group"{% if q.show_if %} data-show-if="q_{{ q.show_if.question }}" data-show-values="{{ q.show_if.equals|join:'|' }}"{% endif %}{% if not q.visible %} hidden{% endif %}>
+      <legend>{{ q.prompt }}{% if q.required %} {% include "forms/_required_mark.html" %}{% endif %}</legend>
       {% if q.max_choices %}<p class="field-hint">Choose up to {{ q.max_choices }}.</p>{% endif %}
       {% if q.help %}<p class="field-hint">{{ q.help }}</p>{% endif %}
       {% if q.type == "single" or q.type == "multiple" %}
+        {% with name=q.field id_prefix="" label_prefix="label-" group=q.field row_class="" %}
+        {% if q.type == "single" %}{% firstof "radio" as type %}{% else %}{% firstof "checkbox" as type %}{% endif %}
         {% for o in q.options %}
-          <div class="form-check">
-            <input class="form-check-input" type="{% if q.type == 'single' %}radio{% else %}checkbox{% endif %}" id="{{ q.field }}-{{ forloop.counter }}" name="{{ q.field }}" value="{{ o.value }}"{% if o.value in q.selected %} checked{% endif %}>
-            <label class="form-check-label" for="{{ q.field }}-{{ forloop.counter }}">{{ o.label }}</label>
-          </div>
+          {% with value=o.value label=o.label index=forloop.counter %}
+            {% if o.value in q.selected %}{% include "forms/_choice_row.html" with checked=True %}{% else %}{% include "forms/_choice_row.html" with checked=False %}{% endif %}
+          {% endwith %}
         {% endfor %}
+        {% endwith %}
       {% elif q.type == "scale" %}
         <div class="survey-scale">
+          {% with type="radio" name=q.field id_prefix="" label_prefix="label-" group=q.field row_class="" %}
           {% for n in q.scale_values %}
-            <div class="form-check">
-              <input class="form-check-input" type="radio" id="{{ q.field }}-{{ n }}" name="{{ q.field }}" value="{{ n }}"{% if q.value == n|stringformat:"d" %} checked{% endif %}>
-              <label class="form-check-label" for="{{ q.field }}-{{ n }}">{{ n }}</label>
-            </div>
+            {% with value=n label=n index=n %}
+              {% if q.value == n|stringformat:"d" %}{% include "forms/_choice_row.html" with checked=True %}{% else %}{% include "forms/_choice_row.html" with checked=False %}{% endif %}
+            {% endwith %}
           {% endfor %}
+          {% endwith %}
         </div>
         {% if q.labels %}<p class="field-hint">{{ q.labels.0 }} → {{ q.labels.1 }}</p>{% endif %}
       {% elif q.type == "long_text" %}
-        <textarea class="field-input{% if q.error %} is-invalid{% endif %}" id="{{ q.field }}" name="{{ q.field }}" rows="4" maxlength="4000" aria-label="{{ q.prompt }}">{{ q.value }}</textarea>
+        <textarea class="field-input{% if q.error %} is-invalid{% endif %}" id="{{ q.field }}" name="{{ q.field }}" rows="4" maxlength="4000" aria-label="{{ q.prompt }}"{% if q.error %} aria-invalid="true" aria-errormessage="{{ q.field }}-error"{% endif %}>{{ q.value }}</textarea>
       {% elif q.type == "number" %}
-        <input class="field-input{% if q.error %} is-invalid{% endif %}" id="{{ q.field }}" name="{{ q.field }}" type="text" inputmode="numeric" value="{{ q.value }}" aria-label="{{ q.prompt }}">
+        <input class="field-input{% if q.error %} is-invalid{% endif %}" id="{{ q.field }}" name="{{ q.field }}" type="text" inputmode="numeric" value="{{ q.value }}" aria-label="{{ q.prompt }}"{% if q.error %} aria-invalid="true" aria-errormessage="{{ q.field }}-error"{% endif %}>
       {% else %}
-        <input class="field-input{% if q.error %} is-invalid{% endif %}" id="{{ q.field }}" name="{{ q.field }}" type="text" maxlength="300" value="{{ q.value }}" aria-label="{{ q.prompt }}">
+        <input class="field-input{% if q.error %} is-invalid{% endif %}" id="{{ q.field }}" name="{{ q.field }}" type="text" maxlength="300" value="{{ q.value }}" aria-label="{{ q.prompt }}"{% if q.error %} aria-invalid="true" aria-errormessage="{{ q.field }}-error"{% endif %}>
       {% endif %}
-      {% if q.error %}<p class="a11y-error"><span class="sr-only">Error:</span> {{ q.error }}</p>{% endif %}
+      {% if q.error %}{% include "forms/_field_error.html" with error_id=q.field|add:"-error" message=q.error %}{% endif %}
     </fieldset>
+    {% endif %}
   {% endfor %}
   {% if contact %}
     <div class="field">
       <label class="field-label" for="contact_email">{{ contact.label|default:"Email (optional)" }}</label>
       <p class="field-hint" id="contact-hint">Optional. Used only for this purpose: {% if contact.purpose == "raffle" %}the prize draw{% else %}sending you the results once{% endif %}. Never shown publicly and never added to a mailing list.</p>
-      <input class="field-input{% if contact_error %} is-invalid{% endif %}" id="contact_email" name="contact_email" type="email" autocomplete="email" aria-describedby="contact-hint" value="{{ contact_value }}">
-      {% if contact_error %}<p class="a11y-error"><span class="sr-only">Error:</span> {{ contact_error }}</p>{% endif %}
+      <input class="field-input{% if contact_error %} is-invalid{% endif %}" id="contact_email" name="contact_email" type="email" autocomplete="email" aria-describedby="contact-hint{% if contact_error %} contact_email-error{% endif %}" value="{{ contact_value }}"{% if contact_error %} aria-invalid="true" aria-errormessage="contact_email-error"{% endif %}>
+      {% if contact_error %}{% include "forms/_field_error.html" with error_id="contact_email-error" message=contact_error %}{% endif %}
     </div>
   {% endif %}
-  <div class="cmp-form-actions"><button type="submit" class="cta cta-primary interactive-lift">{% if editing %}Save changes{% else %}Submit answers{% endif %}</button></div>
+  <div class="cmp-form-actions"><button type="submit" class="cta cta-primary interactive-lift">{% if preview %}Check answers{% elif editing %}Save changes{% else %}Submit answers{% endif %}</button></div>
 </form>
+{% endif %}
+{% endblock %}
+{% block page_scripts %}
+{% if country_options %}<script src="{% static 'country_combobox.js' %}"></script>{% endif %}
 <script>
 (function () {
   var form = document.getElementById("survey-form");

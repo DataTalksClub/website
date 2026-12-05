@@ -10,6 +10,14 @@ A definition is plain JSON::
 Types: single, multiple, text, long_text, scale, number. ``show_if`` may only
 refer to an earlier single/multiple question, so branching is acyclic.
 Answers to hidden questions are discarded, never stored.
+
+A single question may take its options from a shared site list instead of
+listing them: ``{"type": "single", "options_source": "countries"}`` is the
+site's one country list (``core.countries.ordered_countries()``, the order the
+registration form uses) and renders as the registration country dropdown. The
+draft keeps only the reference; ``resolve_definition`` fills the options in, and
+publishing freezes the resolved options into the version, so a published
+version never changes under its responses.
 """
 
 import re
@@ -23,12 +31,44 @@ MAX_OPTIONS = 60
 MAX_TEXT = 300
 MAX_LONG_TEXT = 4000
 _ID = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
+COUNTRIES_SOURCE = "countries"
+OPTION_SOURCES = (COUNTRIES_SOURCE,)
+
+
+def _source_options(source: str) -> list[dict[str, str]]:
+    from core.countries import ordered_countries
+
+    return [{"value": country, "label": country} for country in ordered_countries()]
+
+
+def resolve_definition(definition: Any) -> Any:
+    """Copy of ``definition`` with every ``options_source`` filled in from its list.
+
+    Anything malformed is returned untouched for ``validate_definition`` to report.
+    """
+    if not isinstance(definition, dict) or not isinstance(definition.get("questions"), list):
+        return definition
+    questions = []
+    for question in definition["questions"]:
+        if (
+            isinstance(question, dict)
+            and question.get("type") == "single"
+            and question.get("options_source") in OPTION_SOURCES
+        ):
+            question = {**question, "options": _source_options(question["options_source"])}
+        questions.append(question)
+    return {**definition, "questions": questions}
+
+
+def is_country_question(question: Mapping[str, Any]) -> bool:
+    return question.get("options_source") == COUNTRIES_SOURCE
 
 
 def validate_definition(definition: Any) -> list[str]:
     """Return human-readable problems; an empty list means publishable."""
     if not isinstance(definition, dict):
         return ["The definition must be a JSON object."]
+    definition = resolve_definition(definition)
     problems: list[str] = []
     questions = definition.get("questions")
     if not isinstance(questions, list) or not questions:
@@ -53,6 +93,12 @@ def validate_definition(definition: Any) -> list[str]:
             problems.append(f"{label}: type must be one of {', '.join(QUESTION_TYPES)}.")
         if not str(question.get("prompt", "")).strip():
             problems.append(f"{label}: prompt is required.")
+        source = question.get("options_source")
+        if source is not None and (qtype != "single" or source not in OPTION_SOURCES):
+            problems.append(
+                f"{label}: options_source must be one of {', '.join(OPTION_SOURCES)}"
+                " on a single question."
+            )
         if qtype in CHOICE_TYPES:
             options = question.get("options")
             values = (
@@ -62,7 +108,7 @@ def validate_definition(definition: Any) -> list[str]:
             )
             if (
                 not isinstance(options, list)
-                or not 1 <= len(options) <= MAX_OPTIONS
+                or not 1 <= len(options) <= (len(options) if source else MAX_OPTIONS)
                 or len(values) != len(options)
                 or not all(isinstance(v, str) and v for v in values)
                 or len(set(values)) != len(values)
@@ -150,6 +196,13 @@ def _clean_value(question: Mapping[str, Any], qtype: str, raw: Any) -> tuple[Any
         text = raw.strip()
         limit = MAX_TEXT if qtype == "text" else MAX_LONG_TEXT
         return (text, "") if len(text) <= limit else (None, f"Use at most {limit} characters.")
+    if qtype == "single" and is_country_question(question):
+        # The registration form's rule and message: a typed value must be a listed
+        # country. The list is the one frozen into this version (resolve_definition).
+        country = raw.strip()
+        if not country or country in {o["value"] for o in question["options"]}:
+            return country, ""
+        return None, "Select a valid country."
     if qtype == "single":
         values = {o["value"] for o in question["options"]}
         return (raw, "") if raw in values or not raw else (None, "Choose one of the options.")

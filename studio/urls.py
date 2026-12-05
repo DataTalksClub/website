@@ -18,6 +18,7 @@ urlpatterns = [
     path("slack/joins/", slack_views.report, name="slack-report"),
     path("surveys/", survey_views.survey_list, name="survey-list"),
     path("surveys/<slug:slug>/", survey_views.survey_detail, name="survey-detail"),
+    path("surveys/<slug:slug>/preview/", survey_views.survey_preview, name="survey-preview"),
     path(
         "surveys/<slug:slug>/<slug:action>/",
         survey_views.survey_action,

@@ -13,18 +13,47 @@ from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
+from core.countries import country_combobox_widget
+
 from . import services
-from .definition import clean_contact, clean_submission, is_visible, tally
+from .definition import clean_contact, clean_submission, is_country_question, is_visible, tally
 from .models import Survey
 
 PUBLIC_MIN_COUNT = 5
 
 
 def _private(response: HttpResponse) -> HttpResponse:
-    """Pages that carry or are reached by a private link must not leak it onward."""
-    response["Referrer-Policy"] = "no-referrer"
+    """Pages that carry or are reached by a private link must not leak it onward.
+
+    ``strict-origin`` sends at most the bare origin, never the path that holds the
+    edit token. Not ``no-referrer``: under it a browser posts the page's own form
+    with ``Origin: null``, which Django's CSRF origin check refuses (403), so the
+    form could not be submitted from a real browser.
+    """
+    response["Referrer-Policy"] = "strict-origin"
     response["X-Robots-Tag"] = "noindex"
     return response
+
+
+def _country_input(question, key, value, error):
+    """The registration country dropdown's input, with the same ARIA wiring.
+
+    The widget is ``core.countries.country_combobox_widget()`` and the
+    relationships mirror ``{% accessible_widget %}``, so the input registration
+    renders and this one differ only in name, id and value.
+    """
+    attrs: dict[str, str | bool] = {"id": key}
+    if error:
+        attrs.update(
+            {
+                "aria-describedby": f"{key}-error",
+                "aria-invalid": "true",
+                "aria-errormessage": f"{key}-error",
+            }
+        )
+    if question.get("required"):
+        attrs["required"] = True
+    return country_combobox_widget().render(key, value, attrs=attrs)
 
 
 def _form_questions(definition, posted, errors):
@@ -38,13 +67,17 @@ def _form_questions(definition, posted, errors):
         else:
             selected = {posted.get(key, "")} if posted is not None else set()
         value = "" if posted is None else posted.get(key, "")
+        error = errors.get(question["id"], "")
+        country = is_country_question(question)
         rows.append(
             {
                 **question,
                 "field": key,
                 "value": value,
                 "selected": selected,
-                "error": errors.get(question["id"], ""),
+                "error": error,
+                "country": country,
+                "country_input": _country_input(question, key, value, error) if country else "",
                 "scale_values": list(range(question.get("min", 1), question.get("max", 5) + 1))
                 if question["type"] == "scale"
                 else [],
@@ -54,6 +87,17 @@ def _form_questions(definition, posted, errors):
         if posted is not None and selected - {""}:
             answers[question["id"]] = sorted(selected - {""})
     return rows
+
+
+def _error_items(questions, contact_error):
+    items = [
+        {"field": f"{q['field']}-group", "message": f"{q['prompt']}: {q['error']}"}
+        for q in questions
+        if q["error"]
+    ]
+    if contact_error:
+        items.append({"field": "contact_email", "message": contact_error})
+    return items
 
 
 def _prefill(definition, response) -> QueryDict:
@@ -71,15 +115,23 @@ def _prefill(definition, response) -> QueryDict:
     return posted
 
 
-def _render_form(request, survey, definition, *, posted, errors, contact_error, **extra):
+def render_form(request, survey, definition, *, posted, errors, contact_error, **extra):
+    """The take template, for a respondent (take, edit) or for staff (preview)."""
+    questions = _form_questions(definition, posted, errors)
     context = {
         "survey": survey,
         "definition": definition,
-        "questions": _form_questions(definition, posted, errors),
+        "questions": questions,
         "errors": errors,
+        "error_items": _error_items(questions, contact_error),
         "contact": definition.get("contact"),
         "contact_value": posted.get("contact_email", "") if posted is not None else "",
         "contact_error": contact_error,
+        # The version's frozen country list: what the dropdown offers is exactly
+        # what the server accepts (equal to ordered_countries() when published).
+        "country_options": next(
+            ([o["value"] for o in q["options"]] for q in questions if q["country"]), None
+        ),
         **extra,
     }
     status = 400 if errors or contact_error else 200
@@ -97,7 +149,7 @@ def take(request, slug):
         return render(request, "surveys/closed.html", {"survey": survey})
     definition = version.definition
     if request.method != "POST":
-        return _render_form(
+        return render_form(
             request,
             survey,
             definition,
@@ -114,7 +166,7 @@ def take(request, slug):
     answers, errors = clean_submission(definition, posted)
     email, contact_error = clean_contact(definition, posted)
     if errors or contact_error:
-        return _render_form(
+        return render_form(
             request,
             survey,
             definition,
@@ -170,7 +222,7 @@ def edit(request, slug, token):
         return _private(render(request, "surveys/closed.html", {"survey": survey}, status=status))
     definition = response.version.definition
     if request.method != "POST":
-        return _render_form(
+        return render_form(
             request,
             survey,
             definition,
@@ -182,7 +234,7 @@ def edit(request, slug, token):
     answers, errors = clean_submission(definition, request.POST)
     email, contact_error = clean_contact(definition, request.POST)
     if errors or contact_error:
-        return _render_form(
+        return render_form(
             request,
             survey,
             definition,

@@ -201,7 +201,7 @@ class EditLinkTests(TestCase):
     def test_guest_without_email_gets_link_and_can_edit_once_counted(self):
         page, path = self.submit()
         self.assertContains(page, "Referrer-Policy", count=0)
-        self.assertEqual(page["Referrer-Policy"], "no-referrer")
+        self.assertEqual(page["Referrer-Policy"], "strict-origin")
         original = SurveyResponse.objects.get()
         self.assertEqual(original.contact_email, "")
         self.assertIsNone(original.updated_at)

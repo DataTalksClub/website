@@ -2649,3 +2649,26 @@ how many populated cells were omitted. Refusals are condition codes:
 `source_schema_changed`, `row_count_mismatch`, `email_cell_count_mismatch`,
 `published_definition_differs`, `reconciliation_failed`. The column kinds are registered
 in `scripts/prod/community_surveys/schema.py`; multi-select cells are split on `", "`.
+
+### Loading the next edition's draft (`load_survey_draft`)
+
+A reviewed, not-yet-public definition (for 2026:
+`~/prod/community-surveys/draft-2026-definition.json`, mode 0600, never copied into the
+repository) reaches the production container on stdin and lands only in
+`Survey.draft_definition` of an unpublished survey. It never publishes, so the public URL
+stays a 404 and no response can be collected; staff check it at
+`/studio/surveys/<slug>/preview/`, which draws the public take template and stores nothing.
+
+```
+uv run --no-sync ssh contabo-a 'sudo docker exec -i <production-web> python manage.py \
+    load_survey_draft - --slug community-survey-2026 --edition 2026 \
+    --title "DataTalks.Club community survey 2026" [--apply --allow-production-write]' \
+    < ~/prod/community-surveys/draft-2026-definition.json
+```
+
+Dry-run is the default. The report is counts and an outcome only: `create`,
+`fill_empty_draft`, `unchanged`, `kept_staff_edits` (a draft staff changed in Studio is
+never overwritten unless `--replace-draft` is given) or a refusal (`definition_invalid`,
+`survey_already_published`). A country question is `{"type": "single",
+"options_source": "countries"}`: it renders as the registration country dropdown, and
+publishing freezes the resolved list into the version.
