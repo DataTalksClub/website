@@ -128,6 +128,20 @@ def _load_structured(path: Path) -> dict[str, dict[str, Any]]:
     return keyed
 
 
+#: Owners whose repositories are never a learner's project: the course
+#: repositories, the course platform, and private internal repositories such
+#: as ``zoomcamp-scoring`` (which a placeholder link once put in front of the
+#: enrichment run, and whose private README it then summarised).
+INTERNAL_OWNERS = frozenset({"datatalksclub"})
+
+
+def _is_excluded(row: dict[str, Any]) -> bool:
+    """Internal-owner or private repositories are never imported."""
+
+    owner = str(row["repo"]).split("/", 1)[0].strip().lower()
+    return owner in INTERNAL_OWNERS or row.get("private") is True
+
+
 def _row_values(row: dict[str, Any]) -> dict[str, Any]:
     values: dict[str, Any] = {}
     for field, key in FIELD_MAP:
@@ -157,11 +171,23 @@ def run(
     enrichment_rows = _load_enrichment(enrichment_source or REVIEWED_ENRICHMENT_PATH)
     structured_rows = _load_structured(structured_source or REVIEWED_STRUCTURED_PATH)
 
+    excluded = {
+        repo for repo, row in {**structured_rows, **enrichment_rows}.items() if _is_excluded(row)
+    }
+    enrichment_rows = {repo: row for repo, row in enrichment_rows.items() if repo not in excluded}
+    structured_rows = {repo: row for repo, row in structured_rows.items() if repo not in excluded}
+
     unmatched = sorted(set(structured_rows) - set(enrichment_rows))
     if unmatched:
         raise ProjectRepoEnrichmentImportFailure("structured_without_enrichment_row")
 
     existing = {row.repo_lower: row for row in ProjectRepoEnrichment.objects.all()}
+    # A row an earlier import wrote for an excluded repository is removed.
+    stale_excluded = [
+        row.pk
+        for repo_lower, row in existing.items()
+        if repo_lower.split("/", 1)[0] in INTERNAL_OWNERS or repo_lower in excluded
+    ]
     creates: list[ProjectRepoEnrichment] = []
     updates: list[tuple[ProjectRepoEnrichment, dict[str, Any]]] = []
     unchanged = 0
@@ -206,6 +232,10 @@ def run(
             "updated": len(updates),
             "unchanged": unchanged,
         },
+        "internal_or_private": {
+            "skipped": len(excluded),
+            "removed": len(stale_excluded),
+        },
         "structured": {
             "total": len(structured_rows),
             "created": structured_creates,
@@ -217,6 +247,7 @@ def run(
         return report
 
     with transaction.atomic():
+        ProjectRepoEnrichment.objects.filter(pk__in=stale_excluded).delete()
         ProjectRepoEnrichment.objects.bulk_create(creates, batch_size=500)
         for current, changed in updates:
             for field, value in changed.items():

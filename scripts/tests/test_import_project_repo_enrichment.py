@@ -171,6 +171,31 @@ class ProjectRepoEnrichmentImportTests(TestCase):
         self.assertEqual(report["enrichment"]["created"], 3)
         self.assertEqual(ProjectRepoEnrichment.objects.count(), 0)
 
+    def test_internal_and_private_repositories_are_never_imported(self) -> None:
+        internal = {"repo": "DataTalksClub/zoomcamp-scoring", "availability": "live",
+                    "card_summary": "Internal scripts."}
+        private = {"repo": "carol/private-thing", "availability": "live", "private": True}
+        self._write(self.enrichment_source, [*ENRICHMENT_ROWS, internal, private])
+        self._write(
+            self.structured_source,
+            [*STRUCTURED_ROWS, {"repo": "datatalksclub/zoomcamp-scoring",
+                                "schema": "course-structured-v1"}],
+        )
+        ProjectRepoEnrichment.objects.create(
+            repo="DataTalksClub/zoomcamp-scoring", repo_lower="datatalksclub/zoomcamp-scoring"
+        )
+
+        report = self._run()
+
+        self.assertEqual(report["internal_or_private"], {"skipped": 2, "removed": 1})
+        self.assertFalse(
+            ProjectRepoEnrichment.objects.filter(repo_lower__startswith="datatalksclub/").exists()
+        )
+        self.assertFalse(
+            ProjectRepoEnrichment.objects.filter(repo_lower="carol/private-thing").exists()
+        )
+        self.assertEqual(ProjectRepoEnrichment.objects.count(), 3)
+
     def test_a_structured_record_without_an_enrichment_row_is_refused(self) -> None:
         self._write(
             self.structured_source,
