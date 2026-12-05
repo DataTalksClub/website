@@ -34,6 +34,8 @@ CONTROL_CLASSES = {
 TEXT_LINK_BUTTON_CLASSES = {
     "site-footer-legal-control",
     "nav-group-toggle",
+    # The account menu's Dark mode row is a menu item like its link siblings.
+    "user-menu-theme-toggle",
     "home-graph-link",
     "guest-card-more",
     "episode-topics-more",
