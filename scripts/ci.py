@@ -50,8 +50,6 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/wrapped_statistics/share.py",
     "courses/tests/test_wrapped_share.py",
     "accounts/tests/test_unconfigured_provider.py",
-    "scripts/cutover_preflight.py",
-    "scripts/tests/test_cutover_preflight.py",
     # Certificates intake aa1a414f: per-course templates and generation.
     "courses/admin/certificate.py",
     "courses/certificate_capabilities.py",
@@ -313,12 +311,10 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     # Intake 1a849b81: the banner generator that renders the event banners and
     # the wiki OG image in the site design system.
     "scripts/banners/render.py",
-    "scripts/cutover_parity_crawl.py",
     # Issue #515: the one-time Astro Academy to content-repository converter.
     "scripts/convert_academy_source.py",
     # Intake 09a9a574: builds the four full-syllabus PDFs the signup backend mails.
     "scripts/build_academy_syllabus_pdfs.py",
-    "scripts/tests/test_cutover_parity_crawl.py",
     # Owner request: no account entrance dead-ends whatever the sign-in
     # configuration (account-entry state, the no-provider system check).
     "accounts/account_entry.py",
