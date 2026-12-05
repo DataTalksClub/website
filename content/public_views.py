@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections.abc import Iterable
 from dataclasses import replace
 from datetime import timedelta
 from functools import wraps
@@ -90,6 +91,7 @@ from .podcast_content import (
 from .podcast_hub import (
     HUB_LISTEN_ORDER,
     episode_date,
+    event_episodes,
     event_index,
     guest_cards,
     hub_episodes,
@@ -492,6 +494,22 @@ def events_past(request: HttpRequest) -> HttpResponse:
     return _render_events(request, past=True, pagination=pagination, groups=groups)
 
 
+def _with_episodes(events: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Each past podcast event with the published episode it recorded, if any.
+
+    One index (``content.podcast_hub.event_episodes``) serves a whole page of
+    cards; an event still to come never links an episode.
+    """
+
+    episodes = event_episodes()
+    return [
+        {**event, "episode": episodes.get(str(event.get("identity_id", "")))}
+        if event.get("has_started")
+        else event
+        for event in events
+    ]
+
+
 def _render_events(
     request: HttpRequest,
     *,
@@ -504,7 +522,7 @@ def _render_events(
     upcoming_groups = groups.upcoming_groups or event_date_groups(list(groups.upcoming))
     if past:
         assert pagination is not None
-        timeline_groups = event_date_groups(list(pagination.items), descending=True)
+        timeline_groups = event_date_groups(_with_episodes(pagination.items), descending=True)
         canonical_path = pagination.canonical_path
         title = pagination_title("Past events", pagination.page_number)
         extra_context = _pagination_context(pagination)
@@ -589,6 +607,8 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
         event_state = "upcoming"
     else:
         event_state = ""
+    # A past podcast's next step is the published episode it recorded.
+    episode = event_episodes().get(str(identity.content_id)) if event_state == "past" else None
     entity = {
         "@type": "Event",
         "url": _canonical(canonical_detail_path(identity.content_id)),
@@ -724,6 +744,7 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
             # speaker has one; otherwise the side column's list is the credit.
             "speaker_bios": any(speaker.get("bio_blocks") for speaker in event["speakers"]),
             "event_state": event_state,
+            "episode": episode,
             "viewer_registered": viewer_registered,
             "zoom_join_url": zoom_join_url,
             "inline_login_providers": inline_login_providers,

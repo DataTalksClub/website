@@ -261,7 +261,8 @@
          register in one click" first and the one-off email form one click
          behind it (shown outright without JS).  One soft 1px edge and no
          offset shadow.  Inputs take the system's --border-field. */
-      .event-register {
+      .event-register,
+      .event-episode {
         background: var(--card);
         border: var(--border-soft);
         border-radius: var(--radius-card);
@@ -325,8 +326,25 @@
         overflow-wrap: anywhere;
       }
 
-      .event-register .cta.event-register-submit {
+      .event-register .cta.event-register-submit,
+      .event-episode .cta {
         width: 100%;
+      }
+
+      /* A past podcast's episode card: the registration card's frame, with
+         the episode it recorded and one way to it. */
+      .event-episode-number {
+        color: var(--muted);
+        font-size: 0.9rem;
+        font-weight: 600;
+        margin: 0;
+      }
+
+      .event-episode-title {
+        color: var(--ink);
+        font-weight: 700;
+        margin: 0;
+        text-wrap: pretty;
       }
 
       .event-register .cta:disabled {
@@ -777,6 +795,24 @@
                 empty copy of it.  The registered count is a fact row in the header, for
                 upcoming and past events alike, never part of this card.
               {% endcomment %}
+              {% comment %}
+                A past podcast whose episode is published: the episode page is
+                the page's next step, in the place registration takes before
+                the event (`content.podcast_hub.event_episodes`).
+              {% endcomment %}
+              {% if episode %}
+                <section class="event-episode" aria-labelledby="event-episode-heading">
+                  <div class="event-register-head">
+                    <h2 id="event-episode-heading">Podcast episode</h2>
+                  </div>
+                  <div class="event-register-body">
+                    <p class="event-episode-number">Season {{ episode.season }} · Episode {{ episode.episode }}</p>
+                    <p class="event-episode-title">{{ episode.title }}</p>
+                    <a class="cta cta-primary cta-compact interactive-lift" href="{{ episode.public_path }}">Listen to the episode</a>
+                  </div>
+                </section>
+              {% endif %}
+
               {% with registered=request.GET.registered %}
               {% if event_state == "upcoming" or registered == "closed" %}
                 <section

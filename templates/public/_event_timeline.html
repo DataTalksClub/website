@@ -4,7 +4,9 @@
   "Monday, 2025", or "Tomorrow" over "Nov 30 · Mon"), and the soft
   `.event-item` card beside it carries the start clock, the title, the
   speakers, the kind ("Workshop · Recording on YouTube" / "· Live online"),
-  the registered count, the sponsors and the event's square banner.  /events
+  a past podcast's "Listen to the episode" link (when the view hands the event
+  an `episode`, see `content.public_views._with_episodes`), the registered
+  count, the sponsors and the event's square banner.  /events
   and a person's profile both draw it, so the card cannot drift between them.
 
   `groups` is a sequence of `content.event_content.EventDateGroup` whose events
@@ -89,6 +91,29 @@
                     {% endif %}
                   </span>
                 </li>
+                {% if event.has_started and event.episode %}
+                  {% comment %}
+                    A past podcast links the published episode it recorded
+                    (`content.podcast_hub.event_episodes`), drawn as the
+                    podcast cards draw their "Listen on" row.
+                  {% endcomment %}
+                  <li class="event-item-episode">
+                    {% spaceless %}
+                    <svg viewBox="0 0 16 16" aria-hidden="true">
+                      <path d="M2.5 10V8a5.5 5.5 0 0 1 11 0v2" fill="none" stroke="currentColor" stroke-width="1.5"/>
+                      <rect x="2" y="9" width="3" height="4.5" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/>
+                      <rect x="11" y="9" width="3" height="4.5" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/>
+                    </svg>
+                    {% endspaceless %}
+                    <span class="podcast-listen">
+                      {% spaceless %}
+                      <a href="{{ event.episode.public_path }}">
+                        Listen to the episode<span class="sr-only">: {{ event.episode.title }}</span>
+                      </a>
+                      {% endspaceless %}
+                    </span>
+                  </li>
+                {% endif %}
                 {% if event.registration_count %}
                   <li>
                     {% spaceless %}
