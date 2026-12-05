@@ -12,6 +12,7 @@ import httpx
 
 from dtc_cli.client import APIError, get_client
 from dtc_cli.config import (
+    DEFAULT_URL,
     ConfigError,
     clear_profile,
     profile_path,
@@ -55,7 +56,7 @@ def _poll_device_flow(base_url: str, label: str) -> str:
 
 
 @click.command("login")
-@click.option("--url", default=None, help="Target origin (default: https://prod.datatalks.club).")
+@click.option("--url", default=None, help=f"Target origin (default: {DEFAULT_URL}).")
 @click.option("--token-stdin", is_flag=True, help="Read bearer token from stdin.")
 @click.option("--label", default=None, help="Device label for browser approval.")
 def login_cmd(url: str | None, token_stdin: bool, label: str | None) -> None:

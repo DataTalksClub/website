@@ -9,10 +9,11 @@ from datetime import timedelta
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
-from django.test import Client, TestCase
+from django.test import Client, TestCase, override_settings
 from django.utils import timezone
 
 from accounts.studio_roles import set_single_studio_role, synchronize_studio_roles
+from core.configuration import set_operational_setting
 from management_auth.constants import DEFAULT_CREDENTIAL_LIFETIME, DIGEST_ALGORITHM, DIGEST_VERSION
 from management_auth.models import APICredential, APIPrincipal
 from management_auth.services import create_principal
@@ -79,7 +80,14 @@ class EventAdminAPITests(TestCase):
         self.auth_headers = {"Authorization": f"Bearer {self.token}"}
         self.client = Client()
 
+    @override_settings(CANONICAL_ORIGIN="https://prod.datatalks.club")
     def test_full_event_lifecycle_speakers_banner_registrants_and_reminders(self) -> None:
+        set_operational_setting(
+            key="site.origin.canonical",
+            value="https://datatalks.club/",
+            source="test",
+            expected_revision=0,
+        )
         # 1. Create speaker
         resp = self.client.post(
             "/api/v1/admin/events/speakers",
@@ -128,6 +136,17 @@ class EventAdminAPITests(TestCase):
         self.assertEqual(event_data["reminder_intervals"], ["24h"])
         self.assertTrue(event_data["sponsor_sharing_enabled"])
         self.assertTrue(event_data["collect_company"])
+        public_path = f"/events/{public_id}/{event_data['slug']}"
+        public_url = f"https://datatalks.club{public_path}"
+        self.assertEqual(event_data["public_path"], public_path)
+        self.assertEqual(event_data["public_url"], public_url)
+        detail = self.client.get(f"/api/v1/admin/events/{event_uuid}", headers=self.auth_headers)
+        self.assertEqual(detail.status_code, 200, detail.content)
+        self.assertEqual(detail.json()["event"]["public_url"], public_url)
+        listing = self.client.get("/api/v1/admin/events", headers=self.auth_headers)
+        self.assertEqual(listing.status_code, 200, listing.content)
+        listed = next(event for event in listing.json()["items"] if event["id"] == event_uuid)
+        self.assertEqual(listed["public_url"], public_url)
 
         # 3. Upload banner and verify public serve
         resp = self.client.post(

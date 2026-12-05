@@ -94,6 +94,36 @@ class ProductionSettingsTests(SimpleTestCase):
         result = self.import_production_settings(secrets.token_urlsafe(64))
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_apex_cutover_sets_origin_for_background_links(self) -> None:
+        environment = sealed_deployed_environment()
+        environment.update(
+            {
+                "DTC_ENVIRONMENT": "production",
+                "DATABASE_URL": "postgresql://check:check@127.0.0.1:5432/check",
+                "DJANGO_ALLOWED_HOSTS": "datatalks.club,prod.datatalks.club",
+                "DJANGO_CSRF_TRUSTED_ORIGINS": "https://datatalks.club,https://prod.datatalks.club",
+                "DJANGO_SECRET_KEY": secrets.token_urlsafe(64),
+                "CANONICAL_ORIGIN": "https://prod.datatalks.club",
+            }
+        )
+        command = (
+            "import json; import website.settings.production as s; "
+            "print(json.dumps([s.CANONICAL_ORIGIN, s.PUBLIC_BASE_URL, "
+            "s.COMMUNITY_BASE['SITE_URL']]))"
+        )
+        for enabled, domain in (("false", "prod.datatalks.club"), ("true", "datatalks.club")):
+            with self.subTest(enabled=enabled):
+                result = subprocess.run(
+                    [sys.executable, "-c", command],
+                    cwd=os.getcwd(),
+                    env={**environment, "DTC_APEX_CUTOVER": enabled},
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(result.stdout), [f"https://{domain}"] * 3)
+
     def test_deployment_settings_keep_exact_https_and_readiness_contract(self) -> None:
         environment = sealed_deployed_environment()
         environment.update(

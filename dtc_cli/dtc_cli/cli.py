@@ -9,6 +9,7 @@ import click
 from dtc_cli import __version__
 from dtc_cli.client import APIError
 from dtc_cli.commands import commands
+from dtc_cli.config import DEFAULT_URL
 
 
 class DtcGroup(click.Group):
@@ -19,7 +20,7 @@ class DtcGroup(click.Group):
         formatter.write_paragraph()
         formatter.write_text(
             "Command-line client for the DataTalks.Club management API "
-            "(https://prod.datatalks.club). "
+            f"({DEFAULT_URL}). "
             "Run 'dtc <group> --help' to see commands and flags."
         )
         super().format_help(ctx, formatter)

@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 from urllib.parse import urlsplit
 
-DEFAULT_URL = "https://prod.datatalks.club"
+DEFAULT_URL = "https://datatalks.club"
 
 _WINDOWS_SYSTEM_SID = "S-1-5-18"
 _WINDOWS_ADMINISTRATORS_SID = "S-1-5-32-544"

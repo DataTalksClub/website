@@ -51,7 +51,7 @@ jobs:
           - source: dtc-main-site
             repository: DataTalksClub/datatalksclub.github.io
     env:
-      ENDPOINT: https://prod.datatalks.club/api/content-sync/ci/
+      ENDPOINT: https://datatalks.club/api/content-sync/ci/
       AUDIENCE: https://datatalks.club/api/content-sync/ci/
       SOURCE: ${{ matrix.source }}
       CONTENT_REPOSITORY: ${{ matrix.repository }}

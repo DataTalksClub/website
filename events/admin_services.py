@@ -27,6 +27,7 @@ from content.catalogue import people_by_slug
 from core.audit import AuditWriteContext, record_audit_event
 from core.cyrillic import CYRILLIC_PATTERN
 from core.models import AuditEvent
+from core.runtime_config import get_str_setting
 from core.security import UnsafeInputError, validate_url
 from event_registrants.models import (
     EventBannerUploadChunk,
@@ -133,11 +134,8 @@ def _get_config(event: Event) -> EventOperatorConfig | None:
 def _public_url(event: Event) -> str:
     if event.public_id is None or not is_published(event):
         return ""
-    from django.conf import settings
-
-    origin = str(getattr(settings, "CANONICAL_ORIGIN", "")).rstrip("/")
-    path = f"/events/{event.public_id}/{event.slug}"
-    return f"{origin}{path}" if origin else path
+    origin = get_str_setting("site.origin.canonical")
+    return f"{origin}/events/{event.public_id}/{event.slug}"
 
 
 def _banner_url(event: Event, config: EventOperatorConfig | None) -> str:

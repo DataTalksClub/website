@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, patch
 
 from click.testing import CliRunner
 from dtc_cli.cli import cli
-from dtc_cli.config import ConfigError
+from dtc_cli.config import ConfigError, resolve_origin
 
 
 def test_cli_help() -> None:
@@ -16,6 +16,19 @@ def test_cli_help() -> None:
     assert result.exit_code == 0
     assert "events" in result.output
     assert "login" in result.output
+
+
+def test_apex_is_the_default_origin_without_overriding_saved_profiles(monkeypatch) -> None:
+    monkeypatch.delenv("DTC_URL", raising=False)
+    with patch("dtc_cli.config.read_profile", return_value={}):
+        assert resolve_origin() == "https://datatalks.club"
+    with patch("dtc_cli.config.read_profile", return_value={"url": "https://dev.datatalks.club"}):
+        assert resolve_origin() == "https://dev.datatalks.club"
+        assert resolve_origin("https://datatalks.club") == "https://datatalks.club"
+    for args in (["--help"], ["login", "--help"]):
+        result = CliRunner().invoke(cli, args)
+        assert result.exit_code == 0
+        assert "https://datatalks.club" in result.output
 
 
 def test_whoami_reports_unreadable_profile_as_a_cli_error() -> None:

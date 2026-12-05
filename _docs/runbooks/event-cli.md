@@ -1,6 +1,6 @@
 # Event management CLI (`dtc`) — Operator & Orin reference
 
-Status: **live** (mirrors AI Shipping Labs `asl` CLI). The full table of where each content type is authored is in [content authoring](../content-authoring.md). Publish new live events with `dtc events create` on `https://prod.datatalks.club`. Use the website's event page for registration. After the DNS cutover, use `https://datatalks.club` as the CLI origin. Existing Luma events follow the [legacy listing rules](#9-existing-luma-events-and-new-listings).
+Status: **live**. Publish new live events with `dtc events create` on `https://datatalks.club` and use the website's event page for registration. See [content authoring](../content-authoring.md) for source ownership. Existing Luma events follow the [legacy listing rules](#9-existing-luma-events-and-new-listings).
 
 This document answers all 10 open questions in `bots-management/agents/contracts/orin/dtc-website-events.md`.
 
@@ -19,12 +19,14 @@ This document answers all 10 open questions in `bots-management/agents/contracts
   ```
 - **Login (device approval flow or token):**
   ```bash
-  dtc login --url https://prod.datatalks.club  # prints the browser approval URL
+  dtc login --url https://datatalks.club  # prints the browser approval URL
   dtc login --token-stdin            # non-interactive / bot login via stdin
   dtc whoami                         # verify active token & server health
   dtc logout                         # remove ~/.config/dtc/credentials.json
   ```
-  Environment overrides: `DTC_URL`, `DTC_TOKEN`, `DTC_PROFILE_PATH`.
+  Environment overrides: `DTC_URL`, `DTC_TOKEN`, `DTC_PROFILE_PATH`. Existing
+  profiles save their own origin. Run `dtc login --url https://datatalks.club`
+  to move a profile still pointing at the old host.
 
   On Windows, if `dtc whoami` reports that an existing profile is accessible
   to other Windows accounts, start a new device login with a separate profile
@@ -34,7 +36,7 @@ This document answers all 10 open questions in `bots-management/agents/contracts
 
   ```powershell
   $env:DTC_PROFILE_PATH = Join-Path $env:USERPROFILE ".config\dtc\orin-credentials.json"
-  dtc login --url https://prod.datatalks.club
+  dtc login --url https://datatalks.club
   dtc whoami
   ```
 
@@ -46,7 +48,7 @@ This document answers all 10 open questions in `bots-management/agents/contracts
   unavailable:
   ```bash
   dataops secrets get website-production.orin-dtc-token --field token \
-    | dtc login --url https://prod.datatalks.club --token-stdin
+    | dtc login --url https://datatalks.club --token-stdin
   dtc whoami                         # health.status must be "ok"
   dtc events list --upcoming
   ```
@@ -243,10 +245,9 @@ using `--description-file` and `--picture`.
 
 ---
 
-## 8. Host for announcements before DNS cutover
+## 8. Host for announcements
 
-- Use **`https://prod.datatalks.club`** (e.g. `https://prod.datatalks.club/events/<public_id>/<slug>`).
-- Do not use `https://datatalks.club` for new event links until the apex DNS cutover is completed.
+- Share the returned `public_url` on **`https://datatalks.club`**. Event links have the form `https://datatalks.club/events/<public_id>/<slug>`.
 
 ---
 
@@ -276,4 +277,4 @@ using `--description-file` and `--picture`.
 - **Confirmed-status contract:**
   - Only confirmed holds/episodes (`hold.status == "approved"` / `recordingEventStatus == "approved"` -> `timeStatus == "confirmed"`) are eligible for newsletter event inclusion. Never treat all `proposed` events as `confirmed`.
   - A `reschedule` transition in DataOps returns a hold and `recordingEventStatus` to `proposed` until `approve` (or calendar-accept auto-approval) completes.
-  - When a future event is already published on `prod.datatalks.club` (`upcoming`) and `announced` on its DataOps Card while its DataOps hold/episode remains `proposed` (for example due to a pending/deferred `reschedule` operation), **DataOps** owns reconciling/approving that hold/episode.
+  - When a future event is already published on `datatalks.club` (`upcoming`) and `announced` on its DataOps Card while its DataOps hold/episode remains `proposed` (for example due to a pending/deferred `reschedule` operation), **DataOps** owns reconciling/approving that hold/episode.

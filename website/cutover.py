@@ -1,4 +1,4 @@
-"""Host-scoped preparation for the explicitly authorized future apex cutover."""
+"""Host-scoped indexing policy for the apex and secondary origins."""
 
 from django.conf import settings
 from django.core.exceptions import DisallowedHost

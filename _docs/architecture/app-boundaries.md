@@ -76,11 +76,9 @@ operator surface behind OIDC and the public unsubscribe surface belongs on the w
 no public ingress and is reachable only in-VPC over plain HTTP, so the website answers those three
 paths and bridges each request to Relay.
 
-Which website host carries them is a deployment value that changes once. Until the stage-2 apex
-swap, `datatalks.club` still ALIASes the legacy static site and cannot serve a Django route, so
-`PUBLIC_BASE_URL` is `https://prod.datatalks.club`; after the swap it becomes
-`https://datatalks.club`. The application therefore never derives one of these URLs from a request
-host, and holds neither value: a mail client fetching a pixel presents no host worth trusting.
+Configure Relay's production `PUBLIC_BASE_URL` as `https://datatalks.club`. It is a deployment
+value, independent of the inbound request host. Links already sent with the prior
+origin still depend on that origin remaining reachable.
 
 This is a second, deliberately narrow Relay boundary, owned by the package mail app, and it is
 bounded by

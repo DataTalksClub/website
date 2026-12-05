@@ -23,12 +23,9 @@ if any(not origin.startswith("https://") for origin in CSRF_TRUSTED_ORIGINS):
 # stays the public apex so canonical tags consolidate there (spec 02), which is not
 # where a staging host serves its own sign-in and verification routes.
 ACCOUNT_CANONICAL_ORIGIN = CSRF_TRUSTED_ORIGINS[0]
-# prod.datatalks.club is staging for its entire life: the apex still serves the
-# indexed legacy corpus, so the same pages must not be indexable twice
-# (_docs/runbooks/production-hosting-and-dns-migration.md section 9.3).  This is the
-# application default stays restrictive. The host-scoped middleware admits only
-# public apex responses when DTC_APEX_CUTOVER=true during the reviewed swap;
-# prod/dev and private responses keep their indexing restriction throughout.
+# The application default stays restrictive. The host-scoped middleware
+# allows indexing for eligible public responses on datatalks.club when
+# DTC_APEX_CUTOVER=true. Secondary hosts and private responses stay restricted.
 NOINDEX = True
 APEX_CUTOVER_ENABLED = env_flag("DTC_APEX_CUTOVER", default=False)  # noqa: F405
 DATABASES = {
@@ -48,6 +45,13 @@ SECURE_HSTS_PRELOAD = True
 
 # Durable jobs run on Relay; the ingress at internal/jobs/run receives callbacks.
 COMMUNITY_BASE = {**COMMUNITY_BASE, "JOBS_BACKEND": "relay"}  # noqa: F405
+if APEX_CUTOVER_ENABLED:
+    # Background mail and course links have no request host. Use the same
+    # apex that the cutover middleware makes public, even during rollout
+    # from a container configured with the earlier origin.
+    CANONICAL_ORIGIN = "https://datatalks.club"
+    PUBLIC_BASE_URL = CANONICAL_ORIGIN
+    COMMUNITY_BASE["SITE_URL"] = CANONICAL_ORIGIN
 
 # Anonymous-only full-page cache for public GETs (core.page_cache): the first
 # anonymous render of a public page is stored for PAGE_CACHE_TTL_SECONDS and
