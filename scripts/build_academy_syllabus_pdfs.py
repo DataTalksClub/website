@@ -6,15 +6,15 @@ address: this script reads a checkout of ``DataTalksClub/content`` with the
 same parser the content sync uses, draws each program's syllabus in English
 and in German from the same rows the program page reads, and writes four files
 to a directory outside this repository, never under ``static/`` or any path the
-site serves.  The workflow ``.github/workflows/academy-syllabus-pdfs.yml``
-then uploads them to the private bucket the signup backend mails from, after a
-double opt-in.
+site serves.  It is a local preview: the site mails a confirmed reader a signed
+link (``academy.api.syllabus``) and draws the same bytes at request time, so
+nothing built here is published.
 
 The files are pure output of the content: the same checkout always builds the
-same bytes, so a rebuild that changed nothing uploads nothing.
+same bytes.
 
     uv run --frozen python scripts/build_academy_syllabus_pdfs.py \\
-        --content ~/git/dtc-content --out ~/prod/academy-syllabus-pdfs
+        --content ~/git/content --out ~/prod/academy-syllabus-pdfs
 """
 
 from __future__ import annotations
