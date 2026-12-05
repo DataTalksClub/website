@@ -1,0 +1,167 @@
+"""Off-site pictures of an event or a podcast episode, rendered on demand.
+
+On the site an event or an episode is drawn in HTML (``public/_event_art.html``)
+from its own record, so nothing here is needed to display it.  A PNG is needed
+only where HTML cannot go: the ``og:image`` a link preview shows, and the
+artwork DataOps posts to Meetup, YouTube and the podcast platforms.  This
+module renders that PNG with banner-generator's ``dtc-event-speaker`` template
+through the deployed renderer (:mod:`core.banner_generator`), from the same
+decorated records the HTML tile reads, so the two cannot drift apart.
+
+Variants (``VARIANTS``):
+
+* ``card`` -- 1000 x 1000, the square picture (Meetup and Luma-style feeds);
+* ``poster`` -- 1280 x 720, a video poster / YouTube thumbnail;
+* ``social`` -- 1200 x 630, the ``og:image`` link preview.
+
+An event carries its date and time; an episode carries none on the square card
+and the ``DataTalks.Club · S<n> E<n>`` series line on the landscape sizes
+(the pill already says PODCAST; the longer line overflowed the 1200-wide
+canvas).
+
+A portrait is sent inline as a ``data:`` URI read through the site's media
+store, so a render never depends on the renderer reaching this site (a draft,
+a local preview, a private bucket).
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+from collections.abc import Iterable, Mapping
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from typing import Any
+
+from core.banner_generator import render_png
+
+from .media_store import MediaStoreError, media_store, read_media_object
+from .person_chip import person_chip
+from .templatetags.event_art import art_headline
+
+TEMPLATE = "dtc-event-speaker"
+
+
+@dataclass(frozen=True, slots=True)
+class Canvas:
+    width: int
+    height: int
+    size: str | None = None
+
+    @property
+    def landscape(self) -> bool:
+        return self.width > self.height * 1.2
+
+
+VARIANTS: dict[str, Canvas] = {
+    "card": Canvas(1000, 1000, "luma"),
+    "poster": Canvas(1280, 720),
+    "social": Canvas(1200, 630, "og"),
+}
+
+_PORTRAIT_TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png"}
+
+
+@dataclass(frozen=True, slots=True)
+class PictureSpec:
+    """The template fields, per canvas shape, of one event or episode."""
+
+    kind: str
+    title: str
+    speakers: tuple[dict[str, str], ...]
+    square_date: str = ""
+    square_time: str = ""
+    landscape_date: str = ""
+    landscape_time: str = ""
+
+    def data(self, canvas: Canvas) -> dict[str, str]:
+        landscape = canvas.landscape
+        return {
+            "kind": self.kind,
+            "title": self.title,
+            "headline": art_headline(self.title),
+            "date_label": self.landscape_date if landscape else self.square_date,
+            "time_label": self.landscape_time if landscape else self.square_time,
+            "speakers": json.dumps(list(self.speakers)),
+        }
+
+
+def _portrait(image_path: str) -> str:
+    """The portrait as a ``data:`` URI, or ``""`` when the store cannot supply it."""
+
+    from . import catalogue
+
+    record = catalogue.media_at(image_path) if image_path else None
+    if record is None:
+        return ""
+    content_type = _PORTRAIT_TYPES.get("." + image_path.rsplit(".", 1)[-1].casefold())
+    if content_type is None:
+        return ""
+    try:
+        payload = read_media_object(media_store(), record)
+    except MediaStoreError:
+        return ""
+    return f"data:{content_type};base64,{base64.b64encode(payload).decode('ascii')}"
+
+
+def _speakers(credits: Iterable[Any]) -> tuple[dict[str, str], ...]:
+    speakers = []
+    for credit in credits:
+        chip = person_chip(credit)
+        entry = {"name": chip.name}
+        portrait = _portrait(chip.image_path) if chip.media_available else ""
+        if portrait:
+            entry["image_url"] = portrait
+        speakers.append(entry)
+    return tuple(speakers)
+
+
+def event_spec(event: Mapping[str, Any]) -> PictureSpec:
+    """The spec of a record from :func:`content.event_content.event_groups`."""
+
+    return PictureSpec(
+        kind=str(event.get("art_kind") or "webinar"),
+        title=str(event["title"]),
+        speakers=_speakers(event.get("speakers") or ()),
+        square_date=str(event.get("display_art_date") or ""),
+        square_time=str(event.get("display_clock") or ""),
+        landscape_date=str(event.get("display_art_date") or ""),
+        landscape_time=str(event.get("display_clock") or ""),
+    )
+
+
+def episode_spec(record: Mapping[str, Any]) -> PictureSpec:
+    """The spec of a published podcast episode record (``catalogue.podcast``)."""
+
+    from .podcast_hub import hub_episode
+
+    item = hub_episode(dict(record))
+    episode = item.episode
+    return PictureSpec(
+        kind="podcast",
+        title=str(episode.title),
+        speakers=_speakers(item.people),
+        landscape_date=f"DataTalks.Club · S{episode.season} E{episode.episode}",
+    )
+
+
+def render(spec: PictureSpec, variants: Iterable[str] = tuple(VARIANTS)) -> dict[str, bytes]:
+    """Render the named variants (in parallel); raises ``BannerGeneratorError``."""
+
+    names = list(dict.fromkeys(variants))
+    unknown = [name for name in names if name not in VARIANTS]
+    if unknown:
+        raise ValueError(f"unknown picture variant: {', '.join(unknown)}")
+
+    def one(name: str) -> bytes:
+        canvas = VARIANTS[name]
+        return render_png(
+            TEMPLATE,
+            spec.data(canvas),
+            width=canvas.width,
+            height=canvas.height,
+            size=canvas.size,
+        )
+
+    with ThreadPoolExecutor(max_workers=max(len(names), 1)) as pool:
+        return dict(zip(names, pool.map(one, names), strict=True))
