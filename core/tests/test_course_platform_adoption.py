@@ -45,6 +45,7 @@ EXPECTED_COMMANDS = {
     "seed_local_project_review": "courses",
     "seed_local_questions": "courses",
     "seed_local_social_providers": "accounts",
+    "send_application_digest": "courses",
     "send_deadline_reminders": "courses",
     "set_project_state": "courses",
     "shared_curriculum_inventory": "courses",
