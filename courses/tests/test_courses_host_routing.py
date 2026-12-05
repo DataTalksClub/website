@@ -151,6 +151,18 @@ class RenderCommandTests(TestCase):
             title="DE",
             current_course=Cohort.objects.get(slug="de-zoomcamp-2026"),
         )
+        RegistrationCampaign.objects.create(slug="waitlist-only", title="Waitlist only")
+        RegistrationCampaign.objects.create(
+            slug="closed-campaign",
+            title="Closed",
+            is_active=False,
+            current_course=Cohort.objects.get(slug="de-zoomcamp-2026"),
+        )
+        RegistrationCampaign.objects.create(
+            slug="hero-stays",
+            title="Hero",
+            current_course=Cohort.objects.get(slug="ai-hero-2025"),
+        )
         out = StringIO()
         with contextlib.redirect_stdout(out):
             # configure_target would re-point settings; the test database is already selected.
@@ -164,6 +176,10 @@ class RenderCommandTests(TestCase):
         self.assertTrue(pattern.match("/ai-dev-tools-2025/leaderboard"))
         self.assertTrue(pattern.match("/ai-dev-tools/2025/homework/hw1"))
         self.assertFalse(pattern.match("/ai-dev-tools-2026/leaderboard"))
+        self.assertTrue(pattern.match("/register/de-zoomcamp/"))
+        self.assertTrue(pattern.match("/register/waitlist-only/"))
+        self.assertFalse(pattern.match("/register/closed-campaign/"))
+        self.assertFalse(pattern.match("/register/hero-stays/"))
 
 
 class LegacyHostMiddlewareTests(TestCase):

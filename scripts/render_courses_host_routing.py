@@ -52,9 +52,11 @@ def main(argv: list[str] | None = None) -> int:
         render_traefik_config(
             cohort_slugs=cohorts | cohort_aliases,
             family_slugs=families | family_aliases,
-            campaign_slugs=RegistrationCampaign.objects.filter(
-                current_course__isnull=False
-            ).values_list("slug", flat=True),
+            campaign_slugs=(
+                RegistrationCampaign.objects.filter(is_active=True)
+                .exclude(current_course__slug__in=D25_EXCLUDED_COHORTS)
+                .values_list("slug", flat=True)
+            ),
             cmp_service=args.cmp_service,
             website_service=args.website_service,
             apex_origin=args.apex_origin,

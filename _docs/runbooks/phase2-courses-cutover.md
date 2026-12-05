@@ -113,7 +113,8 @@ It is an allowlist: CMP keeps everything not named. Priorities: 400 pins the fiv
 (`ai-bootcamp-2025`, `ai-hero-2025`, `ai-hero-2026`, `ai-buildcamp-2`, `ai-buildcamp-3`) to CMP —
 the renderer refuses to route one of them to the site — 300 sends `GET`/`HEAD` `/` to
 `https://datatalks.club/courses` (query kept), 290 sends the visible cohort and family slugs,
-`/register/<campaign>` for campaigns with a current course, and `/wrapped/…` to the site, which
+active `/register/<campaign>` pages, including waitlists without a current cohort, and `/wrapped/…`
+to the site. Registration campaigns for pinned cohorts remain on CMP. The site
 answers each with one 301 (308 for a POST, so the form and its query survive). Unnamed, so still
 on CMP: `/api/…`, `/accounts/…` (OAuth), `/admin/…`, `/register/confirm|resend-confirmation|fix-email`
 (links already mailed carry CMP-issued tokens) and any unknown path. The site's
