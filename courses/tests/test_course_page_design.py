@@ -202,7 +202,7 @@ class CoursePageRenderTests(CourseDetailViewTestBase):
         self.assertContains(response, "Project submissions")
         # The row wears the design system's own filter pill, one per destination,
         # rather than a pill of this page's own.
-        self.assertContains(response, 'class="filter-pill"', count=4)
+        self.assertContains(response, 'class="filter-pill interactive-lift"', count=4)
         self.assertNotContains(response, "cohort-tab\"")
 
     def test_a_course_row_carries_its_deadline_beside_its_title(self):

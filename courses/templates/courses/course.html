@@ -530,26 +530,26 @@
       {% endcomment %}
       <nav class="cohort-tabs" aria-label="Cohort navigation">
         {% url 'cohort' course.course.slug course.identifier as cohort_overview_url %}
-        <a class="filter-pill" href="{{ cohort_overview_url }}" aria-current="page">Overview</a>
+        <a class="filter-pill interactive-lift" href="{{ cohort_overview_url }}" aria-current="page">Overview</a>
         {% if materials_url and primary_action.href != materials_url %}
           {% if materials_on_platform %}
-            <a class="filter-pill" href="{{ materials_url }}">Course materials</a>
+            <a class="filter-pill interactive-lift" href="{{ materials_url }}">Course materials</a>
           {% else %}
-            <a class="filter-pill" href="{{ materials_url }}" target="_blank" rel="noopener noreferrer">Course materials on GitHub</a>
+            <a class="filter-pill interactive-lift" href="{{ materials_url }}" target="_blank" rel="noopener noreferrer">Course materials on GitHub</a>
           {% endif %}
         {% endif %}
         {% url 'cohort_leaderboard' course.course.slug course.identifier as course_leaderboard_url %}
-        <a class="filter-pill" href="{{ course_leaderboard_url }}">Course leaderboard</a>
+        <a class="filter-pill interactive-lift" href="{{ course_leaderboard_url }}">Course leaderboard</a>
         {% url 'cohort_dashboard' course.course.slug course.identifier as course_dashboard_url %}
-        <a class="filter-pill" href="{{ course_dashboard_url }}">Course dashboard</a>
+        <a class="filter-pill interactive-lift" href="{{ course_dashboard_url }}">Course dashboard</a>
         {% cohort_projects_url course as project_submissions_url %}
-        <a class="filter-pill" href="{{ project_submissions_url }}">Project submissions</a>
+        <a class="filter-pill interactive-lift" href="{{ project_submissions_url }}">Project submissions</a>
         {% if is_authenticated and has_enrollment %}
           {% url 'cohort_enrollment' course.course.slug course.identifier as enrollment_url %}
-          <a class="filter-pill" href="{{ enrollment_url }}">Edit course profile</a>
+          <a class="filter-pill interactive-lift" href="{{ enrollment_url }}">Edit course profile</a>
         {% endif %}
         {% if is_authenticated and certificate_url %}
-          <a class="filter-pill" href="{{ certificate_url }}" target="_blank" rel="noopener noreferrer">Download Certificate</a>
+          <a class="filter-pill interactive-lift" href="{{ certificate_url }}" target="_blank" rel="noopener noreferrer">Download Certificate</a>
         {% endif %}
       </nav>
           {% comment %}
