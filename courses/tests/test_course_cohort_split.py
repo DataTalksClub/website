@@ -2,7 +2,7 @@ from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
-from courses.models import Cohort, Course, Homework, Project
+from courses.models import Cohort, Course, DeliveryMode, Homework, Project
 
 
 class CourseCohortModelTests(TestCase):
@@ -281,12 +281,47 @@ class CanonicalCourseRouteTests(TestCase):
         facts = course_card[facts_start : course_card.index("</p>", facts_start)]
         self.assertEqual(
             [part.strip() for part in facts.split("<span>")[1:]],
-            ["Beginner</span>", "10 weeks</span>", "Self-paced</span>"],
+            ["Beginner</span>", "10 weeks</span>", "Live cohort or self-paced</span>"],
         )
         # The catalogue draws the courses once: no other band lists them again.
         self.assertEqual(content.count('class="course-link" href="/courses/de-zoomcamp"'), 1)
 
-    def test_course_catalog_card_omits_the_facts_line_when_the_family_has_none(self):
-        response = self.client.get(reverse("course_list"))
+    def test_course_catalog_card_says_self_paced_when_the_newest_edition_is_self_paced(self):
+        # Between cohorts a live family still reads as running cohorts (above);
+        # only a family whose newest edition is the self-paced one -- MLOps
+        # Zoomcamp today -- reads as self-paced, and "experienced" reads as
+        # "Intermediate".
+        family = Course.objects.get(slug="de-zoomcamp")
+        Course.objects.filter(pk=family.pk).update(
+            catalog_level="experienced",
+            github_repo_url="https://github.com/DataTalksClub/data-engineering-zoomcamp",
+        )
+        Cohort.objects.create(
+            course=family,
+            slug="de-zoomcamp-self-paced",
+            year=2027,
+            title="Data Engineering Zoomcamp self-paced",
+            description="",
+            delivery_mode=DeliveryMode.SELF_PACED,
+        )
 
-        self.assertNotContains(response, '<p class="catalog-card-facts">')
+        content = self.client.get(reverse("course_list")).content.decode()
+
+        facts_start = content.index('<p class="catalog-card-facts">')
+        facts = content[facts_start : content.index("</p>", facts_start)]
+        self.assertEqual(
+            [part.strip() for part in facts.split("<span>")[1:]],
+            ["Intermediate</span>", "Self-paced</span>"],
+        )
+
+    def test_course_catalog_card_omits_the_facts_the_family_lacks(self):
+        # No level or length recorded: the card states only how the family
+        # runs (its newest edition is a live cohort) and invents nothing else.
+        content = self.client.get(reverse("course_list")).content.decode()
+
+        facts_start = content.index('<p class="catalog-card-facts">')
+        facts = content[facts_start : content.index("</p>", facts_start)]
+        self.assertEqual(
+            [part.strip() for part in facts.split("<span>")[1:]],
+            ["Live cohort</span>"],
+        )

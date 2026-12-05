@@ -786,10 +786,14 @@ def family_format_label(
 
     One reading for every surface that states it -- the family hero's Format
     fact and the ``/courses`` catalogue card's facts line -- so the two cannot
-    disagree.  A family is *live* while a cohort is open for registration or
-    under way, and *self-paced* when an edition is delivered self-paced or the
-    materials are reachable (imported module pages or a source repository).
-    A family the records cannot place in either says nothing.
+    disagree.  A family is *live* when it runs cohorts: its newest edition is
+    delivered live, or a cohort is open for registration or under way.  Between
+    two cohorts a live family still says so -- the gap does not make it a
+    self-paced course.  A family whose newest edition is the self-paced one
+    (MLOps Zoomcamp today) is self-paced only.  It is *self-paced* when an
+    edition is delivered self-paced or the materials are reachable (imported
+    module pages or a source repository).  A family the records cannot place
+    in either says nothing.
 
     ``has_published_modules`` is that last fact already read, for a caller that
     has asked it of every family in one query; without it this family is asked.
@@ -803,8 +807,11 @@ def family_format_label(
             today,
         )
     )
-    live = registration_cohort is not None or (
-        current_row is not None and current_row.state_words == "in progress"
+    newest_runs_live = bool(editions) and editions[0].delivery_mode == DeliveryMode.LIVE.value
+    live = (
+        newest_runs_live
+        or registration_cohort is not None
+        or (current_row is not None and current_row.state_words == "in progress")
     )
     self_paced = (
         any(cohort.delivery_mode == DeliveryMode.SELF_PACED.value for cohort in editions)
