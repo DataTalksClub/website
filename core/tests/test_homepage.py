@@ -1322,3 +1322,16 @@ class HomepageDesignReviewTests(TestCase):
 
     def test_the_featured_label_hugs_its_words_instead_of_filling_the_grid(self) -> None:
         self.assertIn("justify-self: start;", self.rule(self.design_system, ".featured-main > .chip"))
+
+    def test_explore_free_courses_is_the_page_s_only_primary_link(self) -> None:
+        body = self.home.split("</style>", 1)[1]
+        self.assertEqual(re.findall(r'<a class="cta cta-primary[^"]*"[^>]*>([^<]*)<', body),
+                         ["Explore free courses"])
+        self.assertRegex(body, r'<a class="cta cta-secondary[^"]*" href="\{\{ featured_cohort_path \}\}">')
+        response = self.client.get(reverse("home"))
+        self.assertContains(
+            response,
+            f'<a class="cta cta-ink interactive-lift" href="{reverse("account_signup")}">'
+            "Create free account</a>",
+            html=True,
+        )

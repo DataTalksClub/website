@@ -424,7 +424,10 @@
         text-underline-offset: 0.2em;
       }
 
-      .closing .cta-primary {
+      /* The page's one primary action is "Explore free courses"; the closing
+         account signup is the ink button, edged in white so it reads on the
+         ink band in the light theme (in dark the ink token is the light one). */
+      .closing .cta-ink {
         border-color: #ffffff;
         box-shadow: none;
       }
@@ -675,7 +678,7 @@
                 certificate of completion
               </p>
               <div class="featured-actions">
-                <a class="cta cta-primary interactive-lift" href="{{ featured_cohort_path }}">
+                <a class="cta cta-secondary interactive-lift" href="{{ featured_cohort_path }}">
                   View the syllabus
                 </a>
               </div>
@@ -984,7 +987,7 @@
               with 100,000+ members whenever you want it.
             </p>
           </div>
-          <a class="cta cta-primary interactive-lift" href="{{ account_entry.landing_create_url }}">Create free account</a>
+          <a class="cta cta-ink interactive-lift" href="{{ account_entry.landing_create_url }}">Create free account</a>
         </div>
       </section>
     </main>
