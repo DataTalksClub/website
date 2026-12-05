@@ -128,6 +128,6 @@ WHERE client_id = (SELECT id FROM clients WHERE slug = 'dtc-website')
 ```
 
 Live curl verification at 13:54 UTC returned HTTP 200 from
-`https://prod.datatalks.club/health/ready`, reporting ready, source SHA
+`https://datatalks.club/health/ready`, reporting ready, source SHA
 `6695fff2f605c126093ae8c3d7153ee9cdbe0848`, and configuration, database and
 migrations all OK. This verifies web availability only.

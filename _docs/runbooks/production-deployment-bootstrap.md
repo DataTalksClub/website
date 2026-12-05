@@ -417,7 +417,7 @@ answers:
 aws ecs describe-services --region eu-west-1 --cluster website-production \
   --services website-production-web website-production-worker \
   --query 'services[].{name:serviceName,desired:desiredCount,running:runningCount}' --output table
-curl -fsS https://prod.datatalks.club/api/health/ | jq .
+curl -fsS https://datatalks.club/api/health/ | jq .
 ```
 
 **Failed when:** `plan` refuses with a validation error on `services_enabled`. The root rejects
@@ -687,8 +687,8 @@ before OIDC, before the recovery checkpoint, and before mutation.
 evidence artifact, and the site answers with the deployed version and the apex canonical:
 
 ```bash
-curl -fsS https://prod.datatalks.club/api/health/ | jq .
-curl -fsS https://prod.datatalks.club/ | grep -o '<link rel="canonical"[^>]*>'
+curl -fsS https://datatalks.club/api/health/ | jq .
+curl -fsS https://datatalks.club/ | grep -o '<link rel="canonical"[^>]*>'
 # expect exactly: <link rel="canonical" href="https://datatalks.club/">
 ```
 

@@ -321,7 +321,7 @@ safety plus deployment-target policy maintainer. **Policy dependency:** explicit
 ### Evidence and trigger
 
 `test_support/safety.py:21` defines one common host set for all remote safety markers. It contains
-the development hosts and `prod.datatalks.club`. `authorize_from_environment()` only checks that
+the development hosts and `datatalks.club`. `authorize_from_environment()` only checks that
 `DTC_TEST_TARGET_CLASS` equals the literal `isolated_development` (`test_support/safety.py:97`); it does
 not derive or validate this property from the selected hostname. Namespace syntax is checked at
 line 100, but no namespace-bound resource/request policy is enforced by `SafetyAuthorization`.
@@ -329,7 +329,7 @@ line 100, but no namespace-bound resource/request policy is enforced by `SafetyA
 (`test_support/safety.py:78`).
 
 The synthetic probe supplies the exact `remote_mutation` opt-in, a valid synthetic namespace,
-`DTC_TEST_TARGET_CLASS=isolated_development`, and base URL `https://prod.datatalks.club`. Authorization
+`DTC_TEST_TARGET_CLASS=isolated_development`, and base URL `https://datatalks.club`. Authorization
 then accepts a same-origin POST. Only Python validation functions are called; no URL is opened.
 
 The deployment registry identifies this hostname with the `website-production` resource namespace,
