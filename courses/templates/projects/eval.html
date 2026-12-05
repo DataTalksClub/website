@@ -74,13 +74,13 @@
       {% endfor %}
     </div>
   {% endif %}
-  {% if not is_authenticated %}
-    <p class="notice info">
-      Please <a href="{% url 'login' %}">log in</a> to see the projects you need to evaluate.
-    </p>
-  {% elif eval_not_open %}
+  {% if eval_not_open %}
     <p class="notice info">
       This form will open after the Project deadline has passed and Peer Reviewers have been assigned.
+    </p>
+  {% elif not is_authenticated %}
+    <p class="notice info">
+      Please <a href="{% url 'login' %}">log in</a> to see the projects you need to evaluate.
     </p>
   {% elif eval_closed and not has_submission %}
     <p class="notice warning">
