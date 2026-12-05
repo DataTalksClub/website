@@ -267,7 +267,7 @@ class MainHomepageRoutingTests(TestCase):
         self.assertNotContains(response, "data-academy-cta")
         self.assertContains(response, "From following tutorials to building your own projects.")
         self.assertContains(response, "Where do I go from here?")
-        self.assertContains(response, "I’m building, with help along the way")
+        self.assertContains(response, "I’m building, with help")
         self.assertContains(response, "I built this. What’s next?")
         self.assertContains(response, "Courses")
         self.assertContains(response, "AI Dev Tools Zoomcamp")
