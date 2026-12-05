@@ -339,6 +339,11 @@ PRODUCTION_IMPORT_PYTHON: Final = (
     "scripts/prod/sync_homework_solutions.py",
     "scripts/prod/import_project_repo_enrichment.py",
     "scripts/prod/import_tour.py",
+    # Historic survey editions: new production-import code, listed after the
+    # directory so mypy walks it once and the adoption-gate test sees the opt-in.
+    "scripts/prod/import_community_surveys.py",
+    "scripts/prod/community_surveys/__init__.py",
+    "scripts/prod/community_surveys/schema.py",
     "courses/services/cmp_content_import.py",
     "courses/services/cmp_learner_history_import.py",
     "courses/services/cmp_certificate_reconciliation.py",

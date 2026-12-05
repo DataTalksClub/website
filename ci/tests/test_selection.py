@@ -37,7 +37,7 @@ def test_every_reviewed_application_closure_is_exact(root: str, labels: tuple[st
         head=HEAD,
     )
 
-    if root == "slack_access":
+    if root in {"slack_access", "surveys"}:
         assert result["profile"] == "full"
         assert result["reason"] == "shared_application"
         return
