@@ -5,7 +5,7 @@ from allauth.socialaccount.models import SocialAccount, SocialApp
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.sites.models import Site
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, override_settings
 from django.urls import resolve, reverse
 
 from accounts.studio_roles import synchronize_studio_roles
@@ -488,6 +488,10 @@ class AccountSignInMethodsViewTestCase(AccountSettingsViewTestBase):
         self.assertNotIn("Connect ", section)
         self.assertIn("Disconnect", section)
 
+    # The suite shares one cache across parallel workers, and allauth's login
+    # rate limit keys on the client address, so the real login POST here must
+    # not depend on how many other tests signed in first.
+    @override_settings(ACCOUNT_RATE_LIMITS=False)
     def test_no_stale_signed_in_message_on_the_settings_page(self):
         """allauth's "Successfully signed in as ..." is never queued.
 
