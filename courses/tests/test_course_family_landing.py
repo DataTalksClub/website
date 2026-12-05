@@ -183,7 +183,6 @@ class CourseFamilyLandingTests(TestCase):
         self.assertNotIn('class="journey-proof"', section)
         self.assertNotIn("Good fit if", section)
         self.assertNotIn(self.family.prerequisites, section)
-        self.assertNotIn(response.context["syllabus_fact"], section)
         self.assertNotIn('href="#syllabus-heading"', section)
         self.assertNotIn("Peer-reviewed", section)
         self.assertNotIn('href="#built-heading"', section)
@@ -191,8 +190,8 @@ class CourseFamilyLandingTests(TestCase):
         # (the closing </article> is the shared stage-card template's own).
         self.assertEqual(section.count("</p>\n  </article>"), 3)
 
-    def test_prerequisites_answer_who_it_is_for_and_commitment_is_a_hero_fact(self):
-        self.family.weekly_commitment = "Free. Plan for about 5-15 hours a week."
+    def test_prerequisites_answer_who_it_is_for_and_the_hero_has_no_facts_strip(self):
+        self.family.weekly_commitment = "10–15 hours a week"
         self.family.save(update_fields=["weekly_commitment"])
 
         response = self.client.get(self.url)
@@ -206,18 +205,12 @@ class CourseFamilyLandingTests(TestCase):
         self.assertIn("Good fit if", audience)
         self.assertIn(self.family.prerequisites, audience)
         self.assertIn(self.family.starting_point, audience)
-        # The weekly time is one of the course facts that close the title
-        # block, said once: not repeated under the join heading.
-        facts = body[
-            body.index('class="spec-strip family-facts"') : body.index(
-                "</dl>", body.index('class="spec-strip family-facts"')
-            )
-        ]
-        self.assertIn(self.family.weekly_commitment, facts)
-        self.assertEqual(body.count(self.family.weekly_commitment), 1)
-        # Not a journey-card fact, and not beside the hero's action.
+        # Owner (2026-12): the facts strip under the hero is gone entirely --
+        # no cost / format / syllabus / time cells anywhere on the page.
+        self.assertNotIn("family-facts", body)
+        self.assertNotIn('aria-label="Course facts"', body)
+        self.assertNotIn(self.family.weekly_commitment, body)
         self.assertNotIn("Good fit if", self.journey_section(response))
-        self.assertNotIn(self.family.weekly_commitment, self.hero_section(response))
 
     def test_unpublished_retired_and_other_course_skills_are_not_promoted(self):
         modules = list(self.curriculum.modules.order_by("position"))
@@ -346,21 +339,6 @@ class CourseFamilyLandingTests(TestCase):
         )[0]
         self.assertIn(self.family.starting_point, starting_point_section)
         self.assertNotIn(self.family.prerequisites, starting_point_section)
-
-    def test_weekly_commitment_is_escaped_and_not_in_the_hero(self):
-        self.family.weekly_commitment = (
-            "Free. <script>evil()</script> Plan for about 10 hours a week."
-        )
-        self.family.save(update_fields=["weekly_commitment"])
-
-        response = self.client.get(self.url)
-
-        self.assertContains(response, "&lt;script&gt;evil()&lt;/script&gt;")
-        self.assertNotContains(response, "<script>evil()")
-        # The price/hours line is not beside the hero's action: it is one of
-        # the course facts under the title block (see
-        # test_prerequisites_answer_who_it_is_for_and_commitment_is_a_hero_fact).
-        self.assertNotIn("Free.", self.hero_section(response))
 
     def test_whitespace_weekly_commitment_does_not_leave_an_empty_line(self):
         self.family.weekly_commitment = " \n "

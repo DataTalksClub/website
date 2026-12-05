@@ -2,16 +2,15 @@ import re
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
-from django.shortcuts import get_object_or_404
 from django.db.models import Q
+from django.shortcuts import get_object_or_404
 from django.urls import reverse
 from django.utils import timezone
 
 from content.docs_reader import docs_page
-from course_management.mail_payloads import normalized_user_email
 from content.faq_data import faq_course_for_family_slug, render_faq_answer
+from course_management.mail_payloads import normalized_user_email
 from courses.course_page_content import (
-    CourseSpec,
     course_modules,
     family_edition_rows,
     family_outcome_stats,
@@ -34,7 +33,7 @@ from courses.models.cohort import (
 )
 from courses.models.homework import HomeworkState
 from courses.models.project import ProjectState
-from courses.models.shared_curriculum import CohortSharedModule, SharedLesson, SharedModule
+from courses.models.shared_curriculum import CohortSharedModule, SharedModule
 from courses.models.testimonial import TestimonialPlacement
 from courses.registration_wall import registration_wall_context
 from courses.services.curriculum_flow import build_curriculum_flow
@@ -625,16 +624,6 @@ def course_family_page_context(family: Course, user) -> dict:
         syllabus_urls = [
             reverse("shared_module", args=[family.slug, module.slug]) for module in shared_modules
         ]
-        lesson_count = SharedLesson.objects.filter(
-            module__in=shared_modules,
-            published=True,
-            retired_at__isnull=True,
-        ).count()
-        # A lesson count that only repeats the module count ("4 modules, 4
-        # lessons") says nothing; it is named only when modules hold more.
-        syllabus_fact = f"{len(shared_modules)} modules" + (
-            f", {lesson_count} lessons" if lesson_count > len(shared_modules) else ""
-        )
         # A shared module carries no due date of its own -- it is shared
         # across every cohort of the family -- so the front cohort's own
         # placement (its terminal homework's real due date) stands in for
@@ -659,7 +648,6 @@ def course_family_page_context(family: Course, user) -> dict:
         ]
     else:
         syllabus_units = get_homeworks_for_course(front_cohort, user) if front_cohort else []
-        syllabus_fact = f"{len(syllabus_units)} homeworks" if syllabus_units else ""
         syllabus_urls = [
             reverse(
                 "cohort_homework",
@@ -858,7 +846,17 @@ def course_family_page_context(family: Course, user) -> dict:
         "course_family": family,
         "is_authenticated": is_authenticated,
         "family_action": family_action,
-        "family_next_cohort": next_cohort,
+        # When the next cohort starts: the upcoming edition, or the edition a
+        # campaign promotes while its start is still ahead.  The one fact the
+        # hero states, beside its action.
+        "family_next_cohort": next_cohort
+        or (
+            registration_cohort
+            if registration_cohort is not None
+            and registration_cohort.start_date
+            and registration_cohort.start_date >= today
+            else None
+        ),
         "family_offered_cohort": offered_cohort,
         "family_register_label": f"Register for {cohort_words(offered_cohort)}",
         **wall,
@@ -886,7 +884,6 @@ def course_family_page_context(family: Course, user) -> dict:
         "family_docs_path": family_docs_path(family),
         "family_starting_point": family.starting_point.strip(),
         "family_prerequisites": family.prerequisites.strip(),
-        "family_weekly_commitment": family.weekly_commitment.strip(),
         "family_transformation": transformation,
         "family_overview": overview,
         "front_cohort": front_cohort,
@@ -901,27 +898,6 @@ def course_family_page_context(family: Course, user) -> dict:
             tool.strip() for tool in (family.catalog_tools or ()) if str(tool).strip()
         ),
         "certificate_cohort": certificate_cohort,
-        "syllabus_fact": syllabus_fact,
-        "family_facts": family_hero_facts(
-            next_cohort=(
-                next_cohort
-                or (
-                    registration_cohort
-                    if registration_cohort is not None
-                    and registration_cohort.start_date
-                    and registration_cohort.start_date >= today
-                    else None
-                )
-            ),
-            format_label=family_format_label(
-                family,
-                cohorts=[edition.cohort for edition in editions],
-                registration_cohort=registration_cohort,
-                today=today,
-            ),
-            syllabus_fact=syllabus_fact,
-            weekly_commitment=family.weekly_commitment.strip(),
-        ),
         "family_first_module": first_module_row if materials_on_platform else None,
         "syllabus_has_brief": any(row.brief_url for row in syllabus_rows),
         # The landing ends on its own closing action; the site-wide Academy
@@ -949,9 +925,8 @@ def family_format_label(
 ) -> str:
     """How a family runs, in words: "Live cohort or self-paced", "Self-paced".
 
-    One reading for every surface that states it -- the family hero's Format
-    fact and the ``/courses`` catalogue card's facts line -- so the two cannot
-    disagree.  A family is *live* when it runs cohorts: its newest edition is
+    The ``/courses`` catalogue card's facts line reads it here, the one place
+    the format is decided.  A family is *live* when it runs cohorts: its newest edition is
     delivered live, or a cohort is open for registration or under way.  Between
     two cohorts a live family still says so -- the gap does not make it a
     self-paced course.  A family whose newest edition is the self-paced one
@@ -996,42 +971,6 @@ def family_format_label(
         words for words, present in (("live cohort", live), ("self-paced", self_paced)) if present
     ]
     return " or ".join(formats).capitalize()
-
-
-def family_hero_facts(
-    *,
-    next_cohort,
-    format_label: str,
-    syllabus_fact: str,
-    weekly_commitment: str,
-) -> tuple[CourseSpec, ...]:
-    """The facts at the foot of the family hero, only from data the family has.
-
-    The same label-over-value strip an Academy program closes its title block
-    with: what it costs, when the next cohort starts, how the course runs, how
-    big the syllabus is and the weekly time it asks.  Each says one thing:
-    ``weekly_commitment`` is the time alone (cost is its own fact), and links
-    (the course docs) are not facts.  A fact the records cannot back is left out
-    rather than guessed.
-    """
-
-    facts: list[CourseSpec] = []
-    if format_label or syllabus_fact:
-        facts.append(CourseSpec("Cost", "Free"))
-    if next_cohort is not None and next_cohort.start_date:
-        facts.append(
-            CourseSpec(
-                "Next cohort",
-                next_cohort.start_date.strftime("%b %-d, %Y"),
-            )
-        )
-    if format_label:
-        facts.append(CourseSpec("Format", format_label))
-    if syllabus_fact:
-        facts.append(CourseSpec("Syllabus", syllabus_fact))
-    if weekly_commitment:
-        facts.append(CourseSpec("Time", weekly_commitment))
-    return tuple(facts)
 
 
 def visible_course_editions_for_family(family: Course) -> list[Cohort]:
