@@ -1,0 +1,12 @@
+{% comment %}
+  One server-sorted column header: the link re-sorts by `column` in `next_dir`
+  and drops the page, the arrow and aria-sort mark the current sort. Pass
+  `column`, `next_dir`, `label` (the visible header), `sort_label` (the words in
+  "Sort by …") and `numeric` for a right-aligned numeric column.
+{% endcomment %}
+<th{% if numeric %} class="admin-cell-numeric"{% endif %} scope="col"{% if current_sort == column %} aria-sort="{% if current_direction == 'asc' %}ascending{% else %}descending{% endif %}"{% endif %}>
+  <a class="admin-sort" href="{% querystring sort=column dir=next_dir page=None %}" aria-label="Sort by {{ sort_label }}, {% if next_dir == 'asc' %}ascending{% else %}descending{% endif %}">
+    {{ label }}
+    <span class="admin-sort-arrow" aria-hidden="true">{% if current_sort == column %}{% if current_direction == 'asc' %}▲{% else %}▼{% endif %}{% endif %}</span>
+  </a>
+</th>

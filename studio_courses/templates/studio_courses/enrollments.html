@@ -126,44 +126,14 @@
         <table class="admin-table" id="enrollmentsTable">
           <thead>
             <tr>
-              <th class="admin-cell-numeric" scope="col"{% if current_sort == 'position' %} aria-sort="{% if current_direction == 'asc' %}ascending{% else %}descending{% endif %}"{% endif %}>
-                <a class="admin-sort" href="{% querystring sort='position' dir=sort_next.position page=None %}" aria-label="Sort by position, {% if sort_next.position == 'asc' %}ascending{% else %}descending{% endif %}">
-                  Pos
-                  <span class="admin-sort-arrow" aria-hidden="true">{% if current_sort == 'position' %}{% if current_direction == 'asc' %}▲{% else %}▼{% endif %}{% endif %}</span>
-                </a>
-              </th>
-              <th scope="col"{% if current_sort == 'student' %} aria-sort="{% if current_direction == 'asc' %}ascending{% else %}descending{% endif %}"{% endif %}>
-                <a class="admin-sort" href="{% querystring sort='student' dir=sort_next.student page=None %}" aria-label="Sort by student, {% if sort_next.student == 'asc' %}ascending{% else %}descending{% endif %}">
-                  Student
-                  <span class="admin-sort-arrow" aria-hidden="true">{% if current_sort == 'student' %}{% if current_direction == 'asc' %}▲{% else %}▼{% endif %}{% endif %}</span>
-                </a>
-              </th>
+              {% include "studio_courses/include/sort_header.html" with column="position" next_dir=sort_next.position label="Pos" sort_label="position" numeric=True %}
+              {% include "studio_courses/include/sort_header.html" with column="student" next_dir=sort_next.student label="Student" sort_label="student" %}
               <th scope="col">Display</th>
-              <th class="admin-cell-numeric" scope="col"{% if current_sort == 'total_score' %} aria-sort="{% if current_direction == 'asc' %}ascending{% else %}descending{% endif %}"{% endif %}>
-                <a class="admin-sort" href="{% querystring sort='total_score' dir=sort_next.total_score page=None %}" aria-label="Sort by score, {% if sort_next.total_score == 'asc' %}ascending{% else %}descending{% endif %}">
-                  Score
-                  <span class="admin-sort-arrow" aria-hidden="true">{% if current_sort == 'total_score' %}{% if current_direction == 'asc' %}▲{% else %}▼{% endif %}{% endif %}</span>
-                </a>
-              </th>
-              <th class="admin-cell-numeric" scope="col"{% if current_sort == 'hw_count' %} aria-sort="{% if current_direction == 'asc' %}ascending{% else %}descending{% endif %}"{% endif %}>
-                <a class="admin-sort" href="{% querystring sort='hw_count' dir=sort_next.hw_count page=None %}" aria-label="Sort by homework count, {% if sort_next.hw_count == 'asc' %}ascending{% else %}descending{% endif %}">
-                  HW
-                  <span class="admin-sort-arrow" aria-hidden="true">{% if current_sort == 'hw_count' %}{% if current_direction == 'asc' %}▲{% else %}▼{% endif %}{% endif %}</span>
-                </a>
-              </th>
-              <th class="admin-cell-numeric" scope="col"{% if current_sort == 'proj_count' %} aria-sort="{% if current_direction == 'asc' %}ascending{% else %}descending{% endif %}"{% endif %}>
-                <a class="admin-sort" href="{% querystring sort='proj_count' dir=sort_next.proj_count page=None %}" aria-label="Sort by project count, {% if sort_next.proj_count == 'asc' %}ascending{% else %}descending{% endif %}">
-                  Projects
-                  <span class="admin-sort-arrow" aria-hidden="true">{% if current_sort == 'proj_count' %}{% if current_direction == 'asc' %}▲{% else %}▼{% endif %}{% endif %}</span>
-                </a>
-              </th>
+              {% include "studio_courses/include/sort_header.html" with column="total_score" next_dir=sort_next.total_score label="Score" sort_label="score" numeric=True %}
+              {% include "studio_courses/include/sort_header.html" with column="hw_count" next_dir=sort_next.hw_count label="HW" sort_label="homework count" numeric=True %}
+              {% include "studio_courses/include/sort_header.html" with column="proj_count" next_dir=sort_next.proj_count label="Projects" sort_label="project count" numeric=True %}
               <th scope="col">Flags</th>
-              <th scope="col"{% if current_sort == 'enrolled' %} aria-sort="{% if current_direction == 'asc' %}ascending{% else %}descending{% endif %}"{% endif %}>
-                <a class="admin-sort" href="{% querystring sort='enrolled' dir=sort_next.enrolled page=None %}" aria-label="Sort by enrollment date, {% if sort_next.enrolled == 'asc' %}ascending{% else %}descending{% endif %}">
-                  Enrolled
-                  <span class="admin-sort-arrow" aria-hidden="true">{% if current_sort == 'enrolled' %}{% if current_direction == 'asc' %}▲{% else %}▼{% endif %}{% endif %}</span>
-                </a>
-              </th>
+              {% include "studio_courses/include/sort_header.html" with column="enrolled" next_dir=sort_next.enrolled label="Enrolled" sort_label="enrollment date" %}
               <th scope="col">Actions</th>
             </tr>
           </thead>
