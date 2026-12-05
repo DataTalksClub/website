@@ -25,3 +25,15 @@ class IllustrationAssetPairTests(SimpleTestCase):
         self.assertEqual(markup.count('alt=""'), 2)
         self.assertEqual(markup.count('decoding="async"'), 2)
         self.assertEqual(markup.count('loading="lazy"'), 2)
+
+    def test_every_illustration_is_lossless_webp(self):
+        lossy = []
+        for path in sorted(ILLUSTRATION_DIR.glob("*.webp")):
+            if path.name.startswith("home-simple-"):
+                continue
+            header = path.read_bytes()[:128]
+            is_webp = len(header) >= 16 and header[:4] == b"RIFF" and header[8:12] == b"WEBP"
+            has_lossless = b"VP8L" in header and b"VP8 " not in header
+            if not (is_webp and has_lossless):
+                lossy.append(f"{path.name} ({header[12:16]!r})")
+        self.assertEqual(lossy, [], f"Non-lossless WebP illustrations found: {lossy}")

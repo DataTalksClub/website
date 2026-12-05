@@ -40,15 +40,22 @@
 
 {% block page_header %}
   {% breadcrumbs breadcrumbs %}
-  <div class="academy-hero-copy">
-    <h1 id="academy-heading">{{ data.hero.headline }}</h1>
-    <p class="academy-lede">{{ data.hero.lead }}</p>
-    <div class="academy-actions">
-      {% include "core/_button.html" with href="#signup-hero" label=shared.waitlist_button variant="primary" %}
+  <div class="academy-hero-wide">
+    <div class="academy-hero-inner">
+      <div class="academy-hero-copy">
+        <h1 id="academy-heading">{{ data.hero.headline }}</h1>
+        <p class="academy-lede">{{ data.hero.lead }}</p>
+        <div class="academy-actions">
+          {% include "core/_button.html" with href="#signup-hero" label=shared.waitlist_button variant="primary" %}
+        </div>
+        {% include "academy/_credibility.html" %}
+      </div>
+      <div class="academy-hero-art">
+        {% include "academy/_hero_illustration.html" with slug=program.slug %}
+      </div>
     </div>
-    {% include "academy/_credibility.html" %}
+    {% include "academy/_facts.html" with facts=shared.facts funding=None %}
   </div>
-  {% include "academy/_facts.html" with facts=shared.facts funding=None %}
 {% endblock %}
 
 {% block content_band_class %}

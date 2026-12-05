@@ -36,6 +36,50 @@ the complete illustration edits, measured chroma removal, exact pixel protection
 and accepted desktop/mobile evidence for light Steps 1 and 3. Its measured key
 values apply to those sources; check new outputs independently.
 
+## Visual style & quick-reference checklist
+
+Use this checklist before generating or accepting any new homepage, course,
+Academy, or blog illustration:
+
+1. **One simple idea per image**: at most 1–2 characters and 1 clear
+   whiteboard/focus area with up to 3 bold icons. Never overload a drawing with
+   3–4 people, 5–6 tiny panels/bubbles, or multi-row diagrams. Balance content
+   across the full whiteboard width (no empty half-boards).
+2. **Consistent hands & proportions**:
+   - Seated learners at laptops use small, sleek dark-navy oval hands resting on
+     the keyboard/desk (reference: `course-ml-zoomcamp.webp`,
+     `course-ai-dev-tools-zoomcamp.webp`).
+   - Standing presenters or gesturing characters use a soft curved arm with a
+     small **open palm-up presenting gesture** toward the board (approved Step 2
+     Option 3 style) — equal arm lengths on both sides.
+   - Reject fists/balls, finger-guns, oversized dark blobs, 5-fingered white
+     hands, detached twigs, or overly long spindly stick legs.
+   - Ground standing figures firmly on the floor/desk baseline (never floating).
+3. **Zero floating emphasis sparks**: never draw 3-line green excitement sparks,
+   starbursts, or motion ticks above heads, books, diplomas, icons, or
+   checkmarks.
+4. **Unbroken outlines**: keep every ink stroke 100% continuous — no stylized
+   white gaps where arms or elements cross borders. Keep icons cleanly inside
+   their frames.
+5. **Exact light vs. dark palette (no yellow leak in light mode)**:
+   - **Light**: crisp pure `#ffffff` heads/whiteboards/cards (NEVER warm cream
+     `#f4f1ea`), `#e4e9fa` laptop, flat `#2ea63b` green (uniform hue, zero
+     blotches), `#1e2136` ink, soft feathery `#d4ddfc` periwinkle watercolor
+     cloud.
+   - **Dark**: warm off-white `#f4f1ea` heads/whiteboards/cards, `#e4e7f0`
+     laptop, flat `#489458` green, `#141722` ink, smooth homogeneous feathery
+     `#5b6280` slate-indigo cloud.
+   - Always generate light first (never anchor a light redraw to a dark PNG).
+6. **Lossless pipeline + mandatory visual & automated gates**:
+   - Generate on uniform `#ff00ff` chroma, key with
+     `.agents/skills/website-illustrations/scripts/finish_chroma.py`, encode as
+     lossless `VP8L` WebP.
+   - Run `uv run --script .agents/skills/website-illustrations/scripts/check_illustration_quality.py`
+     (checks lossless `VP8L`, zero magenta spill, flat green fills, green-hue
+     consistency, and crisp `#ffffff` light-mode white balance).
+   - Inspect every candidate visually (100% + zoomed in) for hands, sparks,
+     proportions, clutter, and mottling before installing.
+
 ## Requirements
 
 - The repository's `uv` environment.

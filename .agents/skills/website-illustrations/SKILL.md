@@ -41,7 +41,38 @@ Paths below are relative to the repository root.
   Use a robot only where the course concept calls for one.
 - Attach the approved homepage drawing as the style reference and the accepted
   course composition as the scene anchor. Match figure scale, simple filled navy
-  hands, green/indigo accents and white fills. Each scene keeps its own blurb.
+  hands (sleek small flat ovals on desks/keyboards for seated learners; a soft
+  curved arm with a small open palm-up presenting gesture when gesturing toward
+  a whiteboard — never pointing finger-guns, 5-fingered white hands, round
+  balls/fists, or oversized blobs), straight thin dark-ink stick legs with flat
+  horizontal feet, green/indigo accents and white fills. Each scene keeps its
+  own blurb.
+- **No floating green excitement lines / sparks**: never draw three-line green
+  sparks or starbursts above characters' heads, diplomas, or diagram boxes.
+- **No broken/gapped outlines**: keep every outline stroke 100% continuous and
+  unbroken — never use stylized white gaps or breaks in borders or lines when
+  one element overlaps another (arms may cross a border naturally only if all
+  strokes stay continuous; keep icons cleanly inside their frames; ground
+  standing figures firmly on the floor/desk baseline, never floating).
+- **Strict light vs. dark white balance**: light-mode heads, whiteboards, cards,
+  and paper fills MUST be crisp pure neutral white `#ffffff` (never warm cream
+  `#f4f1ea`, which belongs ONLY to dark-mode assets). Never anchor a light-mode
+  regeneration to a dark-mode image without explicitly overriding warm cream
+  surfaces back to `#ffffff`, and always run `check_illustration_quality.py` to
+  verify zero warm/yellow tint on light assets.
+- **Simple, uncluttered scenes (one idea per image)**: keep every illustration
+  calm and readable at card thumbnail size — at most 1–2 characters and 1 clear
+  whiteboard/focus panel with up to 3 bold icons or steps. Never cram 3–4
+  people, 5–6 tiny panels/cards, or multi-row diagrams into one frame. Fill the
+  whiteboard width evenly (no half-empty boards).
+- **Normal figure proportions**: match the torso-to-leg ratio and head scale of
+  `home-hero.webp` and `course-ml-zoomcamp.webp`. Reject spindly/overly-long
+  legs, oversized blob hands, or floating figures.
+- **Mandatory visual gate before install**: NEVER copy a generated image into
+  `core/static/core/illustrations/` or blog media before viewing it at native
+  size and zoomed in, confirming clean hands, zero green sparks, unbroken lines,
+  pure white fills, no mottling/compression artifacts, and passing
+  `check_illustration_quality.py`.
 - For concepts, generate light first and retain native PNG, lossless WebP, prompt
   and real-page preview under `.tmp/`. Generate dark companions separately only
   when requested; never recolor a light bitmap into a dark companion.
@@ -180,6 +211,11 @@ of native PNG sources against installed WebPs. Supply `--prefix course-` for
 the course asset naming convention. It rejects changed RGBA, resized canvases,
 missing opaque/transparent regions and nontransparent canvas borders; it cannot
 detect generated visual noise.
+
+Run [scripts/check_illustration_quality.py](scripts/check_illustration_quality.py)
+(`uv run --script .agents/skills/website-illustrations/scripts/check_illustration_quality.py`)
+to catch lossy WebP (`VP8 `), residual magenta chroma spill, painted-in
+compression/blotch noise inside flat fills, and green-hue drift across elements.
 
 Use the repository's `scripts/dev/check_course_illustrations.py` for repeatable
 real-host screenshots and checks. It accepts repeated `--base-url` arguments,
