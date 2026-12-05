@@ -15,13 +15,35 @@ from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
-from courses.models.cohort import Cohort, Enrollment
+from courses.course_page_content import course_modules, submission_progress
+from courses.models.cohort import Cohort, Enrollment, RegistrationCampaign
 from courses.models.curriculum import Unit, UnitReadState
-from courses.models.homework import Homework, HomeworkState
+from courses.models.homework import Homework, HomeworkState, Submission
 from courses.models.learner_profile import LearnerProfile
+from courses.models.project import Project, ProjectState, ProjectSubmission
+from courses.services.member_home import coursework_for_cohorts
+from courses.views.course_homeworks import get_homeworks_for_course
+from courses.views.course_projects import get_projects_for_course
 from test_support.course_catalog import make_cohort, make_family
 
 MARKETING_HEADING = "Learn the fundamentals. Build real projects. Share your work."
+
+# Every query the signed-in home may read, whatever the member holds: session,
+# user and identity, the cohort union, enrollments, one homework and one project
+# read for every active cohort, the next-edition campaigns, the catalogue, the
+# checklist's profile, unconfirmed registrations and the upcoming events.  It
+# was 62 for three courses and 94 for seventeen before the reads were batched.
+MEMBER_HOME_QUERY_BUDGET = 18
+
+
+def progress_from_cohort_page(member, cohort: Cohort):
+    """The cohort page's own submitted-module count, the number the home must agree with."""
+
+    return submission_progress(
+        course_modules(
+            get_homeworks_for_course(cohort, member), get_projects_for_course(cohort, member)
+        )
+    )
 
 
 def _member(email: str = "member@example.invalid"):
@@ -250,6 +272,113 @@ class MemberHomeQueryBudgetTests(TestCase):
         large = self._queries(reverse("home"))
 
         self.assertEqual(small, large)
+
+    def test_more_cohorts_do_not_cost_more_queries(self):
+        """The owner's "it takes forever": the cost was per cohort, and per event.
+
+        Each active cohort used to read its homework, projects, drafts and
+        deadlines twice over, each finished one its enrollment and campaign,
+        and the upcoming-events strip rebuilt every published event whenever
+        anyone registered for one.  Now the page reads a fixed set of queries
+        whatever the member holds.
+        """
+
+        member = _member()
+        self.client.force_login(member)
+        future = timezone.now() + timedelta(days=5)
+
+        def active(slug: str) -> Cohort:
+            cohort = make_cohort(
+                make_family(slug, slug.title()),
+                2026,
+                start_date=date(2026, 1, 6),
+                homework_count=3,
+                project_count=2,
+            )
+            Homework.objects.filter(course=cohort).update(
+                state=HomeworkState.OPEN.value, due_date=future
+            )
+            Project.objects.filter(course=cohort).update(
+                state=ProjectState.COLLECTING_SUBMISSIONS.value, submission_due_date=future
+            )
+            enrollment = Enrollment.objects.create(student=member, course=cohort)
+            Submission.objects.create(
+                homework=Homework.objects.filter(course=cohort).earliest("id"),
+                student=member,
+                enrollment=enrollment,
+            )
+            return cohort
+
+        def finished(slug: str) -> Cohort:
+            family = make_family(slug, slug.title())
+            cohort = make_cohort(family, 2024, start_date=date(2024, 1, 6))
+            cohort.finished = True
+            cohort.first_homework_scored = True
+            cohort.registration_url = f"https://courses.datatalks.club/register/{slug}/"
+            cohort.save(update_fields=["finished", "first_homework_scored", "registration_url"])
+            RegistrationCampaign.objects.create(slug=slug, title=family.title)
+            Enrollment.objects.create(student=member, course=cohort, total_score=50)
+            return cohort
+
+        active("first-zoomcamp")
+        finished("first-finished")
+        self._queries(reverse("home"))
+        small = self._queries(reverse("home"))
+
+        for index in range(4):
+            active(f"more-zoomcamp-{index}")
+            finished(f"more-finished-{index}")
+        large = self._queries(reverse("home"))
+
+        self.assertEqual(small, large)
+        self.assertLessEqual(large, MEMBER_HOME_QUERY_BUDGET)
+        # The batched reads still say everything the per-cohort ones did.
+        body = self.client.get(reverse("home")).content.decode()
+        self.assertEqual(body.count("Register for the next edition"), 5)
+        self.assertEqual(body.count("1 of 5 modules submitted"), 5)
+
+    def test_batched_progress_and_deadlines_match_the_cohort_page_rules(self):
+        member = _member()
+        self.client.force_login(member)
+        future = timezone.now() + timedelta(days=5)
+        cohort = make_cohort(
+            make_family("rules-zoomcamp", "Rules Zoomcamp"),
+            2026,
+            start_date=date(2026, 1, 6),
+            homework_count=2,
+            project_count=1,
+        )
+        Homework.objects.filter(course=cohort).update(
+            state=HomeworkState.OPEN.value, due_date=future
+        )
+        project = Project.objects.get(course=cohort)
+        project.state = ProjectState.COLLECTING_SUBMISSIONS.value
+        project.submission_due_date = future + timedelta(days=1)
+        project.save(update_fields=["state", "submission_due_date"])
+        enrollment = Enrollment.objects.create(student=member, course=cohort)
+        first, second = Homework.objects.filter(course=cohort).order_by("id")
+        Submission.objects.create(homework=first, student=member, enrollment=enrollment)
+        # A volunteer-review-only entry is on the cohort page's module list as
+        # submitted, but it is not a hand-in, so the deadline still stands.
+        ProjectSubmission.objects.create(
+            project=project,
+            student=member,
+            enrollment=enrollment,
+            github_link="https://github.com/example/project",
+            volunteer_review_only=True,
+        )
+
+        coursework = coursework_for_cohorts(member, [cohort], timezone.now())[cohort.id]
+
+        assert coursework.progress is not None
+        self.assertEqual((coursework.progress.submitted, coursework.progress.total), (2, 3))
+        self.assertEqual(
+            [item.title for item in coursework.deadlines], [second.title, project.title]
+        )
+        self.assertEqual(
+            coursework.progress,
+            progress_from_cohort_page(member, cohort),
+        )
 
     def _queries(self, url: str) -> int:
         from django.db import connection

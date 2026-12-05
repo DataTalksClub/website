@@ -29,19 +29,17 @@ from accounts.home_dismissals import (
     CHECKLIST_SLACK_DONE,
     HOME_DISMISSAL_KEYS,
 )
-from content.event_content import event_groups
+from content.event_content import upcoming_events as next_upcoming_events
 from core.home_content import event_time_display
 from course_management.mail_payloads import normalized_user_email
-from courses.course_page_content import course_modules, submission_progress
+from courses.course_page_content import SubmissionProgress
 from courses.models.cohort import Cohort, CourseRegistration, CurriculumFormat, Enrollment
 from courses.models.curriculum import Unit, UnitReadState
 from courses.models.homework import Homework, HomeworkState, Submission
 from courses.models.project import Project, ProjectState, ProjectSubmission
 from courses.services.course_catalog_cards import course_family_cards
-from courses.services.registration_campaigns import next_edition_campaign_for_cohort
-from courses.views.course_homeworks import get_homeworks_for_course
+from courses.services.registration_campaigns import next_edition_campaigns_for_cohorts
 from courses.views.course_list import prepare_course_list_courses
-from courses.views.course_projects import get_projects_for_course
 from courses.views.url_utils import canonical_cohort_url_kwargs, cohort_url
 
 # The onboarding checklist's server-persisted keys are owned by ``accounts``
@@ -171,104 +169,145 @@ def resume_target(user, cohort: Cohort) -> tuple[str, str]:
     return label, unit_url
 
 
-def _open_homework_candidates(user, cohort: Cohort, now):
-    submitted_ids = Submission.objects.filter(student=user, homework__course=cohort).values(
-        "homework_id"
-    )
-    return (
-        Homework.objects.filter(
-            course=cohort,
-            state=HomeworkState.OPEN.value,
-            due_date__gte=now,
-        )
-        .exclude(id__in=submitted_ids)
-        .order_by("due_date")
-    )
+@dataclass
+class CohortCoursework:
+    """One active cohort's coursework as the member home reads it: deadlines and progress."""
+
+    deadlines: list[DeadlineItem]
+    progress: SubmissionProgress | None
 
 
-def _collecting_project_candidates(user, cohort: Cohort, now):
-    submitted_ids = ProjectSubmission.objects.filter(
-        student=user,
-        volunteer_review_only=False,
-        project__course=cohort,
-    ).values("project_id")
-    return (
-        Project.objects.filter(
-            course=cohort,
-            state=ProjectState.COLLECTING_SUBMISSIONS.value,
-            submission_due_date__gte=now,
-        )
-        .exclude(id__in=submitted_ids)
-        .order_by("submission_due_date")
-    )
+def coursework_for_cohorts(user, cohorts: list[Cohort], now) -> dict[int, CohortCoursework]:
+    """Every active cohort's actionable deadlines (§4) and submitted-module count, in two queries.
 
+    The deadlines are state-filtered like the reminders
+    (``courses/deadline_reminder_queries.py``): open homework not yet
+    submitted, projects collecting submissions the learner has not handed in
+    (a volunteer-review-only entry is not a submission), and projects in peer
+    review.  The progress is the cohort page's own count
+    (``courses.course_page_content.submission_progress``): every homework and
+    project is a module, submitted when the learner has any submission for it.
 
-def _peer_review_project_candidates(cohort: Cohort, now):
-    return Project.objects.filter(
-        course=cohort,
-        state=ProjectState.PEER_REVIEWING.value,
-        peer_review_due_date__gte=now,
-    ).order_by("peer_review_due_date")
+    One homework query and one project query cover every cohort, with the
+    learner's submissions as ``Exists`` annotations, so the page costs the same
+    however many cohorts, homeworks and projects the member has.
+    """
 
+    by_id = {cohort.id: cohort for cohort in cohorts}
+    totals = dict.fromkeys(by_id, 0)
+    submitted = dict.fromkeys(by_id, 0)
+    deadlines: dict[int, list[DeadlineItem]] = {cohort_id: [] for cohort_id in by_id}
+    if not by_id:
+        return {}
+    url_kwargs = {cohort_id: canonical_cohort_url_kwargs(c) for cohort_id, c in by_id.items()}
 
-def deadline_items_for_cohort(user, cohort: Cohort, now) -> list[DeadlineItem]:
-    """Every actionable deadline for one cohort (§4), state-filtered like the reminders."""
-
-    items: list[DeadlineItem] = []
-    kwargs = canonical_cohort_url_kwargs(cohort)
-    for homework in _open_homework_candidates(user, cohort, now):
-        items.append(
-            DeadlineItem(
-                due=homework.due_date,
-                title=homework.title,
-                url=reverse("cohort_homework", kwargs={**kwargs, "homework_slug": homework.slug}),
-                cohort_title=cohort.title,
+    homeworks = (
+        Homework.objects.filter(course_id__in=by_id)
+        .annotate(
+            learner_submitted=Exists(
+                Submission.objects.filter(student=user, homework_id=OuterRef("pk"))
             )
         )
-    for project in _collecting_project_candidates(user, cohort, now):
-        items.append(
-            DeadlineItem(
-                due=project.submission_due_date,
-                title=project.title,
-                url=reverse("cohort_project", kwargs={**kwargs, "project_slug": project.slug}),
-                cohort_title=cohort.title,
+        .only("id", "course_id", "slug", "title", "state", "due_date")
+        .order_by("due_date", "id")
+    )
+    for homework in homeworks:
+        cohort_id = homework.course_id
+        totals[cohort_id] += 1
+        if homework.learner_submitted:
+            submitted[cohort_id] += 1
+        elif homework.state == HomeworkState.OPEN.value and homework.due_date >= now:
+            deadlines[cohort_id].append(
+                DeadlineItem(
+                    due=homework.due_date,
+                    title=homework.title,
+                    url=reverse(
+                        "cohort_homework",
+                        kwargs={**url_kwargs[cohort_id], "homework_slug": homework.slug},
+                    ),
+                    cohort_title=by_id[cohort_id].title,
+                )
             )
+
+    learner_submissions = ProjectSubmission.objects.filter(student=user, project_id=OuterRef("pk"))
+    projects = (
+        Project.objects.filter(course_id__in=by_id)
+        .annotate(
+            learner_submitted=Exists(learner_submissions),
+            learner_handed_in=Exists(learner_submissions.filter(volunteer_review_only=False)),
         )
-    for project in _peer_review_project_candidates(cohort, now):
-        items.append(
-            DeadlineItem(
-                due=project.peer_review_due_date,
-                title=project.title,
-                url=reverse(
-                    "cohort_projects_eval", kwargs={**kwargs, "project_slug": project.slug}
-                ),
-                cohort_title=cohort.title,
+        .only(
+            "id",
+            "course_id",
+            "slug",
+            "title",
+            "state",
+            "submission_due_date",
+            "peer_review_due_date",
+        )
+        .order_by("id")
+    )
+    for project in projects:
+        cohort_id = project.course_id
+        totals[cohort_id] += 1
+        if project.learner_submitted:
+            submitted[cohort_id] += 1
+        kwargs = {**url_kwargs[cohort_id], "project_slug": project.slug}
+        if (
+            project.state == ProjectState.COLLECTING_SUBMISSIONS.value
+            and project.submission_due_date >= now
+            and not project.learner_handed_in
+        ):
+            deadlines[cohort_id].append(
+                DeadlineItem(
+                    due=project.submission_due_date,
+                    title=project.title,
+                    url=reverse("cohort_project", kwargs=kwargs),
+                    cohort_title=by_id[cohort_id].title,
+                )
             )
+        elif (
+            project.state == ProjectState.PEER_REVIEWING.value
+            and project.peer_review_due_date >= now
+        ):
+            deadlines[cohort_id].append(
+                DeadlineItem(
+                    due=project.peer_review_due_date,
+                    title=project.title,
+                    url=reverse("cohort_projects_eval", kwargs=kwargs),
+                    cohort_title=by_id[cohort_id].title,
+                )
+            )
+
+    result: dict[int, CohortCoursework] = {}
+    for cohort_id in by_id:
+        items = sorted(deadlines[cohort_id], key=lambda item: item.due)
+        total = totals[cohort_id]
+        progress = (
+            SubmissionProgress(
+                submitted=submitted[cohort_id],
+                total=total,
+                percent=round(submitted[cohort_id] * 100 / total),
+            )
+            if total
+            else None
         )
-    items.sort(key=lambda item: item.due)
-    return items
+        result[cohort_id] = CohortCoursework(deadlines=items, progress=progress)
+    return result
 
 
-def progress_for_cohort(user, cohort: Cohort):
-    """The learner's own submitted-module count (§4), reusing the cohort page's own service."""
-
-    homeworks = get_homeworks_for_course(cohort, user)
-    projects = get_projects_for_course(cohort, user)
-    modules = course_modules(homeworks, projects)
-    return submission_progress(modules)
-
-
-def _active_cohort_card(user, cohort: Cohort, has_enrollment: bool, now) -> CohortCard:
+def _active_cohort_card(
+    user, cohort: Cohort, has_enrollment: bool, coursework: CohortCoursework
+) -> CohortCard:
     cta_label, cta_url = resume_target(user, cohort)
-    deadlines = deadline_items_for_cohort(user, cohort, now)
-    progress = progress_for_cohort(user, cohort) if has_enrollment else None
+    deadlines = coursework.deadlines
     return CohortCard(
         cohort=cohort,
         course_url=cohort_url(cohort),
         kind="active",
         pill_label="enrolled" if has_enrollment else "registered",
         pill_class="" if has_enrollment else "status-pill-open",
-        progress=progress,
+        progress=coursework.progress if has_enrollment else None,
         next_deadline=deadlines[0] if deadlines else None,
         cta_label=cta_label,
         cta_url=cta_url,
@@ -285,23 +324,23 @@ def _upcoming_cohort_card(has_enrollment: bool, cohort: Cohort) -> CohortCard:
     )
 
 
-def _finished_cohort_card(user, cohort: Cohort, has_enrollment: bool) -> CohortCard:
+def _finished_cohort_card(
+    cohort: Cohort, enrollment: Enrollment | None, next_edition_campaign
+) -> CohortCard:
     total_score = None
     certificate_url = None
-    if has_enrollment and cohort.first_homework_scored:
-        enrollment = Enrollment.objects.filter(student=user, course=cohort).first()
-        if enrollment is not None:
-            total_score = enrollment.total_score
-            certificate_url = enrollment.certificate_url
+    if enrollment is not None and cohort.first_homework_scored:
+        total_score = enrollment.total_score
+        certificate_url = enrollment.certificate_url
     return CohortCard(
         cohort=cohort,
         course_url=cohort_url(cohort),
         kind="finished",
-        pill_label="enrolled" if has_enrollment else "registered",
-        pill_class="" if has_enrollment else "status-pill-open",
+        pill_label="enrolled" if enrollment is not None else "registered",
+        pill_class="" if enrollment is not None else "status-pill-open",
         total_score=total_score,
         certificate_url=certificate_url,
-        next_edition_campaign=next_edition_campaign_for_cohort(cohort),
+        next_edition_campaign=next_edition_campaign,
     )
 
 
@@ -338,10 +377,9 @@ def discover_cards(user, exclude_family_ids: set, limit: int) -> list[DiscoverCa
 
 
 def upcoming_events(limit: int = EVENTS_CAP):
-    groups = event_groups()
     return tuple(
         {**event, "home_time": event_time_display(event["starts_at"])}
-        for event in groups.upcoming[:limit]
+        for event in next_upcoming_events(limit)
     )
 
 
@@ -411,24 +449,33 @@ def build_member_home_context(request) -> dict:
     dismissals = user.home_dismissals or {}
 
     cohorts = my_cohorts(user)
-    enrolled_ids = set(
-        Enrollment.objects.filter(student=user, course__in=cohorts).values_list(
-            "course_id", flat=True
-        )
-    )
+    enrollments = {
+        enrollment.course_id: enrollment
+        for enrollment in Enrollment.objects.filter(student=user, course__in=cohorts)
+    }
+
+    states = {cohort.id: classify_cohort(cohort, today) for cohort in cohorts}
+    active_cohorts = [cohort for cohort in cohorts if states[cohort.id] == "active"]
+    finished_cohorts = [cohort for cohort in cohorts if states[cohort.id] == "finished"]
+    coursework = coursework_for_cohorts(user, active_cohorts, now)
+    campaigns = next_edition_campaigns_for_cohorts(finished_cohorts)
 
     active_cards: list[CohortCard] = []
     upcoming_cards: list[CohortCard] = []
     finished_cards: list[CohortCard] = []
     for cohort in cohorts:
-        has_enrollment = cohort.id in enrolled_ids
-        state = classify_cohort(cohort, today)
+        enrollment = enrollments.get(cohort.id)
+        state = states[cohort.id]
         if state == "active":
-            active_cards.append(_active_cohort_card(user, cohort, has_enrollment, now))
+            active_cards.append(
+                _active_cohort_card(user, cohort, enrollment is not None, coursework[cohort.id])
+            )
         elif state == "upcoming":
-            upcoming_cards.append(_upcoming_cohort_card(has_enrollment, cohort))
+            upcoming_cards.append(_upcoming_cohort_card(enrollment is not None, cohort))
         else:
-            finished_cards.append(_finished_cohort_card(user, cohort, has_enrollment))
+            finished_cards.append(
+                _finished_cohort_card(cohort, enrollment, campaigns.get(cohort.id))
+            )
 
     # Newest first, matching the cohort page's own recency ordering.
     finished_cards.sort(key=lambda card: card.cohort.year, reverse=True)
@@ -437,7 +484,7 @@ def build_member_home_context(request) -> dict:
     if len(active_cards) >= 2:
         window_end = now + timedelta(days=DUE_SOON_WINDOW_DAYS)
         for card in active_cards:
-            for item in deadline_items_for_cohort(user, card.cohort, now):
+            for item in coursework[card.cohort.id].deadlines:
                 if item.due <= window_end:
                     due_soon.append(item)
         due_soon.sort(key=lambda item: item.due)

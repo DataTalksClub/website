@@ -889,6 +889,12 @@ class CourseRegistration(models.Model):
     class Meta:
         unique_together = ["campaign", "email_normalized"]
         ordering = ["-created_at"]
+        indexes = [
+            # The member's own registrations are found by address as well as by
+            # account (a registration can predate the account); the unique pair
+            # above leads with the campaign, so it cannot serve that lookup.
+            models.Index(fields=["email_normalized"], name="courses_reg_email_norm_idx"),
+        ]
 
     def save(self, *args, **kwargs):
         raw_email = self.email or ""

@@ -20,7 +20,11 @@ from zoneinfo import ZoneInfo
 from django.utils import timezone
 
 from events.lifecycle import has_started
-from events.queries import published_event_records, published_event_records_by_path
+from events.queries import (
+    published_event_records,
+    published_event_records_by_path,
+    upcoming_event_records,
+)
 
 #: The site shows event times in one established timezone, so grouping happens
 #: after conversion rather than by slicing the stored UTC string.
@@ -85,6 +89,54 @@ def event_groups(now: datetime | None = None) -> EventGroups:
     return _grouped(now)
 
 
+def _decorated(raw: dict[str, Any], current: datetime) -> dict[str, Any]:
+    """One published record with the display fields every event surface reads."""
+
+    event = {**raw, "starts_at_value": datetime.fromisoformat(raw["starts_at"])}
+    local_start = event["starts_at_value"].astimezone(SITE_TIMEZONE)
+    event["display_time"] = f"{local_start:%b} {local_start.day}, {local_start:%Y, %H:%M %Z}"
+    event["display_date"] = f"{local_start:%b} {local_start.day}, {local_start:%Y}"
+    event["display_weekday"] = f"{local_start:%a}"
+    event["display_clock"] = f"{local_start:%H:%M %Z}"
+    # The detail page's calendar tile and its long dateline beside it.
+    event["display_month"] = f"{local_start:%b}"
+    event["display_day"] = str(local_start.day)
+    event["display_date_long"] = f"{local_start:%A, %B} {local_start.day}, {local_start:%Y}"
+    # The event picture's own date label ("Mon 30 Nov 2026"), for the art
+    # drawn in HTML by ``public/_event_art.html``.
+    event["display_art_date"] = f"{local_start:%a} {local_start.day} {local_start:%b %Y}"
+    event["display_clock_range"] = event["display_clock"]
+    if raw.get("ends_at"):
+        local_end = datetime.fromisoformat(raw["ends_at"]).astimezone(SITE_TIMEZONE)
+        event["display_clock_range"] = f"{local_start:%H:%M} – {local_end:%H:%M %Z}"
+    # A YouTube link on an event is its recording or live stream; the list
+    # says "Recording on YouTube" only for an event that has happened.
+    event["has_youtube_link"] = any("youtu" in link["url"] for link in event["links"])
+    # The picture's palette: the first word of the type when it is one of
+    # the four drawn kinds, else the webinar palette (as the picture does).
+    kind = event["type"].split("·")[0].strip().casefold()
+    event["art_kind"] = kind if kind in EVENT_TYPE_ICONS else "webinar"
+    event["type_icon"] = EVENT_TYPE_ICONS.get(
+        event["type"].casefold(),
+        "fas fa-calendar-check",
+    )
+    # Upcoming until the start has passed, then listed with the recent events: the
+    # shared ``events.lifecycle`` boundary, never the stored status.
+    event["has_started"] = has_started(event["starts_at_value"], current)
+    return event
+
+
+def _tie_breaker(item: dict[str, Any]) -> tuple[str, str]:
+    # Keep ties deterministic even when two events share a title-derived slug.  UUID is the
+    # immutable final tie-breaker, so a source reorder cannot change the rendered catalogue.
+    return item["title"].casefold(), str(item.get("identity_id", ""))
+
+
+def _soonest_first(events: list[dict[str, Any]]) -> None:
+    events.sort(key=_tie_breaker)
+    events.sort(key=lambda item: item["starts_at_value"])
+
+
 def _grouped(now: datetime | None) -> EventGroups:
 
     current = now or timezone.now()
@@ -93,47 +145,11 @@ def _grouped(now: datetime | None) -> EventGroups:
     upcoming: list[dict[str, Any]] = []
     recent: list[dict[str, Any]] = []
     for raw in published_event_records():
-        event = {**raw, "starts_at_value": datetime.fromisoformat(raw["starts_at"])}
-        local_start = event["starts_at_value"].astimezone(SITE_TIMEZONE)
-        event["display_time"] = f"{local_start:%b} {local_start.day}, {local_start:%Y, %H:%M %Z}"
-        event["display_date"] = f"{local_start:%b} {local_start.day}, {local_start:%Y}"
-        event["display_weekday"] = f"{local_start:%a}"
-        event["display_clock"] = f"{local_start:%H:%M %Z}"
-        # The detail page's calendar tile and its long dateline beside it.
-        event["display_month"] = f"{local_start:%b}"
-        event["display_day"] = str(local_start.day)
-        event["display_date_long"] = f"{local_start:%A, %B} {local_start.day}, {local_start:%Y}"
-        # The event picture's own date label ("Mon 30 Nov 2026"), for the art
-        # drawn in HTML by ``public/_event_art.html``.
-        event["display_art_date"] = f"{local_start:%a} {local_start.day} {local_start:%b %Y}"
-        event["display_clock_range"] = event["display_clock"]
-        if raw.get("ends_at"):
-            local_end = datetime.fromisoformat(raw["ends_at"]).astimezone(SITE_TIMEZONE)
-            event["display_clock_range"] = f"{local_start:%H:%M} – {local_end:%H:%M %Z}"
-        # A YouTube link on an event is its recording or live stream; the list
-        # says "Recording on YouTube" only for an event that has happened.
-        event["has_youtube_link"] = any("youtu" in link["url"] for link in event["links"])
-        # The picture's palette: the first word of the type when it is one of
-        # the four drawn kinds, else the webinar palette (as the picture does).
-        kind = event["type"].split("·")[0].strip().casefold()
-        event["art_kind"] = kind if kind in EVENT_TYPE_ICONS else "webinar"
-        event["type_icon"] = EVENT_TYPE_ICONS.get(
-            event["type"].casefold(),
-            "fas fa-calendar-check",
-        )
-        # Upcoming until the start has passed, then listed with the recent events: the
-        # shared ``events.lifecycle`` boundary, never the stored status.
-        event["has_started"] = has_started(event["starts_at_value"], current)
+        event = _decorated(raw, current)
         (recent if event["has_started"] else upcoming).append(event)
 
-    # Keep ties deterministic even when two events share a title-derived slug.  UUID is the
-    # immutable final tie-breaker, so a source reorder cannot change the rendered catalogue.
-    def tie_breaker(item: dict[str, Any]) -> tuple[str, str]:
-        return item["title"].casefold(), str(item.get("identity_id", ""))
-
-    upcoming.sort(key=tie_breaker)
-    upcoming.sort(key=lambda item: item["starts_at_value"])
-    recent.sort(key=tie_breaker)
+    _soonest_first(upcoming)
+    recent.sort(key=_tie_breaker)
     recent.sort(key=lambda item: item["starts_at_value"], reverse=True)
     return EventGroups(
         tuple(upcoming),
@@ -141,6 +157,27 @@ def _grouped(now: datetime | None) -> EventGroups:
         event_date_groups(upcoming, now=current),
         event_date_groups(recent, descending=True, now=current),
     )
+
+
+def upcoming_events(limit: int, now: datetime | None = None) -> tuple[dict[str, Any], ...]:
+    """The next ``limit`` events, the same records as ``event_groups().upcoming[:limit]``.
+
+    For a surface that shows only what is coming (the member home): it reads
+    the few future rows (:func:`events.queries.upcoming_event_records`) rather
+    than grouping the whole archive, so its cost does not grow with the past
+    and does not reset whenever someone registers for any event.
+    """
+
+    current = now or timezone.now()
+    if timezone.is_naive(current):
+        current = timezone.make_aware(current)
+    upcoming = [
+        event
+        for event in (_decorated(raw, current) for raw in upcoming_event_records(current))
+        if not event["has_started"]
+    ]
+    _soonest_first(upcoming)
+    return tuple(upcoming[:limit])
 
 
 def event_timeline_groups(paths: Iterable[str]) -> tuple[EventDateGroup, ...]:

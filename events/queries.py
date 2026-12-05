@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterable
+from datetime import datetime
 from functools import lru_cache
 from typing import Any
 from urllib.parse import urlsplit
@@ -341,6 +342,25 @@ def _cached_published_records(
 
     del stamp
     return tuple(_record(event) for event in _published().order_by("-start_datetime", "pk"))
+
+
+def upcoming_event_records(now: datetime) -> tuple[dict[str, Any], ...]:
+    """The published events that have not started at ``now``, read on their own.
+
+    A surface that lists only what is coming next (the member home's
+    "Upcoming events") must not pay for the whole archive.  The full
+    :func:`published_event_records` read is cached against a stamp over every
+    registration table, so each new registration anywhere moves the stamp and
+    the next signed-in request rebuilt hundreds of past records to show three
+    future ones.  This reads the few rows at or after ``now`` (the
+    ``events.lifecycle.has_started`` boundary: the exact start still counts as
+    upcoming) in the same record shape, soonest first.
+    """
+
+    return tuple(
+        _record(event)
+        for event in _published().filter(start_datetime__gte=now).order_by("start_datetime", "pk")
+    )
 
 
 def published_event_record(event_id: uuid.UUID | str) -> dict[str, Any] | None:

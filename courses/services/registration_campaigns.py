@@ -40,6 +40,7 @@ __all__ = [
     "campaign_slug_in_registration_url",
     "family_registration",
     "next_edition_campaign_for_cohort",
+    "next_edition_campaigns_for_cohorts",
     "open_new_cohort",
     "stop_registration",
 ]
@@ -85,6 +86,36 @@ def next_edition_campaign_for_cohort(cohort: Cohort) -> RegistrationCampaign | N
     if campaign is None or campaign.current_course_id == cohort.id:
         return None
     return campaign
+
+
+def next_edition_campaigns_for_cohorts(
+    cohorts: Iterable[Cohort],
+) -> dict[int, RegistrationCampaign]:
+    """:func:`next_edition_campaign_for_cohort` for many cohorts, in one query.
+
+    Keyed by cohort id; a cohort with no next-edition campaign is absent.  A surface
+    listing several finished editions (the member home) asks once rather than once
+    per edition, and editions of one family share a campaign.
+    """
+
+    slugs_by_cohort: dict[int, tuple[Cohort, str]] = {}
+    for cohort in cohorts:
+        slug = campaign_slug_in_registration_url(cohort.registration_url)
+        if slug:
+            slugs_by_cohort[cohort.id] = (cohort, slug)
+    if not slugs_by_cohort:
+        return {}
+    campaigns: dict[str, RegistrationCampaign] = {}
+    for campaign in RegistrationCampaign.objects.filter(
+        slug__in={slug for _, slug in slugs_by_cohort.values()}, is_active=True
+    ).order_by("id"):
+        campaigns.setdefault(campaign.slug, campaign)
+    result: dict[int, RegistrationCampaign] = {}
+    for cohort_id, (cohort, slug) in slugs_by_cohort.items():
+        campaign = campaigns.get(slug)
+        if campaign is not None and campaign.current_course_id != cohort.id:
+            result[cohort_id] = campaign
+    return result
 
 
 @dataclass(frozen=True, slots=True)

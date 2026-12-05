@@ -22,7 +22,7 @@ from django.conf import settings
 from django.test import SimpleTestCase, TestCase
 from django.utils import timezone
 
-from content.event_content import event_groups
+from content.event_content import event_groups, upcoming_events
 from events.identity import EventIdentityError, create_event_identity
 from events.lifecycle import (
     DERIVED_STATUSES,
@@ -30,6 +30,7 @@ from events.lifecycle import (
     derived_status,
     status_q,
 )
+from events.queries import upcoming_event_records
 from events.tests import test_admin_cli_api
 from test_support.event_pictures import TEST_EVENT_DESCRIPTION, TEST_EVENT_PICTURE
 
@@ -146,6 +147,34 @@ class DerivedStatusQueryTests(TestCase):
         ]
         self.assertEqual(sum(len(bucket) for bucket in buckets), len(ids))
         self.assertEqual(set().union(*buckets), ids)
+
+    def test_the_next_events_read_agrees_with_the_full_grouping(self) -> None:
+        """``upcoming_events`` reads only future rows, and returns what the grouping would."""
+
+        now = timezone.now().replace(microsecond=0)
+        cases = [
+            ("at-the-start", "upcoming", now, None),
+            ("tied-b", "upcoming", now + HOUR, None),
+            ("tied-a", "completed", now + HOUR, None),
+            ("later", "upcoming", now + 3 * HOUR, None),
+            ("much-later", "upcoming", now + 30 * HOUR, None),
+            ("live", "upcoming", now - MINUTE, now + MINUTE),
+            ("ancient", "upcoming", datetime(2020, 11, 10, 17, 0, tzinfo=UTC), None),
+            ("cancelled-future", "cancelled", now + HOUR, None),
+            ("draft", "draft", now + HOUR, None),
+        ]
+        for case in cases:
+            self._make(*case)
+
+        full = event_groups(now).upcoming
+        self.assertEqual(
+            [event["title"] for event in full],
+            ["at-the-start", "tied-a", "tied-b", "later", "much-later"],
+        )
+        for limit in (1, 3, 10):
+            with self.subTest(limit=limit):
+                self.assertEqual(upcoming_events(limit, now), full[:limit])
+        self.assertEqual(upcoming_event_records(now + 2 * HOUR)[0]["title"], "later")
 
 
 class ReadersUseTheDerivedStatusTests(TestCase):
