@@ -426,6 +426,7 @@ def discover_new_provider_events(
         canonical_detail_path,
         resolve_source_identity,
     )
+    from scripts.prod.event_pictures import EventPictureDirectory
     from scripts.prod.registrant_import import (
         EXISTING_EVENT_AMBIGUOUS,
         EXISTING_EVENT_DATE_UNUSABLE,
@@ -434,8 +435,6 @@ def discover_new_provider_events(
         create_provider_event_identity,
         provider_source_identity,
     )
-
-    from scripts.prod.event_pictures import EventPictureDirectory
 
     picture_source = pictures if pictures is not None else EventPictureDirectory()
     index = ExistingEventIndex()
@@ -678,8 +677,10 @@ def _dependent_row_totals(event: Any) -> dict[str, int]:
     session = EventQnaSession.objects.filter(event=event).first()
     if session is None:
         return {label: total for label, total in totals.items() if total}
-    if session.state != EventQnaSession.State.DRAFT:
-        totals["qna_session_beyond_draft"] = 1
+    # A room opens with its event, so an open room is the untouched state; only
+    # one an operator closed or archived records a decision a delete would lose.
+    if session.state not in {EventQnaSession.State.DRAFT, EventQnaSession.State.OPEN}:
+        totals["qna_session_beyond_open"] = 1
     for relation, label in _QNA_RELATIONS:
         totals[label] = getattr(session, relation).count()
     return {label: total for label, total in totals.items() if total}

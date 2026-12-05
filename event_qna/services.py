@@ -27,7 +27,7 @@ from django.utils.dateparse import parse_datetime
 from core.audit import AuditWriteContext, record_audit_event
 from core.models import RevisionConflict
 from core.runtime_config import get_str_setting
-from events.lifecycle import is_published
+from events.lifecycle import has_ended, is_published
 
 from .backend import BackendSession, get_qna_backend
 from .errors import QnaArchived, QnaError, QnaNotFound
@@ -138,7 +138,10 @@ def _get_or_create_session(
     session, created = manager.get_or_create(
         event_id=event.id,
         defaults={
-            "state": EventQnaSession.State.DRAFT,
+            # Every event has a Q&A from the moment it exists: the room opens
+            # with the event and is reachable as soon as the event is
+            # published (the public route still refuses an unpublished event).
+            "state": EventQnaSession.State.OPEN,
             "backend_key": "native",
             "backend_reference": "",
             "revision": 1,
@@ -201,7 +204,7 @@ def ensure_event_qna(
     *,
     using: str = DEFAULT_DB_ALIAS,
 ) -> EventQnaProvisioning:
-    """Ensure one draft session and one stable durable provisioning intent.
+    """Ensure one open session and one stable durable provisioning intent.
 
     Callers may already own an Event transaction; this nested atomic block keeps
     the relation, job row, and on-commit wake part of the same outer commit.
@@ -279,6 +282,43 @@ def retry_event_qna_provision(
             result.session_created,
             result.job_created,
         )
+
+
+def open_draft_sessions_of_upcoming_events(
+    *,
+    apply: bool,
+    audit_context: AuditWriteContext | None = None,
+    using: str = DEFAULT_DB_ALIAS,
+) -> dict[str, int]:
+    """Open the still-``draft`` rooms of published events that have not ended.
+
+    Rooms open with their event since 2026-12-05; sessions created before then
+    were left in ``draft`` and give their event no Q&A.  A past event's draft
+    room stays draft (its page only links a room that holds questions).
+    ``apply=False`` counts without writing.  Returns counts only.
+    """
+
+    counts = {"draft_upcoming": 0, "opened": 0}
+    drafts = (
+        EventQnaSession.objects.using(using)
+        .select_related("event")
+        .filter(state=EventQnaSession.State.DRAFT)
+        .order_by("event_id")
+    )
+    for session in drafts:
+        event = session.event
+        if not is_published(event) or has_ended(event.start_datetime, event.end_datetime):
+            continue
+        counts["draft_upcoming"] += 1
+        if apply:
+            transition_session(
+                event.content_id,
+                EventQnaSession.State.OPEN,
+                using=using,
+                audit_context=audit_context,
+            )
+            counts["opened"] += 1
+    return counts
 
 
 # ---------------------------------------------------------------------------
