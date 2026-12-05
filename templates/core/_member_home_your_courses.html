@@ -5,8 +5,8 @@
   stretched-card-link technique: the title is the one real anchor and its
   overlay covers the row) with the shared whole-card cue
   (interactive-card + interactive-lift), so a member reaches the course in
-  one click from anywhere on the line.  Each row says, in order: the title with its
-  enrolled/registered pill, the progress bar when there is progress to show,
+  one click from anywhere on the line.  Each row says, in order: the title (never an
+  enrolled/registered label: that split is internal), the progress bar when there is progress to show,
   one quiet line of facts (modules submitted, next deadline; or the start
   date for a cohort that has not opened), and the card cue's arrow, which
   these rows keep in view at the right edge.
@@ -22,12 +22,9 @@
       {% for card in your_courses_cards %}
         <article class="list-row your-course-row interactive-card interactive-lift stretched-card-link">
           <div class="your-course-body">
-            <div class="your-course-head">
-              <h3>
-                <a class="course-link" href="{% if card.kind == "active" %}{{ card.cta_url }}{% else %}{{ card.course_url }}{% endif %}">{{ card.cohort.title }}</a>
-              </h3>
-              <span class="status-pill {{ card.pill_class }}">{{ card.pill_label }}</span>
-            </div>
+            <h3>
+              <a class="course-link" href="{% if card.kind == "active" %}{{ card.cta_url }}{% else %}{{ card.course_url }}{% endif %}">{{ card.cohort.title }}</a>
+            </h3>
             {% if card.progress %}
               <div
                 class="progress your-course-progress"

@@ -14,7 +14,7 @@
        * Account settings, design system (issue #179).  Four bands, one per thing
        * an account owns: the profile and display preferences the single form
        * saves, the email subscriptions the immediate toggles persist, and the
-       * courses the account is enrolled in.
+       * courses the account has a course profile in.
        *
        * Behaviour is untouched.  Every field name, widget, accessible-widget
        * help/error relationship, toggle hook (js-immediate-toggle-row,
@@ -804,11 +804,11 @@
         </div>
       </section>
 
-      <section class="band band-cream" aria-labelledby="courses-enrolled-heading">
+      <section class="band band-cream" aria-labelledby="course-profiles-heading">
         <div class="shell settings-shell">
           <div class="band-head">
             <div>
-              <h2 id="courses-enrolled-heading">Courses enrolled</h2>
+              <h2 id="course-profiles-heading">Course profiles</h2>
               <p>Course-specific profile details can still be edited per course.</p>
             </div>
           </div>
@@ -832,7 +832,7 @@
               {% endfor %}
             </div>
           {% else %}
-            <p class="settings-note">You are not enrolled in any courses yet.</p>
+            <p class="settings-note">You have no course profiles yet. One is created when you start a course.</p>
           {% endif %}
         </div>
       </section>

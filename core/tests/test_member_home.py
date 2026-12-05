@@ -132,7 +132,9 @@ class MemberHomeStateTests(TestCase):
         body = self.client.get(reverse("home")).content.decode()
 
         self.assertIn("Your courses", body)
-        self.assertIn("enrolled", body)
+        # Enrolled versus registered is an internal split, never a label.
+        self.assertNotIn(">enrolled</span>", body)
+        self.assertNotIn(">registered</span>", body)
         # No unit read yet, so the row opens the first unit.
         first_url = self._unit_url(cohort, first_unit)
         self.assertIn(f'<a class="course-link" href="{first_url}">{cohort.title}</a>', body)

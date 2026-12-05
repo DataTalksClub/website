@@ -371,10 +371,10 @@ with placeholder text.
    structure of AI Shipping Labs' "Continue learning" list, drawn with DTC
    tokens). The whole row is the link (`stretched-card-link`: the title is the
    one real anchor) to the §4 resume target. Each row, in order:
-   - h3: cohort title, with the `status-pill` beside it: bare `enrolled`
-     when an Enrollment exists, else `status-pill status-pill-open`
-     `registered` — same vocabulary as the cohort page's own pills. The pill
-     sits beside the title, never above it (no eyebrows);
+   - h3: cohort title, and nothing beside it. Enrolled versus registered is
+     an internal split (owner: "registered vs enrolled is an internal thing"),
+     so the row never labels it; the progress, the next deadline or the start
+     date say where the learner stands;
    - the progress bar, when the learner has modules to count (enrollment
      only; never an empty track);
    - one `mono-note` line joining `{{ submitted }} of {{ total }} modules
@@ -424,7 +424,6 @@ page state: any cohort classified **upcoming** (§4) renders as the same row:
 - h3: cohort title, the row linking to the cohort page — safe even while
   empty, because an empty cohort page redirects non-staff to its campaign
   (`courses/views/course.py:14-26`);
-- its `enrolled` / `registered` pill;
 - the `mono-note` line: *Starts {{ start_date|date }} · Materials aren't
   published yet. We'll email you when the course opens.* — true today:
   registration confirmation and course updates go through Datamailer
@@ -452,7 +451,7 @@ title+description above, action + Skip below, each target ≥24×24 CSS px
 text-button must get explicit `min-height/min-width` to clear it).
 
 **Components and tokens — reuse only, nothing new:** `band-head`, `card` /
-`card-grid-2`, `row-list` / `list-row`, `status-pill` (+ `-open`), `progress`
+`card-grid-2`, `row-list` / `list-row`, `progress`
 / `progress-fill` + `mono-note`, `mono-label` (+ `-indigo`), `cta` variants
 (`cta-ink`, `cta-primary`, `cta-secondary`, `cta-compact`,
 `interactive-lift`), `band-link`, `panel panel-lavender panel-outlined`
@@ -886,8 +885,8 @@ code paths named, and state 1 was verified live today.
   `/courses/llm-zoomcamp/2026`), open any unit page and mark it read
   (creates `UnitReadState`); open a homework page (the lazy
   `Enrollment.get_or_create` at `courses/views/homework_context.py:242`
-  fires). The member home must now show an `enrolled` card with progress,
-  a Continue targeting the first unread unit, and the next open homework
+  fires). The member home must now show the cohort's row with progress,
+  linking to the first unread unit, and the next open homework
   deadline.
 - **State 2, registered-not-enrolled variant:** submit
   `/courses/register/ml-zoomcamp/` while signed in (creates a

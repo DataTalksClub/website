@@ -92,8 +92,6 @@ class CohortCard:
     cohort: Cohort
     course_url: str
     kind: str  # "active" | "upcoming" | "finished"
-    pill_label: str
-    pill_class: str
     progress: object | None = None
     next_deadline: DeadlineItem | None = None
     cta_label: str = ""
@@ -305,8 +303,6 @@ def _active_cohort_card(
         cohort=cohort,
         course_url=cohort_url(cohort),
         kind="active",
-        pill_label="enrolled" if has_enrollment else "registered",
-        pill_class="" if has_enrollment else "status-pill-open",
         progress=coursework.progress if has_enrollment else None,
         next_deadline=deadlines[0] if deadlines else None,
         cta_label=cta_label,
@@ -319,8 +315,6 @@ def _upcoming_cohort_card(has_enrollment: bool, cohort: Cohort) -> CohortCard:
         cohort=cohort,
         course_url=cohort_url(cohort),
         kind="upcoming",
-        pill_label="enrolled" if has_enrollment else "registered",
-        pill_class="" if has_enrollment else "status-pill-open",
     )
 
 
@@ -336,8 +330,6 @@ def _finished_cohort_card(
         cohort=cohort,
         course_url=cohort_url(cohort),
         kind="finished",
-        pill_label="enrolled" if enrollment is not None else "registered",
-        pill_class="" if enrollment is not None else "status-pill-open",
         total_score=total_score,
         certificate_url=certificate_url,
         next_edition_campaign=next_edition_campaign,

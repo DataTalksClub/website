@@ -66,9 +66,12 @@ class DashboardParticipationCountTestCase(TestCase):
         self.assertEqual(response.context["registered_count"], 3)
         self.assertEqual(response.context["enrolled_count"], 2)
         self.assertContains(response, "Registered")
-        self.assertContains(response, "Enrolled")
+        # The learner-facing label is the plain fact, never the internal
+        # "enrolled" state the count is read from.
+        self.assertContains(response, "Started")
+        self.assertNotContains(response, "Enrolled")
         self.assertContains(response, "People who submitted at least one homework.")
-        self.assertContains(response, 'aria-describedby="enrolled-definition"')
+        self.assertContains(response, 'aria-describedby="started-definition"')
 
     def test_participation_rates_use_people_who_started_as_the_denominator(self):
         self.submit(self.enrollments[0], self.homework_one)

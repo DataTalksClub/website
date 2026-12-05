@@ -7,7 +7,6 @@ from django.utils import timezone
 
 from core.course_index_content import (
     cohort_dates_display,
-    enrolled_state_label,
 )
 from core.home_content import COURSE_FAMILIES
 from courses.models.wrapped import WrappedStatistics
@@ -179,12 +178,6 @@ def add_course_index_info(course, today) -> None:
     course.index_dates = cohort_dates_display(
         course.start_date,
         course.end_date,
-    )
-    course.index_enrolled_state = enrolled_state_label(
-        enrolled=bool(getattr(course, "is_enrolled", False)),
-        start=course.start_date,
-        end=course.end_date,
-        today=today,
     )
     if course.home_duration_label == "TBA":
         course.index_length = ""
