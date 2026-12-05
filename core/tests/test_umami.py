@@ -12,7 +12,7 @@ from core.source_policy import UMAMI_ORIGIN, UMAMI_WEBSITE_ID, umami_public_path
 
 @override_settings(ALLOWED_HOSTS=["*"])
 class UmamiPolicyTests(SimpleTestCase):
-    def context(self, path="/", host="prod.datatalks.club", authenticated=False):
+    def context(self, path="/", host="datatalks.club", authenticated=False):
         request = RequestFactory().get(path, HTTP_HOST=host)
         request.user = AnonymousUser()
         if authenticated:
@@ -24,7 +24,7 @@ class UmamiPolicyTests(SimpleTestCase):
             return site_context(request)
 
     def test_only_anonymous_public_production_pages_receive_tracker_configuration(self):
-        for host in ("datatalks.club", "www.datatalks.club", "prod.datatalks.club"):
+        for host in ("datatalks.club", "www.datatalks.club"):
             with self.subTest(host=host):
                 context = self.context(host=host)
                 self.assertEqual(context["umami_script_url"], f"{UMAMI_ORIGIN}/script.js")

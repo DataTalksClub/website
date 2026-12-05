@@ -13,7 +13,7 @@ from core.source_policy import UMAMI_ORIGIN, UMAMI_WEBSITE_ID, umami_public_path
 pytestmark = pytest.mark.core
 
 
-def install_page(page: Page, host: str = "prod.datatalks.club", path: str = "/privacy") -> list:
+def install_page(page: Page, host: str = "datatalks.club", path: str = "/privacy") -> list:
     footer = render_to_string(
         "core/_site_footer.html",
         {
@@ -90,7 +90,7 @@ def test_consent_allow_minimizes_payload_and_withdrawal_blocks_later_sends(page:
         "script",
         {
             "website": UMAMI_WEBSITE_ID,
-            "hostname": "prod.datatalks.club",
+            "hostname": "datatalks.club",
             "url": path,
             "language": "en-US",
             "screen": page.evaluate("screen.width + 'x' + screen.height"),
@@ -114,9 +114,9 @@ def test_consent_allow_minimizes_payload_and_withdrawal_blocks_later_sends(page:
         ("dev.datatalks.club", "/privacy"),
         ("localhost", "/privacy"),
         ("preview.datatalks.club", "/privacy"),
-        ("prod.datatalks.club", "/accounts/login/"),
-        ("prod.datatalks.club", "/courses/ml/2026/homework/1"),
-        ("prod.datatalks.club", "/register/synthetic-token"),
+        ("datatalks.club", "/accounts/login/"),
+        ("datatalks.club", "/courses/ml/2026/homework/1"),
+        ("datatalks.club", "/register/synthetic-token"),
     ],
 )
 def test_consent_cannot_enable_private_or_nonproduction_tracking(page: Page, host: str, path: str):
@@ -129,6 +129,6 @@ def test_consent_cannot_enable_private_or_nonproduction_tracking(page: Page, hos
 @pytest.mark.parametrize("value", ["v1.deny", "v0.allow", "allow", "malformed"])
 def test_unknown_or_denied_consent_does_not_load_provider(page: Page, value: str):
     page.context.add_cookies(
-        [{"name": "dtc_analytics_consent", "value": value, "url": "https://prod.datatalks.club"}]
+        [{"name": "dtc_analytics_consent", "value": value, "url": "https://datatalks.club"}]
     )
     assert install_page(page) == []

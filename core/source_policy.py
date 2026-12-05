@@ -20,7 +20,7 @@ ANALYTICS_COOKIE_PREFIXES = ("_ga", "_gid", "_gat", "_gcl_")
 # in DTC's existing self-hosted Umami service on Contabo.
 UMAMI_ORIGIN = "https://umami.169.58.119.163.sslip.io"
 UMAMI_WEBSITE_ID = "be4f7959-6ac3-4ce0-bec8-a316aad65d1f"
-UMAMI_HOSTS = frozenset({"datatalks.club", "www.datatalks.club", "prod.datatalks.club"})
+UMAMI_HOSTS = frozenset({"datatalks.club", "www.datatalks.club"})
 _UMAMI_PUBLIC_PATH = re.compile(
     r"/(?:|blog|podcast|books|events|courses|wiki|faq|docs|slack|privacy|terms|impressum)"
     r"/?$|/(?:blog|books|podcast|people|faq)/[a-z0-9][a-z0-9_-]*\.html$"

@@ -104,7 +104,7 @@
 
     function canMeasure() {
       return readChoice() === ALLOWED_VALUE && publicPath() &&
-        ["datatalks.club", "www.datatalks.club", "prod.datatalks.club"].indexOf(window.location.hostname) !== -1 &&
+        ["datatalks.club", "www.datatalks.club"].indexOf(window.location.hostname) !== -1 &&
         Boolean(dialog.dataset.umamiScriptUrl);
     }
 
