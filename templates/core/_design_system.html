@@ -2305,6 +2305,58 @@ Rules for editing:
         color: var(--ink);
       }
 
+      /* The tile's date (a decorative copy of the card's own dateline, so a
+         plain span rather than a second <time>) reads as the picture's. */
+      .event-art-when-text {
+        color: var(--art-accent);
+        display: flex;
+        flex-direction: column;
+        font-size: calc(var(--art-u) * 50);
+        gap: calc(var(--art-u) * 6);
+        line-height: 1.05;
+        white-space: nowrap;
+      }
+
+      /* The whole picture as a square tile (`_event_art.html` with a title):
+         the composition above plus the title anchored at the bottom left (it
+         grows upward into rows 600-936, clear of the names), as
+         dtc-event-speaker paints it.  It is the
+         thumbnail of a timeline card, so it is drawn from the record on every
+         request instead of being a stored image.  Three title sizes by length
+         (`art_title_size`) stand in for the picture's fitting script: each
+         fills at most the lines the 340-row title area holds. */
+      .event-art.event-art-tile {
+        aspect-ratio: 1;
+      }
+
+      .event-art .event-art-title {
+        -webkit-box-orient: vertical;
+        bottom: calc(var(--art-u) * 64);
+        display: -webkit-box;
+        font-size: calc(var(--art-u) * 104);
+        left: calc(var(--art-u) * 60);
+        letter-spacing: -0.03em;
+        line-height: 1.04;
+        overflow: hidden;
+        overflow-wrap: normal;
+        position: absolute;
+        right: calc(var(--art-u) * 60);
+        -webkit-line-clamp: 3;
+        line-clamp: 3;
+      }
+
+      .event-art .event-art-title-m {
+        font-size: calc(var(--art-u) * 80);
+        -webkit-line-clamp: 4;
+        line-clamp: 4;
+      }
+
+      .event-art .event-art-title-l {
+        font-size: calc(var(--art-u) * 64);
+        -webkit-line-clamp: 5;
+        line-clamp: 5;
+      }
+
       .chip {
         align-items: center;
         border: var(--border-soft);

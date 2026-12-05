@@ -291,11 +291,7 @@
                     </p>
                     <span class="event-day-dot" aria-hidden="true"></span>
                     <div class="event-day-cards">
-                      {% if forloop.counter <= 3 %}
-                        {% include "public/_podcast_episode_card.html" with item=item on_rail=True thumb_loading="eager" only %}
-                      {% else %}
-                        {% include "public/_podcast_episode_card.html" with item=item on_rail=True only %}
-                      {% endif %}
+                      {% include "public/_podcast_episode_card.html" with item=item on_rail=True only %}
                     </div>
                   </section>
                 {% endwith %}

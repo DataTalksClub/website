@@ -12,11 +12,10 @@ holds; nothing is typed in by hand:
   Staff Data Engineer at …"); the people records carry no role field.
 * **topics** — the wiki pages the knowledge graph files the episode under,
   strongest first (:func:`content.wiki_content.episode_topics`).
-* **picture** — the episode's generated card picture (``content.podcast_pictures``),
-  which carries no date: an event is dated, a podcast episode listened to later
-  is not.  The matched event's banner (dated, the one /events shows) is only the
-  fallback for an episode without a card.  A guest's raw portrait is never the
-  card's picture.
+* **picture** — the speaker tile drawn in HTML from the episode's title and
+  guests (``public/_event_art.html``), with no date: an event is dated, a
+  podcast episode listened to later is not.  No stored image is read for it,
+  so a renamed episode or a changed guest shows at once.
 """
 
 from __future__ import annotations
@@ -29,7 +28,6 @@ from typing import Any
 from events.queries import published_event_records
 
 from . import catalogue, wiki_content
-from .event_banners import event_banner_url
 from .podcast_content import (
     Episode,
     Guest,
@@ -38,7 +36,6 @@ from .podcast_content import (
     episode_view,
     ordered_podcasts,
 )
-from .podcast_pictures import Variant, picture_path, slugs_with
 from .podcast_routes import podcast_season_canonical_path
 from .wiki_content import SharedConcept
 
@@ -100,8 +97,6 @@ def transcript_minutes(record: dict[str, Any]) -> int | None:
 class _EventIndex:
     by_number: dict[tuple[int, int], dict[str, Any]]
     by_title: dict[str, dict[str, Any]]
-    #: Episodes with a stored generated card picture.
-    card_slugs: frozenset[str] = frozenset()
 
     def match(self, record: dict[str, Any]) -> dict[str, Any] | None:
         return self.by_number.get((record["season"], record["episode"])) or self.by_title.get(
@@ -109,8 +104,8 @@ class _EventIndex:
         )
 
 
-def _podcast_event_index(card_slugs: frozenset[str] = frozenset()) -> _EventIndex:
-    """Index the published podcast events by (season, episode) and by unique title."""
+def event_index() -> _EventIndex:
+    """Index the published podcast events by season/episode and by unique title (one query)."""
 
     by_number: dict[tuple[int, int], dict[str, Any]] = {}
     by_title: dict[str, dict[str, Any]] = {}
@@ -129,13 +124,7 @@ def _podcast_event_index(card_slugs: frozenset[str] = frozenset()) -> _EventInde
     # Two podcast events with one title cannot say which recorded the episode.
     for title in ambiguous:
         del by_title[title]
-    return _EventIndex(by_number=by_number, by_title=by_title, card_slugs=card_slugs)
-
-
-def event_index() -> _EventIndex:
-    """Index the published podcast events and stored card pictures (two queries)."""
-
-    return _podcast_event_index(slugs_with(Variant.CARD))
+    return _EventIndex(by_number=by_number, by_title=by_title)
 
 
 @dataclass(frozen=True, slots=True)
@@ -165,7 +154,7 @@ def event_episodes() -> dict[str, EventEpisode]:
 
 
 def _event_episodes() -> dict[str, EventEpisode]:
-    index = _podcast_event_index()
+    index = event_index()
     found: dict[str, EventEpisode] = {}
     for record in ordered_podcasts():
         event = index.match(record)
@@ -186,21 +175,6 @@ def _event_episodes() -> dict[str, EventEpisode]:
         )
     return found
 
-
-def episode_picture_url(record: dict[str, Any], events: _EventIndex) -> str:
-    """The one square picture every view draws for an episode.
-
-    The episode's generated card picture (no date line), else the matched
-    event's banner (the one /events shows, with its date), else ``""``.  The
-    hub card, the episode hero, the related timeline, wiki blocks, person and
-    home cards all read this, so an episode looks the same wherever it appears.
-    Event pages keep the dated event banner.
-    """
-
-    if record["slug"] in events.card_slugs:
-        return picture_path(record["slug"], Variant.CARD)
-    event = events.match(record)
-    return event_banner_url(event) if event is not None else ""
 
 
 def episode_date(record: dict[str, Any], events: _EventIndex) -> date | None:
@@ -227,7 +201,12 @@ class HubEpisode:
     guests: tuple[HubGuest, ...]
     listen_links: tuple[PlatformLink, ...]
     topics: tuple[SharedConcept, ...]
-    picture_url: str
+
+    @property
+    def people(self) -> tuple[Guest, ...]:
+        """The guests the card's picture draws (``public/_event_art.html``)."""
+
+        return tuple(item.guest for item in self.guests)
 
     @property
     def short_date(self) -> str:
@@ -266,7 +245,6 @@ def _hub_episode(record: dict[str, Any], episode: Episode, events: _EventIndex) 
         ),
         listen_links=tuple(by_provider[key] for key in HUB_LISTEN_ORDER if key in by_provider),
         topics=wiki_content.episode_topics(record["slug"], limit=CARD_TOPICS),
-        picture_url=episode_picture_url(record, events),
     )
 
 

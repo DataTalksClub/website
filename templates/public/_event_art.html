@@ -1,71 +1,42 @@
-{% load people %}
 {% comment %}
-  The top of an event's picture, drawn in HTML rather than shown as the PNG:
-  the kind's coloured blob, the round speaker portrait (two or more overlap),
-  the kind pill, and the speaker names, date and time on the right — the same
-  composition banner-generator's `dtc-event-speaker` template paints at the top
-  of the 1000 × 1000 picture.  The picture's title is left out: the surface
-  that includes this sets the title itself, as real text.
+  The picture of an event or a podcast episode, drawn in HTML and CSS rather
+  than shown as a stored image: the kind's coloured blob, the round speaker
+  portraits (two or more overlap), the kind pill, and the speaker names, date
+  and time on the right -- the composition of banner-generator's
+  `dtc-event-speaker` picture.  It is drawn from the record on every request,
+  so a changed title, speaker or date shows at once and nothing is stored.
 
-  Pass the event record from `content.event_content.event_groups`:
+  Two shapes:
 
-      {% include "public/_event_art.html" with event=event %}
+  * the top of the picture, without its title (the homepage events band and
+    the event page set the title beside it as real text):
 
-  ``clock`` optionally replaces the start time on the date line, and ``pill``
-  the type in the pill (the event page passes the start-to-end range and the
-  kind label, which carries any display tags after the type).
+        {% include "public/_event_art.html" with event=event %}
+
+  * the whole square picture, with its title at the bottom left (`title`
+    given), as the thumbnail of a timeline card.  The card's heading already
+    names the event, so the tile is decorative and hidden from assistive tech:
+
+        {% include "public/_event_art.html" with event=event title=event.title %}
+
+  `event` is a record from `content.event_content.event_groups`.  Anything it
+  supplies can be passed instead (a podcast episode has no event record):
+  `kind` (the palette: webinar, podcast, workshop or conference), `pill`
+  (the text in the pill), `people` (the credited speakers, anything
+  `person_chip` resolves), `art_date` and `clock` (an episode has neither, so
+  its tile draws no date line).
 
   The geometry lives in `.event-art` in the design system partial, in units of
   the picture's 1000-wide canvas, so the drawing scales with whatever width the
   card gives it.  Portraits are decorative (the names beside them are the
   credit); a speaker without one gets their initials, as on the picture.
 {% endcomment %}
-<div class="event-art event-art-{{ event.art_kind }}">
-  <span class="event-art-blob" aria-hidden="true"></span>
-  {% with shown=event.speakers|slice:":4" count=event.speakers|length %}
-    {% if count %}
-      <div class="event-art-faces event-art-n{{ shown|length }}" aria-hidden="true">
-        {% for speaker in shown %}
-          {% with person=speaker|person_chip %}
-            {% if person.media_available %}
-              <img class="event-art-avatar" src="{{ person.image_path }}" alt="" width="96" height="96" decoding="async" loading="lazy">
-            {% else %}
-              <span class="event-art-avatar event-art-initials">{{ person.initials }}</span>
-            {% endif %}
-          {% endwith %}
-        {% endfor %}
-      </div>
-    {% else %}
-      <div class="event-art-faces event-art-n1">
-        <span class="event-art-avatar event-art-datedisc">
-          <b>{{ event.display_art_date }}</b>
-          <i>{{ event.display_clock }}</i>
-        </span>
-      </div>
-    {% endif %}
-    <div class="event-art-side">
-      <span class="event-art-pill">{{ pill|default:event.type|default:"event" }}</span>
-      {% if count %}
-        <p class="event-art-who event-art-who-{{ shown|length }}">
-          {% if count > 3 %}
-            <b>{{ count }} speakers</b>
-          {% else %}
-            {% for speaker in shown %}
-              <b
-                {% if speaker.name|length > 15 %}
-                  class="is-long"
-                {% endif %}
-              >{{ speaker.name }}</b>
-            {% endfor %}
-          {% endif %}
-        </p>
-        <p class="event-art-when">
-          <time datetime="{{ event.starts_at }}">
-            <b>{{ event.display_art_date }}</b>
-            <span>{{ clock|default:event.display_clock }}</span>
-          </time>
-        </p>
-      {% endif %}
-    </div>
+{% if event %}
+  {% with art_kind=kind|default:event.art_kind art_people=people|default:event.speakers art_when=art_date|default:event.display_art_date art_clock=clock|default:event.display_clock art_pill=pill|default:event.type|default:"event" art_datetime=event.starts_at %}
+    {% include "public/_event_art_drawing.html" %}
   {% endwith %}
-</div>
+{% else %}
+  {% with art_kind=kind art_people=people art_when=art_date art_clock=clock art_pill=pill|default:"event" art_datetime="" %}
+    {% include "public/_event_art_drawing.html" %}
+  {% endwith %}
+{% endif %}

@@ -1,0 +1,77 @@
+{% load people event_art %}
+{% comment %}
+  The drawing behind `public/_event_art.html`; include that partial, never this
+  one.  It reads only the `art_*` values the dispatcher resolves (kind, people,
+  date, clock, pill, datetime) and the optional `title` and `tile_class`.
+{% endcomment %}
+{% if title and tile_class %}
+  <div class="{{ tile_class }} event-art event-art-tile event-art-{{ art_kind|default:'webinar' }}" aria-hidden="true">
+{% elif title %}
+  <div class="event-art event-art-tile event-art-{{ art_kind|default:'webinar' }}" aria-hidden="true">
+{% else %}
+  <div class="event-art event-art-{{ art_kind|default:'webinar' }}">
+{% endif %}
+<span class="event-art-blob" aria-hidden="true"></span>
+{% with shown=art_people|slice:":4" count=art_people|length %}
+  {% if count %}
+    <div class="event-art-faces event-art-n{{ shown|length }}" aria-hidden="true">
+      {% for speaker in shown %}
+        {% with person=speaker|person_chip %}
+          {% if person.media_available %}
+            <img class="event-art-avatar" src="{{ person.image_path }}" alt="" width="96" height="96" decoding="async" loading="lazy">
+          {% else %}
+            <span class="event-art-avatar event-art-initials">{{ person.initials }}</span>
+          {% endif %}
+        {% endwith %}
+      {% endfor %}
+    </div>
+  {% elif art_when %}
+    <div class="event-art-faces event-art-n1">
+      <span class="event-art-avatar event-art-datedisc">
+        <b>{{ art_when }}</b>
+        <i>{{ art_clock }}</i>
+      </span>
+    </div>
+  {% endif %}
+  <div class="event-art-side">
+    <span class="event-art-pill">{{ art_pill }}</span>
+    {% if count %}
+      <p class="event-art-who event-art-who-{{ shown|length }}">
+        {% if count > 3 %}
+          <b>{{ count }} speakers</b>
+        {% else %}
+          {% for speaker in shown %}
+            {% with person=speaker|person_chip %}
+              <b
+                {% if person.name|length > 15 %}
+                  class="is-long"
+                {% endif %}
+              >{{ person.name }}</b>
+            {% endwith %}
+          {% endfor %}
+        {% endif %}
+      </p>
+      {% if art_when %}
+        <p class="event-art-when">
+          {% if title %}
+            <span class="event-art-when-text">
+              <b>{{ art_when }}</b>
+              <span>{{ art_clock }}</span>
+            </span>
+          {% else %}
+            <time datetime="{{ art_datetime }}">
+              <b>{{ art_when }}</b>
+              <span>{{ art_clock }}</span>
+            </time>
+          {% endif %}
+        </p>
+      {% endif %}
+    {% endif %}
+  </div>
+{% endwith %}
+{% if title %}
+  {% with headline=title|art_headline %}
+    <p class="event-art-title event-art-title-{{ headline|art_title_size }}">{{ headline }}</p>
+  {% endwith %}
+{% endif %}
+</div>

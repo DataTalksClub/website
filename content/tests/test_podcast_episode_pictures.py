@@ -1,4 +1,4 @@
-"""Generated podcast episode pictures: stored in the database, served, and preferred."""
+"""Podcast episode pictures: the stored off-site variants are served; on-site cards draw HTML."""
 
 from __future__ import annotations
 
@@ -44,21 +44,32 @@ class EpisodePictureRouteTests(TestCase):
 
 
 class EpisodeCardPictureTests(TestCase):
-    def test_a_card_without_an_event_banner_uses_the_generated_picture(self) -> None:
+    """The card's picture is the speaker tile drawn in HTML, never a stored image."""
+
+    def _card_html(self, record: dict) -> str:
+        from django.template.loader import render_to_string
+
+        return render_to_string(
+            "public/_podcast_episode_card.html", {"item": podcast_hub.hub_episode(record)}
+        )
+
+    def test_the_card_draws_the_tile_from_the_episode_title_and_guests(self) -> None:
+        record = _episode()
+        html = self._card_html(record)
+        tile = html[html.index('class="event-item-thumb event-art') :]
+        self.assertIn("event-art-tile event-art-podcast", tile)
+        self.assertIn('<span class="event-art-pill">podcast</span>', tile)
+        self.assertIn(f">{record['title']}</p>", tile)
+        for guest in podcast_hub.hub_episode(record).people:
+            self.assertIn(f">{guest.name}</b>", tile)
+        # An episode is listened to later, so its tile carries no date line.
+        self.assertNotIn("event-art-when", tile)
+
+    def test_a_stored_picture_or_event_banner_never_drives_the_card(self) -> None:
+        # Legacy pictures stay at the import boundary: the card reads no
+        # stored card picture and no dated event banner, even when both exist.
+        _store("card")
         record = {**_episode(), "image_path": "/images/podcast/x.jpg", "media_available": True}
-        _store("card")
-        card = podcast_hub.hub_episode(record)
-        self.assertEqual(card.picture_url, f"/podcast/{SLUG}/picture")
-
-    def test_a_card_never_falls_back_to_the_guest_portrait(self) -> None:
-        card = podcast_hub.hub_episode(_episode())
-        guest_images = {guest.image_path for guest in card.episode.guests if guest.image_path}
-        self.assertNotIn(card.picture_url, guest_images)
-        self.assertEqual(card.picture_url, "")
-
-    def test_the_dateless_card_wins_over_the_dated_event_banner(self) -> None:
-        _store("card")
-        record = _episode()
         event = {
             "type": "podcast",
             "season": record["season"],
@@ -69,23 +80,13 @@ class EpisodeCardPictureTests(TestCase):
             "public_id": 7,
         }
         with patch("content.podcast_hub.published_event_records", return_value=[event]):
-            card = podcast_hub.hub_episode(record)
-        self.assertEqual(card.picture_url, f"/podcast/{SLUG}/picture")
+            html = self._card_html(record)
+        for stored in (f"/podcast/{SLUG}/picture", "/events/7/banner", "/images/podcast/x.jpg"):
+            self.assertNotIn(stored, html)
 
-    def test_without_a_card_the_event_banner_is_the_fallback(self) -> None:
-        record = _episode()
-        event = {
-            "type": "podcast",
-            "season": record["season"],
-            "episode": record["episode"],
-            "title": record["title"],
-            "starts_at": "2026-01-05T10:00:00+00:00",
-            "has_uploaded_banner": True,
-            "public_id": 7,
-        }
-        with patch("content.podcast_hub.published_event_records", return_value=[event]):
-            card = podcast_hub.hub_episode(record)
-        self.assertEqual(card.picture_url, "/events/7/banner")
+    def test_a_renamed_episode_shows_its_new_title_at_once(self) -> None:
+        record = {**_episode(), "title": "A Freshly Renamed Episode"}
+        self.assertIn(">A Freshly Renamed Episode</p>", self._card_html(record))
 
 
 class EpisodePagePictureTests(TestCase):

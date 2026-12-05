@@ -324,7 +324,7 @@ class PastEventPaginationTests(StableEventClockTestCase):
             second.count('<article class="event-item interactive-card interactive-lift">'),
             5,
         )
-        titles = re.findall(r"Composed past event \d\d", first + second)
+        titles = re.findall(r">(Composed past event \d\d)</a>", first + second)
         self.assertEqual(len(titles), len(set(titles)))
         self.assertEqual(len(titles), len(recent))
 
@@ -592,6 +592,23 @@ class EventIndexDesignSystemTests(StableEventClockTestCase):
             self.assertNotRegex(body, r'class="status-pill status-pill-(open|wait|mint)"')
             self.assertNotIn('class="kind-tip"', body)
             self.assertNotIn('class="when-kind"', body)
+
+    def test_each_card_draws_its_picture_in_html_from_the_record(self) -> None:
+        """The thumbnail is the speaker tile, drawn from the record on every
+        request; no stored banner image is read for a card (owner, 2026-12-05)."""
+
+        body = self.client.get("/events").content.decode()
+        first = event_groups().upcoming[0]
+        card = body[body.index(f'href="{first["public_path"]}"') :]
+        card = card[: card.index("</article>")]
+        tile = card[card.index('class="event-item-thumb event-art event-art-tile') :]
+        self.assertIn(f'event-art-tile event-art-{first["art_kind"]}" aria-hidden="true"', tile)
+        self.assertIn(f'<span class="event-art-pill">{escape(first["type"])}</span>', tile)
+        self.assertIn('class="event-art-title event-art-title-', tile)
+        for speaker in first["speakers"][:3]:
+            self.assertIn(f">{escape(speaker['name'])}</b>", tile)
+        for page in (body, self.client.get("/events/past").content.decode()):
+            self.assertNotRegex(page, r'<img[^>]*src="/events/\d+/banner"')
 
     def test_the_view_pills_mark_the_current_view_through_aria(self) -> None:
         upcoming = self.client.get("/events").content.decode()

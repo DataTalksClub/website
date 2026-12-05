@@ -14,7 +14,10 @@
     second, like every card on the site.  Neither draws the length.  Off the
     rail the episode's description follows, clamped to two lines like the
     article card beside it on the homepage.
-  * `thumb_loading` — "eager" for a card above the fold, otherwise lazy.
+
+  The picture is the speaker tile drawn in HTML from the episode's title and
+  guests (`public/_event_art.html`), so it is always current; no stored image
+  is read for it.
 
   The card's rules live in `templates/core/_design_system.html` (`.event-item`
   and `.podcast-episode-card`), so every page that includes the design system
@@ -89,8 +92,6 @@
         </ul>
       {% endif %}
     </div>
-    {% if item.picture_url %}
-      <img class="event-item-thumb" src="{{ item.picture_url }}" alt="" width="120" height="120" loading="{{ thumb_loading|default:'lazy' }}" decoding="async">
-    {% endif %}
+    {% include "public/_event_art.html" with kind="podcast" pill="podcast" people=item.people title=episode.title tile_class="event-item-thumb" only %}
   </article>
 {% endwith %}
