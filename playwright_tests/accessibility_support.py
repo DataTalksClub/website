@@ -150,14 +150,16 @@ def structure_issues(page: Page, state: str) -> list[str]:
 
 
 def skip_link_issues(page: Page, state: str) -> list[str]:
-    return page.evaluate(
+    result = page.evaluate(
         """
         ({state}) => {
           const issues = [];
           const skip = document.querySelector('a.skip-link');
-          if (!skip) return [`${state}: skip link is missing`];
+          if (!skip) return {issues: [`${state}: skip link is missing`], clicked: ''};
           const target = document.querySelector(skip.hash);
-          if (!target) return [`${state}: skip target ${skip.hash} is missing`];
+          if (!target) {
+            return {issues: [`${state}: skip target ${skip.hash} is missing`], clicked: ''};
+          }
           skip.focus();
           if (document.activeElement !== skip) {
             issues.push(`${state}: skip link cannot receive focus`);
@@ -166,11 +168,18 @@ def skip_link_issues(page: Page, state: str) -> list[str]:
           if (document.activeElement !== target) {
             issues.push(`${state}: skip target cannot receive focus`);
           }
-          return issues;
+          return {issues, clicked: skip.hash};
         }
         """,
         {"state": state},
     )
+    # Clicking the skip link starts a same-document (fragment) navigation whose
+    # commit Chromium reports later.  A form submitted before it lands is
+    # cancelled with no request sent, and the caller's click then waits out its
+    # timeout on "scheduled navigations".  Return only once it has committed.
+    if result["clicked"]:
+        page.wait_for_url(lambda url: url.endswith(result["clicked"]))
+    return result["issues"]
 
 
 def focus_issues(page: Page, state: str) -> list[str]:
