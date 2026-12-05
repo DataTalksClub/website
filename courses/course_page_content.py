@@ -536,3 +536,33 @@ def family_outcome_stats(
         noun = "graduate" if certificate_count == 1 else "graduates"
         stats.append(FamilyOutcomeStat(f"{certificate_count:,}", noun))
     return tuple(stats)
+
+
+def course_state_line(
+    *,
+    next_cohort=None,
+    running_cohort=None,
+    duration_weeks: int | None = None,
+    hours_per_week: str = "",
+) -> str:
+    """The hero's one state line: "Starts Jan 18, 2027 · 17 weeks · 10–15 h/week · free".
+
+    It replaces a grid of labelled facts (design review D3): when the next
+    cohort starts (or, while one runs, when it ends), how long a cohort is,
+    the weekly time and the price.  Each part is said only when a record backs
+    it -- the curated catalogue facets for the length and hours, never the
+    free-text ``weekly_commitment`` prose.
+    """
+
+    parts: list[str] = []
+    if next_cohort is not None and next_cohort.start_date:
+        parts.append(f"Starts {next_cohort.start_date.strftime('%b %-d, %Y')}")
+    elif running_cohort is not None and running_cohort.end_date:
+        parts.append(f"Running now · ends {running_cohort.end_date.strftime('%b %-d, %Y')}")
+    if duration_weeks:
+        parts.append(f"{duration_weeks} week{'' if duration_weeks == 1 else 's'}")
+    hours = (hours_per_week or "").strip()
+    if hours:
+        parts.append(f"{hours} h/week")
+    parts.append("free")
+    return " · ".join(parts)
