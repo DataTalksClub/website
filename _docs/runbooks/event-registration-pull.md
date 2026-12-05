@@ -42,6 +42,19 @@ provider event identifiers and counts, but never email addresses.
    names the events (\`refresh_removal_guard\`); pass \`--allow-large-removal\` only
    after reviewing them (\`data-ingest.md\` §16/17).
 
+### Keeping every existing registrant: `--additive`
+
+`--refresh` deletes the people an event holds that the newer export no longer
+carries. When they must be kept, replace `--refresh` with `--additive` (dry-run it
+first). An export row whose person the target event already holds, under any
+attribution, is left exactly as it is: status, attribution and timestamp stay
+unchanged. Only people the event lacks are written, attributed to the provider
+event, and `registrations_removed` is always 0. The event's progress row is then
+marked complete, so a plain resume skips it. A later `--refresh` of that provider
+event would still remove the kept people, and the removal guard lets up to 5
+people per event through, so use `--additive` again for later exports of that
+event. `--additive` is refused together with `--refresh`.
+
 ### Luma events that are native site events
 
 An event created on the site with `dtc events create` has no source identity,

@@ -181,6 +181,16 @@ def _parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--additive",
+        action="store_true",
+        help=(
+            "Add only the registrants each event does not already hold, under any "
+            "attribution, and never delete or rewrite an existing row -- for a newer "
+            "export whose refresh would drop a person who must be kept. Combines with "
+            "--dry-run; refused with --refresh."
+        ),
+    )
+    parser.add_argument(
         "--allow-large-removal",
         action="store_true",
         help=(
@@ -200,8 +210,18 @@ def _run_provider(
     dry_run: bool,
     refresh: bool,
     allow_large_removal: bool = False,
+    additive: bool = False,
 ) -> dict[str, object]:
-    from scripts.prod.registrant_import import import_registrants, plan_registrants
+    from scripts.prod.registrant_import import (
+        append_missing_registrants,
+        import_registrants,
+        plan_registrants,
+    )
+
+    if additive:
+        return append_missing_registrants(
+            provider=provider, pending=pending, apply=not dry_run
+        ).as_dict()
 
     if dry_run:
         # The real plan pass: every selected event's rows go through the
@@ -229,6 +249,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if bool(args.eventbrite_source) != bool(args.eventbrite_identities):
         parser.error("--eventbrite-source and --eventbrite-identities must be given together")
+    if args.additive and (args.refresh or args.allow_large_removal):
+        parser.error("--additive never removes rows; it cannot be combined with --refresh")
     configure_target(parser, args)
 
     from scripts.prod.registrant_import import RefreshRemovalRefused, RegistrantImportError
@@ -254,6 +276,7 @@ def main(argv: list[str] | None = None) -> int:
             dry_run=args.dry_run,
             refresh=args.refresh,
             allow_large_removal=args.allow_large_removal,
+            additive=args.additive,
         )
         if args.eventbrite_source is not None:
             from scripts.prod.registration_sources.eventbrite_registrants import (
@@ -271,6 +294,7 @@ def main(argv: list[str] | None = None) -> int:
                 dry_run=args.dry_run,
                 refresh=args.refresh,
                 allow_large_removal=args.allow_large_removal,
+                additive=args.additive,
             )
     except RefreshRemovalRefused as error:
         # Counts and provider event ids only; nothing was written.

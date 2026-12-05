@@ -1348,3 +1348,164 @@ def plan_registrants(
         fallback_matched_events=resolution.fallback_matches,
         fallback_refused_events=resolution.fallback_refusals,
     )
+
+
+@dataclass(frozen=True, slots=True)
+class AppendReport:
+    """``--additive``'s report: counts and provider event ids only, never attendee values."""
+
+    provider: str
+    applied: bool
+    events_total: int
+    events_appended: int
+    events_awaiting_identity: int
+    awaiting_identity_events: tuple[str, ...]
+    rows_total: int
+    rows_skipped: int
+    rows_already_present: int
+    rows_written: int
+    matched_account_total: int
+    matched_prior_identity_total: int
+    new_identity_total: int
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "provider": self.provider,
+            "additive": True,
+            "applied": self.applied,
+            "events_total": self.events_total,
+            "events_appended": self.events_appended,
+            "events_awaiting_identity": self.events_awaiting_identity,
+            "awaiting_identity_events": list(self.awaiting_identity_events),
+            "rows_total": self.rows_total,
+            # No usable email: never written, as in every other mode.
+            "rows_skipped": self.rows_skipped,
+            # People the event already holds, under any attribution: left untouched.
+            "rows_already_present": self.rows_already_present,
+            # Planned (dry run) or written (apply): only people the event lacks.
+            "rows_written": self.rows_written,
+            # Additive never deletes or rewrites a row.
+            "registrations_removed": 0,
+            "matched_account_total": self.matched_account_total,
+            "matched_prior_identity_total": self.matched_prior_identity_total,
+            "new_identity_total": self.new_identity_total,
+        }
+
+
+def _person_key(identity: EventRegistrantIdentity) -> str | None:
+    if identity.account_id is not None and identity.account is not None:
+        return normalized_email_of(identity.account) or None
+    return identity.normalized_email
+
+
+def _row_person_key(email: str) -> tuple[str, str]:
+    """``(key, match_kind)`` for a row's email, read-only -- the dry-run classification."""
+
+    account = User.objects.filter(identity__normalized_email=email).order_by("pk").first()
+    if account is not None:
+        return normalized_email_of(account) or email, "matched_account"
+    prior = EventRegistrantIdentity.objects.filter(
+        normalized_email=email, account__isnull=True
+    ).exists()
+    return email, "matched_prior_identity" if prior else "new_identity"
+
+
+def append_missing_registrants(
+    *, provider: str, pending: Iterable[PendingEventRegistrants], apply: bool
+) -> AppendReport:
+    """Add only the registrants an event does not already hold; never delete or rewrite.
+
+    For a newer export of an event whose existing rows must all be kept -- for
+    example one person the provider no longer lists, whom ``--refresh`` would
+    delete.  Each event resolves through the same gates as every other mode.
+    A row is *present* when any row of this provider on the target event,
+    attributed or not, belongs to the same person (the account's email for an
+    account-anchored identity, otherwise the identity's own email) or, on
+    apply, to the same resolved identity.  Present rows are left exactly as they
+    are -- status, attribution, timestamps.  Every other row is written,
+    attributed to its provider event.  The event's progress row is marked
+    complete, so a plain resumed run cannot append the export a second time.
+    """
+
+    events = tuple(pending)
+    resolution = resolve_pending_events(provider=provider, pending=events, refresh=False)
+    appended = 0
+    awaiting: list[str] = []
+    rows_total = skipped = present = written = 0
+    matched_account = matched_prior = new_identity = 0
+    for item in events:
+        event = _resolve_event(
+            provider=provider,
+            external_event_identifier=item.external_event_identifier,
+            resolve_event=_already_resolved(resolution.events.get(item.external_event_identifier)),
+        )
+        if event is None:
+            awaiting.append(item.external_event_identifier)
+            continue
+        rows = item.read_rows()
+        rows_total += len(rows)
+        with transaction.atomic():
+            held = EventRegistration.objects.filter(
+                event=event, provider=provider
+            ).select_related("identity__account")
+            keys = {key for key in (_person_key(r.identity) for r in held) if key}
+            identity_ids = {r.identity_id for r in held}
+            event_written = 0
+            for row in rows:
+                email = row.normalized_email
+                if email is None:
+                    skipped += 1
+                    continue
+                key, kind = _row_person_key(email)
+                if key in keys:
+                    present += 1
+                    continue
+                if apply:
+                    identity, kind = resolve_registrant_identity(email)
+                    if identity.id in identity_ids:
+                        present += 1
+                        keys.add(key)
+                        continue
+                    EventRegistration.objects.create(
+                        event=event,
+                        identity=identity,
+                        provider=provider,
+                        source_event_identifier=item.external_event_identifier,
+                        status=row.status,
+                        registered_at=_parse_registered_at(row.registered_at_raw),
+                    )
+                    identity_ids.add(identity.id)
+                keys.add(key)
+                event_written += 1
+                if kind == "matched_account":
+                    matched_account += 1
+                elif kind == "matched_prior_identity":
+                    matched_prior += 1
+                else:
+                    new_identity += 1
+            if apply:
+                progress, _ = EventRegistrantImportProgress.objects.get_or_create(
+                    provider=provider, external_event_identifier=item.external_event_identifier
+                )
+                progress.completed = True
+                progress.event = event
+                progress.rows_total = len(rows)
+                progress.rows_written = (progress.rows_written or 0) + event_written
+                progress.save()
+        written += event_written
+        appended += 1
+    return AppendReport(
+        provider=provider,
+        applied=apply,
+        events_total=len(events),
+        events_appended=appended,
+        events_awaiting_identity=len(awaiting),
+        awaiting_identity_events=tuple(awaiting),
+        rows_total=rows_total,
+        rows_skipped=skipped,
+        rows_already_present=present,
+        rows_written=written,
+        matched_account_total=matched_account,
+        matched_prior_identity_total=matched_prior,
+        new_identity_total=new_identity,
+    )
