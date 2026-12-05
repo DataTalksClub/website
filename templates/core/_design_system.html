@@ -5186,6 +5186,11 @@ Rules for editing:
         gap: var(--space-3);
       }
 
+      /* A grid stretches its children to the column; the label hugs its words. */
+      .featured-main > .chip {
+        justify-self: start;
+      }
+
       .featured-main h3 {
         font-size: clamp(1.6rem, 3.2vw, 2.35rem);
         line-height: 1.08;

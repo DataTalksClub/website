@@ -1297,3 +1297,28 @@ class HomepageLatestArticleTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIsNone(response.context["article"])
         self.assertNotContains(response, 'class="record-row')
+
+
+class HomepageDesignReviewTests(TestCase):
+    """Homepage fixes from the 2026-12-06 design review (section B).
+
+    Each is a rule in the stylesheet or the template, so the tests read them
+    there; the rendered result is checked by the browser screenshots.
+    """
+
+    HOME = REPO_ROOT / "templates/core/home.html"
+    DESIGN_SYSTEM = REPO_ROOT / "templates/core/_design_system.html"
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        cls.home = cls.HOME.read_text(encoding="utf-8")
+        cls.design_system = cls.DESIGN_SYSTEM.read_text(encoding="utf-8")
+
+    def rule(self, source: str, selector: str) -> str:
+        match = re.search(re.escape(selector) + r" \{([^}]*)\}", source)
+        self.assertIsNotNone(match, selector)
+        return match.group(1)
+
+    def test_the_featured_label_hugs_its_words_instead_of_filling_the_grid(self) -> None:
+        self.assertIn("justify-self: start;", self.rule(self.design_system, ".featured-main > .chip"))
