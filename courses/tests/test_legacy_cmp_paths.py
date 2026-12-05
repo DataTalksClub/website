@@ -7,7 +7,7 @@ posts to it.  Each answers with one permanent hop to the page that now serves it
 and is a 404 -- never a guess -- when nothing here serves the target.
 """
 
-from django.test import Client, TestCase
+from django.test import Client, TestCase, override_settings
 
 from courses.models import Cohort
 
@@ -92,3 +92,23 @@ class LegacyCmpPathTests(TestCase):
     def test_only_get_head_and_post_are_answered(self) -> None:
         self.assertEqual(self.client.put("/slash-camp-2026/leaderboard").status_code, 405)
         self.assertEqual(self.client.head("/slash-camp-2026/leaderboard").status_code, 301)
+
+    def test_a_request_on_the_old_courses_host_is_sent_to_the_canonical_origin(self) -> None:
+        """Added as a domain, ``courses.datatalks.club`` must not keep the learner there."""
+
+        with override_settings(
+            ALLOWED_HOSTS=["courses.datatalks.club"],
+            CMP_BASE_URL="https://courses.datatalks.club",
+            ACCOUNT_CANONICAL_ORIGIN="https://datatalks.club",
+        ):
+            for path, target in {
+                "/slash-camp-2026/leaderboard?x=1": (
+                    "https://datatalks.club/courses/slash-camp-2026/leaderboard?x=1"
+                ),
+                "/slash-camp-2026/": "https://datatalks.club/courses/slash-camp/2026",
+                "/register/de-zoomcamp/": "https://datatalks.club/courses/register/de-zoomcamp/",
+            }.items():
+                with self.subTest(path=path):
+                    response = self.client.get(path, HTTP_HOST="courses.datatalks.club")
+                    self.assertEqual(response.status_code, 301)
+                    self.assertEqual(response.headers["Location"], target)

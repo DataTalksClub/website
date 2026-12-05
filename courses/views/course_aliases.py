@@ -1,3 +1,6 @@
+from urllib.parse import urlsplit
+
+from django.conf import settings
 from django.http import Http404, HttpRequest, HttpResponse, HttpResponsePermanentRedirect
 from django.urls import Resolver404, resolve, reverse
 from django.views.decorators.csrf import csrf_exempt
@@ -8,10 +11,23 @@ from courses.models import Cohort, Course, SharedLesson, SharedModule
 from courses.views.url_utils import canonical_cohort_url_kwargs
 
 
+def _on_the_legacy_courses_host(request: HttpRequest) -> bool:
+    """Whether this request reached the site through the old ``courses.`` hostname.
+
+    ``CMP_BASE_URL`` names that host.  Once it is added as a domain of this site its old paths
+    must lead *away* from it: a relative ``Location`` would keep the learner on the retired host.
+    """
+
+    legacy_host = urlsplit(getattr(settings, "CMP_BASE_URL", "")).netloc.lower()
+    return bool(legacy_host) and request.get_host().lower() == legacy_host
+
+
 def _permanent_redirect(request: HttpRequest, target: str) -> HttpResponse:
     query = request.META.get("QUERY_STRING", "")
     if query:
         target = f"{target}?{query}"
+    if _on_the_legacy_courses_host(request):
+        target = settings.ACCOUNT_CANONICAL_ORIGIN.rstrip("/") + target
     return HttpResponsePermanentRedirect(target)
 
 
@@ -143,6 +159,8 @@ def _legacy_redirect(request: HttpRequest, target: str) -> HttpResponse:
     query = request.META.get("QUERY_STRING", "")
     if query:
         target = f"{target}?{query}"
+    if _on_the_legacy_courses_host(request):
+        target = settings.ACCOUNT_CANONICAL_ORIGIN.rstrip("/") + target
     if request.method in {"GET", "HEAD"}:
         return HttpResponsePermanentRedirect(target)
     response = HttpResponse(status=308)
