@@ -63,6 +63,12 @@
         max-width: 33rem;
       }
 
+      /* The definition and the course promise are one lede in two sentences'
+         worth of paragraphs: they sit a paragraph apart, not a block apart. */
+      .hero-lede + .hero-lede {
+        margin-top: var(--space-2);
+      }
+
       .hero-actions {
         display: flex;
         flex-wrap: wrap;
@@ -554,6 +560,13 @@
         <div class="shell hero-grid">
           <div>
             <h1 id="hero-heading">Learn the fundamentals. Build real projects. Share your work.</h1>
+            {% if tour_content.hero_intro %}
+              {% comment %}
+                The About page's own one-line definition (the same published record the
+                About page renders), stated once, as the opening of the hero's lede.
+              {% endcomment %}
+              <p class="hero-lede about-intro">{{ tour_content.hero_intro }}</p>
+            {% endif %}
             <p class="hero-lede">
               Free Zoomcamps: multi-week courses in data and AI where you do weekly homework, build a project of your own, and get help from 100,000+ people in Slack.
             </p>
@@ -561,30 +574,12 @@
               <a class="cta cta-primary interactive-lift" href="{% url 'course_list' %}">Explore free courses</a>
               <a class="cta cta-secondary interactive-lift" href="{{ account_entry.landing_create_url }}">Create free account</a>
             </div>
-            <p class="cta-hint">Free account: access to courses, homework submissions, and Slack.</p>
           </div>
           <div class="hero-figure">
             {% include "core/_home_illustration.html" with variant="hero" %}
           </div>
         </div>
       </section>
-
-      {% if tour_content.hero_intro %}
-        {% comment %}
-          The About page's own one-line definition (the same published record the
-          About page renders), so the homepage states it once, right under the hero.
-        {% endcomment %}
-        <section class="band band-lavender home-what" aria-labelledby="what-heading">
-          <div class="shell">
-            <div class="band-head">
-              <div>
-                <h2 id="what-heading">What is DataTalks.Club?</h2>
-              </div>
-            </div>
-            <p class="about-intro">{{ tour_content.hero_intro }}</p>
-          </div>
-        </section>
-      {% endif %}
 
       <section class="band band-cream" aria-labelledby="climb-heading">
         <div class="shell">

@@ -353,10 +353,12 @@ class AboutAddressTests(TestCase):
 class HomepageAboutBandTests(PublishedTourPage):
     """The homepage answers "what is this community" with the About page's own blocks.
 
-    The band is a second reader of the same published record and holds no copy of
-    its own: nothing published means no band.  The homepage is also the page the
-    container liveness probe requests, so a record that cannot be read costs it
-    the band, never the page.
+    The definition opens the hero's lede (it used to be a band of its own, a
+    heading over two sentences the hero already half said).  It is a second
+    reader of the same published record and holds no copy of its own: nothing
+    published means no definition.  The homepage is also the page the container
+    liveness probe requests, so a record that cannot be read costs it the
+    definition, never the page.
     """
 
     def body(self):
@@ -366,11 +368,15 @@ class HomepageAboutBandTests(PublishedTourPage):
 
     def test_homepage_states_the_about_page_definition_and_nothing_else_of_it(self):
         body = self.body()
-        self.assertIn('<h2 id="what-heading">What is DataTalks.Club?</h2>', body)
-        self.assertIn(f'<p class="about-intro">{self.page["hero_intro"]}</p>', body)
+        definition = f'<p class="hero-lede about-intro">{self.page["hero_intro"]}</p>'
+        self.assertIn(definition, body)
         self.assertEqual(body.count(self.page["hero_intro"]), 1)
-        self.assertLess(body.index('id="hero-heading"'), body.index('id="what-heading"'))
-        self.assertLess(body.index('id="what-heading"'), body.index('id="climb-heading"'))
+        # Stated inside the hero, under its heading and before its actions and
+        # the course promise; no separate "What is DataTalks.Club?" band.
+        self.assertNotIn('id="what-heading"', body)
+        self.assertLess(body.index('id="hero-heading"'), body.index(definition))
+        self.assertLess(body.index(definition), body.index('<p class="hero-lede">'))
+        self.assertLess(body.index(definition), body.index('class="hero-actions"'))
         # The founder story and the survey figures live on /about only.
         self.assertNotIn('id="about-heading"', body)
         self.assertNotIn("How it started", body)

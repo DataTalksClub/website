@@ -254,7 +254,8 @@ class MainHomepageRoutingTests(TestCase):
             f'href="{reverse("account_signup")}">Create free account</a>',
             html=True,
         )
-        self.assertContains(
+        # The hero's fine print only repeated the lede (courses, homework, Slack).
+        self.assertNotContains(
             response,
             "Free account: access to courses, homework submissions, and Slack.",
         )
