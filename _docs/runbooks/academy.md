@@ -132,6 +132,47 @@ rows are in Django admin (read-only).  The confirmed requests the retired
 backend held moved here with `scripts/prod/import_academy_signups.py`
 (data-ingest.md §24a).
 
+## Moving off the signup Lambda (December 2026)
+
+Until this release the forms posted to the `academy-signup-api` Lambda
+(aws-infra `main/academy/`, DynamoDB `academy-signups`, Relay client
+`dtc-courses`).  Production order; every write runs in its own container
+through `deploy/oneoff.sh` (data-ingest.md §1), dry run first, and every report
+is counts only:
+
+1. **Sessions (§24), independent of this release and due before the
+   15 December session.** Link the Hireable With AI events to their series, set
+   their Zoom meetings and move the 2026-11-25 session signups. Until this runs,
+   `/academy/sessions/` shows no registration link at all.
+2. **Release this branch.** The release migrates (`academy` 0002 creates
+   `AcademySignup`, 0003 drops `PublishedResource`) and publishes the three
+   `academy-*` mail templates to Relay. Then check: `/academy/` answers 200 with
+   no `X-Robots-Tag`; a waitlist, syllabus and QR submission with a
+   `dev+...@dtcdev.click` address each get one confirmation and nothing else
+   until confirmed; the syllabus link opens the PDF.
+3. **Pull the full table scan** (read-only, AWS profile `main`) into
+   `~/prod/dtc-data/academy-signups/`, after step 2 so nothing new lands in the
+   Lambda afterwards (the scan command is in `scripts/prod/import_academy_signups.py`).
+4. **Import it** with `import_academy_signups.py` (§24a), then replay
+   `import_academy_sessions.py` (§24) with the same scan to catch session
+   signups taken after 2026-11-25. Both are idempotent.
+5. **15 December, after the session:** send the recording with
+   `send_academy_recording` (dry run, `--only-test --apply`, then `--apply`).
+   Do not also run the Lambda's `{"task": "recording"}`.
+
+The Lambda keeps sending the 24h and 1h reminders of the 15 December session to
+the seats §24 moved (the site's reminders skip imported seats,
+`event_registrants.registrant_mail.IMPORTED_SOURCES`), so it is decommissioned
+only after that session and once its last mailed syllabus links have expired
+(7 days after step 2).  Decommissioning is an aws-infra change with a MAIN grant
+(CI refuses deletes), in this order: a final scan and replay of steps 3–4;
+disable the EventBridge rule `academy-signup-api-session-reminders`; export the
+table to `~/prod` and archive it; `terraform destroy` of `main/academy` (turn off
+the table's deletion protection first; PITR keeps 35 days); revoke the Relay API
+key the Lambda used; drop the GitHub variable `ACADEMY_SIGNUP_API_URL` and the
+`academy-signup-api:syllabus-pdf` OIDC publisher role (`delivery_iam.tf`); remove
+`main/academy/` and the `academy-terraform`/`academy-tests` workflows.
+
 ## The PDFs: the public overview and the syllabus by email
 
 Each program has two PDFs in English and German, drawn by `academy/documents.py`
