@@ -852,10 +852,53 @@ class AcademyPageTests(TestCase):
         self.assertIn('data-session-ids="session-1 session-2 session-3"', materials)
         self.assertNotIn('name="sessions"', materials)
 
+    @override_settings(
+        ALLOWED_HOSTS=["datatalks.club", "dev.datatalks.club"],
+        NOINDEX=True,
+        APEX_CUTOVER_ENABLED=True,
+    )
+    def test_the_apex_indexes_every_sitemap_page_and_nothing_private(self) -> None:
+        """Production regression (2026-12-06): every Academy page was ``private,
+        no-store``, so the apex kept ``X-Robots-Tag: noindex`` on all of them."""
+
+        def get(path: str, host: str = "datatalks.club"):
+            return self.client.get(path, HTTP_HOST=host, secure=True)
+
+        for path in (*SITEMAP_PAGES, "/academy/sitemap.xml"):
+            with self.subTest(path=path):
+                response = get(path)
+                self.assertEqual(response.status_code, 200)
+                self.assertNotIn("X-Robots-Tag", response)
+                cache_control = response.get("Cache-Control", "")
+                self.assertNotIn("private", cache_control)
+                if path != "/academy/sitemap.xml":
+                    self.assertIn("public", cache_control)
+                self.assertEqual(response["X-Content-Type-Options"], "nosniff")
+                self.assertFalse(response.cookies)
+        for path in (
+            "/academy/confirm/",
+            "/academy/confirm/?token=opaque-test-token",
+            "/academy/sessions/materials/",
+            "/academy/sessions/materials/?session=1",
+            # A campaign link is served, never shared: its canonical is the clean page.
+            "/academy/?utm_source=newsletter",
+        ):
+            with self.subTest(path=path):
+                response = get(path)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response["X-Robots-Tag"], "noindex, nofollow")
+                self.assertIn("no-store", response["Cache-Control"])
+        # Off the apex nothing is indexable.
+        self.assertEqual(
+            get("/academy/", "dev.datatalks.club")["X-Robots-Tag"], "noindex, nofollow"
+        )
+
     def test_headers_methods_and_token_privacy(self) -> None:
         response = self.client.get("/academy/confirm/?token=opaque-test-token")
         self.assertIn("no-store", response["Cache-Control"])
         self.assertIn("private", response["Cache-Control"])
+        materials = self.client.get("/academy/sessions/materials/")
+        self.assertIn("private", materials["Cache-Control"])
         self.assertNotContains(response, "opaque-test-token")
         connect = response["Content-Security-Policy"].split("connect-src ")[1].split(";")[0].split()
         self.assertIn(f"{API}/signup", connect)

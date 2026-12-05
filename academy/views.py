@@ -13,7 +13,9 @@ The pages render through the site's own shell (``core/content_page.html``).
 Their forms post from the browser straight to the Academy signup backend, so
 the responses carry a content security policy that admits that backend's two
 endpoints and nothing else beyond the site's own policy.  Confirmation links
-carry a token in the query, so no Academy response is ever shared or stored.
+carry a token in the query, so the confirmation page (and the other ``noindex``
+page, the QR materials page) is never shared or stored; every indexable page is
+an ordinary public editorial page.
 """
 
 from __future__ import annotations
@@ -83,7 +85,15 @@ def page(request: HttpRequest, path: str = "") -> HttpResponse:
     layout = record["layout"]
     response = render(request, SHARED_TEMPLATES.get(layout, f"academy/{layout}.html"), context)
     response["Content-Security-Policy"] = academy_csp()
-    return _private(response)
+    if record.get("noindex"):
+        # The confirmation page and the QR materials page: never indexed and
+        # never shared.  The confirmation link carries its token in the query.
+        return _private(response)
+    # Every other page is an indexable editorial page: the route registry
+    # classifies it as public, so the apex serves it without the noindex
+    # header and with the short shared cache every editorial page has.
+    response["X-Content-Type-Options"] = "nosniff"
+    return response
 
 
 #: The overview PDFs drawn since the last sync, by (program, language).  The
@@ -172,7 +182,9 @@ def sitemap(request: HttpRequest) -> HttpResponse:
         + "\n".join(f"  <url><loc>{escape(location)}</loc></url>" for location in locations)
         + "\n</urlset>\n"
     )
-    return _private(HttpResponse(body, content_type="application/xml; charset=utf-8"))
+    response = HttpResponse(body, content_type="application/xml; charset=utf-8")
+    response["X-Content-Type-Options"] = "nosniff"
+    return response
 
 
 @require_safe

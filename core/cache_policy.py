@@ -100,14 +100,15 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "surveys.studio_views.survey_detail": PRIVATE_DYNAMIC,
     "surveys.studio_views.survey_preview": PRIVATE_DYNAMIC,
     "surveys.studio_views.survey_action": PRIVATE_DYNAMIC,
-    # Academy: the confirmation page carries its token in the query, and the
-    # forms post from every page, so the pages are never shareable.  The one
-    # exception is the public overview PDF, a citable editorial document with
-    # no query grammar; the syllabus by email has no route at all.
+    # Academy: the pages are editorial and indexable.  The view itself marks
+    # its two ``noindex`` pages private (the confirmation page carries its
+    # token in the query), and any query string -- campaign parameters, the QR
+    # form's ``?session=`` -- has no grammar here, so it is never shared.  The
+    # forms post with fetch and set no cookie.
     "academy.views.overview_pdf": EDITORIAL_DETAIL,
-    "academy.views.page": PRIVATE_DYNAMIC,
+    "academy.views.page": EDITORIAL_DETAIL,
     "academy.views.calendar": PRIVATE_DYNAMIC,
-    "academy.views.sitemap": PRIVATE_DYNAMIC,
+    "academy.views.sitemap": PUBLIC_HUB_FEED,
     "academy.views.layoff_proof": PRIVATE_DYNAMIC,
     "management_api.launch_views.launch_read": PRIVATE_DYNAMIC,
     "management_api.launch_views.launch_write": PRIVATE_DYNAMIC,
