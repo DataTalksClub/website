@@ -464,8 +464,8 @@ class HomepageCourseStateTests(TestCase):
             self._entry("full-zoomcamp").facts,
             (CatalogLevel.choices[0][1], "9 weeks", "Live cohort"),
         )
-        self.assertEqual(self._entry("partial-zoomcamp").facts, ("1 week",))
-        self.assertEqual(self._entry("bare-zoomcamp").facts, ())
+        self.assertEqual(self._entry("partial-zoomcamp").facts, ("1 week", "Live cohort"))
+        self.assertEqual(self._entry("bare-zoomcamp").facts, ("Live cohort",))
 
         body = self.client.get(reverse("home")).content.decode()
         cards = {
@@ -481,7 +481,8 @@ class HomepageCourseStateTests(TestCase):
         )
         self.assertIn('<p class="course-cohort">Running now</p>', full_card)
         bare_card = cards["Bare Zoomcamp"].split("</article>")[0]
-        self.assertNotIn("course-facts", bare_card)
+        self.assertIn("<span>Live cohort</span>", " ".join(bare_card.split()))
+        self.assertNotIn("weeks", bare_card)
         self.assertNotIn("None", bare_card)
 
     def test_the_homepage_facts_are_the_courses_catalogue_cards_facts(self) -> None:

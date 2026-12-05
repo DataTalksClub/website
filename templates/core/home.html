@@ -113,8 +113,17 @@
         width: 0.54rem;
       }
 
+      /* A two-line box for every title, so a one-line name ("LLM Zoomcamp")
+         does not lift its state and facts above the neighbouring cards; a
+         longer name is clamped to the two lines. */
       .course-card h3 {
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        display: -webkit-box;
         font-size: 1.05rem;
+        line-height: 1.25;
+        min-height: 2.5em;
+        overflow: hidden;
       }
 
       .course-cohort {

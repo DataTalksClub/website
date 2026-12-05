@@ -677,7 +677,7 @@ def test_no_database_course_catalog_uses_the_design_system_empty_state(
     expect(page.locator("[data-featured-course]")).to_have_count(0)
     expect(page.locator(".course-card")).to_have_count(0)
     expect(page.locator("#catalog-scroller")).to_have_count(0)
-    expect(page.get_by_text("No active courses right now.", exact=True)).to_be_visible()
+    expect(page.get_by_text("No free courses right now.", exact=True)).to_be_visible()
     _assert_no_horizontal_overflow(page)
     page.screenshot(path=SCREENSHOTS / f"home-catalog-empty-{suffix}.png", full_page=True)
     _capture_design_dark_mode(page, SCREENSHOTS / f"home-catalog-empty-dark-{suffix}.png")
