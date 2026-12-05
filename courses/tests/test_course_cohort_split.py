@@ -281,7 +281,7 @@ class CanonicalCourseRouteTests(TestCase):
         facts = course_card[facts_start : course_card.index("</p>", facts_start)]
         self.assertEqual(
             [part.strip() for part in facts.split("<span>")[1:]],
-            ["Beginner-friendly</span>", "10 weeks</span>", "Self-paced</span>"],
+            ["Beginner</span>", "10 weeks</span>", "Self-paced</span>"],
         )
         # The catalogue draws the courses once: no other band lists them again.
         self.assertEqual(content.count('class="course-link" href="/courses/de-zoomcamp"'), 1)

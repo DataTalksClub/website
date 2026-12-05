@@ -33,8 +33,8 @@ class CatalogTopic(models.TextChoices):
 
 
 class CatalogLevel(models.TextChoices):
-    BEGINNER = "beginner", "Beginner-friendly"
-    EXPERIENCED = "experienced", "Some experience needed"
+    BEGINNER = "beginner", "Beginner"
+    EXPERIENCED = "experienced", "Intermediate"
 
 
 class CatalogFit(models.TextChoices):
