@@ -958,6 +958,15 @@ file's SHA-256, so a later run against a different export is refused.
    fields must already agree with what step 1 wrote, so each pull either replays or
    succeeds; a protected-change refusal here is the same disagreement as in step 0.
 
+**Edits to rows that are already claimed.** `--rescan-source` picks up rows new to an export
+and skips every claimed id, so an answer, submission, peer review or registration edited in CMP
+after its row was imported never arrives.
+`scripts/prod/import_cmp_history_reconciliation.py` is the guarded repair for the final
+snapshot: a read-only three-way plan (previous snapshot, final snapshot, target) that writes a
+private manifest, then an apply of what the manifest reviewed as safe. Both steps are dry-run by
+default and must run against the same database. `_docs/runbooks/cmp-history-final-reconciliation.md`
+owns its commands, refusals and place in the freeze; it is not part of a dataset rebuild.
+
 Course repository changes this order depends on (2026-11-26): `llm-zoomcamp` binds
 modules 6 and 7 with no homework in `cohorts/2026/cohort.yaml` (CMP's 2026 run had
 none, so they showed as open homework on a finished cohort);
@@ -2599,6 +2608,7 @@ number can appear twice in this table for two unrelated defects.
 | Import CMP course content | `uv run --frozen python scripts/prod/import_cmp_content.py --database … --source …` |
 | Import CMP learner accounts | `uv run --frozen python scripts/prod/import_cmp_learners.py --database … --source …` (the account layer of step 4 — §8) |
 | Import CMP learner history | `uv run --frozen python scripts/prod/import_cmp_learner_history.py --database … --source …` (the other nine tables; run it after the two above, against the same database — §8) |
+| Reconcile CMP edits to already-claimed history rows | `uv run --frozen python scripts/prod/import_cmp_history_reconciliation.py --database … --old-source … --new-source … [--manifest <new private file>]`, then the same with `--manifest <reviewed file> --apply` (dry-run by default; a final-freeze operator command, never part of a rebuild — §12) |
 | Sync the editorial catalogue, FAQ and docs (articles/podcasts/books/people/wiki/faq/docs) | `manage.py sync_content` against a real checkout, or its webhook — there is no offline importer for these any more (§4 item 5) |
 | Import sponsors and testimonials | `uv run --frozen python scripts/prod/import_sponsors.py --database …`, then `import_testimonials.py` |
 | Import the tour page and its stories | `import_testimonials.py --reviewed-file ~/prod/dtc-data/content-staging/tour_testimonials.json --database …`, then `import_tour.py --database …` (§23) |

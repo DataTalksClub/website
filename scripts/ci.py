@@ -200,6 +200,10 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/tests/test_cmp_certificate_reconciliation.py",
     "courses/tests/test_course_list_projects_section.py",
     "scripts/tests/test_cmp_certificate_reconciliation_cli.py",
+    # CMP history reconciliation: the guarded final-snapshot repair for rows the
+    # history importer already claimed (synthetic sources only).
+    "courses/tests/test_cmp_history_reconciliation.py",
+    "scripts/tests/test_cmp_history_reconciliation_cli.py",
     "courses/tests/test_dashboard_participation_counts.py",
     "courses/tests/test_leaderboard_project_stars.py",
     "courses/tests/test_course_family_docs_cross_link.py",
@@ -358,6 +362,10 @@ PRODUCTION_IMPORT_PYTHON: Final = (
     "courses/services/cmp_certificate_reconciliation.py",
     "scripts/prod/import_cmp_enrollment_certificates.py",
     "scripts/prod/import_cmp_learner_profiles.py",
+    # The guarded repair for history rows the importer already claimed: a
+    # read-only plan, then a reviewed, manifest-driven apply.
+    "courses/services/cmp_history_reconciliation.py",
+    "scripts/prod/import_cmp_history_reconciliation.py",
     # Listed after the directory so _dedupe_typecheck_paths drops the file
     # for mypy (the directory walk already covers it) while the adoption-gate
     # coverage test still sees the opt-in by path.

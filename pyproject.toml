@@ -302,6 +302,12 @@ module = [
     "courses.tests.test_course_list_projects_section",
     "scripts.prod.import_cmp_enrollment_certificates",
     "scripts.tests.test_cmp_certificate_reconciliation_cli",
+    # CMP history reconciliation: the guarded final-snapshot repair for rows the
+    # history importer already claimed (plan, then a reviewed apply).
+    "courses.services.cmp_history_reconciliation",
+    "courses.tests.test_cmp_history_reconciliation",
+    "scripts.prod.import_cmp_history_reconciliation",
+    "scripts.tests.test_cmp_history_reconciliation_cli",
     "accounts.services.cmp_learner_profile_import",
     "accounts.services.newsletter_consent",
     "accounts.newsletter_jobs",

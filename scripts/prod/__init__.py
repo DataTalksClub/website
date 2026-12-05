@@ -200,10 +200,12 @@ SCRIPT_COMMAND_EXCLUSIONS: dict[str, str] = {
         "dry-run-first operator command (data-ingest section 27), never part of a "
         "dataset rebuild."
     ),
-    "import_cmp_history_reconciliation_plan": (
-        "Read-only readiness plan comparing two CMP snapshots with a restored copy of "
-        "the target; reads learner-level rows but prints counts only and has no apply "
-        "mode, so it is a typed operator command during the final freeze."
+    "import_cmp_history_reconciliation": (
+        "Reads learner-level rows from two CMP snapshots and the target itself to "
+        "repair edits the history importer skipped on already-claimed rows. It is "
+        "dry-run by default, prints counts only and applies nothing without a "
+        "reviewed manifest, so it is a typed operator command during the final "
+        "freeze -- never part of a dataset rebuild."
     ),
     "sync_public_media_hydrate": (
         "Takes the shared target selection but stays a typed operator command: it "
