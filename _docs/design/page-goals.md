@@ -47,9 +47,8 @@ visitors. It is not a full directory or an LMS dashboard.
   4. **Free courses showcase:** Highlight active and upcoming free zoomcamps so
      learners can jump straight into a course.
   5. **Academy pointer:** The Academy is not the homepage's focus (owner,
-     2026-12-05). It gets the top announcement banner and one line under the
-     course cards ("Want full-time, live instruction? See the Academy."); there
-     is no comparison section.
+     2026-12-05). It gets the top announcement banner only; there is no
+     comparison section and no note under the course cards.
   6. **Social proof & trust:** Real graduate stories and sponsors, placed after
      the visitor understands what is offered.
   7. **Low-friction fallback:** Weekly newsletter digest for visitors who are
