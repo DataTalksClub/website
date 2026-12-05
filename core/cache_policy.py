@@ -98,6 +98,7 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "surveys.views.results": PRIVATE_DYNAMIC,
     "surveys.studio_views.survey_list": PRIVATE_DYNAMIC,
     "surveys.studio_views.survey_detail": PRIVATE_DYNAMIC,
+    "surveys.studio_views.survey_preview": PRIVATE_DYNAMIC,
     "surveys.studio_views.survey_action": PRIVATE_DYNAMIC,
     # Academy: the confirmation page carries its token in the query, and the
     # forms post from every page, so the pages are never shareable.  The one
