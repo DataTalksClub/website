@@ -98,6 +98,7 @@ urlpatterns = [
     path("events/<uuid:event_id>/cancel/", event_views.event_cancel, name="event-cancel"),
     path("events/<uuid:event_id>/complete/", event_views.event_complete, name="event-complete"),
     path("events/<uuid:event_id>/banner/", event_views.event_banner, name="event-banner"),
+    path("events/<uuid:event_id>/pictures/", event_views.event_pictures, name="event-pictures"),
     path(
         "events/<uuid:event_id>/registrants/",
         event_registrants_view := event_views.event_registrants,

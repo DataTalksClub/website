@@ -29,6 +29,7 @@ from .admin_services import (
     update_event,
     upload_event_banner,
 )
+from .picture_services import generate_event_pictures
 
 _REDACTED = (
     "authorization",
@@ -212,6 +213,21 @@ EVENT_ADMIN_CAPABILITIES = (
         api_method="POST",
         schema="EventBannerUpload",
         audit_action="events.admin.banner_uploaded",
+        idempotency=IdempotencyPolicy.OPTIONAL,
+        rate_class="write",
+    ),
+    _cap(
+        key="events.manage.pictures",
+        description="Render an event's off-site picture (og:image, Meetup, YouTube) now",
+        kind=ServiceKind.COMMAND,
+        service=generate_event_pictures,
+        permission="event_registrants.manage_events",
+        studio_route="studio:event-pictures",
+        studio_method="POST",
+        api_route="/api/v1/admin/events/{event_id}/pictures",
+        api_method="POST",
+        schema="EventPictures",
+        audit_action="events.admin.pictures_generated",
         idempotency=IdempotencyPolicy.OPTIONAL,
         rate_class="write",
     ),

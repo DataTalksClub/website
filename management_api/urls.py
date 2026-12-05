@@ -293,6 +293,11 @@ urlpatterns = [
     ),
     path("events/<uuid:event_id>/banner", event_views.event_banner, name="admin-event-banner"),
     path(
+        "events/<uuid:event_id>/pictures",
+        event_views.event_pictures,
+        name="admin-event-pictures",
+    ),
+    path(
         "events/<uuid:event_id>/registrants",
         event_views.event_registrants,
         name="admin-event-registrants",

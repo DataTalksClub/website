@@ -127,6 +127,13 @@ def event_banner(request: Any, event_id: uuid.UUID) -> JsonResponse:
     return _invoke(request, "events.manage.banner", payload, event_id=event_id)
 
 
+@admin_capability("events.manage.pictures")
+def event_pictures(request: Any, event_id: uuid.UUID) -> JsonResponse:
+    """Render the event's off-site picture variants now and return them inline."""
+    payload = parse_json_object(request) if request.body else {}
+    return _invoke(request, "events.manage.pictures", payload, event_id=event_id)
+
+
 @admin_capability("events.manage.registrants.export")
 def event_registrants(request: Any, event_id: uuid.UUID) -> JsonResponse:
     return _invoke(

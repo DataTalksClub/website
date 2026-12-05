@@ -77,6 +77,40 @@
     </dl>
   </section>
 
+  <section class="admin-section" aria-labelledby="event-picture-heading">
+    <div class="admin-section-head">
+      <h2 id="event-picture-heading">
+        Off-site picture
+      </h2>
+      <p class="mono-note">
+        og:image, Meetup, YouTube
+      </p>
+    </div>
+    <p>
+      On the site this event is drawn from its title, type, speakers and date, so it is always current. This picture is only what link previews and other platforms show; generate it again after a change.
+    </p>
+    {% if picture.status == "generated" %}
+      <p role="status">
+        Picture generated in the current style.
+      </p>
+    {% elif picture.status == "failed" %}
+      <p role="alert">
+        The picture could not be generated. Try again in a minute.
+      </p>
+    {% endif %}
+    {% if picture.image_path %}
+      <img src="{{ picture.image_path }}" alt="The event's current off-site picture" width="240" height="240" loading="lazy">
+    {% endif %}
+    {% if picture.can_generate %}
+      <form method="post" action="{% url 'studio:event-pictures' event_id=identity.id %}">
+        {% csrf_token %}
+        <button class="btn" type="submit">
+          Generate picture
+        </button>
+      </form>
+    {% endif %}
+  </section>
+
   <section class="admin-section" aria-labelledby="event-identity-provenance-heading">
     <div class="admin-section-head">
       <h2 id="event-identity-provenance-heading">

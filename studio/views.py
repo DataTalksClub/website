@@ -1,6 +1,7 @@
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import Any
 
 from community_base.kernel.services import ServiceContext
 from django.http import (
@@ -1574,8 +1575,38 @@ def event_identity_detail(request: HttpRequest, event_id: uuid.UUID) -> HttpResp
     return render(
         request,
         "studio/event_identity_detail.html",
-        {"identity": identity, "studio_navigation": _navigation(request)},
+        {
+            "identity": identity,
+            "studio_navigation": _navigation(request),
+            "picture": _event_picture_panel(request, identity),
+        },
     )
+
+
+def _event_picture_panel(request: HttpRequest, identity: dict[str, Any]) -> dict[str, Any]:
+    """The off-site picture panel: the stored og:image and the "Generate picture" button.
+
+    On the site the event is drawn in HTML from its record; the stored picture
+    is only what link previews show, so the panel says so.
+    """
+
+    capability = CAPABILITY_REGISTRY.require("events.manage.pictures")
+    try:
+        authorize_studio_request(
+            request_user=request.user,
+            session_reference=session_reference(request),
+            capability=capability,
+        )
+        can_generate = True
+    except (StudioAuthenticationRequired, StudioAuthorizationDenied):
+        can_generate = False
+    public_id = identity.get("public_id")
+    status = request.GET.get("picture", "")
+    return {
+        "can_generate": can_generate and public_id is not None,
+        "image_path": f"/events/{public_id}/banner" if public_id is not None else "",
+        "status": status if status in {"generated", "failed"} else "",
+    }
 
 
 def credential_list(request: HttpRequest) -> HttpResponse:

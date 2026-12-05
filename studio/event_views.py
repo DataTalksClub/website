@@ -8,7 +8,8 @@ import uuid
 from typing import Any
 
 from community_base.kernel.services import ServiceContext
-from django.http import JsonResponse
+from django.http import HttpResponseRedirect, JsonResponse
+from django.urls import reverse
 
 from events.admin_services import EventAdminError
 from events.pictures import EventPictureRequired
@@ -108,6 +109,24 @@ def event_complete(request: Any, event_id: uuid.UUID) -> JsonResponse:
 @capability_required("events.manage.banner")
 def event_banner(request: Any, event_id: uuid.UUID) -> JsonResponse:
     return _run(request, "events.manage.banner", _payload(request), event_id=event_id)
+
+
+@capability_required("events.manage.pictures")
+def event_pictures(request: Any, event_id: uuid.UUID) -> JsonResponse | HttpResponseRedirect:
+    """Render the event's off-site picture now (the "Generate picture" button).
+
+    A JSON call gets the rendered variants back.  The button on the event
+    identity page posts a form: it stores the card (the page's og:image) and
+    returns to that page, which says whether it worked.
+    """
+    if request.content_type == "application/json":
+        return _run(request, "events.manage.pictures", _payload(request), event_id=event_id)
+    response = _run(
+        request, "events.manage.pictures", {"variants": ["card"], "store": True}, event_id=event_id
+    )
+    outcome = "generated" if response.status_code == 200 else "failed"
+    target = reverse("studio:event-identity-detail", kwargs={"event_id": event_id})
+    return HttpResponseRedirect(f"{target}?picture={outcome}")
 
 
 @capability_required("events.manage.registrants.export")

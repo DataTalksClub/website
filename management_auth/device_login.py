@@ -50,6 +50,7 @@ EVENT_SCOPES = (
     "events.manage.cancel",
     "events.manage.complete",
     "events.manage.banner",
+    "events.manage.pictures",
     "events.manage.registrants.export",
     "events.manage.attendance.import",
     "events.manage.message",
