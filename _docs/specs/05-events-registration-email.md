@@ -218,7 +218,8 @@ never placed in URLs or logs.
 
 Amended 2026-12-06: assumed (legacy/imported) contacts are now asked to confirm in every email
 and on the site, and those who never confirm and show no engagement are eventually removed from
-the newsletter. The silent upgrade above still sends nothing. See
+the newsletter. Confirmation is mandatory double opt-in: only a click on a confirmation link
+we sent confirms an address, so the logged-in and newsletter-link upgrade above is withdrawn. See
 [Email verification and list quality](email-verification-and-list-quality.md) and the dated
 amendment in [open decisions §21](open-decisions.md).
 

@@ -386,11 +386,19 @@ history; where they differ, this amendment wins. The full plan, states, schedule
 - Legacy/imported contacts are now called `assumed`. They stay sendable for the newsletter as
   before, but are asked to confirm: by a prompt on the website when signed in, and by a line at the
   top of every email we send them, with a confirm button.
-- The silent upgrade stays: an identifiable interaction moves an address from assumed to verified
-  without sending an email. "Logged-in interaction" now counts only when the signed-in account
-  holds that exact address as verified. A recipient-specific link click still counts.
-- "Does not send another email" now applies only to the silent upgrade. Assumed contacts do receive
-  the in-mail prompt and, after a passive period, a few explicit confirmation campaigns.
+- Confirmation is mandatory and follows double opt-in (owner: "I want to keep confirmation
+  mandatory. I want to make sure we follow double opt-in."). An address is confirmed only when the
+  person clicked a confirmation link we sent, or where a Mailchimp export proves an explicit double
+  opt-in click for that contact. Everyone else confirms again.
+- The 2026-08-27 silent upgrade is withdrawn. Neither a logged-in interaction nor a
+  recipient-specific newsletter-link interaction moves an address from assumed to confirmed. Sign-in
+  alone never confirms. A "Got it" reply is a deliverability signal only and is not processed.
+- A provider-verified social sign-in (Google, GitHub and so on) proves ownership for the account,
+  so sign-in and Slack work. It does not confirm the newsletter opt-in; that still needs our
+  confirmation click.
+- Assumed contacts stay assumed until they click. They receive the in-mail prompt and, after a
+  passive period, a few explicit confirmation campaigns. The removal plan (#595) is how the ones
+  who never confirm leave the list.
 - Verification is still not a delivery prerequisite during the passive period and the campaigns.
   After a final notice, addresses that never confirmed and show no engagement are removed from the
   newsletter: suppressed in Relay with a reason, never erased, and resubscribed if they confirm
@@ -400,7 +408,9 @@ history; where they differ, this amendment wins. The full plan, states, schedule
 - "Legacy/imported contacts bypass this sequence" means only that an import never triggers
   verification or Slack emails by itself. Slack access requires a verified address for everyone,
   per [Slack invite approval](slack-invite-approval.md).
-- The verification email and the course registration confirmation ask the recipient to reply with
-  "Got it", move the email to Primary in Gmail, and click the confirm button.
+- The verification email and the course registration confirmation put the confirm button first; it
+  is the only required step. An optional block below it asks the recipient to move the email to
+  Primary in Gmail and, if they like, reply "Got it". The copy says that replies aren't processed
+  and don't confirm anything.
 
 Open questions for the owner are listed at the end of the plan document.
