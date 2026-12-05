@@ -447,6 +447,7 @@ QUALITY_TASKS: Final = (
 )
 TASKS: Final = {
     "setup",
+    "install-git-hooks",
     "lock-check",
     "core-source-check",
     "core-link",
@@ -1043,7 +1044,14 @@ def _verification_full() -> None:
 
 def _verification_quality() -> None:
     for task in QUALITY_TASKS:
-        _run_quality_task(task)
+        try:
+            _run_quality_task(task)
+        except (subprocess.CalledProcessError, ValueError):
+            # ci.yml cancels its own run right after this fails, which hides
+            # the failure behind a bare "cancelled". This annotation is what
+            # deploy.ci_verdict reads back to name the failed quality task.
+            print(f"::error title=quality::quality task failed: {task}", flush=True)
+            raise
 
 
 def _run_verification_container() -> None:
@@ -1077,7 +1085,11 @@ def _run_task(task: str, *, profile: str | None = None) -> int:
     if task == "setup":
         _run(("uv", "sync", "--locked"))
         (PROJECT_ROOT / ".tmp/screenshots").mkdir(parents=True, exist_ok=True)
+        _run(_python("scripts/install_git_hooks.py"))
         _run(("uv", "run", "playwright", "install", "chromium"))
+        return 0
+    if task == "install-git-hooks":
+        _run(_python("scripts/install_git_hooks.py"))
         return 0
     if task == "lock-check":
         _run(("uv", "lock", "--check"))

@@ -161,14 +161,35 @@ def green_requires_gate_job(
     )
 
 
+def failed_steps(jobs: list[dict[str, Any]]) -> list[str]:
+    """Name every ``job: step`` whose step itself concluded ``failure``.
+
+    ci.yml cancels its own run right after a quality failure, which leaves the
+    failing job ``cancelled`` (and only ``ci-gate`` ``failure``).  The failed
+    *step* inside the job is the evidence that survives the cancel.
+    """
+
+    names: list[str] = []
+    for job in jobs:
+        for step in job.get("steps") or []:
+            if step.get("conclusion") == "failure":
+                names.append(f"{job.get('name')}: {step.get('name')}")
+    return names
+
+
 def cancel_hides_a_failure(
     blocked: VerdictDecision,
     jobs: list[dict[str, Any]],
+    *,
+    failure_details: Callable[[dict[str, Any]], list[str]] | None = None,
 ) -> VerdictDecision | None:
     """Keep a cancelled run blocked when any of its jobs actually failed.
 
     ``None`` means the cancel carries no failure evidence (e.g. the run was
-    cancelled while still queued) and may be judged for supersession.
+    cancelled while still queued) and may be judged for supersession.  The
+    reason names the failed step (``quality: <step>``) so a self-cancelled
+    quality failure is not reported as a bare ``cancelled``; ``failure_details``
+    may add the failed check's own messages (e.g. check-run annotations).
     """
 
     failed = sorted(
@@ -176,13 +197,21 @@ def cancel_hides_a_failure(
         for job in jobs
         if job.get("conclusion") not in NON_FAILING_JOB_CONCLUSIONS
     )
-    if not failed:
+    steps = failed_steps(jobs)
+    if not failed and not steps:
         return None
-    return dataclasses.replace(
-        blocked,
-        reason=f"{blocked.reason}; the cancelled run has failed jobs ({', '.join(failed)}), "
-        "so it is a real failure, not a superseded SHA",
-    )
+    details: list[str] = []
+    if failure_details is not None:
+        for job in jobs:
+            if any(step.get("conclusion") == "failure" for step in job.get("steps") or []):
+                details.extend(failure_details(job))
+    reason = f"{blocked.reason}; the cancelled run has failed jobs ({', '.join(failed) or 'none'})"
+    if steps:
+        reason += f"; failed step: {'; '.join(steps)}"
+    if details:
+        reason += f"; failure detail: {'; '.join(details)}"
+    reason += ", so it is a real failure, not a superseded SHA"
+    return dataclasses.replace(blocked, reason=reason)
 
 
 def superseded_by(
@@ -228,6 +257,37 @@ def default_gh_api(arguments: list[str]) -> str:
     if completed.returncode != 0:
         raise RuntimeError(f"gh api {arguments[0]} failed: {completed.stderr.strip()}")
     return completed.stdout
+
+
+def _job_annotations(
+    api: Callable[[list[str]], str],
+    repository: str,
+    job: dict[str, Any],
+) -> list[str]:
+    """Best-effort failure messages of one job (its check-run annotations).
+
+    Never raises: the failed step name already proves the failure, so an
+    unreadable annotation only loses detail, not the verdict.
+    """
+
+    job_id = job.get("id")
+    if job_id is None:
+        return []
+    try:
+        response = api([f"repos/{repository}/check-runs/{job_id}/annotations"])
+        annotations = json.loads(response)
+    except (RuntimeError, ValueError):
+        return []
+    if not isinstance(annotations, list):
+        return []
+    messages: list[str] = []
+    for annotation in annotations:
+        if not isinstance(annotation, dict) or annotation.get("annotation_level") != "failure":
+            continue
+        message = " ".join(str(annotation.get("message") or "").split())
+        if message:
+            messages.append(f"{job.get('name')}: {message[:300]}")
+    return messages[:5]
 
 
 def _is_full_sha(value: str) -> bool:
@@ -324,6 +384,10 @@ def require(
         if decision.state == last_reported_state:
             return
         print(json.dumps(dataclasses.asdict(decision), sort_keys=True), flush=True)
+        if decision.state == "blocked":
+            # Surfaces the reason in the run summary / failure mail, not only
+            # the raw log line.
+            print(f"::error title=CI verdict blocked the release::{decision.reason}", flush=True)
         last_reported_state = decision.state
 
     while True:
@@ -377,8 +441,14 @@ def require(
                         f"repos/{arguments.repository}/actions/runs/{decision.run_id}/jobs?per_page=100"
                     ]
                 )
+
+                def annotations(job: dict[str, Any]) -> list[str]:
+                    return _job_annotations(api, arguments.repository, job)
+
                 hidden_failure = cancel_hides_a_failure(
-                    decision, json.loads(cancelled_jobs).get("jobs", [])
+                    decision,
+                    json.loads(cancelled_jobs).get("jobs", []),
+                    failure_details=annotations,
                 )
                 if hidden_failure is not None:
                     report(hidden_failure)

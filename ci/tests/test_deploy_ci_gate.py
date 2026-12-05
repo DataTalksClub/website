@@ -631,3 +631,124 @@ def test_an_unreadable_successor_fails_closed_at_the_deadline(tmp_path: Path) ->
 
     assert exit_code == 1
     assert not output.exists()
+
+
+# ---------------------------------------------------------------------------
+# A self-cancelled quality failure names the real failed job/step
+# ---------------------------------------------------------------------------
+
+
+def self_cancelled_quality_jobs() -> str:
+    return jobs_payload(
+        {"id": 1, "name": "classification", "conclusion": "success", "steps": []},
+        {
+            "id": 2,
+            "name": "quality",
+            "conclusion": "cancelled",
+            "steps": [
+                {"name": "Set up job", "conclusion": "success"},
+                {
+                    "name": "Run the current versioned quality contract",
+                    "conclusion": "failure",
+                },
+                {
+                    "name": "Cancel remaining release jobs after a quality failure",
+                    "conclusion": "cancelled",
+                },
+            ],
+        },
+        {"id": 3, "name": GATE_JOB_NAME, "conclusion": "failure", "steps": []},
+    )
+
+
+def test_a_self_cancelled_quality_failure_names_the_failed_step_and_detail(
+    tmp_path: Path,
+    capsys: Any,
+) -> None:
+    extra, output = superseded_args(tmp_path)
+    api = FakeApi(
+        [
+            runs_payload(make_run(conclusion="cancelled")),
+            self_cancelled_quality_jobs(),
+            json.dumps(
+                [
+                    {
+                        "annotation_level": "failure",
+                        "message": "quality task failed: typecheck (mypy)",
+                    },
+                    {"annotation_level": "notice", "message": "ignored"},
+                ]
+            ),
+        ]
+    )
+
+    exit_code, _sleeps = drive_require(api, timeout=600, interval=60, extra=extra)
+
+    assert exit_code == 1
+    assert not output.exists()
+    assert api.calls[2] == f"repos/{REPOSITORY}/check-runs/2/annotations"
+    printed = capsys.readouterr().out
+    assert "failed step: quality: Run the current versioned quality contract" in printed
+    assert "quality: quality task failed: typecheck (mypy)" in printed
+    assert "ignored" not in printed
+    assert "ci-gate=failure" in printed
+    assert "::error title=CI verdict blocked the release::" in printed
+
+
+def test_an_unreadable_annotation_still_blocks_and_names_the_step(
+    tmp_path: Path,
+    capsys: Any,
+) -> None:
+    extra, _output = superseded_args(tmp_path)
+
+    class NoAnnotationsApi(FakeApi):
+        def __call__(self, arguments: list[str]) -> str:
+            if "/annotations" in arguments[0]:
+                self.calls.append(arguments[0])
+                raise RuntimeError("gh api annotations failed: 502")
+            return super().__call__(arguments)
+
+    api = NoAnnotationsApi(
+        [runs_payload(make_run(conclusion="cancelled")), self_cancelled_quality_jobs()]
+    )
+
+    exit_code, _sleeps = drive_require(api, timeout=600, interval=60, extra=extra)
+
+    assert exit_code == 1
+    assert "failed step: quality: Run the current versioned quality contract" in (
+        capsys.readouterr().out
+    )
+
+
+def test_a_cancel_by_a_newer_main_still_classifies_as_superseded(tmp_path: Path) -> None:
+    # Same shape as a real supersession: the run was cancelled, its steps were
+    # cancelled/skipped (never "failure"), so nothing hides a real failure.
+    extra, output = superseded_args(tmp_path)
+    api = FakeApi(
+        [
+            runs_payload(make_run(conclusion="cancelled")),
+            jobs_payload(
+                {
+                    "id": 2,
+                    "name": "quality",
+                    "conclusion": "cancelled",
+                    "steps": [
+                        {"name": "Set up job", "conclusion": "success"},
+                        {
+                            "name": "Run the current versioned quality contract",
+                            "conclusion": "cancelled",
+                        },
+                    ],
+                },
+                {"id": 3, "name": GATE_JOB_NAME, "conclusion": "skipped", "steps": []},
+            ),
+            branch_payload(NEWER_SHA),
+            compare_payload("ahead", 1),
+        ]
+    )
+
+    exit_code, _sleeps = drive_require(api, timeout=600, interval=60, extra=extra)
+
+    assert exit_code == 0
+    assert output.read_text() == "verdict=superseded\n"
+    assert not any("/annotations" in call for call in api.calls)
