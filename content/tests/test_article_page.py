@@ -357,6 +357,28 @@ class ArticleCompositionTests(TestCase):
 
         self.assertNotIn("italic", rule)
 
+    def test_body_images_sit_on_a_light_plate_in_both_themes(self) -> None:
+        """A transparent PNG in dark ink stays readable on the dark band.
+
+        The plate is --chart-ground, the token that stays light in the dark
+        theme (it already backs the survey charts), inside a little padding.
+        """
+
+        page = (REPOSITORY_ROOT / "templates/public/article_detail.html").read_text(
+            encoding="utf-8"
+        )
+        rules = [
+            block.split("}", 1)[0] for block in page.split(".article-body.prose-reading img {")[1:]
+        ]
+        declarations = "".join(rules)
+
+        self.assertIn("background: var(--chart-ground);", declarations)
+        self.assertIn("padding: var(--space-2);", declarations)
+        partial = (REPOSITORY_ROOT / "templates/core/_design_system.html").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("--chart-ground: #f7f7f5;", partial)
+
     def test_a_code_sample_wraps_instead_of_hiding_behind_a_scroll(self) -> None:
         """The FAQ pages settled this: a scroll with no focus stop is a barrier."""
 

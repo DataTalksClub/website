@@ -130,6 +130,18 @@
         width: auto;
       }
 
+      /* Many article images are transparent PNGs drawn in dark ink (the data
+         roles figure: black stick figures and labels), which vanished on the
+         dark band.  Every body image sits on the chart plate instead — the
+         light ground --chart-ground keeps in both themes — with a little
+         padding inside the existing frame and radius (owner feedback
+         2026-12-05; scripts/transparent_article_images.py lists them). */
+      .article-body.prose-reading img {
+        background: var(--chart-ground);
+        box-sizing: border-box;
+        padding: var(--space-2);
+      }
+
       .article-hero .breadcrumbs {
         margin-bottom: var(--space-eyebrow);
         margin-top: calc(var(--space-3) * -1);

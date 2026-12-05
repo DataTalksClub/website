@@ -210,7 +210,9 @@ HISTORICAL_WORKFLOW_SHA256 = "d6730d36c41866adcfd933ef733132e26ea67d292ddd0334ca
 # strict mypy (configuration only, no dependency change).
 # The pre-push gate modules (scripts.prepush_gate, scripts.install_git_hooks) enroll in
 # strict mypy (configuration only, no dependency change).
-STUDIO_COURSES_PYPROJECT_SHA256 = "473accd36b0aa69af59542e9e969027fa4329434fd086015b503f098147bd35b"
+# The transparent article image report enrolls its script and test in strict
+# mypy (configuration only, no dependency change).
+STUDIO_COURSES_PYPROJECT_SHA256 = "1c8f599f37f1aabd022f3207b7d7db30320e35ef1e919db3b388d6dabb598e79"
 # Issue #456's cb v0.5.28 pin bump moved the lock one advisory step
 # (urllib3 2.7.0 -> 2.8.0). Issue #462's v0.5.29 pin bump changes only the
 # community-base entry (tag and commit 22d5fcd0); the reviewed remediation

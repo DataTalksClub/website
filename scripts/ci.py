@@ -348,6 +348,8 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/services/learner_profile_gate.py",
     "courses/tests/test_learner_profile_gate.py",
     "test_support/learner_profile.py",
+    "scripts/transparent_article_images.py",
+    "scripts/tests/test_transparent_article_images.py",
 )
 PRODUCTION_IMPORT_PYTHON: Final = (
     "scripts/prod",
