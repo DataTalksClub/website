@@ -37,7 +37,7 @@ visitors. It is not a full directory or an LMS dashboard.
 - **Roles the homepage plays:**
   1. **Immediate positioning (hero):** State who the community is for (data &
      AI practitioners and learners), what it offers (free hands-on courses,
-     events, community), and scale (130,000+ community members) within the first
+     events, community), and scale (155,000+ newsletter subscribers, 100,000+ in Slack) within the first
      screen.
   2. **Learning-by-doing narrative:** Show the progression from following
      tutorials to building and sharing real projects with community support.
