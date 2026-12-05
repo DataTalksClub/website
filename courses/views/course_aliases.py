@@ -273,9 +273,7 @@ def legacy_cmp_redirect(request: HttpRequest, **route_kwargs: object) -> HttpRes
                     tail = path_info.split("/", 1)[1]
                     path_info = f"{cohort.course.slug}/{cohort.identifier}/{tail}"
             if cohort is None:
-                canonical_family = LEGACY_COURSE_SLUG_ALIASES.get(
-                    course_slug_str, course_slug_str
-                )
+                canonical_family = LEGACY_COURSE_SLUG_ALIASES.get(course_slug_str, course_slug_str)
                 if not Course.objects.filter(slug=canonical_family).exists():
                     raise Http404("No course matches the given query.")
                 if course_slug_str != canonical_family:
@@ -299,9 +297,7 @@ def legacy_cmp_redirect(request: HttpRequest, **route_kwargs: object) -> HttpRes
         if project_slug is not None:
             proj_slug_str = str(project_slug)
             if not Project.objects.filter(course=cohort, slug=proj_slug_str).exists():
-                mapped_proj = LEGACY_PROJECT_SLUG_ALIASES.get(
-                    (cohort.course.slug, proj_slug_str)
-                )
+                mapped_proj = LEGACY_PROJECT_SLUG_ALIASES.get((cohort.course.slug, proj_slug_str))
                 if mapped_proj and Project.objects.filter(course=cohort, slug=mapped_proj).exists():
                     path_info = _replace_segment_after(
                         path_info, "project", proj_slug_str, mapped_proj
