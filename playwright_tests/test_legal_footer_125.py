@@ -72,6 +72,8 @@ SOCIAL_LINKS = (
     ("X", "https://x.com/DataTalksClub"),
     ("YouTube", "https://www.youtube.com/@DataTalksClub"),
     ("GitHub", "https://github.com/DataTalksClub"),
+    ("Instagram", "https://www.instagram.com/datatalksclub/"),
+    ("TikTok", "https://www.tiktok.com/@datatalksclub"),
 )
 
 

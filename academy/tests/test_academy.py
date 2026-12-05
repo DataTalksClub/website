@@ -719,6 +719,8 @@ class AcademyPageTests(TestCase):
                         "https://www.linkedin.com/company/datatalks-club/",
                         "https://www.youtube.com/@DataTalksClub",
                         "https://github.com/DataTalksClub",
+                        "https://www.instagram.com/datatalksclub/",
+                        "https://www.tiktok.com/@datatalksclub",
                         "https://www.meetup.com/berlin-datatalks-club/",
                         "https://datatalks.club/slack.html",
                     ],

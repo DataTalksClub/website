@@ -312,6 +312,8 @@ class DesignFiveAShellTests(TestCase):
                     "https://www.linkedin.com/company/datatalks-club/",
                     "https://x.com/DataTalksClub",
                     "https://github.com/DataTalksClub",
+                    "https://www.instagram.com/datatalksclub/",
+                    "https://www.tiktok.com/@datatalksclub",
                     "/terms",
                     "/privacy",
                     "/impressum",

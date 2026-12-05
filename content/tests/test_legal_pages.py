@@ -359,6 +359,8 @@ class SharedLegalFooterTests(TestCase):
             ("X", "https://x.com/DataTalksClub"),
             ("YouTube", "https://www.youtube.com/@DataTalksClub"),
             ("GitHub", "https://github.com/DataTalksClub"),
+            ("Instagram", "https://www.instagram.com/datatalksclub/"),
+            ("TikTok", "https://www.tiktok.com/@datatalksclub"),
         ):
             with self.subTest(network=network):
                 self.assertIn(f'href="{url}"', footer)
