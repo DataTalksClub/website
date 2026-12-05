@@ -297,6 +297,7 @@ class LegacyDescriptionAndPictureTests(_WithoutSeedEvents):
         self.assertEqual(event.status, "published")
         self.assertEqual(event.description, "About it.")
         config = EventOperatorConfig.objects.get(event=event)
+        assert config.banner_image is not None
         self.assertEqual(bytes(config.banner_image), TEST_EVENT_PICTURE.data)
         self.assertEqual(result["event"]["banner_url"], f"/events/{event.public_id}/banner")
         self.assertEqual(completeness_gaps(event), ())
