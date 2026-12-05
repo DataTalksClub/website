@@ -36,12 +36,22 @@ def main(argv: list[str] | None = None) -> int:
 
     from courses.models import Cohort, Course, RegistrationCampaign
     from courses.services.courses_host_routing import D25_EXCLUDED_COHORTS, render_traefik_config
+    from courses.views.course_aliases import LEGACY_COHORT_SLUG_ALIASES, LEGACY_COURSE_SLUG_ALIASES
 
-    keep = lambda slugs: [s for s in slugs if s not in D25_EXCLUDED_COHORTS]  # noqa: E731
+    cohorts = set(Cohort.objects.filter(visible=True).values_list("slug", flat=True))
+    families = set(Course.objects.filter(visible=True).values_list("slug", flat=True))
+    cohorts -= D25_EXCLUDED_COHORTS
+    families -= D25_EXCLUDED_COHORTS
+    cohort_aliases = {
+        source for source, target in LEGACY_COHORT_SLUG_ALIASES.items() if target in cohorts
+    }
+    family_aliases = {
+        source for source, target in LEGACY_COURSE_SLUG_ALIASES.items() if target in families
+    }
     sys.stdout.write(
         render_traefik_config(
-            cohort_slugs=keep(Cohort.objects.filter(visible=True).values_list("slug", flat=True)),
-            family_slugs=keep(Course.objects.filter(visible=True).values_list("slug", flat=True)),
+            cohort_slugs=cohorts | cohort_aliases,
+            family_slugs=families | family_aliases,
             campaign_slugs=RegistrationCampaign.objects.filter(
                 current_course__isnull=False
             ).values_list("slug", flat=True),

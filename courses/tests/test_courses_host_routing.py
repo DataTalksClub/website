@@ -9,7 +9,7 @@ from unittest import mock
 import yaml
 from django.test import TestCase, override_settings
 
-from courses.models import Cohort, RegistrationCampaign
+from courses.models import Cohort, Course, RegistrationCampaign
 from courses.services.courses_host_routing import (
     D25_EXCLUDED_COHORTS,
     CoursesHostRoutingError,
@@ -127,6 +127,25 @@ class RenderCommandTests(TestCase):
     def test_the_command_reads_slugs_and_never_lists_a_d25_cohort(self) -> None:
         Cohort.objects.create(title="DE 2026", slug="de-zoomcamp-2026", visible=True)
         Cohort.objects.create(title="Hero", slug="ai-hero-2025", visible=True)
+        ai_family = Course.objects.create(
+            title="AI Dev Tools", slug="ai-dev-tools-zoomcamp", visible=True
+        )
+        Cohort.objects.create(
+            course=ai_family,
+            identifier="2025",
+            year=2025,
+            title="AI Dev Tools 2025",
+            slug="ai-dev-tools-zoomcamp-2025",
+            visible=True,
+        )
+        Cohort.objects.create(
+            course=ai_family,
+            identifier="2026",
+            year=2026,
+            title="AI Dev Tools 2026",
+            slug="ai-dev-tools-zoomcamp-2026",
+            visible=False,
+        )
         RegistrationCampaign.objects.create(
             slug="de-zoomcamp",
             title="DE",
@@ -142,6 +161,9 @@ class RenderCommandTests(TestCase):
         pattern = regex_of(config, "courses-migrated-to-website")
         self.assertTrue(pattern.match("/de-zoomcamp-2026/leaderboard"))
         self.assertFalse(pattern.match("/ai-hero-2025/leaderboard"))
+        self.assertTrue(pattern.match("/ai-dev-tools-2025/leaderboard"))
+        self.assertTrue(pattern.match("/ai-dev-tools/2025/homework/hw1"))
+        self.assertFalse(pattern.match("/ai-dev-tools-2026/leaderboard"))
 
 
 class LegacyHostMiddlewareTests(TestCase):
