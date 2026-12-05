@@ -68,9 +68,11 @@ class Course(SourceProvenanceModel):
         blank=True,
         default="",
         help_text=(
-            "Short factual note on cost and weekly time commitment, shown near "
-            "the family hero. Owned by course.yaml weekly_commitment when the "
-            "repository publishes it; preserved when an import omits it."
+            "The weekly time a cohort asks, alone and short (e.g. "
+            "'10–15 hours a week'): the family hero's Time fact. Cost is its "
+            "own fact, so never repeat 'Free' here. Owned by course.yaml "
+            "weekly_commitment when the repository publishes it; preserved "
+            "when an import omits it."
         ),
     )
     instructors = models.JSONField(
