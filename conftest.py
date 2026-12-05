@@ -3,6 +3,8 @@ from __future__ import annotations
 import hashlib
 import re
 import threading
+import time
+from collections import deque
 from collections.abc import Generator
 from dataclasses import dataclass
 from datetime import datetime
@@ -150,6 +152,8 @@ _LIVE_SERVER_SHUTDOWN_TIMEOUT_SECONDS = 10.0
 # uses page.evaluate, which has no timeout, so teardown first proves the page
 # answers within this bound and skips the screenshot when it does not.
 _FAILURE_CAPTURE_PROBE_MS = 5_000
+# How many browser network events a failed test's report keeps.
+_NETWORK_TIMELINE_EVENTS = 80
 
 
 class _PageLifecycle(Protocol):
@@ -837,6 +841,22 @@ def context(
     denied_urls: set[str] = set()
     failures: list[str] = []
     cancellation_tracker = NavigationCancellationTracker(allowed_origin)
+    # A request that never completes (a click stuck on "waiting for scheduled
+    # navigations") leaves no trace in the failure itself.  Keep a short,
+    # path-only timeline (method, path, status; never a query, header or body)
+    # so a failed run shows whether the POST was sent, answered or never ended.
+    network_timeline: deque[str] = deque(maxlen=_NETWORK_TIMELINE_EVENTS)
+    timeline_started = time.monotonic()
+
+    def note_network(event: str, method: str, url: str, detail: str = "") -> None:
+        parsed = urlsplit(url)
+        if allowed_origin != f"{parsed.scheme}://{parsed.netloc}":
+            return
+        network_timeline.append(
+            f"+{time.monotonic() - timeline_started:7.2f}s {event:<8} {method:<4} "
+            f"{parsed.path}{' ' + detail if detail else ''}"
+        )
+
     context.add_init_script(_frozen_clock_script())
 
     def route_request(route: Route) -> None:
@@ -975,6 +995,35 @@ def context(
                 f"request failed: {urlsplit(failed.url).path} ({failed.failure or 'unknown'})"
             )
 
+        page.on(
+            "request",
+            lambda started: note_network("request", started.method, started.url),
+        )
+        page.on(
+            "response",
+            lambda response: note_network(
+                "response",
+                response.request.method,
+                response.url,
+                str(response.status),
+            ),
+        )
+        page.on(
+            "requestfinished",
+            lambda done: note_network("finished", done.method, done.url),
+        )
+        page.on(
+            "requestfailed",
+            lambda failed: note_network(
+                "failed", failed.method, failed.url, failed.failure or "unknown"
+            ),
+        )
+        page.on(
+            "framenavigated",
+            lambda frame: (
+                note_network("navigated", "GET", frame.url) if frame == page.main_frame else None
+            ),
+        )
         page.on("pageerror", lambda error: failures.append(f"page error: {error}"))
         page.on("console", record_console)
         page.on(
@@ -1011,6 +1060,11 @@ def context(
         try:
             report = getattr(request.node, "rep_call", None)
             if report is not None and report.failed:
+                request.node.add_report_section(
+                    "teardown",
+                    "browser network timeline",
+                    "\n".join(network_timeline) or "no same-origin requests recorded",
+                )
                 pages = context.pages
                 if pages:
                     try:
