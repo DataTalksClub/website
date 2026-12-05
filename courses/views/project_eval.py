@@ -40,7 +40,17 @@ def split_project_eval_reviews(reviews):
     )
 
 
-def student_project_eval_context(course, project, user, eval_closed):
+# Before peer review starts the form is not closed, it has not opened yet
+# (CMP 3256766).
+EVAL_NOT_OPEN_STATES = (
+    ProjectState.CLOSED.value,
+    ProjectState.COLLECTING_SUBMISSIONS.value,
+)
+
+
+def student_project_eval_context(
+    course, project, user, eval_closed, eval_not_open=False
+):
     student_submissions = ProjectSubmission.objects.filter(
         project=project,
         student=user,
@@ -68,6 +78,7 @@ def student_project_eval_context(course, project, user, eval_closed):
         "number_of_completed_evaluation": review_groups.completed_count,
         "has_submission": has_submission,
         "eval_closed": eval_closed,
+        "eval_not_open": eval_not_open,
     }
 
 
@@ -79,7 +90,11 @@ def projects_eval_view(request, course_slug, project_slug, cohort_identifier=Non
 
     user = request.user
     is_authenticated = user.is_authenticated
-    eval_closed = project.state != ProjectState.PEER_REVIEWING.value
+    eval_not_open = project.state in EVAL_NOT_OPEN_STATES
+    eval_closed = (
+        project.state != ProjectState.PEER_REVIEWING.value
+        and not eval_not_open
+    )
 
     if not is_authenticated:
         context = {
@@ -88,6 +103,7 @@ def projects_eval_view(request, course_slug, project_slug, cohort_identifier=Non
             "project": project,
             "is_authenticated": False,
             "eval_closed": eval_closed,
+            "eval_not_open": eval_not_open,
         }
     else:
         context = student_project_eval_context(
@@ -95,6 +111,7 @@ def projects_eval_view(request, course_slug, project_slug, cohort_identifier=Non
             project,
             user,
             eval_closed,
+            eval_not_open,
         )
 
     response = render(request, "projects/eval.html", context)
