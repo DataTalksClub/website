@@ -346,6 +346,54 @@ class AccountSignInMethodsViewTestCase(AccountSettingsViewTestBase):
             body.index('id="email-subscriptions-heading"'),
         )
 
+    def test_no_stale_signed_in_message_on_the_settings_page(self):
+        """allauth's "Successfully signed in as ..." is never queued.
+
+        Few pages render queued messages, so it waited for the next visit to
+        account settings and showed up there long after the sign-in.
+        """
+
+        from allauth.account.models import EmailAddress
+
+        self.user.set_password("settings-pass-123")
+        self.user.save()
+        EmailAddress.objects.update_or_create(
+            user=self.user,
+            email=self.user.email,
+            defaults={"verified": True, "primary": True},
+        )
+
+        response = self.client.post(
+            reverse("account_login"),
+            {"login": self.user.email, "password": "settings-pass-123"},
+        )
+        self.assertEqual(response.status_code, 302)
+        body = self.client.get(reverse("account_settings")).content.decode()
+
+        self.assertNotIn("Successfully signed in", body)
+        self.assertNotIn('class="settings-messages"', body)
+
+    def test_a_change_the_member_just_made_is_still_reported(self):
+        from django.contrib.messages import SUCCESS, get_messages
+        from django.contrib.messages.storage.fallback import FallbackStorage
+        from django.contrib.sessions.backends.db import SessionStore
+        from django.test import RequestFactory
+
+        from accounts.auth import AccountAdapter
+
+        request = RequestFactory().get("/")
+        request.session = SessionStore()
+        request._messages = FallbackStorage(request)
+        adapter = AccountAdapter(request)
+
+        adapter.add_message(request, SUCCESS, "account/messages/logged_in.txt", {"user": self.user})
+        adapter.add_message(request, SUCCESS, "socialaccount/messages/account_connected.txt")
+
+        self.assertEqual(
+            [str(message) for message in get_messages(request)],
+            ["The third-party account has been connected."],
+        )
+
     def test_settings_explains_the_empty_state_without_offering_a_disconnect(self):
         self.client.force_login(self.user)
 

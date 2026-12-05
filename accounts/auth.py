@@ -482,6 +482,40 @@ class AccountAdapter(DefaultAccountAdapter):
                 user.username = candidate
                 return
 
+    # allauth queues a flash message on every sign-in and sign-out.  Almost no
+    # page here renders queued messages, so they wait in the session until one
+    # does -- Account settings' Sign-in methods section -- and that page then
+    # greeted members with a stale "Successfully signed in as ...".  The
+    # masthead's Account menu already says who is signed in, so these two are
+    # never queued.  Messages about a change the member just made (a provider
+    # connected or disconnected, a password changed) still are.
+    SUPPRESSED_MESSAGE_TEMPLATES = frozenset(
+        {
+            "account/messages/logged_in.txt",
+            "account/messages/logged_out.txt",
+        }
+    )
+
+    def add_message(
+        self,
+        request,
+        level,
+        message_template=None,
+        message_context=None,
+        extra_tags="",
+        message=None,
+    ):
+        if message_template in self.SUPPRESSED_MESSAGE_TEMPLATES:
+            return
+        super().add_message(
+            request,
+            level,
+            message_template=message_template,
+            message_context=message_context,
+            extra_tags=extra_tags,
+            message=message,
+        )
+
     def post_login(
         self,
         request,
