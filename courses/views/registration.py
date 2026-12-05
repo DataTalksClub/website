@@ -10,6 +10,7 @@ from django.urls import reverse
 from django.views.decorators.http import require_POST
 
 from accounts.services.email_verification import is_account_email_verified
+from core.countries import ordered_countries
 from course_management.observability import record_event
 from course_management.package_mail import (
     send_registration_confirmation_mail,
@@ -17,10 +18,7 @@ from course_management.package_mail import (
 from courses.models.cohort import CourseRegistration, RegistrationCampaign
 from courses.models.homework import Homework
 from courses.models.project import Project
-from courses.registration import (
-    ordered_countries,
-    youtube_embed_url,
-)
+from courses.registration import youtube_embed_url
 from courses.services import cross_sell
 from courses.services.application_notifications import queue_operator_notification
 from courses.services.learner_profile_gate import (

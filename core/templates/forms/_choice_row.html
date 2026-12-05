@@ -1,0 +1,27 @@
+{% comment %}
+  One radio or checkbox option row (design system ``.form-check``): the whole row
+  is the label, so the 2.75rem pointer target holds on every page. Homework
+  questions and survey questions draw their options with this include.
+
+    type          "radio" or "checkbox"
+    name, value, label
+    id_prefix     the control id is ``<id_prefix><group>-<index>``
+    label_prefix  the option text's id is ``<label_prefix><group>-<index>``
+    group, index  the question and the option's position in it
+    labelledby    optional id of the question text, announced before the option
+    checked       truthy to pre-select (initial, invalid re-render or edit value)
+    disabled      truthy for a read-only form
+    row_class     extra classes on the row (homework's correct/incorrect marks)
+{% endcomment %}
+<label class="form-check{% if row_class %} {{ row_class }}{% endif %}">
+  <input
+    class="form-check-input"
+    id="{{ id_prefix }}{{ group }}-{{ index }}"
+    type="{{ type }}"
+    name="{{ name }}"
+    value="{{ value }}"{% if checked %} checked{% endif %}
+    aria-labelledby="{% if labelledby %}{{ labelledby }} {% endif %}{{ label_prefix }}{{ group }}-{{ index }}"
+    {% if disabled %}disabled{% endif %}
+  />
+  <span class="form-check-label" id="{{ label_prefix }}{{ group }}-{{ index }}">{{ label }}</span>
+</label>

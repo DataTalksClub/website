@@ -192,4 +192,8 @@ def homework_validation_context(
     context["error_fields"] = homework_error_fields(error)
     context["error_field_messages"] = homework_error_field_messages(error)
     context["error_summary_items"] = homework_error_summary_items(error)
+    count = len(context["error_summary_items"])
+    context["error_summary_title"] = (
+        f"Your answers were not saved \u2014 {count} thing{'' if count == 1 else 's'} to fix"
+    )
     return context

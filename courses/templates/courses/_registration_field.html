@@ -6,9 +6,9 @@
   the label, help text, error relationship and country-combobox hooks cannot
   drift between the three places the same field is written.
 
-  Every hook is the one courses/views/registration_form.py already produced:
-  the widget class names, `data-country-combobox-input`,
-  `data-country-combobox-panel` and `country-options-json`.
+  The required mark, the country dropdown hooks and the field error are the
+  shared form partials in core/templates/forms/, which onboarding, surveys and
+  homework draw too; the country input is core.countries.country_combobox_widget().
 {% endcomment %}
 {% accessibility_help_id field as help_id %}
 {% accessibility_error_id field as error_id %}
@@ -20,15 +20,11 @@
 >
   <label for="{{ field.id_for_label }}" class="registration-field-label">
     {{ field.label }}
-    {% if field.field.required %}
-      <span class="a11y-required" aria-hidden="true">*</span>
-      <span class="sr-only">(required)</span>
-    {% endif %}
+    {% if field.field.required %}{% include "forms/_required_mark.html" %}{% endif %}
   </label>
   {% accessible_widget field %}
   {% if field.name == 'country' %}
-    {{ country_options|json_script:"country-options-json" }}
-    <div class="country-combobox-panel" data-country-combobox-panel hidden></div>
+    {% include "forms/_country_combobox.html" %}
   {% endif %}
   {% if field.name == 'email' %}
     <p class="a11y-help" data-email-typo-hint hidden></p>
@@ -37,9 +33,6 @@
     <p id="{{ help_id }}" class="a11y-help">{{ field.help_text }}</p>
   {% endif %}
   {% if field.errors %}
-    <p id="{{ error_id }}" class="a11y-error">
-      <span class="sr-only">Error:</span>
-      {{ field.errors|join:" " }}
-    </p>
+    {% include "forms/_field_error.html" with message=field.errors|join:" " %}
   {% endif %}
 </div>

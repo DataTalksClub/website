@@ -1,0 +1,10 @@
+{% comment %}
+  The hooks ``country_combobox.js`` upgrades into the country dropdown: the
+  option list (``country-options-json``) and the listbox panel. The text input
+  itself is ``core.countries.country_combobox_widget()``, rendered by the
+  caller, so the input's attributes are defined once too. Registration,
+  onboarding and the survey country question all include this file, and all
+  pass ``core.countries.ordered_countries()`` as ``country_options``.
+{% endcomment %}
+{{ country_options|json_script:"country-options-json" }}
+<div class="country-combobox-panel" data-country-combobox-panel hidden></div>

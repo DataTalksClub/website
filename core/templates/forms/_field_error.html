@@ -1,0 +1,5 @@
+{% comment %}
+  The error under one field: ``error_id`` is what the control's
+  ``aria-errormessage`` / ``aria-describedby`` points at, ``message`` the words.
+  Registration, onboarding, surveys and homework all draw this one element.
+{% endcomment %}<p id="{{ error_id }}" class="a11y-error"><span class="sr-only">Error:</span> {{ message }}</p>

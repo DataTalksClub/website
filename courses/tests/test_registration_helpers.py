@@ -3,13 +3,13 @@ from pathlib import Path
 
 from django.test import SimpleTestCase
 
-from courses.registration import (
+from core.countries import (
     COUNTRIES_BY_REGION,
     COUNTRY_CHOICES,
     ordered_countries,
     region_for_country,
-    youtube_embed_url,
 )
+from courses.registration import youtube_embed_url
 
 
 class RegistrationHelperTests(SimpleTestCase):
@@ -48,7 +48,7 @@ class RegistrationHelperTests(SimpleTestCase):
         self.assertEqual(COUNTRY_CHOICES[0], ("United States", "United States"))
 
     def test_reviewed_country_inventory_is_exact_and_region_scoped(self):
-        country_path = Path(__file__).resolve().parents[1] / "countries.txt"
+        country_path = Path(__file__).resolve().parents[2] / "core" / "countries.txt"
         self.assertEqual(
             hashlib.sha256(country_path.read_bytes()).hexdigest(),
             "a030b43fb91b368428b759e559fda4c859807a01d2ebb5d946841339bb1baae8",

@@ -20,7 +20,7 @@ Scanned, from the git index plus untracked non-ignored files:
 * ``email_templates/`` -- the transactional mail sources;
 * ``content/`` -- docs assets and any markdown that becomes a page;
 * data files that reach users -- ``.txt``/``.json``/``.yaml``/``.csv`` files
-  inside an installed project app (``courses/countries.txt``, the generated
+  inside an installed project app (``core/countries.txt``, the generated
   display names in ``courses/random_names/``) and ``scripts/banners/`` (the
   social banner copy).
 
@@ -217,7 +217,7 @@ class NoCyrillicInUserFacingSourceTests(SimpleTestCase):
             "courses/static/courses/certificate-dtc-logo.svg",
             "events/admin_services.py",
             "email_templates/certificate-ready.md",
-            "courses/countries.txt",
+            "core/countries.txt",
             "courses/random_names/adjectives.txt",
             "courses/random_names/famous_people.txt",
             "scripts/banners/banners.json",
@@ -258,7 +258,7 @@ class NoCyrillicInUserFacingSourceTests(SimpleTestCase):
             "content/docs_assets/images/brand-assets/svg/logo_main.svg",
             "email_templates/README.md",
             "course_platform_templates/any_page.html",
-            "courses/countries.txt",
+            "core/countries.txt",
             "courses/random_names/famous_people.txt",
             "scripts/banners/banners.json",
         ):

@@ -1,0 +1,19 @@
+{% comment %}
+  The form-level error summary for a form that is not a Django ``Form`` (a
+  Django form uses ``{% accessibility_error_summary form %}``, which renders
+  ``accessibility/error_summary.html``). Surveys and homework both pass:
+
+    heading_id  the summary heading's id (``aria-labelledby``)
+    title       the heading text
+    items       a list of ``{"field": <control id or "">, "message": ...}``
+
+  ``core/accessibility.js`` focuses it on load through ``data-focus-error-summary``.
+{% endcomment %}
+<section class="a11y-error-summary" role="alert" aria-labelledby="{{ heading_id }}" tabindex="-1" data-focus-error-summary>
+  <h2 id="{{ heading_id }}">{{ title }}</h2>
+  <ul>
+    {% for item in items %}
+      <li>{% if item.field %}<a href="#{{ item.field }}">{{ item.message }}</a>{% else %}{{ item.message }}{% endif %}</li>
+    {% endfor %}
+  </ul>
+</section>

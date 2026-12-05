@@ -1,8 +1,8 @@
 from django import forms
 
+from core.countries import country_combobox_widget, region_for_country
 from courses.genmedia_policy import CAMPAIGN_SLUG, UKRAINE_REGION_CHOICES
 from courses.models.cohort import CourseRegistration
-from courses.registration import region_for_country
 from courses.registration_questions import (
     REGISTRATION_QUESTION_KEYS,
     campaign_registration_questions,
@@ -45,12 +45,6 @@ COMMENT_WIDGET = forms.Textarea(
         "placeholder": "Anything you would like to add?",
     }
 )
-COUNTRY_COMBOBOX_WIDGET_ATTRS = {
-    "class": "form-control",
-    "autocomplete": "country-name",
-    "placeholder": "Start typing your country",
-    "data-country-combobox-input": "",
-}
 OPTIONAL_REGISTRATION_FIELDS = (
     "name",
     "company_name",
@@ -101,8 +95,7 @@ def configure_registration_form_fields(form, campaign=None):
         form.fields.pop("accepted_nebius_sharing", None)
 
     if "country" in form.fields:
-        country_widget = forms.TextInput(attrs=COUNTRY_COMBOBOX_WIDGET_ATTRS)
-        form.fields["country"].widget = country_widget
+        form.fields["country"].widget = country_combobox_widget()
 
     if "role" in form.fields:
         role_choices = [("", "Select role")]

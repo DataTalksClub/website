@@ -4,6 +4,7 @@ from django.conf import settings
 
 from accounts.models import User
 from accounts.services.timezones import build_timezone_options, is_valid_timezone
+from core.countries import country_combobox_widget, ordered_countries, region_for_country
 
 # ``country``/``registration_role`` are accounts-owned compatibility
 # projections of values the courses domain defines: the country list and the
@@ -21,7 +22,6 @@ from courses.models.learner_profile import (
     learner_profile_for,
     profile_field_default,
 )
-from courses.registration import ordered_countries, region_for_country
 from courses.services.learner_profile_gate import (
     REQUIRED_PROFILE_FIELDS,
     mark_profile_confirmed,
@@ -144,18 +144,9 @@ REGISTRATION_ROLE_WIDGET = forms.TextInput(
         "placeholder": "Your role",
     }
 )
-# The registration form's own country combobox, hook for hook
-# (`courses/static/country_combobox.js`): a text input the script upgrades into
-# a filtered listbox, and which still accepts a typed country with JavaScript
-# off.  Spec §7.3 names this widget for the onboarding page.
-COUNTRY_COMBOBOX_WIDGET = forms.TextInput(
-    attrs={
-        "class": "form-control",
-        "autocomplete": "country-name",
-        "placeholder": "Start typing your country",
-        "data-country-combobox-input": "",
-    }
-)
+# The registration form's own country combobox (spec §7.3 names it for the
+# onboarding page); its attributes are defined once in ``core.countries``.
+COUNTRY_COMBOBOX_WIDGET = country_combobox_widget()
 REGISTRATION_ROLE_SELECT_WIDGET = forms.Select(attrs={"class": "form-control"})
 YEARS_EXPERIENCE_SELECT_WIDGET = forms.Select(attrs={"class": "form-control"})
 COMPANY_NAME_WIDGET = forms.TextInput(

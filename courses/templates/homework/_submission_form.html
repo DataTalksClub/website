@@ -34,26 +34,7 @@
       Django Form -- this page builds the same markup by hand because its
       submission isn't one.
     {% endcomment %}
-    <section
-      class="a11y-error-summary"
-      role="alert"
-      aria-labelledby="homework-error-summary-title"
-      tabindex="-1"
-      data-focus-error-summary
-    >
-      <h2 id="homework-error-summary-title">Your answers were not saved &mdash; {{ error_summary_items|length }} thing{{ error_summary_items|length|pluralize }} to fix</h2>
-      <ul>
-        {% for item in error_summary_items %}
-          <li>
-            {% if item.field %}
-              <a href="#{{ item.field }}">{{ item.message }}</a>
-            {% else %}
-              {{ item.message }}
-            {% endif %}
-          </li>
-        {% endfor %}
-      </ul>
-    </section>
+    {% include "forms/_error_summary.html" with heading_id="homework-error-summary-title" title=error_summary_title items=error_summary_items %}
   {% endif %}
   <div>
     <div class="band-head">
@@ -101,51 +82,29 @@
                   {% endcomment %}
                   <p class="no-answer-indicator">No answer was submitted for this question</p>
                 {% endif %}
-                {% if question.question_type == 'MC' %}
+                {% if question.question_type == 'MC' or question.question_type == 'CB' %}
+                  {% comment %}
+                    Option rows are the shared ``forms/_choice_row.html``; ids,
+                    names and values are unchanged (``radio-<q>-<n>`` /
+                    ``checkbox-<q>-<n>``, ``answer_<q>``, the option index).
+                  {% endcomment %}
                   <div class="question-options">
+                    {% with qid=question.id|stringformat:"d" %}
+                    {% with name="answer_"|add:qid labelledby="question-label-"|add:qid group=question.id %}
+                    {% if question.question_type == 'MC' %}{% firstof "radio" as type %}{% else %}{% firstof "checkbox" as type %}{% endif %}
+                    {% with id_prefix=type|add:"-" label_prefix=type|add:"-label-" %}
                     {% for option in answer.options %}
-                      <label class="form-check {{ option.correctly_selected_class }}">
-                        <input
-                          class="form-check-input"
-                          id="radio-{{ question.id }}-{{ forloop.counter }}"
-                          type="radio"
-                          name="answer_{{ question.id }}"
-                          value="{{ option.index }}"
-                          aria-labelledby="question-label-{{ question.id }} radio-label-{{ question.id }}-{{ forloop.counter }}"
-                          {% if option.is_selected or not is_authenticated and homework.is_scored and option.is_correct %}checked{% endif %}
-                          {% if disabled %}disabled{% endif %}
-                        />
-                        <span
-                          class="form-check-label"
-                          id="radio-label-{{ question.id }}-{{ forloop.counter }}"
-                        >
-                          {{ option.value }}
-                        </span>
-                      </label>
+                      {% with value=option.index label=option.value index=forloop.counter row_class=option.correctly_selected_class %}
+                        {% if option.is_selected or not is_authenticated and homework.is_scored and option.is_correct %}
+                          {% include "forms/_choice_row.html" with checked=True %}
+                        {% else %}
+                          {% include "forms/_choice_row.html" with checked=False %}
+                        {% endif %}
+                      {% endwith %}
                     {% endfor %}
-                  </div>
-                {% elif question.question_type == 'CB' %}
-                  <div class="question-options">
-                    {% for option in answer.options %}
-                      <label class="form-check {{ option.correctly_selected_class }}">
-                        <input
-                          class="form-check-input"
-                          id="checkbox-{{ question.id }}-{{ forloop.counter }}"
-                          type="checkbox"
-                          name="answer_{{ question.id }}"
-                          value="{{ option.index }}"
-                          aria-labelledby="question-label-{{ question.id }} checkbox-label-{{ question.id }}-{{ forloop.counter }}"
-                          {% if option.is_selected or not is_authenticated and homework.is_scored and option.is_correct %}checked{% endif %}
-                          {% if disabled %}disabled{% endif %}
-                        />
-                        <span
-                          class="form-check-label"
-                          id="checkbox-label-{{ question.id }}-{{ forloop.counter }}"
-                        >
-                          {{ option.value }}
-                        </span>
-                      </label>
-                    {% endfor %}
+                    {% endwith %}
+                    {% endwith %}
+                    {% endwith %}
                   </div>
                 {% elif question.question_type == 'FF' %}
                   <input
@@ -213,7 +172,7 @@
           {% else %}
             <div class="field">
               <label class="field-label" for="homework_url">
-                Homework URL <span class="a11y-required" aria-hidden="true">*</span><span class="sr-only">(required)</span>
+                Homework URL {% include "forms/_required_mark.html" %}
               </label>
               <p class="field-hint">Link to GitHub or other public code-hosting website.</p>
               <input
@@ -266,7 +225,7 @@
                       <span class="unit" aria-hidden="true">h</span>
                     </div>
                     {% if 'time_spent_lectures' in error_field_messages %}
-                      <span class="a11y-error" id="time_spent_lectures-error"><span class="sr-only">Error:</span> {{ error_field_messages.time_spent_lectures.0 }}</span>
+                      {% include "forms/_field_error.html" with error_id="time_spent_lectures-error" message=error_field_messages.time_spent_lectures.0 %}
                     {% endif %}
                   </div>
                 {% endif %}
@@ -287,7 +246,7 @@
                       <span class="unit" aria-hidden="true">h</span>
                     </div>
                     {% if 'time_spent_homework' in error_field_messages %}
-                      <span class="a11y-error" id="time_spent_homework-error"><span class="sr-only">Error:</span> {{ error_field_messages.time_spent_homework.0 }}</span>
+                      {% include "forms/_field_error.html" with error_id="time_spent_homework-error" message=error_field_messages.time_spent_homework.0 %}
                     {% endif %}
                   </div>
                 {% endif %}

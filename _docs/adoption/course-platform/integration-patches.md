@@ -55,7 +55,7 @@ overlays:
   commit `2494371e3c64a058204e5f0dde44ad04dca75b28`; invalid input is proven to return the bound
   validation response before the copied form submission/mutation path can run, and
   `courses/templates/courses/register.html` remains at its previously accepted byte checksum;
-- `courses/countries.txt`: issue #231 selectively adapts exactly the six reviewed CMP inventory
+- `core/countries.txt` (was `courses/countries.txt`): issue #231 selectively adapts exactly the six reviewed CMP inventory
   commits `f8f408593ec869247da6a43ac754f67cf3779890` (Taiwan),
   `165d8ab3c5ff5861278d3307dc514dc6decd8d65` (Hong Kong),
   `3fea1b5cc515366861cf5469f732212ad04ce376` (Macau and Guam),
