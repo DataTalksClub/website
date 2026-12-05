@@ -38,6 +38,48 @@
     });
   });
 
+  /* Menu-bar behaviour: once a group is open, pointing at another group's
+     toggle switches to it, so a reader scanning Learn → Community → Read does
+     not have to click each one shut first.  Hover never opens the first panel
+     (that stays a click or a key), and touch pointers are left alone, since a
+     tap already fires the click above. */
+  groupToggles.forEach(function (groupToggle) {
+    groupToggle.addEventListener("pointerenter", function (event) {
+      if (event.pointerType === "touch") return;
+      if (groupToggle.getAttribute("aria-expanded") === "true") return;
+      const anyOpen = groupToggles.some(function (other) {
+        return other.getAttribute("aria-expanded") === "true";
+      });
+      if (!anyOpen) return;
+      const hadFocus = links.contains(document.activeElement);
+      closeGroups(groupToggle);
+      setGroupOpen(groupToggle, true);
+      /* Keep keyboard focus with the open panel's toggle, so Tab continues
+         into the panel the reader is now looking at. */
+      if (hadFocus) groupToggle.focus();
+    });
+  });
+
+  /* The keyboard equivalent: Left/Right on a group toggle moves to the
+     neighbouring toggle, and carries an open panel along with it. */
+  groupToggles.forEach(function (groupToggle, index) {
+    groupToggle.addEventListener("keydown", function (event) {
+      if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+      const step = event.key === "ArrowRight" ? 1 : -1;
+      const next = groupToggles[(index + step + groupToggles.length) % groupToggles.length];
+      if (!next || next === groupToggle) return;
+      event.preventDefault();
+      const wasOpen = groupToggles.some(function (other) {
+        return other.getAttribute("aria-expanded") === "true";
+      });
+      next.focus();
+      if (wasOpen) {
+        closeGroups(next);
+        setGroupOpen(next, true);
+      }
+    });
+  });
+
   document.addEventListener("keydown", function (event) {
     if (event.key !== "Escape") return;
     const openGroup = groupToggles.find(function (groupToggle) {
