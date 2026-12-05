@@ -356,3 +356,53 @@ def test_client_timeout_is_a_clear_api_error() -> None:
             APIError, match=r"POST /api/v1/admin/events timed out after 5s.*unknown whether"
         ):
             client._request("POST", "/api/v1/admin/events")
+
+
+def test_events_update_stages_the_picture_and_sends_it_with_the_description(tmp_path) -> None:
+    picture = tmp_path / "picture.png"
+    picture.write_bytes(PNG_BYTES)
+    description = tmp_path / "description.md"
+    description.write_text("What it is about.\n", encoding="utf-8")
+    event_uuid = "11111111-1111-1111-1111-111111111111"
+    fake_client = MagicMock()
+    fake_client.patch.return_value = {"event": {"id": event_uuid}}
+    with patch("dtc_cli.commands.events.get_client", return_value=fake_client):
+        result = CliRunner().invoke(
+            cli,
+            [
+                "events",
+                "update",
+                event_uuid,
+                "--description-file",
+                str(description),
+                "--picture",
+                str(picture),
+            ],
+        )
+    assert result.exit_code == 0, result.output
+    staged = [c.kwargs["json_body"]["picture_chunk"] for c in fake_client.post.call_args_list]
+    assert len(staged) == 3
+    assert all(c.args[0] == "/api/v1/admin/events" for c in fake_client.post.call_args_list)
+    path, body = (
+        fake_client.patch.call_args.args[0],
+        fake_client.patch.call_args.kwargs["json_body"],
+    )
+    assert path == f"/api/v1/admin/events/{event_uuid}"
+    assert body == {
+        "description": "What it is about.\n",
+        "picture": {"upload_id": staged[0]["upload_id"]},
+    }
+
+
+def test_events_update_refuses_a_picture_that_is_not_an_image(tmp_path) -> None:
+    picture = tmp_path / "picture.png"
+    picture.write_bytes(b"not an image")
+    fake_client = MagicMock()
+    with patch("dtc_cli.commands.events.get_client", return_value=fake_client):
+        result = CliRunner().invoke(
+            cli,
+            ["events", "update", "11111111-1111-1111-1111-111111111111", "--picture", str(picture)],
+        )
+    assert result.exit_code != 0
+    fake_client.post.assert_not_called()
+    fake_client.patch.assert_not_called()

@@ -397,6 +397,12 @@ def _audit_snapshot(event: Event) -> dict[str, Any]:
         "collect_company": config.collect_company if config is not None else None,
         "sponsor_name": config.sponsor_name if config is not None else None,
         "sponsors": [item["key"] for item in sponsor_entries(event)],
+        # A replaced picture shows as a changed digest; the bytes stay out of the trail.
+        "picture_sha256_12": (
+            hashlib.sha256(bytes(config.banner_image)).hexdigest()[:12]
+            if config is not None and config.banner_image
+            else ""
+        ),
     }
 
 
@@ -658,7 +664,12 @@ def update_event(
     event = _resolve_event(target)
     if data.get("publish") is False and is_published(event):
         return _unpublish_event(event, data, context=context)
-    _require_picture_config(event)
+    # An edit may carry the picture (as create does).  That is how a legacy
+    # event missing both its description and its picture becomes complete:
+    # neither can be saved alone, so both are committed in this transaction.
+    picture = _picture_from_payload(data["picture"]) if "picture" in data else None
+    if picture is None:
+        _require_picture_config(event)
     before = _audit_snapshot(event)
 
     event_type, season, episode = decode_event_tags(event.tags)
@@ -750,6 +761,8 @@ def update_event(
         )
     if schedule_changed:
         event.ics_sequence += 1
+    if picture is not None:
+        _store_event_picture(event, picture)
     event.save()
 
     if "speakers" in data and data["speakers"] is not None:
@@ -780,6 +793,7 @@ def update_event(
         except EventNotPublishable as exc:
             raise EventAdminError(exc.messages[0], code="event_not_publishable") from exc
 
+    _consume_staged_picture(data.get("picture"))
     _audit_event_write(action="events.admin.updated", event=event, before=before, context=context)
     return {"event": serialize_admin_event(event, include_registrations=True)}
 
@@ -909,14 +923,27 @@ def _save_event_banner_bytes(event: Event, raw_bytes: bytes, content_type: str) 
     if other_gaps and event.status != ARCHIVED:
         raise EventAdminError(
             "This event cannot be saved with a picture yet: it is also missing "
-            f"{', '.join(other_gaps)}. Add those first (dtc events update), "
-            "or unpublish it (dtc events update --no-publish).",
+            f"{', '.join(other_gaps)}. Send them with the picture in one edit "
+            "(dtc events update --picture FILE ...), or unpublish it "
+            "(dtc events update --no-publish).",
             status=409,
             code="event_incomplete",
         )
+    _store_event_picture(event, picture)
+    event.save(update_fields=("updated_at",))
+    return {
+        "event": serialize_admin_event(event),
+        "size_bytes": len(picture.data),
+        "complete": True,
+    }
+
+
+def _store_event_picture(event: Event, picture: EventPicture) -> EventOperatorConfig:
+    """Write ``picture`` as the event's banner; the caller saves the event after."""
+
     config = _get_config(event)
     if config is None:
-        # An event written before the picture rule: this upload gives it one.
+        # An event written before the picture rule: this write gives it one.
         config = EventOperatorConfig(event=event)
     config.banner_image = picture.data
     config.banner_content_type = picture.content_type
@@ -927,9 +954,7 @@ def _save_event_banner_bytes(event: Event, raw_bytes: bytes, content_type: str) 
         config.save(
             update_fields=("banner_image", "banner_content_type", "banner_updated_at", "updated_at")
         )
-    event.save(update_fields=("updated_at",))
-    raw_bytes = picture.data
-    return {"event": serialize_admin_event(event), "size_bytes": len(raw_bytes), "complete": True}
+    return config
 
 
 def _chunks_for(event: Event | None, upload_id: uuid.UUID) -> Any:
@@ -1090,7 +1115,7 @@ def stage_event_picture_chunk(
 
 
 def _picture_from_payload(raw: Any) -> EventPicture:
-    """The create call's picture: ``{"image_base64", "content_type"}`` or ``{"upload_id"}``."""
+    """A create or update picture: ``{"image_base64", "content_type"}`` or ``{"upload_id"}``."""
 
     if not isinstance(raw, Mapping) or not raw:
         raise EventAdminError(

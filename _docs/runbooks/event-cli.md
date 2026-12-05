@@ -127,6 +127,13 @@ This document answers all 10 open questions in `bots-management/agents/contracts
 - Every event has a picture from the moment it exists (`events/pictures.py`): it is sent with the
   create call (above), it can be replaced with `upload-banner`, and it can never be cleared. An event
   written before this rule that still has no picture accepts no other edit until one is uploaded.
+  One missing both its description and its picture can take neither alone, so send both in one
+  update, which commits them together (the picture is staged in chunks first, as for create):
+
+  ```bash
+  dtc events update <event> --description-file ./description.md --picture ./banner-1000x1000.png
+  ```
+
   On PostgreSQL the completeness triggers (`event_registrants` migrations 0005/0007) also refuse to
   commit an event without a type, speaker, description or picture.
 - Studio's create endpoint (`studio:event-create`) takes the picture as a required `picture` file

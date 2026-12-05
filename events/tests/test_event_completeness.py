@@ -26,8 +26,14 @@ from django.db import IntegrityError, connection, transaction
 from django.test import TestCase
 from django.utils import timezone
 
-from event_registrants.models import EventOperatorConfig
-from events.admin_services import EventAdminError, update_event, upload_event_banner
+from core.models import AuditEvent
+from event_registrants.models import EventBannerUploadChunk, EventOperatorConfig
+from events.admin_services import (
+    EventAdminError,
+    stage_event_picture_chunk,
+    update_event,
+    upload_event_banner,
+)
 from events.identity import EventIdentityError, create_event_identity
 from events.pictures import EventPictureRequired
 from events.publication import completeness_gaps, completeness_summary, incomplete_events
@@ -253,6 +259,99 @@ class UnpublishIncompleteEventTests(_WithoutSeedEvents):
             )
         self.assertEqual(caught.exception.code, "event_incomplete")
         self.assertIn("description", str(caught.exception))
+
+
+class LegacyDescriptionAndPictureTests(_WithoutSeedEvents):
+    """A published legacy event missing both its description and its picture.
+
+    Neither can be saved alone (an edit needs the picture, the picture needs
+    the description), so one update carries both and commits them together.
+    """
+
+    def _picture(self) -> dict[str, str]:
+        return {
+            "image_base64": base64.b64encode(TEST_EVENT_PICTURE.data).decode(),
+            "content_type": TEST_EVENT_PICTURE.content_type,
+        }
+
+    def _legacy_event(self) -> Event:
+        event = _event(description="", picture=None)
+        Event.objects.filter(pk=event.pk).update(status="published")
+        event.refresh_from_db()
+        return event
+
+    def test_one_update_commits_the_description_and_the_picture(self) -> None:
+        event = self._legacy_event()
+        identity = (event.content_id, event.public_id, event.slug, event.start_datetime)
+        sequence = event.ics_sequence
+        mail.outbox.clear()
+        result = update_event(
+            {"description": "About it.", "picture": self._picture()},
+            event_id=event.content_id,
+        )
+        event.refresh_from_db()
+        self.assertEqual(
+            (event.content_id, event.public_id, event.slug, event.start_datetime), identity
+        )
+        self.assertEqual(event.ics_sequence, sequence)
+        self.assertEqual(event.status, "published")
+        self.assertEqual(event.description, "About it.")
+        config = EventOperatorConfig.objects.get(event=event)
+        self.assertEqual(bytes(config.banner_image), TEST_EVENT_PICTURE.data)
+        self.assertEqual(result["event"]["banner_url"], f"/events/{event.public_id}/banner")
+        self.assertEqual(completeness_gaps(event), ())
+        self.assertEqual(mail.outbox, [])
+
+    def test_the_picture_may_be_staged_in_chunks_first(self) -> None:
+        event = self._legacy_event()
+        staged = stage_event_picture_chunk(
+            {
+                "upload_id": "22222222-2222-4222-8222-222222222222",
+                "chunk_index": 0,
+                "chunk_count": 1,
+                "content_type": TEST_EVENT_PICTURE.content_type,
+                "chunk_base64": base64.b64encode(TEST_EVENT_PICTURE.data).decode(),
+            }
+        )
+        upload_id = staged["picture_upload"]["upload_id"]
+        update_event(
+            {"description": "About it.", "picture": {"upload_id": upload_id}},
+            event_id=event.content_id,
+        )
+        event.refresh_from_db()
+        self.assertEqual(completeness_gaps(event), ())
+        self.assertFalse(EventBannerUploadChunk.objects.filter(upload_id=upload_id).exists())
+
+    def test_the_picture_alone_is_still_refused_and_nothing_is_written(self) -> None:
+        event = self._legacy_event()
+        with self.assertRaises(EventAdminError) as caught:
+            update_event({"picture": self._picture()}, event_id=event.content_id)
+        self.assertEqual(caught.exception.code, "event_description_required")
+        self.assertFalse(EventOperatorConfig.objects.filter(event=event).exists())
+
+    def test_the_picture_is_validated_and_cannot_be_cleared(self) -> None:
+        event = self._legacy_event()
+        for picture, code in (
+            ({"image_base64": base64.b64encode(b"not an image").decode()}, "event_picture_invalid"),
+            (None, "event_picture_required"),
+        ):
+            with self.subTest(code=code), self.assertRaises(EventAdminError) as caught:
+                update_event(
+                    {"description": "About it.", "picture": picture}, event_id=event.content_id
+                )
+            self.assertEqual(caught.exception.code, code)
+        event.refresh_from_db()
+        self.assertEqual(event.description, "")
+
+    def test_the_audit_trail_records_a_picture_digest_not_bytes(self) -> None:
+        event = self._legacy_event()
+        update_event(
+            {"description": "About it.", "picture": self._picture()}, event_id=event.content_id
+        )
+        audit = AuditEvent.objects.filter(action="events.admin.updated").latest("pk")
+        change = audit.changes["picture_sha256_12"]
+        self.assertEqual(change["before"], "")
+        self.assertEqual(len(change["after"]), 12)
 
 
 @unittest.skipUnless(connection.vendor == "postgresql", "constraint triggers are PostgreSQL-only")

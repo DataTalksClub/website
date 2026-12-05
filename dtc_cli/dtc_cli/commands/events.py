@@ -530,11 +530,26 @@ def events_create(
 @events.command("update")
 @click.argument("event")
 @_apply_common_flags
-def events_update(event: str, **kwargs: Any) -> None:
+@click.option(
+    "--picture",
+    "picture_file",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    default=None,
+    help="Replace the picture (1000x1000 PNG, JPEG or WebP) in the same save as the other "
+    "flags; an event missing both its description and picture needs both in one update.",
+)
+def events_update(event: str, picture_file: Path | None, **kwargs: Any) -> None:
     """Update an event. Only passed flags are sent."""
     event_uuid = _resolve_event_uuid(event)
     body = _build_event_payload(kwargs, is_create=False)
-    emit(get_client().patch(f"{API}/events/{event_uuid}", json_body=body))
+    client = get_client()
+    if picture_file is not None:
+        raw_bytes = picture_file.read_bytes()
+        mime = _sniff_mime(raw_bytes)
+        if mime is None:
+            raise click.UsageError("The picture must be a PNG, JPEG or WebP image.")
+        body["picture"] = {"upload_id": _stage_picture(client, raw_bytes, mime)}
+    emit(client.patch(f"{API}/events/{event_uuid}", json_body=body))
 
 
 @events.command("publish")
