@@ -821,7 +821,11 @@
                   The link is the family page, where /courses sends every card.
                 {% endcomment %}
                 {% if course.state_label %}
-                  <p class="course-cohort{% if course.display_state == 'finished' %} course-cohort-finished{% endif %}">{{ course.state_label }}</p>
+                  {% if course.display_state == 'finished' %}
+                    <p class="course-cohort course-cohort-finished">{{ course.state_label }}</p>
+                  {% else %}
+                    <p class="course-cohort">{{ course.state_label }}</p>
+                  {% endif %}
                 {% endif %}
                 {% if course.facts %}
                   <p class="course-facts">
@@ -902,7 +906,11 @@
           <div class="latest-grid">
             <div>
               <div class="band-head">
-                <h3>{% if podcast_is_stale %}From the podcast{% else %}Latest podcast episode{% endif %}</h3>
+                {% if podcast_is_stale %}
+                  <h3>From the podcast</h3>
+                {% else %}
+                  <h3>Latest podcast episode</h3>
+                {% endif %}
               </div>
               {% if podcast %}
                 {% include "public/_podcast_episode_card.html" with item=podcast only %}
