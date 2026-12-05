@@ -34,6 +34,7 @@ ADOPTION_DIR = REPO_ROOT / "_docs/adoption/course-platform"
 MANIFEST_PATH = ADOPTION_DIR / "copied-files.tsv"
 EXPECTED_COMMANDS = {
     "account_identity_inventory": "accounts",
+    "attach_unlinked_registrations": "courses",
     "bootstrap_development_owner": "accounts",
     "close_peer_review": "courses",
     "import_development_course_content": "courses",

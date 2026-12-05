@@ -187,6 +187,7 @@ Mounted from `courses.urls`.
 | Command | Owning app | Registered help |
 | --- | --- | --- |
 | `account_identity_inventory` | `accounts` | Emit the redacted single-account inventory as JSON. |
+| `attach_unlinked_registrations` | `courses` | Attach a campaign's cohort-less registrations to its current cohort. |
 | `bootstrap_development_owner` | `accounts` | Interactively bootstrap the single development owner without echoing secrets. |
 | `close_peer_review` | `courses` | Close peer review for a project (move it to Completed). |
 | `import_development_course_content` | `courses` | Import the one approved sanitized CMP public-content artifact into development |

@@ -3,7 +3,7 @@ import uuid
 
 from django.core.exceptions import ValidationError
 from django.core.validators import URLValidator
-from django.db import models
+from django.db import models, router, transaction
 from django.db.models import Q
 
 from accounts.models import User
@@ -715,6 +715,44 @@ class RegistrationCampaign(models.Model):
 
     def __str__(self):
         return self.title
+
+    def save(self, *args, **kwargs):
+        """Save, and attach waiting registrations when a new cohort is opened.
+
+        Registrations taken while the campaign promoted no cohort are saved
+        without one; pointing ``current_course`` at a cohort (Studio's
+        lifecycle, the campaign form, the admin, the staff API, the CMP
+        import) attaches them to it, once, the way CMP does.  A finished
+        cohort never collects a waiting list.  See
+        :mod:`courses.services.registration_attach`.
+        """
+
+        using = kwargs.get("using") or router.db_for_write(type(self), instance=self)
+        update_fields = kwargs.get("update_fields")
+        newly_promoted = None
+        if self.current_course_id is not None and (
+            update_fields is None or "current_course" in update_fields
+        ):
+            previous_course_id = None
+            if self.pk is not None:
+                previous_course_id = (
+                    type(self)
+                    ._base_manager.using(using)
+                    .filter(pk=self.pk)
+                    .values_list("current_course_id", flat=True)
+                    .first()
+                )
+            if previous_course_id != self.current_course_id:
+                newly_promoted = self.current_course
+        if newly_promoted is None or newly_promoted.finished:
+            super().save(*args, **kwargs)
+            return
+
+        from courses.services.registration_attach import attach_unlinked_registrations
+
+        with transaction.atomic(using=using):
+            super().save(*args, **kwargs)
+            attach_unlinked_registrations(self, newly_promoted, apply=True, using=using)
 
 
 class CourseRegistration(models.Model):
