@@ -356,6 +356,9 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/services/registration_attach.py",
     "courses/tests/test_registration_attach.py",
     "courses/tests/test_registration_upcoming_copy.py",
+    # Project gallery performance: query budget and shared-cache contract.
+    "courses/tests/test_site_project_gallery_query_budget.py",
+    "courses/tests/test_site_project_gallery_cache.py",
 )
 PRODUCTION_IMPORT_PYTHON: Final = (
     "scripts/prod",

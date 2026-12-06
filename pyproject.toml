@@ -417,6 +417,9 @@ module = [
     "courses.services.registration_attach",
     "courses.tests.test_registration_attach",
     "courses.tests.test_registration_upcoming_copy",
+    # Project gallery performance: query budget and shared-cache contract.
+    "courses.tests.test_site_project_gallery_query_budget",
+    "courses.tests.test_site_project_gallery_cache",
 ]
 ignore_errors = false
 

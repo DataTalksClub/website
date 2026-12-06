@@ -34,6 +34,8 @@ PER_FAMILY_COHORT_SUBMISSIONS = 15
 class GalleryDatasetTestBase(TestCase):
     """Four cohorts of passed submissions with reviews, votes and enrichment."""
 
+    submissions: list[ProjectSubmission]
+
     @classmethod
     def setUpTestData(cls):
         due = timezone.now() + timedelta(days=7)
