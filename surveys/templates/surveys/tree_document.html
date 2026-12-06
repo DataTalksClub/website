@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>I planted one tree together with DataTalks.Club</title>
+<style>
+{% include "core/_design_system.html" %}
+{% comment %}
+  The banner generator renders this document with JavaScript off and every
+  non-data: request blocked, so the design system's Quicksand face is
+  restated here from the same file, inlined.
+{% endcomment %}
+@font-face { font-family: "Quicksand"; font-style: normal; font-weight: 300 700; src: url("{{ font_data_url }}") format("woff2"); }
+{% include "surveys/_tree_card_styles.html" %}
+.tree-document { box-sizing: border-box; display: grid; height: 100vh; padding: var(--space-6); }
+.tree-document .tree-card { grid-template-rows: minmax(0, 1fr) auto; }
+.tree-document .tree-card-art { min-height: 0; }
+.tree-document .tree-card-drawing { height: 100%; width: 100%; }
+@media (min-width: 40rem) { .tree-document .tree-card { grid-template-rows: none; } }
+</style>
+</head>
+<body class="band-lavender tree-document">
+{% include "surveys/_tree_card.html" %}
+</body>
+</html>

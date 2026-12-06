@@ -2,12 +2,17 @@
 
 A survey keeps an editable draft definition and an append-only list of frozen
 published versions. A response belongs to the version it was answered against
-and carries no account, email address, IP address or user agent: guests are
-never given a fabricated identity.
+and never carries an IP address or user agent; guests are never given a
+fabricated identity.  A response is anonymous unless its respondent chose
+otherwise: a signed-in respondent's response is linked to their account, and a
+signed-out respondent who leaves an email address is linked to the account that
+address resolves to once they click the confirmation link we email them
+(issue #596).  Profile answers then go to that account's profile.
 """
 
 import uuid
 
+from django.conf import settings
 from django.db import models
 from django.utils import timezone
 
@@ -74,6 +79,23 @@ class SurveyResponse(models.Model):
     # Optional address kept on the response, for one declared purpose only.
     contact_email = models.EmailField(blank=True, default="")
     contact_purpose = models.CharField(max_length=20, blank=True, default="")
+    # The respondent's account: set at once for a signed-in respondent, and on
+    # the confirmation click for an address left by a signed-out one.
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="survey_responses",
+    )
+    # The public "your tree" page and its renders; unguessable, not the edit token.
+    share_id = models.UUIDField(null=True, blank=True, unique=True)
+    # Optional first name for the tree card (and a new account's first name).
+    respondent_name = models.CharField(max_length=60, blank=True, default="")
+    # The newsletter box was ticked; it counts only after the confirmation click.
+    newsletter_requested = models.BooleanField(default=False)
+    # When the emailed confirmation link was clicked (signed-out respondents).
+    confirmed_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ["-submitted_at"]

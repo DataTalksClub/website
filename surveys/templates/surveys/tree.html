@@ -1,0 +1,29 @@
+{% extends "public/text_page.html" %}
+{% comment %}
+  A respondent's public tree page (issue #596): what a shared link opens.
+  Primary goal: the visitor fills in the survey (one primary CTA).  The card
+  is the same drawing the PNGs and the PDF are rendered from; the Open Graph
+  image is the 1200 x 630 render.
+{% endcomment %}
+{% block document_title %}<title>{{ seo_title }}</title>{% endblock %}
+{% block robots %}<meta name="robots" content="noindex">{% endblock %}
+{% block document_meta %}
+  {{ block.super }}
+  <meta property="og:image" content="{{ tree_urls.png }}">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+{% endblock %}
+{% block page_styles %}
+  {% include "surveys/_tree_card_styles.html" %}
+  .survey-tree-links { margin-top: var(--space-3); }
+{% endblock %}
+{% block title %}{% if tree.first_name %}{{ tree.first_name }} planted a tree{% else %}A tree was planted{% endif %}{% endblock %}
+{% block lede %}For every response to the {{ survey.title }}, DataTalks.Club plants one tree.{% endblock %}
+{% block content %}
+{% include "surveys/_tree_share.html" %}
+{% endblock %}
+{% block actions %}
+{% if survey_open %}
+  <a class="cta cta-primary interactive-lift" href="{% url 'surveys:take' survey.slug %}">Plant one too: fill in the survey</a>
+{% endif %}
+{% endblock %}

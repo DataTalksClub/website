@@ -31,6 +31,16 @@ next to the answer (optional, at most ``MAX_TEXT`` characters, never shown).
 
 A question may open a titled part of the form with ``"section": "<title>"``; the
 title shows and hides with the question, so a branch reads as its own section.
+
+An option of a multiple question may carry ``"exclusive": true`` ("None", "Not
+sure", "I haven't participated yet"): it cannot be chosen together with any
+other option. The server refuses the combination and the page unticks the
+others when it is ticked (issue #596, item 7).
+
+A question may declare ``"profile_field": "<field>"``: its answer goes to the
+respondent's member profile (``PROFILE_FIELDS``), and a signed-in respondent
+whose profile already holds that value is not asked it again. Each field
+accepts only a question whose answers fit the profile's own vocabulary.
 """
 
 import re
@@ -42,6 +52,14 @@ CHOICE_TYPES = ("single", "multiple")
 MAX_QUESTIONS = 100
 MAX_OPTIONS = 60
 MAX_TEXT = 300
+#: profile field -> the profile's own vocabulary for it, or None for free text
+#: (``courses.models.learner_profile.LearnerProfile``).  The country question
+#: must use the site country list; years of experience the registration's codes.
+PROFILE_FIELDS: dict[str, frozenset[str] | None] = {
+    "country": None,
+    "company_name": None,
+    "years_experience": frozenset({"lt1", "1_3", "3_6", "6plus"}),
+}
 MAX_LONG_TEXT = 4000
 _ID = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 COUNTRIES_SOURCE = "countries"
@@ -151,6 +169,12 @@ def validate_definition(definition: Any) -> list[str]:
             problems.append(
                 f"{label}: specify must be true on at most one option of a choice question."
             )
+        exclusive = [o for o in question.get("options") or [] if isinstance(o, dict)]
+        if any(o.get("exclusive") is not None for o in exclusive) and (
+            qtype != "multiple" or any(o.get("exclusive") not in (None, True) for o in exclusive)
+        ):
+            problems.append(f"{label}: exclusive must be true on options of a multiple question.")
+        problems += _profile_field_problems(label, question)
         section = question.get("section")
         if section is not None and not (isinstance(section, str) and section.strip()):
             problems.append(f"{label}: section must be a non-empty title.")
@@ -178,6 +202,37 @@ def validate_definition(definition: Any) -> list[str]:
         seen.setdefault(qid, question)
     problems += _contact_problems(definition.get("contact"))
     return problems
+
+
+def _profile_field_problems(label: str, question: Mapping[str, Any]) -> list[str]:
+    field = question.get("profile_field")
+    if field is None:
+        return []
+    if field not in PROFILE_FIELDS:
+        return [f"{label}: profile_field must be one of {', '.join(PROFILE_FIELDS)}."]
+    if field == "country":
+        ok = is_country_question(question)
+    elif PROFILE_FIELDS[field] is None:
+        ok = question.get("type") == "text" or is_free_entry_question(question)
+    else:
+        values = {o.get("value") for o in question.get("options") or [] if isinstance(o, dict)}
+        ok = question.get("type") == "single" and bool(values) and values <= PROFILE_FIELDS[field]
+    if not ok:
+        return [f"{label}: its answers do not fit the profile's {field}."]
+    return []
+
+
+def profile_questions(definition: Mapping[str, Any]) -> dict[str, str]:
+    """question id -> profile field, for the questions that feed the profile."""
+    return {
+        q["id"]: q["profile_field"]
+        for q in definition.get("questions", [])
+        if q.get("profile_field") in PROFILE_FIELDS
+    }
+
+
+def exclusive_values(question: Mapping[str, Any]) -> list[str]:
+    return [o["value"] for o in question.get("options") or [] if o.get("exclusive")]
 
 
 CONTACT_PURPOSES = ("results_update", "raffle", "results_testimonial")
@@ -276,6 +331,11 @@ def _clean_value(question: Mapping[str, Any], qtype: str, raw: Any) -> tuple[Any
         picked = list(dict.fromkeys(raw))
         if not set(picked) <= values:
             return None, "Choose from the options."
+        exclusive = [
+            o["label"] for o in question["options"] if o.get("exclusive") and o["value"] in picked
+        ]
+        if exclusive and len(picked) > 1:
+            return None, f"“{exclusive[0]}” cannot be combined with other answers."
         max_picked: int = question.get("max_choices") or 0
         if max_picked and len(picked) > max_picked:
             return None, f"Choose at most {max_picked}."

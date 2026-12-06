@@ -1,9 +1,25 @@
 {% extends "public/text_page.html" %}
 {% block document_title %}<title>Thank you · {{ survey.title }}</title>{% endblock %}
 {% block robots %}<meta name="robots" content="noindex"><meta name="referrer" content="no-referrer">{% endblock %}
+{% block page_styles %}
+  {% if tree %}{% include "surveys/_tree_card_styles.html" %}{% endif %}
+  .survey-tree-links { margin-top: var(--space-3); }
+{% endblock %}
 {% block title %}Thank you{% endblock %}
 {% block content %}
 <p>{{ message|default:"Your answers were recorded." }}</p>
+{% if confirm_pending %}
+  {% include "core/_callout.html" with tone="info" role="status" title="Check your inbox" message="We sent your answers and your tree to your email. Click Confirm in that email to save the answers to your profile." %}
+{% elif emailed %}
+  <p>We sent your answers and your tree to your email.</p>
+{% endif %}
+{% if tree %}
+  <section>
+    <h2>Your tree</h2>
+    <p>For every response we plant one tree. This one is yours: share it so more people plant one too.</p>
+    {% include "surveys/_tree_share.html" %}
+  </section>
+{% endif %}
 {% if edit_url %}
   <section>
     <h2>Want to change an answer later?</h2>

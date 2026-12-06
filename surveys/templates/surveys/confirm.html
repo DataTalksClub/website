@@ -1,0 +1,39 @@
+{% extends "public/text_page.html" %}
+{% comment %}
+  The survey confirmation link's page (issue #596).  Primary goal: the one
+  Confirm button.  A GET changes nothing (link scanners); the POST confirms.
+{% endcomment %}
+{% block document_title %}<title>Confirm your email · DataTalks.Club</title>{% endblock %}
+{% block robots %}<meta name="robots" content="noindex">{% endblock %}
+{% block page_styles %}
+  {% if tree %}{% include "surveys/_tree_card_styles.html" %}{% endif %}
+  .survey-tree-links { margin-top: var(--space-3); }
+{% endblock %}
+{% block title %}{% if invalid %}This link doesn't work{% elif done %}Your email is confirmed{% else %}Confirm your email{% endif %}{% endblock %}
+{% block content %}
+{% if invalid %}
+  <p>The link has expired or is not complete. Confirmation links work for 7 days. Your survey answers are still recorded.</p>
+{% elif done %}
+  {% if created %}
+    <p>Thank you. Your free DataTalks.Club account is ready and you are signed in. Your profile answers are saved to it.</p>
+    <p><a href="{% url 'account_settings' %}">Open your account settings</a></p>
+  {% elif linked %}
+    <p>Thank you. Your answers are linked to your DataTalks.Club account, and your profile answers fill in what it didn't have yet.</p>
+    <p><a href="{% url 'login' %}">Sign in</a> to see your profile.</p>
+  {% else %}
+    <p>Thank you. Your email is confirmed.</p>
+  {% endif %}
+  {% if tree %}
+    <section>
+      <h2>Your tree</h2>
+      {% include "surveys/_tree_share.html" %}
+    </section>
+  {% endif %}
+{% else %}
+  <p>One click to finish: confirm your email for the {{ survey.title }}. This creates your free DataTalks.Club account (or links your answers to the one you have) and saves your profile answers.</p>
+  <form method="post">
+    {% csrf_token %}
+    <button type="submit" class="cta cta-primary interactive-lift">Confirm my email</button>
+  </form>
+{% endif %}
+{% endblock %}

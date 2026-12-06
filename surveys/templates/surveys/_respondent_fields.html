@@ -1,0 +1,78 @@
+{% comment %}
+  The end of a survey (issue #596): who gets the tree and the answers, and the
+  newsletter box.
+
+  Signed out: an optional first name (on the tree picture), an optional email
+  address (the answers and the tree are sent there; confirming creates or links
+  the account and saves the profile answers; the definition's contact purpose,
+  if any, rides on the same address), and the newsletter box.
+  Signed in: the first name and, only for an account with no recorded
+  newsletter decision, the box; the email goes to the account address.
+  The box is never pre-ticked and counts only after the confirmation click.
+{% endcomment %}
+<h2 class="survey-section-title">Your tree</h2>
+<p>
+  For every response we plant one tree.
+  {% if respondent_user %}
+    We'll email you a picture of yours to share, with a copy of your answers.
+  {% else %}
+    Leave your email and we'll send you a picture of yours to share, with a copy of your answers.
+  {% endif %}
+</p>
+<div class="field">
+  <label class="field-label" for="respondent_name">First name (optional)</label>
+  <p class="field-hint" id="respondent-name-hint">Shown on your tree picture.</p>
+  <input
+    class="field-input{% if name_error %} is-invalid{% endif %}"
+    id="respondent_name"
+    name="respondent_name"
+    type="text"
+    maxlength="60"
+    autocomplete="given-name"
+    value="{{ name_value }}"
+    aria-describedby="respondent-name-hint{% if name_error %} respondent_name-error{% endif %}"
+    {% if name_error %}aria-invalid="true" aria-errormessage="respondent_name-error"{% endif %}
+  >
+  {% if name_error %}
+    {% include "forms/_field_error.html" with error_id="respondent_name-error" message=name_error %}
+  {% endif %}
+</div>
+{% if not respondent_user and not preview %}
+  <div class="field">
+    <label class="field-label" for="contact_email">Email (optional)</label>
+    <p class="field-hint" id="contact-hint">
+      We'll send your answers and your tree here and ask you to confirm the address with one
+      click. Confirming creates your free DataTalks.Club account (or links your answers to the
+      one you have), so the answers marked "Goes to your profile" are saved there.
+      {% if contact.purpose == "results_testimonial" %}
+        We'll also use it for sending you the survey results and, if you said yes to a testimonial, asking you about it before anything is published.
+      {% elif contact.purpose == "results_update" %}
+        We'll also send you the survey results once.
+      {% elif contact.purpose == "raffle" %}
+        It also enters you in the prize draw.
+      {% endif %}
+      Leave it empty to stay anonymous.
+    </p>
+    <input
+      class="field-input{% if contact_error %} is-invalid{% endif %}"
+      id="contact_email"
+      name="contact_email"
+      type="email"
+      autocomplete="email"
+      value="{{ contact_value }}"
+      aria-describedby="contact-hint{% if contact_error %} contact_email-error{% endif %}"
+      {% if contact_error %}aria-invalid="true" aria-errormessage="contact_email-error"{% endif %}
+    >
+    {% if contact_error %}
+      {% include "forms/_field_error.html" with error_id="contact_email-error" message=contact_error %}
+    {% endif %}
+  </div>
+{% endif %}
+{% if asks_newsletter %}
+  <div class="field">
+    {% with type="checkbox" name="newsletter" value="yes" label="Also send me the weekly DataTalks.Club newsletter" id_prefix="" label_prefix="label-" group="newsletter" index=1 row_class="" %}
+      {% include "forms/_choice_row.html" with checked=newsletter_checked %}
+    {% endwith %}
+    <p class="field-hint">Optional. It starts only after you confirm your email, and you can unsubscribe anytime.</p>
+  </div>
+{% endif %}

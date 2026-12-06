@@ -58,6 +58,7 @@ EXPECTED_KEYS = frozenset(
         "project-score-notification",
         "project-submission-confirmation",
         "slack-access",
+        "survey-tree",
     }
 )
 

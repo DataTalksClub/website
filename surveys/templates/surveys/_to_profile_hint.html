@@ -1,0 +1,8 @@
+{% comment %}A profile question's note (issue #596): where the answer goes besides the survey.{% endcomment %}
+<p class="field-hint">
+  {% if respondent_user %}
+    Goes to your profile too.
+  {% else %}
+    Goes to your profile too, if you sign in or confirm your email.
+  {% endif %}
+</p>

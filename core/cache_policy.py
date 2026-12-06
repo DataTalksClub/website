@@ -107,6 +107,10 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "surveys.views.thanks": PRIVATE_DYNAMIC,
     "surveys.views.edit": PRIVATE_DYNAMIC,
     "surveys.views.results": PRIVATE_DYNAMIC,
+    "surveys.views.confirm": PRIVATE_DYNAMIC,
+    "surveys.views.tree_page": PRIVATE_DYNAMIC,
+    # A respondent's tree picture or PDF: the same bytes for everyone, no query.
+    "surveys.views.tree_file": EDITORIAL_DETAIL,
     "surveys.studio_views.survey_list": PRIVATE_DYNAMIC,
     "surveys.studio_views.survey_detail": PRIVATE_DYNAMIC,
     "surveys.studio_views.survey_preview": PRIVATE_DYNAMIC,

@@ -1,0 +1,16 @@
+{% comment %}
+  The tree card with its share and download links (thank-you page, confirmation
+  page, public tree page).  Plain links, no share script.  Context: ``tree``,
+  ``tree_urls``.  The page includes surveys/_tree_card_styles.html.
+{% endcomment %}
+{% include "surveys/_tree_card.html" %}
+<p class="survey-tree-links">
+  Share it:
+  <a href="https://www.linkedin.com/sharing/share-offsite/?url={{ tree_urls.page|urlencode:'' }}" rel="noopener" target="_blank">LinkedIn</a> ·
+  <a href="https://x.com/intent/post?url={{ tree_urls.page|urlencode:'' }}&amp;text={{ 'I planted one tree together with DataTalks.Club. Plant one too: fill in the survey.'|urlencode:'' }}" rel="noopener" target="_blank">X</a> ·
+  <a href="{{ tree_urls.page }}">link to your tree</a>.
+  Download:
+  <a href="{{ tree_urls.png }}" download>picture</a> ·
+  <a href="{{ tree_urls.square }}" download>square picture</a> ·
+  <a href="{{ tree_urls.pdf }}" download>PDF</a>.
+</p>

@@ -2,6 +2,7 @@
 
 import hashlib
 import secrets
+import uuid
 
 from django.db import transaction
 from django.db.models import Count, Max
@@ -66,8 +67,22 @@ def submit(version: SurveyVersion, token, answers: dict, contact_email: str = ""
     Returns the new private edit token (shown once, only its digest is kept), or
     ``None`` when this submission token was already used (a double submit).
     """
+    _, edit_token = submit_response(version, token, answers, contact_email)
+    return edit_token
+
+
+def submit_response(
+    version: SurveyVersion,
+    token,
+    answers: dict,
+    contact_email: str = "",
+    *,
+    respondent_name: str = "",
+    newsletter_requested: bool = False,
+) -> tuple[SurveyResponse, str | None]:
+    """``submit`` that also returns the response; every new response gets a tree share id."""
     edit_token = secrets.token_urlsafe(32)
-    _, created = SurveyResponse.objects.get_or_create(
+    response, created = SurveyResponse.objects.get_or_create(
         version=version,
         submission_token=token,
         defaults={
@@ -77,9 +92,12 @@ def submit(version: SurveyVersion, token, answers: dict, contact_email: str = ""
             "contact_purpose": (version.definition.get("contact") or {}).get("purpose", "")
             if contact_email
             else "",
+            "share_id": uuid.uuid4(),
+            "respondent_name": respondent_name,
+            "newsletter_requested": newsletter_requested,
         },
     )
-    return edit_token if created else None
+    return response, (edit_token if created else None)
 
 
 def find_editable(slug: str, token: str) -> SurveyResponse | None:
