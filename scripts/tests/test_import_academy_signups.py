@@ -150,6 +150,7 @@ class AcademySignupsImportTests(TestCase):
         self.assertEqual(wait.attribution["first_utm"], {"utm_source": "newsletter"})
         self.assertEqual(wait.submissions, 2)
         self.assertEqual(wait.origin, "academy-backend")
+        assert wait.confirmed_at is not None
         self.assertEqual(wait.confirmed_at.isoformat(), "2026-11-18T10:05:00+00:00")
         self.assertEqual(wait.confirmation_token_digest, "")
         syllabus = AcademySignup.objects.get(kind="syllabus")

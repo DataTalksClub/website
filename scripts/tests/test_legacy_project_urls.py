@@ -10,6 +10,7 @@ import csv
 import hashlib
 import shutil
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 
 from django.test import SimpleTestCase, TestCase
@@ -70,6 +71,9 @@ class _SourceTreeMixin:
     """
 
     EMAILS = ("one@example.invalid", "two@example.invalid", "three@example.invalid")
+
+    # Provided by the TestCase this mixes into.
+    addCleanup: Callable[..., None]
 
     def _build_tree(self) -> Path:
         scratch_root = PROD_ROOT.parents[1] / ".tmp"

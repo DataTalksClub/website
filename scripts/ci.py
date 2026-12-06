@@ -170,6 +170,8 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "scripts/tests/test_import_event_backfill.py",
     "scripts/tests/test_import_events_yaml.py",
     "scripts/tests/test_import_academy_sessions.py",
+    "scripts/tests/test_import_academy_signups.py",
+    "scripts/tests/test_legacy_project_urls.py",
     "scripts/tests/test_import_email_audience_merge.py",
     "courses/tests/test_enrollment_error_accessibility.py",
     "studio_courses/tests/test_enrollment_sorting.py",
@@ -399,6 +401,12 @@ PRODUCTION_IMPORT_PYTHON: Final = (
     "scripts/prod/import_email_audience_merge.py",
     # Reviewed podcast episode pictures (card / -yt / -og).
     "scripts/prod/import_podcast_episode_pictures.py",
+    # Academy signups, waitlist and recording requests from the retired backend.
+    "scripts/prod/academy_backend_export.py",
+    "scripts/prod/import_academy_signups.py",
+    # Legacy Zoomcamp project links: each learner's own repository or none.
+    "scripts/prod/import_legacy_project_url_repair.py",
+    "scripts/prod/legacy_zoomcamp/project_urls.py",
 )
 TYPECHECK_PATHS: Final = (
     "slack_access",

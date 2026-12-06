@@ -267,6 +267,13 @@ module = [
     "scripts.tests.test_import_events_yaml",
     "scripts.prod.import_academy_sessions",
     "scripts.tests.test_import_academy_sessions",
+    # Academy signups and the legacy Zoomcamp project-link repair.
+    "scripts.prod.academy_backend_export",
+    "scripts.prod.import_academy_signups",
+    "scripts.tests.test_import_academy_signups",
+    "scripts.prod.import_legacy_project_url_repair",
+    "scripts.prod.legacy_zoomcamp.project_urls",
+    "scripts.tests.test_legacy_project_urls",
     "scripts.prod.import_email_audience_merge",
     "scripts.tests.test_import_email_audience_merge",
     "scripts.prod.import_podcast_episode_pictures",
