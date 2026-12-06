@@ -111,6 +111,9 @@
   --on-ink-muted: #d7d9e6;
   /* The dim behind a modal dialog (the analytics choice). */
   --backdrop: rgba(15, 23, 42, 0.48);
+  /* The dark theme's page ground, named so the root can paint it before the
+     body carries the dark-mode class (html.dark-mode-boot below). */
+  --page-dark: #222530;
   --green-text: var(--green);
   --page: var(--cream);
   /* The plate behind a chart image drawn in dark ink: the card in light,
@@ -315,7 +318,8 @@ body.dark-mode {
   --on-ink: #ffffff;
   --on-ink-muted: #d7d9e6;
   --backdrop: rgba(15, 23, 42, 0.48);
-  --page: #222530;
+  --page-dark: #222530;
+  --page: var(--page-dark);
   --chart-ground: #f7f7f5;
   --chart-bar: #7f88e6;
   --chart-tone-1: #7f88e6;
@@ -418,6 +422,12 @@ body {
 
 html {
   -webkit-text-size-adjust: 100%;
+}
+
+/* A signed-out visitor whose stored theme is dark: paint the dark ground
+   from the first frame, before the body bootstrap sets body.dark-mode. */
+html.dark-mode-boot {
+  background: var(--page-dark);
 }
 
 body {

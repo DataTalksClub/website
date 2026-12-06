@@ -34,6 +34,9 @@
         body.classList.add('dark', 'dark-mode');
         body.setAttribute('data-dark-mode', 'true');
       }
+      // The head's early mark (core/templatetags/design_system.py) has done
+      // its job: from here the body carries the theme.
+      document.documentElement.classList.remove('dark-mode-boot');
     } catch (e) {}
   })();
 </script>

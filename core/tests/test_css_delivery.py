@@ -98,6 +98,24 @@ class DesignSystemTagTests(SimpleTestCase):
         # metric-matched fallback already keeps the swap from moving text.
         self.assertNotIn("preload", html)
 
+    def test_signed_out_pages_mark_a_dark_theme_before_the_body_exists(self) -> None:
+        html = self.render("")
+        self.assertIn("classList.add('dark-mode-boot')", html)
+        self.assertLess(html.index("dark-mode-boot"), html.index('rel="stylesheet"'))
+
+        class Member:
+            is_authenticated = True
+
+        class Request:
+            user = Member()
+
+        signed_in = Template("{% load design_system %}{% design_system_css %}").render(
+            Context({"request": Request()})
+        )
+        # A member's theme is rendered on the body server-side.
+        self.assertNotIn("dark-mode-boot", signed_in)
+        self.assertIn('rel="stylesheet"', signed_in)
+
     def test_feature_sheets_follow_the_core_in_one_fixed_order(self) -> None:
         html = self.render('"wiki-finder" "graph"')
 

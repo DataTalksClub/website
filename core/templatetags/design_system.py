@@ -8,6 +8,14 @@ Every page writes ``{% design_system_css %}`` (plus the feature sheets it uses,
 2. each requested feature sheet, always in ``FEATURE_STYLESHEETS`` order, so the
    cascade between sheets never depends on how a template lists them.
 
+For a signed-out visitor it first writes a one-line script that marks the root
+element `dark-mode-boot` when their stored theme is dark: the page background
+is the body's, and the body's own dark-mode class is only set once the parser
+reaches the shell's bootstrap script, so on a slow connection the first frame
+painted the light page.  The marked root paints the dark page colour from the
+first frame; the body bootstrap removes the mark once the body carries the
+theme.  A signed-in member's theme is rendered on the body server-side.
+
 It deliberately does not preload the Quicksand woff2.  A preload was measured
 (DTC-ZOOMCAMP-PERF): on a throttled phone it competed with the render-blocking
 sheet for the connection and delayed the first paint by ~0.3-0.5 s, while the
@@ -22,8 +30,8 @@ from __future__ import annotations
 
 from django import template
 from django.templatetags.static import static
-from django.utils.html import format_html_join
-from django.utils.safestring import SafeString
+from django.utils.html import format_html, format_html_join
+from django.utils.safestring import SafeString, mark_safe
 
 register = template.Library()
 
@@ -57,12 +65,24 @@ def stylesheet_paths(features: tuple[str, ...] = ()) -> list[str]:
     ]
 
 
-@register.simple_tag
-def design_system_css(*features: str) -> SafeString:
-    """Render the stylesheet links for ``features``."""
+#: Marks the root dark before the body exists (see the module docstring).
+DARK_BOOT_SCRIPT = mark_safe(
+    "<script>try{if(localStorage.getItem('darkMode')==='true')"
+    "{document.documentElement.classList.add('dark-mode-boot')}}catch(e){}</script>"
+)
 
-    return format_html_join(
+
+@register.simple_tag(takes_context=True)
+def design_system_css(context: template.Context, *features: str) -> SafeString:
+    """Render the early theme mark and the stylesheet links for ``features``."""
+
+    links = format_html_join(
         "\n",
         '<link rel="stylesheet" href="{}">',
         ((static(path),) for path in stylesheet_paths(tuple(features))),
     )
+    request = context.get("request")
+    user = getattr(request, "user", None)
+    if user is not None and getattr(user, "is_authenticated", False):
+        return links
+    return format_html("{}\n{}", DARK_BOOT_SCRIPT, links)
