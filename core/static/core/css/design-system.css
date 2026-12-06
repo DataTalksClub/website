@@ -2705,13 +2705,7 @@ html.js .scroller-controls {
    prose, no highlighted box or button. */
 .academy-inline-note {
   color: var(--muted);
-  font-size: 0.95rem;
   margin-top: var(--space-5);
-}
-
-.academy-inline-note a {
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
 }
 
 .impersonation-return-button {
