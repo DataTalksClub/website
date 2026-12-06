@@ -1615,6 +1615,18 @@ uv run --frozen python scripts/prod/import_project_repo_enrichment.py \
 would-be counts without writing. The pair is one reviewed release: re-extracting
 a cohort means replacing both staged files together and re-running.
 
+**After each scored project round** the missing repositories are enriched by
+`scripts/build_project_repo_enrichment.py` (a hand-started staging builder:
+GitHub probe, anonymous README fetch, Z.ai GLM Flash, schema and privacy
+validation), which writes a dated pair
+(`project_gallery_repo_enrichment-<date>.jsonl` + an empty
+`project_gallery_structured-<date>.jsonl`) and a manifest next to the first
+release; the same importer then takes them with `--enrichment-source` /
+`--structured-source`. Internal (`DataTalksClub`) and private repositories are
+never enriched or imported. The procedure, cost and production command are in
+`_docs/runbooks/project-enrichment.md` §0. First dated pair: 2026-12-06,
+683 rows for the 2026 cohorts.
+
 ---
 
 ### 23 — Tour page editorial copy

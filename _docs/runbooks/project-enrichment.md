@@ -12,6 +12,98 @@ staging → production database**, one way. Everything analytical lives in
 JSONL files under `~/prod/dtc-data/content-staging/` and the rows in the
 database.
 
+## 0. After each scored project round (the repeatable run)
+
+Run this once a project attempt's peer-review scoring has closed (its
+results are final). It enriches only submissions whose repository has no
+`ProjectRepoEnrichment` row yet, so a rerun is cheap and safe. The DataOps
+SOP "Enrich scored course projects" schedules it after the course deadline
+workflow's results step.
+
+Entry point: `scripts/build_project_repo_enrichment.py`. It is a staging
+builder (source → `~/prod` staging), not a `scripts/prod` importer: it needs
+the network and a model key, so it is always started by hand. For every
+missing repository it probes GitHub (live / renamed / gone / private), fetches
+the README **anonymously** from raw.githubusercontent.com, asks a Z.ai GLM
+Flash model for the gallery prose, validates every record, and writes a dated
+staging file plus an empty structured companion and a `.manifest.json`
+(model, prompt and its sha256, counts, failures, skipped repositories with the
+reason, token usage, GitHub calls).
+
+Guards (tested in `scripts/tests/test_build_project_repo_enrichment.py`):
+
+- a repository owned by an internal organisation (`INTERNAL_OWNERS`, shared
+  with the importer: `datatalksclub`) is skipped without a single request;
+- a private repository is skipped before its README is fetched, and the README
+  fetch itself carries no credential, so it cannot read a private repository;
+- emails and phone numbers are removed from the README before the model sees
+  it, and a record that mentions personal data, the account owner, or
+  assessment language (scores, grading, passing, peer review) is sent back
+  for correction, then dropped and listed under `failures` (a guarded word the
+  README itself uses, such as a grade-prediction dataset, is subject matter
+  and allowed);
+- the README is passed as delimited data; the prompt tells the model never to
+  follow instructions inside it.
+
+```bash
+# 1. What would be enriched (no network, no writes), against a fresh copy of prod data
+cp .tmp/production-prep-dataset/dataset.sqlite3 .tmp/enrich-check.sqlite3
+env -u DJANGO_SETTINGS_MODULE -u DTC_SQLITE_PATH -u DTC_ENVIRONMENT \
+uv run --frozen python scripts/build_project_repo_enrichment.py \
+    --database .tmp/enrich-check.sqlite3 --course ml-zoomcamp --cohort 2026 --dry-run
+
+# 2. Generate. ZAI_API_KEY comes from the environment (on the ops machine: the
+#    opencode Z.ai credential); never commit or print it. GitHub metadata uses
+#    GITHUB_TOKEN or `gh auth token`.
+ZAI_API_KEY=… env -u DJANGO_SETTINGS_MODULE -u DTC_SQLITE_PATH -u DTC_ENVIRONMENT \
+uv run --frozen python scripts/build_project_repo_enrichment.py \
+    --database .tmp/enrich-check.sqlite3 --course ml-zoomcamp --cohort 2026 \
+    --output ~/prod/dtc-data/content-staging/project_gallery_repo_enrichment-<date>.jsonl
+
+# 3. Check the import on the same copy (add --import to step 2 to do it in one go)
+env -u DJANGO_SETTINGS_MODULE -u DTC_SQLITE_PATH -u DTC_ENVIRONMENT \
+uv run --frozen python scripts/prod/import_project_repo_enrichment.py \
+    --database .tmp/enrich-check.sqlite3 \
+    --enrichment-source ~/prod/dtc-data/content-staging/project_gallery_repo_enrichment-<date>.jsonl \
+    --structured-source ~/prod/dtc-data/content-staging/project_gallery_structured-<date>.jsonl
+```
+
+Omit `--course`/`--cohort` (or add `--project`) to widen or narrow the scope.
+The README snapshots are cached under `.tmp/project-repo-snapshots/`, so an
+interrupted run resumes without refetching.
+
+**Spot-check before production**: read 10-20 random analysed rows against
+their READMEs and record accurate / minor / wrong. The 2026-12-06 run
+(686 repositories, the 2026 cohorts): 16 of 20 accurate, 4 minor
+inaccuracies, 0 wrong.
+
+**Cost**: the model is `glm-5.3-flash` on Z.ai's credit-billed endpoint
+(`api.z.ai/api/paas/v4`; the coding-plan endpoint has a weekly quota shared
+with every coding agent and must not be drained by a batch). The 2026-12-06
+run: 927 requests (about 260 of them corrections), 2.14M prompt and 0.20M
+completion tokens, about 2,000 GitHub API calls. A typical attempt
+(100-400 repositories) costs a fraction of that.
+
+**Production** is the importer through the one-off runner (branch
+`zero-downtime-deploys`, `deploy/oneoff.sh`), dry run first:
+
+```bash
+deploy/oneoff.sh run --name project-enrichment-<date>-dry \
+  --input ~/prod/dtc-data/content-staging/project_gallery_repo_enrichment-<date>.jsonl \
+  --input ~/prod/dtc-data/content-staging/project_gallery_structured-<date>.jsonl \
+  -- python scripts/prod/import_project_repo_enrichment.py \
+     --deployment-target website-production --allow-production-write website-production \
+     --enrichment-source /oneoff/input/project_gallery_repo_enrichment-<date>.jsonl \
+     --structured-source /oneoff/input/project_gallery_structured-<date>.jsonl --dry-run
+deploy/oneoff.sh logs project-enrichment-<date>-dry
+# then the same with --name project-enrichment-<date> and without --dry-run
+```
+
+The import upserts by repository and leaves every other row alone; a replay
+reports `unchanged`. **Rollback**: correct the row in a new dated staging
+file and re-import (an upsert), or delete the row; a submission with no row
+simply renders without a summary.
+
 ## 1. What exists
 
 | Layer | Where | Shape |
@@ -19,7 +111,7 @@ database.
 | Enrichment (prose) | `~/prod/dtc-data/content-staging/project_gallery_repo_enrichment.jsonl` | one row per distinct submitted repository (5,224 as of 2026-09-20: legacy-2021-2023 1,279 + prod-2024-2026 3,945): `repo`, `url`, `effective_url`, `era`, `availability`, `courses`, `years`, `assignments`, `n_submissions`, score facts (upstream only), `what_it_is`, `interesting`, `why_check`, `improvements`, `topics`, `confidence` |
 | Structured content | `~/prod/dtc-data/content-staging/project_gallery_structured.jsonl` | `course-structured-v1` records from the same README snapshots (4,976 as of 2026-09-21: prod-era 2024-2026 3,775 + legacy 2021-2023 1,201), one per repo that has one: `repo`, `course`, `schema`, `confidence`, then omit-if-unevidenced `title`/`summary`/`provider`/`deployment_style`/`technologies`/`course_fields` |
 | Database | `courses.models.ProjectRepoEnrichment` | keyed on lowercased `owner/name`; carries the gallery-facing fields plus the structured record stored whole as JSON |
-| Read path | `/courses/projects` gallery template | renders card summary + up to 4 topics + first 4 `course_fields` entries when `confidence != low` and the repo is live. Field keys render dynamically — **a new course family needs no code change** |
+| Read path | the gallery template (`/courses/projects`, `/courses/<course>/projects`, `/courses/<course>/<cohort>/projects`) and the course page's "See what people have built" cards | the gallery renders the card summary + up to 4 topics + first 4 `course_fields` entries, the course page cards the card summary alone (`ProjectRepoEnrichment.public_summary`), both only when the repo is live and `confidence` is not `low`/`baseline`. A gone repository is listed after every available one. Field keys render dynamically — **a new course family needs no code change** |
 
 The two staged files are **one reviewed release**: they are cross-checked at
 import (a structured record without an enrichment row refuses with
@@ -157,19 +249,9 @@ migration bookkeeping — the fix is a full `scripts/production_data.py dataset`
 rebuild (its gallery leg imports the staged pair itself), never a hand-made
 table.
 
-**Production is an operator step**, never an improvised shell: the same
-command with the reviewed target flags and the five names the deployed task
-carries (the script refuses by name when any is missing — that refusal is the
-guard working):
-
-```bash
-export DATABASE_URL=…        # from Secrets Manager
-export DJANGO_SECRET_KEY=…   # from Secrets Manager
-export VERSION=… SOURCE_SHA=… IMAGE_DIGEST=…   # read off the released task definition
-uv run --frozen python scripts/prod/import_project_repo_enrichment.py \
-    --deployment-target website-production \
-    --allow-production-write website-production
-```
+**Production is an operator step**, never an improvised shell: the importer
+through the one-off runner, exactly as in §0 (the staged files go in with
+`--input` and are read from `/oneoff/input/`).
 
 ### H — Verify
 
