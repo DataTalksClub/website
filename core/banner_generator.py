@@ -26,6 +26,7 @@ import requests
 from django.conf import settings
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+PDF_SIGNATURE = b"%PDF-"
 
 
 class BannerGeneratorError(RuntimeError):
@@ -65,6 +66,51 @@ def render_png(
     }
     if size:
         payload["size"] = size
+    body = _post(payload)
+    if not body.startswith(PNG_SIGNATURE):
+        raise BannerGeneratorError("renderer_error", "The banner generator returned no PNG image.")
+    return body
+
+
+def render_document(
+    html: str,
+    *,
+    fmt: str,
+    width: int,
+    height: int,
+    image: Mapping[str, Any] | None = None,
+    pdf: Mapping[str, Any] | None = None,
+) -> bytes:
+    """Render a self-contained HTML document the site laid out itself.
+
+    The banner generator's inline-HTML mode (``{"html": ...}``) renders it with
+    JavaScript off and every non-``data:`` request blocked, so the document
+    must carry its fonts and drawings inline.  ``image`` may set
+    ``device_scale_factor``; ``pdf`` may set ``page_format``, ``landscape`` and
+    ``scale``.  Returns PNG or PDF bytes.
+    """
+
+    if fmt not in ("png", "pdf"):
+        raise BannerGeneratorError("bad_format", "Format must be png or pdf.")
+    payload: dict[str, Any] = {"html": html, "format": fmt, "width": width, "height": height}
+    if image:
+        payload["image"] = dict(image)
+    if pdf:
+        payload["pdf"] = dict(pdf)
+    body = _post(payload)
+    signature = PNG_SIGNATURE if fmt == "png" else PDF_SIGNATURE
+    if not body.startswith(signature):
+        raise BannerGeneratorError(
+            "renderer_error", f"The banner generator returned no {fmt.upper()} document."
+        )
+    return body
+
+
+def _post(payload: Mapping[str, Any]) -> bytes:
+    if not is_configured():
+        raise BannerGeneratorError(
+            "renderer_not_configured", "BANNER_GENERATOR_URL is not configured."
+        )
     headers = {"Content-Type": "application/json"}
     token = getattr(settings, "BANNER_GENERATOR_TOKEN", "")
     if token:
@@ -88,7 +134,4 @@ def render_png(
         raise BannerGeneratorError(
             "renderer_error", f"The banner generator returned HTTP {response.status_code}."
         )
-    body = response.content or b""
-    if not body.startswith(PNG_SIGNATURE):
-        raise BannerGeneratorError("renderer_error", "The banner generator returned no PNG image.")
-    return body
+    return response.content or b""
