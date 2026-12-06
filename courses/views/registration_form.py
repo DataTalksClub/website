@@ -349,7 +349,6 @@ class CourseRegistrationForm(forms.ModelForm):
         widget=forms.Select(
             attrs={"class": "form-control", "data-ukraine-region-input": ""}
         ),
-        help_text="Required when your country is Ukraine.",
     )
 
     class Meta:

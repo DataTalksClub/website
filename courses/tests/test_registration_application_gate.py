@@ -281,3 +281,11 @@ class ApplicationCampaignOpenCourseBoxTests(RegistrationCampaignBase):
 
         self.assertTrue(self.context_for(approved)["course_is_open"])
 
+
+class UkraineRegionHelpTextTests(RegistrationCampaignBase):
+    def test_ukraine_region_has_no_helper_text(self):
+        # CMP c5adb94 dropped the "Required when your country is Ukraine." line.
+        from courses.views.registration_form import CourseRegistrationForm
+
+        field = CourseRegistrationForm.base_fields["ukraine_region"]
+        self.assertEqual(field.help_text, "")
