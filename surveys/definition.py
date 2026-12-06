@@ -18,6 +18,19 @@ registration form uses) and renders as the registration country dropdown. The
 draft keeps only the reference; ``resolve_definition`` fills the options in, and
 publishing freezes the resolved options into the version, so a published
 version never changes under its responses.
+
+``{"type": "single", "free_entry": true, "options": [...]}`` is a single answer
+whose options are suggestions: it renders as the same dropdown, and a person
+may pick one or write their own (at most ``MAX_TEXT`` characters). A typed
+answer equal to an option, ignoring case, is stored as that option's value.
+Written-in answers are never shown; results count them as one row.
+
+An option of a single or multiple question may carry ``"specify": true`` (an
+"Other"): choosing it reveals a short text box, stored as ``"<id>.specify"``
+next to the answer (optional, at most ``MAX_TEXT`` characters, never shown).
+
+A question may open a titled part of the form with ``"section": "<title>"``; the
+title shows and hides with the question, so a branch reads as its own section.
 """
 
 import re
@@ -64,6 +77,10 @@ def is_country_question(question: Mapping[str, Any]) -> bool:
     return question.get("options_source") == COUNTRIES_SOURCE
 
 
+def is_free_entry_question(question: Mapping[str, Any]) -> bool:
+    return question.get("type") == "single" and question.get("free_entry") is True
+
+
 def validate_definition(definition: Any) -> list[str]:
     """Return human-readable problems; an empty list means publishable."""
     if not isinstance(definition, dict):
@@ -99,6 +116,13 @@ def validate_definition(definition: Any) -> list[str]:
                 f"{label}: options_source must be one of {', '.join(OPTION_SOURCES)}"
                 " on a single question."
             )
+        free_entry = question.get("free_entry")
+        if free_entry is not None and (
+            free_entry is not True or qtype != "single" or source is not None
+        ):
+            problems.append(
+                f"{label}: free_entry must be true on a single question with its own options."
+            )
         if qtype in CHOICE_TYPES:
             options = question.get("options")
             values = (
@@ -115,6 +139,21 @@ def validate_definition(definition: Any) -> list[str]:
                 or not all(str(o.get("label", "")).strip() for o in options)
             ):
                 problems.append(f"{label}: needs unique options with a value and a label.")
+        specify = [o.get("specify") for o in question.get("options") or [] if isinstance(o, dict)]
+        specified = [s for s in specify if s is not None]
+        if specified and (
+            qtype not in CHOICE_TYPES
+            or source is not None
+            or free_entry is not None
+            or any(s is not True for s in specified)
+            or len(specified) > 1
+        ):
+            problems.append(
+                f"{label}: specify must be true on at most one option of a choice question."
+            )
+        section = question.get("section")
+        if section is not None and not (isinstance(section, str) and section.strip()):
+            problems.append(f"{label}: section must be a non-empty title.")
         max_choices = question.get("max_choices")
         if max_choices is not None and (
             qtype != "multiple" or not isinstance(max_choices, int) or max_choices < 1
@@ -141,7 +180,7 @@ def validate_definition(definition: Any) -> list[str]:
     return problems
 
 
-CONTACT_PURPOSES = ("results_update", "raffle")
+CONTACT_PURPOSES = ("results_update", "raffle", "results_testimonial")
 
 
 def _contact_problems(contact: Any) -> list[str]:
@@ -186,9 +225,27 @@ def clean_submission(definition: Mapping[str, Any], post: Any) -> tuple[dict, di
             errors[qid] = error
         elif value not in (None, "", []):
             answers[qid] = value
+            note, note_error = _clean_specify(question, value, post.get(f"{key}_specify") or "")
+            if note_error:
+                errors[qid] = note_error
+            elif note:
+                answers[f"{qid}.specify"] = note
         elif question.get("required"):
             errors[qid] = "This question is required."
     return answers, errors
+
+
+def _clean_specify(question: Mapping[str, Any], value: Any, raw: str) -> tuple[str, str]:
+    """The "Other: please specify" text, kept only when that option is chosen."""
+    chosen = value if isinstance(value, list) else [value]
+    if not any(
+        o.get("specify") is True and o["value"] in chosen for o in question.get("options") or []
+    ):
+        return "", ""
+    text = raw.strip()
+    if len(text) > MAX_TEXT:
+        return "", f"Use at most {MAX_TEXT} characters."
+    return text, ""
 
 
 def _clean_value(question: Mapping[str, Any], qtype: str, raw: Any) -> tuple[Any, str]:
@@ -203,6 +260,14 @@ def _clean_value(question: Mapping[str, Any], qtype: str, raw: Any) -> tuple[Any
         if not country or country in {o["value"] for o in question["options"]}:
             return country, ""
         return None, "Select a valid country."
+    if qtype == "single" and is_free_entry_question(question):
+        text = raw.strip()
+        if len(text) > MAX_TEXT:
+            return None, f"Use at most {MAX_TEXT} characters."
+        for option in question["options"]:
+            if text.casefold() in (option["value"].casefold(), option["label"].casefold()):
+                return option["value"], ""
+        return text, ""
     if qtype == "single":
         values = {o["value"] for o in question["options"]}
         return (raw, "") if raw in values or not raw else (None, "Choose one of the options.")
@@ -263,6 +328,9 @@ def tally(
                 if str(item) in counts:
                     counts[str(item)] += 1
         rows: list[dict[str, Any]] = [{"label": label, "count": counts[key]} for key, label in keys]
+        if is_free_entry_question(question):
+            written = answered - sum(counts.values())
+            rows.append({"label": "Something else (written in)", "count": written})
         if min_count:
             small = [r for r in rows if 0 < r["count"] < min_count]
             rows = [r for r in rows if r["count"] >= min_count]

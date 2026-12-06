@@ -16,7 +16,14 @@ from django.views.decorators.http import require_http_methods
 from core.countries import country_combobox_widget
 
 from . import services
-from .definition import clean_contact, clean_submission, is_country_question, is_visible, tally
+from .definition import (
+    clean_contact,
+    clean_submission,
+    is_country_question,
+    is_free_entry_question,
+    is_visible,
+    tally,
+)
 from .models import Survey
 
 PUBLIC_MIN_COUNT = 5
@@ -53,6 +60,17 @@ def _country_input(question, key, value, error):
         )
     if question.get("required"):
         attrs["required"] = True
+    if is_free_entry_question(question):
+        # The same dropdown, offering the options as suggestions: nothing is
+        # pre-highlighted and the typed text stands (country_combobox.js).
+        attrs.update(
+            {
+                "autocomplete": "off",
+                "placeholder": question.get("placeholder") or "Start typing or write your own",
+                "data-combobox-id": key,
+                "data-combobox-free-entry": True,
+            }
+        )
     return country_combobox_widget().render(key, value, attrs=attrs)
 
 
@@ -69,6 +87,7 @@ def _form_questions(definition, posted, errors):
         value = "" if posted is None else posted.get(key, "")
         error = errors.get(question["id"], "")
         country = is_country_question(question)
+        suggest = is_free_entry_question(question)
         rows.append(
             {
                 **question,
@@ -77,7 +96,12 @@ def _form_questions(definition, posted, errors):
                 "selected": selected,
                 "error": error,
                 "country": country,
-                "country_input": _country_input(question, key, value, error) if country else "",
+                "suggest": suggest,
+                "specify_value": "" if posted is None else posted.get(f"{key}_specify", ""),
+                "suggestions": [o["value"] for o in question["options"]] if suggest else [],
+                "country_input": (
+                    _country_input(question, key, value, error) if country or suggest else ""
+                ),
                 "scale_values": list(range(question.get("min", 1), question.get("max", 5) + 1))
                 if question["type"] == "scale"
                 else [],
@@ -110,6 +134,9 @@ def _prefill(definition, response) -> QueryDict:
             posted.setlist(f"q_{question['id']}", [str(v) for v in value])
         else:
             posted[f"q_{question['id']}"] = str(value)
+        note = response.answers.get(f"{question['id']}.specify")
+        if note:
+            posted[f"q_{question['id']}_specify"] = str(note)
     if response.contact_email:
         posted["contact_email"] = response.contact_email
     return posted
@@ -125,13 +152,18 @@ def render_form(request, survey, definition, *, posted, errors, contact_error, *
         "errors": errors,
         "error_items": _error_items(questions, contact_error),
         "contact": definition.get("contact"),
-        "contact_value": posted.get("contact_email", "") if posted is not None else "",
+        # A signed-in person finds their account address already in the optional
+        # field; they can clear it. A posted form keeps exactly what was sent.
+        "contact_value": posted.get("contact_email", "")
+        if posted is not None
+        else (request.user.email if request.user.is_authenticated else ""),
         "contact_error": contact_error,
         # The version's frozen country list: what the dropdown offers is exactly
         # what the server accepts (equal to ordered_countries() when published).
         "country_options": next(
             ([o["value"] for o in q["options"]] for q in questions if q["country"]), None
         ),
+        "uses_combobox": any(q["country"] or q["suggest"] for q in questions),
         **extra,
     }
     status = 400 if errors or contact_error else 200

@@ -24,11 +24,15 @@
   .cmp-form fieldset.survey-q { border: 0; padding: 0; margin: 0 0 var(--space-6); min-width: 0; }
   .cmp-form .survey-q { margin: 0 0 var(--space-6); }
   .survey-q[hidden] { display: none; }
-  .cmp-form .survey-q legend, .cmp-form .survey-q > .field-label { display: block; font-weight: 600; margin-bottom: var(--space-2); padding: 0; }
+  .cmp-form .survey-q legend, .cmp-form .survey-q > .field-label { display: block; font-size: inherit; font-weight: 600; margin-bottom: var(--space-2); padding: 0; }
   .survey-scale { display: flex; flex-wrap: wrap; gap: var(--space-2); }
   .survey-scale .form-check { min-width: 2.75rem; }
   .survey-preview-notice { margin-bottom: var(--space-6); }
-  {% if country_options %}{% include "forms/_country_combobox_styles.html" %}{% endif %}
+  .cmp-form .survey-specify { margin: var(--space-1) 0 var(--space-2) calc(var(--space-6) + var(--space-1)); width: calc(100% - var(--space-6) - var(--space-1)); }
+  .survey-specify[hidden] { display: none; }
+  .cmp-form .survey-section-title { margin: 0 0 var(--space-4); padding-top: var(--space-5); border-top: var(--seam); }
+  .survey-section-title[hidden] { display: none; }
+  {% if uses_combobox %}{% include "forms/_country_combobox_styles.html" %}{% endif %}
 {% endblock %}
 {% block notice %}
   {% if preview %}
@@ -56,14 +60,15 @@
   {% endif %}
   <p class="fineprint"><span class="a11y-required" aria-hidden="true">*</span> Required. {% if editing %}You are editing your own answers. Keep this page's link private.{% else %}We do not ask who you are and do not store your IP address with your answers. No account or email is needed.{% endif %}</p>
   {% for q in questions %}
-    {% if q.country %}
+    {% if q.section %}<h2 class="survey-section-title"{% if q.show_if %} data-show-if="q_{{ q.show_if.question }}" data-show-values="{{ q.show_if.equals|join:'|' }}"{% endif %}{% if not q.visible %} hidden{% endif %}>{{ q.section }}</h2>{% endif %}
+    {% if q.country or q.suggest %}
       <div class="survey-q field" id="{{ q.field }}-group"{% if q.show_if %} data-show-if="q_{{ q.show_if.question }}" data-show-values="{{ q.show_if.equals|join:'|' }}"{% endif %}{% if not q.visible %} hidden{% endif %}>
         <label class="field-label" for="{{ q.field }}">{{ q.prompt }}{% if q.required %} {% include "forms/_required_mark.html" %}{% endif %}</label>
         {% if q.help %}<p class="field-hint">{{ q.help }}</p>{% endif %}
         {% comment %}The design system's .field is a grid, which would pin the absolute panel to the field's top; the plain wrapper keeps it under the input.{% endcomment %}
         <div class="country-combobox-field">
           {{ q.country_input }}
-          {% include "forms/_country_combobox.html" %}
+          {% if q.suggest %}{% include "forms/_country_combobox.html" with combobox_options=q.suggestions options_id=q.field|add:"-options" %}{% else %}{% include "forms/_country_combobox.html" %}{% endif %}
         </div>
         {% if q.error %}{% include "forms/_field_error.html" with error_id=q.field|add:"-error" message=q.error %}{% endif %}
       </div>
@@ -78,6 +83,9 @@
         {% for o in q.options %}
           {% with value=o.value label=o.label index=forloop.counter %}
             {% if o.value in q.selected %}{% include "forms/_choice_row.html" with checked=True %}{% else %}{% include "forms/_choice_row.html" with checked=False %}{% endif %}
+            {% if o.specify %}
+              <input class="field-input survey-specify" name="{{ q.field }}_specify" type="text" maxlength="300" value="{{ q.specify_value }}" placeholder="Please specify (optional)" aria-label="{{ o.label }}: please specify" data-specify-for="{{ q.field }}" data-specify-value="{{ o.value }}">
+            {% endif %}
           {% endwith %}
         {% endfor %}
         {% endwith %}
@@ -106,7 +114,7 @@
   {% if contact %}
     <div class="field">
       <label class="field-label" for="contact_email">{{ contact.label|default:"Email (optional)" }}</label>
-      <p class="field-hint" id="contact-hint">Optional. Used only for this purpose: {% if contact.purpose == "raffle" %}the prize draw{% else %}sending you the results once{% endif %}. Never shown publicly and never added to a mailing list.</p>
+      <p class="field-hint" id="contact-hint">Optional. Used only for this purpose: {% if contact.purpose == "raffle" %}the prize draw{% elif contact.purpose == "results_testimonial" %}sending you the results once and, if you said yes to a testimonial, asking you about it before anything is published{% else %}sending you the results once{% endif %}. Never shown publicly and never added to a mailing list.</p>
       <input class="field-input{% if contact_error %} is-invalid{% endif %}" id="contact_email" name="contact_email" type="email" autocomplete="email" aria-describedby="contact-hint{% if contact_error %} contact_email-error{% endif %}" value="{{ contact_value }}"{% if contact_error %} aria-invalid="true" aria-errormessage="contact_email-error"{% endif %}>
       {% if contact_error %}{% include "forms/_field_error.html" with error_id="contact_email-error" message=contact_error %}{% endif %}
     </div>
@@ -116,7 +124,7 @@
 {% endif %}
 {% endblock %}
 {% block page_scripts %}
-{% if country_options %}<script src="{% static 'country_combobox.js' %}"></script>{% endif %}
+{% if uses_combobox %}<script src="{% static 'country_combobox.js' %}"></script>{% endif %}
 <script>
 (function () {
   var form = document.getElementById("survey-form");
@@ -131,6 +139,10 @@
       var wanted = group.getAttribute("data-show-values").split("|");
       var show = selected(group.getAttribute("data-show-if")).some(function (v) { return wanted.indexOf(v) !== -1; });
       group.hidden = !show;
+    });
+    form.querySelectorAll("[data-specify-for]").forEach(function (box) {
+      var on = selected(box.getAttribute("data-specify-for")).indexOf(box.getAttribute("data-specify-value")) !== -1;
+      box.hidden = !on && !box.value;
     });
   }
   form.addEventListener("change", refresh);
