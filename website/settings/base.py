@@ -196,6 +196,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     "website.cutover.ApexCutoverMiddleware",
+    "core.redirect_usage.RedirectUsageLoggingMiddleware",
     # Off unless LEGACY_COURSES_HOST_ROUTING_ENABLED; see website/legacy_courses_host.py.
     "website.legacy_courses_host.LegacyCoursesHostMiddleware",
     # This policy must wrap short-circuits from health, SecurityMiddleware,
