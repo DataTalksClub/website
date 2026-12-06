@@ -54,6 +54,7 @@ from courses.services.registration_campaigns import (
     active_campaigns_for_cohorts,
     family_registration,
 )
+from courses.share_links import x_share_url
 
 __all__ = [
     "ATTRIBUTION_WINDOW",
@@ -67,7 +68,6 @@ __all__ = [
     "invite_link_for_family",
     "invite_links_for_families",
     "remember_invite_visit",
-    "x_share_intent_url",
 ]
 
 INVITE_QUERY_PARAM = "ref"
@@ -151,16 +151,6 @@ def family_campaign(family: Course) -> RegistrationCampaign | None:
 def _absolute(path: str) -> str:
     origin = getattr(settings, "CANONICAL_ORIGIN", "https://datatalks.club").rstrip("/")
     return f"{origin}{path}"
-
-
-def x_share_intent_url(text: str, url: str) -> str:
-    """An X compose link for ``text`` and ``url``.
-
-    Kept to the one parameterised shape so the site-wide share-text helper can
-    replace this body without touching any caller: it takes the URL to share.
-    """
-
-    return "https://x.com/intent/post?" + urlencode({"text": text, "url": url})
 
 
 def invite_link_for_family(user, family: Course) -> InviteLink | None:
@@ -249,7 +239,7 @@ def invite_links_for_families(user, families: Iterable[Course]) -> dict[UUID, In
             url=url,
             course_title=family.title,
             share_text=share_text,
-            x_share_url=x_share_intent_url(share_text, url),
+            x_share_url=x_share_url(share_text, url),
             joined_count=joined.get(inviter.pk, 0),
         )
     return links

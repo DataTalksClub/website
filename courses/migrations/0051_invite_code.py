@@ -8,7 +8,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('courses', '0047_courseregistration_email_index'),
+        ("courses", "0050_project_submission_invalid_repository_flag"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 
