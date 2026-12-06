@@ -10,11 +10,10 @@
   <div class="shell site-footer-inner">
     {% comment %}
       A compact footer (owner, 2026-11): the masthead already carries every
-      section, so the footer does not repeat it.  It keeps only what the
-      masthead does not offer — the newsletter and sponsorship (Sponsors is not
-      in the masthead) — beside the social icons, on one row with the brand.
-      Legal links and the version share the bottom line.  No Academy link: the
-      Academy stripe above is its route here (core/tests/test_homepage.py).
+      section, so the footer does not repeat it.  It keeps Sponsors (not in the
+      masthead) and a quiet plain Academy link alongside the social icons, on
+      one row with the brand.  Legal links and the version share the bottom
+      line.
     {% endcomment %}
     <div class="site-footer-main">
       <div class="site-footer-identity">
@@ -24,6 +23,7 @@
 
       <div class="site-footer-aside">
         <nav class="site-footer-nav" aria-label="Footer">
+          <a class="site-footer-nav-link app-link" href="/academy/">Academy</a>
           {% if site_footer_sponsors_url %}
             {% comment %}The sponsorship article, as a literal path: this footer also renders under the compatibility urlconf.{% endcomment %}
             <a class="site-footer-nav-link app-link" href="/blog/sponsor-datatalks-club.html">Sponsor us</a>

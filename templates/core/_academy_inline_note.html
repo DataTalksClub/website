@@ -1,0 +1,10 @@
+{% comment %}
+  Ordinary inline sentence linking to the Academy AI Engineering program on
+  the allowlisted pages (core/academy_banner.py).  Plain body prose, never a
+  highlighted box, banner, or callout.
+{% endcomment %}
+{% load academy_banner %}
+{% academy_inline_for_path request.path as academy_inline_utm_content %}
+{% if academy_inline_utm_content %}
+  <p class="academy-inline-note" data-academy-inline-note>Looking for structured, full-time training? Our <a href="/academy/ai-engineering/?utm_source=datatalks.club&amp;utm_medium=banner&amp;utm_campaign=academy-ai-eng-2027&amp;utm_content={{ academy_inline_utm_content }}">AI Engineering program at DataTalks.Club Academy</a> starts in April 2027 in Berlin and online.</p>
+{% endif %}

@@ -1129,31 +1129,24 @@ class HomeQueryBudgetTests(TestCase):
 
 
 class AcademyLinkTests(TestCase):
-    """The Academy is reached from its site-wide stripe, not from the footer.
+    """The Academy is reached from the main nav and a plain footer link.
 
-    Academy is part of this site. The stripe's link resolves locally against
-    the synced Academy pages.
+    Academy is part of this site. Its footer link resolves locally against
+    the synced Academy pages, while the courses band stays free of Academy boxes.
     """
 
-    ACADEMY_LINKS = (
-        ("/academy/", "DataTalks.Club Academy"),
-        ("/academy/sessions/", "Hireable With AI: Free Sessions"),
-    )
-
-    def test_neither_the_footer_nor_the_courses_band_links_to_academy(self) -> None:
+    def test_footer_has_plain_academy_link_and_courses_band_has_no_academy_box(self) -> None:
         response = self.client.get(reverse("home"))
         self.assertEqual(response.status_code, 200)
         body = response.content.decode()
-        # The owner removed the Academy links from under the course catalogue,
-        # and then from the footer: the site-wide Academy stripe above the
-        # footer is the one Academy route left.
         self.assertNotIn("academy-links", body)
+        self.assertNotIn("data-academy-banner", body)
         footer = re.search(r"<footer\b.*?</footer>", body, re.S)
         assert footer is not None, "the shared footer is missing"
-        self.assertNotIn("site-footer-academy", footer.group(0))
-        for href, label in self.ACADEMY_LINKS:
-            self.assertNotIn(f'href="{href}"', footer.group(0))
-            self.assertNotIn(label, footer.group(0))
+        self.assertIn(
+            '<a class="site-footer-nav-link app-link" href="/academy/">Academy</a>',
+            footer.group(0),
+        )
 
     def test_academy_is_served_by_its_django_app(self) -> None:
         from academy.tests.content import publish

@@ -430,6 +430,7 @@
             {% if article_extra_template %}
               {% include article_extra_template %}
             {% endif %}
+            {% include "core/_academy_inline_note.html" %}
             {% if related_cards %}
               {% comment %}
                 The pages the article points on to, as the wiki's related-topic

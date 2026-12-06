@@ -306,11 +306,14 @@ class DesignFiveAShellTests(PublicPageFixtures):
         for name, body in self.rendered_pages().items():
             with self.subTest(page=name):
                 footer = body.split('<footer class="site-footer">', 1)[1]
-                # The masthead carries every section; the footer does not repeat
-                # them.  It keeps the sponsorship article (Sponsors is not in
-                # the masthead), the social icons and the legal line.
+                # The masthead carries every section; the footer keeps only the
+                # plain Academy link, the sponsorship article (Sponsors is not
+                # in the masthead), the social icons and the legal line.
                 for label, route in EXPECTED_NAVIGATION:
+                    if label == "Academy":
+                        continue
                     self.assertNotIn(f'href="{reverse(route)}">{label}</a>', footer)
+                self.assertIn('href="/academy/">Academy</a>', footer)
                 self.assertIn('href="/blog/sponsor-datatalks-club.html">Sponsor us</a>', footer)
                 for href in (
                     "https://www.youtube.com/@DataTalksClub",

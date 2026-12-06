@@ -1,8 +1,8 @@
-"""``{% academy_banner_for_path request.path as academy_banner_utm_content %}``.
+"""``{% academy_inline_for_path request.path as academy_inline_utm_content %}``.
 
-The one tag behind ``templates/core/_academy_banner.html``.  It answers the
-``utm_content`` the Academy bar reports a click from that path under, or an
-empty string when the bar stays off (``core/academy_banner.py`` owns the
+The tag behind ``templates/core/_academy_inline_note.html``.  It answers the
+``utm_content`` the inline Academy link reports a click from that path under,
+or an empty string when the link stays off (``core/academy_banner.py`` owns the
 decision).
 """
 
@@ -10,16 +10,11 @@ from __future__ import annotations
 
 from django import template
 
-from core.academy_banner import academy_banner_utm_content, academy_guide_note_slug
+from core.academy_banner import academy_inline_utm_content
 
 register = template.Library()
 
 
 @register.simple_tag
-def academy_banner_for_path(path: str) -> str:
-    return academy_banner_utm_content(path) or ""
-
-
-@register.simple_tag
-def academy_guide_note_for_path(path: str) -> str:
-    return academy_guide_note_slug(path) or ""
+def academy_inline_for_path(path: str) -> str:
+    return academy_inline_utm_content(path) or ""
