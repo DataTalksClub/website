@@ -1,0 +1,43 @@
+{% load accessibility %}
+{% comment %}
+  The registration panel's anonymous state: the full form, reached only while
+  REGISTRATION_REQUIRES_ACCOUNT is off (the revert lever).  One state of
+  courses/_registration_panel.html.
+{% endcomment %}
+<div class="card registration-panel">
+  <h2 id="registration-form-heading">Register</h2>
+  {% comment %}
+    Reached only while REGISTRATION_REQUIRES_ACCOUNT is off — the
+    revert lever §8.3 asks for.  With the gate on, an anonymous
+    visitor is offered an account instead of this form.
+  {% endcomment %}
+  <p>
+    <a href="{% url 'login' %}?next={{ request.path }}">
+      Log in to use your account email
+    </a>
+  </p>
+  <form method="post" class="registration-form" data-registration-form>
+    {% csrf_token %}
+    <p class="registration-fineprint">
+      Fields marked
+      <span class="a11y-required" aria-hidden="true">*</span>
+      are required.
+    </p>
+    {% accessibility_error_summary form %}
+    {% for field in form %}
+      {% if field.field.widget.input_type == 'checkbox' %}
+        {% include "courses/_registration_consent.html" %}
+      {% else %}
+        {% include "courses/_registration_field.html" %}
+      {% endif %}
+    {% endfor %}
+    <div class="registration-actions">
+      <button
+        class="cta cta-primary registration-submit-button interactive-lift"
+        type="submit"
+        data-busy-label="Registering…"
+        data-registration-submit
+      >Register</button>
+    </div>
+  </form>
+</div>

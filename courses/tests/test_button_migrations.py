@@ -16,7 +16,7 @@ MIGRATED_TEMPLATES = (
     "courses/templates/courses/leaderboard.html",
     "courses/templates/courses/leaderboard_complaint.html",
     "courses/templates/courses/leaderboard_score_breakdown.html",
-    "courses/templates/courses/register.html",
+    "courses/templates/courses/_registration_hero_actions.html",
     "courses/templates/courses/user_wrapped.html",
     "courses/templates/courses/wrapped.html",
     "courses/templates/include/learning_in_public_links.html",
@@ -40,7 +40,8 @@ class SharedButtonMigrationTests(SimpleTestCase):
                 )
 
     def test_special_controls_keep_their_explicit_behavior_seams(self) -> None:
-        registration = read_template("courses/templates/courses/register.html")
+        # The anonymous form is a state include of the registration panel.
+        registration = read_template("courses/templates/courses/_registration_form.html")
         score_breakdown = read_template(
             "courses/templates/courses/leaderboard_score_breakdown.html"
         )
