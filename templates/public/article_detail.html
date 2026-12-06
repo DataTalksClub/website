@@ -142,17 +142,25 @@
         padding: var(--space-2);
       }
 
-      /* With its pixel size known, the figure's width is set to exactly what
+      /* With its pixel size known, the figure's box is set to exactly what
          the loaded picture would take -- its own width, the column, or the
          20rem height cap through its ratio, whichever is least -- so the box
          is reserved before the file arrives.  `width: auto` alone overrides
          the width/height attributes, and an unloaded screenshot collapsed to
-         nothing and pushed the text down when it landed. */
+         nothing and pushed the text down when it landed.  The box is sized as
+         a content box with the original's own ratio (--figure-chrome is the
+         soft border plus the light plate's padding, on both sides), so a
+         smaller WebP copy, whose rounded pixel height gives a slightly
+         different ratio, still lays out to the pixel like the original. */
       .article-body.prose-reading img[width][height] {
+        --figure-chrome: calc(2px + 2 * var(--space-2));
+        aspect-ratio: var(--figure-w) / var(--figure-h);
+        box-sizing: content-box;
+        max-height: calc(20rem - var(--figure-chrome));
         width: min(
-          100%,
+          calc(100% - var(--figure-chrome)),
           calc(var(--figure-w) * 1px),
-          calc(20rem * var(--figure-w) / var(--figure-h))
+          calc((20rem - var(--figure-chrome)) * var(--figure-w) / var(--figure-h))
         );
       }
 
