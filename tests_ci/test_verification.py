@@ -161,6 +161,7 @@ def test_single_app_plan_reruns_affected_closure_and_preserves_baseline_without_
         "management_api",
         "studio",
         "studio_courses",
+        "surveys",
     ]
     assert plan["components"]["django"]["disposition"] == "rerun"
     assert plan["components"]["quality"]["disposition"] == "rerun"
