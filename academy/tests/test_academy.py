@@ -167,6 +167,12 @@ class AcademyPageTests(TestCase):
                 # The site-wide Academy stripe would link the page to itself.
                 self.assertNotIn("data-academy-cta", body)
 
+    def test_landing_has_jam_challenge_meta_tag_in_head(self) -> None:
+        response = self.client.get("/academy/")
+        self.assertEqual(response.status_code, 200)
+        head = response.content.decode().split("</head>", 1)[0]
+        self.assertIn('<meta name="jam-challenge" content="jam-444e28b0f5">', head)
+
     def test_pages_carry_no_academy_bar_and_one_footer(self) -> None:
         # The Academy sub-nav bar was removed (owner, 2026-11-24): the site
         # masthead's Academy link and the pages' own links do the navigating.

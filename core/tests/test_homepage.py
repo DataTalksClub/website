@@ -226,6 +226,12 @@ class MainHomepageRoutingTests(TestCase):
                 self.assertContains(response, story.name)
                 self.assertContains(response, escape(story.attribution))
 
+    def test_jam_challenge_meta_tag_is_in_head(self) -> None:
+        response = self.client.get(reverse("home"))
+        self.assertEqual(response.status_code, 200)
+        head = response.content.decode().split("</head>", 1)[0]
+        self.assertIn('<meta name="jam-challenge" content="jam-444e28b0f5">', head)
+
     def test_root_uses_the_shared_course_platform_shell(self) -> None:
         # The catalogue and featured panel read ``courses.Course`` / ``courses.Cohort``,
         # so the families this asserts are built here rather than taken from
