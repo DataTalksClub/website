@@ -1,0 +1,24 @@
+{% comment %}
+  A new visitor submitted the one form: nothing is registered until the
+  emailed link is confirmed.  "Resend" sends a fresh link (rate-limited);
+  "Use a different address" brings the form back.
+{% endcomment %}
+<div class="registration-submitted" data-pending-new-visitor>
+  <p class="registration-note">
+    We sent a link to <strong>{{ registration_pending.email }}</strong>. Open it to finish
+    {% if registration_requires_approval %}your application for{% else %}registering for{% endif %}
+    {{ campaign.title }}. The link works for 7 days, on any device.
+  </p>
+  {% if registration_flash == "resent" %}
+    <p class="registration-note" role="status">We sent a fresh link. The old one no longer works.</p>
+  {% elif registration_flash == "resend_wait" %}
+    <p class="registration-note" role="status">Please wait a minute before asking for another email.</p>
+  {% endif %}
+  <p class="registration-note">Not there after a few minutes? Check spam.</p>
+  <form method="post" action="{{ registration_action }}" class="registration-handoff">
+    {% csrf_token %}
+    <input type="hidden" name="page" value="{{ registration_page_path }}">
+    <button class="cta cta-secondary interactive-lift" type="submit" name="action" value="resend">Resend the email</button>
+    <button class="registration-link-button" type="submit" name="action" value="change_email">Use a different address</button>
+  </form>
+</div>

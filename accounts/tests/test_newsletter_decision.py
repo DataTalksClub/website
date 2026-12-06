@@ -40,7 +40,9 @@ class HasNewsletterDecisionTests(TestCase):
         self.assertTrue(registration_asks_newsletter(user))
 
     def test_subscribed_is_a_decision(self):
-        self.assertTrue(has_newsletter_decision(_user("s@example.invalid", newsletter_subscribed=True)))
+        self.assertTrue(
+            has_newsletter_decision(_user("s@example.invalid", newsletter_subscribed=True))
+        )
 
     def test_pending_confirmation_is_a_decision(self):
         user = _user("p@example.invalid", newsletter_confirmation_sent_at=timezone.now())
@@ -57,7 +59,9 @@ class HasNewsletterDecisionTests(TestCase):
 
     def test_an_earlier_ticked_course_registration_is_a_decision(self):
         user = _user("c@example.invalid")
-        campaign = RegistrationCampaign.objects.create(slug="decided", title="Decided", is_active=True)
+        campaign = RegistrationCampaign.objects.create(
+            slug="decided", title="Decided", is_active=True
+        )
         CourseRegistration.objects.create(
             campaign=campaign, email="C@example.invalid", accepted_newsletter=True
         )

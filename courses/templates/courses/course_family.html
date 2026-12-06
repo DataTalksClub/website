@@ -667,6 +667,17 @@
           padding: var(--space-5);
         }
       }
+      {% if registration_section %}
+      /* The registration section (#register) and its states. */
+      {% include "courses/_registration_styles.html" %}
+      .course-register .registration-panel,
+      .course-register .registration-application {
+        max-width: var(--measure);
+      }
+      .course-register h2 {
+        scroll-margin-top: var(--space-6);
+      }
+      {% endif %}
 {% endblock %}
 
 {% block header_band_class %}
@@ -861,14 +872,13 @@
                     {% endfor %}
                   </dl>
                 {% endif %}
-                {% url 'registration_campaign' family_registration.campaign.slug as family_registration_url %}
                 <div class="featured-actions family-card-actions">
                   {% if registration_wall_blocked %}
                     {% include "courses/_registration_approval.html" with registration_campaign=family_registration.campaign %}
                   {% elif registration_cohort %}
-                    {% include "core/_button.html" with href=family_registration_url label="Register for the "|add:registration_cohort.identifier|add:" cohort" variant="primary" %}
+                    {% include "core/_button.html" with href=family_registration_href label="Register for the "|add:registration_cohort.identifier|add:" cohort" variant="primary" %}
                   {% else %}
-                    {% include "core/_button.html" with href=family_registration_url label="Register interest" variant="primary" %}
+                    {% include "core/_button.html" with href=family_registration_href label="Register interest" variant="primary" %}
                   {% endif %}
                 </div>
               </div>
@@ -1129,6 +1139,18 @@
         </section>
       {% endif %}
 
+      {% if registration_section %}
+        {% comment %}
+          The registration lives here (owner decision 2026-12-06): one section,
+          the last chapter before the signed-in editions list.  Every register
+          button on the page is an anchor to #register; the heading keeps the
+          id old links and emails use.
+        {% endcomment %}
+        <section id="register" class="family-chapter course-register" aria-labelledby="registration-form-heading">
+          {% include "courses/_registration_panel.html" %}
+        </section>
+      {% endif %}
+
       {% if is_authenticated and current_edition_row or is_authenticated and previous_edition_rows %}
         <section class="family-chapter family-editions" aria-labelledby="editions-heading">
           <div class="band-head">
@@ -1200,6 +1222,9 @@
 
 
 {% block page_scripts %}
+  {% if registration_section %}
+    {% include "courses/_registration_scripts.html" %}
+  {% endif %}
   <script>
     (function () {
       // The stories strip runs the home page's carousel contract: each button

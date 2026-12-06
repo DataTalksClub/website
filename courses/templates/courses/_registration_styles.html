@@ -1,0 +1,342 @@
+{% comment %}
+  The registration section's stylesheet: the panel card, its form fields,
+  consent rows, accessible error summary, the done state.  Both pages that
+  host the section (the course page and the standalone campaign page) carry
+  it inline in their page_styles block, like `_certificate_styles.html`.
+  Callers must include it inside a page_styles block.
+{% endcomment %}
+      /* The form itself: one card filling the page's column.  The campaign's
+         marketing copy is rendered markdown, so it is set in the shared prose
+         primitive rather than in a second body style of this page's own. */
+      .registration-panel {
+        align-self: start;
+        font-size: 1rem;
+        gap: var(--space-4);
+        padding: var(--space-5);
+      }
+
+      .registration-panel h2 {
+        font-size: 1.15rem;
+      }
+
+      .registration-form {
+        display: grid;
+        gap: var(--space-4);
+        margin: 0;
+      }
+
+      .registration-field-label {
+        color: var(--ink);
+        display: block;
+        font-size: 0.9rem;
+        font-weight: 700;
+        margin-bottom: var(--space-2);
+      }
+
+      /* The bound fields keep the widget classes
+         courses/views/registration_form.py gives them, so the system's
+         control treatment is attached to those classes here instead of
+         restyling the form in Python. */
+      .registration-form .form-control {
+        background: var(--card);
+        border: var(--border-field);
+        border-radius: var(--radius-control);
+        color: var(--ink);
+        font: inherit;
+        min-height: 2.75rem;
+        padding: var(--space-3) var(--space-3);
+        width: 100%;
+      }
+
+      .registration-form .form-control[disabled],
+      .registration-form .form-control[readonly] {
+        background: var(--sand);
+        color: var(--muted);
+      }
+
+      .registration-form textarea.form-control {
+        min-height: 7rem;
+      }
+
+      /* The consent checkbox: the system's square, drawn from the tokens, at
+         the 24px the target-size contract asks for. */
+      .checkbox-row {
+        align-items: start;
+        display: grid;
+        gap: var(--space-3);
+        grid-template-columns: 1.5rem minmax(0, 1fr);
+      }
+
+      .checkbox-row input[type="checkbox"] {
+        appearance: none;
+        background: var(--card);
+        border: var(--border-strong);
+        border-radius: var(--radius-sm);
+        cursor: pointer;
+        height: 1.5rem;
+        margin: 0;
+        position: relative;
+        width: 1.5rem;
+      }
+
+      .checkbox-row input[type="checkbox"]:checked {
+        background: var(--green);
+        border-color: var(--green);
+      }
+
+      .checkbox-row input[type="checkbox"]:checked::after {
+        border: solid var(--on-green);
+        border-width: 0 0.16rem 0.16rem 0;
+        content: "";
+        height: 0.6rem;
+        left: 0.38rem;
+        position: absolute;
+        top: 0.15rem;
+        transform: rotate(45deg);
+        width: 0.3rem;
+      }
+
+      /* The label's first line box is exactly as tall as the 1.5rem square beside
+         it, so the ``align-items: start`` row above aligns the box with the first
+         line of a consent sentence that wraps rather than with the top of the
+         wrapped block.  Pinning the line box here rather than nudging the input
+         with a margin keeps the alignment correct if the body line-height or this
+         label's size ever changes. */
+      .checkbox-label {
+        color: var(--ink);
+        font-size: 0.92rem;
+        font-weight: 600;
+        line-height: 1.5rem;
+      }
+
+      .checkbox-help {
+        color: var(--body-text);
+        font-size: 0.85rem;
+        margin-top: var(--space-2);
+      }
+
+      {% include "forms/_country_combobox_styles.html" %}
+
+      /* The shared accessible form primitives (core/templates/accessibility/)
+         carry these class names, and their stylesheet is one of the ones a
+         design system page deliberately does not load — so the summary, the
+         required mark and the field error are styled here instead.  The
+         system has no danger colour: an error is carried by its words on the
+         attention surface (--olive on --sand clears 4.5:1 in both themes),
+         never by colour alone. */
+      .a11y-error-summary {
+        background: var(--sand);
+        border: var(--border-soft);
+        border-radius: var(--radius-card);
+        color: var(--ink);
+        display: grid;
+        gap: var(--space-2);
+        padding: var(--space-4) var(--space-4);
+      }
+
+      .a11y-error-summary h2 {
+        font-size: 1.05rem;
+      }
+
+      .a11y-error-summary ul {
+        display: grid;
+        gap: var(--space-2);
+        list-style: disc;
+        padding-inline-start: var(--space-5);
+      }
+
+      .a11y-error-summary li {
+        display: list-item;
+      }
+
+      .a11y-required {
+        color: var(--olive);
+        font-weight: 800;
+      }
+
+      .a11y-help {
+        color: var(--body-text);
+        display: block;
+        font-size: 0.85rem;
+        margin-top: var(--space-2);
+      }
+
+      .a11y-error {
+        color: var(--olive);
+        display: block;
+        font-size: 0.85rem;
+        font-weight: 700;
+        margin-top: var(--space-2);
+      }
+
+      .registration-fineprint {
+        color: var(--body-text);
+        font-size: 0.85rem;
+      }
+
+      /* ------------------------------------------------------------------ *
+       * The signed-in "One final step" card and the signed-out gate
+       * (`_docs/design/specs/signed-in-home.md` §8.2, §8.3).  Both are built
+       * out of the shared primitives — card, row-list/list-row, row-fold, cta,
+       * band-link — so the only rules here are the ones a *facts* list needs
+       * that an index list does not: a label rail and a description list whose
+       * values do not carry the browser's default indent.
+       * ------------------------------------------------------------------ */
+
+      .fact-rows {
+        margin: 0;
+      }
+
+      .fact-rows .list-row {
+        --row-cols: 6rem minmax(0, 1fr);
+      }
+
+      .fact-value {
+        color: var(--ink);
+        margin: 0;
+        /* An email address is one long unbreakable token: it wraps inside the
+           measure rather than pushing the card sideways, exactly as the
+           already-registered note does. */
+        overflow-wrap: anywhere;
+      }
+
+      .registration-missing,
+      .registration-about,
+      .registration-fold-fields {
+        display: grid;
+        gap: var(--space-4);
+      }
+
+      .registration-fold-fields {
+        padding-bottom: var(--space-4);
+      }
+
+      .registration-gate-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-3);
+      }
+
+      /* The gate's sign-in provider stack (production, where the providers
+         create the account): the entrance pages' one-decision column. */
+      .registration-provider-choices {
+        display: grid;
+        gap: var(--space-3);
+        max-width: 24rem;
+      }
+
+      .registration-provider-choices .provider-choice {
+        gap: var(--space-2);
+        width: 100%;
+      }
+
+      .registration-provider-choices .provider-mark {
+        flex: none;
+        height: 1.25rem;
+        width: 1.25rem;
+      }
+
+      .registration-handoff {
+        align-items: center;
+        border-top: var(--seam);
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-4);
+        padding-top: var(--space-5);
+      }
+
+      .registration-actions {
+        border-top: var(--seam);
+        padding-top: var(--space-5);
+      }
+
+      /* The page's script disables the button until the form is valid, exactly
+         as the adopted page did; the state is drawn on the attention surface
+         (--olive on --sand) rather than by dimming the green. */
+      .registration-submit-button[disabled] {
+        background: var(--sand);
+        border-color: var(--line-soft);
+        box-shadow: none;
+        color: var(--olive);
+        cursor: not-allowed;
+      }
+
+      .registration-submitted {
+        margin: 0;
+      }
+
+      .registration-submitted h2 {
+        font-size: 1.15rem;
+      }
+
+      /* The state line is a statement, not a section, so it keeps the weight
+         it had rather than becoming a heading in the page's outline. */
+      .registration-state-title {
+        color: var(--ink);
+        font-size: 1.05rem;
+        font-weight: 800;
+      }
+
+      .registration-note {
+        color: var(--body-text);
+        font-size: 0.95rem;
+        /* The note prints an email address, and an address is one long
+           unbreakable token: at WCAG 1.4.12's letter and word spacing the
+           synthetic addresses pushed the card, the band and the page 25 CSS px
+           sideways at 320px, so the token wraps inside the measure instead. */
+        overflow-wrap: anywhere;
+      }
+
+      /* The application callout, the state sentence and the notes. */
+      .registration-application {
+        margin-bottom: var(--space-5);
+      }
+
+      .registration-band-more {
+        margin-top: var(--space-4);
+      }
+
+      .registration-also-open {
+        border-top: var(--seam);
+        margin-top: var(--space-5);
+        padding-top: var(--space-4);
+      }
+
+      .registration-summary-edit summary {
+        cursor: pointer;
+        font-weight: 600;
+      }
+
+      .registration-summary-edit[open] .registration-fold-fields {
+        margin-top: var(--space-3);
+      }
+
+      .registration-link-button {
+        background: none;
+        border: 0;
+        color: var(--ink);
+        cursor: pointer;
+        font: inherit;
+        font-weight: 600;
+        padding: 0;
+        text-decoration: underline;
+      }
+
+      .registration-divider {
+        color: var(--body-text);
+        font-size: 0.9rem;
+        margin: 0;
+      }
+
+      @media (max-width: 47.99rem) {
+        /* Reshape on a phone: the panel gives up its inset and the submit
+           button takes the full width. */
+        .registration-panel {
+          padding: var(--space-4);
+        }
+
+        .registration-actions .cta {
+          width: 100%;
+        }
+      }
+

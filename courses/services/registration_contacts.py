@@ -61,12 +61,16 @@ def sync_registration_to_relay(registration_id: int) -> None:
         pk=registration_id
     )
     # Imports never enqueue this job; replay must not invent newsletter consent.
-    # A member who was already subscribed is not asked again at registration
-    # (``has_newsletter_decision``), so their standing subscription stands in
-    # for the box: the push only adds the course tags to an address that is
-    # already subscribed, and never resubscribes anyone who said no.
-    already_subscribed = registration.user is not None and registration.user.newsletter_subscribed
-    if not (registration.accepted_newsletter or already_subscribed):
+    # A registration with an account follows the account's newsletter state:
+    # a member who was already subscribed is not asked again
+    # (``has_newsletter_decision``) and still gets the course tags, while a box
+    # ticked at registration is only an opt-in until the account's own
+    # confirmation click (owner rule 2026-12-06) -- that click pushes it.
+    # Nobody who said no is ever resubscribed.
+    if registration.user is not None:
+        if not registration.user.newsletter_subscribed:
+            return
+    elif not registration.accepted_newsletter:
         return
     tags = []
     if registration.course is not None:

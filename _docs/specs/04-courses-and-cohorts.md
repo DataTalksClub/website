@@ -194,6 +194,31 @@ shared graph (above) is referenced, never duplicated, by a duplicate cohort.
   `accounts.MemberProfile`. The resumable flow is account ownership, shared profile, a
   course-specific step, then confirmation; no anonymous `CourseRegistration` is created before
   verification.
+- **Registration flow (owner decision 2026-12-06).** Registration lives on the course page
+  `/courses/<slug>` (`#register`); `/courses/register/<campaign>/` answers GET with a 301 there.
+  - A person without an account fills one form: email (or Google/GitHub/Slack), the profile
+    (name, country, role, optional company), the course's questions on an application course,
+    and the newsletter box. The answers wait in a `PendingCourseRegistration` (no account and no
+    `CourseRegistration` yet); the emailed link carries only an opaque token, works on any
+    device, and opens a page with one explicit "Confirm and register" / "Confirm and apply"
+    button so mail scanners cannot complete it. That click creates the account (signed in on
+    that device) and the confirmed registration, or adds the registration to an existing
+    account with that address without signing anyone in. Email confirmation stays mandatory
+    for everyone.
+  - A member is asked only what was never asked before: missing profile fields, the course's
+    questions, and the newsletter box only when the account has no recorded newsletter
+    decision. When a profile field is missing or the profile was last confirmed more than
+    `LEARNER_PROFILE_CONFIRMATION_MAX_AGE_DAYS` ago, the same card shows "Is this still
+    correct?" with the stored name, country and role; submitting confirms them.
+  - A repeat submit returns the registered state, never an error.
+  - A registration confirmed at creation sends one "you're registered" (`course-registered`)
+    email; an unverified account address still gets the confirmation email.
+  - Newsletter: a ticked box is an opt-in our own confirmation click must confirm. The new
+    visitor's confirm click confirms both; a member gets the `newsletter-confirm` email
+    (an email + password account already clicked its verification link). The box is
+    **required** for an undecided member per the 2026-09-02 owner ruling
+    (`signed-in-home.md` §8.4); this contradicts "never required" below and is one switch
+    (`UNDECIDED_REGISTRATION_CONSENT_REQUIRED`).
 - The course-specific step identifies the course/cohort/campaign, reuses shared profile values
   without asking again, and collects only an optional course goal/comment of at most 1,000
   characters, a versioned course-registration privacy acknowledgement, and a separate optional

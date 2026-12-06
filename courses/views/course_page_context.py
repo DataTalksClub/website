@@ -705,6 +705,11 @@ def course_family_page_context(family: Course, user) -> dict:
         "current_edition_row": current_edition_row,
         "previous_edition_rows": previous_edition_rows,
         "family_registration": registration,
+        "family_registration_href": (
+            reverse("registration_campaign", args=[registration.campaign.slug])
+            if registration.campaign is not None
+            else ""
+        ),
         "registration_cohort": registration_cohort,
         "registration_specs": family_registration_specs(
             registration_cohort,

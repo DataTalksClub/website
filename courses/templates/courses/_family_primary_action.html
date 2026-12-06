@@ -14,15 +14,13 @@
   {% include "core/_button.html" with href=family_action_url label="Continue in the "|add:enrolled_cohort.identifier|add:" cohort" variant="primary" %}
 {% elif registration_wall_blocked %}
   {% if registration_wall_status != "pending" and registration_wall_status != "rejected" %}
-    {% url 'registration_campaign' family_registration.campaign.slug as family_action_url %}
-    {% include "core/_button.html" with href=family_action_url label="Apply for this course" variant="primary" %}
+    {% include "core/_button.html" with href=family_registration_href label="Apply for this course" variant="primary" %}
   {% endif %}
 {% elif family_registration %}
-  {% url 'registration_campaign' family_registration.campaign.slug as family_action_url %}
   {% if registration_cohort %}
-    {% include "core/_button.html" with href=family_action_url label="Register for the "|add:registration_cohort.identifier|add:" cohort" variant="primary" %}
+    {% include "core/_button.html" with href=family_registration_href label="Register for the "|add:registration_cohort.identifier|add:" cohort" variant="primary" %}
   {% else %}
-    {% include "core/_button.html" with href=family_action_url label="Register interest" variant="primary" %}
+    {% include "core/_button.html" with href=family_registration_href label="Register interest" variant="primary" %}
   {% endif %}
 {% elif enroll_cohort %}
   {% url 'cohort_enrollment' course_family.slug enroll_cohort.identifier as family_action_url %}

@@ -1,0 +1,15 @@
+---
+name: You're registered for a course
+subject: "Your registration for {{ course_title }}"
+optional_context: [start_date]
+---
+
+Hi {{ user_name }},
+
+{% if requires_approval %}Thanks, your application for **{{ course_title }}** is in. We review every
+application and will email you once it is reviewed; submitting does not reserve a seat.
+{% else %}You're registered for **{{ course_title }}**.{% if start_date %} It starts on {{ start_date }}.{% endif %}
+{% endif %}
+[Open the course]({{ course_url }})
+
+— {{ site_name }}

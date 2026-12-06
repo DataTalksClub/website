@@ -62,6 +62,16 @@ def course_family_view(request: HttpRequest, course_slug: str) -> HttpResponse:
         # links are generated from the family/identifier route below.
         return course_view(request, course_slug)
     context = course_family_page_context(family, request.user)
+    campaign = context["family_registration"].campaign
+    if campaign is not None and not context.get("enrolled_cohort"):
+        # The course page hosts the registration (owner decision 2026-12-06):
+        # its ``#register`` section shows the visitor's state, and its forms
+        # post to the campaign URL, which redirects back here.
+        from courses.views.registration_panel import registration_panel_context
+
+        context.update(registration_panel_context(request, campaign, page_path=request.path))
+        context["registration_section"] = True
+        context["family_registration_href"] = "#register"
     return render(
         request,
         "courses/course_family.html",

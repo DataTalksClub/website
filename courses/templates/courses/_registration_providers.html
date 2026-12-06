@@ -1,0 +1,8 @@
+{% comment %}
+  The new visitor's provider buttons (`registration_providers_fragment_view`):
+  fetched into the course page's #register section so the page itself
+  carries no CSRF token and stays in the anonymous page cache.
+{% endcomment %}
+{% if registration_providers %}
+  {% include "account/_social_provider_choices.html" with provider_list=registration_providers provider_url_mode="provided" provider_container_class="registration-provider-choices" %}
+{% endif %}

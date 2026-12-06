@@ -1,11 +1,13 @@
 # Cross-sell after registration
 
-After someone registers on a campaign page (`/courses/register/<slug>/`), the
-success panel and the confirmation email suggest up to three other open
-courses. One-click rows register the visitor for a suggested course with the
-same details, with no new form to fill in. Code:
-`courses/services/cross_sell.py`; panel:
-`courses/templates/courses/_registration_cross_sell.html`.
+After someone registers on a course page (`/courses/<family>#register`), the
+registered state and the confirmation email suggest other open courses. The
+registered state shows them as one quiet line of links, "Also open for
+registration: …", limited to courses with an open, non-application
+registration and a real start date; there are no checkboxes, no per-row
+Register buttons and no bulk action any more (owner decision 2026-12-06: the
+old panel was "huge and confusing"). Code: `courses/services/cross_sell.py`;
+line: `courses/templates/courses/_registration_done.html`.
 
 ## Relevance rule
 
@@ -41,29 +43,17 @@ been curated yet.
   - `CROSS_SELL_MAX_SUGGESTIONS` (int, default 3).
   - `CROSS_SELL_EXCLUDED_CAMPAIGNS` (comma-separated slugs).
 
-## One-click registration
+## One-click registrations made earlier
 
-`POST /courses/register/<slug>/also/` registers the visitor for the
-suggestions they picked. It takes either `campaign=<slug>` (the per-row
-button) or `campaigns=<slug>` repeated (the checkbox list).
+The success panel used to register a visitor for picked suggestions in one
+click (`POST /courses/register/<slug>/also/`, removed with the panel). The
+rows it made still exist (`source="xsell"`, `referred_by` = the source
+registration), so two helpers stay:
 
-- **Source registration.** It reuses the visitor's own registration on
-  `<slug>`: the signed-in account's, or, when the sign-in gate is off, the
-  one stored in the session.
-- **Fields copied:** name, email, company, country, region, role, years of
-  experience, newsletter consent.
-- **Never copied:** course-specific consents and application answers.
-- **Validation.** Only slugs from the freshly recomputed one-click suggestions
-  are honoured. Repeat posts are no-ops because of the unique
-  campaign+email constraint.
-- **Application campaigns** (`requires_approval`, or a cohort that requires
-  registration approval) are never auto-registered. Their row links to the
-  campaign's own form instead.
-- **Confirmation.** A copy of a confirmed registration is confirmed at once,
-  since the address is already proven. A copy of an unconfirmed one gets no
-  email of its own: the source's confirmation link confirms it too
-  (`cascade_confirmation`). "Wrong email? Fix it" moves unconfirmed copies to
-  the corrected address. Deleting the source deletes its unconfirmed copies.
+- `cascade_confirmation`: the source's confirmation link also confirms its
+  unconfirmed one-click copies.
+- `follow_email_fix`: "Wrong email? Fix it" moves unconfirmed copies to the
+  corrected address. Deleting the source deletes its unconfirmed copies.
 
 ## Tracking and conversion
 
@@ -72,22 +62,22 @@ button) or `campaigns=<slug>` repeated (the checkbox list).
 | source | meaning |
 | --- | --- |
 | (empty) | the plain registration form |
-| `xsell` | one-click from the success panel (`referred_by` = the source registration) |
-| `xsell-link` | registered after following an *Apply* link on the success panel (`?src=xsell`) |
+| `xsell` | one-click from the old success panel (historical rows only; `referred_by` = the source registration) |
+| `xsell-link` | registered after following an "Also open for registration" link (`?src=xsell`; the campaign URL counts the click, then 301s to the course page) |
 | `xsell-email` | registered after following a link in the confirmation email (`?src=xsell-email`) |
 
 The funnel is recorded through `record_event`. Event properties contain slugs
 and ids only, never email addresses.
 
-- `cross_sell.impression`: each render of the block. Properties:
+- `cross_sell.impression`: each render of the "Also open" line. Properties:
   `from_campaign` and the comma-separated `suggested` slugs.
 - `cross_sell.click`: each campaign page visit with a recognised `src`.
-- `cross_sell.registered`: one per one-click registration.
+- `cross_sell.registered`: historical; nothing records it any more.
 
 **Measuring conversion.**
 
 - Registrations per source: filter by *source* in the admin, or run
   `CourseRegistration.objects.values("source", "campaign__slug").annotate(n=Count("id"))`.
-- One-click conversion = `cross_sell.registered` ÷ `cross_sell.impression`.
+- Link click-through = `cross_sell.click` ÷ `cross_sell.impression`.
 - Link conversion = registrations with source `xsell-link`/`xsell-email` ÷
   `cross_sell.click`.

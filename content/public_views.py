@@ -917,8 +917,14 @@ def event_register(request: HttpRequest, event_id: str, slug: str) -> HttpRespon
     newsletter_consent: bool | None = True if consent_required else None
     consent_version = settings.EVENT_NEWSLETTER_CONSENT_VERSION if consent_required else ""
     if account is not None and consent_required:
-        account.newsletter_subscribed = True
-        account.save(update_fields=["newsletter_subscribed"])
+        # Owner rule (2026-12-06): a ticked box is an opt-in that our own
+        # confirmation click must confirm, also for a provider-verified
+        # account -- the account gets the newsletter-confirm email (an email +
+        # password account already clicked its verification link and is
+        # active at once).  Never subscribed directly here.
+        from accounts.services.newsletter_consent import record_signup_email_choice
+
+        record_signup_email_choice(account, subscribe=True, source="event registration")
 
     company = str(request.POST.get("company") or "").strip()[:200]
     config = EventOperatorConfig.objects.filter(event=identity).first()

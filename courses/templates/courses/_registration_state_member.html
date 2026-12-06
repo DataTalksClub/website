@@ -1,0 +1,92 @@
+{% load accessibility %}
+{% comment %}
+  A signed-in member (owner decision 2026-12-06).
+
+  * Profile complete and confirmed within
+    LEARNER_PROFILE_CONFIRMATION_MAX_AGE_DAYS: one click -- name and email as
+    text, the course's questions if it asks any, the newsletter box only when
+    the member never answered it.
+  * A required detail missing, or the profile due for review: only the
+    missing fields, then "Is this still correct?" with the stored name,
+    country and role (an "Edit" fold opens them).  Submitting confirms them:
+    the profile is written back and its confirmation date stamped.
+
+  Email is never editable here; the escape hatch is to log out.
+{% endcomment %}
+<form method="post" action="{{ registration_action }}" class="registration-form" data-registration-form>
+  {% csrf_token %}
+  <input type="hidden" name="page" value="{{ registration_page_path }}">
+  {% accessibility_error_summary form %}
+  {% if profile_review %}
+    {% if profile_missing_fields %}
+      <div class="registration-about" data-registration-missing>
+        <p class="registration-state-title">A few details we don't have yet</p>
+        {% for field in profile_missing_fields %}
+          {% include "courses/_registration_field.html" %}
+        {% endfor %}
+      </div>
+    {% endif %}
+    {% if profile_confirm_fields %}
+      <div class="registration-about" data-registration-confirm>
+        <p class="registration-state-title">Is this still correct?</p>
+        <dl class="row-list fact-rows" data-registration-profile>
+          {% for field in profile_confirm_fields %}
+            <div class="list-row">
+              <dt>{{ field.label }}</dt>
+              <dd class="fact-value">{% if field.name == "name" %}{{ profile_identity.name }}{% elif field.name == "country" %}{{ profile_identity.country }}{% else %}{{ profile_identity.role }}{% endif %}</dd>
+            </div>
+          {% endfor %}
+        </dl>
+        <details class="registration-summary-edit"{% if form.errors %} open{% endif %}>
+          <summary>Edit</summary>
+          <div class="registration-fold-fields">
+            {% for field in profile_confirm_fields %}
+              {% include "courses/_registration_field.html" %}
+            {% endfor %}
+          </div>
+        </details>
+      </div>
+    {% endif %}
+  {% endif %}
+  {% if registration_questions %}
+    <div class="registration-about" data-registration-questions>
+      <p class="registration-state-title">Questions for this course</p>
+      <p class="registration-fineprint">
+        Fields marked <span class="a11y-required" aria-hidden="true">*</span> are required.
+      </p>
+      {% for field in registration_questions %}
+        {% if field.name != "accepted_nebius_sharing" %}
+          {% if field.field.widget.input_type == 'checkbox' %}
+            {% include "courses/_registration_consent.html" %}
+          {% else %}
+            {% include "courses/_registration_field.html" %}
+          {% endif %}
+        {% endif %}
+      {% endfor %}
+    </div>
+  {% endif %}
+  {% if form.ukraine_region %}
+    {% if profile_identity.country|lower == "ukraine" or profile_review %}
+      {% include "courses/_registration_field.html" with field=form.ukraine_region %}
+    {% endif %}
+  {% endif %}
+  {% if form.accepted_newsletter %}
+    {% include "courses/_registration_consent.html" with field=form.accepted_newsletter %}
+  {% endif %}
+  {% if form.accepted_nebius_sharing %}
+    {% include "courses/_registration_consent.html" with field=form.accepted_nebius_sharing %}
+  {% endif %}
+  <p class="registration-fineprint" data-registration-identity>
+    {% if registration_requires_approval %}Applying{% else %}Registering{% endif %} as
+    {% if profile_identity.name and not profile_review %}{{ profile_identity.name }}, {% endif %}<span id="{{ form.email.id_for_label }}" tabindex="-1">{{ profile_identity.email }}</span>.
+    Not you? <a href="{{ registration_logout_url }}">Log out</a>
+  </p>
+  <div class="registration-actions">
+    <button
+      class="cta cta-primary registration-submit-button interactive-lift"
+      type="submit"
+      data-busy-label="{% if registration_requires_approval %}Sending…{% else %}Registering…{% endif %}"
+      data-registration-submit
+    >{% if profile_review %}{% if registration_requires_approval %}Yes, send my application{% else %}Yes, register me{% endif %}{% elif registration_requires_approval %}Send application{% else %}Register{% endif %}</button>
+  </div>
+</form>

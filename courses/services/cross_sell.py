@@ -10,13 +10,15 @@ candidate; each group is ordered by cohort start date (soonest first, no
 date last) and then by slug, and the first ``CROSS_SELL_MAX_SUGGESTIONS``
 win.
 
-``register_suggested`` turns a just-submitted registration into extra
-registrations for chosen suggestions without asking for any data again.
+The registered state of the course page lists them as links ("Also open
+for registration"); the confirmation email lists them too.  One-click
+registrations made by the old success panel (``source="xsell"``,
+``referred_by``) still exist, so ``cascade_confirmation`` and
+``follow_email_fix`` keep serving them.
 """
 
 from dataclasses import dataclass
 from datetime import date
-from functools import partial
 from urllib.parse import urlencode
 
 from django.conf import settings
@@ -28,25 +30,12 @@ from django.utils import timezone
 from course_management.mail_payloads import normalized_email, normalized_user_email
 from course_management.observability import record_event
 from courses.models.cohort import CourseRegistration, Enrollment, RegistrationCampaign
-from courses.services.registration_contacts import queue_registration_contacts
 
 SOURCE_ONE_CLICK = "xsell"
 SOURCE_LINK = "xsell-link"
 SOURCE_EMAIL = "xsell-email"
 LINK_SOURCES = {"xsell": SOURCE_LINK, "xsell-email": SOURCE_EMAIL}
 SESSION_SOURCE_KEY = "cross_sell_source"
-SESSION_FLASH_KEY = "cross_sell_registered"
-
-COPIED_FIELDS = (
-    "name",
-    "email",
-    "company_name",
-    "country",
-    "region",
-    "role",
-    "years_experience",
-    "accepted_newsletter",
-)
 
 
 @dataclass(frozen=True)
@@ -214,51 +203,6 @@ def pop_link_source(request, campaign) -> str:
     if source:
         request.session[SESSION_SOURCE_KEY] = pending
     return source
-
-
-def register_suggested(source_registration, campaigns, request=None):
-    """Create registrations for ``campaigns`` copied from the source.
-
-    No confirmation email is sent: a copy of a confirmed registration is
-    confirmed at once (the address is already proven), and an unconfirmed
-    one is confirmed by the source's own link (``cascade_confirmation``).
-    Returns the created registrations; duplicates are skipped.
-    """
-
-    created = []
-    now = timezone.now()
-    for campaign in campaigns:
-        values = {field: getattr(source_registration, field) for field in COPIED_FIELDS}
-        registration = CourseRegistration(
-            campaign=campaign,
-            course=campaign.current_course,
-            user=source_registration.user,
-            source=SOURCE_ONE_CLICK,
-            referred_by=source_registration,
-            status=CourseRegistration.Status.APPROVED,
-            email_confirmed=source_registration.email_confirmed,
-            email_confirmation_confirmed_at=now if source_registration.email_confirmed else None,
-            **values,
-        )
-        try:
-            with transaction.atomic():
-                registration.save()
-        except IntegrityError:
-            continue
-        transaction.on_commit(partial(queue_registration_contacts, registration.pk))
-        created.append(registration)
-        record_event(
-            "cross_sell.registered",
-            request=request,
-            user=getattr(request, "user", None) if request is not None else None,
-            properties={
-                "campaign": campaign.slug,
-                "from_campaign": source_registration.campaign.slug,
-                "registration_id": registration.pk,
-                "referred_by_id": source_registration.pk,
-            },
-        )
-    return created
 
 
 def cascade_confirmation(registration, now=None) -> int:

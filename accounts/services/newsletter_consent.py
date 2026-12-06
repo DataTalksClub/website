@@ -144,6 +144,18 @@ def record_signup_email_choice(
     return newsletter_state(user)
 
 
+def record_confirmed_consent(user, *, source: str, now=None) -> None:
+    """Activate a subscription whose address an emailed click just proved.
+
+    Used when the click that confirms a course registration also confirms
+    the newsletter box ticked on the same form.
+    """
+
+    _activate(user, now or timezone.now(), source)
+    user.save(update_fields=list(_FIELDS))
+    _push_if_active(user)
+
+
 def _push_if_active(user) -> None:
     from accounts.services.newsletter_relay import queue_account_consent
 
