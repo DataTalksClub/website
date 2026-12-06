@@ -52,7 +52,8 @@ upstream fallback.
 `/academy/` and the program, sessions, Bildungsgutschein, FAQ, privacy and
 Impressum pages are the sitemap pages (`/academy/sitemap.xml`, mirrored at
 `/sitemaps/academy.xml` and listed in the main sitemap index).
-`/academy/confirm/` and `/academy/sessions/materials/` are `noindex`.  The
+`/academy/sessions/materials/` (the recording form) is a sitemap page too; only
+`/academy/confirm/` is `noindex`, and so is any query-string variant of a page.  The
 calendars `/academy/sessions/<session-id>.ics` and
 `/academy/sessions/<calendar_slug>.ics` (all sessions) are generated from the
 sessions page; their output matches the retired Astro generator byte for byte.
@@ -125,7 +126,7 @@ counts only):
 On production run both through `deploy/oneoff.sh run` (data-ingest.md §1).
 
 Measurement is the site's shared consent-gated Umami pageview only.  The
-confirmation and materials routes never load the tracker, so a token never
+confirmation route never loads the tracker, so a token never
 reaches analytics.  Browser tests route the endpoints for the request-contract
 checks and post to the real one once (`playwright_tests/test_academy.py`).  The
 rows are in Django admin (read-only).  The confirmed requests the retired

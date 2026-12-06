@@ -33,6 +33,7 @@ SITEMAP_PAGES = (
     "/academy/ai-engineering/",
     "/academy/guides/",
     "/academy/sessions/",
+    "/academy/sessions/materials/",
     "/academy/bildungsgutschein/",
     "/academy/faq/",
     "/academy/privacy/",
@@ -40,7 +41,7 @@ SITEMAP_PAGES = (
     "/academy/guides/synthetic/",
     "/academy/sessions/recap/",
 )
-ALL_PAGES = (*SITEMAP_PAGES, "/academy/confirm/", "/academy/sessions/materials/")
+ALL_PAGES = (*SITEMAP_PAGES, "/academy/confirm/")
 #: The public overview PDFs, in the sitemap after the pages: AI Engineering
 #: first, each program's English file before its German one.
 OVERVIEW_PDFS = (
@@ -889,7 +890,6 @@ class AcademyPageTests(TestCase):
         for path in (
             "/academy/confirm/",
             "/academy/confirm/?token=opaque-test-token",
-            "/academy/sessions/materials/",
             "/academy/sessions/materials/?session=1",
             # A campaign link is served, never shared: its canonical is the clean page.
             "/academy/?utm_source=newsletter",
@@ -908,7 +908,7 @@ class AcademyPageTests(TestCase):
         response = self.client.get("/academy/confirm/?token=opaque-test-token")
         self.assertIn("no-store", response["Cache-Control"])
         self.assertIn("private", response["Cache-Control"])
-        materials = self.client.get("/academy/sessions/materials/")
+        materials = self.client.get("/academy/sessions/materials/?session=1")
         self.assertIn("private", materials["Cache-Control"])
         self.assertNotContains(response, "opaque-test-token")
         # The forms post to this site, so the site's own policy is the whole policy.
@@ -929,7 +929,6 @@ class AcademyPageTests(TestCase):
         for path in SITEMAP_PAGES:
             self.assertTrue(umami_public_path(path), path)
         self.assertFalse(umami_public_path("/academy/confirm/"))
-        self.assertFalse(umami_public_path("/academy/sessions/materials/"))
         self.assertTrue(umami_public_path("/academy/guides/synthetic-guide/"))
         home = self.client.get("/academy/", HTTP_HOST="datatalks.club")
         self.assertContains(home, 'data-umami-page-path="/academy/"')

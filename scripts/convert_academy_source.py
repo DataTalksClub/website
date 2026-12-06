@@ -699,7 +699,7 @@ def build_export(source: Source) -> dict[str, Any]:
             "title": qr["metaTitle"],
             "description": qr["metaDescription"],
             "og_image": "images/academy/og/sessions.png",
-            "noindex": True,
+            "sitemap": 4,
             "heading": qr["heading"],
             "text": qr["text"],
             "button": qr["button"],

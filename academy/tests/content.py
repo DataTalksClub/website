@@ -488,7 +488,7 @@ PAGES: dict[str, tuple[dict[str, Any], str]] = {
             "title": "Synthetic materials title",
             "description": "Synthetic materials description.",
             "og_image": "images/academy/og/sessions.png",
-            "noindex": True,
+            "sitemap": 4,
             "heading": "Synthetic get the recording",
             "text": "Synthetic materials text.",
             "button": "Synthetic send recording",
