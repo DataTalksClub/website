@@ -30,8 +30,8 @@ page writes one tag in its `<head>`, before its own `<style>`:
 </style>
 ```
 
-The tag (`core/templatetags/design_system.py`) emits a preload for the Quicksand
-cut, the `<link rel="stylesheet">` for `core/css/design-system.css`, and then each
+The tag (`core/templatetags/design_system.py`) emits the `<link rel="stylesheet">`
+for `core/css/design-system.css` and then each
 requested feature sheet **in the fixed `FEATURE_STYLESHEETS` order**, so the cascade
 between sheets never depends on how a template lists them. A page loads a feature
 sheet only if it draws that feature; an unknown name is a template error.
@@ -43,9 +43,13 @@ sheet only if it draws that feature; an unknown name is a template error.
   (`Cache-Control: max-age=315360000, immutable` from WhiteNoise), and the HTML of
   the Data Engineering Zoomcamp article fell from 70 KB to 22 KB gzipped. The
   measured comparison with full inline and with a critical-inline subset is in the
-  DTC-ZOOMCAMP-PERF evidence README; linked measured best on repeat visits and as
-  well as inline on a cold first visit, without the critical subset's cascade and
-  maintenance cost.
+  DTC-ZOOMCAMP-PERF evidence README: linked is clearly best on repeat visits (a
+  throttled phone paints the article in ~0.35 s instead of ~0.75 s and transfers
+  27 KB instead of 510 KB) and within ~0.1-0.2 s of full inline on a cold first
+  visit; a critical-inline subset painted a cold phone visit faster still, but
+  needs a per-template critical-CSS build and re-applies the whole sheet after
+  load, so it is not used. Do not add a font preload: measured, it competed with
+  this render-blocking sheet on a slow connection and delayed the first paint.
 - **Comments are free.** `core.staticfiles.MinifiedCssManifestStaticFilesStorage`
   strips comments and collapses whitespace in `core/css/*.css` at `collectstatic`
   time, before the manifest hash — so write the *why* beside every rule; it costs
@@ -224,7 +228,7 @@ Quicksand face itself and its **metric-matched fallback**, `"Quicksand Fallback"
 two `local()` faces over Arial / Liberation Sans / Arimo (regular and bold) with
 `size-adjust` 106.4% / 102% and Quicksand's ascent/descent (1000/250), limited by
 `unicode-range` to exactly the Quicksand cut's character map. It stands in until
-the woff2 arrives (the `{% design_system_css %}` tag preloads it), so the swap
+the woff2 arrives, so the swap
 redraws letters without moving them: the article heading's 0.096 layout shift on a
 throttled phone is gone. A glyph the cut lacks (an arrow, a non-Latin script)
 still falls through to the system faces, as before.

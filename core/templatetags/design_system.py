@@ -4,13 +4,15 @@ Every page writes ``{% design_system_css %}`` (plus the feature sheets it uses,
 ``{% design_system_css "prose" %}``) in its ``<head>``, before its own inline
 ``<style>``.  The tag emits:
 
-1. a preload for the self-hosted Quicksand cut, so the font request starts as
-   soon as the head is parsed instead of after the stylesheet is downloaded and
-   the first layout asks for it (it is the swap that used to move the article
-   heading -- see the metric-matched fallback face in design-system.css);
-2. the shared ``core/css/design-system.css``;
-3. each requested feature sheet, always in ``FEATURE_STYLESHEETS`` order, so the
+1. the shared ``core/css/design-system.css``;
+2. each requested feature sheet, always in ``FEATURE_STYLESHEETS`` order, so the
    cascade between sheets never depends on how a template lists them.
+
+It deliberately does not preload the Quicksand woff2.  A preload was measured
+(DTC-ZOOMCAMP-PERF): on a throttled phone it competed with the render-blocking
+sheet for the connection and delayed the first paint by ~0.3-0.5 s, while the
+layout shift it was meant to prevent is already gone -- the metric-matched
+"Quicksand Fallback" face in design-system.css swaps without moving text.
 
 The files are hashed and immutable (the manifest storage in core/staticfiles.py),
 so a visitor downloads each once and every later page reads it from the cache.
@@ -20,13 +22,12 @@ from __future__ import annotations
 
 from django import template
 from django.templatetags.static import static
-from django.utils.html import format_html, format_html_join
+from django.utils.html import format_html_join
 from django.utils.safestring import SafeString
 
 register = template.Library()
 
 CORE_STYLESHEET = "core/css/design-system.css"
-FONT_PRELOAD = "core/fonts/quicksand-latin-var.woff2"
 
 #: Feature sheets, in cascade order.  Each loads only on the pages that ask for it:
 #: graph -- the wiki hub and /wiki/graph; graph-explorer -- the wiki hub (its node
@@ -58,15 +59,10 @@ def stylesheet_paths(features: tuple[str, ...] = ()) -> list[str]:
 
 @register.simple_tag
 def design_system_css(*features: str) -> SafeString:
-    """Render the font preload and the stylesheet links for ``features``."""
+    """Render the stylesheet links for ``features``."""
 
-    preload = format_html(
-        '<link rel="preload" href="{}" as="font" type="font/woff2" crossorigin>',
-        static(FONT_PRELOAD),
-    )
-    links = format_html_join(
+    return format_html_join(
         "\n",
         '<link rel="stylesheet" href="{}">',
         ((static(path),) for path in stylesheet_paths(tuple(features))),
     )
-    return format_html("{}\n{}", preload, links)

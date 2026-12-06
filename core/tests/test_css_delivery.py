@@ -87,17 +87,16 @@ class DesignSystemTagTests(SimpleTestCase):
             Context()
         )
 
-    def test_preloads_the_font_then_links_the_core_sheet(self) -> None:
+    def test_links_the_core_sheet_and_preloads_no_font(self) -> None:
         html = self.render("")
 
         self.assertEqual(
             re.findall(r'<link rel="(\w+)" href="([^"]+)"', html),
-            [
-                ("preload", "/static/core/fonts/quicksand-latin-var.woff2"),
-                ("stylesheet", f"/static/{CORE_STYLESHEET}"),
-            ],
+            [("stylesheet", f"/static/{CORE_STYLESHEET}")],
         )
-        self.assertIn('as="font" type="font/woff2" crossorigin', html)
+        # Measured: a font preload delayed the throttled first paint and the
+        # metric-matched fallback already keeps the swap from moving text.
+        self.assertNotIn("preload", html)
 
     def test_feature_sheets_follow_the_core_in_one_fixed_order(self) -> None:
         html = self.render('"wiki-finder" "graph"')
