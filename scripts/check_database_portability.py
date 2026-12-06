@@ -119,6 +119,11 @@ BACKEND_PATTERN_EXCEPTIONS: dict[Path, frozenset[str]] = {
     # a second attach run cannot double-count them. PostgreSQL locks the
     # rows; SQLite serializes the same transaction at database level.
     Path("courses/services/registration_attach.py"): frozenset({"select_for_update"}),
+    # The course-page registration flow (pending registration, resend,
+    # completion) serializes writers on the pending row and the registration
+    # it becomes, as courses/registration_confirmation.py does. PostgreSQL
+    # locks the row; SQLite serializes the transaction at database level.
+    Path("courses/services/registration_flow.py"): frozenset({"select_for_update"}),
     # The CMP registration-referral reconciler inspects the columns of the
     # SQLite CMP export it reads with ``PRAGMA table_info``; that source file
     # is SQLite by contract, and the Django connection is never touched.
