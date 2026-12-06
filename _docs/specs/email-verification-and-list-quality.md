@@ -31,11 +31,17 @@ follows that:
 - **Other link clicks never confirm.** Clicking an ordinary newsletter or
   course link is engagement, not a confirmation, even though the link is
   recipient-specific. The §21 newsletter-link upgrade is withdrawn too.
-- **Social sign-in proves the account, not the opt-in.** A provider-verified
-  address (Google, GitHub and so on) proves ownership for the account. Sign-in
-  works, and so does anything that needs only a verified account, such as
-  Slack. It does not confirm the newsletter subscription. That still needs our
-  confirmation click.
+- **Social sign-in proves the account, not the email opt-in.** A
+  provider-verified address (Google, GitHub and so on) proves ownership for
+  the account. Account access, sign-in, Slack eligibility and course
+  registration all work. It does not confirm the address for email: a social
+  sign-in user gets no newsletter, course announcements or other bulk mail
+  until they click our confirmation link. We send them the confirmation email
+  right after sign-up (owner, 2026-12-06).
+- **Clicking a button on the site never confirms.** The site's "Confirm
+  email" button only sends the confirmation email. The address is confirmed
+  when the person clicks the link in that email, never on the button click
+  itself.
 - **Assumed contacts stay assumed until they click.** Nothing silent moves
   them. The removal plan (#595) is how the ones who never confirm leave the
   list.
@@ -69,12 +75,16 @@ Two separate facts are tracked, and they are easy to mix up:
 
 State belongs to an address (the normalized email), not to a person.
 
-| State | Meaning | Newsletter | Course and transactional mail | In-mail verify prompt |
-| --- | --- | --- | --- | --- |
-| `confirmed` | The person clicked a confirmation link we sent (see below) | yes, if subscribed | yes | no |
-| `assumed` | Imported with consent but no confirmation we can point to | yes, if subscribed, until the sunset step | yes | yes |
-| `unconfirmed` | A new sign-up or registration whose link was not clicked yet | no | only the confirmation mail itself | n/a (the mail is the prompt) |
-| `suppressed` | Hard bounce, complaint, unsubscribe, or removed by the sunset step | no | bounce/complaint: none. Newsletter unsubscribe: course mail continues. Sunset: no course announcements or other bulk mail, but transactional mail for an action they take still works | no |
+| State | Meaning | Newsletter | Course announcements and other bulk mail | Transactional mail for their own actions | In-mail verify prompt |
+| --- | --- | --- | --- | --- | --- |
+| `confirmed` | The person clicked a confirmation link we sent (see below) | yes, if subscribed | yes, unless opted out | yes | no |
+| `assumed` | Imported with consent but no confirmation we can point to | yes, if subscribed, until the sunset step | yes, until the sunset step | yes | yes |
+| `unconfirmed` | A new account (password or social sign-in) or a registration whose confirmation link was not clicked yet | no | no | yes: confirmation email, password reset, registration mail | n/a (the confirmation email is the prompt) |
+| `suppressed` | Hard bounce, complaint, unsubscribe, or removed by the sunset step | no | bounce/complaint: no. Newsletter unsubscribe only: yes. Sunset: no | bounce/complaint: no. Otherwise yes | no |
+
+A social sign-in account starts `unconfirmed` like any new sign-up, even
+though its account is verified. Its access, Slack eligibility and course
+registration don't wait for confirmation. Only bulk mail does.
 
 `suppressed` always carries a reason. Bounce and complaint are sticky and
 apply to all mail (Relay already enforces this at send time). A sunset
@@ -162,7 +172,9 @@ absence of the tag.
 ### On the website (signed-in, address not confirmed)
 
 This includes members who signed in with Google or GitHub. Their account is
-verified, but their address is not confirmed until they click.
+verified, but their address is not confirmed for email until they click our
+link. A new social sign-up also gets the confirmation email automatically
+right after sign-up, so the site prompt is the reminder, not the first ask.
 
 - The first row of the member-home "Getting started" checklist, above
   course, Slack and profile. It is not a page-level banner, so the page keeps
@@ -176,8 +188,13 @@ Copy:
 > our emails reach you.
 > [Send confirmation email]
 
-After the click: "Check your inbox at {address}. The email has a Confirm
-button." with a rate-limited resend.
+The button only **sends** the confirmation email. Nothing is confirmed by
+the button click itself. The address becomes `confirmed` only when the person
+clicks the link in that email, which opens the one-button confirm page.
+
+After the click: "Check your inbox at {address} and click the button in the
+email to confirm." with a rate-limited resend. The prompt stays until the
+emailed link is clicked.
 
 ### In every email to an `assumed` recipient
 
@@ -392,7 +409,7 @@ the email.
 | 2 | §21: verification "is not a delivery prerequisite"; it supersedes wording that made legacy verification a prerequisite | The sunset step removes non-confirmers | Assumed stays sendable through week 12. After the final notice, never confirmed and no click in 6 months leads to removal from the newsletter and course announcements. Transactional mail for their own actions continues, and running or upcoming cohort members are exempt. |
 | 3 | §21: non-optional verification mail has no unsubscribe | Campaigns 1–3 are bulk mail | The personal verification email has no optional unsubscribe. Campaigns 1–3 are newsletter-category bulk mail and carry unsubscribe and one-click headers. The in-mail prompt doesn't change the host message's unsubscribe rules. |
 | 4 | §19, §21, spec 05: "Legacy/imported contacts bypass this sequence"; `slack_access` requires a verified address for everyone | Reads as if legacy contacts skip verification for Slack | Already superseded by [Slack invite approval](slack-invite-approval.md), which requires a verified address. "Bypass" now means only that an import never triggers verification or Slack emails by itself. Slack needs a verified account (a social sign-in is enough), not a newsletter confirmation. Code and spec agree. |
-| 5 | §21: "an identifiable logged-in interaction" or a recipient-specific newsletter-link interaction upgrades legacy -> verified | Double opt-in needs a confirmation click | Withdrawn (owner, 2026-12-06). Sign-in, including a provider-verified social sign-in, and ordinary link clicks never confirm. A social sign-in still verifies the account for sign-in and Slack. |
+| 5 | §21: "an identifiable logged-in interaction" or a recipient-specific newsletter-link interaction upgrades legacy -> verified | Double opt-in needs a confirmation click | Withdrawn (owner, 2026-12-06). Sign-in, including a provider-verified social sign-in, and ordinary link clicks never confirm. A social sign-in still verifies the account for sign-in, Slack and registration, but gets no bulk mail until our link is clicked. It gets the confirmation email after sign-up. |
 | 6 | Audience merge import writes `verified=true` for every subscribed row | Relay can't tell assumed from verified | Tag `verify-assumed` from the evidence. `verified_at` keeps meaning "sendable". |
 | 7 | Owner rule 2 ("CMP-verified: don't ask again"), #472 "data migration preserves existing registrations/accounts as confirmed/verified where applicable" | CMP's confirmation stamp on every registration made before 2026-10-24 (37,969 rows, ~34,100 addresses, including the 2026-08-25 bulk import) is the backfill, not a click | Owner decision 2026-12-06: only confirmations after the backfill window count (7,057 rows, ~5,031 addresses → `confirmed`). Backfill-only addresses are `assumed`. |
 | 8 | CMP learner import synthesizes `verified=True` `EmailAddress` rows for accounts with none (4 accounts at import time) | Verification without evidence | Kept for the reconciliation gate. The inventory reports them, and they get the prompt unless a confirmation click exists. |
@@ -434,8 +451,16 @@ user-visible change.
 6. **Verify block in Relay campaigns.** A Relay feature: for campaign
    recipients carrying `verify-assumed`, render the header and footer block
    with a per-recipient confirm URL. Filed on the Relay repo.
-7. **Site prompt.** Member-home checklist row, account settings notice,
-   "Send confirmation email" action with resend throttling.
+7. **Site prompt and social sign-up confirmation.** Member-home checklist
+   row, account settings notice, and a "Send confirmation email" action with
+   resend throttling. The action only sends the email; the emailed link
+   confirms. A new social sign-up gets the confirmation email right after
+   sign-up, whether or not they ticked the newsletter box. Today only a
+   ticked box sends the `newsletter-confirm` email (see
+   [email audience merge](../architecture/email-audience-merge.md)), so this
+   step generalizes that flow and keeps one email, not two. Bulk course
+   announcements the site sends skip `unconfirmed` addresses, as the
+   newsletter already does.
 8. **Deliverability copy.** Update `account-verify-email.md` and
    `course-registration-confirmation.md`, add the prompt-triggered request
    template, publish new Relay template versions, and make sure the sender

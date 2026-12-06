@@ -395,8 +395,11 @@ history; where they differ, this amendment wins. The full plan, states, schedule
   recipient-specific newsletter-link interaction moves an address from assumed to confirmed. Sign-in
   alone never confirms. A "Got it" reply is a deliverability signal only and is not processed.
 - A provider-verified social sign-in (Google, GitHub and so on) proves ownership for the account,
-  so sign-in and Slack work. It does not confirm the newsletter opt-in; that still needs our
-  confirmation click.
+  so account access, sign-in, Slack eligibility and course registration work. It does not confirm
+  the address for email: the account gets no newsletter, course announcements or other bulk mail
+  until our confirmation link is clicked, and receives the confirmation email right after sign-up.
+- The site's "Confirm email" button only sends the confirmation email. The address is confirmed
+  when the link in that email is clicked, never on the button click.
 - Assumed contacts stay assumed until they click. They receive the in-mail prompt and, after a
   passive period, a few explicit confirmation campaigns. The removal plan (#595) is how the ones
   who never confirm leave the list.
