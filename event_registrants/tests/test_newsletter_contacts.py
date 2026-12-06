@@ -88,16 +88,19 @@ class EventNewsletterContactsTests(RegistrantMailTestCase):
         self.assertEqual(intent.payload, {"registration_id": str(registration.pk)})
         self.assertEqual(intent.status, JobIntent.Status.SUCCEEDED)
 
-    def test_a_signed_in_member_who_ticks_the_box_is_pushed_at_once(self, request):
-        self.member(subscribed=False)
+    def test_a_signed_in_member_who_ticks_the_box_waits_for_the_confirmation(self, request):
+        # Owner rule (2026-12-06): a ticked box is an opt-in that the account's
+        # own newsletter confirmation must confirm; nothing reaches Relay before.
+        member = self.member(subscribed=False)
 
         self.post(f"{self.path}/register", newsletter_consent="on")
         self.post(f"{self.path}/register", newsletter_consent="on")
 
-        ((url, payload),) = relay_calls(request)
-        self.assertEqual(url, CONTACTS_URL)
-        self.assertEqual(payload["email"], "member@example.invalid")
-        self.assertEqual(JobIntent.objects.filter(handler=HANDLER).count(), 1)
+        self.assertEqual(relay_calls(request), [])
+        self.assertEqual(JobIntent.objects.filter(handler=HANDLER).count(), 0)
+        member.refresh_from_db()
+        self.assertFalse(member.newsletter_subscribed)
+        self.assertIsNotNone(member.newsletter_confirmation_sent_at)
 
     def test_an_unticked_event_box_is_not_an_unsubscribe(self, request):
         # Email form: refused without the box, nothing reaches Relay.

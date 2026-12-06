@@ -132,8 +132,8 @@ class CountryDropdownEquivalenceTests(TestCase):
         )
 
     def _registration_gate_page(self):
-        """A member without a profile country registering lands on the profile
-        step, which is where the registration country dropdown is drawn."""
+        """A member without a profile country registering: the course page's
+        #register section draws the registration country dropdown inline."""
         self._campaign()
         member = User.objects.create_user(username="cc@example.invalid", email="cc@example.invalid")
         self.client.force_login(member)
@@ -152,7 +152,7 @@ class CountryDropdownEquivalenceTests(TestCase):
 
     def test_same_input_hooks_and_same_options_in_the_same_order(self):
         gate = self._registration_gate_page()
-        self.assertTemplateUsed(gate, "account/welcome.html")
+        self.assertTemplateUsed(gate, "courses/_registration_panel.html")
         registration = _parse(gate)
         survey = _parse(self.client.get(self.url))
 
