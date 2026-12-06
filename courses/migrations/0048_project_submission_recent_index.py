@@ -6,7 +6,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("courses", "0046_application_digest"),
+        ("courses", "0047_courseregistration_email_index"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 
