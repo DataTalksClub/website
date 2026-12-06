@@ -6,8 +6,11 @@ test, the test is named — that test, not this document, is the thing that fail
 
 The system lives in three places:
 
-- **`templates/core/_design_system.html`** — the shared stylesheet partial: tokens,
-  reset, masthead, bands, cards and every shared primitive.
+- **`core/static/core/css/design-system.css`** — the shared stylesheet: tokens,
+  reset, masthead, bands, cards and every shared primitive — plus the **feature
+  sheets** beside it (`graph.css`, `graph-explorer.css`, `event-art.css`,
+  `podcast-player.css`, `wiki-finder.css`) that only the pages drawing that
+  feature load.
 - **`templates/core/_site_shell_head.html`** / **`_site_shell_foot.html`** — the
   shared shell *markup*: skip link, dark-mode bootstrap, impersonation banner,
   masthead and announcement; footer, theme toggle and script set.
@@ -15,29 +18,86 @@ The system lives in three places:
 
 ## How a page carries its stylesheet
 
-Every public page ships **one inline `<style>` element and zero
-`<link rel="stylesheet">`** — enforced by
-`core/tests/test_homepage.py::test_homepage_carries_its_own_stylesheet_and_loads_no_legacy_css`.
-A shared external CSS file is therefore not an option. Each page includes the
-partial inside its own style element:
+The design system is a **hashed, immutable static file**, not inline CSS. Every
+page writes one tag in its `<head>`, before its own `<style>`:
 
 ```html
+{% load design_system %}
+…
+{% design_system_css %}            {# or {% design_system_css "graph" "wiki-finder" %} #}
 <style>
-  {% include "core/_design_system.html" %}
   /* page-specific rules follow */
 </style>
 ```
 
-Page-specific rules live in the page template; shared primitives live in the partial.
-If two pages need the same rule, it belongs in the partial.
+The tag (`core/templatetags/design_system.py`) emits a preload for the Quicksand
+cut, the `<link rel="stylesheet">` for `core/css/design-system.css`, and then each
+requested feature sheet **in the fixed `FEATURE_STYLESHEETS` order**, so the cascade
+between sheets never depends on how a template lists them. A page loads a feature
+sheet only if it draws that feature; an unknown name is a template error.
 
-Page styles are emitted **after** the design system inside the same `<style>`
-element, so an equal-specificity copy of a shared rule silently overrides it. A page
-that restates a primitive to get a different value is drifting, not designing.
+- **Why linked, not inlined.** The system used to be included into every page's
+  `<style>`: ~213 KB of CSS (78 KB of it comments) in every HTML response, about
+  50 KB gzipped, re-sent on every page view. As a static file it is downloaded once
+  and every later page reads it from the browser cache
+  (`Cache-Control: max-age=315360000, immutable` from WhiteNoise), and the HTML of
+  the Data Engineering Zoomcamp article fell from 70 KB to 22 KB gzipped. The
+  measured comparison with full inline and with a critical-inline subset is in the
+  DTC-ZOOMCAMP-PERF evidence README; linked measured best on repeat visits and as
+  well as inline on a cold first visit, without the critical subset's cascade and
+  maintenance cost.
+- **Comments are free.** `core.staticfiles.MinifiedCssManifestStaticFilesStorage`
+  strips comments and collapses whitespace in `core/css/*.css` at `collectstatic`
+  time, before the manifest hash — so write the *why* beside every rule; it costs
+  the visitor nothing. The minifier never touches strings or the space around
+  `:` `+` `>` `~`.
+- **Cascade order is unchanged**: design system, then feature sheets, then the
+  page's inline rules. Page styles come **after** the design system, so an
+  equal-specificity copy of a shared rule silently overrides it. A page that
+  restates a primitive to get a different value is drifting, not designing.
+- **No `@import`, no second global sheet.** One render-blocking core request plus
+  only the features a page uses; never chain sheets.
+- A `url()` in a sheet is written as an absolute `/static/...` path; the manifest
+  storage rewrites it to the hashed name.
+
+Page-specific rules live in the page template; shared primitives live in the
+design system. If two pages need the same rule, it belongs in the design system;
+if one feature on a few pages needs it, it belongs in that feature's sheet.
 
 Template source must satisfy the readability contract in
 `content/tests/test_public_template_source.py`: one opening tag per line, and Django
 structural tags (`{% include %}` and friends) alone on their line.
+
+## CSS guardrails
+
+`core/tests/test_css_guardrails.py` (run by the normal suite and `scripts/ci.py
+test-ci`) scans every stylesheet the site ships — the shared sheets, app static CSS,
+each template's `<style>` / `page_styles` block and style partial, and inline
+`style=""` attributes — with the scanners in `test_support/css_audit.py`:
+
+| Check | Fails when |
+| --- | --- |
+| Colour tokens | a hex / `rgb()` / `hsl()` / named colour appears outside the `:root` and `body.dark-mode` palette blocks (`transparent`, `currentColor`, `inherit` are fine) |
+| Type tokens | a `font-family` (or `font` shorthand) is anything but `var(--font-sans)` / `var(--font-mono)` / `var(--font-code)` / `inherit` |
+| Radius tokens | a `border-radius` is anything but a `--radius-*` / drawn-circle token, `0` or `50%` |
+| Shared components | a page rule's selector is nothing but shared component classes (`.card`, `.chip`, `.cta-*`, `.pill-button`, `.pagination-*`, `.field-input`, `.form-control`, …), i.e. it forks the component |
+| Duplicate blocks | a rule with 3+ declarations repeats, declaration for declaration, a block another file writes |
+| Rules written twice | a shared sheet has the same selector list twice in one context |
+| Bundle budgets | a shared sheet's minified or gzipped size passes its `BUNDLE_BUDGETS` entry |
+| Page styles | a template not on `PAGE_STYLE_TEMPLATES` gains a `<style>` — new page CSS goes into a feature sheet |
+
+Today's remaining violations (legacy course-platform CSS, the FAQ asset sheets, mail
+templates) are allowlisted **per file with a count**. The counts are a ratchet: a
+file may not exceed its count, and when a file improves the test fails until its
+entry is lowered, so the gain is kept. A new file never gets an entry.
+
+- **Need a colour?** Add a token to `:root` *and* `body.dark-mode` in
+  `design-system.css`, document it in the token tables above, and use `var()`.
+- **A sheet must grow?** Raise its `BUNDLE_BUDGETS` entry in the same change and say
+  why in the commit; the budgets sit about 2% above the size at the time they were set.
+- **A page needs CSS?** Prefer an existing primitive; if the rule is page-specific,
+  put it in the page's existing `<style>`, or in a feature sheet registered in
+  `FEATURE_STYLESHEETS` if more than one page draws it.
 
 ## The ordinary content-page shell
 
@@ -124,6 +184,7 @@ page-local colour holds 4.5:1 in both themes.
 | `--clay` | `#e0847a` | same | YouTube platform dot |
 | `--gold` | `#e2c67a` | same | RSS platform dot |
 | `--graph-edge` | `#b9bfd8` | same | drawn edges of a knowledge graph |
+| `--on-ink` / `--on-ink-muted` | `#ffffff` / `#d7d9e6` | same | heading and subline text on the ink closing band (`.tour-cta`, the homepage close, Wrapped) |
 
 Most extended tokens are surfaces and marks that the dark grounds already carry, so
 they do not restate themselves in dark. `--green-ship` does, because it is the one
@@ -158,11 +219,19 @@ themes). Colour is reinforcement; the words are the message.
 ## Typefaces and type scale
 
 The faces are system stacks with one self-hosted variable face. **Do not add
-`@font-face` rules and do not ship font binaries.**
+`@font-face` rules and do not ship font binaries** — the two exceptions are the
+Quicksand face itself and its **metric-matched fallback**, `"Quicksand Fallback"`:
+two `local()` faces over Arial / Liberation Sans / Arimo (regular and bold) with
+`size-adjust` 106.4% / 102% and Quicksand's ascent/descent (1000/250), limited by
+`unicode-range` to exactly the Quicksand cut's character map. It stands in until
+the woff2 arrives (the `{% design_system_css %}` tag preloads it), so the swap
+redraws letters without moving them: the article heading's 0.096 layout shift on a
+throttled phone is gone. A glyph the cut lacks (an arrow, a non-Latin script)
+still falls through to the system faces, as before.
 
 | Token | Stack | Used for |
 | --- | --- | --- |
-| `--font-sans` | `"Quicksand", ui-rounded, "Segoe UI", system-ui, …` | the whole interface, metadata included: labels, status pills, dates, times, counts, countdowns. Quicksand (variable, 300–700) is self-hosted at `core/static/core/fonts/quicksand-latin-var.woff2` and loaded by the partial |
+| `--font-sans` | `"Quicksand", "Quicksand Fallback", ui-rounded, "Segoe UI", system-ui, …` | the whole interface, metadata included: labels, status pills, dates, times, counts, countdowns. Quicksand (variable, 300–700) is self-hosted at `core/static/core/fonts/quicksand-latin-var.woff2` and loaded by the partial |
 | `--font-code` | `ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, …` | **code only**: `pre`/`code` inside a rendered body (`.prose`) and the Studio's JSON/token block (`.admin-code`) |
 
 **No monospace in the interface** (owner decision 2026-12-06). The site used to
@@ -209,7 +278,7 @@ heading of the band it sits in.
 ## Spacing
 
 Every margin, padding and gap in page and partial CSS is a token from one scale,
-defined once in `templates/core/_design_system.html` `:root`. Spacing has no theme,
+defined once in `core/static/core/css/design-system.css` `:root`. Spacing has no theme,
 so dark mode redefines nothing.
 
 ### The scale
@@ -349,7 +418,7 @@ toggles). A person's portrait is content: it takes the soft edge. Dashes mean a 
 
 Every `border`, `border-*`, `border-radius`, `box-shadow` and `outline` in page and
 partial CSS is one of the tokens below, defined once on `:root, body` in
-`templates/core/_design_system.html`. `core/tests/test_design_border_tokens.py`
+`core/static/core/css/design-system.css`. `core/tests/test_design_border_tokens.py`
 fails on a raw width, radius or shadow anywhere else; the few shapes drawn out of
 borders (a chevron, a tick, a chart key) are reviewed rows in that test.
 `border-color` stays free for states (hover, invalid, active).
@@ -361,7 +430,7 @@ borders (a chevron, a tick, a chart key) are reviewed rows in that test.
 | `--border-soft` | `1px solid var(--line-soft)` | every card, panel, popover, media frame, chip, person portrait |
 | `--border-strong` | `2px solid var(--line)` | buttons, CTAs, pill controls, toggles, progress tracks, numbered discs |
 | `--border-field` | `1px solid var(--field-edge)` | text inputs, selects, textareas (`--field-edge` is ink at 52% on the card, full `--line` in dark) |
-| `--border-quiet` | `1.5px dashed var(--line-soft)` | a placeholder or the quietest notice (`.prose-unavailable`, `.entrance-notice`, empty states) |
+| `--border-quiet` | `1.5px dashed var(--line-soft)` | a placeholder or the quietest notice (`.entrance-notice`, empty states) |
 | `--rule` | `1px solid var(--line-soft)` | a divider *inside* one block: list rows, table rows, FAQ items, disclosure folds, menu groups, a card's footer |
 | `--seam` | `2px dashed var(--line-soft)` | the seam *between* parts of a page: band bottoms, masthead, footer, page sections and chapters, form action rows, `hr` |
 | `--radius-sm` | `0.4rem` | status pills, inline `code`, small marks, the focus ring |
@@ -372,7 +441,7 @@ borders (a chevron, a tick, a chart key) are reviewed rows in that test.
 | `--shadow-cta` | `0.3rem 0.3rem 0 var(--shadow)` | `.cta` and other block buttons |
 | `--shadow-cta-sm` | `0.2rem 0.2rem 0 var(--shadow)` | small pressable controls (consent choices, the video play button) |
 | `--shadow-cta-pill` | `0 3px 0 var(--shadow)` | the masthead signup pill and its package twin |
-| `--shadow-cta-bubble` | `0.25rem 0.25rem 0 var(--bubble)` | `.cta-ink` / `.cta-lift` on the ink band |
+| `--shadow-cta-bubble` | `0.25rem 0.25rem 0 var(--bubble)` | `.cta-ink` on the ink band |
 | `--shadow-popover` | `0 0.75rem 1.75rem var(--shadow-soft)` | the one blur: menus, popovers, the consent dialog, sticky save bar |
 | `--outline-focus` | `3px solid var(--focus)` | every focus ring (with `outline-offset: 2px`) |
 
@@ -380,7 +449,7 @@ borders (a chevron, a tick, a chart key) are reviewed rows in that test.
 
 | Role | Border | Radius | Shadow | Used by |
 | --- | --- | --- | --- | --- |
-| Card (static or link) | `--border-soft` | `--radius-card` | none | `.card`, `.event-item`, `.home-event`, `.module`, `.stat-tile`, `.topic`, `.graph-frame`, `.newsletter-card`, `.featured`, `.panel-outlined`, `.featured-supporter`, `.course-specs`, `.lesson-list`, `.family-syllabus-list`, `.project-section`, `.event-register` |
+| Card (static or link) | `--border-soft` | `--radius-card` | none | `.card`, `.event-item`, `.home-event`, `.stat-tile`, `.topic`, `.graph-frame`, `.newsletter-card`, `.featured`, `.panel-outlined`, `.featured-supporter`, `.course-specs`, `.lesson-list`, `.family-syllabus-list`, `.project-section`, `.event-register` |
 | Interactive card hover | border tints to `--indigo-soft`, lift 2px, `→` cue | — | none | `.interactive-card.interactive-lift` |
 | Popover / menu / dialog | `--border-soft` | `--radius-card` | `--shadow-popover` | nav menus, mobile nav, `.analytics-preferences`, country combobox, `.flag-dialog`, `.save-bar` |
 | Media frame | `--border-soft` | `--radius-media` | none | `.prose img`, `.prose-chart-card`, `.prose-scroll` (tables), `.prose pre`, `.player-frame`, `.unit-video`, `.book-cover`, event media, instructor photos |
@@ -393,7 +462,7 @@ borders (a chevron, a tick, a chart key) are reviewed rows in that test.
 | Chip / status pill | `--border-soft` | `--radius-pill` / `--radius-sm` | none | `.chip`, `.status-pill`, `.cb-badge`, past-supporter names, inline `code`; state variants change only `border-color` |
 | Drawn mark | `--border-strong` | `--drawn-circle*` / `--radius-pill` | none | `.step-number`, `.module-number`, `.promise-mark`, `.play-disc`, `.progress` |
 | Portrait | `--border-soft` | `--radius-pill` | none | every person's face: `.avatar`, `.person-chip-portrait` (and its initials disc), `.person-portrait`, `.article-portrait`, `.academy-person img`. A light ring that still separates a pale photo from the card; the 2px ink ring read as too heavy (owner feedback 2026-11-26) |
-| Rule (inside a block) | `--rule` | — | — | `.row-list` rows, table rows, `.faq-list-item`, `.faq-fold`, `.module-fact`, menu groups, timestamp and chapter rows |
+| Rule (inside a block) | `--rule` | — | — | `.row-list` rows, table rows, `.faq-list-item`, `.faq-fold`, menu groups, chapter rows |
 | Seam (between page parts) | `--seam` | — | — | `.band`, `.masthead`, `.site-footer`, `.spec-strip`, page sections and chapters, `.cmp-form-actions`, `.prose hr` |
 | Focus | `--outline-focus` | — | — | every `:focus-visible`, including whole-card focus |
 
@@ -513,6 +582,14 @@ to this document — do not fork it locally.
 ### Structure and heads
 
 - **`.shell`** — the centred content column; direct child of every band.
+- **`.landing-hero`** (on the header band) + `.landing-hero-inner`, `.landing-lede`,
+  `.landing-hero-actions`, `.landing-hero-art` — the pitch hero of /newsletter,
+  /about and /slack: copy beside an 18–20rem square drawing, the page h1 set
+  balanced at `19ch`, the lede at the measure. The sibling of the index hero's
+  `.hero-split`. Each page decides only what its drawing does on a phone.
+- **`.page-chapter`** — a long page's chapters: `.page-chapter + .page-chapter` puts a
+  `--seam` and the section space above every chapter after the first
+  (/newsletter, /slack, /sponsors).
 - **`.band-head`** — a band's heading block: a `div` holding `h2` plus an optional
   subline `p`, stacked. It never holds a link — a
   section's link is its `.band-more` (see **Section links**).
@@ -605,6 +682,10 @@ to this document — do not fork it locally.
 
 ### Cards and chips
 
+- **The card surface** (`--card`, `--border-soft`, `--radius-card`) is written once
+  for `.card`, `.stat-tile`, `.event-item`, `.featured`, `.topic`,
+  `.newsletter-card` and the analytics dialog; each keeps its own layout. A new
+  soft surface joins that selector list instead of restating the three lines.
 - **`.card`** — white slab, `--border-soft`, `--radius-card`, no shadow, column flex
   with `gap: var(--space-tight)` and `padding: var(--space-card)`. `margin-top: auto` on a child pins it to the card foot.
 - **`.card-grid`** + **`.card-grid-2` / `.card-grid-3`** — the band's card columns:
@@ -615,10 +696,6 @@ to this document — do not fork it locally.
   keyboard focus lift the surface 2px and reveal a fixed bottom-right `→` by opacity
   only. The arrow never travels or bounces; reduced-motion removes the lift while
   preserving the keyboard cue.
-- **`.event-card`** — the card for one event. The whole card is the link: the title is
-  the one real anchor and its `::after` covers the card, so the accessibility tree
-  holds exactly one link per event. Anything else interactive inside sits above that
-  overlay with `position: relative; z-index: 1`.
 - **Stage card** (`.stage-card`, numbered `.step-number` badge) — one numbered stage on
   a plain `.card`: badge, illustration, heading, short description. It is a real shared
   include, `templates/core/_stage_card.html`, not just shared CSS — the homepage's
@@ -656,7 +733,7 @@ to this document — do not fork it locally.
   About band tells "how it started" as plain prose in its story column and sets this
   card beside it as a pull-quote over the figures.
 - **`.chip`** — round uppercase mini-pill. Variants: `.chip-plain`, `.chip-green`,
-  `.chip-live`, `.chip-ink`. **`a.chip-link`** is a chip that opens a page (a wiki
+  `.chip-ink`. **`a.chip-link`** is a chip that opens a page (a wiki
   concept): indigo border and text, underlined on hover.
 - **`.avatar`** — round portrait disc, `2.6rem`, soft `--border-soft` ring (striped when empty).
 - **`.person-chip`** — one credited person: a small portrait and their linked name.
@@ -697,13 +774,17 @@ to this document — do not fork it locally.
 - **`.cta`** — the block action: `--border-strong`, `--radius-control`, `--shadow-cta`,
   `min-height: 3.25rem`. Variants: `.cta-primary` (green, white text),
   `.cta-secondary` (card surface, ink text), `.cta-subtle` (transparent),
-  `.cta-ink` (ink fill, cream text, bubble shadow), `.cta-lift` (bubble shadow on any
-  CTA), `.cta-compact` (row-sized: `min-height: 2.75rem`).
+  `.cta-ink` (ink fill, cream text, bubble shadow), `.cta-compact` (row-sized: `min-height: 2.75rem`).
   A CTA inside a Markdown body uses the `{.button}` marker (`{.button-primary}` for the primary
   variant); see `_docs/content-authoring.md`.
-- **`.pill-button`** — round bordered control (theme toggle, subscribe links) with an
-  optional `.dot` swatch: `.dot-green`, `.dot-bubble`, `.dot-clay`, `.dot-gold`.
-- **`.signup-button`** — the masthead's green sign-up pill.
+- **The pill** — one shape (`--border-strong`, `--radius-pill`, `min-height:
+  2.75rem`, weight 700) written once for `.pill-button` (theme toggle, subscribe
+  links; optional `.dot` swatch: `.dot-green`, `.dot-bubble`, `.dot-clay`,
+  `.dot-gold`), `.signup-button` (the masthead's green sign-up pill),
+  `.site-navigation-toggle` and the account menu's summary; each adds only its fill
+  or size.
+- **Closing stripes** — `.tour-cta` (ink) and `.academy-cta` (lavender) share one
+  row shape; text on the ink band uses `--on-ink` / `--on-ink-muted`.
 - **`.studio-corner-link`** — the operator's "Open in Studio" pill
   (`templates/core/_studio_corner_link.html`, styles in
   `_studio_corner_link_styles.html`, which `content_page.html` carries). A page fills
@@ -737,10 +818,7 @@ restyle `.band-more`. Enforced by `core/tests/test_design_section_links.py`.
   deliberately distinct from the round `.chip`:
 
   ```html
-  <span class="status-pill status-pill-live">
-    <span class="status-dot status-dot-pulse" aria-hidden="true"></span>
-    active
-  </span>
+  <span class="status-pill status-pill-live">active</span>
   ```
 
   | Variant | Surface | Use |
@@ -751,9 +829,7 @@ restyle `.band-more`. Enforced by `core/tests/test_design_section_links.py`.
   | `status-pill-wait` | `--sand`, olive text | waitlist, finished courses, past events |
   | `status-pill-mint` | `--mint`, `--green-ship` text | podcast kind, season/episode |
 
-  **The words carry the state; colour is reinforcement only.** `.status-dot` is the
-  small green disc; `.status-dot-pulse` adds the pulse, which `prefers-reduced-motion`
-  disables.
+  **The words carry the state; colour is reinforcement only.**
 
 The `mono-` class names below are historical: they name the metadata voice, not
 a typeface, and all of them are set in `--font-sans`. They keep their names so
@@ -863,7 +939,7 @@ wraps inside the pill and the pill grows, rather than pushing the page sideways.
   page and an episode page) and its events the events timeline
   (`public/_event_timeline.html`, the /events card); its bands take the
   `--content-width` card-list column. **Not** by the events index, whose rail carries three facts including a
-  start clock — that is `.when` below, and its card is the shared `.event-card`.
+  start clock — that is `.when` below.
 
 - **Date rail (events index)** — set the way `.date-rail` is set: position and type,
   no rule. The event's kind is the rail's last line (`.when-kind`, bold uppercase
@@ -873,8 +949,6 @@ wraps inside the pill and the pill grows, rather than pushing the page sideways.
   ```html
   <div class="when">
     <strong>Aug 17, 2026</strong>
-    <span class="when-day">Monday</span>
-    <span class="when-time">14:00 CEST</span>
     <span class="when-kind">webinar</span>
   </div>
   ```
@@ -928,8 +1002,6 @@ wraps inside the pill and the pill grows, rather than pushing the page sideways.
   the question's first line in both states, and `--space-head` below the heading that
   introduces it.
 
-- **Timestamp rows** — `.timestamp-row` with a `.timestamp-mark` and a `p`. The same
-  shape carries transcript rows with the speaker name as the mark.
 
 ### FAQ
 
@@ -937,7 +1009,7 @@ Every list of questions and answers on the site — the `/courses` catalogue, a
 course landing, `/newsletter`, `/slack`, a blog article's FAQ, the `/faq/<course>`
 pages, every Academy page with questions, and the "## FAQ" section that closes an
 Academy guide or recap — renders through **one partial, `templates/core/_faq.html`**,
-styled once in `_design_system.html` (`.faq-list*`). No page writes its own question
+styled once in `design-system.css` (`.faq-list*`). No page writes its own question
 markup or CSS; `core/tests/test_design_faq_component.py` fails if one does.
 
 **Shape.** Questions stay open. Each item is the question as a bold `h3` with its
@@ -1027,19 +1099,19 @@ event's audience Q&A and a homework's questions are not FAQs either.
   an `aria-label` on the strip. The controls always sit in the `.band-head`, at the
   top right beside the heading (home courses, home stories, course stories), never
   under the cards. The arrows are soft discs (see Borders, "Carousel arrow").
+- **Carousels** — `.catalog-scroller` and `.stories-scroller` share one base
+  (column-flowing grid, scroll-snap, no scrollbar); each sets only its column math.
+- **Line clamp** — a summary or card title that stops after a few lines lists its
+  selector in the one clamp rule and sets `--clamp-lines` (default 2).
 - **`.doodle`** — a decorative drawing: `display: block; width: 100%`. Pages constrain
   aspect ratio per slot. Always `alt=""`.
-- **`.module` / `.module-list`** — the disclosure accordion for a surface with genuine
-  per-module content; a page whose job is to show every deadline and state draws
-  `.row-list` tables instead of folding them behind a click (the Academy syllabus is
-  read week by week as list rows).
 
 <!-- BEGIN numbered steps -->
 ## Numbered steps
 
 Every "how it works", process and numbered-step block on the site is one
 component: the `<ol>` that `templates/core/_steps.html` draws, styled once in the
-"numbered steps" section of `templates/core/_design_system.html`. It replaced
+"numbered steps" section of `core/static/core/css/design-system.css`. It replaced
 seven hand-made versions (heavy ink rules over a green mono "01", drawn discs on
 cards, "01" rows behind a rule, numbered lines in a card).
 
@@ -1048,7 +1120,7 @@ mark with the `--border-strong` ink outline on a lopsided `--drawn-circle` radiu
 turning through `--drawn-circle` / `-b` / `-c` by position so neighbours never repeat
 one shape. The list fills it `--indigo-soft` with an ink digit (tabular numerals, plain
 "1" never "01"). It is one CSS rule with the stage card's `.step-number`
-(`.step-number, .steps-badge` in `_design_system.html`), never a second copy. The step
+(`.step-number, .steps-badge` in `design-system.css`), never a second copy. The step
 title sits on the badge's line and the body directly under the title. No line
 connects the steps, stacked or in a row: the numbers carry the order (owner,
 2026-12-03). There is no heavy ink rule (that weight
@@ -1193,7 +1265,6 @@ Modifiers:
   not share a name.
 - **`.prose-embed`** — one already-sanitized fragment from a source that wrote its own
   block markup, keeping the rhythm inside it.
-- **`.prose-unavailable`** — a dashed plate naming an element this site cannot draw.
 - **`.prose-chart`** — a survey chart in an article body: a framed block on `--card`
   (`--border-soft`, `--radius-media`, no shadow) holding the title, an
   inline-SVG horizontal bar chart drawn from the block's typed data
@@ -1201,7 +1272,14 @@ Modifiers:
   source caption. One series in `--chart-bar`; labels in `--body-text`, values in
   `--ink`. The SVG has no `viewBox`: bar lengths are percentages of the column and
   rows are fixed pixel heights, so text stays at body size on a phone.
-- **`.prose-caption`** / `figcaption` — `--muted` at the meta size.
+- **`figcaption`** — `--muted` at the meta size.
+- **Figures** — a body illustration keeps its own pixel size (`width`/`height`) so
+  the column reserves its box. A PNG/JPEG wider than a variant width is also offered
+  as WebP copies (`srcset` of 480/800/1200/1600 px, `sizes` from the figure's
+  20rem height cap) from `content/media_variants.py`'s content-addressed route
+  `/images/_w/<width>/<sha256[:12]>/<path>.webp`, immutable for a year; the figure
+  links to the original (`.prose-figure-link`), so full-size access and readable
+  small text stay one tap away.
 - **`.prose-action`** — a CTA inside a body uses the `{.button}` marker: a standalone
   `[Label](url){.button}` line renders as this paragraph holding the shared `.cta` control
   (`core.markdown_actions`, documented in `_docs/content-authoring.md`).
@@ -1226,7 +1304,9 @@ HTML.**
 
 ## Search row
 
-Every search box is one partial, `templates/core/_search_row.html`:
+Every search box is one partial, `templates/core/_search_row.html`, and the
+newsletter signup row (`core/_newsletter_signup_form.html`) is the same `.search-row`
+— one rule draws the field-and-button pairing in both:
 
 ```django
 {% url 'docs-home' as docs_home_url %}
@@ -1248,10 +1328,12 @@ the row (`classes`) but does not restate its size, edge or button.
 
 ## Knowledge graph
 
-`/wiki/graph` and the homepage wiki band draw the wiki the same way: a hub, a ring of
+`/wiki/graph` and the wiki hub's explorer draw the wiki the same way: a hub, a ring of
 its real neighbours, and the edges between them, as **one SVG per width** with a
 `viewBox`, so the drawing scales as a unit, a label cannot escape the node it names,
-and nothing overflows a phone.
+and nothing overflows a phone. The rules are the `graph` feature sheet
+(`core/css/graph.css`); the hub's explorer adds `graph-explorer` (its node colours
+are unscoped, so `/wiki/graph` does not load it).
 
 - **`.graph-svg`** with `.graph-svg-wide` / `.graph-svg-narrow` — the two arrangements
   of the same drawing. Both are in the markup and one is `display: none` at a time,
@@ -1616,8 +1698,9 @@ with a hero banner (which already sets the title) the `h1` is visually hidden.
    moved elsewhere.
 1. Extend `templates/core/content_page.html` unless the page is the homepage or an
    auth entrance. If it is one of those, start from `templates/core/home.html`'s
-   skeleton: doctype, the `no-js`/`js` class swap, meta/OG tags, one `<style>` whose
-   first content is `{% include "core/_design_system.html" %}`, then page rules.
+   skeleton: doctype, the `no-js`/`js` class swap, meta/OG tags,
+   `{% design_system_css %}` (plus any feature sheet the page draws), then one
+   `<style>` with the page rules.
 2. Include `core/_site_shell_head.html` first in the body and
    `core/_site_shell_foot.html` after `</main>`. Do not copy any of it into the page,
    and do not set `aria-current` by hand. Add the page to `DESIGN_SYSTEM_TEMPLATES` in
@@ -1625,8 +1708,9 @@ with a hero banner (which already sets the title) the `h1` is visually hidden.
 3. Compose the page as `section.band` elements with `.shell` inside; pick grounds from
    the band table; use `.band-head` for every section heading.
 4. Reach for the inventory before writing CSS. New page CSS is for layout that is
-   genuinely page-specific. If a primitive is missing, add it to the partial and to
-   this document — do not fork it locally.
+   genuinely page-specific. If a primitive is missing, add it to
+   `design-system.css` (or the feature's sheet) and to this document — do not fork
+   it locally.
 5. Colours only via tokens; no monospace outside code (`--font-code`); sizes from the type scale;
    every margin, padding and gap from the spacing roles or scale (see Spacing).
 6. Design the narrow layout deliberately (reshape, not reflow) in the page's own
