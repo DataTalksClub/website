@@ -40,7 +40,7 @@ from core.schema_ids import ALEXEY_PATH, alexey_person_fields
 from core.sensitive_query import has_sensitive_query_key
 from core.sponsors import public_events_hub_sponsors
 from course_management.observability import record_event
-from courses.models import Cohort, Course, SharedLesson, SharedModule
+from courses.models import Cohort, Course, ProjectSubmission, SharedLesson, SharedModule
 from event_registrants.newsletter_contacts import queue_event_newsletter_consent
 from event_registrants.registrant_mail import send_registration_confirmed
 from events.cohorts import public_qna_link
@@ -2557,6 +2557,23 @@ def _section_records(section: str) -> tuple[tuple[str, str], ...]:
         )
         entries = [("/courses", "")]
         entries.extend((f"/courses/{slug}", "") for slug in family_slugs)
+        # The learner-project galleries: the site-wide one and each course's
+        # own, for a course with passed public work to show. Cohort galleries
+        # and filtered or paginated states stay out.
+        gallery_slugs = tuple(
+            ProjectSubmission.objects.filter(
+                passed=True,
+                volunteer_review_only=False,
+                project__course__visible=True,
+                project__course__course__visible=True,
+            )
+            .order_by("project__course__course__slug")
+            .values_list("project__course__course__slug", flat=True)
+            .distinct()
+        )
+        if gallery_slugs:
+            entries.append(("/courses/projects", ""))
+            entries.extend((f"/courses/{slug}/projects", "") for slug in gallery_slugs)
         # Families with a shared current curriculum also publish their
         # cohort-free module and lesson paths.  Query-context URLs, cohort
         # landings, homework/operations, and GitHub archives stay out.

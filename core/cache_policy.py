@@ -81,6 +81,8 @@ QUERY_ALLOWLISTS: dict[str, frozenset[str]] = {
     # cohort, assignment and sort filters stay private (spec 02: arbitrary
     # filters are not cached).
     "courses.views.site_project_gallery.site_project_gallery_view": frozenset({"page"}),
+    "courses.views.site_project_gallery.family_projects_view": frozenset({"page"}),
+    "courses.views.site_project_gallery.cohort_projects_view": frozenset({"page"}),
 }
 
 #: Every resolved Django view, classified.  Views join the registry at review
@@ -205,6 +207,12 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     # bypasses every shared cache). The assignment-scoped gallery routes
     # (`project_gallery_view`) carry viewer state and stay private below.
     "courses.views.site_project_gallery.site_project_gallery_view": PUBLIC_CATALOG_DETAIL,
+    # The course and cohort galleries (`/courses/<course>/projects`,
+    # `/courses/<course>/<cohort>/projects`) are the same page one level down
+    # and share the same `?page=N` grammar; a flat ?course=/?cohort= request
+    # 301s to them and is outside the allowlist, so it is never shared.
+    "courses.views.site_project_gallery.family_projects_view": PUBLIC_CATALOG_DETAIL,
+    "courses.views.site_project_gallery.cohort_projects_view": PUBLIC_CATALOG_DETAIL,
     "courses.views.shared_course.shared_lesson_view": PUBLIC_CATALOG_DETAIL,
     "courses.views.shared_course.shared_module_view": PUBLIC_CATALOG_DETAIL,
     "courses.views.wrapped.wrapped_view": PUBLIC_CATALOG_DETAIL,
@@ -229,13 +237,10 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "content.public_views.wiki_slash_alias": PERMANENT_REDIRECT,
     "courses.views.course_aliases.course_page_slash_redirect": PERMANENT_REDIRECT,
     "courses.views.course_aliases.shared_lesson_slash_redirect": PERMANENT_REDIRECT,
-    # The former family/cohort gallery paths. Spec 02 keeps them as GET/HEAD
-    # one-hop 301s to the single rendered gallery URL; they resolve only
-    # visible route objects and emit stable slug/identifier query values, so
-    # the Location carries no viewer state and the class's redirect query
-    # contract applies exactly as it does to the course aliases above.
-    "courses.views.site_project_gallery.cohort_projects_redirect": PERMANENT_REDIRECT,
-    "courses.views.site_project_gallery.family_projects_redirect": PERMANENT_REDIRECT,
+    # The family gallery's old "projects/all" path: a GET/HEAD one-hop 301 to
+    # /courses/<course>/projects that resolves only a visible course and emits
+    # stable slug/query values, so the Location carries no viewer state.
+    "courses.views.site_project_gallery.family_projects_all_redirect": PERMANENT_REDIRECT,
     "django.views.generic.base.RedirectView": PERMANENT_REDIRECT,
     # -- Operational: health, webhooks, jobs/mail ingress, token trackers.
     "api.openapi.spec.openapi_json_view": OPERATIONAL,

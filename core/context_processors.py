@@ -33,7 +33,6 @@ PUBLIC_COURSE_COHORT_ROUTE_NAMES = frozenset(
         "cohort_leaderboard",
         "cohort_leaderboard_score_breakdown",
         "cohort_leaderboard_complaint",
-        "cohort_projects",
         "cohort_project",
         "cohort_project_list",
         "cohort_projects_eval",

@@ -106,7 +106,7 @@ def test_project_gallery_dependency_table_and_statuses_in_both_themes(
 
         page.get_by_label("Course", exact=True).select_option(family.slug)
         page.wait_for_url(
-            gallery_url + f"?course={family.slug}&sort=cohort",
+            f"{live_server.url}{reverse('family_projects', args=[family.slug])}",
             wait_until="domcontentloaded",
         )
         expect(page.get_by_label("Cohort", exact=True)).to_be_enabled()
@@ -115,7 +115,7 @@ def test_project_gallery_dependency_table_and_statuses_in_both_themes(
         cohort = rows[0].project.course.identifier
         page.get_by_label("Cohort", exact=True).select_option(cohort)
         page.wait_for_url(
-            gallery_url + f"?course={family.slug}&cohort={cohort}&sort=cohort",
+            f"{live_server.url}{reverse('cohort_projects', args=[family.slug, cohort])}",
             wait_until="domcontentloaded",
         )
         expect(page.get_by_label("Assignment", exact=True)).to_be_enabled()
@@ -152,15 +152,15 @@ def test_gallery_invalid_filter_focus_and_targets_in_both_themes(
     page.set_viewport_size({"width": width, "height": 900 if width == 1440 else 844})
     gallery_url = f"{live_server.url}{reverse('all_projects')}"
     for theme in ("light", "dark"):
-        page.goto(gallery_url + "?course=unknown")
+        page.goto(gallery_url + "?sort=unknown")
         expect(page.locator(".a11y-error-summary")).to_be_focused()
         _set_theme(page, theme)
-        expect(page.get_by_label("Course", exact=True)).to_have_attribute("aria-invalid", "true")
-        error_link = page.locator('.a11y-error-summary a[href="#id_course"]')
+        expect(page.get_by_label("Sort by", exact=True)).to_have_attribute("aria-invalid", "true")
+        error_link = page.locator('.a11y-error-summary a[href="#id_sort"]')
         box = error_link.bounding_box()
         assert box is not None and box["height"] >= 44
         error_link.click()
-        expect(page.get_by_label("Course", exact=True)).to_be_focused()
+        expect(page.get_by_label("Sort by", exact=True)).to_be_focused()
         assert axe_issues(page, f"project-gallery-invalid-{width}-{theme}") == []
         assert page.evaluate(
             "document.documentElement.scrollWidth === document.documentElement.clientWidth"
@@ -185,8 +185,11 @@ def test_gallery_compact_pagination_in_both_themes(
             github_link=f"https://github.com/example/paged-{index}",
             passed=True,
         )
-    gallery_url = f"{live_server.url}{reverse('all_projects')}"
-    query = f"course={family.slug}&cohort={rows[0].project.course.identifier}&sort=recent"
+    gallery_url = (
+        f"{live_server.url}"
+        f"{reverse('cohort_projects', args=[family.slug, rows[0].project.course.identifier])}"
+    )
+    query = "sort=recent"
     for theme in ("light", "dark"):
         page.goto(gallery_url + "?" + query)
         _set_theme(page, theme)

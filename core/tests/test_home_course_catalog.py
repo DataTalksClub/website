@@ -29,6 +29,7 @@ from courses.models.cohort import (
     DeliveryMode,
     RegistrationCampaign,
 )
+from courses.models.project import ProjectSubmission
 from test_support.course_catalog import (
     build_reviewed_catalog,
     drop_cohort,
@@ -722,7 +723,18 @@ class CourseSitemapSourceTests(TestCase):
                 "course__slug", flat=True
             )
         )
+        gallery_slugs = set(
+            ProjectSubmission.objects.filter(
+                passed=True,
+                volunteer_review_only=False,
+                project__course__visible=True,
+                project__course__course__visible=True,
+            ).values_list("project__course__course__slug", flat=True)
+        )
+        galleries = {f"/courses/{slug}/projects" for slug in gallery_slugs}
+        if galleries:
+            galleries.add("/courses/projects")
         self.assertEqual(
             locations,
-            {"/courses"} | {f"/courses/{slug}" for slug in family_slugs},
+            {"/courses"} | {f"/courses/{slug}" for slug in family_slugs} | galleries,
         )

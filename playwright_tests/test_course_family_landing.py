@@ -169,7 +169,7 @@ def test_course_value_precedes_route_choice_and_anchors_work(
         registration = page.locator(f".family-register a[href='{registration_url}']")
         expect(registration).to_be_visible()
         proof = page.locator(".family-proof-more")
-        family_gallery_url = f"{reverse('all_projects')}?course={family.slug}"
+        family_gallery_url = reverse("family_projects", args=[family.slug])
         expect(proof).to_have_attribute("href", family_gallery_url)
         # "cards like the rest of the cards - entire card clickable" (owner
         # feedback): the repository link's ::after is the whole-card overlay

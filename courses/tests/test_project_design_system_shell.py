@@ -148,10 +148,7 @@ class ProjectDesignFiveAShellTests(TestCase):
                 "cohort_project_list",
                 kwargs={**route_kwargs, "project_slug": project_slug},
             ),
-            "all project submissions": (
-                f"{reverse('all_projects')}?course={route_kwargs['course_slug']}"
-                f"&cohort={route_kwargs['cohort_identifier']}"
-            ),
+            "all project submissions": reverse("cohort_projects", kwargs=route_kwargs),
             "peer evaluations": reverse(
                 "cohort_projects_eval",
                 kwargs={**route_kwargs, "project_slug": project_slug},
@@ -246,7 +243,12 @@ class ProjectDesignFiveAShellTests(TestCase):
                 self.assertIn(f'<a href="{family_url}">{self.course.course.title}</a>', body)
                 self.assertIn(f'<a href="{course_url}">{self.course.identifier}</a>', body)
                 # The trail stops at the parent; the h1 below names the page.
-                self.assertNotIn('<li aria-current="page">', body)
+                # The cohort gallery is the listed exception: its trail ends
+                # with "Projects" (core/tests/test_breadcrumb_rule.py).
+                if name == "all project submissions":
+                    self.assertIn('<li aria-current="page">Projects</li>', body)
+                else:
+                    self.assertNotIn('<li aria-current="page">', body)
 
     def test_only_the_project_page_itself_is_offered_to_the_index(self) -> None:
         noindex = '<meta name="robots" content="noindex">'

@@ -233,7 +233,7 @@ same decision):
 | `/courses/<family>/<identifier>/homework/<slug>/submissions` | assignment submissions |
 | `/courses/<family>/<identifier>/leaderboard` | cohort leaderboard |
 | `/courses/<family>/<identifier>/dashboard` | cohort dashboard |
-| `/courses/projects?course=<family>&cohort=<identifier>` | cohort project gallery with stable pre-set filters |
+| `/courses/<family>/<identifier>/projects` | cohort learner-project gallery (`?project=`, `?sort=`, `?page=` filter inside it) |
 | `/courses/<family>/<identifier>/enrollment` | cohort enrollment |
 | `/courses/<family>/<identifier>/calendar.ics` | cohort calendar feed |
 
@@ -253,14 +253,23 @@ The old `/courses/<family>/cohorts/<identifier>/...` namespace (canonical from 2
 .cohorts_prefix_redirect`) 301s any `.../cohorts/<suffix>` request to the flat shape above,
 preserving the rest of the path and the query string, rather than a manifest of per-route aliases.
 
-The site-wide learner-project gallery at `/courses/projects` is the sole rendered project-gallery
-URL. Its dependent public filter identity is `course=<family slug>`, then `cohort=<cohort
-identifier>`, then optional `project=<project slug>`; database primary keys never appear in
-generated gallery URLs. The former `/courses/<family>/<identifier>/projects` and
-`/courses/<family>/projects/all` paths remain GET/HEAD-only one-hop permanent redirects. They
-validate the visible route objects, reject duplicated or mismatched course/cohort/project state,
-preserve only compatible `project`, `sort`, and positive `page` values, and drop unknown query
-keys. Internal links emit the canonical filtered URL directly rather than relying on the redirect.
+The learner-project gallery has one path per level of the hierarchy: `/courses/projects` (every
+course), `/courses/<family>/projects` (one course) and `/courses/<family>/<identifier>/projects`
+(one cohort). What is not hierarchy stays a query: `project=<project slug>` (cohort level only),
+`sort=` and a positive `page=`; database primary keys never appear in generated gallery URLs. The
+trail ends with the page itself ("Courses / <course> / <cohort> / Projects", the cohort crumb
+linking to the cohort page) and the published `BreadcrumbList` names the same levels. The canonical
+link is the clean path. The site and course galleries are indexable and listed in the courses
+sitemap; a cohort gallery, any filtered, sorted or paginated state and an assignment's submission
+list stay `noindex`.
+
+The flat spellings are GET/HEAD-only one-hop permanent redirects to that path:
+`/courses/projects?course=<family>&cohort=<identifier>` (the form a filter submits without
+JavaScript, and the canonical URL until 2026-12-06), `/courses/<family>/projects/all`, and a
+cohort's edition slug `/courses/<family>-<year>/projects`. They validate the visible route objects,
+reject duplicated state, carry over `project` only when the target cohort has it, keep `sort` and a
+positive `page`, and drop unknown query keys (the retired `hide_unavailable` among them). Internal
+links emit the canonical path directly rather than relying on the redirect.
 
 Other explicit redirect-only aliases (each recorded in
 `_docs/compatibility/course-route-contracts.json` with owner, reason, and status; one hop, raw query

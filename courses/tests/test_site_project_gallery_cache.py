@@ -73,9 +73,13 @@ class SiteGalleryAnonymousPageCacheTests(GalleryDatasetTestBase):
                 self.assertEqual(second.content, first.content)
 
     def test_filtered_malformed_and_out_of_range_requests_are_never_shared(self):
+        for query in ("?course=de-zoomcamp", "?course=de-zoomcamp&cohort=2025"):
+            with self.subTest(query=query):
+                # The flat spelling 301s to the course or cohort path.
+                response = self.client.get(self._url(query))
+                self.assertEqual(response.status_code, 301)
+                self.assertNotIn("X-Page-Cache", response.headers)
         for query in (
-            "?course=de-zoomcamp",
-            "?course=de-zoomcamp&cohort=2025",
             "?sort=votes",
             "?hide_unavailable=on",
             "?page=abc",
@@ -143,7 +147,7 @@ class SiteGalleryEdgeCacheTests(GalleryDatasetTestBase):
             self.assertIn(directive, _directives(response))
 
     def test_paginated_and_filtered_gallery_get_no_edge_ttl(self):
-        for query in ("?page=2", "?course=de-zoomcamp"):
+        for query in ("?page=2", "?sort=votes"):
             with self.subTest(query=query):
                 response = self.client.get(
                     reverse("all_projects") + query, HTTP_HOST="datatalks.club", secure=True

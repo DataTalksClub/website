@@ -1,19 +1,19 @@
-from urllib.parse import urlencode
-
 from django import template
-from django.urls import reverse
+
+from courses.views.site_project_gallery import gallery_path
 
 register = template.Library()
 
 
 @register.simple_tag
 def cohort_projects_url(cohort) -> str:
-    """Build the canonical gallery URL from public, stable identities."""
+    """The cohort's canonical gallery path, /courses/<course>/<cohort>/projects."""
 
-    query = urlencode({"course": cohort.course.slug, "cohort": cohort.identifier})
-    return f"{reverse('all_projects')}?{query}"
+    return gallery_path(cohort=cohort)
 
 
 @register.simple_tag
 def family_projects_url(family) -> str:
-    return f"{reverse('all_projects')}?{urlencode({'course': family.slug})}"
+    """The course's canonical gallery path, /courses/<course>/projects."""
+
+    return gallery_path(family)

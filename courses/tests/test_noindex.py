@@ -1,4 +1,5 @@
 """Tests for noindex meta tag on thin pages."""
+
 import logging
 from django.test import TestCase, Client
 from django.utils import timezone
@@ -103,8 +104,7 @@ class NoIndexMetaTagTestCase(TestCase):
         self.project.save()
 
         self.client.login(
-            username=self.credentials["username"],
-            password=self.credentials["password"]
+            username=self.credentials["username"], password=self.credentials["password"]
         )
         url = (
             f"/courses/{self.course.course.slug}/{self.course.year}/"
@@ -117,8 +117,7 @@ class NoIndexMetaTagTestCase(TestCase):
     def test_project_results_has_noindex(self):
         """Test that project results page has noindex meta tag."""
         self.client.login(
-            username=self.credentials["username"],
-            password=self.credentials["password"]
+            username=self.credentials["username"], password=self.credentials["password"]
         )
         url = (
             f"/courses/{self.course.course.slug}/{self.course.year}/"
@@ -139,31 +138,27 @@ class NoIndexMetaTagTestCase(TestCase):
         self.assertContains(response, '<meta name="robots" content="noindex">')
 
     def test_projects_list_all_has_noindex(self):
-        """The cohort gallery path 301s and its destination keeps noindex.
+        """A cohort gallery is a thin page: rendered at its own path, noindex.
 
-        Issue #421 made `/courses/<family>/<identifier>/projects` a one-hop
-        permanent redirect to the single rendered gallery URL
-        (`_docs/specs/02-url-link-seo-compatibility.md`), so the thin-page
-        noindex claim now belongs to the destination, not to the old path.
+        `_docs/specs/02-url-link-seo-compatibility.md`: the site and course
+        galleries are indexable; a cohort gallery and every filtered state
+        are not. The old flat query URL 301s to the cohort path.
         """
-        url = f"/courses/{self.course.course.slug}/{self.course.year}/projects"
-        redirect = self.client.get(url)
-        self.assertEqual(redirect.status_code, 301)
-        self.assertEqual(
-            redirect.headers["Location"],
-            f"/courses/projects?course={self.course.course.slug}"
-            f"&cohort={self.course.identifier}",
-        )
-        response = self.client.get(redirect.headers["Location"])
+        url = f"/courses/{self.course.course.slug}/{self.course.identifier}/projects"
+        response = self.client.get(url)
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, '<meta name="robots" content="noindex">')
+        redirect = self.client.get(
+            f"/courses/projects?course={self.course.course.slug}&cohort={self.course.identifier}"
+        )
+        self.assertEqual(redirect.status_code, 301)
+        self.assertEqual(redirect.headers["Location"], url)
 
     def test_enrollment_has_noindex(self):
         """Test that enrollment/profile editing page has noindex meta tag."""
         # Must be logged in to access enrollment page
         self.client.login(
-            username=self.credentials["username"],
-            password=self.credentials["password"]
+            username=self.credentials["username"], password=self.credentials["password"]
         )
         url = f"/courses/{self.course.course.slug}/{self.course.year}/enrollment"
         response = self.client.get(url)

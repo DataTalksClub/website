@@ -122,20 +122,23 @@ class FamilyProjectGalleryTestBase(TestCase):
         )
 
     def gallery_url(self):
-        return f"{reverse('all_projects')}?course={self.family.slug}"
+        return reverse("family_projects", kwargs={"course_slug": self.family.slug})
 
 
 class FamilyProjectGallerySubmissionListTests(FamilyProjectGalleryTestBase):
-    def test_old_family_route_redirects_to_the_canonical_gallery(self):
-        response = self.client.get(
-            reverse("family_projects", kwargs={"course_slug": self.family.slug})
-        )
-        self.assertRedirects(
-            response,
-            self.gallery_url(),
-            status_code=301,
-            fetch_redirect_response=False,
-        )
+    def test_old_family_routes_redirect_to_the_canonical_gallery(self):
+        for old in (
+            reverse("family_projects_all", kwargs={"course_slug": self.family.slug}),
+            f"{reverse('all_projects')}?course={self.family.slug}",
+        ):
+            with self.subTest(old=old):
+                response = self.client.get(old)
+                self.assertRedirects(
+                    response,
+                    self.gallery_url(),
+                    status_code=301,
+                    fetch_redirect_response=False,
+                )
 
     def test_lists_individual_submissions_newest_cohort_first(self):
         response = self.client.get(self.gallery_url())
@@ -251,12 +254,8 @@ class FamilyProjectGalleryEmptyCaseTests(TestCase):
 
         response = self.client.get(reverse("family_projects", kwargs={"course_slug": family.slug}))
 
-        self.assertRedirects(
-            response,
-            f"{reverse('all_projects')}?course={family.slug}",
-            status_code=301,
-            fetch_redirect_response=False,
-        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "No project submissions yet")
 
     def test_an_unknown_family_404s(self):
         response = self.client.get(

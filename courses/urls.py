@@ -62,7 +62,7 @@ urlpatterns = [
     ),
     path(
         "<slug:course_slug>/<slug:cohort_identifier>/projects",
-        site_project_gallery.cohort_projects_redirect,
+        site_project_gallery.cohort_projects_view,
         name="cohort_projects",
     ),
     path(
@@ -237,20 +237,18 @@ urlpatterns = [
         course.course_view,
         name="course",
     ),
-    # Family-wide gallery: every project submitted across every cohort of the
-    # family, not one cohort's submissions. ``<slug:course_slug>/projects``
-    # above is already the per-cohort shorthand (it resolves the cohort whose
-    # slug equals the family slug), so this route carries its own distinct
-    # literal segment rather than colliding with it.
+    # The course's learner projects. The same path once named one cohort by
+    # its cohort slug; family_projects_view 301s such a path to the cohort's
+    # gallery. "projects/all" was the family gallery's old spelling.
     path(
         "<slug:course_slug>/projects/all",
-        site_project_gallery.family_projects_redirect,
-        name="family_projects",
+        site_project_gallery.family_projects_all_redirect,
+        name="family_projects_all",
     ),
     path(
         "<slug:course_slug>/projects",
-        site_project_gallery.cohort_projects_redirect,
-        name="projects",
+        site_project_gallery.family_projects_view,
+        name="family_projects",
     ),
     path(
         "<slug:course_slug>/leaderboard",

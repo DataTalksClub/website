@@ -1,5 +1,5 @@
 from collections.abc import Iterable
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.http import Http404, HttpRequest, HttpResponse, HttpResponsePermanentRedirect
@@ -312,12 +312,11 @@ def legacy_cmp_redirect(request: HttpRequest, **route_kwargs: object) -> HttpRes
     if (
         request.method in {"GET", "HEAD"}
         and cohort is not None
-        and resolve(target).url_name in {"projects", "cohort_projects"}
+        and resolve(target).url_name in {"family_projects", "cohort_projects"}
     ):
         if not (cohort.visible and cohort.course.visible):
             raise Http404("No course matches the given query.")
-        query = urlencode({"course": cohort.course.slug, "cohort": cohort.identifier})
-        target = f"{reverse('all_projects')}?{query}"
+        target = reverse("cohort_projects", args=[cohort.course.slug, cohort.identifier])
 
     return _legacy_redirect(request, target)
 

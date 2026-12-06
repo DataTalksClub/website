@@ -5,7 +5,7 @@
   {% if project %}
     Projects for {{ project.title }}
   {% elif course %}
-    {{ course.title }} projects
+    {{ course_family.title }} {{ course.identifier }} projects
   {% elif course_family %}
     {{ course_family.title }} projects
   {% else %}
@@ -15,7 +15,12 @@
 {% endblock %}
 
 {% block meta_robots %}
-  <meta name="robots" content="noindex">
+  {% if not gallery_is_indexable %}
+    <meta name="robots" content="noindex">
+  {% endif %}
+  {% if breadcrumb_json_ld %}
+    <script type="application/ld+json">{{ breadcrumb_json_ld|safe }}</script>
+  {% endif %}
 {% endblock %}
 
 {% block extra_styles %}
@@ -166,6 +171,10 @@
   .gallery-table tbody td {
     border-bottom: var(--rule);
     color: var(--body-text);
+    /* break-word, never anywhere: it splits only a single token longer
+       than its whole line (a long handle on a phone card) and, unlike
+       anywhere, does not shrink a table column's minimum width. */
+    overflow-wrap: break-word;
   }
 
   /* Words never break mid-word. The repository column takes every spare
@@ -327,9 +336,13 @@
       display: block;
     }
 
+    /* Visually hidden, still read: display:block so the 1px box and its
+       overflow:hidden actually clip the header row (a table-header-group
+       ignores overflow, and its full-width row widened the page). */
     .gallery-table thead {
       clip: rect(0 0 0 0);
       clip-path: inset(50%);
+      display: block;
       height: 1px;
       overflow: hidden;
       position: absolute;
@@ -401,19 +414,16 @@
   {% url 'course_list' as course_list_url %}
   {% if course_family %}
     {% url 'course_family' course_family.slug as course_family_url %}
-    {% if course %}
-      {% url 'cohort' course_family.slug course.identifier as cohort_url %}
-      {% if project %}
-        {% url 'cohort_project' course_family.slug course.identifier project.slug as project_url %}
-        {% breadcrumbs "Courses" course_list_url course_family.title course_family_url course.identifier cohort_url project.title project_url %}
-      {% else %}
-        {% breadcrumbs "Courses" course_list_url course_family.title course_family_url course.identifier cohort_url %}
-      {% endif %}
-    {% else %}
-      {% breadcrumbs "Courses" course_list_url course_family.title course_family_url %}
-    {% endif %}
+  {% endif %}
+  {% if course %}
+    {% url 'cohort' course_family.slug course.identifier as cohort_url %}
+  {% endif %}
+  {% if project %}
+    {% url 'cohort_project' course_family.slug course.identifier project.slug as project_url %}
+    {% breadcrumbs "Courses" course_list_url course_family.title course_family_url course.identifier cohort_url project.title project_url %}
   {% else %}
-    {% breadcrumbs "Courses" course_list_url %}
+    {# The trail ends with the page: Courses / course / cohort / Projects. #}
+    {% breadcrumbs "Courses" course_list_url course_family.title course_family_url course.identifier cohort_url current="Projects" %}
   {% endif %}
   <div class="gallery-heading">
     {% if project %}
@@ -430,10 +440,10 @@
         <a class="band-link" href="{{ project_submissions_url }}">All cohort projects →</a>
       </div>
     {% elif course %}
-      <h1>{{ course.identifier }} learner projects</h1>
+      <h1>{{ course_family.title }} {{ course.identifier }} projects</h1>
       <p class="gallery-intro">Browse repositories submitted in this cohort, or adjust the filters to explore work from the wider community.</p>
     {% elif course_family %}
-      <h1>{{ course_family.title }} learner projects</h1>
+      <h1>{{ course_family.title }} projects</h1>
       <p class="gallery-intro">Explore project repositories from every visible cohort of this course.</p>
     {% else %}
       <h1>Explore learner projects</h1>
@@ -446,7 +456,8 @@
       {% endif %}
     </p>
   </div>
-  <form class="gallery-filters" action="{{ gallery_url }}" method="get" aria-label="Filter learner projects">
+  {% url 'family_projects' '__course__' as family_projects_template %}{% url 'cohort_projects' '__course__' '__cohort__' as cohort_projects_template %}
+  <form class="gallery-filters" action="{{ gallery_scope_url }}" method="get" data-site-url="{{ gallery_url }}" data-course-url="{{ family_projects_template }}" data-cohort-url="{{ cohort_projects_template }}" aria-label="Filter learner projects">
     {% include "accessibility/error_summary.html" with form=gallery_filters %}
     <div class="gallery-filter-bar">
       {% for field in gallery_filters %}
@@ -658,38 +669,47 @@
 {% block extra_js %}
   <script>
     (function () {
-      // Progressive enhancement: each filter select submits the form itself
-      // on change, so there is no separate "Apply filters" click. Changing
-      // Course or Cohort resets the fields that cascade from it *before*
-      // submitting, so a stale Cohort/Assignment value from the previous
-      // Course selection is never sent alongside the new one -- the server
-      // re-renders with the narrowed option lists the next filter pick reads
-      // from, the same round trip the disabled/progressive-disclosure fields
-      // already rely on (see ProjectGalleryFilters._filter_choices).
+      // Progressive enhancement: every filter change navigates straight to
+      // the URL it names. Course and cohort are the hierarchy, so they choose
+      // the path (/courses/projects, /courses/COURSE/projects,
+      // /courses/COURSE/COHORT/projects); assignment and sort ride along
+      // as the query. A new course drops the cohort and assignment it no
+      // longer has, and a new cohort drops the assignment. Without
+      // JavaScript the form submits the same fields and the server 301s the
+      // ?course=/?cohort= request to the same path.
       const form = document.querySelector('.gallery-filters');
       if (!form) return;
       const fields = form.elements;
-      const submitForm = () => { if (form.requestSubmit) form.requestSubmit(); else form.submit(); };
-      const resetField = (name) => { const field = fields.namedItem(name); if (field) field.value = ''; };
-      if (fields.namedItem('course')) {
-        fields.namedItem('course').addEventListener('change', () => {
-          resetField('cohort');
-          resetField('project');
-          submitForm();
-        });
-      }
-      if (fields.namedItem('cohort')) {
-        fields.namedItem('cohort').addEventListener('change', () => {
-          resetField('project');
-          submitForm();
-        });
-      }
-      if (fields.namedItem('project')) {
-        fields.namedItem('project').addEventListener('change', submitForm);
-      }
-      if (fields.namedItem('sort')) {
-        fields.namedItem('sort').addEventListener('change', submitForm);
-      }
+      const value = (name) => { const field = fields.namedItem(name); return field && !field.disabled ? field.value : ''; };
+      const go = ({ keepCohort, keepProject }) => {
+        const course = value('course');
+        const cohort = keepCohort ? value('cohort') : '';
+        let path = form.dataset.siteUrl;
+        if (course && cohort) {
+          path = form.dataset.cohortUrl.replace('__course__', encodeURIComponent(course)).replace('__cohort__', encodeURIComponent(cohort));
+        } else if (course) {
+          path = form.dataset.courseUrl.replace('__course__', encodeURIComponent(course));
+        }
+        const query = new URLSearchParams();
+        const project = keepProject && cohort ? value('project') : '';
+        if (project) query.set('project', project);
+        const sort = value('sort');
+        if (sort && sort !== 'cohort') query.set('sort', sort);
+        const search = query.toString();
+        window.location.assign(search ? `${path}?${search}` : path);
+      };
+      const on = (name, options) => {
+        const field = fields.namedItem(name);
+        if (field) field.addEventListener('change', () => go(options));
+      };
+      on('course', { keepCohort: false, keepProject: false });
+      on('cohort', { keepCohort: true, keepProject: false });
+      on('project', { keepCohort: true, keepProject: true });
+      on('sort', { keepCohort: true, keepProject: true });
+      form.addEventListener('submit', (event) => {
+        event.preventDefault();
+        go({ keepCohort: true, keepProject: true });
+      });
     })();
   </script>
   {% if project %}

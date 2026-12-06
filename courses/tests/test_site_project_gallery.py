@@ -1,3 +1,4 @@
+import json
 from datetime import datetime, timedelta
 from html import unescape
 from pathlib import Path
@@ -239,43 +240,70 @@ class SiteProjectGalleryLinkTests(SiteProjectGalleryTestBase):
 
 
 class ProjectGalleryCanonicalRouteTests(SiteProjectGalleryTestBase):
-    def test_cohort_path_redirects_one_hop_to_stable_filter_values(self):
-        old_url = reverse(
-            "cohort_projects",
-            kwargs={
-                "course_slug": self.de_family.slug,
-                "cohort_identifier": self.de_2024.identifier,
-            },
-        )
+    """One path per level of the hierarchy; the flat query spellings 301 to it."""
+
+    def cohort_url(self, cohort=None):
+        cohort = cohort or self.de_2024
+        return reverse("cohort_projects", args=[cohort.course.slug, cohort.identifier])
+
+    def family_url(self, family=None):
+        return reverse("family_projects", args=[(family or self.de_family).slug])
+
+    def test_the_hierarchy_paths(self):
+        self.assertEqual(self.gallery_url(), "/courses/projects")
+        self.assertEqual(self.family_url(), "/courses/de-zoomcamp/projects")
+        self.assertEqual(self.cohort_url(), "/courses/de-zoomcamp/2024/projects")
+
+    def test_each_level_renders_at_its_own_path(self):
+        for url, total in ((self.gallery_url(), 3), (self.family_url(), 2), (self.cohort_url(), 1)):
+            with self.subTest(url=url):
+                response = self.client.get(url)
+                self.assertEqual(response.status_code, 200)
+                self.assertTemplateUsed(response, "projects/site_gallery.html")
+                self.assertEqual(response.context["gallery_total"], total)
+
+    def test_old_query_urls_redirect_one_hop_keeping_the_other_params(self):
         response = self.client.get(
-            old_url,
+            self.gallery_url(),
             {
                 "course": self.de_family.slug,
                 "cohort": self.de_2024.identifier,
                 "project": self.de_project_2024.slug,
                 "sort": "votes",
                 "page": "02",
+                "hide_unavailable": "True",
                 "unknown": "discarded",
             },
         )
 
-        expected = (
-            f"{self.gallery_url()}?course=de-zoomcamp&cohort=2024"
-            "&project=pipeline-2024&sort=votes&page=2"
-        )
+        expected = f"{self.cohort_url()}?project=pipeline-2024&sort=votes&page=2"
         self.assertRedirects(response, expected, status_code=301, fetch_redirect_response=False)
         final = self.client.get(response.headers["Location"])
         self.assertEqual(final.status_code, 200)
-        self.assertTemplateUsed(final, "projects/site_gallery.html")
 
-    def test_cohort_redirect_head_has_same_location_and_no_body(self):
-        old_url = reverse(
-            "cohort_projects",
-            kwargs={
-                "course_slug": self.de_family.slug,
-                "cohort_identifier": self.de_2024.identifier,
-            },
+    def test_a_course_query_goes_to_the_course_path(self):
+        response = self.client.get(self.gallery_url(), {"course": "de-zoomcamp", "sort": "recent"})
+
+        self.assertRedirects(
+            response,
+            f"{self.family_url()}?sort=recent",
+            status_code=301,
+            fetch_redirect_response=False,
         )
+
+    def test_the_old_family_path_and_cohort_slug_path_redirect(self):
+        for old, target in (
+            (reverse("family_projects_all", args=["de-zoomcamp"]), self.family_url()),
+            ("/courses/de-zoomcamp-2024/projects", self.cohort_url()),
+        ):
+            with self.subTest(old=old):
+                response = self.client.get(old)
+                self.assertRedirects(
+                    response, target, status_code=301, fetch_redirect_response=False
+                )
+
+    def test_redirect_head_has_same_location_and_no_body(self):
+        old_url = f"{self.gallery_url()}?course=de-zoomcamp&cohort=2024"
         get_response = self.client.get(old_url)
         head_response = self.client.head(old_url)
 
@@ -283,44 +311,89 @@ class ProjectGalleryCanonicalRouteTests(SiteProjectGalleryTestBase):
         self.assertEqual(head_response.headers["Location"], get_response.headers["Location"])
         self.assertEqual(head_response.content, b"")
 
-    def test_cohort_redirect_rejects_mismatched_or_ambiguous_state(self):
-        old_url = reverse(
-            "cohort_projects",
-            kwargs={
-                "course_slug": self.de_family.slug,
-                "cohort_identifier": self.de_2024.identifier,
-            },
+    def test_a_filter_form_submitted_without_javascript_lands_on_the_new_scope(self):
+        # The course select changed on a cohort page; the stale cohort and
+        # assignment from the old course are dropped rather than refused.
+        response = self.client.get(
+            self.cohort_url(),
+            {"course": "ml-zoomcamp", "cohort": "2024", "project": "pipeline-2024"},
         )
+
+        self.assertRedirects(
+            response,
+            self.family_url(self.ml_family),
+            status_code=301,
+            fetch_redirect_response=False,
+        )
+
+    def test_duplicated_or_unknown_state_is_rejected(self):
         for query in (
-            {"course": self.ml_family.slug},
-            {"cohort": self.de_2023.identifier},
-            {"project": self.de_project_2023.slug},
-            [("sort", "votes"), ("sort", "recent")],
+            {"cohort": self.de_2023.identifier + "-missing"},
+            [("cohort", "2024"), ("sort", "votes"), ("sort", "recent")],
+            {"sort": "score", "cohort": self.de_2024.identifier},
         ):
             with self.subTest(query=query):
-                response = self.client.get(old_url, query)
+                response = self.client.get(self.cohort_url(), query)
                 self.assertEqual(response.status_code, 404)
 
-    def test_generated_cohort_links_use_the_canonical_gallery(self):
-        response = self.client.get(
-            reverse(
-                "cohort",
-                kwargs={
-                    "course_slug": self.de_family.slug,
-                    "cohort_identifier": self.de_2024.identifier,
-                },
-            )
+    def test_canonical_link_and_noindex_follow_the_level(self):
+        family = self.client.get(self.family_url())
+        self.assertContains(
+            family,
+            '<link rel="canonical" href="https://datatalks.club/courses/de-zoomcamp/projects">',
         )
-        expected = (
-            f"{self.gallery_url()}?course={self.de_family.slug}"
-            f"&amp;cohort={self.de_2024.identifier}"
+        self.assertNotContains(family, 'name="robots" content="noindex"')
+
+        sorted_family = self.client.get(self.family_url(), {"sort": "recent"})
+        self.assertContains(
+            sorted_family,
+            '<link rel="canonical" href="https://datatalks.club/courses/de-zoomcamp/projects">',
         )
-        self.assertContains(response, f'href="{expected}"')
-        old_url = reverse(
-            "cohort_projects",
-            args=[self.de_family.slug, self.de_2024.identifier],
+        self.assertContains(sorted_family, '<meta name="robots" content="noindex">')
+
+        cohort = self.client.get(self.cohort_url())
+        self.assertContains(
+            cohort,
+            '<link rel="canonical" href="https://datatalks.club/courses/de-zoomcamp/2024/projects">',
         )
-        self.assertNotContains(response, f'href="{old_url}"')
+        self.assertContains(cohort, '<meta name="robots" content="noindex">')
+
+    def test_breadcrumbs_end_with_the_page_and_match_the_json_ld(self):
+        response = self.client.get(self.cohort_url())
+        body = response.content.decode()
+        start = body.index('breadcrumbs" aria-label="Breadcrumb">')
+        trail = body[start : body.index("</nav>", start)]
+
+        self.assertIn('href="/courses/de-zoomcamp"', trail)
+        self.assertIn('href="/courses/de-zoomcamp/2024"', trail)
+        self.assertIn('aria-current="page"', trail)
+        self.assertIn(">Projects<", trail)
+        self.assertContains(response, "<h1>Data Engineering Zoomcamp 2024 projects</h1>")
+        names = [
+            item["name"]
+            for item in json.loads(response.context["breadcrumb_json_ld"])["itemListElement"]
+        ]
+        self.assertEqual(
+            names, ["Home", "Courses", "Data Engineering Zoomcamp", "2024", "Projects"]
+        )
+
+        family = self.client.get(self.family_url())
+        self.assertContains(family, "<h1>Data Engineering Zoomcamp projects</h1>")
+
+    def test_generated_links_use_the_canonical_paths(self):
+        cohort_page = self.client.get(reverse("cohort", args=["de-zoomcamp", "2024"]))
+        self.assertContains(cohort_page, f'href="{self.cohort_url()}"')
+        self.assertNotContains(cohort_page, "/courses/projects?course=")
+
+        family_page = self.client.get(reverse("course_family", args=["de-zoomcamp"]))
+        self.assertContains(family_page, f'href="{self.family_url()}"')
+
+    def test_the_filter_form_navigates_by_path_templates(self):
+        response = self.client.get(self.family_url())
+
+        self.assertContains(response, 'action="/courses/de-zoomcamp/projects"')
+        self.assertContains(response, 'data-course-url="/courses/__course__/projects"')
+        self.assertContains(response, 'data-cohort-url="/courses/__course__/__cohort__/projects"')
 
 
 class SiteProjectGalleryPaginationTests(SiteProjectGalleryTestBase):
@@ -383,6 +456,7 @@ class SiteProjectGalleryDiscoveryTests(SiteProjectGalleryTestBase):
                 "cohort": self.de_2024.identifier,
                 "project": self.de_project_2024.slug,
             },
+            follow=True,
         )
 
         self.assertEqual(
@@ -397,28 +471,30 @@ class SiteProjectGalleryDiscoveryTests(SiteProjectGalleryTestBase):
         # Owner feedback: "if I select a course I want to see only cohorts
         # of this course" -- picking a course must not still offer every
         # other course's cohorts.
-        response = self.client.get(self.gallery_url(), {"course": "de-zoomcamp"})
+        response = self.client.get(self.gallery_url(), {"course": "de-zoomcamp"}, follow=True)
         filters = response.context["gallery_filters"]
 
         self.assertEqual(
             list(filters.fields["cohort"].choices),
             [
                 ("", "All cohorts"),
-                (self.de_2024.identifier, "Data Engineering Zoomcamp · 2024"),
-                (self.de_2023.identifier, "Data Engineering Zoomcamp · 2023"),
+                (self.de_2024.identifier, self.de_2024.identifier),
+                (self.de_2023.identifier, self.de_2023.identifier),
             ],
         )
 
     def test_assignment_choices_narrow_to_the_selected_course_and_cohort(self):
         # Owner follow-up: "same here" -- Assignment must narrow the same way.
-        by_course = self.client.get(self.gallery_url(), {"course": "de-zoomcamp"})
+        by_course = self.client.get(self.gallery_url(), {"course": "de-zoomcamp"}, follow=True)
         self.assertEqual(
             list(by_course.context["gallery_filters"].fields["project"].choices),
             [("", "All assignments")],
         )
 
         by_cohort = self.client.get(
-            self.gallery_url(), {"course": "de-zoomcamp", "cohort": self.de_2024.identifier}
+            self.gallery_url(),
+            {"course": "de-zoomcamp", "cohort": self.de_2024.identifier},
+            follow=True,
         )
         self.assertEqual(
             list(by_cohort.context["gallery_filters"].fields["project"].choices),
@@ -442,7 +518,9 @@ class SiteProjectGalleryDiscoveryTests(SiteProjectGalleryTestBase):
         self.assertContains(none_selected, "Pick a course to see its cohorts.")
         self.assertContains(none_selected, "Pick a cohort to see its assignments.")
 
-        course_selected = self.client.get(self.gallery_url(), {"course": "de-zoomcamp"})
+        course_selected = self.client.get(
+            self.gallery_url(), {"course": "de-zoomcamp"}, follow=True
+        )
         course_filters = course_selected.context["gallery_filters"]
         self.assertNotIn("disabled", course_filters.fields["cohort"].widget.attrs)
         self.assertTrue(course_filters.fields["project"].widget.attrs.get("disabled"))
@@ -450,19 +528,18 @@ class SiteProjectGalleryDiscoveryTests(SiteProjectGalleryTestBase):
         cohort_selected = self.client.get(
             self.gallery_url(),
             {"course": "de-zoomcamp", "cohort": self.de_2024.identifier},
+            follow=True,
         )
         self.assertNotIn(
             "disabled",
             cohort_selected.context["gallery_filters"].fields["project"].widget.attrs,
         )
 
-    def test_the_family_gallery_redirects_to_the_canonical_filter_url(self):
-        response = self.client.get(
-            reverse("family_projects", kwargs={"course_slug": "de-zoomcamp"})
-        )
+    def test_the_course_query_redirects_to_the_course_gallery_path(self):
+        response = self.client.get(self.gallery_url(), {"course": "de-zoomcamp"})
         self.assertRedirects(
             response,
-            f"{self.gallery_url()}?course=de-zoomcamp",
+            reverse("family_projects", kwargs={"course_slug": "de-zoomcamp"}),
             status_code=301,
             fetch_redirect_response=False,
         )
@@ -476,7 +553,9 @@ class SiteProjectGalleryDiscoveryTests(SiteProjectGalleryTestBase):
 
     def test_applying_a_narrowed_cohort_choice_still_filters_correctly(self):
         response = self.client.get(
-            self.gallery_url(), {"course": "de-zoomcamp", "cohort": self.de_2024.identifier}
+            self.gallery_url(),
+            {"course": "de-zoomcamp", "cohort": self.de_2024.identifier},
+            follow=True,
         )
 
         self.assertEqual(
@@ -490,12 +569,23 @@ class SiteProjectGalleryDiscoveryTests(SiteProjectGalleryTestBase):
         self.assertNotIn("q", response.context["gallery_filters"].fields)
         self.assertNotContains(response, "Repository or assignment")
 
+    def test_an_unknown_or_hidden_course_is_a_404_not_a_wider_gallery(self):
+        for query in ({"course": "secret-zoomcamp"}, {"course": "unknown"}):
+            with self.subTest(query=query):
+                response = self.client.get(self.gallery_url(), query)
+                self.assertEqual(response.status_code, 404)
+                self.assertNotContains(response, "Secret Zoomcamp", status_code=404)
+
+    def test_a_cohort_without_a_course_names_no_scope(self):
+        for query in ({"cohort": "999999"}, {"cohort": "not-a-cohort"}):
+            with self.subTest(query=query):
+                response = self.client.get(self.gallery_url(), query)
+                self.assertRedirects(
+                    response, self.gallery_url(), status_code=301, fetch_redirect_response=False
+                )
+
     def test_invalid_filters_do_not_widen_results_or_reveal_hidden_facet_names(self):
         for query in (
-            {"course": "secret-zoomcamp"},
-            {"course": "unknown"},
-            {"cohort": "999999"},
-            {"cohort": "not-a-cohort"},
             {"project": "999999"},
             {"sort": "score"},
         ):
@@ -529,7 +619,7 @@ class SiteProjectGalleryDiscoveryTests(SiteProjectGalleryTestBase):
             submitted_at=self.submission_ml_2025.submitted_at
         )
 
-        response = self.client.get(self.gallery_url(), {"course": "ml-zoomcamp"})
+        response = self.client.get(self.gallery_url(), {"course": "ml-zoomcamp"}, follow=True)
 
         self.assertEqual(
             [row.pk for row in response.context["submissions"]],
@@ -574,7 +664,7 @@ class SiteProjectGalleryDiscoveryTests(SiteProjectGalleryTestBase):
         self.submission_ml_2025.passed = False
         self.submission_ml_2025.save(update_fields=["passed"])
 
-        response = self.client.get(self.gallery_url(), {"course": "ml-zoomcamp"})
+        response = self.client.get(self.gallery_url(), {"course": "ml-zoomcamp"}, follow=True)
 
         submission_ids = [submission.id for submission in response.context["submissions"]]
         self.assertNotIn(self.submission_ml_2025.id, submission_ids)
@@ -582,7 +672,7 @@ class SiteProjectGalleryDiscoveryTests(SiteProjectGalleryTestBase):
         self.submission_ml_2025.passed = True
         self.submission_ml_2025.save(update_fields=["passed"])
 
-        response = self.client.get(self.gallery_url(), {"course": "ml-zoomcamp"})
+        response = self.client.get(self.gallery_url(), {"course": "ml-zoomcamp"}, follow=True)
         submission_ids = [submission.id for submission in response.context["submissions"]]
         self.assertIn(self.submission_ml_2025.id, submission_ids)
 
@@ -594,14 +684,13 @@ class SiteProjectGalleryDiscoveryTests(SiteProjectGalleryTestBase):
         self.submission_ml_2025.passed = False
         self.submission_ml_2025.save(update_fields=["passed"])
 
-        redirect = self.client.get(
+        response = self.client.get(
             reverse(
                 "cohort_projects",
                 kwargs={"course_slug": "ml-zoomcamp", "cohort_identifier": "2025"},
             )
         )
-        self.assertEqual(redirect.status_code, 301)
-        response = self.client.get(redirect.headers["Location"])
+        self.assertEqual(response.status_code, 200)
 
         submission_ids = [submission.id for submission in response.context["submissions"]]
         self.assertIn(self.submission_ml_2025.id, submission_ids)
@@ -624,7 +713,7 @@ class SiteProjectGalleryDiscoveryTests(SiteProjectGalleryTestBase):
             state=PeerReviewState.SUBMITTED.value,
         )
 
-        response = self.client.get(self.gallery_url(), {"course": "ml-zoomcamp"})
+        response = self.client.get(self.gallery_url(), {"course": "ml-zoomcamp"}, follow=True)
 
         self.assertContains(response, '<th scope="col">Reviews</th>')
         self.assertContains(response, '<th scope="col">Status</th>')
@@ -638,7 +727,7 @@ class SiteProjectGalleryDiscoveryTests(SiteProjectGalleryTestBase):
         voter = User.objects.create_user(username="gallery-vote-count-voter")
         ProjectVote.objects.create(submission=self.submission_ml_2025, voter=voter)
 
-        response = self.client.get(self.gallery_url(), {"course": "ml-zoomcamp"})
+        response = self.client.get(self.gallery_url(), {"course": "ml-zoomcamp"}, follow=True)
 
         self.assertNotContains(response, "vote</span>")
         self.assertNotContains(response, "votes</span>")
@@ -656,29 +745,28 @@ class SiteProjectGalleryDiscoveryTests(SiteProjectGalleryTestBase):
             self._submission(
                 self.ml_project_2025, self.ml_2025, f"https://github.com/example/capstone-{index}"
             )
+        cohort_url = reverse("cohort_projects", args=["ml-zoomcamp", self.ml_2025.identifier])
         response = self.client.get(
-            self.gallery_url(),
+            cohort_url,
             {
-                "course": "ml-zoomcamp",
-                "cohort": self.ml_2025.identifier,
                 "project": self.ml_project_2025.slug,
                 "sort": "votes",
                 "unrelated": "discard-me",
             },
         )
         querystring = response.context["pagination_querystring"]
+        # The path carries the course and cohort; a page link carries only
+        # the assignment and the sort.
         self.assertEqual(
             parse_qs(urlsplit("?page=2" + unescape(querystring)).query),
             {
                 "page": ["2"],
-                "course": ["ml-zoomcamp"],
-                "cohort": [self.ml_2025.identifier],
                 "project": [self.ml_project_2025.slug],
                 "sort": ["votes"],
             },
         )
         self.assertNotContains(response, "discard-me")
-        page_two = self.client.get(self.gallery_url() + "?page=2" + querystring)
+        page_two = self.client.get(cohort_url + "?page=2" + unescape(querystring))
         self.assertEqual(len(page_two.context["submissions"]), 3)
 
     def test_card_count_does_not_add_per_submission_database_queries(self):

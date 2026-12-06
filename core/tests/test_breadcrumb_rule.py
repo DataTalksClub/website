@@ -192,6 +192,9 @@ DRAWN_CURRENT = {
         "studio_courses/templates/studio_courses/campaign_registrations.html",
         'current="registrations"',
     ): "the h1 names the campaign; the crumb says this is its registration list",
+    ("courses/templates/projects/site_gallery.html", 'current="Projects"'): (
+        "the h1 names the course or cohort; the crumb says this is its projects gallery"
+    ),
     ("studio_courses/templates/studio_courses/campaign_form.html", "current=campaign.title"): (
         "the h1 says 'Edit registration landing page'; the crumb names which campaign"
     ),

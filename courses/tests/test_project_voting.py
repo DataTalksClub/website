@@ -216,10 +216,7 @@ class ProjectVotingAllSubmissionsTestCase(ProjectVotingBase):
             submission=self.submission,
             voter=self.voter,
         )
-        url = (
-            f"{reverse('all_projects')}?course={self.course.course.slug}"
-            f"&cohort={self.course.identifier}"
-        )
+        url = reverse("cohort_projects", args=[self.course.course.slug, self.course.identifier])
 
         response = self.client.get(url)
 

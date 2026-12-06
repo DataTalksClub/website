@@ -107,7 +107,7 @@ class CourseFamilyLandingTests(TestCase):
         self.assertContains(response, 'class="family-option-list"', count=2)
         self.assertContains(
             response,
-            f"{reverse('all_projects')}?course={self.family.slug}",
+            reverse("family_projects", args=[self.family.slug]),
         )
         self.assertContains(response, reverse("registration_campaign", args=[self.campaign.slug]))
         self.assertNotContains(response, 'id="editions-heading"')
