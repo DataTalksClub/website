@@ -421,6 +421,15 @@ module = [
     "courses.services.registration_attach",
     "courses.tests.test_registration_attach",
     "courses.tests.test_registration_upcoming_copy",
+    # Course family release 0-2: primary action, structure, catalogue hero, partials.
+    "courses.views.family_primary_action",
+    "courses.tests.test_course_family_primary_action",
+    "courses.tests.test_course_family_structure",
+    "courses.tests.test_course_list_hero",
+    "courses.tests.test_course_page_partials",
+    # The repeatable project enrichment generator.
+    "scripts.build_project_repo_enrichment",
+    "scripts.tests.test_build_project_repo_enrichment",
     # Project gallery performance: query budget and shared-cache contract.
     "courses.tests.test_site_project_gallery_query_budget",
     "courses.tests.test_site_project_gallery_cache",

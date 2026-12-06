@@ -369,6 +369,12 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/services/registration_attach.py",
     "courses/tests/test_registration_attach.py",
     "courses/tests/test_registration_upcoming_copy.py",
+    # Course family release 0-2: primary action, structure, catalogue hero, partials.
+    "courses/views/family_primary_action.py",
+    "courses/tests/test_course_family_primary_action.py",
+    "courses/tests/test_course_family_structure.py",
+    "courses/tests/test_course_list_hero.py",
+    "courses/tests/test_course_page_partials.py",
     # Project gallery performance: query budget and shared-cache contract.
     "courses/tests/test_site_project_gallery_query_budget.py",
     "courses/tests/test_site_project_gallery_cache.py",
