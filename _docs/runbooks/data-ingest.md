@@ -979,10 +979,13 @@ file's SHA-256, so a later run against a different export is refused.
    imported before those fields existed (see below). Seconds.
 4. `scripts/prod/import_cmp_learner_history.py ... --dry-run`, then without it. About
    2.5 minutes locally, resumable.
-5. `scripts/prod/import_cmp_enrollment_certificates.py` is only for re-reconciling
+5. `scripts/prod/import_cmp_registration_referrals.py --database <db> --source <export>`
+   (dry run), then with `--apply`. Links registrations to the registration that
+   referred them on CMP (see below). Seconds. Run after step 4.
+6. `scripts/prod/import_cmp_enrollment_certificates.py` is only for re-reconciling
    certificate URLs on one cohort that was imported earlier. A fresh run gets its
    certificates in step 4 through `Enrollment.certificate_url`.
-6. Pull the course repositories once more. The repository's prompts, slugs and form
+7. Pull the course repositories once more. The repository's prompts, slugs and form
    fields must already agree with what step 1 wrote, so each pull either replays or
    succeeds; a protected-change refusal here is the same disagreement as in step 0.
 
@@ -1051,6 +1054,34 @@ against `/data/tmp/rds-export/cmp/rds-prod-20261126-153117.db` (43,609 registrat
 531, region 476, name 365) and 3,700 `profile_confirmed_at` set; replay updated 0.
 Afterwards 3,398 profiles were complete, 3,372 of them confirmed within 180 days, so
 those members register without meeting a profile step at all.
+
+**Registration referrals: `scripts/prod/import_cmp_registration_referrals.py`** (over
+`courses/services/cmp_registration_referral_import.py`), run after
+`import_cmp_learner_history`. CMP stores who brought a registration in
+`courses_courseregistration.referred_by_id`: a GenMedia invite link points at the
+inviter's registration on the same campaign, a cross-sell suggestion at the source
+registration on another campaign. The history import copies registrations without that
+self-reference, so this reconciler sets `CourseRegistration.referred_by`. It feeds the
+personal invite links every course now has (`courses/services/invite_links.py`) and the
+Studio "Invites" table.
+
+| | |
+| --- | --- |
+| **Matching** | Both ends by campaign slug + normalized email (the registration's unique pair). CMP row ids never cross over. A pair the site lacks is counted and skipped |
+| **Writes** | `referred_by` only, blank fields only; `updated_at` is left as CMP had it |
+| **Idempotency** | Safe. Dry-run by default; `--apply` writes; a second `--apply` updates nothing |
+| **Output** | Counts only (JSON), never an email or an id |
+
+```
+uv run --frozen python scripts/prod/import_cmp_registration_referrals.py \
+    --database .tmp/local.sqlite3 \
+    --source /data/tmp/rds-export/cmp/rds-prod-20261126-153117.db                     # dry run
+uv run --frozen python scripts/prod/import_cmp_registration_referrals.py ... --apply   # write
+```
+
+Measured 2026-12-06 on a copy of the local prep dataset against
+`rds-prod-20261126-153117.db`: 1,575 CMP referrals, 43 of them GenMedia invites and
+1,532 cross-sell; all 1,575 resolved and were set; the replay set 0.
 
 ### 13 — `zoomcamp-scoring`, pre-2024 history
 

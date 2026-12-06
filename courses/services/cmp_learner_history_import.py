@@ -804,7 +804,9 @@ def _course_registration(row: Any, resolution: Resolution) -> CourseRegistration
         ("github_url", "github_url"),
         ("status", "status"),
         ("source", "source"),
-        ("referred_by", "referred_by"),
+        # ``referred_by_id`` is a self-reference this one bulk insert cannot
+        # resolve; scripts/prod/import_cmp_registration_referrals.py links it
+        # afterwards by natural key.
     ):
         if col in keys:
             extra[attr] = _text(row[col])

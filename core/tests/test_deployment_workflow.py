@@ -222,7 +222,9 @@ HISTORICAL_WORKFLOW_SHA256 = "d6730d36c41866adcfd933ef733132e26ea67d292ddd0334ca
 # strict mypy (configuration only, no dependency change).
 # Personal invite links enroll their model, service and tests in strict mypy
 # (configuration only, no dependency change).
-STUDIO_COURSES_PYPROJECT_SHA256 = "a12c8710b04d7d57882d762308dd73a462bc5cc844b11fc9b1bb80620aa8f11a"
+# The CMP registration-referral reconciler enrolls its service, script and test
+# in strict mypy (configuration only, no dependency change).
+STUDIO_COURSES_PYPROJECT_SHA256 = "c0b33e2430ca5713bdbc0448e8a73de9ac76a63c0eff9077e88a8a6ae38ced87"
 # Issue #456's cb v0.5.28 pin bump moved the lock one advisory step
 # (urllib3 2.7.0 -> 2.8.0). Issue #462's v0.5.29 pin bump changes only the
 # community-base entry (tag and commit 22d5fcd0); the reviewed remediation

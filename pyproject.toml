@@ -433,6 +433,10 @@ module = [
     "courses.models.invite",
     "courses.services.invite_links",
     "courses.tests.test_invite_links",
+    # CMP registration referrals onto referred_by.
+    "courses.services.cmp_registration_referral_import",
+    "courses.tests.test_cmp_registration_referral_import",
+    "scripts.prod.import_cmp_registration_referrals",
 ]
 ignore_errors = false
 

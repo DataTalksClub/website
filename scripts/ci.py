@@ -427,6 +427,10 @@ PRODUCTION_IMPORT_PYTHON: Final = (
     # Legacy Zoomcamp project links: each learner's own repository or none.
     "scripts/prod/import_legacy_project_url_repair.py",
     "scripts/prod/legacy_zoomcamp/project_urls.py",
+    # CMP registration referrals (GenMedia invites, cross-sell) onto referred_by.
+    "courses/services/cmp_registration_referral_import.py",
+    "courses/tests/test_cmp_registration_referral_import.py",
+    "scripts/prod/import_cmp_registration_referrals.py",
 )
 TYPECHECK_PATHS: Final = (
     "slack_access",
