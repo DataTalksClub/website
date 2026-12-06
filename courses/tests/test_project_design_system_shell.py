@@ -316,8 +316,8 @@ class ProjectDesignFiveAShellTests(TestCase):
         ).read_text(encoding="utf-8")
         self.assertIn(".cmp-form {", sheet)
         self.assertIn("background: var(--lavender);", sheet)
+        self.assertIn("--form-measure: 46rem;", sheet)
+        self.assertIn(".cmp-form-actions {", sheet)
         for name in ("project", "peer review form"):
             with self.subTest(page=name):
                 self.assertIn("core/css/design-system", bodies[name])
-                self.assertIn("--form-measure: 46rem;", bodies[name])
-                self.assertIn(".cmp-form-actions {", bodies[name])
