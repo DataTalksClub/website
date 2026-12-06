@@ -216,7 +216,8 @@ def _profile_field_problems(label: str, question: Mapping[str, Any]) -> list[str
         ok = question.get("type") == "text" or is_free_entry_question(question)
     else:
         values = {o.get("value") for o in question.get("options") or [] if isinstance(o, dict)}
-        ok = question.get("type") == "single" and bool(values) and values <= PROFILE_FIELDS[field]
+        allowed: set[Any] = set(PROFILE_FIELDS[field] or ())
+        ok = question.get("type") == "single" and bool(values) and values <= allowed
     if not ok:
         return [f"{label}: its answers do not fit the profile's {field}."]
     return []

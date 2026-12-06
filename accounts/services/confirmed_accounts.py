@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import re
 import secrets
+from typing import Any
 
 from allauth.account.models import EmailAddress
 from django.contrib.auth import get_user_model
@@ -54,7 +55,7 @@ def _matching_accounts(email: str) -> list:
 
 
 @transaction.atomic
-def account_for_confirmed_email(email: str, *, first_name: str = "") -> tuple[object | None, bool]:
+def account_for_confirmed_email(email: str, *, first_name: str = "") -> tuple[Any | None, bool]:
     """``(user, created)`` for an address its owner just confirmed by a click."""
 
     normalized = normalize_account_email(email)

@@ -389,7 +389,9 @@ class ButtonTests(SimpleTestCase):
         survey = {t.key: t for t in mail_templates.load_templates()}["survey-tree"]
         self.assertIn('<table role="presentation"', survey.body)
         self.assertIn("confirm_url", survey.optional_context)
-        _, body, _ = mail_templates.override_loader("survey-tree")
+        loaded = mail_templates.override_loader("survey-tree")
+        assert loaded is not None
+        _, body, _ = loaded
         self.assertEqual(body, survey.body.strip())
         delivery = EmailDelivery(template_key="survey-tree", recipient_email="x@example.com")
         context = {key: f"V-{key}" for key in survey.required_context}
