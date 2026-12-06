@@ -22,12 +22,3 @@ He hosts the DataTalks.Club podcast and writes about building and testing AI age
 - Generative media agents
 
 More here: [https://alexeygrigorev.com/speaker.html](https://alexeygrigorev.com/speaker.html)
-
-## Where to hear him
-
-- [Humans of Reliability by Rootly](https://rootly.com/humans-of-reliability/hey-claude-wheres-my-database-alexey-grigorev), 16 June 2026
-- [Trends in AI Engineering](https://aishippingblog.com/p/trends-in-ai-engineering), 29 September 2026, with Hugo Bowne-Anderson
-- [Decoding AI](https://www.decodingai.com/t/guests) with Paul Iusztin, 6 October 2026
-- [The Data Hustle](https://www.naronadata.com/podcast/dont-build-a-data-science-career-alexey-grigorev), episode 20, 17 November 2026
-- [Guardrails for AI Agents](https://www.oreilly.com/live-events/guardrails-for-ai-agents/0642572341640/), a live O'Reilly event he teaches
-- [The DataTalks.Club podcast anniversary episode](/podcast/s19/e03-datatalksclub-scaling-and-free-courses), season 19, episode 3
