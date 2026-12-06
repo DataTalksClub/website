@@ -19,6 +19,51 @@ from django.conf import settings
 
 PLACEHOLDER = re.compile(r"\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*(?:\|[^}]*)?\}\}")
 
+#: The one call-to-action button every purpose may use (Mailchimp-style
+#: "Yes, confirm"): a line of its own written as an attr_list link,
+#:
+#:     [Confirm your email]({{ confirm_url }}){: .button}
+#:
+#: is expanded on load into a table-based button with inline styles, the
+#: pattern that survives Outlook and clients that strip <style>.  The same
+#: expanded body reaches the Relay catalog (``import_mail_templates``) and the
+#: package renderer (``override_loader``), so both send one markup.  Unexpanded
+#: it would still read as a plain link.  Colours are the mail layout's own
+#: palette (community_base/mail/email.html: header ink and white).
+BUTTON_LINE = re.compile(
+    r"^\[(?P<label>[^\]\n]+)\]\((?P<url>[^)\n]+)\)\{:\s*\.button\s*\}[ \t]*$", re.MULTILINE
+)
+BUTTON_BACKGROUND = "#0a0a0a"
+BUTTON_TEXT = "#ffffff"
+BUTTON_HTML = (
+    '<table role="presentation" border="0" cellpadding="0" cellspacing="0" '
+    'style="margin:20px 0;border-collapse:separate">'
+    '<tr><td align="center" bgcolor="{background}" '
+    'style="border-radius:6px;background-color:{background}">'
+    '<a href="{url}" style="display:inline-block;padding:14px 28px;font-size:16px;'
+    'font-weight:600;line-height:1.2;color:{text};text-decoration:none;border-radius:6px">'
+    "{label}</a></td></tr></table>"
+)
+
+
+def expand_buttons(body: str) -> str:
+    """Replace every ``[Label](url){: .button}`` line with the shared button."""
+
+    def button(match: re.Match[str]) -> str:
+        return (
+            "\n"
+            + BUTTON_HTML.format(
+                background=BUTTON_BACKGROUND,
+                text=BUTTON_TEXT,
+                url=match.group("url"),
+                label=match.group("label").strip(),
+            )
+            + "\n"
+        )
+
+    return BUTTON_LINE.sub(button, body)
+
+
 #: Context the package mail app provides to every template on top of the
 #: purpose-specific values a send call passes.
 BUILT_IN_CONTEXT = ("user_email", "user_name", "site_name", "site_url")
@@ -70,7 +115,7 @@ def load_templates() -> list[MailTemplate]:
             continue
         post = frontmatter.load(path)
         subject = str(post.metadata.get("subject", ""))
-        body = post.content
+        body = expand_buttons(post.content)
         placeholders = _placeholders(subject, body)
         optional = optional_context(post.metadata.get("optional_context", ()), placeholders, path)
         templates.append(
@@ -87,6 +132,24 @@ def load_templates() -> list[MailTemplate]:
             )
         )
     return templates
+
+
+def override_loader(template_key: str) -> tuple[str, str, str] | None:
+    """``MAIL_TEMPLATE_OVERRIDE_LOADER``: the package renderer reads the expanded body.
+
+    Without it the ``ses_local``/memory renderer would read the raw file and
+    draw ``{: .button}`` lines as plain links, unlike the Relay catalog.
+    """
+
+    path = template_dir() / f"{template_key}.md"
+    if not path.is_file():
+        return None
+    post = frontmatter.load(path)
+    return (
+        str(post.metadata.get("subject", template_key)),
+        expand_buttons(post.content).strip(),
+        str(post.metadata.get("footer_note", "")),
+    )
 
 
 def _placeholders(subject: str, body: str) -> set[str]:

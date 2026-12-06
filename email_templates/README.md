@@ -23,6 +23,13 @@ directory replaced that copy as the thing to edit, and D1.2ca retired the
 service itself. Relay mirrors produced by
 the deploy step are never edited by hand.
 
+**Call-to-action button.** A line of its own written as
+`[Confirm your email]({{ confirm_url }}){: .button}` becomes the one shared,
+table-based button with inline styles (`core.mail_templates.expand_buttons`),
+both in the Relay catalog draft and in the package renderer. Use it for the
+one required action of a mail (confirmations, verification); every other link
+stays a plain link.
+
 | Key | Purpose | Extra context |
 |---|---|---|
 | `academy-signup-confirm` | Double opt-in for an Academy form (`academy.signups`): the program waitlist, the syllabus by email, or a session's recording. The only mail an unconfirmed Academy address gets | `request_title` (`the AI Engineering waitlist`, `the Agentic Engineering syllabus`, `the recording of <session>`), `confirm_url` |
@@ -40,7 +47,7 @@ the deploy step are never edited by hand.
 | `event-reminder` | Reminder before an event at each of its reminder intervals (default `24h,20m`; `dtc events reminders`), to confirmed, non-imported seats; planned by the `event_registrants.plan_reminders` job every five minutes | as `event-registration-confirmed`, plus `starts_in` (`tomorrow`, `in 1 hour`, `in 20 minutes`) |
 | `account-verify-email` | Confirm the address of a new email + password account (allauth `email_confirmation[_signup]`; a password login is refused until confirmed) | `verify_url` |
 | `newsletter-confirm` | Double opt-in for course and community emails after a social signup ticked the onboarding box; only the link activates the subscription (`accounts.services.newsletter_consent`) | `confirm_url` |
-| `survey-tree` | "Your tree": the survey thank-you after a response that left an address or came from a signed-in member (`surveys.respondents`, issue #596). Confirm button first when the address still has to be confirmed (a signed-out respondent: creates or links the account, saves profile answers, starts a requested newsletter; a member: a pending newsletter box), then the thank-you, the tree picture and its share links, and the answers | `survey_title`, `tree_page_url`, `tree_image_url`, `tree_square_url`, `tree_pdf_url`, `answers_summary` (markdown list, the respondent's text made inert); `confirm_url`, `confirm_note` (optional: empty when nothing needs confirming), `greeting_name` (optional: the form's first name, used when the recipient has no account name) |
+| `survey-tree` | "Your tree": the survey thank-you after a response that left an address or came from a signed-in member (`surveys.respondents`, issue #596). Confirm button first when the address still has to be confirmed (a signed-out respondent: creates or links the account, saves profile answers, starts a requested newsletter; a member: a pending newsletter box), then the thank-you, the tree picture and its share links, and the answers | `survey_title`, `tree_page_url`, `tree_image_url`, `tree_square_url`, `tree_pdf_url`, `answers_summary` (markdown list, the respondent's text made inert); `confirm_url`, `confirm_note` (optional: empty when nothing needs confirming), `greeting_name` (optional: the account's name, else the form's first name); `site_name` is passed explicitly because a Relay send receives only the send's own context |
 | `account-password-reset` | Forgot-password link (allauth `password_reset_key`); also how an account without a password sets its first one | `reset_url` |
 | `account-already-exists` | Sent instead of creating a second account when someone signs up with an address that already has one (no enumeration on the page) | `login_url`, `reset_url` |
 | `account-password-changed` | Notice after a password is set, changed or reset (allauth `password_set` / `password_changed` / `password_reset`) | `password_action` (`set`, `changed` or `reset`), `reset_url` |

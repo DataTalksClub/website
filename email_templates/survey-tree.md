@@ -4,11 +4,11 @@ subject: "Your tree 🌳 Thank you for the {{ survey_title }}"
 optional_context: [confirm_url, confirm_note, greeting_name]
 ---
 
-Hi{% if user_name %} {{ user_name }}{% elif greeting_name %} {{ greeting_name }}{% endif %},
+Hi{% if greeting_name %} {{ greeting_name }}{% elif user_name %} {{ user_name }}{% endif %},
 {% if confirm_url %}
 One click left: please confirm your email.
 
-[Confirm your email]({{ confirm_url }})
+[Confirm your email]({{ confirm_url }}){: .button}
 
 {{ confirm_note }}
 {% endif %}
@@ -41,6 +41,4 @@ don't send that link by email.
    emails. We don't read or process replies, and a reply doesn't confirm
    anything: only the button does.
 {% endif %}
-Thank you,
-
 — {{ site_name }}

@@ -372,3 +372,31 @@ class RelayVariablePathTests(TestCase):
                     self.assertNotIn("{{", f"{subject}\n{body}")
                     if user is named and "user_name" in template.body:
                         self.assertIn("Ada", body)
+
+
+class ButtonTests(SimpleTestCase):
+    def test_a_button_line_becomes_the_shared_table_button(self):
+        body = "Intro.\n\n[Confirm your email]({{ confirm_url }}){: .button}\n\nMore."
+        expanded = mail_templates.expand_buttons(body)
+        self.assertIn('<table role="presentation"', expanded)
+        self.assertIn('href="{{ confirm_url }}"', expanded)
+        self.assertIn(">Confirm your email</a>", expanded)
+        self.assertNotIn("{: .button}", expanded)
+        # An ordinary link is untouched.
+        self.assertEqual(mail_templates.expand_buttons("[Open]({{ url }})"), "[Open]({{ url }})")
+
+    def test_catalog_and_package_renderer_send_the_same_button(self):
+        survey = {t.key: t for t in mail_templates.load_templates()}["survey-tree"]
+        self.assertIn('<table role="presentation"', survey.body)
+        self.assertIn("confirm_url", survey.optional_context)
+        _, body, _ = mail_templates.override_loader("survey-tree")
+        self.assertEqual(body, survey.body.strip())
+        delivery = EmailDelivery(template_key="survey-tree", recipient_email="x@example.com")
+        context = {key: f"V-{key}" for key in survey.required_context}
+        rendered = render_delivery(delivery, {**context, "confirm_url": "https://e.x/c?a=1&b=2"})
+        self.assertIn('href="https://e.x/c?a=1&amp;b=2"', rendered.body_html)
+        # The button comes before the explanation and the thank-you.
+        self.assertLess(
+            rendered.body_html.index("Confirm your email</a>"),
+            rendered.body_html.index("We planted a tree"),
+        )

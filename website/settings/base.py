@@ -590,6 +590,9 @@ COMMUNITY_BASE: dict[str, Any] = {
     # DTC mail purposes; the ses_local renderer reads it and the deploy's
     # import_mail_templates step mirrors it into the Relay catalog.
     "MAIL_TEMPLATE_DIR": str(BASE_DIR / "email_templates"),
+    # ...and reads each body through the loader that expands the shared
+    # ``{: .button}`` call to action, exactly as the catalog import does.
+    "MAIL_TEMPLATE_OVERRIDE_LOADER": "core.mail_templates.override_loader",
     # D1.2ca: the three category opt-outs are fields on the site user and
     # the resolver reads them directly; the remote Datamailer store is gone.
     "MAIL_PREFERENCE_RESOLVER": ("course_management.mail_preferences.resolve_mail_preference"),

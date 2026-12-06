@@ -41,6 +41,7 @@ from .definition import PROFILE_FIELDS, is_country_question, profile_questions
 from .models import SurveyResponse
 
 SURVEY_CONSENT_SOURCE = "community survey"
+SITE_NAME = "DataTalks.Club"
 PURPOSE_TREE = "survey-tree"
 CONFIRM_SALT = "surveys.response-confirm"
 CONFIRM_MAX_AGE_SECONDS = 7 * 24 * 3600
@@ -263,8 +264,13 @@ def answers_summary(definition, answers: dict) -> str:
 def tree_email_context(response: SurveyResponse, *, confirm_url: str, confirm_note: str) -> dict:
     urls = tree.tree_urls(response)
     survey = response.version.survey
+    user = response.user
+    account_name = (user.get_full_name() or user.first_name) if user is not None else ""
     return {
-        "greeting_name": response.respondent_name,
+        # The package fills user_name and site_name only in its own renderer;
+        # a Relay send gets exactly this context, so both are passed here.
+        "greeting_name": account_name.strip() or response.respondent_name,
+        "site_name": SITE_NAME,
         "survey_title": survey.title,
         "confirm_url": confirm_url,
         "confirm_note": confirm_note,
