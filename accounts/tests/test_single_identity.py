@@ -15,6 +15,7 @@ from django.apps import apps as global_apps
 from django.conf import settings
 from django.contrib.auth import authenticate
 from django.contrib.auth.models import AnonymousUser
+from django.contrib.sessions.backends.db import SessionStore
 from django.contrib.sessions.models import Session
 from django.db import IntegrityError, models, transaction
 from django.test import (
@@ -379,6 +380,71 @@ class SocialLinkingTests(TestCase):
         rendered = json.dumps(audit.metadata, sort_keys=True)
         self.assertNotIn("returning@example.invalid", rendered)
         self.assertNotIn("not-logged", rendered)
+
+    def test_verified_claim_never_auto_links_a_privileged_account(self) -> None:
+        # CMP ced137a: staff and superusers are not signed in by an email match.
+        for flags in ({"is_staff": True}, {"is_superuser": True}):
+            with self.subTest(**flags):
+                email = f"{next(iter(flags))}@example.invalid"
+                create_verified_user(username=email, email=email, **flags)
+                sociallogin = self.social_login(email=email, verified=True)
+
+                with self.assertRaises(ImmediateHttpResponse) as raised:
+                    ConsolidatingSocialAccountAdapter().pre_social_login(
+                        self.anonymous_request("/accounts/google/login/callback/"),
+                        sociallogin,
+                    )
+
+                self.assertEqual(raised.exception.response.status_code, 409)
+                sociallogin.connect.assert_not_called()
+        reasons = sorted(
+            code for row in AccountIdentityQuarantine.objects.all() for code in row.reason_codes
+        )
+        self.assertEqual(reasons, ["verified_owner_privileged"] * 2)
+
+    def test_signed_in_staff_can_connect_a_provider_from_settings(self) -> None:
+        staff = create_verified_user(
+            username="staff-connect",
+            email="staff-connect@example.invalid",
+            is_staff=True,
+            is_superuser=True,
+        )
+        sociallogin = self.social_login(
+            email="staff-connect@example.invalid",
+            verified=True,
+            provider="google",
+        )
+        sociallogin.state = {"process": "connect"}
+        request = RequestFactory().get("/accounts/google/login/callback/")
+        request.user = staff
+        request.session = SessionStore()
+
+        ConsolidatingSocialAccountAdapter().pre_social_login(request, sociallogin)
+
+        sociallogin.connect.assert_called_once()
+        self.assertEqual(sociallogin.connect.call_args.args[1].pk, staff.pk)
+
+    def test_connect_from_another_session_still_cannot_take_a_staff_account(self) -> None:
+        create_verified_user(
+            username="staff-target",
+            email="staff-target@example.invalid",
+            is_staff=True,
+        )
+        other = create_verified_user(
+            username="someone-else",
+            email="someone-else@example.invalid",
+        )
+        sociallogin = self.social_login(
+            email="staff-target@example.invalid",
+            verified=True,
+        )
+        sociallogin.state = {"process": "connect"}
+        request = RequestFactory().get("/accounts/github/login/callback/")
+        request.user = other
+
+        with self.assertRaises(ImmediateHttpResponse):
+            ConsolidatingSocialAccountAdapter().pre_social_login(request, sociallogin)
+        sociallogin.connect.assert_not_called()
 
     def test_stale_identity_state_fails_closed_before_social_linking(self) -> None:
         user = create_verified_user(

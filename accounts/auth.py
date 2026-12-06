@@ -212,6 +212,31 @@ def _deny_link(
     raise ImmediateHttpResponse(_conflict_response(request, reason))
 
 
+def _is_privileged_user(user: Any) -> bool:
+    return bool(getattr(user, "is_staff", False) or getattr(user, "is_superuser", False))
+
+
+def _is_signed_in_connect(
+    request: HttpRequest | None,
+    sociallogin: Any,
+    resolved_user: Any,
+) -> bool:
+    """Whether ``resolved_user`` is connecting a provider from their own session.
+
+    allauth's ``?process=connect`` flow from account settings: the signed-in
+    session, not the provider's email claim, proves who the owner is.
+    """
+
+    state = getattr(sociallogin, "state", None) or {}
+    if state.get("process") != "connect":
+        return False
+    session_user = getattr(request, "user", None)
+    if session_user is None or not session_user.is_authenticated:
+        return False
+    signed_in = resolve_durable_user(session_user)
+    return signed_in is not None and signed_in.pk == resolved_user.pk
+
+
 def _account_email(user: Any) -> str | None:
     return normalized_email_of(user) or normalize_account_email(user.email)
 
@@ -718,6 +743,19 @@ class ConsolidatingSocialAccountAdapter(DefaultSocialAccountAdapter):
                 request=request,
                 sociallogin=sociallogin,
                 reason="verified_owner_quarantined",
+                user_ids=(resolved_user.pk,),
+            )
+
+        if _is_privileged_user(resolved_user) and not _is_signed_in_connect(
+            request, sociallogin, resolved_user
+        ):
+            # A provider address alone never signs anyone into a staff or
+            # superuser account (CMP ced137a).  The owner connects the
+            # provider from account settings while signed in instead.
+            _deny_link(
+                request=request,
+                sociallogin=sociallogin,
+                reason="verified_owner_privileged",
                 user_ids=(resolved_user.pk,),
             )
 
