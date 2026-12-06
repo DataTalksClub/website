@@ -249,18 +249,7 @@
         align-self: start;
         font-size: 1rem;
         gap: var(--space-4);
-        min-width: 0;
-        overflow-wrap: anywhere;
         padding: var(--space-5);
-      }
-
-      /* Grid items default to their min-content width; with a reader's wider
-         text spacing (WCAG 1.4.12) a long word would push the card past a
-         phone's edge, so every level of the form may shrink and wrap. */
-      .registration-panel > *,
-      .registration-form,
-      .registration-about {
-        min-width: 0;
       }
 
       .registration-panel h2 {
@@ -270,6 +259,10 @@
       .registration-form {
         display: grid;
         gap: var(--space-4);
+        /* One column that may shrink below its widest child: without it the
+           implicit auto column grows to the error summary's longest line and
+           pushes the page wider than a 320px screen under text spacing. */
+        grid-template-columns: minmax(0, 1fr);
         margin: 0;
       }
 
@@ -420,6 +413,9 @@
       .registration-fineprint {
         color: var(--body-text);
         font-size: 0.85rem;
+        /* "Registering as <email>": the address is one long unbreakable token
+           and wraps inside the measure at 320px under text spacing. */
+        overflow-wrap: anywhere;
       }
 
       /* ------------------------------------------------------------------ *

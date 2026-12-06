@@ -4,13 +4,13 @@
   const summary = document.querySelector("[data-focus-error-summary]");
   if (summary instanceof HTMLElement) {
     summary.focus();
-    // A page reached at a #fragment (the course page's #register section
-    // after a failed submit) drops that focus when the browser settles on
-    // the fragment; take it back so the reader meets the errors first.
+    // A redirect back to a page fragment (/course#register) makes the browser
+    // run its fragment navigation after this script, which drops the focus
+    // from a summary that is not the fragment's target.  Take it back once the
+    // page has settled so the error summary is what a keyboard or screen
+    // reader user lands on.
     window.addEventListener("load", function () {
-      window.setTimeout(function () {
-        if (document.activeElement === document.body) summary.focus();
-      }, 0);
+      if (document.activeElement !== summary) summary.focus();
     });
   }
 
