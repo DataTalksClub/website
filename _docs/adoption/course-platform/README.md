@@ -7,7 +7,10 @@ Source repository: `DataTalksClub/course-management-platform`
 Pinned source commit: `98a235283904b4ef9ad29e196298540756cf1bcc`
 
 The machine-readable pin is [`source-pin.json`](source-pin.json). The controlled
-upstream procedure is [`upstream-sync.md`](upstream-sync.md).
+upstream procedure is [`upstream-sync.md`](upstream-sync.md). Post-pin CMP
+commits are reviewed and ported selectively; the per-commit ledger and the
+"reviewed through" marker are in [`upstream-review.tsv`](upstream-review.tsv)
+and the "Selective port ledger" section of `upstream-sync.md`.
 
 The adoption source was created without using the source working tree's files.
 For a fresh checkout, provision the pin with:

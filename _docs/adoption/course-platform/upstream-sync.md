@@ -16,6 +16,19 @@ The website's read-only [content-update lane](../../runbooks/content-update.md) 
 public course projection and course-repository adapter tests after such a change. It does not
 replace this manual sync recipe, fetch a moving CMP branch in CI, or write to the CMP repository.
 
+## Selective port ledger
+
+`source-pin.json` stays at the initial literal-copy pin. Post-pin CMP changes
+are reviewed commit by commit in [`upstream-review.tsv`](upstream-review.tsv):
+every CMP `origin/main` commit in the reviewed window, with its status on the
+website (`PORTED`, `ADOPTED`, `PARTIAL`, `MISSING`, `SKIPPED`, `N/A`) and the
+website file that proves it or the gap that remains.
+
+**Reviewed through CMP commit `1fb16f504e140c1655aede99526c9003f131d482`
+(2026-12-04).** The review window starts at 2026-10-07. Start the next review
+at the commit after this one: `git -C "$CMP_ROOT" log 1fb16f5..origin/main`.
+A port names its CMP SHA in the website commit message.
+
 ## Repeatable recipe
 
 Use this short sequence for the next CMP update. It deliberately resolves one
