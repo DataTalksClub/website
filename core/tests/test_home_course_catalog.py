@@ -300,7 +300,13 @@ class HomepageCourseRenderingTests(TestCase):
         rendered_cards = body.count('class="card course-card')
         featured = 1 if "data-featured-course" in body else 0
         self.assertEqual(rendered_cards + featured, 6)
-        self.assertIn("One free account. Six courses.", " ".join(body.split()))
+        text = " ".join(body.split())
+        self.assertIn(
+            "One free account. Six courses. 155,000+ subscribers and 100,000+ in Slack.", text
+        )
+        self.assertNotIn("people learning with you", text)
+        # The subscriber count also stays under the newsletter heading.
+        self.assertIn("Join 155,000+ subscribers to our weekly newsletter.", text)
 
 
 def _edit(cohort: Cohort, **fields: object) -> Cohort:
