@@ -1536,23 +1536,34 @@ cohort, never a finished one (`courses/views/family_primary_action.py`): registe
 for it, the reader sees that state and the materials; enrolled in a running cohort,
 they continue; otherwise they register. The hero carries no secondary text links.
 
-Every chapter below is the same frame — a dashed seam above, a real `.band-head`,
-then the site's own components. The chapter order is fixed: about the course (the
-overview at the column width, the outcome numbers as `.stat-tiles-row` under it),
-join (only when a cohort is open: the cohort on a `.featured` slab beside the
-start-on-your-own card), the journey (the homepage's own plain stage cards in a
-`.card-grid-3`, no connecting rail and no eyebrows), the syllabus, the certificate,
-who it is for, cohort editions (one `.list-row` per edition: its title, and a status
-pill only on the current one — the edition's own page carries its dates), stories, what people built, the FAQ, and the
-closing mint panel. A chapter the data cannot fill is not drawn.
+The landing shares its hero and sections with the registration page (design review
+2026-12, D3/D6): `courses/_course_hero.html` (h1, lede and drawing, the edition and
+application pills as plain `.chip`, the registered count, the one state line and the
+action), `courses/_course_sections.html` over one section shape (intro, dates as
+`.row-list` rows, program as `{% steps %}`), built from the campaign copy where it has
+those sections and from the family and cohort records otherwise
+(`family_course_sections`), and `courses/_registration_styles.html`. The registration
+panel is `courses/_registration_panel.html`: a frame (the application callout, then one
+state include).
 
-**One goal, one action.** The hero and the closing panel draw the same button from
-one include (`courses/_family_primary_action.html`) and its label says where it goes:
-register for the open cohort, apply when approval-gated, start the self-paced
-edition, *Start module 1* on the platform, or open the course on GitHub. The landing
-ends on its own closing panel, so it hides the site-wide Academy and tour stripes
-(`hide_academy_cta`, `hide_tour_cta`); a cohort page ends on the Academy stripe
-alone. The full landing guidance is `_docs/design/landing-pages.md`.
+Every chapter is the same frame — a dashed seam above, a real `.band-head`, then the
+site's own components. The order is fixed: intro, dates, program (the tools named in
+its subline, the docs link under it), who it is for, what you build (the homepage's own
+plain stage cards in a `.card-grid-3`), instructors (person chips), what people built
+(the outcome numbers as `.stat-tiles-row`, then four project cards), stories, the
+certificate, the FAQ, how to take it (the cohort and self-paced option cards, until the
+registration panel replaces them), and for a signed-in learner their cohort editions.
+There is no About chapter, no Tools chapter, no syllabus card and no closing panel. A
+chapter the data cannot fill is not drawn.
+
+**One goal, one action.** The hero and the join card draw the same decision
+(`courses/views/family_primary_action.py`, rendered by
+`courses/_family_primary_action.html`) and its label says where it goes: register for
+the upcoming cohort, apply when approval-gated, continue a running cohort, start the
+self-paced edition, *Start module 1* on the platform, or open the course on GitHub. The
+landing hides the site-wide Academy and tour stripes (`hide_academy_cta`,
+`hide_tour_cta`); a cohort page ends on the Academy stripe alone. The full landing
+guidance is `_docs/design/landing-pages.md`.
 
 The syllabus is one list drawn by one row component on one card, rows at the full
 column width: a mono index, the title, the one line on what the module builds. A

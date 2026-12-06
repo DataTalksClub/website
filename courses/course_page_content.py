@@ -14,6 +14,9 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
+from django.utils.html import format_html, linebreaks
+from django.utils.safestring import mark_safe
+
 
 @dataclass(frozen=True, slots=True)
 class CourseSpec:
@@ -639,3 +642,146 @@ def registration_course_hero(
         state_title=state[0],
         state_note=state[1],
     )
+
+
+@dataclass(frozen=True, slots=True)
+class CourseSectionRow:
+    """One schedule or program row: a label/title beside its value/body."""
+
+    label: Any
+    value: Any
+
+
+@dataclass(frozen=True, slots=True)
+class CourseSection:
+    """One section of courses/_course_sections.html, whatever its source.
+
+    The same shape ``courses.views.registration_marketing`` gives a campaign's
+    copy (``heading``, ``slug``, ``kind`` of "schedule" / "features" / "prose",
+    ``rows`` or ``html``), plus an optional ``subline`` under the heading.
+    """
+
+    heading: str
+    slug: str
+    kind: str
+    html: Any = ""
+    rows: tuple[CourseSectionRow, ...] = ()
+    subline: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class CourseSections:
+    intro_html: Any
+    sections: tuple[CourseSection, ...]
+
+    def __bool__(self) -> bool:
+        return bool(str(self.intro_html).strip()) or bool(self.sections)
+
+
+def _schedule_date(value) -> str:
+    return value.strftime("%a %-d %b %Y")
+
+
+def family_course_sections(
+    *,
+    campaign_marketing=None,
+    overview: str = "",
+    schedule_cohort=None,
+    schedule_items: list[tuple[str, Any]] | None = None,
+    syllabus_rows: tuple[FamilySyllabusRow, ...] = (),
+    tools: tuple[str, ...] = (),
+) -> CourseSections:
+    """The family page's intro, dates and program, in the campaign section shape.
+
+    Design review D6.2: one section shape for both sources.  The campaign's copy
+    supplies what it has -- its intro, a dated schedule, a program of titled
+    rows -- and the family and cohort records fill in what it lacks: the
+    family overview as the intro, the cohort's start, deadlines and end as the
+    dates, one program step per module (the project last, with its brief).
+    Every other campaign section (who it is for, instructors, ...) is the
+    family page's own chapter, so it is not repeated here.  Anything empty is
+    left out.
+    """
+
+    intro_html = ""
+    campaign_schedule = campaign_features = None
+    if campaign_marketing is not None:
+        intro_html = campaign_marketing.intro_html
+        for section in campaign_marketing.sections:
+            if section.kind == "schedule" and campaign_schedule is None:
+                campaign_schedule = section
+            elif section.kind == "features" and campaign_features is None:
+                campaign_features = section
+    if not str(intro_html).strip() and overview.strip():
+        # linebreaks escapes the text itself (autoescape=True), so its result
+        # is safe to mark as such.
+        intro_html = mark_safe(linebreaks(overview.strip(), autoescape=True))  # noqa: S308
+
+    sections: list[CourseSection] = []
+    if campaign_schedule is not None:
+        sections.append(
+            CourseSection(
+                heading=campaign_schedule.heading,
+                slug=campaign_schedule.slug,
+                kind="schedule",
+                rows=tuple(
+                    CourseSectionRow(row.label, row.value) for row in campaign_schedule.rows
+                ),
+            )
+        )
+    elif schedule_cohort is not None and schedule_cohort.start_date:
+        dated = [("Course starts", schedule_cohort.start_date)]
+        dated += sorted(
+            ((label, when) for label, when in (schedule_items or []) if when),
+            key=lambda item: item[1] if isinstance(item[1], date) else item[1].date(),
+        )
+        if schedule_cohort.end_date:
+            dated.append(("Course ends", schedule_cohort.end_date))
+        sections.append(
+            CourseSection(
+                heading=f"Dates ({schedule_cohort.identifier} cohort)",
+                slug="course-dates",
+                kind="schedule",
+                rows=tuple(CourseSectionRow(label, _schedule_date(when)) for label, when in dated),
+            )
+        )
+
+    tools_line = ", ".join(tools)
+    if campaign_features is not None:
+        sections.append(
+            CourseSection(
+                heading=campaign_features.heading,
+                slug=campaign_features.slug,
+                kind="features",
+                rows=tuple(
+                    CourseSectionRow(row.label, row.value) for row in campaign_features.rows
+                ),
+                subline=tools_line,
+            )
+        )
+    elif syllabus_rows:
+        program = []
+        for row in syllabus_rows:
+            # A public overview: no links into a cohort's LMS pages.
+            label = row.title
+            if row.brief_url:
+                value = format_html(
+                    '{} <a class="band-link" href="{}" target="_blank" '
+                    'rel="noopener noreferrer">Read the project brief →'
+                    '<span class="sr-only"> (opens in a new tab)</span></a>',
+                    row.summary,
+                    row.brief_url,
+                )
+            else:
+                value = row.summary
+            program.append(CourseSectionRow(label, value))
+        sections.append(
+            CourseSection(
+                heading="Program",
+                slug="course-program",
+                kind="features",
+                rows=tuple(program),
+                subline=tools_line,
+            )
+        )
+    return CourseSections(intro_html=intro_html, sections=tuple(sections))

@@ -30,6 +30,9 @@
     <div class="band-head">
       <div>
         <h2 id="{{ section.slug }}">{{ section.heading }}</h2>
+        {% if section.subline %}
+          <p>{{ section.subline }}</p>
+        {% endif %}
       </div>
     </div>
     {% if section.kind == "schedule" %}
