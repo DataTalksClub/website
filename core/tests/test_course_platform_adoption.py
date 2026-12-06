@@ -37,6 +37,7 @@ EXPECTED_COMMANDS = {
     "attach_unlinked_registrations": "courses",
     "bootstrap_development_owner": "accounts",
     "close_peer_review": "courses",
+    "flag_invalid_project_repositories": "courses",
     "import_development_course_content": "courses",
     "import_mail_category_optouts": "courses",
     "learner_duplicate_preflight": "courses",

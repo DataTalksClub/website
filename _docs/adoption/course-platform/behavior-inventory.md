@@ -190,6 +190,7 @@ Mounted from `courses.urls`.
 | `attach_unlinked_registrations` | `courses` | Attach a campaign's cohort-less registrations to its current cohort. |
 | `bootstrap_development_owner` | `accounts` | Interactively bootstrap the single development owner without echoing secrets. |
 | `close_peer_review` | `courses` | Close peer review for a project (move it to Completed). |
+| `flag_invalid_project_repositories` | `courses` | Flag project submissions whose repository link is not a GitHub repository URL. Never deletes anything. |
 | `import_development_course_content` | `courses` | Import the one approved sanitized CMP public-content artifact into development |
 | `import_mail_category_optouts` | `courses` | Apply Datamailer category opt-outs to the local user fields from a preferences JSON export. |
 | `learner_duplicate_preflight` | `courses` | Read-only preflight for the learner logical identities: reports duplicate groups and inconsistent references by record/user ID. Never prints learner payload. |

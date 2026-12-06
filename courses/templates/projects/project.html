@@ -256,6 +256,9 @@
     {% for error in errors %}
       {% include "core/_callout.html" with tone="attention" role="alert" message=error %}
     {% endfor %}
+    {% if has_submission and submission.invalid_repository_flagged %}
+      {% include "core/_callout.html" with tone="attention" role="status" title="Repository link flagged" message="This submission's repository link is not a GitHub repository URL. Your submission remains saved. Please wait for course staff to advise you about next steps." %}
+    {% endif %}
     {% if not accepting_submissions %}
       {% if has_submission %}
         {% if project.state == 'PR' %}

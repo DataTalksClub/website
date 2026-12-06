@@ -49,6 +49,19 @@ class ProjectEvaluationViewTestCase(ProjectEvaluationTestBase):
         self.assertContains(response, self.other_enrollment.display_name)
         self.assertNotContains(response, "Review progress")
 
+    def test_assigned_reviewer_sees_invalid_repository_flag(self):
+        # CMP db90301.
+        self.other_submission.invalid_repository_flagged = True
+        self.other_submission.save(
+            update_fields=["invalid_repository_flagged"]
+        )
+
+        response = self.get_eval_submit_response()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Repository link flagged")
+        self.assertContains(response, "not a GitHub repository URL")
+
     def test_eval_view_authenticated_no_submission(self):
         self.project.state = ProjectState.PEER_REVIEWING.value
         self.project.save()

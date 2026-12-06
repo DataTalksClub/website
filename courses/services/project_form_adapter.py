@@ -165,6 +165,9 @@ class ProjectSubmissionForm(BaseProjectSubmissionForm):
                 submission.faq_contribution_url = data.get("faq_contribution_url") or ""
             submission.description = (data.get("description") or "").strip()
             submission.full_clean()
+            # A resubmitted link passed validation, so any earlier flag
+            # no longer applies (CMP db90301).
+            submission.invalid_repository_flagged = False
             submission.save()
             self._save_certificate_name()
         self.submission = submission

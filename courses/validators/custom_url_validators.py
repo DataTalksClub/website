@@ -37,3 +37,11 @@ def _transport():
 def validate_url_200(url, get_method=None, code=None, params=None):
     return _transport().check_url_status(url, get_method=get_method, code=code, params=params)
 
+
+
+
+def validate_github_repository_url(url):
+    # Loaded by name for the same reason as ``_transport``: the URL parsing
+    # lives in ``courses.validators.github_repository`` (CMP 031b292).
+    module = importlib.import_module("courses.validators.github_repository")
+    return module.validate_github_repository_url(url)
