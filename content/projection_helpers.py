@@ -412,6 +412,10 @@ def _provenance(
 
 def _slugify(value: str) -> str:
     value = html.unescape(value).casefold()
+    # An apostrophe joins its word, as in the Markdown/kramdown identifiers the
+    # editorial tables of contents (and the legacy site's links) were written
+    # against: "What's" is `whats`, never `what-s`.
+    value = re.sub(r"['\u2018\u2019`]", "", value)
     value = re.sub(r"[^a-z0-9]+", "-", value).strip("-")
     return value or "section"
 
