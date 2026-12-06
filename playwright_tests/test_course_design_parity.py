@@ -642,7 +642,10 @@ def test_registration_hero_fits_success_state_without_javascript(
             expect(
                 pending.get_by_role("button", name="Didn't get it? Resend the email")
             ).to_be_visible()
-            expect(pending.get_by_label("Corrected email address")).to_be_visible()
+            # The address is the account's: the way out is "Not you? Log out",
+            # not a corrected-address form.
+            expect(pending.get_by_role("link", name="Log out")).to_be_visible()
+            expect(pending.get_by_label("Corrected email address")).to_have_count(0)
         expect(page.locator(".registration-panel form[data-registration-form]")).to_have_count(0)
         _assert_registration_hero_is_contained(page)
     finally:
