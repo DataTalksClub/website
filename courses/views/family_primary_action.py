@@ -141,7 +141,7 @@ def family_primary_action(
     # Enrolled in the very cohort a campaign is still promoting: the learner is
     # in it already, so the course continues rather than "registered".
     if continue_action is not None and offered_cohort is not None:
-        if offered_cohort.pk == running_cohort.pk:
+        if running_cohort is not None and offered_cohort.pk == running_cohort.pk:
             return continue_action
     # Behind an approval wall a registration is an application: until it is
     # approved the reader sees its status (or the way to apply), never
@@ -188,6 +188,7 @@ def family_primary_action(
             kind=REPOSITORY,
             label="Open the course on GitHub",
             href=materials_url,
-            **_NEW_TAB,
+            target=_NEW_TAB["target"],
+            rel=_NEW_TAB["rel"],
         )
     return None
