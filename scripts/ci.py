@@ -70,6 +70,11 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/tests/test_registration_contacts.py",
     "courses/services/cross_sell.py",
     "courses/tests/test_cross_sell.py",
+    # CMP catch-up ports (031b292/db90301, bfe9924).
+    "courses/validators/github_repository.py",
+    "courses/management/commands/flag_invalid_project_repositories.py",
+    "courses/tests/test_project_repository_flags.py",
+    "courses/tests/test_registration_concurrency.py",
     "courses/models/homework_solution.py",
     "courses/tests/test_homework_solutions.py",
     "courses/views/homework_solution.py",

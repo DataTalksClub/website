@@ -1,10 +1,13 @@
 """A duplicate registration that races past validation (CMP bfe9924)."""
 
+from typing import cast
+
 from django.db import IntegrityError
 from django.test import TestCase
 
 from courses.models import Cohort, CourseRegistration, RegistrationCampaign
 from courses.views.registration import _save_registration_if_valid
+from courses.views.registration_form import CourseRegistrationForm
 
 
 class _RacingForm:
@@ -46,17 +49,15 @@ class RegistrationConcurrencyTests(TestCase):
         other_request_inserts()
         form = _RacingForm(self.campaign, "Concurrent@Example.com")
 
-        self.assertIsNone(_save_registration_if_valid(form))
+        self.assertIsNone(_save_registration_if_valid(cast(CourseRegistrationForm, form)))
         self.assertEqual(
             form.errors,
             {"email": ["You have already registered for this course."]},
         )
-        self.assertEqual(
-            CourseRegistration.objects.filter(campaign=self.campaign).count(), 1
-        )
+        self.assertEqual(CourseRegistration.objects.filter(campaign=self.campaign).count(), 1)
 
     def test_unrelated_integrity_errors_are_not_hidden(self):
         form = _RacingForm(self.campaign, "unique@example.com")
 
         with self.assertRaisesMessage(IntegrityError, "duplicate key value"):
-            _save_registration_if_valid(form)
+            _save_registration_if_valid(cast(CourseRegistrationForm, form))

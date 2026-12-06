@@ -227,6 +227,8 @@ class ApplicationCampaignOpenCourseBoxTests(RegistrationCampaignBase):
 
     def setUp(self):
         super().setUp()
+        from datetime import timedelta
+
         from django.utils import timezone
 
         from courses.models import Homework
@@ -235,7 +237,7 @@ class ApplicationCampaignOpenCourseBoxTests(RegistrationCampaignBase):
             course=self.course,
             title="Homework 1",
             slug="hw1",
-            due_date=timezone.now() + timezone.timedelta(days=7),
+            due_date=timezone.now() + timedelta(days=7),
         )
 
     def context_for(self, registration=None):

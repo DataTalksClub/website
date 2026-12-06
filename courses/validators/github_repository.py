@@ -8,7 +8,6 @@ from urllib.parse import urlparse
 
 from django.core.exceptions import ValidationError
 
-
 GITHUB_REPOSITORY_ERROR = (
     "The project link must be a GitHub repository URL, for example "
     "https://github.com/owner/repository."

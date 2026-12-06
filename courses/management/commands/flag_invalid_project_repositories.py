@@ -29,15 +29,12 @@ class Command(BaseCommand):
                 bad_ids.append(submission.id)
 
         if not dry_run:
-            ProjectSubmission.objects.filter(id__in=bad_ids).update(
-                invalid_repository_flagged=True
-            )
+            ProjectSubmission.objects.filter(id__in=bad_ids).update(invalid_repository_flagged=True)
             ProjectSubmission.objects.exclude(id__in=bad_ids).filter(
                 invalid_repository_flagged=True
             ).update(invalid_repository_flagged=False)
 
         # Ids only: a submission id identifies no person.
         self.stdout.write(
-            f"{'Would flag' if dry_run else 'Flagged'} {len(bad_ids)} "
-            f"submission(s): {bad_ids}"
+            f"{'Would flag' if dry_run else 'Flagged'} {len(bad_ids)} submission(s): {bad_ids}"
         )
