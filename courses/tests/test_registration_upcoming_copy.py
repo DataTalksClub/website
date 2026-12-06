@@ -44,6 +44,7 @@ class UpcomingCohortRegistrationCopyTests(TestCase):
 
         self.assertNotContains(response, "The course is already open.")
         start = self.cohort.start_date
+        assert start is not None
         self.assertContains(
             response, f"Registration is open. Starts {start:%b} {start.day}, {start.year}."
         )

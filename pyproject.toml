@@ -405,6 +405,11 @@ module = [
     # The transparent article image report (owner feedback 2026-12-05).
     "scripts.transparent_article_images",
     "scripts.tests.test_transparent_article_images",
+    # Attaching waiting registrations when a campaign opens a cohort.
+    "courses.management.commands.attach_unlinked_registrations",
+    "courses.services.registration_attach",
+    "courses.tests.test_registration_attach",
+    "courses.tests.test_registration_upcoming_copy",
 ]
 ignore_errors = false
 

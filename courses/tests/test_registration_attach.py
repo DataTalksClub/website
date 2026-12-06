@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 from datetime import timedelta
 from io import StringIO
+from typing import Any
 from unittest.mock import patch
 
 from community_base.jobs.models import JobIntent
@@ -43,6 +44,13 @@ def _waiting(campaign: RegistrationCampaign, count: int, *, prefix: str = "wait"
             for index in range(count)
         ]
     )
+
+
+def _count(result: Any) -> int:
+    """The public count a registration-count lookup found (it must find one)."""
+
+    assert result is not None
+    return int(result.count)
 
 
 class AttachOnOpenTests(TestCase):
@@ -93,7 +101,7 @@ class AttachOnOpenTests(TestCase):
         self.assertEqual(mail.outbox, [])
         self.assertEqual(JobIntent.objects.count(), jobs_before)
         self.campaign.refresh_from_db()
-        self.assertEqual(public_course_registration_count(self.campaign).count, 7)
+        self.assertEqual(_count(public_course_registration_count(self.campaign)), 7)
 
     def test_a_campaign_created_promoting_a_cohort_attaches_too(self) -> None:
         other = RegistrationCampaign.objects.create(slug="synthetic-other", title="Other")
@@ -177,7 +185,7 @@ class AttachCommandTests(TestCase):
         # the cohort without the waiting list following.
         RegistrationCampaign.objects.filter(pk=self.campaign.pk).update(current_course=self.cohort)
 
-    def _run(self, *args: str) -> dict | list:
+    def _run(self, *args: str) -> Any:
         out = StringIO()
         call_command("attach_unlinked_registrations", *args, stdout=out)
         return json.loads(out.getvalue())
@@ -212,6 +220,6 @@ class RegistrationCountQueryBudgetTests(TestCase):
         campaign = RegistrationCampaign.objects.select_related("current_course").get(pk=campaign.pk)
 
         with self.assertNumQueries(1):
-            self.assertEqual(public_course_registration_count(campaign).count, 50)
+            self.assertEqual(_count(public_course_registration_count(campaign)), 50)
         with self.assertNumQueries(2):
-            self.assertEqual(public_family_registration_count(campaign, cohort.course).count, 50)
+            self.assertEqual(_count(public_family_registration_count(campaign, cohort.course)), 50)

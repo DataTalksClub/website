@@ -350,6 +350,10 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "test_support/learner_profile.py",
     "scripts/transparent_article_images.py",
     "scripts/tests/test_transparent_article_images.py",
+    "courses/management/commands/attach_unlinked_registrations.py",
+    "courses/services/registration_attach.py",
+    "courses/tests/test_registration_attach.py",
+    "courses/tests/test_registration_upcoming_copy.py",
 )
 PRODUCTION_IMPORT_PYTHON: Final = (
     "scripts/prod",
