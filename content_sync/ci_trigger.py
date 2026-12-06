@@ -192,23 +192,49 @@ def content_sync(request: HttpRequest) -> JsonResponse:
     return JsonResponse({**_state(source), "requested_at": _iso(requested_at)}, status=202)
 
 
-def start_sync(source_id, force: bool) -> None:
+_source_locks_guard = threading.Lock()
+_source_locks: dict[str, threading.Lock] = {}
+
+
+def _source_lock(source_id: Any) -> threading.Lock:
+    """Return the per-source in-process lock that serializes overlapping sync threads."""
+
+    key = str(source_id)
+    with _source_locks_guard:
+        lock = _source_locks.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _source_locks[key] = lock
+        return lock
+
+
+def start_sync(source_id, force: bool) -> threading.Thread:
     """Run the sync off the request thread.
 
     A full sync takes about a minute, longer than the CDN in front of the site
     waits for an origin response, so the request only starts it; the workflow
-    polls ``GET`` for the resulting sync log.  If the process stops mid-sync,
-    the engine's source lock expires and the next scheduled run picks it up.
+    polls ``GET`` for the resulting sync log.
+
+    The thread must be non-daemon: ``ImmutableCheckout`` stores its snapshot in
+    a ``tempfile.TemporaryDirectory`` whose ``weakref.finalize`` cleanup runs in
+    ``atexit``. On a graceful Gunicorn worker exit (rolling deploy ``SIGTERM``
+    or ``max_requests`` recycle), Python runs ``atexit`` before killing daemon
+    threads, which deletes ``/tmp/community-base-content-*`` out from under an
+    in-flight sync and writes a bogus ``partial`` log. A non-daemon thread is
+    joined by ``threading._shutdown()`` before ``atexit`` runs.
     """
 
-    threading.Thread(
-        target=run_sync, args=(source_id, force), name="content-sync-ci", daemon=True
-    ).start()
+    thread = threading.Thread(
+        target=run_sync, args=(source_id, force), name="content-sync-ci", daemon=False
+    )
+    thread.start()
+    return thread
 
 
 def run_sync(source_id, force: bool) -> None:
     try:
-        sync_content_source(ContentSource.objects.get(pk=source_id), force=force)
+        with _source_lock(source_id):
+            sync_content_source(ContentSource.objects.get(pk=source_id), force=force)
     except Exception:
         logger.exception("content sync CI trigger: sync raised")
     finally:

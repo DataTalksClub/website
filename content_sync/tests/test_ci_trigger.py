@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
+import tempfile
+import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -11,11 +15,15 @@ from unittest.mock import patch
 import jwt
 import yaml
 from community_base.content_sync.models import ContentSource, SyncLog, SyncStatus
+from community_base.content_sync.orchestration import (
+    sync_content_source as real_sync_content_source,
+)
 from cryptography.hazmat.primitives.asymmetric import rsa
 from django.conf import settings
-from django.test import TestCase
+from django.test import TestCase, TransactionTestCase
 from django.urls import reverse
 
+from content.models import SyncedDocument
 from content_sync import ci_trigger
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -155,6 +163,199 @@ class CITriggerTests(TestCase):
         response = self.post(token(), {"source": "dtc-content", "force": "yes"})
 
         self.assertEqual(response.status_code, 400)
+
+    def test_start_sync_spawns_non_daemon_thread(self):
+        ran = threading.Event()
+
+        def fake_run_sync(source_id, force):
+            self.assertEqual(source_id, self.source.pk)
+            self.assertTrue(force)
+            ran.set()
+
+        with patch.object(ci_trigger, "run_sync", side_effect=fake_run_sync):
+            thread = ci_trigger.start_sync(self.source.pk, True)
+            self.assertFalse(thread.daemon)
+            thread.join(timeout=5)
+
+        self.assertTrue(ran.is_set())
+
+    def test_non_daemon_sync_keeps_immutable_checkout_alive_during_interpreter_shutdown(self):
+        """A graceful worker exit must not run TemporaryDirectory atexit cleanup mid-sync."""
+
+        script = (
+            "import sys, tempfile, threading\n"
+            "from pathlib import Path\n"
+            "from community_base.content_sync.checkout import ImmutableCheckout\n"
+            "with tempfile.TemporaryDirectory() as src:\n"
+            "    root = Path(src)\n"
+            "    (root / 'podcasts' / 's14').mkdir(parents=True)\n"
+            "    (root / 'podcasts' / 's14' / 'e08-transcript.yaml').write_text('ok')\n"
+            "    (root / 'slack.yaml').write_text('ok')\n"
+            "    for idx in range(150):\n"
+            "        (root / f'extra-{idx}.yaml').write_text('x' * 64)\n"
+            "    entered = threading.Event()\n"
+            "    snapshot_holder = []\n"
+            "    def worker():\n"
+            "        with ImmutableCheckout(root, commit_sha='a' * 40, max_files=300) as co:\n"
+            "            snapshot_holder.append(co.root)\n"
+            "            entered.set()\n"
+            "            for _ in range(500):\n"
+            "                assert co.read_bytes('podcasts/s14/e08-transcript.yaml') == b'ok'\n"
+            "                assert co.read_bytes('slack.yaml') == b'ok'\n"
+            "        assert not snapshot_holder[0].exists()\n"
+            "        print('SYNC_OK', flush=True)\n"
+            "    t = threading.Thread(target=worker, daemon=False)\n"
+            "    t.start()\n"
+            "    entered.wait(timeout=10)\n"
+            "    sys.exit(0)\n"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", script],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("SYNC_OK", result.stdout)
+
+
+def _sample_content_tree(root: Path) -> None:
+    (root / "podcasts" / "s14").mkdir(parents=True, exist_ok=True)
+    (root / "podcasts" / "s14" / "e08.yaml").write_bytes(
+        b"slug: test-episode\n"
+        b"legacy_path: /podcast/test-episode.html\n"
+        b"title: A test episode\n"
+        b"short: Test episode\n"
+        b"description: A safe description.\n"
+        b"season: 14\n"
+        b"episode: 8\n"
+        b"dateadded: '2024-05-01'\n"
+        b"guests:\n"
+        b"- fixture-guest\n"
+        b"ids:\n"
+        b"  youtube: abc12345678\n"
+        b"links:\n"
+        b"  youtube: https://www.youtube.com/watch?v=abc12345678\n"
+        b"transcript: e08-transcript.yaml\n"
+    )
+    (root / "podcasts" / "s14" / "e08-transcript.yaml").write_bytes(
+        b"podcast: test-episode\n"
+        b"segments:\n"
+        b"- who: Alexey\n"
+        b"  line: Hello and welcome.\n"
+        b"  sec: 0\n"
+        b"  time: '00:00:00'\n"
+    )
+    (root / "slack.yaml").write_bytes(
+        b"title: Synthetic Slack\n"
+        b"lead: A synthetic lead.\n"
+        b"proof: A synthetic proof.\n"
+        b"benefits_intro: A synthetic intro.\n"
+        b"benefits:\n"
+        b"- title: Ask\n"
+        b"  body: Ask a question.\n"
+        b"  channels:\n"
+        b'  - "#synthetic-general"\n'
+        b"start_here: Say hi.\n"
+        b"steps:\n"
+        b"- {title: One, body: First.}\n"
+        b"- {title: Two, body: Second.}\n"
+        b"- {title: Three, body: Third.}\n"
+        b"faq:\n"
+        b"- {question: Is it free, answer: Yes.}\n"
+        b"close_title: Join\n"
+        b"close_text: Request access.\n"
+    )
+
+
+class OverlappingSyncRegressionTests(TransactionTestCase):
+    def test_overlapping_syncs_of_same_source_serialize_and_never_fail_missing_files(self):
+        source, _ = ContentSource.objects.update_or_create(
+            slug="dtc-content",
+            defaults={
+                "repo_name": "DataTalksClub/content",
+                "webhook_secret": "synthetic",
+                "is_enabled": True,
+                "sync_locked_at": None,
+                "sync_requested": False,
+            },
+        )
+        SyncLog.objects.filter(source=source).delete()
+        SyncedDocument.objects.filter(source=source).delete()
+
+        with tempfile.TemporaryDirectory(prefix="dtc-content-race-test-") as tmp:
+            repo_dir = Path(tmp)
+            _sample_content_tree(repo_dir)
+
+            first_entered = threading.Event()
+            second_waiting = threading.Event()
+            release_first = threading.Event()
+            state_lock = threading.Lock()
+            active = 0
+            max_concurrent = 0
+            lock_requests = 0
+            logs: list[SyncLog] = []
+            real_source_lock = ci_trigger._source_lock
+
+            def observed_source_lock(source_id):
+                nonlocal lock_requests
+                lock = real_source_lock(source_id)
+                with state_lock:
+                    lock_requests += 1
+                    if lock_requests == 2:
+                        second_waiting.set()
+                return lock
+
+            def wrapped_sync(target_source, *, force=False):
+                nonlocal active, max_concurrent
+                with state_lock:
+                    active += 1
+                    max_concurrent = max(max_concurrent, active)
+                    call_number = len(logs) + active
+                try:
+                    if call_number == 1:
+                        first_entered.set()
+                        release_first.wait(timeout=5)
+                    log = real_sync_content_source(target_source, repo_dir=repo_dir, force=force)
+                    with state_lock:
+                        logs.append(log)
+                    return log
+                finally:
+                    with state_lock:
+                        active -= 1
+
+            with (
+                patch.object(ci_trigger, "_source_lock", side_effect=observed_source_lock),
+                patch.object(ci_trigger, "sync_content_source", side_effect=wrapped_sync),
+            ):
+                first = ci_trigger.start_sync(source.pk, True)
+                self.assertTrue(first_entered.wait(timeout=5))
+                second = ci_trigger.start_sync(source.pk, True)
+                self.assertTrue(second_waiting.wait(timeout=5))
+                release_first.set()
+                first.join(timeout=15)
+                second.join(timeout=15)
+
+        self.assertFalse(first.is_alive())
+        self.assertFalse(second.is_alive())
+        self.assertEqual(max_concurrent, 1)
+        self.assertEqual(len(logs), 2)
+        for log in logs:
+            self.assertEqual(log.status, SyncStatus.SUCCESS, log.errors)
+            self.assertEqual(log.errors, [])
+        self.assertTrue(
+            SyncedDocument.objects.filter(
+                source=source, content_kind="podcast", stable_key="test-episode"
+            ).exists()
+        )
+        self.assertTrue(
+            SyncedDocument.objects.filter(
+                source=source, content_kind="slack_page", stable_key="slack"
+            ).exists()
+        )
+        source.refresh_from_db()
+        self.assertIsNone(source.sync_locked_at)
 
 
 class WorkflowContractTests(TestCase):
