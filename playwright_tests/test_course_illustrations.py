@@ -28,7 +28,7 @@ def test_course_art_preserves_theme_geometry_and_course_actions(
         year=2026,
         title="Data Reliability Zoomcamp 2026",
     )
-    campaign = RegistrationCampaign.objects.create(
+    RegistrationCampaign.objects.create(
         slug="synthetic-data-reliability",
         title=family.title,
         current_course=cohort,
@@ -65,8 +65,9 @@ def test_course_art_preserves_theme_geometry_and_course_actions(
         assert page.evaluate(
             "document.documentElement.scrollWidth <= document.documentElement.clientWidth"
         )
-        registration_url = reverse("registration_campaign", kwargs={"campaign_slug": campaign.slug})
-        action = page.locator(f".family-hero-actions a[href='{registration_url}']")
+        # The course page hosts the registration: its buttons jump to #register.
+        registration_url = "#register"
+        action = page.locator(f".registration-hero-actions a[href='{registration_url}']")
         expect(action).to_be_visible()
         action.focus()
         expect(action).to_be_focused()
