@@ -74,12 +74,12 @@ State belongs to an address (the normalized email), not to a person.
 | `confirmed` | The person clicked a confirmation link we sent (see below) | yes, if subscribed | yes | no |
 | `assumed` | Imported with consent but no confirmation we can point to | yes, if subscribed, until the sunset step | yes | yes |
 | `unconfirmed` | A new sign-up or registration whose link was not clicked yet | no | only the confirmation mail itself | n/a (the mail is the prompt) |
-| `suppressed` | Hard bounce, complaint, unsubscribe, or removed by the sunset step | no | bounce/complaint: no; sunset or newsletter unsubscribe: course mail continues | no |
+| `suppressed` | Hard bounce, complaint, unsubscribe, or removed by the sunset step | no | bounce/complaint: none. Newsletter unsubscribe: course mail continues. Sunset: no course announcements or other bulk mail, but transactional mail for an action they take still works | no |
 
 `suppressed` always carries a reason. Bounce and complaint are sticky and
 apply to all mail (Relay already enforces this at send time). A sunset
-removal applies to the newsletter audience only and is lifted when the person
-confirms later.
+removal covers every bulk audience (newsletter, course announcements, any
+other marketing list) and is lifted when the person confirms later.
 
 "Assumed" replaces "legacy" as the state name: it describes what we believe
 about the address now, not where it came from. The source stays in the
@@ -249,16 +249,43 @@ An address is removed by the sunset step only when all of these hold:
 This is one round at week 14 (owner, 2026-12-06), replacing the earlier
 two-tier proposal.
 
+### Scope of removal (owner, 2026-12-06)
+
+Removal covers the newsletter **and** course announcements, plus any other
+bulk or marketing audience. The owner: "if they haven't confirmed and didn't
+click anything, course announcements may be affected too. Why bother sending
+them stuff if they don't do anything; we'll be saving money."
+
+Still delivered to a removed contact: transactional mail tied to an action
+they take. A password reset works. A new registration they make later works
+too, and its confirmation email is how they come back. People in a running or
+upcoming cohort are exempt from removal, so their course mail is untouched.
+
 ### What "removed" means
 
-- In Relay: the `dtc` newsletter subscription becomes `unsubscribed` with the
-  reason `unconfirmed_sunset`, plus a dated tag (`sunset-2027-03`, for
-  example). The contact, its history, tags and evidence stay.
+- In Relay, for each bulk audience:
+  - `dtc` (newsletter, client `dtc-newsletter`): the subscription becomes
+    `unsubscribed` at audience scope with the reason `unconfirmed_sunset`.
+  - `dtc-courses` (course announcements, client `dtc-courses`): the same,
+    audience scope, reason `unconfirmed_sunset`.
+  - any other bulk audience that exists at the time: the same.
+  - plus a dated contact tag (`sunset-2027-03`, for example). The contact,
+    its history, tags and evidence stay.
+- Not a global unsubscribe. That would also block transactional mail, and it
+  can't be told apart from the person's own choice. Step 11 must check that
+  Relay's transactional path ignores audience subscriptions, so a password
+  reset or a new registration confirmation still goes out.
+- Course announcements the site sends itself (not as a Relay campaign) skip a
+  sunset-removed address too. The sunset script must not write this into the
+  member's own preference field (`User.email_course_updates`), because that
+  field is the member's decision and would not come back on confirmation. The
+  site's bulk course path reads the Relay suppression instead.
 - Nothing is erased. Erasure follows the separate approved-scope SOP
   ("Delete Unsubscribed Contacts" in dataops-knowledge).
 - On the site, `User.newsletter_subscribed` follows Relay's verdict through
-  the existing Relay -> site opt-out path. Course mail is unaffected.
-- A later confirmation resubscribes the address. That needs the Relay
+  the existing Relay -> site opt-out path.
+- A later confirmation resubscribes the address in every audience the sunset
+  removed it from, and only those. That needs the Relay
   "resubscribe on the person's own confirmed request" capability that
   [email audience merge](../architecture/email-audience-merge.md) open
   decision 7 already asks for.
@@ -362,7 +389,7 @@ the email.
 | # | Existing text | Conflict | Merged rule |
 | --- | --- | --- | --- |
 | 1 | §21 and spec 05: the legacy -> verified transition "does not send another email" | The new plan sends prompts and verification emails to assumed contacts | There is no silent upgrade any more (owner principle, 2026-12-06). Assumed contacts get the in-mail prompt and, from week 8, explicit campaigns, and become confirmed only by clicking. |
-| 2 | §21: verification "is not a delivery prerequisite"; it supersedes wording that made legacy verification a prerequisite | The sunset step removes non-confirmers | Assumed stays sendable through week 12. After the final notice, never confirming plus no engagement leads to newsletter removal. Course mail is unaffected. |
+| 2 | §21: verification "is not a delivery prerequisite"; it supersedes wording that made legacy verification a prerequisite | The sunset step removes non-confirmers | Assumed stays sendable through week 12. After the final notice, never confirmed and no click in 6 months leads to removal from the newsletter and course announcements. Transactional mail for their own actions continues, and running or upcoming cohort members are exempt. |
 | 3 | §21: non-optional verification mail has no unsubscribe | Campaigns 1–3 are bulk mail | The personal verification email has no optional unsubscribe. Campaigns 1–3 are newsletter-category bulk mail and carry unsubscribe and one-click headers. The in-mail prompt doesn't change the host message's unsubscribe rules. |
 | 4 | §19, §21, spec 05: "Legacy/imported contacts bypass this sequence"; `slack_access` requires a verified address for everyone | Reads as if legacy contacts skip verification for Slack | Already superseded by [Slack invite approval](slack-invite-approval.md), which requires a verified address. "Bypass" now means only that an import never triggers verification or Slack emails by itself. Slack needs a verified account (a social sign-in is enough), not a newsletter confirmation. Code and spec agree. |
 | 5 | §21: "an identifiable logged-in interaction" or a recipient-specific newsletter-link interaction upgrades legacy -> verified | Double opt-in needs a confirmation click | Withdrawn (owner, 2026-12-06). Sign-in, including a provider-verified social sign-in, and ordinary link clicks never confirm. A social sign-in still verifies the account for sign-in and Slack. |
@@ -419,8 +446,11 @@ user-visible change.
     `include_tags: [verify-assumed]`, batched, with the pause thresholds
     above.
 11. **Sunset.** A script that computes the removal set (criteria above),
-    dry-runs counts for owner approval, then writes the Relay `dtc`
-    unsubscribe with reason `unconfirmed_sunset` and a dated tag.
+    dry-runs counts for owner approval, then writes the Relay audience-scope
+    unsubscribes in `dtc`, `dtc-courses` and any other bulk audience, with
+    reason `unconfirmed_sunset` and a dated tag. It also makes the site's own
+    bulk course-announcement path skip sunset-removed addresses, and checks
+    that transactional mail is unaffected.
 12. **Resubscribe on confirmation.** The Relay endpoint (audience merge open
     decision 7) and the site call, so a later confirmation brings a
     sunset-removed person back.
@@ -443,5 +473,6 @@ user-visible change.
 5. **Answered 2026-12-06: the button comes first.** The confirm button is at
    the top and is the only required step. Moving to Primary and replying are
    an optional block below it.
-6. **Week 0 date**, and whether the sunset applies to the newsletter only
-   (recommended) or also to the course announcement audience.
+6. **Week 0 date.** Still open. The scope part is answered (2026-12-06):
+   removal covers the newsletter, course announcements and any other bulk
+   audience. Transactional mail for their own actions continues.

@@ -401,10 +401,11 @@ history; where they differ, this amendment wins. The full plan, states, schedule
   passive period, a few explicit confirmation campaigns. The removal plan (#595) is how the ones
   who never confirm leave the list.
 - Verification is still not a delivery prerequisite during the passive period and the campaigns.
-  After a final notice, one removal round takes off the newsletter every address that never
-  confirmed and has no click in the last 6 months (opens don't count), except people in a running
-  or upcoming cohort. Removed addresses are suppressed in Relay with a reason, never erased, and
-  resubscribed if they confirm later. Course mail is not affected by this removal.
+  After a final notice, one removal round takes every address that never confirmed and has no
+  click in the last 6 months (opens don't count) off the newsletter, course announcements and any
+  other bulk audience, except people in a running or upcoming cohort. Removed addresses are suppressed in Relay with a reason, never erased, and
+  resubscribed if they confirm later. Transactional mail for an action they take (a password
+  reset, a new registration and its confirmation) still works.
 - The personal verification email keeps no optional unsubscribe. The explicit confirmation
   campaigns are newsletter bulk mail and carry the normal unsubscribe link and one-click header.
 - "Legacy/imported contacts bypass this sequence" means only that an import never triggers
