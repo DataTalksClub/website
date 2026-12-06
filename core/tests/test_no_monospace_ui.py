@@ -15,7 +15,17 @@ from django.test import SimpleTestCase
 
 ROOT = Path(__file__).resolve().parents[2]
 DESIGN_SYSTEM = ROOT / "templates/core/_design_system.html"
-SKIP_PARTS = {".git", ".tmp", ".venv", "node_modules", "vendor", "tests", "fixtures", "staticfiles"}
+SKIP_PARTS = {
+    ".git",
+    ".tmp",
+    ".venv",
+    "node_modules",
+    "vendor",
+    "tests",
+    "fixtures",
+    "staticfiles",
+    ".claude",
+}
 # Selectors that style code, and so may use the code font.
 CODE_SELECTORS = {
     ".prose code",

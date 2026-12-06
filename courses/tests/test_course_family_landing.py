@@ -18,6 +18,7 @@ from courses.models import (
     SharedModule,
     User,
 )
+from courses.views.course_page_context import FAMILY_GALLERY_PREVIEW_LIMIT
 from test_support.course_catalog import make_cohort
 
 
@@ -863,7 +864,7 @@ class CourseFamilyProjectGalleryTests(TestCase):
         response = self.client.get(self.url)
 
         shown = [row.id for row in response.context["family_gallery_submissions"]]
-        self.assertEqual(len(shown), 6)
+        self.assertEqual(len(shown), FAMILY_GALLERY_PREVIEW_LIMIT)
         self.assertNotIn(gone.id, shown)
 
     def test_a_gone_repository_still_fills_a_card_when_nothing_else_can(self):

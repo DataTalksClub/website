@@ -149,7 +149,8 @@ class MemberHomeStateTests(TestCase):
 
         body = self.client.get(reverse("home")).content.decode()
 
-        self.assertNotIn("content-page-header", body)
+        # No header band element (the shared stylesheet may still name the class).
+        self.assertNotRegex(body, r'class="[^"]*\bcontent-page-header\b')
         self.assertEqual(body.count("<h1"), 1)
         self.assertIn('<h1 class="sr-only" id="member-home-heading">', body)
         self.assertNotIn("Welcome back", body)

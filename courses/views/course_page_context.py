@@ -741,7 +741,11 @@ def course_family_page_context(family: Course, user) -> dict:
         for submission in gallery_submissions:
             # The card names the repository itself -- not the host, the
             # owner (the byline names the learner) or a /tree/<branch> path.
-            submission.repository_label = repository_name(submission.repository_label)
+            # decorate_gallery_rows already broke the label for the table;
+            # name it from the unbroken path.
+            submission.repository_label = repository_name(
+                submission.repository_label.replace("\u200b", "")
+            )
     # The same family-wide total the outcome strip publishes, written as the
     # journey's stage-3 proof reads it ("1,874 projects"); one count, one
     # queryset, so the two places on the page can never disagree.

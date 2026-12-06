@@ -891,6 +891,7 @@ def _mapping() -> dict[
             "reviewed_enough_peers": _COPIED,
             "passed": _COPIED,
             "volunteer_review_only": _COPIED,
+            "invalid_repository_flagged": "not copied (site-side flag on legacy non-GitHub links)",
         },
         written(site.ProjectSubmission, {"description"}) | {"review_state"},
         frozenset(),
