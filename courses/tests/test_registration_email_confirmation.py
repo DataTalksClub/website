@@ -127,7 +127,7 @@ class RegistrationPendingFlowTests(RegistrationCampaignBase):
         self.assertContains(response, "New@Example.com")
         self.assertContains(response, "MUST click the confirmation link")
         self.assertContains(response, "Wrong email? Fix it")
-        self.assertContains(response, "Resend confirmation email")
+        self.assertContains(response, "Didn't get it? Resend the email")
         # The secret token is never exposed in the pending page.
         assert registration.email_confirmation_token is not None
         self.assertNotContains(response, registration.email_confirmation_token)
@@ -177,7 +177,7 @@ class RegistrationPendingFlowTests(RegistrationCampaignBase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Check your inbox")
         self.assertContains(response, "Again@Example.com")
-        self.assertContains(response, "Resend confirmation email")
+        self.assertContains(response, "Didn't get it? Resend the email")
         self.assertEqual(CourseRegistration.objects.count(), 1)
 
     def test_confirm_link_marks_confirmed_idempotently(self):

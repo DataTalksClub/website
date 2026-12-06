@@ -638,7 +638,9 @@ def test_registration_hero_fits_success_state_without_javascript(
             expect(pending).to_contain_text(
                 "You MUST click the confirmation link in that email to complete your registration."
             )
-            expect(pending.get_by_role("button", name="Resend confirmation email")).to_be_visible()
+            expect(
+                pending.get_by_role("button", name="Didn't get it? Resend the email")
+            ).to_be_visible()
             expect(pending.get_by_label("Corrected email address")).to_be_visible()
         expect(page.locator(".registration-panel form[data-registration-form]")).to_have_count(0)
         _assert_registration_hero_is_contained(page)

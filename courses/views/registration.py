@@ -25,7 +25,7 @@ from django.urls import reverse
 from django.views.decorators.csrf import csrf_exempt
 
 from core.countries import ordered_countries
-from courses.models.cohort import RegistrationCampaign
+from courses.models.cohort import CourseRegistration, RegistrationCampaign
 from courses.models.homework import Homework
 from courses.models.project import Project
 from courses.registration import youtube_embed_url
@@ -46,6 +46,9 @@ from courses.views.registration_panel import (
     set_flash,
 )
 from courses.views.url_utils import course_family_url
+
+#: The old name of the form save, kept for its callers and tests (CMP bfe9924).
+_save_registration_if_valid = flow.save_registration_form
 
 __all__ = [
     "campaign_course_is_open",
@@ -88,7 +91,17 @@ def _standalone_context(request: HttpRequest, campaign: RegistrationCampaign) ->
     return {
         **panel,
         "course": campaign.current_course,
-        "course_is_open": campaign_course_is_open(campaign),
+        # On an application campaign the "already open, start now" box would
+        # contradict "acceptance is not automatic": it shows only once the
+        # visitor's application is approved (CMP 159e8a4).
+        "course_is_open": campaign_course_is_open(campaign)
+        and (
+            not cross_sell.needs_application(campaign)
+            or (
+                panel["registration"] is not None
+                and panel["registration"].status == CourseRegistration.Status.APPROVED
+            )
+        ),
         "signup_count": public_count.count if public_count is not None else None,
         "marketing": registration_marketing(campaign.marketing_markdown, title=campaign.title),
         "application_notice_in_copy": application_notice_in_copy(

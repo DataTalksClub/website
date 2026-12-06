@@ -200,6 +200,9 @@ def _done_heading(campaign, registration, flash) -> str:
         if flash == FLASH_CONFIRMED:
             return f"Thanks, your application for {title} is in"
         return "Application received"
+    if campaign_requires_approval(campaign) and registration.status == CourseRegistration.Status.APPROVED:
+        # CMP e4c81a2: an accepted application says so, not just "registered".
+        return "Your application is accepted"
     if flash == FLASH_CONFIRMED:
         return f"Thanks for confirming your email, you're registered for {title}"
     if flash == FLASH_REGISTERED:
@@ -457,11 +460,15 @@ def handle_registration_post(
             {"kind": "anonymous", "data": _form_data_for_session(request)},
         )
         return _redirect(page_path)
-    from django.db import transaction
-
-    with transaction.atomic():
-        registration = form.save()
-        flow.after_registration_created(registration, confirmed=False)
+    registration = flow.save_registration_form(form)
+    if registration is None:
+        _session_set(
+            request,
+            SESSION_FORM,
+            campaign,
+            {"kind": "anonymous", "data": _form_data_for_session(request)},
+        )
+        return _redirect(page_path)
     flow.record_submitted(registration, request=request)
     _apply_link_source(request, campaign, registration)
     _session_set(request, SESSION_LEGACY_PENDING, campaign, registration.pk)

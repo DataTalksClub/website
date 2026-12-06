@@ -1,0 +1,24 @@
+{% comment %}
+  A signed-in member's registration still waiting for its confirm link (CMP
+  972b661).  Email confirmation is mandatory for everyone (owner, 2026-12-06):
+  the button only sends the email again; the click in the email confirms.
+  `show_course_name` names the course where the page lists several (the
+  course list).
+{% endcomment %}
+{% if unconfirmed_registrations %}
+  <div class="unconfirmed-banners" data-unconfirmed-banners-container>
+    {% for registration in unconfirmed_registrations %}
+      <div class="callout callout-info" role="status" data-unconfirmed-registration-banner>
+        <p>
+          Confirm your email <strong>{{ registration.email }}</strong> to finish registering{% if show_course_name %} for {{ registration.course.title|default:registration.campaign.title }}{% endif %}.
+          The email has a Confirm button; check Spam or Promotions if it is not in your inbox.
+        </p>
+        <form method="post" action="{% url 'registration_confirmation_resend' %}">
+          {% csrf_token %}
+          <input type="hidden" name="token" value="{{ registration.confirmation_management_token|default:'' }}">
+          <button type="submit" class="cta cta-compact cta-secondary interactive-lift">Resend the email</button>
+        </form>
+      </div>
+    {% endfor %}
+  </div>
+{% endif %}

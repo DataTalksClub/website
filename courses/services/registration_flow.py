@@ -189,6 +189,40 @@ def save_member_registration(form, request=None):
     return registration, True
 
 
+def save_registration_form(form):
+    """Save a valid registration form; ``None`` when it is invalid or a duplicate.
+
+    A duplicate that races past the form's own check loses on the unique
+    (campaign, email) constraint: that becomes the form's "already
+    registered" error, not a 500 (CMP bfe9924).  Unrelated integrity errors
+    still raise.
+    """
+
+    from accounts.services.email_verification import is_account_email_verified
+
+    if not form.is_valid():
+        return None
+    try:
+        with transaction.atomic():
+            registration = form.save()
+    except IntegrityError:
+        email = normalized(form.cleaned_data.get("email", ""))
+        if not CourseRegistration.objects.filter(
+            campaign=form.campaign, email_normalized=email
+        ).exists():
+            raise
+        form.add_error("email", "You have already registered for this course.")
+        return None
+    user = getattr(form, "user", None)
+    confirmed = bool(
+        user is not None
+        and getattr(user, "is_authenticated", False)
+        and is_account_email_verified(user, registration.email_normalized)
+    )
+    after_registration_created(registration, confirmed=confirmed)
+    return registration
+
+
 def _member_newsletter_opt_in(user) -> None:
     """A member's ticked box: an opt-in our confirmation click must confirm.
 

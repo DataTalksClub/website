@@ -96,24 +96,60 @@
       })();
     </script>
     <script>
-      /* The submit button follows the form's own validity, exactly as the
-         adopted page had it: no field names, no destinations, no extra
-         requests — only the disabled state of the button. */
-      document.querySelectorAll('[data-registration-form]').forEach((form) => {
-        const submitButton = form.querySelector('[data-registration-submit]');
-
-        if (!submitButton) {
-          return;
+      /* The Register button is never disabled (CMP 6c71cce): a dead button
+         with no feedback is worse than a message.  On submit, an invalid form
+         is stopped and every invalid field gets an inline message; the server
+         validates either way and answers with the accessible error summary. */
+      document.querySelectorAll("[data-registration-form]").forEach(function (form) {
+        form.setAttribute("novalidate", "");
+        function messageFor(control) {
+          if (control.validity.valueMissing) {
+            return control.type === "checkbox" ? "Please tick this box to continue." : "This field is required.";
+          }
+          if (control.validity.typeMismatch && control.type === "email") {
+            return "Enter a valid email address.";
+          }
+          return control.validationMessage || "Please check this value.";
         }
-
-        const syncSubmitState = () => {
-          submitButton.disabled = !form.checkValidity();
-        };
-
-        syncSubmitState();
-        form.querySelectorAll('input, select, textarea').forEach((control) => {
-          control.addEventListener('input', syncSubmitState);
-          control.addEventListener('change', syncSubmitState);
+        function anchorFor(control) {
+          return control.closest(".checkbox-row") || control.closest("[data-registration-field]") || control.parentElement;
+        }
+        function clearError(control) {
+          var anchor = anchorFor(control);
+          var stale = anchor.querySelector("[data-client-error]");
+          if (stale) stale.remove();
+          if (control.getAttribute("data-client-invalid")) {
+            control.removeAttribute("aria-invalid");
+            control.removeAttribute("data-client-invalid");
+          }
+        }
+        function showError(control) {
+          clearError(control);
+          var message = document.createElement("p");
+          message.className = "a11y-error";
+          message.setAttribute("data-client-error", "");
+          message.textContent = messageFor(control);
+          anchorFor(control).appendChild(message);
+          control.setAttribute("aria-invalid", "true");
+          control.setAttribute("data-client-invalid", "true");
+        }
+        form.addEventListener("submit", function (event) {
+          var controls = Array.prototype.slice.call(form.querySelectorAll("input, select, textarea"));
+          controls.forEach(clearError);
+          var invalid = controls.filter(function (control) {
+            return !control.disabled && control.type !== "hidden" && !control.checkValidity();
+          });
+          if (!invalid.length) return;
+          event.preventDefault();
+          invalid.forEach(showError);
+          invalid[0].focus();
+        });
+        form.querySelectorAll("input, select, textarea").forEach(function (control) {
+          function revalidate() {
+            if (control.getAttribute("data-client-invalid") && control.checkValidity()) clearError(control);
+          }
+          control.addEventListener("input", revalidate);
+          control.addEventListener("change", revalidate);
         });
       });
     </script>

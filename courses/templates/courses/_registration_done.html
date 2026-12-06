@@ -16,10 +16,18 @@
         We sent a confirmation email to <strong>{{ registration.email }}</strong>.
         You MUST click the confirmation link in that email to complete your registration.
       </p>
+      <div data-confirmation-help>
+        <p class="registration-note"><strong>Can't find it? Check these places:</strong></p>
+        <ul class="registration-note">
+          <li><strong>Spam</strong> folder: if it is there, click <strong>Not spam</strong>.</li>
+          <li><strong>Promotions</strong> tab (Gmail): drag the email to <strong>Primary</strong>, so you get all course updates.</li>
+        </ul>
+      </div>
+      <p class="registration-note">Still nothing after a few minutes? Resend the email:</p>
       <form method="post" action="{% url 'registration_confirmation_resend' %}">
         {% csrf_token %}
         <input type="hidden" name="token" value="{{ registration.confirmation_management_token|default:'' }}">
-        <button class="cta cta-secondary interactive-lift" type="submit">Resend confirmation email</button>
+        <button class="cta cta-secondary interactive-lift" type="submit" data-resend-confirmation>Didn't get it? Resend the email</button>
       </form>
       {% if registration.user_id %}
         <p class="registration-fineprint">Not you? <a href="{{ registration_logout_url }}">Log out</a></p>

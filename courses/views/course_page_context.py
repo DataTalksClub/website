@@ -253,6 +253,11 @@ def course_page_context(data: CoursePageData) -> dict:
         "registration_campaign": data.registration_campaign,
         "next_edition_campaign": data.next_edition_campaign,
     }
+    from courses.registration_confirmation import user_unconfirmed_registrations
+
+    context["unconfirmed_registrations"] = user_unconfirmed_registrations(
+        data.user, course=data.course
+    )
     course_editions = visible_course_editions(data.course)
     context["course_editions"] = course_editions
     context["other_course_editions"] = [

@@ -36,7 +36,16 @@ MOTIVATION_WIDGET = forms.Textarea(
         "placeholder": "What do you want to build or learn in this course?",
     }
 )
-PROFILE_URL_WIDGET = forms.URLInput(attrs={"class": "form-control"})
+#: A text input, not ``type=url``: "linkedin.com/in/name" without a scheme is
+#: accepted and the server adds it (CMP 6c71cce).
+PROFILE_URL_WIDGET = forms.TextInput(
+    attrs={
+        "class": "form-control",
+        "inputmode": "url",
+        "autocapitalize": "none",
+        "spellcheck": "false",
+    }
+)
 PREREQ_WIDGET = forms.CheckboxInput(attrs={"class": "h-4 w-4"})
 COMMENT_WIDGET = forms.Textarea(
     attrs={
@@ -361,13 +370,13 @@ class CourseRegistrationForm(forms.ModelForm):
         label="LinkedIn profile",
         required=False,
         widget=PROFILE_URL_WIDGET,
-        help_text="Optional. A link to your LinkedIn profile, starting with https://.",
+        help_text="Optional. A link to your LinkedIn profile, like linkedin.com/in/your-name.",
     )
     github_url = forms.URLField(
         label="GitHub profile",
         required=False,
         widget=PROFILE_URL_WIDGET,
-        help_text="Optional. A link to your GitHub profile, starting with https://.",
+        help_text="Optional. A link to your GitHub profile, like github.com/your-name.",
     )
     prereq_python = forms.BooleanField(
         label="I am comfortable with Python",
