@@ -132,8 +132,7 @@ def test_project_gallery_dependency_table_and_statuses_in_both_themes(
             "document.documentElement.scrollWidth === document.documentElement.clientWidth"
         )
         for target in page.locator(
-            ".gallery-filters select, .gallery-filters button, .gallery-filters a, "
-            ".pagination a"
+            ".gallery-filters select, .gallery-filters button, .gallery-filters a, .pagination a"
         ).all():
             box = target.bounding_box()
             assert box is not None and box["height"] >= 44

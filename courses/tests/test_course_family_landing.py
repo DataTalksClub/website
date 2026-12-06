@@ -6,12 +6,12 @@ from django.urls import reverse
 from django.utils import timezone
 
 from courses.models import (
-    ProjectRepoEnrichment,
     Course,
     CourseRegistration,
     DeliveryMode,
     Enrollment,
     Homework,
+    ProjectRepoEnrichment,
     ProjectSubmission,
     RegistrationCampaign,
     SharedCurriculum,
