@@ -138,9 +138,16 @@ def calendar(request: HttpRequest, name: str) -> HttpResponse:
         selected = [session for session in data["sessions"] if session["id"] == name]
     if not selected:
         raise Http404
-    response = HttpResponse(
-        calendar_for(data, selected), content_type="text/calendar; charset=utf-8"
+    links = {
+        number: presentation.absolute(path)
+        for number, path in presentation.session_event_paths(
+            data["series"]["calendar_slug"]
+        ).items()
+    }
+    body = calendar_for(
+        data, selected, fallback=presentation.absolute(sessions_page["public_path"]), links=links
     )
+    response = HttpResponse(body, content_type="text/calendar; charset=utf-8")
     return _private(response)
 
 

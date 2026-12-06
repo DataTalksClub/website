@@ -451,10 +451,8 @@
 
     var token = new URLSearchParams(window.location.search).get('token') || '';
     var api = (copy.api || '').replace(/\/+$/, '');
-    if (!token) {
+    if (!token || !api) {
       show(copy.missingTitle, copy.missingMessage);
-    } else if (!api) {
-      show(copy.unconfiguredTitle, copy.unconfiguredMessage);
     } else {
       var controller = new AbortController();
       var timer = setTimeout(function () { controller.abort(); }, 15000);

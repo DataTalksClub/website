@@ -1,7 +1,7 @@
 """The session calendars (``/academy/sessions/<id>.ics``), drawn from the sessions page.
 
 Every value comes from the synced sessions page: the series name, each
-session's times, title and Zoom link, and the calendar's own identity (its
+session's times and title, and the calendar's own identity (its
 ``PRODID``, the ``UID`` domain and the stamp).  Changing the identity would make
 calendar clients treat an updated file as new events, so it is content the
 page carries rather than something derived here.
@@ -9,7 +9,10 @@ page carries rather than something derived here.
 The text rules are RFC 5545 as the retired Astro generator applied them: a
 backslash, comma and line break are escaped (a semicolon is written as is), and
 lines are folded at 75 octets with CRLF and one space.  The output is byte for
-byte what that generator produced for the same data.
+byte what that generator produced for the same data, except one thing: the
+files are public, so they carry no Zoom link.  A session's location and URL
+are its event page on this site (where a confirmed seat sees the meeting
+link), or the sessions page when the session has no event yet.
 """
 
 from __future__ import annotations
@@ -45,12 +48,11 @@ def _stamp(instant: str) -> str:
     return instant.replace("-", "").replace(":", "")
 
 
-def _event(session: Mapping[str, Any], page: Mapping[str, Any]) -> list[str]:
+def _event(session: Mapping[str, Any], page: Mapping[str, Any], link: str) -> list[str]:
     calendar = page["calendar"]
     series = page["series"]["name"]
     title = f"{series} #{session['number']}: {session['title']}"
-    zoom = f"{calendar['zoom_label']} {session['zoom_url']}"
-    description = f"{session['title']}\n\n{zoom}\n\n{calendar['note']}"
+    description = f"{session['title']}\n\n{link}\n\n{calendar['note']}"
     return [
         "BEGIN:VEVENT",
         f"UID:{session['id']}@{calendar['uid_domain']}",
@@ -60,8 +62,8 @@ def _event(session: Mapping[str, Any], page: Mapping[str, Any]) -> list[str]:
         *([f"SEQUENCE:{session['sequence']}"] if session.get("sequence") else []),
         f"SUMMARY:{_escape(title)}",
         f"DESCRIPTION:{_escape(description)}",
-        f"LOCATION:{_escape(session['zoom_url'])}",
-        f"URL:{session['zoom_url']}",
+        f"LOCATION:{_escape(link)}",
+        f"URL:{link}",
         "STATUS:CONFIRMED",
         "BEGIN:VALARM",
         "ACTION:DISPLAY",
@@ -72,8 +74,18 @@ def _event(session: Mapping[str, Any], page: Mapping[str, Any]) -> list[str]:
     ]
 
 
-def calendar_for(page: Mapping[str, Any], sessions: Iterable[Mapping[str, Any]]) -> str:
-    """One ``text/calendar`` document holding ``sessions`` of the sessions ``page``."""
+def calendar_for(
+    page: Mapping[str, Any],
+    sessions: Iterable[Mapping[str, Any]],
+    *,
+    fallback: str,
+    links: Mapping[int, str] | None = None,
+) -> str:
+    """One ``text/calendar`` document holding ``sessions`` of the sessions ``page``.
+
+    ``links`` maps a session number to its absolute event page URL; a session
+    without one points to ``fallback``, the sessions page.
+    """
 
     lines = [
         "BEGIN:VCALENDAR",
@@ -83,6 +95,6 @@ def calendar_for(page: Mapping[str, Any], sessions: Iterable[Mapping[str, Any]])
         "METHOD:PUBLISH",
     ]
     for session in sessions:
-        lines.extend(_event(session, page))
+        lines.extend(_event(session, page, (links or {}).get(session["number"], fallback)))
     lines.append("END:VCALENDAR")
     return "\r\n".join(_fold(line) for line in lines) + "\r\n"

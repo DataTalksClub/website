@@ -249,8 +249,9 @@ class AcademyPageTests(TestCase):
         self.assertIn('id="final-heading"', first)
         self.assertIn('id="register"', first)
         for path in paths.values():
-            link = f'<a class="band-link" href="{path}">Register on the event page →</a>'
-            self.assertIn(link, first)
+            self.assertIn(f'href="{path}"', first)
+        self.assertEqual(first.count(">Register for this session</a>"), 3)
+        self.assertEqual(first.count("cta cta-primary cta-compact"), 3)
         # No form of its own any more, and nothing posts to the signup backend.
         self.assertEqual(body.count("data-academy-sessions"), 0)
         self.assertNotIn("<form", body)
@@ -261,11 +262,11 @@ class AcademyPageTests(TestCase):
         sessions = home[home.index('id="sessions"') :]
         sessions = sessions[: sessions.index("</section>")]
         for path in paths.values():
-            self.assertIn(f'href="{path}">Register on the event page →</a>', sessions)
+            self.assertIn(f'href="{path}">Register for this session →</a>', sessions)
 
     def test_a_session_without_a_linked_event_offers_no_link(self) -> None:
         body = self.client.get("/academy/sessions/").content.decode()
-        self.assertNotIn("Register on the event page", body)
+        self.assertNotIn("Register for this session", body)
 
     def test_the_german_guide_points_to_the_english_page(self) -> None:
         guide = self.client.get("/academy/bildungsgutschein/").content.decode()
@@ -960,6 +961,13 @@ class AcademyPageTests(TestCase):
         self.assertEqual(text.count("BEGIN:VEVENT"), 1)
         everything = self.client.get("/academy/sessions/synthetic-series.ics").content.decode()
         self.assertEqual(everything.count("BEGIN:VEVENT"), 3)
+        # Public files: no Zoom link, the sessions page until an event exists,
+        # then each session's own event page.
+        self.assertNotIn("zoom", everything.lower())
+        self.assertIn("URL:https://datatalks.club/academy/sessions/\r\n", text)
+        paths = _session_events()
+        linked = self.client.get("/academy/sessions/session-2.ics").content.decode()
+        self.assertIn(f"URL:https://datatalks.club{paths[2]}\r\n", linked.replace("\r\n ", ""))
         redirect = self.client.get("/academy/layoff-proof/?utm_source=x&utm_content=b")
         self.assertEqual(redirect.status_code, 301)
         self.assertEqual(redirect["Location"], "/academy/sessions/?utm_source=x&utm_content=b")
@@ -1004,7 +1012,7 @@ class CalendarFormatTests(SimpleTestCase):
     def test_text_escaping_and_folding_follow_rfc_5545(self) -> None:
         page = fixture.PAGES["sessions"][0]
         session = {**page["sessions"][0], "title": "Ä long title; with, commas " + "x" * 80}
-        text = calendar_for(page, [session])
+        text = calendar_for(page, [session], fallback="https://datatalks.club/academy/sessions/")
         lines = text.split("\r\n")
         self.assertTrue(text.endswith("END:VCALENDAR\r\n"))
         for line in lines:
@@ -1012,15 +1020,17 @@ class CalendarFormatTests(SimpleTestCase):
         unfolded = text.replace("\r\n ", "")
         self.assertIn("SUMMARY:Synthetic Series #1: Ä long title; with\\, commas", unfolded)
         self.assertIn(
-            "Zoom link: https://example.invalid/zoom/1\\n\\n"
+            "https://datatalks.club/academy/sessions/\\n\\n"
             "Synthetic calendar note\\, with a comma.",
             unfolded,
         )
+        # The file is public: it never carries the meeting link.
+        self.assertNotIn("zoom", unfolded.lower())
 
     def test_a_moved_session_carries_its_sequence(self) -> None:
         page = fixture.PAGES["sessions"][0]
         first, moved = page["sessions"][0], {**page["sessions"][2], "sequence": 1}
-        text = calendar_for(page, [first, moved])
+        text = calendar_for(page, [first, moved], fallback="https://datatalks.club/academy/")
         self.assertEqual(text.count("SEQUENCE:"), 1)
         self.assertIn(
             f"UID:{moved['id']}@series.example.invalid\r\nDTSTAMP:{page['calendar']['stamp']}"
@@ -1038,6 +1048,33 @@ class AcademyParserTests(TestCase):
     def discover(self, tree: dict[str, bytes], kind: str = "academy_page"):
         with ImmutableCheckout(fixture.write_tree(tree), commit_sha="b" * 40) as checkout:
             return get_parser(kind).discover(checkout, self.source)
+
+    def test_the_retired_form_copy_and_zoom_links_may_leave_the_content(self) -> None:
+        """The content repository drops the retired registration form's copy,
+        the backend's "unconfigured" state and the public Zoom links."""
+
+        pages = fixture.pages_copy()
+        sessions = pages["sessions"][0]
+        sessions["hero"].pop("under_button")
+        sessions.pop("rsvp_published")
+        sessions["calendar"].pop("zoom_label")
+        for session in sessions["sessions"]:
+            session.pop("zoom_url")
+        keep = {
+            "email_label",
+            "email_placeholder",
+            "email_error",
+            "name_label",
+            "status_label",
+            "statuses",
+            "optin_label",
+            "privacy_label",
+        }
+        sessions["form"] = {key: value for key, value in sessions["form"].items() if key in keep}
+        for name in ("unconfigured_title", "unconfigured_message"):
+            pages["confirm"][0]["states"].pop(name)
+        items = self.discover(fixture.academy_tree(pages=pages))
+        self.assertEqual([item.key for item in items], sorted(ALL_PAGES))
 
     def test_pages_and_shared_copy_publish_at_their_paths(self) -> None:
         items = self.discover(fixture.academy_tree())

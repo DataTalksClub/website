@@ -239,7 +239,7 @@ def test_session_registration(page: Page, academy, viewport: dict[str, int], suf
     no_overflow(page)
     register = page.locator("#register")
     expect(register.locator("form")).to_have_count(0)
-    links = register.get_by_role("link", name="Register on the event page →")
+    links = register.get_by_role("link", name="Register for this session")
     expect(links).to_have_count(3)
     for index, number in enumerate((1, 2, 3)):
         expect(links.nth(index)).to_have_attribute("href", paths[number])

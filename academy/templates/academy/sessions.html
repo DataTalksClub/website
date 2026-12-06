@@ -9,7 +9,7 @@
   it was on the retired site), who it is for, the sessions one per row, who
   runs them, the numbers behind the first one, and the questions.  The
   sessions are ordinary site events, so registration is each upcoming
-  session's link to its event page (the registration card, the registered
+  session's "Register for this session" button to its event page (the registration card, the registered
   count and the private Zoom link live there); this page holds no form.
   The calendars /academy/sessions/<id>.ics are drawn from the same session
   list.  Copy: academy/sessions.md.
@@ -76,7 +76,7 @@
               <span class="academy-hero-session-title">
                 {{ session.hero_topic }}
                 {% if session.event_path %}
-                  <a class="band-link" href="{{ session.event_path }}">Register on the event page →</a>
+                  {% include "core/_button.html" with href=session.event_path label="Register for this session" variant="primary" compact=True classes="academy-session-register" %}
                 {% endif %}
               </span>
             </li>
@@ -133,7 +133,7 @@
               </p>
             {% elif not session.past and session.event_path %}
               <p class="academy-session-recap">
-                <a class="band-link" href="{{ session.event_path }}">Register on the event page →</a>
+                {% include "core/_button.html" with href=session.event_path label="Register for this session" variant="secondary" compact=True %}
               </p>
             {% endif %}
           </div>
