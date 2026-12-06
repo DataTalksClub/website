@@ -179,7 +179,9 @@ def save_member_registration(form, request=None):
             registration = form.save()
             confirmed = is_account_email_verified(user, registration.email_normalized)
             after_registration_created(registration, confirmed=confirmed)
-            if registration.accepted_newsletter:
+            if registration.accepted_newsletter and confirmed:
+                # An unverified address confirms the box with the
+                # registration's own link (``confirm_registration_newsletter``).
                 _member_newsletter_opt_in(user)
     except IntegrityError:
         return existing_registration(form.campaign, user=user), False
@@ -198,6 +200,29 @@ def _member_newsletter_opt_in(user) -> None:
     from accounts.services.newsletter_consent import record_signup_email_choice
 
     record_signup_email_choice(user, subscribe=True, source=COURSE_REGISTRATION_SOURCE)
+
+
+def confirm_registration_newsletter(registration, now=None) -> bool:
+    """The registration confirm click also confirms its ticked newsletter box.
+
+    Only for an account that still has no newsletter state of its own (not
+    subscribed, not pending, never changed it): the click is our own
+    confirmation, so the subscription is active at once.
+    """
+
+    from accounts.services.newsletter_consent import (
+        STATE_OFF,
+        newsletter_state,
+        record_confirmed_consent,
+    )
+
+    user = registration.user
+    if user is None or not registration.accepted_newsletter:
+        return False
+    if newsletter_state(user) != STATE_OFF or user.newsletter_preference_changed_at is not None:
+        return False
+    record_confirmed_consent(user, source=COURSE_REGISTRATION_SOURCE, now=now)
+    return True
 
 
 # -- new visitors -----------------------------------------------------------
@@ -259,6 +284,10 @@ def start_pending_registration(campaign, email: str, cleaned_data: dict, now=Non
     email_normalized = normalized(email)
     payload = _pending_payload(cleaned_data)
     with transaction.atomic():
+        # Expired answers are personal data nobody can use any more.
+        PendingCourseRegistration.objects.filter(
+            completed_at__isnull=True, expires_at__lt=now
+        ).delete()
         pending = (
             PendingCourseRegistration.objects.select_for_update()
             .filter(

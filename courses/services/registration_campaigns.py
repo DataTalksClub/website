@@ -220,6 +220,10 @@ def campaign_family(campaign: RegistrationCampaign) -> Course | None:
     keeps the standalone campaign page.
     """
 
+    from django.conf import settings
+
+    if not getattr(settings, "REGISTRATION_ON_COURSE_PAGE", True):
+        return None
     candidates: list[Course] = []
     if campaign.current_course_id is not None:
         candidates.append(campaign.current_course.course)

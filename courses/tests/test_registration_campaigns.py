@@ -194,7 +194,7 @@ class RegistrationCampaignPublicTests(RegistrationCampaignBase):
         payload = self.updated_account_payload()
         response = self.client.post(url, payload)
 
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 302)
         registration = CourseRegistration.objects.get()
         self.assert_logged_in_registration(registration, user)
         self.assertEqual(registration.name, "Signed Student")
@@ -211,7 +211,7 @@ class RegistrationCampaignPublicTests(RegistrationCampaignBase):
         logout_url = reverse("account_logout")
         self.assertContains(response, "Log out")
         self.assertContains(response, f"{logout_url}?next=")
-        self.assertContains(response, "to use a different email address")
+        self.assertContains(response, "Not you?")
 
     def test_anonymous_registration_page_does_not_show_logout_link(self):
         url = self.campaign_url()
@@ -233,7 +233,8 @@ class RegistrationCampaignPublicTests(RegistrationCampaignBase):
         payload = self.blank_optional_logged_in_payload()
         response = self.client.post(url, payload)
 
-        self.assertEqual(response.status_code, 200)
+        # A member's POST answers with a redirect back to the section.
+        self.assertEqual(response.status_code, 302)
         registration = CourseRegistration.objects.get()
         self.assert_blank_logged_in_registration(registration, user)
         self.assert_signed_blank_profile_unchanged(user)
@@ -265,9 +266,9 @@ class RegistrationCampaignMalformedEmailTests(RegistrationCampaignBase):
         url = self.campaign_url()
         payload = self.registration_payload(email=email)
         with (
-            patch("courses.views.registration.record_event") as record_event,
+            patch("courses.services.registration_flow.record_event") as record_event,
             patch(
-                "courses.views.registration."
+                "course_management.package_mail."
                 "send_registration_confirmation_mail"
             ) as send_confirmation,
             self.captureOnCommitCallbacks(execute=True) as callbacks,

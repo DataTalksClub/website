@@ -51,7 +51,9 @@
             </form>
           {% elif outcome == "expired" %}
             <p class="registration-note">The link works for 7 days. Fill in the form on the course page again and we will send a new one.</p>
-            {% if page_path %}<p class="registration-note"><a href="{{ page_path }}#register">Back to {{ campaign.title }}</a></p>{% endif %}
+            {% if page_path %}
+              <p class="registration-note"><a href="{{ page_path }}#register">Register again for {{ campaign.title }}</a></p>
+            {% endif %}
           {% elif outcome == "done" %}
             <p class="registration-note">This registration is already complete.</p>
           {% else %}

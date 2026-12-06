@@ -360,6 +360,10 @@ AUTH_PASSWORD_VALIDATORS = [
 # owner can turn it off on evidence rather than on argument, without a code
 # change.  Default on.
 REGISTRATION_REQUIRES_ACCOUNT = env_flag("REGISTRATION_REQUIRES_ACCOUNT", default=True)
+# Registration lives on the course page `/courses/<family>#register` and the
+# campaign URL 301s there (owner decision 2026-12-06).  Off restores the
+# standalone campaign page as the registration page -- the revert lever.
+REGISTRATION_ON_COURSE_PAGE = env_flag("REGISTRATION_ON_COURSE_PAGE", default=True)
 # Phase 2: the retired courses.datatalks.club host. Inert until the operator's switch.
 LEGACY_COURSES_HOST_ROUTING_ENABLED = env_flag("LEGACY_COURSES_HOST_ROUTING_ENABLED", default=False)
 # Course registration needs a complete learner profile; a profile last saved or

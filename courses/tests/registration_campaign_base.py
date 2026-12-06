@@ -18,8 +18,10 @@ from courses.models.learner_profile import LearnerProfile
 # consent rulings in ``test_registration_campaigns`` are pinned against an
 # anonymous POST and must keep exercising exactly that path.  The gate's own
 # behaviour is covered by ``courses/tests/test_registration_account_gate.py``,
-# which turns the setting back on.
-@override_settings(REGISTRATION_REQUIRES_ACCOUNT=False)
+# which turns the setting back on.  They also run with the standalone campaign
+# page as the registration page (``REGISTRATION_ON_COURSE_PAGE`` off); the
+# course-page flow is ``courses/tests/test_registration_flow.py``.
+@override_settings(REGISTRATION_REQUIRES_ACCOUNT=False, REGISTRATION_ON_COURSE_PAGE=False)
 class RegistrationCampaignBase(TestCase):
     def setUp(self):
         # Registration UI tests must not depend on external DNS (mirror
@@ -127,10 +129,12 @@ class RegistrationCampaignBase(TestCase):
         }
 
     def assert_signed_profile_shown(self, response):
+        # One click: the member's name and account email as text, nothing
+        # person-level asked again.
         self.assertContains(response, "Signed Student")
-        self.assertContains(response, "Canada")
-        self.assertContains(response, "Data Scientist")
+        self.assertContains(response, "signed@example.com")
         self.assertNotContains(response, 'name="name"')
+        self.assertNotContains(response, 'name="country"')
 
     def assert_logged_in_registration(self, registration, user):
         self.assertEqual(registration.email_normalized, "signed@example.com")

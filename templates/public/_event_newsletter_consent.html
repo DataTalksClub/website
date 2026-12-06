@@ -18,7 +18,9 @@
       type="checkbox"
       name="newsletter_consent"
       value="true"
-      {% if not newsletter_consent_optional %}required{% endif %}
+      {% if not newsletter_consent_optional %}
+        required
+      {% endif %}
     >
     <label class="form-check-label" for="id_reg_newsletter_consent">
       I agree to subscribe to the newsletter (you can unsubscribe at any time)

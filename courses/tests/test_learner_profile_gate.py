@@ -47,7 +47,11 @@ def _query(url: str) -> dict:
 
 
 @override_settings(
-    REGISTRATION_REQUIRES_ACCOUNT=True, LEARNER_PROFILE_CONFIRMATION_MAX_AGE_DAYS=180
+    REGISTRATION_REQUIRES_ACCOUNT=True,
+    LEARNER_PROFILE_CONFIRMATION_MAX_AGE_DAYS=180,
+    # The standalone campaign page renders the same registration section the
+    # course page hosts; these tests read it there.
+    REGISTRATION_ON_COURSE_PAGE=False,
 )
 class LearnerProfileGateTestBase(TestCase):
     def setUp(self):
@@ -86,77 +90,88 @@ class LearnerProfileGateTestBase(TestCase):
         )[0]
 
 
-class GateRedirectTests(LearnerProfileGateTestBase):
-    def test_no_profile_goes_to_the_profile_form_then_back_to_registration(self):
+class InlineProfileTests(LearnerProfileGateTestBase):
+    """Owner decision 2026-12-06: registration asks only what is missing.
+
+    A missing profile field is asked inline on the registration card, and a
+    profile due for review shows "Is this still correct?" there; the profile
+    form and the review page are no longer a detour in front of registering.
+    """
+
+    def test_no_profile_asks_the_fields_inline_then_writes_them_back(self):
         response = self.client.get(self.campaign_url())
 
-        self.assertEqual(response.status_code, 302)
-        self.assertEqual(urlsplit(response["Location"]).path, reverse("account_welcome"))
-        self.assertEqual(_query(response["Location"]), {"next": self.campaign_url()})
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "A few details we don")
+        for name in ("name", "country", "role"):
+            self.assertContains(response, f'name="{name}"')
 
-        form_page = self.client.get(response["Location"])
-        self.assertContains(form_page, f'name="next" value="{self.campaign_url()}"')
-        self.assertNotContains(form_page, "Skip for now")
-
-        saved = self.client.post(
-            reverse("account_welcome"),
+        self.client.post(
+            self.campaign_url(),
             {
-                "next": self.campaign_url(),
-                "certificate_name": "Ada Learner",
+                "name": "Ada Learner",
                 "country": "Germany",
-                "registration_role": CourseRegistration.Role.DATA_ENGINEER,
-                "company_name": "Acme Data",
-                "years_experience": "3_6",
+                "role": CourseRegistration.Role.DATA_ENGINEER,
+                "accepted_newsletter": "on",
             },
         )
-        self.assertRedirects(saved, self.campaign_url(), fetch_redirect_response=False)
+        registration = CourseRegistration.objects.get()
+        self.assertEqual(registration.name, "Ada Learner")
         profile = LearnerProfile.objects.get(user=self.user)
-        self.assertEqual(profile.company_name, "Acme Data")
-        self.assertEqual(profile.years_experience, "3_6")
+        self.assertEqual(profile.certificate_name, "Ada Learner")
         self.assertEqual(profile.region, "Europe")
         self.assertIsNotNone(profile.profile_confirmed_at)
 
-        registration_page = self.client.get(self.campaign_url())
-        self.assertEqual(registration_page.status_code, 200)
-        self.assertContains(registration_page, "One final step")
-        self.assertContains(registration_page, "Acme Data")
-
-    def test_a_profile_missing_a_required_field_goes_to_the_form(self):
+    def test_a_profile_missing_a_required_field_asks_only_that_one(self):
         self.give_profile(country="")
 
         response = self.client.get(self.campaign_url())
 
-        self.assertEqual(urlsplit(response["Location"]).path, reverse("account_welcome"))
-
-    def test_the_form_refuses_to_save_without_the_required_fields(self):
-        response = self.client.post(
-            reverse("account_welcome"), {"next": self.campaign_url(), "certificate_name": "A"}
-        )
-
         self.assertEqual(response.status_code, 200)
-        self.assertFalse(LearnerProfile.objects.filter(user=self.user).exists())
+        self.assertContains(response, 'data-registration-field="country"')
+        self.assertContains(response, "Is this still correct?")
+        self.assertContains(response, "Ada Learner")
 
-    def test_a_stale_profile_goes_to_the_review_step(self):
+    def test_the_inline_fields_are_required(self):
+        self.client.post(self.campaign_url(), {"accepted_newsletter": "on", "name": "A"})
+
+        self.assertFalse(CourseRegistration.objects.exists())
+
+    def test_a_stale_profile_gets_the_quick_confirmation(self):
         self.give_profile(confirmed_days_ago=200)
 
         response = self.client.get(self.campaign_url())
 
-        self.assertEqual(urlsplit(response["Location"]).path, reverse("account_profile_review"))
-        review = self.client.get(response["Location"])
-        self.assertContains(review, "Is this still up to date?")
-        self.assertContains(review, "Ada Learner")
-        self.assertContains(review, "Acme Data")
-        self.assertContains(review, "Yes, still correct")
-        self.assertContains(review, "data-profile-update")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Is this still correct?")
+        self.assertContains(response, "Ada Learner")
+        self.assertContains(response, "Yes, register me")
+        self.assertNotContains(response, "A few details we don")
 
-    def test_a_never_confirmed_profile_goes_to_the_review_step(self):
+    def test_a_never_confirmed_profile_gets_the_quick_confirmation(self):
         self.give_profile(confirmed_days_ago=None)
 
-        response = self.client.get(self.campaign_url())
+        self.assertContains(self.client.get(self.campaign_url()), "Is this still correct?")
 
-        self.assertEqual(urlsplit(response["Location"]).path, reverse("account_profile_review"))
+    def test_confirming_stamps_the_profile(self):
+        profile = self.give_profile(confirmed_days_ago=200)
+        before = timezone.now()
 
-    def test_yes_still_correct_records_the_date_and_continues(self):
+        self.client.post(
+            self.campaign_url(),
+            {
+                "name": "Ada Learner",
+                "country": "Germany",
+                "role": CourseRegistration.Role.DATA_ENGINEER,
+                "accepted_newsletter": "on",
+            },
+        )
+
+        profile.refresh_from_db()
+        self.assertGreaterEqual(profile.profile_confirmed_at, before)
+        self.assertEqual(CourseRegistration.objects.count(), 1)
+
+    def test_the_review_page_still_records_the_date(self):
         profile = self.give_profile(confirmed_days_ago=200)
         before = timezone.now()
 
@@ -167,7 +182,6 @@ class GateRedirectTests(LearnerProfileGateTestBase):
         self.assertRedirects(response, self.campaign_url(), fetch_redirect_response=False)
         profile.refresh_from_db()
         self.assertGreaterEqual(profile.profile_confirmed_at, before)
-        self.assertEqual(self.client.get(self.campaign_url()).status_code, 200)
 
     def test_update_on_the_review_step_is_the_profile_form_with_next(self):
         self.give_profile(confirmed_days_ago=200)
@@ -177,15 +191,17 @@ class GateRedirectTests(LearnerProfileGateTestBase):
         self.assertEqual(urlsplit(update_url).path, reverse("account_welcome"))
         self.assertEqual(_query(update_url), {"next": self.campaign_url()})
 
-    def test_a_fresh_profile_goes_straight_to_registration(self):
+    def test_a_fresh_profile_registers_in_one_click(self):
         self.give_profile(confirmed_days_ago=10)
 
         response = self.client.get(self.campaign_url())
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "One final step")
+        self.assertContains(response, "Registering as")
+        self.assertNotContains(response, "Is this still correct?")
+        self.assertNotContains(response, 'name="country"')
 
-    def test_an_existing_registration_is_never_gated(self):
+    def test_an_existing_registration_shows_the_registered_state(self):
         CourseRegistration.objects.create(
             campaign=self.campaign,
             course=self.cohort,
@@ -193,15 +209,12 @@ class GateRedirectTests(LearnerProfileGateTestBase):
             email=self.user.email,
             name="Ada",
             accepted_newsletter=True,
+            email_confirmed=True,
         )
 
-        self.assertEqual(self.client.get(self.campaign_url()).status_code, 200)
-
-    def test_a_registration_post_is_gated_too(self):
-        response = self.client.post(self.campaign_url(), {"accepted_newsletter": "on"})
-
-        self.assertEqual(response.status_code, 302)
-        self.assertFalse(CourseRegistration.objects.exists())
+        response = self.client.get(self.campaign_url())
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'data-registration-state="done"')
 
 
 class ConfirmationBoundaryTests(LearnerProfileGateTestBase):
@@ -348,26 +361,36 @@ class VerifiedEmailRegistrationTests(LearnerProfileGateTestBase):
         )
 
         with self.captureOnCommitCallbacks(execute=True):
-            response = self.client.post(self.campaign_url(), {"accepted_newsletter": "on"})
+            response = self.client.post(
+                self.campaign_url(), {"accepted_newsletter": "on"}, follow=True
+            )
 
         registration = CourseRegistration.objects.get()
         self.assertTrue(registration.email_confirmed)
         self.assertEqual(registration.email_confirmation_token or "", "")
-        self.assertFalse(EmailDelivery.objects.exists())
+        # No double-opt-in email; one "you're registered" email instead.
+        self.assertEqual(
+            list(EmailDelivery.objects.values_list("template_key", flat=True)),
+            ["course-registered"],
+        )
         self.assertNotContains(response, "Check your inbox to finish registering")
         self.assertNotContains(response, "One last step: verify your email")
-        self.assertContains(response, "You are registered")
+        self.assertContains(response, "registered for")
 
     def test_an_unverified_account_email_keeps_the_double_opt_in(self):
         self.give_profile()
 
         with self.captureOnCommitCallbacks(execute=True):
-            response = self.client.post(self.campaign_url(), {"accepted_newsletter": "on"})
+            response = self.client.post(
+                self.campaign_url(), {"accepted_newsletter": "on"}, follow=True
+            )
 
         registration = CourseRegistration.objects.get()
         self.assertFalse(registration.email_confirmed)
         self.assertTrue(registration.email_confirmation_token)
-        self.assertEqual(EmailDelivery.objects.count(), 1)
+        self.assertTrue(
+            EmailDelivery.objects.filter(template_key="course-registration-confirmation").exists()
+        )
         self.assertContains(response, "Check your inbox to finish registering")
 
 
@@ -436,7 +459,7 @@ class RegistrationQuestionTests(LearnerProfileGateTestBase):
             self.assertContains(page, f'name="{name}"')
 
         missing = self.client.post(self.campaign_url(mediagen), {"accepted_newsletter": "on"})
-        self.assertEqual(missing.status_code, 200)
+        self.assertEqual(missing.status_code, 302)
         self.assertFalse(CourseRegistration.objects.exists())
 
         response = self.client.post(
@@ -448,6 +471,7 @@ class RegistrationQuestionTests(LearnerProfileGateTestBase):
                 "motivation": "Ship media agents",
                 "prereq_python": "on",
             },
+            follow=True,
         )
 
         registration = CourseRegistration.objects.get()

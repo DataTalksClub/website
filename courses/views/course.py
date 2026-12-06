@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import render
 
@@ -63,7 +64,11 @@ def course_family_view(request: HttpRequest, course_slug: str) -> HttpResponse:
         return course_view(request, course_slug)
     context = course_family_page_context(family, request.user)
     campaign = context["family_registration"].campaign
-    if campaign is not None and not context.get("enrolled_cohort"):
+    if (
+        campaign is not None
+        and not context.get("enrolled_cohort")
+        and getattr(settings, "REGISTRATION_ON_COURSE_PAGE", True)
+    ):
         # The course page hosts the registration (owner decision 2026-12-06):
         # its ``#register`` section shows the visitor's state, and its forms
         # post to the campaign URL, which redirects back here.

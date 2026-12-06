@@ -198,14 +198,12 @@ def _done_heading(campaign, registration, flash) -> str:
     ):
         if flash == FLASH_CONFIRMED:
             return f"Thanks, your application for {title} is in"
-        if flash == FLASH_REGISTERED:
-            return "Application received"
-        return "Application under review"
+        return "Application received"
     if flash == FLASH_CONFIRMED:
         return f"Thanks for confirming your email, you're registered for {title}"
     if flash == FLASH_REGISTERED:
         return f"You're registered for {title}"
-    return "You are registered"
+    return "You are already registered"
 
 
 def _registration_for_anonymous(request, campaign):
@@ -253,7 +251,9 @@ class PanelState:
 def _panel_state(request, campaign) -> PanelState:
     user = request.user
     flash = (
-        _session_pop(request, SESSION_FLASH, campaign) or "" if hasattr(request, "session") else ""
+        (_session_pop(request, SESSION_FLASH, campaign) or "")
+        if hasattr(request, "session")
+        else ""
     )
     if user.is_authenticated:
         registration = flow.existing_registration(campaign, user=user)

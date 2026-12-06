@@ -150,6 +150,10 @@ def confirm_registration_by_token(model_class, token, now=None):
     # One-click suggestions taken on the success page share this address
     # and send no email of their own: this link confirms them too.
     cascade_confirmation(registration, now=now)
+    from courses.services.registration_flow import confirm_registration_newsletter
+
+    # The same click confirms the newsletter box ticked on that registration.
+    confirm_registration_newsletter(registration, now=now)
     return registration, "confirmed"
 
 

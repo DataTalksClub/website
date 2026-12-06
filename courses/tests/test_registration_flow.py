@@ -234,9 +234,7 @@ class MemberTests(RegistrationFlowBase):
         self.assertFalse(registration.accepted_newsletter)
         account.refresh_from_db()
         self.assertTrue(account.newsletter_subscribed)
-        self.assertTrue(
-            EmailDelivery.objects.filter(template_key="course-registered").exists()
-        )
+        self.assertTrue(EmailDelivery.objects.filter(template_key="course-registered").exists())
         self.assertIn("You&#x27;re registered for", self.client.get(self.page).content.decode())
 
     def test_an_unsubscribed_member_is_not_asked_and_stays_unsubscribed(self):
@@ -244,9 +242,7 @@ class MemberTests(RegistrationFlowBase):
             newsletter_subscribed=False, newsletter_preference_changed_at=timezone.now()
         )
         self.client.force_login(account)
-        self.assertNotIn(
-            'name="accepted_newsletter"', self.client.get(self.page).content.decode()
-        )
+        self.assertNotIn('name="accepted_newsletter"', self.client.get(self.page).content.decode())
         self.client.post(self.action, {"page": self.page})
         account.refresh_from_db()
         self.assertFalse(account.newsletter_subscribed)

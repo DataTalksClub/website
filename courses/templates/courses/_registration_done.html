@@ -14,7 +14,7 @@
     <div data-pending-confirmation>
       <p class="registration-note">
         We sent a confirmation email to <strong>{{ registration.email }}</strong>.
-        Click the link in it to complete your registration.
+        You MUST click the confirmation link in that email to complete your registration.
       </p>
       <form method="post" action="{% url 'registration_confirmation_resend' %}">
         {% csrf_token %}
@@ -27,11 +27,18 @@
         <form method="post" action="{% url 'registration_confirmation_fix_email' %}" data-fix-email-form>
           {% csrf_token %}
           <input type="hidden" name="token" value="{{ registration.confirmation_management_token|default:'' }}">
-          <label for="fix-email-input" class="registration-field-label">Wrong email? Corrected address</label>
+          <p class="registration-note"><strong>Wrong email? Fix it:</strong></p>
+          <label for="fix-email-input" class="registration-field-label">Corrected email address</label>
           <input id="fix-email-input" type="email" name="email" required class="form-control" value="{{ registration.email_normalized }}" data-fix-email-input>
           <p class="registration-note" data-fix-email-hint hidden></p>
           <button class="cta cta-secondary interactive-lift" type="submit">Send confirmation to this address</button>
         </form>
+      {% endif %}
+      {% if registration_requires_approval %}
+        <p class="registration-note">
+          After confirming your email, your application will be reviewed. Only approved
+          applicants join the full course path.
+        </p>
       {% endif %}
     </div>
   {% elif registration.status == "rejected" %}
@@ -39,7 +46,7 @@
   {% elif registration_requires_approval and registration.status == "pending" %}
     <p class="registration-note">
       We review every application and will email {{ registration.email_normalized }} with the
-      result. Submitting does not reserve a seat.
+      result — acceptance is not automatic. Submitting does not reserve a seat.
     </p>
   {% else %}
     <p class="registration-note">
@@ -51,10 +58,12 @@
       This address already has an account: <a href="{{ registration_login_url }}">sign in</a> to see the course in it.
     </p>
   {% endif %}
-  {% if registration_start_course_url and registration.email_confirmed and registration.status == "approved" %}
-    <div class="registration-actions">
-      <a class="cta cta-primary interactive-lift" href="{{ registration_start_course_url }}">Go to the course</a>
-    </div>
+  {% if registration_start_course_url and registration.email_confirmed and registration.status != "rejected" %}
+    {% if registration.status == "approved" or not registration_requires_approval %}
+      <div class="registration-actions">
+        <a class="cta cta-primary interactive-lift" href="{{ registration_start_course_url }}">Go to the course</a>
+      </div>
+    {% endif %}
   {% endif %}
   {% if registration_also_open %}
     <p class="registration-fineprint registration-also-open" data-registration-also-open>
