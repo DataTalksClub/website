@@ -41,6 +41,7 @@ from courses.models.shared_curriculum import CohortSharedModule, SharedModule
 from courses.models.testimonial import TestimonialPlacement
 from courses.registration_wall import registration_wall_context
 from courses.services.curriculum_flow import build_curriculum_flow
+from courses.services.invite_links import invite_link_for_family
 from courses.services.registration_campaigns import (
     FamilyRegistration,
     active_campaign_for_cohort,
@@ -329,12 +330,16 @@ def course_page_context(data: CoursePageData) -> dict:
     ]
     context.update(user_context)
     context.update(wall_context)
+    # The learner's personal invite link for this course, rendered by
+    # courses/_invite_link.html as a row of the "Get set up" list; None when
+    # there is nothing to invite to or the reader has no registration that can invite.
+    context["invite_link"] = invite_link_for_family(data.user, data.course.course)
     context.update(
         cohort_setup_context(
             data.user,
             data.course,
             is_learner=user_context["has_enrollment"] or user_context["has_registration"],
-            invite_url=context.get("invite_url", ""),
+            invite_link=context["invite_link"],
         )
     )
     # The submitted counts are this learner's own, so the bar is only drawn for the

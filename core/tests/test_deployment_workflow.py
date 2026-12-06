@@ -220,7 +220,9 @@ HISTORICAL_WORKFLOW_SHA256 = "d6730d36c41866adcfd933ef733132e26ea67d292ddd0334ca
 # (configuration only, no dependency change).
 # The share-to-X helper and the cohort "Get set up" list enroll four modules in
 # strict mypy (configuration only, no dependency change).
-STUDIO_COURSES_PYPROJECT_SHA256 = "e42ce9efca86da89afa37ffda500e432dd9589c42b1b503716867475e2cc1b6c"
+# Personal invite links enroll their model, service and tests in strict mypy
+# (configuration only, no dependency change).
+STUDIO_COURSES_PYPROJECT_SHA256 = "a12c8710b04d7d57882d762308dd73a462bc5cc844b11fc9b1bb80620aa8f11a"
 # Issue #456's cb v0.5.28 pin bump moved the lock one advisory step
 # (urllib3 2.7.0 -> 2.8.0). Issue #462's v0.5.29 pin bump changes only the
 # community-base entry (tag and commit 22d5fcd0); the reviewed remediation

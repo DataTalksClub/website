@@ -429,6 +429,10 @@ module = [
     "courses.tests.test_share_links",
     "courses.views.cohort_setup",
     "courses.tests.test_cohort_setup",
+    # Personal invite links on every course.
+    "courses.models.invite",
+    "courses.services.invite_links",
+    "courses.tests.test_invite_links",
 ]
 ignore_errors = false
 

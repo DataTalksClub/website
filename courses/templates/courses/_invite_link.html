@@ -1,0 +1,43 @@
+{% load static %}
+{% comment %}
+  A learner's personal invite link for one course (courses/services/invite_links.py).
+
+  Pass `invite_link` (an InviteLink, or nothing: the include then renders
+  nothing).  It is one `.list-row` built only from design-system classes (no
+  `<style>`: the include cannot reach the page's head), so it sits as a row of the cohort page's
+  "Get set up" `.row-list` like any other step; on its own it still lays out.
+
+  The link carries the member's random invite code, never an id or an email,
+  and the page it opens shows nothing about who sent it.  "Copy link" uses the
+  clipboard where the browser allows it and otherwise selects the URL so it
+  can be copied by hand; "Share on X" composes a post with the same URL.
+{% endcomment %}
+{% if invite_link %}
+  <div class="list-row invite-link-row" style="--row-cols: minmax(0, 1fr) max-content" data-invite-link>
+    <div>
+      <h3>Invite a friend</h3>
+      <p>
+        Your personal link to {{ invite_link.course_title }}. Anyone who registers through it is counted as your invite.
+        {% if invite_link.joined_count %}
+          {{ invite_link.joined_count }} {{ invite_link.joined_count|pluralize:"person has,people have" }} registered with it so far.
+        {% endif %}
+      </p>
+      <p class="mono-note" style="overflow-wrap: anywhere" data-invite-url>{{ invite_link.url }}</p>
+    </div>
+    <div class="featured-actions">
+      <button
+        type="button"
+        class="cta cta-compact cta-secondary interactive-lift"
+        data-invite-copy="{{ invite_link.url }}"
+      >Copy link</button>
+      <a
+        class="cta cta-compact cta-secondary interactive-lift"
+        href="{{ invite_link.x_share_url }}"
+        target="_blank"
+        rel="noopener noreferrer"
+      >Share on X</a>
+      <span class="sr-only" role="status" aria-live="polite" data-invite-copy-status></span>
+    </div>
+  </div>
+  <script src="{% static 'courses/invite_link.js' %}" defer></script>
+{% endif %}

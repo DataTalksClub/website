@@ -1,0 +1,343 @@
+"""Personal invite links: one per member per course, attributed on registration.
+
+This is the CMP referral program (``course-management-platform``
+``courses/referrals.py`` and ``remember_invite_click`` /
+``attribute_invite_referrer``) carried over and opened to every course.  The
+mechanism is unchanged:
+
+1. a visit with ``?ref=`` is remembered in the session, keyed by the campaign
+   the page registers through (``invite_referrers``, CMP's own key);
+2. when that visitor's registration for the same campaign is saved, it gets
+   ``referred_by`` = the inviter's registration on that campaign;
+3. unknown codes, other campaigns and self-invites are ignored silently and
+   never fail a registration.
+
+Three things changed, because they are what kept it GenMedia-only or unsafe:
+
+* **Who has a link.**  CMP offered one only to an *approved* registration, and
+  only an approval campaign (GenMedia) ever approves; every open campaign's
+  imported rows stay ``pending``.  Here a registration can invite once its
+  email is confirmed and it is approved on an approval campaign, or simply not
+  rejected on an open one (:func:`_eligible_registrations`).
+* **What the link carries.**  CMP used ``?ref=<registration id>``, a guessable
+  sequential row id.  The value is now the member's random
+  :class:`~courses.models.invite.InviteCode`, the same on every course.
+* **Where it points.**  The course page ``/courses/<family>``, which is
+  becoming the registration page, instead of ``/courses/register/<campaign>/``.
+  Both pages remember the visit, so a redirect between them keeps it as long
+  as either sees the query.
+
+Nothing personal reaches the visitor: no name, no "invited by", no count.  The
+attribution waits in the session (the necessary session cookie, no new one)
+for :data:`ATTRIBUTION_WINDOW`.
+"""
+
+from __future__ import annotations
+
+import re
+import secrets
+import time
+from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import timedelta
+from urllib.parse import urlencode
+from uuid import UUID
+
+from django.conf import settings
+from django.db import IntegrityError, transaction
+from django.db.models import Count, F, Q, QuerySet
+from django.urls import reverse
+
+from courses.models.cohort import Cohort, Course, CourseRegistration, RegistrationCampaign
+from courses.models.invite import InviteCode
+from courses.services.registration_campaigns import (
+    active_campaigns_for_cohorts,
+    family_registration,
+)
+
+__all__ = [
+    "ATTRIBUTION_WINDOW",
+    "INVITE_QUERY_PARAM",
+    "InviteLink",
+    "InviterCount",
+    "attribute_invite_referrer",
+    "campaign_inviter_counts",
+    "family_campaign",
+    "invite_code_for",
+    "invite_link_for_family",
+    "invite_links_for_families",
+    "remember_invite_visit",
+    "x_share_intent_url",
+]
+
+INVITE_QUERY_PARAM = "ref"
+SESSION_KEY = "invite_referrers"
+
+#: How long a remembered invite visit can still attribute a registration.  It
+#: matches Django's default session lifetime (two weeks), which bounds it anyway.
+ATTRIBUTION_WINDOW = timedelta(days=14)
+
+#: Lowercase letters and digits without the look-alikes 0/o, 1/l/i: a code read
+#: aloud or retyped from a screenshot still resolves.
+CODE_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"
+CODE_LENGTH = 8
+_CODE_PATTERN = re.compile(rf"^[{CODE_ALPHABET}]{{{CODE_LENGTH}}}$")
+_CREATE_ATTEMPTS = 5
+
+
+@dataclass(frozen=True, slots=True)
+class InviteLink:
+    """What the ``_invite_link.html`` include renders for one course."""
+
+    url: str
+    course_title: str
+    share_text: str
+    x_share_url: str
+    joined_count: int
+
+
+@dataclass(frozen=True, slots=True)
+class InviterCount:
+    """One row of the Studio table: an inviter's registration and its invitees."""
+
+    registration: CourseRegistration
+    invited: int
+
+
+def _new_code() -> str:
+    return "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LENGTH))
+
+
+def invite_code_for(user) -> str:
+    """The member's code, created on first use and stable from then on."""
+
+    existing = InviteCode.objects.filter(user=user).values_list("code", flat=True).first()
+    if existing:
+        return existing
+    for _ in range(_CREATE_ATTEMPTS):
+        try:
+            with transaction.atomic():
+                return InviteCode.objects.create(user=user, code=_new_code()).code
+        except IntegrityError:
+            # Either a code collision (retry with a new one) or a concurrent
+            # request created this user's row first (read it back).
+            existing = InviteCode.objects.filter(user=user).values_list("code", flat=True).first()
+            if existing:
+                return existing
+    raise RuntimeError("could not allocate a unique invite code")
+
+
+def _eligible_registrations(campaign: RegistrationCampaign) -> QuerySet[CourseRegistration]:
+    """Registrations on ``campaign`` that may invite, and so may be attributed to."""
+
+    registrations = CourseRegistration.objects.filter(campaign=campaign, email_confirmed=True)
+    if campaign.requires_approval:
+        return registrations.filter(status=CourseRegistration.Status.APPROVED)
+    return registrations.exclude(status=CourseRegistration.Status.REJECTED)
+
+
+def _inviter_registration(user, campaign: RegistrationCampaign) -> CourseRegistration | None:
+    email = (user.email or "").strip().lower()
+    matches = Q(user=user)
+    if email:
+        matches |= Q(email_normalized=email)
+    return _eligible_registrations(campaign).filter(matches).order_by("pk").first()
+
+
+def family_campaign(family: Course) -> RegistrationCampaign | None:
+    return family_registration(family).campaign
+
+
+def _absolute(path: str) -> str:
+    origin = getattr(settings, "CANONICAL_ORIGIN", "https://datatalks.club").rstrip("/")
+    return f"{origin}{path}"
+
+
+def x_share_intent_url(text: str, url: str) -> str:
+    """An X compose link for ``text`` and ``url``.
+
+    Kept to the one parameterised shape so the site-wide share-text helper can
+    replace this body without touching any caller: it takes the URL to share.
+    """
+
+    return "https://x.com/intent/post?" + urlencode({"text": text, "url": url})
+
+
+def invite_link_for_family(user, family: Course) -> InviteLink | None:
+    """The member's personal invite link for ``family``, or ``None``.
+
+    ``None`` unless the member is signed in, the family is taking registrations
+    (it has an active campaign), and the member's own registration for that
+    campaign can invite.  The page that link opens resolves the same campaign,
+    so the link is offered exactly when it can attribute.
+    """
+
+    return invite_links_for_families(user, [family]).get(family.pk)
+
+
+def _can_invite(registration: CourseRegistration, campaign: RegistrationCampaign) -> bool:
+    """:func:`_eligible_registrations` for a row already in memory."""
+
+    if not registration.email_confirmed:
+        return False
+    if campaign.requires_approval:
+        return registration.status == CourseRegistration.Status.APPROVED
+    return registration.status != CourseRegistration.Status.REJECTED
+
+
+def invite_links_for_families(user, families: Iterable[Course]) -> dict[UUID, InviteLink]:
+    """:func:`invite_link_for_family` for many families in a fixed number of queries.
+
+    Keyed by family id; a family with no link is absent.  The member home asks
+    once for every course it lists rather than once per course.
+    """
+
+    families = list({family.pk: family for family in families}.values())
+    if not families or not getattr(user, "is_authenticated", False):
+        return {}
+    editions_by_family: dict[UUID, list[Cohort]] = {family.pk: [] for family in families}
+    for cohort in Cohort.objects.filter(course__in=families, visible=True):
+        editions_by_family[cohort.course_id].append(cohort)
+    all_editions = [cohort for editions in editions_by_family.values() for cohort in editions]
+    campaigns = active_campaigns_for_cohorts(all_editions)
+    campaign_by_family = {}
+    for family in families:
+        campaign = family_registration(
+            family, editions=editions_by_family[family.pk], campaigns=campaigns
+        ).campaign
+        if campaign is not None:
+            campaign_by_family[family.pk] = campaign
+    if not campaign_by_family:
+        return {}
+
+    email = (user.email or "").strip().lower()
+    matches = Q(user=user)
+    if email:
+        matches |= Q(email_normalized=email)
+    inviter_by_campaign: dict[int, CourseRegistration] = {}
+    campaign_ids = {campaign.pk: campaign for campaign in campaign_by_family.values()}
+    for registration in CourseRegistration.objects.filter(
+        matches, campaign_id__in=campaign_ids
+    ).order_by("pk"):
+        campaign = campaign_ids[registration.campaign_id]
+        if registration.campaign_id not in inviter_by_campaign and _can_invite(
+            registration, campaign
+        ):
+            inviter_by_campaign[registration.campaign_id] = registration
+    if not inviter_by_campaign:
+        return {}
+
+    joined = dict(
+        CourseRegistration.objects.filter(
+            referred_by__in=inviter_by_campaign.values(), campaign=F("referred_by__campaign")
+        )
+        .values("referred_by")
+        .annotate(count=Count("pk"))
+        .values_list("referred_by", "count")
+    )
+    query = urlencode({INVITE_QUERY_PARAM: invite_code_for(user)})
+    links: dict[UUID, InviteLink] = {}
+    for family in families:
+        campaign = campaign_by_family.get(family.pk)
+        inviter = inviter_by_campaign.get(campaign.pk) if campaign is not None else None
+        if inviter is None:
+            continue
+        path = reverse("course_family", kwargs={"course_slug": family.slug})
+        url = _absolute(f"{path}?{query}")
+        share_text = f"I'm taking {family.title}, a free course from @DataTalksClub. Join me:"
+        links[family.pk] = InviteLink(
+            url=url,
+            course_title=family.title,
+            share_text=share_text,
+            x_share_url=x_share_intent_url(share_text, url),
+            joined_count=joined.get(inviter.pk, 0),
+        )
+    return links
+
+
+def remember_invite_visit(request, campaign: RegistrationCampaign | None) -> None:
+    """Remember a ``?ref=`` visit to a page that registers through ``campaign``.
+
+    Silently does nothing for a missing or malformed code, an unknown code, the
+    visitor's own code, or an inviter whose registration cannot invite.  The
+    latest valid visit wins, as it did on CMP.
+    """
+
+    if campaign is None or request.method != "GET":
+        return
+    raw = (request.GET.get(INVITE_QUERY_PARAM) or "").strip().lower()
+    if not _CODE_PATTERN.match(raw):
+        return
+    code = InviteCode.objects.filter(code=raw).select_related("user").first()
+    if code is None:
+        return
+    if request.user.is_authenticated and request.user.pk == code.user_id:
+        return
+    inviter = _inviter_registration(code.user, campaign)
+    if inviter is None:
+        return
+    remembered = dict(request.session.get(SESSION_KEY, {}))
+    remembered[str(campaign.pk)] = {"registration": inviter.pk, "at": int(time.time())}
+    request.session[SESSION_KEY] = remembered
+
+
+def attribute_invite_referrer(request, registration: CourseRegistration) -> bool:
+    """Stamp ``referred_by`` from a remembered invite visit; return whether it did.
+
+    Same-campaign only, inside :data:`ATTRIBUTION_WINDOW`, never onto a
+    registration that already has a referrer (a cross-sell source), and never a
+    self-invite by row, account or address.  The remembered visit is consumed
+    either way.
+    """
+
+    remembered = dict(request.session.get(SESSION_KEY, {}))
+    entry = remembered.pop(str(registration.campaign_id), None)
+    if entry is None:
+        return False
+    request.session[SESSION_KEY] = remembered
+    if registration.referred_by_id is not None:
+        return False
+    try:
+        inviter_id = int(entry["registration"])
+        visited_at = int(entry["at"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    if time.time() - visited_at > ATTRIBUTION_WINDOW.total_seconds():
+        return False
+    campaign = registration.campaign
+    inviter = _eligible_registrations(campaign).filter(pk=inviter_id).first()
+    if inviter is None or inviter.pk == registration.pk:
+        return False
+    if inviter.user_id is not None and inviter.user_id == registration.user_id:
+        return False
+    if inviter.email_normalized == registration.email_normalized:
+        return False
+    registration.referred_by = inviter
+    registration.save(update_fields=["referred_by", "updated_at"])
+    return True
+
+
+def campaign_inviter_counts(campaign: RegistrationCampaign, limit: int = 50) -> list[InviterCount]:
+    """Who brought registrations to ``campaign`` through an invite link, most first.
+
+    An invite referral is a registration whose ``referred_by`` is on the *same*
+    campaign; a cross-sell referral points at another campaign's registration
+    and is not counted.  CMP's GenMedia referrals, once reconciled
+    (``scripts/prod/import_cmp_registration_referrals.py``), are counted the
+    same way.
+    """
+
+    rows = (
+        CourseRegistration.objects.filter(campaign=campaign, referred_by__campaign=F("campaign"))
+        .values("referred_by")
+        .annotate(invited=Count("pk"))
+        .order_by("-invited", "referred_by")[:limit]
+    )
+    counts = {row["referred_by"]: row["invited"] for row in rows}
+    inviters = CourseRegistration.objects.filter(pk__in=counts).select_related("user")
+    by_pk = {inviter.pk: inviter for inviter in inviters}
+    return [
+        InviterCount(registration=by_pk[pk], invited=invited)
+        for pk, invited in counts.items()
+        if pk in by_pk
+    ]

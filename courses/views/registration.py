@@ -22,6 +22,7 @@ from courses.models.homework import Homework
 from courses.models.project import Project
 from courses.registration import youtube_embed_url
 from courses.services import cross_sell
+from courses.services.invite_links import attribute_invite_referrer, remember_invite_visit
 from courses.services.learner_profile_gate import (
     profile_form_url,
     profile_gate_redirect_url,
@@ -385,6 +386,7 @@ def registration_campaign_view(
     campaign = _active_registration_campaign(campaign_slug)
     if request.method == "GET":
         cross_sell.remember_click(request, campaign)
+        remember_invite_visit(request, campaign)
 
     if registration_is_gated(request):
         # The gate holds both halves of the request, not only the rendered
@@ -421,6 +423,7 @@ def registration_campaign_view(
             if link_source:
                 registration.source = link_source
                 registration.save(update_fields=["source"])
+            attribute_invite_referrer(request, registration)
             pending = request.session.get("registration_pending", {})
             pending[str(campaign.pk)] = registration.pk
             request.session["registration_pending"] = pending

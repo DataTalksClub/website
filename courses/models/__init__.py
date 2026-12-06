@@ -43,6 +43,7 @@ from .curriculum import (
     UnitReadState,
 )
 from .curriculum_import import CourseCurriculumImportRun
+from .invite import InviteCode
 from .homework import (
     QUESTION_ANSWER_DELIMITER,
     Answer,
@@ -118,6 +119,7 @@ __all__ = (
     "HomeworkSolution",
     "HomeworkState",
     "HomeworkStatistics",
+    "InviteCode",
     "InvalidCriteriaAnswerError",
     "LearnerProfile",
     "LeaderboardComplaint",

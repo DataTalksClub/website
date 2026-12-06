@@ -2,7 +2,8 @@
   "Get set up": the setup steps a learner in this cohort has left, drawn with
   the member home's Getting started checklist card (`core/_checklist_styles.html`).
   Context: `cohort_setup` from `courses.views.cohort_setup` (None when there is
-  nothing to draw), optional `invite_url` for the personal invite link.
+  nothing to draw), optional `invite_link` (courses.services.invite_links) whose
+  personal link is the list's last row.
   Every control is a real form POST to the dismissal endpoint, which returns
   the reader to this page.
 {% endcomment %}
@@ -51,11 +52,8 @@
             </div>
           </div>
         {% endfor %}
-      </div>
-      {% comment %}The personal invite link, once the invite feature lands.{% endcomment %}
-      {% if invite_url %}
         {% include "courses/_invite_link.html" %}
-      {% endif %}
+      </div>
     </div>
   </section>
 {% endif %}

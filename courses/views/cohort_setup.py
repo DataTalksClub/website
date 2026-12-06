@@ -107,7 +107,7 @@ def cohort_setup_steps(user, cohort, *, share_url: str = "") -> list[SetupStep]:
     ]
 
 
-def cohort_setup_context(user, cohort, *, is_learner: bool, invite_url: str = "") -> dict:
+def cohort_setup_context(user, cohort, *, is_learner: bool, invite_link=None) -> dict:
     """``cohort_setup`` for the template: the steps, or nothing to draw.
 
     Only a signed-in learner in the cohort (enrolled or registered) gets the
@@ -118,7 +118,8 @@ def cohort_setup_context(user, cohort, *, is_learner: bool, invite_url: str = ""
         return {"cohort_setup": None}
     if (user.home_dismissals or {}).get(COURSE_SETUP_DISMISSED):
         return {"cohort_setup": None}
-    steps = cohort_setup_steps(user, cohort, share_url=invite_url)
+    share_url = invite_link.url if invite_link is not None else ""
+    steps = cohort_setup_steps(user, cohort, share_url=share_url)
     if all(step.complete for step in steps):
         return {"cohort_setup": None}
     return {

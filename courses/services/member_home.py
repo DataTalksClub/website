@@ -38,6 +38,7 @@ from courses.models.curriculum import Unit, UnitReadState
 from courses.models.homework import Homework, HomeworkState, Submission
 from courses.models.project import Project, ProjectState, ProjectSubmission
 from courses.services.course_catalog_cards import course_family_cards
+from courses.services.invite_links import invite_links_for_families
 from courses.services.registration_campaigns import next_edition_campaigns_for_cohorts
 from courses.views.course_list import prepare_course_list_courses
 from courses.views.url_utils import canonical_cohort_url_kwargs, cohort_url
@@ -99,6 +100,7 @@ class CohortCard:
     total_score: int | None = None
     certificate_url: str | None = None
     next_edition_campaign: object | None = None
+    invite_link: object | None = None
 
 
 @dataclass
@@ -468,6 +470,15 @@ def build_member_home_context(request) -> dict:
             finished_cards.append(
                 _finished_cohort_card(cohort, enrollment, campaigns.get(cohort.id))
             )
+
+    # One quiet invite line per course the member is in now or about to start
+    # (courses/services/invite_links.py), read for every listed course at once.
+    invite_links = invite_links_for_families(
+        user, [card.cohort.course for card in active_cards + upcoming_cards]
+    )
+    for card in active_cards + upcoming_cards:
+        # A course listed twice (a running and an upcoming edition) gets one line.
+        card.invite_link = invite_links.pop(card.cohort.course_id, None)
 
     # Newest first, matching the cohort page's own recency ordering.
     finished_cards.sort(key=lambda card: card.cohort.year, reverse=True)

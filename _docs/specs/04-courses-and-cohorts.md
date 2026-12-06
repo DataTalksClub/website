@@ -240,6 +240,25 @@ registration company may suggest organization. A non-empty account value always 
 reported, and every imported/suggested value remains unconfirmed until member submission. Historical
 `accepted_newsletter` evidence is preserved even though new consent is separate and optional.
 
+### Personal invite links
+
+Every member whose registration can invite has one personal invite link per course:
+`/courses/<family>?ref=<code>`. The code is one random short token per account
+(`courses.InviteCode`), the same on every course, never the user id or email. A
+registration can invite once its email is confirmed and it is approved (approval
+campaigns) or not rejected (open campaigns). A `?ref=` visit to the course page or the
+campaign page is remembered in the session for 14 days, keyed by that page's campaign;
+the visitor's next registration on the same campaign records `referred_by` = the
+inviter's registration. Other campaigns, unknown codes and self-invites are ignored and
+never fail a registration; an existing `referred_by` (a cross-sell) is never replaced.
+The visitor is shown nothing about the inviter. The link appears in the cohort page's
+"Get set up" section (`courses/_invite_link.html`) and as one line per course on the
+member home, never on the registration done screen. Studio's campaign registrations page
+lists invite counts per inviter (same-campaign referrals only). This generalises CMP's
+GenMedia referral program; its existing referrals are carried over by
+`scripts/prod/import_cmp_registration_referrals.py`. CMP's leaderboard bonus points for
+accepted invitees are not carried over.
+
 ### Registration count
 
 `RegistrationCampaign` carries the public registration total as plain current-state fields, not a

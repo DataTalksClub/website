@@ -63,6 +63,9 @@ _MANDATORY_RELATIONS = (
     AccountRelationSpec("courses.ProjectVote", "voter", "reparent"),
     AccountRelationSpec("courses.UserWrappedStatistics", "user", "reparent"),
     AccountRelationSpec("courses.WrappedShare", "user", "reparent"),
+    # The member's personal invite code (the ?ref= in their invite links)
+    # follows the person, so links already shared keep attributing.
+    AccountRelationSpec("courses.InviteCode", "user", "reparent"),
     AccountRelationSpec("account.EmailAddress", "user", "verified_only"),
     AccountRelationSpec("socialaccount.SocialAccount", "user", "verified_only"),
     # D3.3: the rest of this tuple was found by deriving the guard from

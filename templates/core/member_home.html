@@ -210,6 +210,22 @@
         margin: 0;
       }
 
+      /* The invite line's control is its own action, so it sits above the
+         row's stretched link (like .person-chip a) and reads as a band link. */
+      .your-course-invite-copy {
+        background: none;
+        border: 0;
+        color: var(--indigo);
+        cursor: pointer;
+        font: inherit;
+        font-weight: 600;
+        padding: 0;
+        position: relative;
+        text-decoration: underline;
+        text-underline-offset: 0.2em;
+        z-index: 3;
+      }
+
       @media (hover: hover) and (pointer: fine) {
         .your-course-row:hover .course-link {
           color: var(--indigo);

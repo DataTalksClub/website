@@ -372,6 +372,10 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     # Project gallery performance: query budget and shared-cache contract.
     "courses/tests/test_site_project_gallery_query_budget.py",
     "courses/tests/test_site_project_gallery_cache.py",
+    # Personal invite links on every course (CMP referral program, generalised).
+    "courses/models/invite.py",
+    "courses/services/invite_links.py",
+    "courses/tests/test_invite_links.py",
 )
 PRODUCTION_IMPORT_PYTHON: Final = (
     "scripts/prod",

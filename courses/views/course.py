@@ -1,6 +1,11 @@
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import render
 
+from courses.services.invite_links import (
+    INVITE_QUERY_PARAM,
+    family_campaign,
+    remember_invite_visit,
+)
 from courses.views.course_page_context import (
     course_family_page_context,
     course_family_page_data,
@@ -61,6 +66,10 @@ def course_family_view(request: HttpRequest, course_slug: str) -> HttpResponse:
         # A small fixture/management shim for old edition-slug requests. Public
         # links are generated from the family/identifier route below.
         return course_view(request, course_slug)
+    if INVITE_QUERY_PARAM in request.GET:
+        # A personal invite link (courses/services/invite_links.py).  The query
+        # keeps this request out of both page caches, so the view always sees it.
+        remember_invite_visit(request, family_campaign(family))
     context = course_family_page_context(family, request.user)
     return render(
         request,
