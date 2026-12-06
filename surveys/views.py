@@ -473,4 +473,7 @@ def tree_file(request, slug, share_id, kind):
     file["Content-Disposition"] = f'{disposition}; filename="{canvas.filename}"'
     file["Cache-Control"] = "public, max-age=86400"
     file["X-Robots-Tag"] = "noindex"
+    # Embedded by mail clients and link previews on other origins; the site's
+    # default same-origin policy would block the email's picture.
+    file["Cross-Origin-Resource-Policy"] = "cross-origin"
     return file

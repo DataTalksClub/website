@@ -1,10 +1,10 @@
 ---
 name: Survey thank-you with the respondent's tree
 subject: "Your tree 🌳 Thank you for the {{ survey_title }}"
-optional_context: [confirm_url, confirm_note]
+optional_context: [confirm_url, confirm_note, greeting_name]
 ---
 
-Hi {{ user_name }},
+Hi{% if user_name %} {{ user_name }}{% elif greeting_name %} {{ greeting_name }}{% endif %},
 {% if confirm_url %}
 One click left: please confirm your email.
 
@@ -17,7 +17,7 @@ One click left: please confirm your email.
 Thank you for taking the time to fill in the **{{ survey_title }}**. For every
 response we plant one tree, and this one is yours.
 
-[![I planted one tree together with DataTalks.Club]({{ tree_image_url }})]({{ tree_page_url }})
+<a href="{{ tree_page_url }}"><img src="{{ tree_image_url }}" width="560" alt="I planted one tree together with DataTalks.Club" style="display:block;max-width:100%;height:auto"></a>
 
 Share it with your network, so more people plant one too:
 [your tree page]({{ tree_page_url }}) ·

@@ -257,6 +257,7 @@ def tree_email_context(response: SurveyResponse, *, confirm_url: str, confirm_no
     urls = tree.tree_urls(response)
     survey = response.version.survey
     return {
+        "greeting_name": response.respondent_name,
         "survey_title": survey.title,
         "confirm_url": confirm_url,
         "confirm_note": confirm_note,

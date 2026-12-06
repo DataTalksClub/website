@@ -273,6 +273,7 @@ class TreeTests(FlowTestCase):
             )
         self.assertEqual(file.status_code, 200)
         self.assertEqual(file["Content-Type"], "image/png")
+        self.assertEqual(file["Cross-Origin-Resource-Policy"], "cross-origin")
         payload = post.call_args.args[0]
         self.assertEqual((payload["width"], payload["height"]), (800, 420))
         self.assertEqual(payload["image"], {"device_scale_factor": 1.5})
