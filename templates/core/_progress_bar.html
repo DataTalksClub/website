@@ -1,0 +1,15 @@
+{% comment %}
+  The design system's progress bar with its progressbar semantics. Pass `value`
+  and `max` (the aria range, from 0), `percent` (the fill width) and `label`;
+  `label_suffix` is appended to the label ("<title> submitted").
+{% endcomment %}
+<div
+  class="progress"
+  role="progressbar"
+  aria-valuemin="0"
+  aria-valuemax="{{ max }}"
+  aria-valuenow="{{ value }}"
+  aria-label="{{ label }}{{ label_suffix }}"
+>
+  <div class="progress-fill" style="width: {{ percent }}%"></div>
+</div>

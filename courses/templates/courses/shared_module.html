@@ -281,9 +281,7 @@
           </p>
           {% if user.is_authenticated and lessons %}
             <div class="module-progress" data-testid="module-progress">
-              <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="{{ lessons|length }}" aria-valuenow="{{ read_count }}" aria-label="Lessons done">
-                <div class="progress-fill" style="width: {{ read_percent }}%"></div>
-              </div>
+              {% include "core/_progress_bar.html" with value=read_count max=lessons|length percent=read_percent label="Lessons done" %}
               <p class="mono-note">{{ read_count }} of {{ lessons|length }} lesson{{ lessons|length|pluralize }} done{% if rail_homework_state %} · homework {{ rail_homework_state.label|lower }}{% endif %}</p>
             </div>
           {% endif %}

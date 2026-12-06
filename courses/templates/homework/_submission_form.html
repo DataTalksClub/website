@@ -343,16 +343,7 @@
         <strong><span data-answered-count>0</span><span class="mono-note"> / {{ question_answers|length }}</span></strong>
         <span class="mono-note">answered</span>
       </div>
-      <div
-        class="progress"
-        role="progressbar"
-        aria-valuemin="0"
-        aria-valuemax="{{ question_answers|length }}"
-        aria-valuenow="0"
-        aria-label="Questions answered"
-      >
-        <div class="progress-fill" style="width: 0%"></div>
-      </div>
+      {% include "core/_progress_bar.html" with value=0 max=question_answers|length percent=0 label="Questions answered" %}
       <ol class="question-map" aria-label="Jump to question">
         {% for question, answer in question_answers %}
           {% with question_answered=answer|is_question_answered %}

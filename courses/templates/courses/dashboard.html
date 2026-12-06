@@ -1143,16 +1143,7 @@
                 <div class="hw-title" role="cell">{{ hw_stat.homework.title }}</div>
                 <div class="meter" role="cell">
                   <span class="hw-mobile-label mono-label">Submitted</span>
-                  <div
-                    class="progress"
-                    role="progressbar"
-                    aria-valuemin="0"
-                    aria-valuemax="100"
-                    aria-valuenow="{{ hw_stat.completion_rate }}"
-                    aria-label="{{ hw_stat.homework.title }} submitted"
-                  >
-                    <div class="progress-fill" style="width: {{ hw_stat.completion_rate }}%"></div>
-                  </div>
+                  {% include "core/_progress_bar.html" with value=hw_stat.completion_rate max=100 percent=hw_stat.completion_rate label=hw_stat.homework.title label_suffix=" submitted" %}
                   <span class="meter-num">{{ hw_stat.submissions_count }} <small>{{ hw_stat.completion_rate }}%</small></span>
                 </div>
                 {% if homework_has_time_data %}
@@ -1181,16 +1172,7 @@
                   <div class="score-cell" role="cell">
                     <span class="hw-mobile-label mono-label">Score</span>
                     {% if hw_stat.score_dots %}
-                      <div
-                        class="progress"
-                        role="progressbar"
-                        aria-valuemin="0"
-                        aria-valuemax="100"
-                        aria-valuenow="{{ hw_stat.score_ratio_pct }}"
-                        aria-label="{{ hw_stat.homework.title }} median score"
-                      >
-                        <div class="progress-fill" style="width: {{ hw_stat.score_ratio_pct }}%"></div>
-                      </div>
+                      {% include "core/_progress_bar.html" with value=hw_stat.score_ratio_pct max=100 percent=hw_stat.score_ratio_pct label=hw_stat.homework.title label_suffix=" median score" %}
                       <span class="meter-num">
                         {{ hw_stat.score_dots.filled }} <small>of {{ hw_stat.score_dots.total }}</small>
                         {% if hw_stat.is_hardest_tier %}
