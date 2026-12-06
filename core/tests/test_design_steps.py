@@ -87,6 +87,8 @@ NUMBERED_NON_STEPS = {
 STEP_NUMBER_OWNERS = {
     "templates/core/_stage_card.html",
     "courses/templates/courses/wrapped.html",
+    # The survey tree card's "+1" disc is the same drawn badge.
+    "surveys/templates/surveys/_tree_card.html",
     DESIGN_SYSTEM,
 }
 
