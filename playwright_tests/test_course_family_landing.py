@@ -1,3 +1,5 @@
+import re
+
 import pytest
 from django.urls import reverse
 from playwright.sync_api import Page, expect
@@ -122,12 +124,18 @@ def test_course_value_precedes_route_choice_and_anchors_work(
         # Each stage carries its numbered disc beside its heading, so the
         # three stages read as a sequence.
         expect(page.locator(".journey-grid .stage-card-step .step-number")).to_have_count(3)
-        # Four modules and the project are the program's steps (the shared
-        # section shape, courses/_course_sections.html), the project last; a
-        # clean public overview without cohort LMS links.
-        program = page.locator(".registration-section-features .steps-item")
-        expect(program).to_have_count(5)
-        expect(page.locator(".registration-section-features .steps-title a")).to_have_count(0)
+        # Four modules and the project, one numbered-steps list under the
+        # Program heading; clean public overview without cohort LMS links or
+        # attempt deadlines; a summary that is only a link is not drawn as a
+        # summary.
+        program = page.locator("section[aria-labelledby=course-program]")
+        expect(program.locator(".steps-title")).to_have_count(5)
+        expect(program.locator(".steps-title a")).to_have_count(0)
+        expect(program.locator(".steps-body")).to_have_count(3)
+        expect(program.locator(".steps-item").last.locator(".steps-title")).to_contain_text(
+            "Project"
+        )
+        expect(program.locator(".family-attempt-dates")).to_have_count(0)
         audience = page.locator(".family-audience").bounding_box()
         value = page.locator(".family-transformation").bounding_box()
         routes = page.locator(".family-register").bounding_box()
@@ -164,15 +172,17 @@ def test_course_value_precedes_route_choice_and_anchors_work(
         registration = page.locator(f".family-register a[href='{registration_url}']")
         expect(registration).to_be_visible()
         expect(page.locator("section#register #registration-form-heading")).to_have_count(1)
-        proof = page.locator("a.band-link", has_text="Explore all learner projects")
+        proof = page.locator(".family-proof-section .band-more a")
         family_gallery_url = reverse("family_projects", args=[family.slug])
         expect(proof).to_have_attribute("href", family_gallery_url)
         # "cards like the rest of the cards - entire card clickable" (owner
         # feedback): the repository title link's ::after is the whole-card
         # overlay, rather than just the underlined repository text.
         proof_card = page.locator(".family-proof-card").first
+        expect(proof_card).to_have_class(re.compile(r"\binteractive-card\b"))
         overlay_position = proof_card.evaluate(
-            "el => getComputedStyle(el.querySelector('h3 a'), '::after').position"
+            "el => getComputedStyle("
+            "el.querySelector('.family-proof-card h3 a'), '::after').position"
         )
         assert overlay_position == "absolute"
         # The byline stays its own, separately reachable link above that
