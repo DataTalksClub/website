@@ -318,6 +318,10 @@ urlpatterns = [
     ),
     path("conferences", public_views.permanent_public_redirect, {"target": "/events/past"}),
     path("conferences/", public_views.permanent_public_redirect, {"target": "/events/past"}),
+    # Retired root pages of the old static site (lost-backlink check, 6 Dec 2026).
+    path("index.html", public_views.permanent_public_redirect, {"target": "/"}),
+    path("support.html", public_views.permanent_public_redirect, {"target": "/slack"}),
+    path("tools.html", public_views.permanent_public_redirect, {"target": "/wiki"}),
     path("support", public_views.permanent_public_redirect, {"target": "/slack"}),
     path("support/", public_views.permanent_public_redirect, {"target": "/slack"}),
     path("podwiki", public_views.podwiki_redirect, name="podwiki-home-redirect"),

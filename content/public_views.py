@@ -54,7 +54,7 @@ from events.identity import (
 from events.lifecycle import accepts_registrations
 from events.queries import event_public_record, published_event_records
 
-from . import catalogue, media_variants, wiki_content, wiki_reader
+from . import catalogue, legacy_redirects, media_variants, wiki_content, wiki_reader
 from . import wiki_hub as wiki_hub_content
 from .article_content import article_view, render_body_markdown
 from .article_faq import article_faq
@@ -195,6 +195,29 @@ def permanent_public_redirect(
 
 
 @csrf_exempt
+def _retired_address_redirect(request: HttpRequest, target: str | None) -> HttpResponse:
+    """One permanent hop from a retired address (``content.legacy_redirects``), or 404."""
+
+    if target is None:
+        raise Http404
+    return permanent_public_redirect(request, target=target)
+
+
+def _article_path(slug: str) -> str | None:
+    record = catalogue.article(slug)
+    return str(record["public_path"]) if record is not None else None
+
+
+def _person_path(slug: str) -> str | None:
+    record = catalogue.person(slug)
+    return str(record["public_path"]) if record is not None else None
+
+
+def _book_path_at(public_path: str) -> str | None:
+    record = catalogue.book_at(public_path)
+    return str(record["public_path"]) if record is not None else None
+
+
 def editorial_detail_alias_redirect(
     request: HttpRequest,
     *,
@@ -261,7 +284,7 @@ def _podwiki_podcast_target(slug: str) -> str | None:
         public_tail = str(candidate["public_path"]).rsplit("/", 1)[-1].split("-", 1)[-1]
         if public_tail == slug:
             return str(candidate["public_path"])
-    return None
+    return legacy_redirects.PODCAST_ALIASES.get(slug)
 
 
 def _podwiki_archive_target(normalized: str) -> str | None:
@@ -352,7 +375,9 @@ def _podwiki_target(normalized: str) -> str | None:
             slug = normalized.removeprefix(prefix)
             break
     page = wiki_reader.wiki_page(slug) if slug else None
-    return str(page["public_path"]) if page is not None else None
+    if page is not None:
+        return str(page["public_path"])
+    return legacy_redirects.PODWIKI_RETIRED_PAGES.get(normalized)
 
 
 @csrf_exempt
@@ -1532,7 +1557,9 @@ def _hub_platform_links() -> tuple[PlatformLink, ...]:
 def article_detail(request: HttpRequest, slug: str) -> HttpResponse:
     article = catalogue.article(slug)
     if article is None:
-        raise Http404
+        return _retired_address_redirect(
+            request, legacy_redirects.article_target(slug, _article_path)
+        )
     # The article's FAQ section, if it publishes one, comes from its own
     # document row alongside the body.  An article without one gets `None`, and
     # the page then draws no FAQ region.
@@ -1952,7 +1979,12 @@ def _podcast_legacy_target(slug: str) -> str | None:
         public_tail = str(candidate["public_path"]).rsplit("/", 1)[-1].split("-", 1)[-1]
         if public_tail == slug or public_tail == unextended:
             return str(candidate["public_path"])
-    return None
+    alias = legacy_redirects.PODCAST_ALIASES.get(unextended)
+    if alias is not None:
+        return alias
+    return legacy_redirects.podcast_title_target(
+        unextended, (str(candidate["public_path"]) for candidate in catalogue.podcasts())
+    )
 
 
 @csrf_exempt
@@ -1983,7 +2015,9 @@ def book_dated_redirect(request: HttpRequest, source_slug: str) -> HttpResponse:
         return _no_store(HttpResponseNotAllowed(("GET", "HEAD")))
     book = catalogue.book(source_slug)
     if book is None:
-        raise Http404
+        return _retired_address_redirect(
+            request, legacy_redirects.book_target(source_slug, _book_path_at)
+        )
     if request.path_info != book["public_path"]:
         return permanent_public_redirect(request, target=book["public_path"])
     return _render_book_detail(request, book)
@@ -1993,7 +2027,7 @@ def book_dated_redirect(request: HttpRequest, source_slug: str) -> HttpResponse:
 def book_detail(request: HttpRequest, slug: str) -> HttpResponse:
     book = catalogue.book_at(f"/books/{slug}.html")
     if book is None:
-        raise Http404
+        return _retired_address_redirect(request, legacy_redirects.book_target(slug, _book_path_at))
     return _render_book_detail(request, book)
 
 
@@ -2098,7 +2132,9 @@ def _person_portrait_bytes(person: dict[str, Any]) -> bytes | None:
 def person_detail(request: HttpRequest, slug: str) -> HttpResponse:
     person = catalogue.person(slug)
     if person is None:
-        raise Http404
+        return _retired_address_redirect(
+            request, legacy_redirects.person_target(slug, _person_path)
+        )
     profile = person_view(person)
     person_trail = trail(("People", "/people"), (person["title"], person["public_path"]))
     if person.get("seo_title"):
