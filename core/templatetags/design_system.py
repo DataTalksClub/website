@@ -39,9 +39,10 @@ CORE_STYLESHEET = "core/css/design-system.css"
 
 #: Feature sheets, in cascade order.  Each loads only on the pages that ask for it:
 #: graph -- the wiki hub and /wiki/graph; graph-explorer -- the wiki hub (its node
-#: colours are unscoped, so /wiki/graph must not load it); event-art -- the
-#: homepage and the event page; podcast-player -- the episode and transcript pages;
-#: wiki-finder -- the wiki hub and its results page.
+#: colours are unscoped, so /wiki/graph must not load it); event-art -- every
+#: page that draws an event or episode art tile (home, events, an event, the
+#: podcast hub and episode, a person, a wiki page); podcast-player -- the episode
+#: and transcript pages; wiki-finder -- the wiki hub and its results page.
 FEATURE_STYLESHEETS: dict[str, str] = {
     "graph": "core/css/graph.css",
     "graph-explorer": "core/css/graph-explorer.css",

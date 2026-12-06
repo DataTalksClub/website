@@ -157,7 +157,11 @@ class AcademyPageTests(TestCase):
                 self.assertIn(f'class="{content}', body)
                 self.assertIn("site-footer", body)
                 self.assertEqual(body.count("<style>"), 1)
-                self.assertNotIn('rel="stylesheet"', body)
+                # Only the site's shared design-system sheets, never an
+                # Academy stylesheet of its own.
+                sheets = re.findall(r'rel="stylesheet" href="([^"]+)"', body)
+                self.assertTrue(sheets)
+                self.assertTrue(all("/core/css/" in sheet for sheet in sheets), sheets)
                 self.assertEqual(len(re.findall(r"<h1\b", body)), 1)
                 # The site-wide Academy stripe would link the page to itself.
                 self.assertNotIn("data-academy-cta", body)

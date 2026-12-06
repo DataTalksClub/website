@@ -310,9 +310,14 @@ class ProjectDesignFiveAShellTests(TestCase):
         self.assertIn("data-project-form", bodies["project"])
         self.assertIn("data-learning-in-public-links", bodies["project"])
         self.assertIn('class="needs-validation cmp-form review-form', bodies["peer review form"])
+        # The cmp-form primitives live in the linked design-system sheet.
+        sheet = (
+            Path(__file__).resolve().parents[2] / "core/static/core/css/design-system.css"
+        ).read_text(encoding="utf-8")
+        self.assertIn(".cmp-form {", sheet)
+        self.assertIn("background: var(--lavender);", sheet)
         for name in ("project", "peer review form"):
             with self.subTest(page=name):
-                self.assertIn(".cmp-form {", bodies[name])
-                self.assertIn("background: var(--lavender);", bodies[name])
+                self.assertIn("core/css/design-system", bodies[name])
                 self.assertIn("--form-measure: 46rem;", bodies[name])
                 self.assertIn(".cmp-form-actions {", bodies[name])

@@ -148,7 +148,7 @@ def test_index_and_episode_render_the_design_system_in_both_themes(
         response = page.goto(f"{origin}{path}", wait_until="networkidle")
         assert response is not None and response.status == 200
         _settle_analytics_preferences(page)
-        expect(page.locator('link[rel="stylesheet"]')).to_have_count(0)
+        expect(page.locator('link[rel="stylesheet"]:not([href*="/core/css/"])')).to_have_count(0)
         expect(page.locator("main h1")).to_have_count(1)
         expect(page.locator("body")).to_have_css("background-color", LIGHT_BACKGROUND)
         expect(page.locator("body")).not_to_contain_text("Traceback")

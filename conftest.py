@@ -61,6 +61,18 @@ EXPECTED_LOCAL_RESPONSES: dict[str, tuple[tuple[re.Pattern[str], int], ...]] = {
     "test_rich_and_sparse_profiles_render_the_design_system_in_both_themes": (
         (re.compile(r"^/images/posts/ai-dev-tools-zoomcamp/og-image\.jpg$"), 404),
     ),
+    # The article's body figures offer responsive WebP copies of their
+    # original (/images/_w/...); the offline media store holds no objects, so
+    # every copy is a 404 like the original itself.
+    "test_the_article_page_renders_the_design_system_in_both_themes": (
+        (re.compile(r"^/images/_w/[0-9]+/[0-9a-f]{12}/posts/[^/]+/[^/]+\.webp$"), 404),
+    ),
+    "test_the_body_reads_at_a_measure_and_keeps_its_anchors": (
+        (re.compile(r"^/images/_w/[0-9]+/[0-9a-f]{12}/posts/[^/]+/[^/]+\.webp$"), 404),
+    ),
+    "test_a_code_sample_uses_language_tokens_in_both_themes": (
+        (re.compile(r"^/images/_w/[0-9]+/[0-9a-f]{12}/posts/[^/]+/[^/]+\.webp$"), 404),
+    ),
     "test_alias_query_and_safe_denial_browser_matrix": ((re.compile(r"^/podcast/s[0-9]+/$"), 404),),
     "test_complete_accessibility_registry": (
         (re.compile(r"^/_accessibility/identity-conflict/$"), 409),

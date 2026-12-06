@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
 from playwright.sync_api import Browser, Page, expect
@@ -121,11 +122,19 @@ def test_the_article_page_renders_the_design_system_in_both_themes(
         "console",
         lambda message: console_errors.append(message.text) if message.type == "error" else None,
     )
+    # The body figures offer responsive WebP copies (/images/_w/...); the
+    # offline media store cannot produce them, so those copies are 404s, and
+    # only those may account for a resource console error.
+    not_found: list[str] = []
+    page.on(
+        "response",
+        lambda reply: not_found.append(urlsplit(reply.url).path) if reply.status == 404 else None,
+    )
 
     response = page.goto(f"{live_server.url}{article['public_path']}", wait_until="networkidle")
     assert response is not None and response.status == 200
     _settle_analytics_preferences(page)
-    expect(page.locator('link[rel="stylesheet"]')).to_have_count(0)
+    expect(page.locator('link[rel="stylesheet"]:not([href*="/core/css/"])')).to_have_count(0)
     expect(page.locator("main h1")).to_have_count(1)
     expect(page.locator("body")).to_have_css("background-color", LIGHT_BACKGROUND)
     expect(page.locator("body")).not_to_contain_text("Traceback")
@@ -141,7 +150,13 @@ def test_the_article_page_renders_the_design_system_in_both_themes(
     page.locator("#dark-mode-toggle").click()
     expect(page.locator("body.dark-mode")).to_have_count(0)
 
-    assert console_errors == []
+    assert all(path.startswith("/images/_w/") for path in not_found), not_found
+    unexplained = [
+        text
+        for text in console_errors
+        if not (text.startswith("Failed to load resource") and "404" in text and not_found)
+    ]
+    assert unexplained == []
 
 
 def test_the_body_reads_at_a_measure_and_keeps_its_anchors(

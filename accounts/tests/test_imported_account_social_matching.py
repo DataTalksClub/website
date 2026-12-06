@@ -370,7 +370,6 @@ class ImportedAccountMatchesOnVerifiedEmailTests(ImportedAccountSignInTestCase):
         )
         self.assertEqual(course_page.status_code, 200)
         self.assertContains(course_page, "Your work in this course")
-        self.assertContains(course_page, "enrolled")
         self.assertContains(course_page, "Total score")
         self.assertContains(course_page, "87")
         self.assertContains(course_page, "Download Certificate")

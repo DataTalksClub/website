@@ -273,7 +273,7 @@ def test_database_course_catalog_renders_the_design_system_index(
     expect(page.locator("main .courses-hero")).to_have_count(1)
     expect(page.locator("main #courses")).to_have_count(1)
     expect(page.locator("head style")).to_have_count(1)
-    assert page.locator('link[rel="stylesheet"]').count() == 0
+    assert page.locator('link[rel="stylesheet"]:not([href*="/core/css/"])').count() == 0
     expect(page.get_by_role("heading", name=CATALOG_HEADING, exact=True)).to_be_visible()
     expect(page.locator("#course-families-heading")).to_have_count(0)
     expect(page.get_by_text("No active cohort coursework right now.", exact=True)).to_have_count(0)
