@@ -45,7 +45,7 @@ def test_course_value_precedes_route_choice_and_anchors_work(
         github_repo_url="https://github.com/example/course",
     )
     cohort = make_cohort(family, 2026, project_count=1)
-    campaign = RegistrationCampaign.objects.create(
+    RegistrationCampaign.objects.create(
         slug="landing-review-course", title=family.title, current_course=cohort
     )
     curriculum = SharedCurriculum.objects.create(course=family)
@@ -156,8 +156,9 @@ def test_course_value_precedes_route_choice_and_anchors_work(
             box = targets.nth(index).bounding_box()
             assert box is not None and box["height"] >= 44
         # Hero carries one primary action (open registration) plus a secondary
-        # self-paced option; both are also repeated in the closing CTA.
-        registration_url = reverse("registration_campaign", args=[campaign.slug])
+        # self-paced option; both are also repeated in the closing CTA.  The
+        # page hosts the registration, so the action jumps to its section.
+        registration_url = "#register"
         action = page.locator(".family-hero-actions .cta-primary")
         expect(action).to_have_count(1)
         expect(action).to_have_attribute("href", registration_url)
@@ -168,6 +169,7 @@ def test_course_value_precedes_route_choice_and_anchors_work(
         assert action.bounding_box()["height"] >= 44
         registration = page.locator(f".family-register a[href='{registration_url}']")
         expect(registration).to_be_visible()
+        expect(page.locator("section#register #registration-form-heading")).to_have_count(1)
         proof = page.locator(".family-proof-more")
         family_gallery_url = f"{reverse('all_projects')}?course={family.slug}"
         expect(proof).to_have_attribute("href", family_gallery_url)

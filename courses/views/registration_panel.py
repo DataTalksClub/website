@@ -36,6 +36,7 @@ from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
 from django.middleware.csrf import CsrfViewMiddleware
 from django.urls import reverse
 
+from core.countries import ordered_countries
 from courses.models.cohort import CourseRegistration, RegistrationCampaign
 from courses.models.pending_registration import PendingCourseRegistration
 from courses.services import cross_sell
@@ -359,6 +360,8 @@ def registration_panel_context(request, campaign, *, page_path: str) -> dict:
         ),
         "registration_also_open": also_open,
         "registration_has_providers": panel.state == "new_visitor" and bool(_providers(page_path)),
+        # The country combobox's option list (forms/_country_combobox.html).
+        "country_options": ordered_countries(),
         "registration_signed_in_elsewhere": bool(
             registration is not None and not user.is_authenticated and registration.user_id
         ),

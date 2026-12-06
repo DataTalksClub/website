@@ -380,10 +380,12 @@ def test_database_course_catalog_renders_the_design_system_index(
 def test_registration_breadcrumb_matches_cmp_without_losing_target_spacing(
     page: Page,
     live_server,
+    settings,
     cmp_registration_campaign: RegistrationCampaign,
     viewport: dict[str, int],
     suffix: str,
 ) -> None:
+    settings.REGISTRATION_ON_COURSE_PAGE = False
     page.set_viewport_size(viewport)
     bad_responses: list[str] = []
     page.on(
@@ -459,8 +461,12 @@ def test_registration_breadcrumb_matches_cmp_without_losing_target_spacing(
 def test_registration_pages_emit_exact_production_canonicals(
     page: Page,
     live_server,
+    settings,
     cmp_registration_campaign: RegistrationCampaign,
 ) -> None:
+    # The standalone campaign page (still served for a campaign with no course
+    # page, and whenever the course-page registration is switched off).
+    settings.REGISTRATION_ON_COURSE_PAGE = False
     campaigns = [
         RegistrationCampaign.objects.create(
             slug="ml-zoomcamp",
@@ -503,9 +509,11 @@ def test_registration_pages_emit_exact_production_canonicals(
 def test_registration_hero_fits_loaded_image_without_javascript(
     browser,
     live_server,
+    settings,
     cmp_registration_campaign: RegistrationCampaign,
     viewport_width: int,
 ) -> None:
+    settings.REGISTRATION_ON_COURSE_PAGE = False
     context = browser.new_context(
         java_script_enabled=False,
         viewport={"width": viewport_width, "height": 844},
@@ -521,13 +529,9 @@ def test_registration_hero_fits_loaded_image_without_javascript(
         response = page.goto(f"{live_server.url}{registration_path}", wait_until="networkidle")
         assert response is not None and response.status == 200
         expect(page.locator("html.no-js")).to_have_count(1)
-        # Registration is account-owned, so an anonymous visitor is offered the
-        # sign-in gate rather than the form (courses/_registration_gate.html).  The
-        # panel is what the hero has to sit above either way.
-        expect(page.locator(".registration-gate")).to_have_count(1)
-        expect(
-            page.get_by_role("heading", name="Create your free account to register", exact=True)
-        ).to_be_visible()
+        # An anonymous visitor gets the new visitor's one form; the panel is
+        # what the hero has to sit above either way.
+        expect(page.locator('[data-registration-state="new_visitor"]')).to_have_count(1)
         geometry = _assert_registration_hero_is_contained(page)
         assert (
             abs(
@@ -574,11 +578,13 @@ def test_registration_hero_fits_loaded_image_without_javascript(
 def test_registration_hero_fits_success_state_without_javascript(
     browser,
     live_server,
+    settings,
     cmp_registration_campaign: RegistrationCampaign,
     viewport: dict[str, int],
     suffix: str,
     email_confirmed: bool,
 ) -> None:
+    settings.REGISTRATION_ON_COURSE_PAGE = False
     user = User.objects.create_user(
         username="cmp-registration-success",
         email="synthetic-success@example.invalid",
