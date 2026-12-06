@@ -2563,9 +2563,7 @@ def _section_records(section: str) -> tuple[tuple[str, str], ...]:
         "main": (
             ("/", ""),
             ("/newsletter", ""),
-            ("/terms", ""),
-            ("/privacy", ""),
-            ("/impressum", ""),
+            # The legal pages (/terms, /privacy, /impressum) carry noindex, so they stay out.
             *slack_entries,
         ),
     }

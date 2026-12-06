@@ -285,6 +285,15 @@ class OverviewPdfViewTests(TestCase):
                 self.assertEqual(response["Cache-Control"], "public, max-age=300")
                 self.assertEqual(response["X-Content-Type-Options"], "nosniff")
 
+    def test_each_overview_names_its_own_canonical_in_a_link_header(self) -> None:
+        for path in OVERVIEW_PDFS:
+            with self.subTest(path=path):
+                response = self.client.get(path)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(
+                    response["Link"], f'<https://datatalks.club{path}>; rel="canonical"'
+                )
+
     def test_the_file_is_rebuilt_only_when_the_program_changes(self) -> None:
         first = self.client.get("/academy/ai-engineering/overview.pdf")
         self.assertEqual(first.status_code, 200)

@@ -389,6 +389,20 @@ def _resolved_view_path(match: object) -> str | None:
     return f"{module}.{name}"
 
 
+def request_view_path(request: HttpRequest) -> str | None:
+    """The registry key of the view that answered, honouring a dispatcher's override.
+
+    One URL shape can name two kinds of page (``/courses/<family>/<segment>`` is a shared
+    module or a cohort).  The dispatching view records the page it actually rendered in
+    ``request.cache_view_override`` so the registry classifies that page, not the dispatcher.
+    """
+
+    override = getattr(request, "cache_view_override", None)
+    if override:
+        return override
+    return _resolved_view_path(getattr(request, "resolver_match", None))
+
+
 def response_may_stay_shareable(request: HttpRequest, response: HttpResponse) -> bool:
     """Apply spec 02's final cache veto to a finished response.
 
@@ -420,8 +434,7 @@ def response_may_stay_shareable(request: HttpRequest, response: HttpResponse) ->
     vary_tokens = {token.strip() for token in response.headers.get("Vary", "").split(",")}
     if "*" in vary_tokens:
         return False
-    match = getattr(request, "resolver_match", None)
-    view_path = _resolved_view_path(match)
+    view_path = request_view_path(request)
     if status == 404:
         cache_class = PUBLIC_NOT_FOUND
     elif view_path is None:

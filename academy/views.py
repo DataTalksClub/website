@@ -118,6 +118,10 @@ def overview_pdf(request: HttpRequest, name: str, filename: str) -> HttpResponse
     response["Cache-Control"] = PUBLIC_SHORT_CACHE_CONTROL
     response["ETag"] = _etag(body)
     response["X-Content-Type-Options"] = "nosniff"
+    # A PDF has no <head>, so its canonical address travels in a Link header.
+    response["Link"] = (
+        f'<{presentation.absolute(record["public_path"])}{filename}>; rel="canonical"'
+    )
     if request.META.get("HTTP_IF_NONE_MATCH") == response["ETag"]:
         # Not modified: the body is dropped with the status.
         response.status_code = 304

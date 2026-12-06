@@ -124,7 +124,7 @@ class LegalRouteTests(TestCase):
                     count=1,
                 )
 
-    def test_main_sitemap_lists_each_legal_canonical_once(self) -> None:
+    def test_main_sitemap_omits_the_legal_pages_that_carry_noindex(self) -> None:
         response = self.client.get("/sitemaps/main.xml")
         self.assertEqual(response.status_code, 200)
         document = ElementTree.fromstring(response.content)
@@ -134,7 +134,7 @@ class LegalRouteTests(TestCase):
         ]
         for route_name in LEGAL_ROUTES:
             canonical = f"https://datatalks.club/{route_name}"
-            self.assertEqual(locations.count(canonical), 1)
+            self.assertNotIn(canonical, locations)
             self.assertNotIn(f"{canonical}/", locations)
 
 

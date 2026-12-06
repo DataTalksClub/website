@@ -40,6 +40,9 @@ _EDGE_TTL_SECONDS = 60
 
 def _matched_view(request):
     match = getattr(request, "resolver_match", None)
+    override = getattr(request, "cache_view_override", None)
+    if override:
+        return override
     if match is None:
         # An anonymous page-cache hit returns before Django resolves the URL,
         # so resolve it here; otherwise cached public pages stay noindex.
@@ -67,6 +70,30 @@ def _public_success(request, response, view=None):
         and view is not None
         and ROUTE_CACHE_CLASSES.get(view, "") in SHAREABLE_CACHE_CLASSES
         and response_may_stay_shareable(request, response)
+    )
+
+
+def _csrf_cookie_only_public_page(request, response, view):
+    """An anonymous, query-free public HTML page whose only cookie is the CSRF token.
+
+    A registration form on the page makes Django set ``csrftoken``, so the response stays
+    ``no-store`` and out of every shared cache; it is still the one public page for every
+    reader, so it must stay indexable.
+    """
+
+    if view is None or request.META.get("QUERY_STRING"):
+        return False
+    content_type = response.get("Content-Type", "").partition(";")[0].strip().lower()
+    csrf_name = getattr(settings, "CSRF_COOKIE_NAME", "csrftoken")
+    return (
+        request.method in {"GET", "HEAD"}
+        and response.status_code == 200
+        and content_type == "text/html"
+        and set(response.cookies.keys()) == {csrf_name}
+        and not _is_credential_bearing_request(request)
+        and not _is_private_surface(request)
+        and not request.META.get("HTTP_AUTHORIZATION")
+        and ROUTE_CACHE_CLASSES.get(view, "") in _PUBLIC_HTML_CLASSES
     )
 
 
@@ -138,6 +165,10 @@ class ApexCutoverMiddleware:
             return response
         view = _matched_view(request)
         if not _public_success(request, response, view):
+            if _csrf_cookie_only_public_page(request, response, view) and response.has_header(
+                "X-Robots-Tag"
+            ):
+                del response["X-Robots-Tag"]
             return response
         _enable_public_edge_cache(request, response, view)
         if request.path == "/robots.txt":

@@ -370,6 +370,9 @@ def dispatch_two_segment_path(request: HttpRequest, course_slug: str, segment: s
             curriculum__course=course, slug=segment, published=True
         ).first()
         if module is not None:
+            # The registry classifies the page rendered, not this dispatcher: a
+            # clean anonymous module is public; cohort pages stay private.
+            request.cache_view_override = "courses.views.shared_course.shared_module_view"  # type: ignore[attr-defined]
             return shared_module_view(request, course_slug, segment)
         cohort = Cohort.objects.filter(course=course, identifier=segment).first()
         if cohort is not None:
