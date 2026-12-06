@@ -1,0 +1,490 @@
+"""The registration section of a course page: its states and its one POST.
+
+Owner decision 2026-12-06: registration lives on the course page
+``/courses/<slug>`` in one section (``#register``).  This module decides which
+state that section shows and handles the form it posts; the templates are
+``courses/_registration_panel.html`` (the frame) and one include per state:
+
+* ``new_visitor`` -- one form: email (or Google/GitHub/Slack), profile,
+  application questions, newsletter box.  Submitting keeps the answers in a
+  ``PendingCourseRegistration`` and emails the confirm link;
+* ``check_email`` -- the address, "resend" and "use a different address";
+* ``member`` -- a signed-in member: one click when the profile is complete
+  and recently confirmed, else only the missing fields plus the "Is this
+  still correct?" summary of the stored name, country and role;
+* ``done`` -- registered, application received/rejected, or an unverified
+  member's "check your inbox";
+* ``anonymous_form`` -- the full anonymous form, only while the
+  ``REGISTRATION_REQUIRES_ACCOUNT`` revert lever is off.
+
+Every POST answers with a redirect back to ``<page>#register`` (PRG): a form
+with errors is kept in the session for the next GET to show.  The clean
+anonymous render carries no CSRF token -- the new-visitor submit only stores a
+pending row and emails the typed address, so it is CSRF-exempt -- which keeps
+the course page in the anonymous page cache (``core.page_cache``); every
+other POST is CSRF-checked here, and any visitor with a session (an error, a
+pending confirmation) bypasses that cache by construction.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from urllib.parse import quote
+
+from django.conf import settings
+from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
+from django.middleware.csrf import CsrfViewMiddleware
+from django.urls import reverse
+
+from core.countries import ordered_countries
+from courses.models.cohort import CourseRegistration, RegistrationCampaign
+from courses.models.pending_registration import PendingCourseRegistration
+from courses.services import cross_sell
+from courses.services import registration_flow as flow
+from courses.services.invite_links import attribute_invite_referrer
+from courses.services.learner_profile_gate import GATE_OK, profile_gate_state
+
+from .registration_form import (
+    PROFILE_REVIEW_FIELDS,
+    CourseRegistrationForm,
+    NewVisitorRegistrationForm,
+    authenticated_registration_identity,
+    campaign_requires_approval,
+    missing_profile_field_names,
+    registration_question_fields,
+)
+
+SESSION_FORM = "registration_form_data"
+SESSION_PENDING = "registration_pending_new"
+SESSION_FLASH = "registration_flash"
+SESSION_COMPLETED = "registration_completed"
+#: The legacy anonymous path's own key (gate off): the saved registration.
+SESSION_LEGACY_PENDING = "registration_pending"
+
+FLASH_REGISTERED = "registered"
+FLASH_CONFIRMED = "confirmed"
+FLASH_RESENT = "resent"
+FLASH_RESEND_WAIT = "resend_wait"
+
+
+def registration_is_gated(request: HttpRequest) -> bool:
+    """Whether an anonymous visitor must get an account first (spec §8.3).
+
+    With the gate on (default) the account comes from the new visitor's one
+    form and its confirm link; with it off, the old anonymous form returns.
+    """
+
+    if request.user.is_authenticated:
+        return False
+    return bool(getattr(settings, "REGISTRATION_REQUIRES_ACCOUNT", True))
+
+
+def _key(campaign) -> str:
+    return str(campaign.pk)
+
+
+def _session_pop(request, name, campaign):
+    store = request.session.get(name) or {}
+    if _key(campaign) not in store:
+        return None
+    value = store.pop(_key(campaign))
+    request.session[name] = store
+    return value
+
+
+def _session_get(request, name, campaign):
+    if not hasattr(request, "session"):
+        return None
+    return (request.session.get(name) or {}).get(_key(campaign))
+
+
+def _session_set(request, name, campaign, value) -> None:
+    store = request.session.get(name) or {}
+    store[_key(campaign)] = value
+    request.session[name] = store
+
+
+def set_flash(request, campaign, value: str) -> None:
+    _session_set(request, SESSION_FLASH, campaign, value)
+
+
+def remember_completed(request, campaign, registration) -> None:
+    _session_set(request, SESSION_COMPLETED, campaign, registration.pk)
+
+
+def _member_profile_review(user) -> bool:
+    return profile_gate_state(user) != GATE_OK
+
+
+def _member_form(request, campaign, data=None) -> CourseRegistrationForm:
+    return CourseRegistrationForm(
+        data,
+        campaign=campaign,
+        user=request.user,
+        profile_review=_member_profile_review(request.user),
+    )
+
+
+def _stored_form_data(request, campaign, kind: str):
+    stored = _session_get(request, SESSION_FORM, campaign)
+    if not isinstance(stored, dict) or stored.get("kind") != kind:
+        return None
+    _session_pop(request, SESSION_FORM, campaign)
+    return stored.get("data")
+
+
+def _form_data_for_session(request) -> dict:
+    data = {}
+    for key in request.POST:
+        if key in {"csrfmiddlewaretoken", "action"}:
+            continue
+        values = request.POST.getlist(key)
+        data[key] = values if len(values) > 1 else values[0]
+    return data
+
+
+def _also_open(campaign, registration):
+    """Other courses open for registration, with a real start date.
+
+    No application courses, no undated "next cohort" rows; the links keep
+    the ``xsell-link`` source so attribution still works.
+    """
+
+    items = cross_sell.suggestions(
+        campaign,
+        user=registration.user,
+        email=registration.email_normalized,
+    )
+    return [item for item in items if item.start_date and item.one_click]
+
+
+def _start_course_url(campaign) -> str:
+    from courses.views.url_utils import canonical_cohort_url_kwargs
+
+    if not campaign.current_course_id:
+        return ""
+    return reverse("cohort", kwargs=canonical_cohort_url_kwargs(campaign.current_course))
+
+
+def _cohort_label(campaign) -> str:
+    cohort = campaign.current_course
+    if cohort is None:
+        return ""
+    return f"the {cohort.identifier} cohort"
+
+
+def register_heading(campaign) -> str:
+    if campaign_requires_approval(campaign):
+        return f"Apply for {campaign.title}"
+    if campaign.current_course_id is None:
+        return "Hear about the next cohort"
+    return f"Register for {_cohort_label(campaign)}"
+
+
+def _course_title(campaign) -> str:
+    cohort = campaign.current_course
+    if cohort is not None and cohort.course_id:
+        return cohort.course.title
+    return campaign.title
+
+
+def _done_heading(campaign, registration, flash) -> str:
+    title = _course_title(campaign)
+    if not registration.email_confirmed:
+        return "Check your inbox to finish registering"
+    if registration.status == CourseRegistration.Status.REJECTED:
+        return "Application not accepted"
+    if (
+        campaign_requires_approval(campaign)
+        and registration.status == CourseRegistration.Status.PENDING
+    ):
+        if flash == FLASH_CONFIRMED:
+            return f"Thanks, your application for {title} is in"
+        return "Application received"
+    if (
+        campaign_requires_approval(campaign)
+        and registration.status == CourseRegistration.Status.APPROVED
+    ):
+        # CMP e4c81a2: an accepted application says so, not just "registered".
+        return "Your application is accepted"
+    if flash == FLASH_CONFIRMED:
+        return f"Thanks for confirming your email, you're registered for {title}"
+    if flash == FLASH_REGISTERED:
+        return f"You're registered for {title}"
+    return "You are already registered"
+
+
+def _registration_for_anonymous(request, campaign):
+    registration_id = _session_get(request, SESSION_COMPLETED, campaign)
+    if not registration_id:
+        return None
+    return (
+        CourseRegistration.objects.filter(pk=registration_id, campaign=campaign)
+        .select_related("campaign", "course", "user")
+        .first()
+    )
+
+
+def _pending_for_session(request, campaign) -> PendingCourseRegistration | None:
+    pending_id = _session_get(request, SESSION_PENDING, campaign)
+    if not pending_id:
+        return None
+    pending = PendingCourseRegistration.objects.filter(pk=pending_id, campaign=campaign).first()
+    if not flow.pending_is_usable(pending):
+        return None
+    return pending
+
+
+def _legacy_registration(request, campaign):
+    registration_id = _session_get(request, SESSION_LEGACY_PENDING, campaign)
+    if not registration_id:
+        return None
+    return (
+        CourseRegistration.objects.filter(pk=registration_id, campaign=campaign)
+        .select_related("campaign", "course")
+        .first()
+    )
+
+
+@dataclass
+class PanelState:
+    state: str
+    heading: str
+    form: object = None
+    registration: CourseRegistration | None = None
+    pending: PendingCourseRegistration | None = None
+    flash: str = ""
+
+
+def _panel_state(request, campaign) -> PanelState:
+    user = request.user
+    flash = (
+        (_session_pop(request, SESSION_FLASH, campaign) or "")
+        if hasattr(request, "session")
+        else ""
+    )
+    if user.is_authenticated:
+        registration = flow.existing_registration(campaign, user=user)
+        if registration is not None:
+            return PanelState(
+                "done",
+                _done_heading(campaign, registration, flash),
+                None,
+                registration,
+                flash=flash,
+            )
+        data = _stored_form_data(request, campaign, "member")
+        form = _member_form(request, campaign, data)
+        if data is not None:
+            form.is_valid()
+        return PanelState("member", register_heading(campaign), form, flash=flash)
+    registration = _registration_for_anonymous(request, campaign)
+    if registration is not None:
+        return PanelState(
+            "done", _done_heading(campaign, registration, flash), None, registration, flash=flash
+        )
+    if not registration_is_gated(request):
+        legacy = _legacy_registration(request, campaign)
+        if legacy is not None:
+            return PanelState(
+                "done", _done_heading(campaign, legacy, flash), None, legacy, flash=flash
+            )
+        data = _stored_form_data(request, campaign, "anonymous")
+        form = CourseRegistrationForm(data, campaign=campaign, user=None)
+        if data is not None:
+            form.is_valid()
+        return PanelState("anonymous_form", register_heading(campaign), form, flash=flash)
+    pending = _pending_for_session(request, campaign)
+    if pending is not None:
+        return PanelState("check_email", "Check your email", None, pending=pending, flash=flash)
+    data = (
+        _stored_form_data(request, campaign, "new_visitor") if hasattr(request, "session") else None
+    )
+    form = NewVisitorRegistrationForm(data, campaign=campaign)
+    if data is not None:
+        form.is_valid()
+    return PanelState("new_visitor", register_heading(campaign), form, flash=flash)
+
+
+def _state_sentence(campaign, signup_count) -> str:
+    parts = []
+    cohort = campaign.current_course
+    if cohort is not None and cohort.start_date:
+        parts.append(
+            f"Starts {cohort.start_date:%b} {cohort.start_date.day}, {cohort.start_date.year}"
+        )
+    if signup_count:
+        parts.append(f"{signup_count:,} registered")
+    parts.append("free")
+    return " · ".join(parts)
+
+
+def registration_panel_context(request, campaign, *, page_path: str) -> dict:
+    """Everything ``courses/_registration_panel.html`` and its states read."""
+
+    from courses.services.registration_counts import public_course_registration_count
+
+    panel = _panel_state(request, campaign)
+    form = panel.form
+    user = request.user
+    public_count = public_course_registration_count(campaign)
+    signup_count = public_count.count if public_count is not None else None
+    registration = panel.registration
+    also_open = _also_open(campaign, registration) if registration else []
+    cross_sell.record_impression(request, campaign, also_open)
+    review = isinstance(form, CourseRegistrationForm) and getattr(form, "profile_review", False)
+    identity = authenticated_registration_identity(user) if user.is_authenticated else {}
+    missing = set(missing_profile_field_names(user)) if user.is_authenticated else set()
+    review_fields = []
+    if review and form is not None:
+        for name in PROFILE_REVIEW_FIELDS:
+            if name in form.fields:
+                review_fields.append(form[name])
+    context = {
+        "campaign": campaign,
+        "registration_state": panel.state,
+        "registration_heading": panel.heading,
+        "registration_state_sentence": _state_sentence(campaign, signup_count),
+        "registration_requires_approval": campaign_requires_approval(campaign),
+        "registration_page_path": page_path,
+        "registration_action": reverse("registration_campaign", args=[campaign.slug]),
+        "registration_form": form,
+        "registration": registration,
+        "registration_flash": panel.flash,
+        "registration_pending": panel.pending,
+        "registration_questions": registration_question_fields(form)
+        if form is not None and panel.state in {"member", "new_visitor"}
+        else [],
+        "profile_identity": identity,
+        "profile_review": review,
+        "profile_missing_fields": [field for field in review_fields if field.name in missing],
+        "profile_confirm_fields": [field for field in review_fields if field.name not in missing],
+        "registration_login_url": f"{reverse('login')}?next={quote(page_path)}",
+        "registration_logout_url": f"{reverse('account_logout')}?next={quote(page_path)}",
+        "registration_start_course_url": _start_course_url(campaign),
+        "registration_start_date": (
+            campaign.current_course.start_date if campaign.current_course_id else None
+        ),
+        "registration_also_open": also_open,
+        "registration_has_providers": panel.state == "new_visitor" and bool(_providers(page_path)),
+        # The country combobox's option list (forms/_country_combobox.html).
+        "country_options": ordered_countries(),
+        "registration_signed_in_elsewhere": bool(
+            registration is not None and not user.is_authenticated and registration.user_id
+        ),
+    }
+    return context
+
+
+def _providers(page_path: str):
+    from accounts.views.login import get_available_providers
+
+    try:
+        return list(get_available_providers(page_path))
+    except Exception:  # A provider misconfiguration must not break the course page.
+        return []
+
+
+def _redirect(page_path: str) -> HttpResponse:
+    return HttpResponseRedirect(f"{page_path}#register")
+
+
+def _csrf_failure(request) -> HttpResponse | None:
+    return CsrfViewMiddleware(lambda _request: None).process_view(request, None, (), {})
+
+
+def handle_registration_post(
+    request: HttpRequest, campaign: RegistrationCampaign, *, page_path: str
+):
+    """The section's one POST; always answers with a redirect to ``#register``."""
+
+    action = request.POST.get("action", "")
+    is_new_visitor_submit = (
+        not request.user.is_authenticated and registration_is_gated(request) and action == ""
+    )
+    if not is_new_visitor_submit:
+        failure = _csrf_failure(request)
+        if failure is not None:
+            return failure
+
+    if not request.user.is_authenticated and registration_is_gated(request):
+        if action == "resend":
+            pending = _pending_for_session(request, campaign)
+            if pending is not None:
+                outcome = flow.resend_pending_registration(pending)
+                set_flash(
+                    request, campaign, FLASH_RESENT if outcome == "sent" else FLASH_RESEND_WAIT
+                )
+            return _redirect(page_path)
+        if action == "change_email":
+            _session_pop(request, SESSION_PENDING, campaign)
+            return _redirect(page_path)
+        form = NewVisitorRegistrationForm(request.POST, campaign=campaign)
+        if not form.is_valid():
+            _session_set(
+                request,
+                SESSION_FORM,
+                campaign,
+                {"kind": "new_visitor", "data": _form_data_for_session(request)},
+            )
+            return _redirect(page_path)
+        pending = flow.start_pending_registration(
+            campaign, request.POST.get("email", ""), form.cleaned_data
+        )
+        _session_set(request, SESSION_PENDING, campaign, pending.pk)
+        return _redirect(page_path)
+
+    if request.user.is_authenticated:
+        if flow.existing_registration(campaign, user=request.user) is not None:
+            return _redirect(page_path)
+        form = _member_form(request, campaign, request.POST)
+        if not form.is_valid():
+            if "email" in form.errors and flow.existing_registration(campaign, user=request.user):
+                return _redirect(page_path)
+            _session_set(
+                request,
+                SESSION_FORM,
+                campaign,
+                {"kind": "member", "data": _form_data_for_session(request)},
+            )
+            return _redirect(page_path)
+        registration, created = flow.save_member_registration(form, request=request)
+        if created:
+            _apply_link_source(request, campaign, registration)
+            set_flash(request, campaign, FLASH_REGISTERED)
+        return _redirect(page_path)
+
+    # The revert lever is off: the old anonymous form.
+    form = CourseRegistrationForm(request.POST, campaign=campaign, user=None)
+    if not form.is_valid():
+        _session_set(
+            request,
+            SESSION_FORM,
+            campaign,
+            {"kind": "anonymous", "data": _form_data_for_session(request)},
+        )
+        return _redirect(page_path)
+    registration = flow.save_registration_form(form)
+    if registration is None:
+        _session_set(
+            request,
+            SESSION_FORM,
+            campaign,
+            {"kind": "anonymous", "data": _form_data_for_session(request)},
+        )
+        return _redirect(page_path)
+    flow.record_submitted(registration, request=request)
+    _apply_link_source(request, campaign, registration)
+    _session_set(request, SESSION_LEGACY_PENDING, campaign, registration.pk)
+    set_flash(request, campaign, FLASH_REGISTERED)
+    return _redirect(page_path)
+
+
+def _apply_link_source(request, campaign, registration) -> None:
+    link_source = cross_sell.pop_link_source(request, campaign)
+    if link_source:
+        registration.source = link_source
+        registration.save(update_fields=["source"])
+    # A personal invite link (?ref=) seen earlier in this session credits its
+    # inviter (courses.services.invite_links).
+    attribute_invite_referrer(request, registration)

@@ -123,123 +123,58 @@ class SuggestionRuleTests(CrossSellBase):
 
 
 class SuccessPageTests(CrossSellBase):
-    def test_success_page_shows_suggestions_and_records_impression(self):
+    """The registered state lists other open courses as links, nothing more."""
+
+    def test_success_page_lists_dated_open_courses_as_links_and_records_impression(self):
         with patch("courses.services.cross_sell.record_event") as event:
             response = self.register()
-        self.assertContains(response, "You might also like")
-        self.assertContains(response, 'data-cross-sell-row="ml-zoomcamp"')
-        self.assertContains(response, "Register for selected")
-        self.assertNotContains(response, 'data-cross-sell-row="llm-zoomcamp"')
+        self.assertContains(response, "Also open for registration:")
+        self.assertContains(
+            response, 'href="/courses/register/ml-zoomcamp/?src=xsell&amp;from=llm-zoomcamp"'
+        )
+        # Undated "next cohort" rows, checkboxes and bulk buttons are gone.
+        self.assertNotContains(response, "AI Dev Tools")
+        self.assertNotContains(response, "Register for selected")
+        self.assertNotContains(response, 'name="campaigns"')
+        self.assertNotContains(response, "What to do next")
         names = [call.args[0] for call in event.call_args_list]
         self.assertIn("cross_sell.impression", names)
 
-    def test_application_only_suggestions_explain_apply(self):
-        # CMP a20aab1: no one-click row, so no "same details" promise.
-        RegistrationCampaign.objects.exclude(pk=self.campaign.pk).update(requires_approval=True)
+    def test_application_courses_are_not_listed(self):
+        RegistrationCampaign.objects.filter(pk=self.ml.pk).update(requires_approval=True)
         response = self.register()
-        self.assertContains(response, "You might also like")
-        self.assertContains(response, "take applications")
-        self.assertNotContains(response, "no new form to fill in")
-        self.assertNotContains(response, "Register for selected")
+        self.assertNotContains(response, ">ML Zoomcamp<")
 
     def test_form_page_before_registration_has_no_suggestions(self):
         response = self.client.get(self.campaign_url())
-        self.assertNotContains(response, "You might also like")
+        self.assertNotContains(response, "Also open for registration")
 
-    def test_one_click_copies_registration_without_new_data(self):
-        self.register()
-        source = CourseRegistration.objects.get(campaign=self.campaign)
-        url = reverse("registration_cross_sell", kwargs={"campaign_slug": self.campaign.slug})
-        response = self.client.post(url, {"campaign": "ml-zoomcamp"})
-        self.assertRedirects(
-            response,
-            f"{self.campaign_url()}#registration-form-heading",
-            fetch_redirect_response=False,
-        )
-        copy = CourseRegistration.objects.get(campaign=self.ml)
-        self.assertEqual(copy.email_normalized, source.email_normalized)
-        self.assertEqual(copy.name, "Student One")
-        self.assertEqual(copy.country, "Germany")
-        self.assertEqual(copy.region, source.region)
-        self.assertEqual(copy.role, source.role)
-        self.assertTrue(copy.accepted_newsletter)
-        self.assertEqual(copy.source, "xsell")
-        self.assertEqual(copy.referred_by, source)
-        self.assertFalse(copy.email_confirmed)
-        self.assertIsNone(copy.email_confirmation_token)
-
-    def test_multi_select_registers_several_and_flashes(self):
-        self.register()
-        url = reverse("registration_cross_sell", kwargs={"campaign_slug": self.campaign.slug})
-        self.client.post(url, {"campaigns": ["ml-zoomcamp", "de-zoomcamp"]})
-        self.assertEqual(
-            set(
-                CourseRegistration.objects.filter(source="xsell").values_list(
-                    "campaign__slug", flat=True
-                )
-            ),
-            {"ml-zoomcamp", "de-zoomcamp"},
-        )
-
-    def test_tampered_and_application_slugs_are_ignored(self):
-        RegistrationCampaign.objects.filter(pk=self.ml.pk).update(requires_approval=True)
-        hidden = self.make_campaign(
-            "not-suggested", "Not suggested", None, exclude_from_suggestions=True
-        )
-        self.register()
-        url = reverse("registration_cross_sell", kwargs={"campaign_slug": self.campaign.slug})
-        self.client.post(url, {"campaigns": ["ml-zoomcamp", hidden.slug, "llm-zoomcamp", "nope"]})
-        self.assertFalse(CourseRegistration.objects.filter(source="xsell").exists())
-
-    def test_without_own_registration_nothing_is_created(self):
-        url = reverse("registration_cross_sell", kwargs={"campaign_slug": self.campaign.slug})
-        response = self.client.post(url, {"campaign": "ml-zoomcamp"})
-        self.assertEqual(response.status_code, 302)
+    def test_the_one_click_endpoint_is_gone(self):
+        response = self.client.post(f"{self.campaign_url()}also/", {"campaign": "ml-zoomcamp"})
+        self.assertIn(response.status_code, {404, 405})
         self.assertFalse(CourseRegistration.objects.exists())
-
-    def test_repeat_post_is_idempotent(self):
-        self.register()
-        url = reverse("registration_cross_sell", kwargs={"campaign_slug": self.campaign.slug})
-        self.client.post(url, {"campaign": "ml-zoomcamp"})
-        self.client.post(url, {"campaign": "ml-zoomcamp"})
-        self.assertEqual(CourseRegistration.objects.filter(campaign=self.ml).count(), 1)
-
-    def test_flash_and_recomputed_suggestions_after_one_click(self):
-        self.register()
-        url = reverse("registration_cross_sell", kwargs={"campaign_slug": self.campaign.slug})
-        response = self.client.post(url, {"campaign": "ml-zoomcamp"}, follow=True)
-        self.assertContains(response, "Also registered for:")
-        self.assertContains(response, "ML Zoomcamp")
-        self.assertNotContains(response, 'data-cross-sell-row="ml-zoomcamp"')
-        self.assertContains(response, 'data-cross-sell-row="de-zoomcamp"')
-
-    @override_settings(REGISTRATION_REQUIRES_ACCOUNT=True)
-    def test_signed_in_member_registers_with_account(self):
-        user = self.create_signed_user()
-        self.client.force_login(user)
-        self.client.post(self.campaign_url(), self.registration_payload(email="signed@example.com"))
-        url = reverse("registration_cross_sell", kwargs={"campaign_slug": self.campaign.slug})
-        self.client.post(url, {"campaign": "de-zoomcamp"})
-        copy = CourseRegistration.objects.get(campaign=self.de)
-        self.assertEqual(copy.user, user)
-        self.assertEqual(copy.email_normalized, "signed@example.com")
-
-    @override_settings(REGISTRATION_REQUIRES_ACCOUNT=True)
-    def test_gated_anonymous_post_goes_to_login(self):
-        url = reverse("registration_cross_sell", kwargs={"campaign_slug": self.campaign.slug})
-        response = self.client.post(url, {"campaign": "ml-zoomcamp"})
-        self.assertIn(reverse("login"), response["Location"])
 
 
 class ConfirmationTests(CrossSellBase):
-    def _one_click(self):
+    """One-click copies made by the old panel still follow their source."""
+
+    def _historic_copies(self, *, confirmed=False):
         self.register()
-        url = reverse("registration_cross_sell", kwargs={"campaign_slug": self.campaign.slug})
-        self.client.post(url, {"campaigns": ["ml-zoomcamp", "de-zoomcamp"]})
-        return CourseRegistration.objects.get(campaign=self.campaign)
+        source = CourseRegistration.objects.get(campaign=self.campaign)
+        for campaign in (self.ml, self.de):
+            CourseRegistration.objects.create(
+                campaign=campaign,
+                email=source.email,
+                name=source.name,
+                source="xsell",
+                referred_by=source,
+                accepted_newsletter=True,
+                email_confirmed=confirmed,
+            )
+        return source
 
     def test_source_confirmation_confirms_one_click_copies(self):
-        source = self._one_click()
+        source = self._historic_copies()
         registration, outcome = confirm_registration_by_token(
             CourseRegistration, source.email_confirmation_token
         )
@@ -248,26 +183,8 @@ class ConfirmationTests(CrossSellBase):
             CourseRegistration.objects.filter(source="xsell", email_confirmed=True).count(), 2
         )
 
-    def test_copy_of_confirmed_registration_is_confirmed(self):
-        self.register()
-        source = CourseRegistration.objects.get(campaign=self.campaign)
-        confirm_registration_by_token(CourseRegistration, source.email_confirmation_token)
-        url = reverse("registration_cross_sell", kwargs={"campaign_slug": self.campaign.slug})
-        self.client.post(url, {"campaign": "ml-zoomcamp"})
-        copy = CourseRegistration.objects.get(campaign=self.ml)
-        self.assertTrue(copy.email_confirmed)
-        self.assertIsNotNone(copy.email_confirmation_confirmed_at)
-
-    def test_one_click_sends_no_confirmation_email(self):
-        self.register()
-        url = reverse("registration_cross_sell", kwargs={"campaign_slug": self.campaign.slug})
-        with patch("course_management.package_mail.send_package_mail") as send:
-            with self.captureOnCommitCallbacks(execute=True):
-                self.client.post(url, {"campaign": "ml-zoomcamp"})
-        send.assert_not_called()
-
     def test_email_fix_moves_unconfirmed_copies(self):
-        source = self._one_click()
+        source = self._historic_copies()
         source.email = "fixed@example.com"
         source.save(update_fields=["email", "email_normalized"])
         cross_sell.follow_email_fix(source)
@@ -281,7 +198,7 @@ class ConfirmationTests(CrossSellBase):
         )
 
     def test_deleting_source_removes_unconfirmed_copies(self):
-        source = self._one_click()
+        source = self._historic_copies()
         source.delete()
         self.assertFalse(CourseRegistration.objects.filter(source="xsell").exists())
 
@@ -304,17 +221,6 @@ class TrackingTests(CrossSellBase):
         with patch("courses.services.cross_sell.record_event") as event:
             self.client.get(f"{self.campaign_url()}?src=evil")
         event.assert_not_called()
-
-    def test_one_click_records_registered_event(self):
-        self.register()
-        url = reverse("registration_cross_sell", kwargs={"campaign_slug": self.campaign.slug})
-        with patch("courses.services.cross_sell.record_event") as event:
-            self.client.post(url, {"campaign": "ml-zoomcamp"})
-        registered = [c for c in event.call_args_list if c.args[0] == "cross_sell.registered"]
-        self.assertEqual(len(registered), 1)
-        properties = registered[0].kwargs["properties"]
-        self.assertEqual(properties["campaign"], "ml-zoomcamp")
-        self.assertNotIn("email", str(properties))
 
 
 class EmailTests(CrossSellBase):

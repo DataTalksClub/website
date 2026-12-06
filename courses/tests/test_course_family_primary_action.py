@@ -46,7 +46,9 @@ class FamilyPrimaryActionTests(TestCase):
         self.campaign = RegistrationCampaign.objects.create(
             slug="de-zoomcamp", title="Data Engineering Zoomcamp"
         )
-        self.register_url = reverse("registration_campaign", args=[self.campaign.slug])
+        # The course page hosts the registration: its button jumps to the
+        # #register section, whose form posts to the campaign.
+        self.register_url = "#register"
         self.url = reverse("course_family", args=[self.family.slug])
         self.user = User.objects.create_user(
             username="returning-learner", email="returning@example.invalid"

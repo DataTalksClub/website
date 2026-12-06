@@ -4,13 +4,16 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
 from courses.models import Cohort, RegistrationCampaign
 
 
+# The standalone campaign page carries this copy; the course-page section has
+# its own state line (courses.views.registration_panel).
+@override_settings(REGISTRATION_ON_COURSE_PAGE=False)
 class UpcomingCohortRegistrationCopyTests(TestCase):
     def setUp(self) -> None:
         self.cohort = Cohort.objects.create(

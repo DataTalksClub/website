@@ -241,16 +241,24 @@ class ApplicationCampaignOpenCourseBoxTests(RegistrationCampaignBase):
         )
 
     def context_for(self, registration=None):
+        from unittest.mock import patch
+
         from django.contrib.auth.models import AnonymousUser
         from django.contrib.sessions.backends.db import SessionStore
         from django.test import RequestFactory
 
-        from courses.views.registration import _registration_context
+        from courses.views import registration as registration_views
+        from courses.views.registration_panel import registration_panel_context
 
         request = RequestFactory().get(self.campaign_url())
         request.user = AnonymousUser()
         request.session = SessionStore()
-        return _registration_context(request, self.campaign, None, registration)
+        # The standalone page reads the reader's registration from the panel;
+        # hand it the one under test.
+        panel = registration_panel_context(request, self.campaign, page_path=request.path)
+        panel["registration"] = registration
+        with patch.object(registration_views, "registration_panel_context", return_value=panel):
+            return registration_views._standalone_context(request, self.campaign)
 
     def registration(self, status):
         return CourseRegistration.objects.create(

@@ -49,11 +49,12 @@ class CoursePagePartialSourceTests(SimpleTestCase):
 
         for state in (
             "_registration_done.html",
-            "_registration_gate.html",
-            "_registration_final_step.html",
+            "_registration_state_new_visitor.html",
+            "_registration_state_check_email.html",
+            "_registration_state_member.html",
             "_registration_form.html",
         ):
-            self.assertIn(f'{{% include "courses/{state}" %}}', panel)
+            self.assertIn(f'{{% include "courses/{state}"', panel)
 
 
 class RegistrationCourseHeroTests(SimpleTestCase):

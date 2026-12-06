@@ -1,12 +1,11 @@
-"""The registration gate under production's sign-in configuration.
+"""The new visitor's registration form under production's sign-in configuration.
 
 Production closes email/password signup (``accounts.auth.AccountAdapter``) and
-lets a social sign-in with no matching member create the account
-(``ConsolidatingSocialAccountAdapter``).  The owner-reported dead end was
-Apply -> "Create account" -> "Sign-up is closed" -> "Sign in" -> "temporarily
-unavailable".  So in production the gate must never link to the closed form:
-with providers it offers them inline (with ``next`` back to the campaign), and
-with none it says so and gives the site's contact address.
+lets a social sign-in with no matching member create the account.  The
+registration section never links to the closed signup form: a new visitor
+registers with the one form (the confirm link creates the account), and the
+configured Google/GitHub/Slack buttons arrive from an uncached fragment so the
+course page itself stays cacheable.
 """
 
 from django.core.cache import cache
@@ -24,22 +23,27 @@ class ProductionRegistrationGateTests(RegistrationCampaignBase):
         cache.delete("available_providers")
         self.addCleanup(cache.delete, "available_providers")
 
-    def test_gate_leads_to_open_signup_and_sign_in_with_next_preserved(self):
-        # Email + password accounts are open to everyone, so production shows the
-        # same gate as every environment: create an account or sign in, each
-        # carrying `next`.  Providers are offered on the signup page, not inline.
+    def test_the_form_offers_providers_through_the_fragment_and_sign_in_with_next(self):
         configure_site_providers(*ALL_PROVIDERS)
         campaign_url = self.campaign_url()
 
         response = self.client.get(campaign_url)
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Create your free account to register")
-        self.assertContains(response, f"{reverse('account_signup')}?next={campaign_url}")
-        self.assertContains(response, ">Create account</a>")
+        self.assertContains(response, 'data-registration-state="new_visitor"')
         self.assertContains(response, f"{reverse('login')}?next={campaign_url}")
-        self.assertNotContains(response, "Continue with Google")
-        self.assertNotContains(response, 'name="accepted_newsletter"')
+        self.assertContains(
+            response,
+            reverse("registration_providers_fragment", args=[self.campaign.slug]),
+        )
+        self.assertNotContains(response, "csrfmiddlewaretoken")
+
+        fragment = self.client.get(
+            reverse("registration_providers_fragment", args=[self.campaign.slug])
+        )
+        self.assertContains(fragment, "Continue with Google")
+        self.assertContains(fragment, "csrfmiddlewaretoken")
+        self.assertIn("no-store", fragment["Cache-Control"])
 
     def test_signup_page_names_only_the_configured_providers(self):
         configure_site_providers(("github", "GitHub"))
@@ -49,22 +53,12 @@ class ProductionRegistrationGateTests(RegistrationCampaignBase):
         self.assertContains(response, "Continue with GitHub")
         self.assertNotContains(response, "Continue with Google")
 
-    def test_without_providers_the_gate_still_offers_email_signup(self):
-        campaign_url = self.campaign_url()
-
-        response = self.client.get(campaign_url)
+    def test_without_providers_the_email_form_still_works(self):
+        response = self.client.get(self.campaign_url())
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Create your free account to register")
-        self.assertContains(response, f"{reverse('account_signup')}?next={campaign_url}")
+        self.assertContains(response, 'name="email"')
+        self.assertNotContains(
+            response, reverse("registration_providers_fragment", args=[self.campaign.slug])
+        )
         self.assertNotContains(response, "Signing in isn't available right now")
-
-    @override_settings(ENVIRONMENT="local")
-    def test_open_email_signup_keeps_the_create_account_link(self):
-        configure_site_providers(*ALL_PROVIDERS)
-        campaign_url = self.campaign_url()
-
-        response = self.client.get(campaign_url)
-
-        self.assertContains(response, f"{reverse('account_signup')}?next={campaign_url}")
-        self.assertContains(response, ">Create account</a>")

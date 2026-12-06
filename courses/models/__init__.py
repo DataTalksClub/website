@@ -9,6 +9,7 @@ from . import (  # noqa: F401
     curriculum_import,
     homework,
     learner_profile,
+    pending_registration,
     project,
     project_repo_enrichment,
     shared_curriculum,
@@ -55,6 +56,7 @@ from .homework import (
     QuestionTypes,
     Submission,
 )
+from .pending_registration import PendingCourseRegistration
 from .learner_profile import (
     LearnerProfile,
     ensure_learner_profile,
@@ -109,6 +111,7 @@ __all__ = (
     "CurriculumRouteAlias",
     "CurriculumSource",
     "CourseRegistration",
+    "PendingCourseRegistration",
     "CourseCurriculumImportRun",
     "Course",
     "CriteriaResponse",

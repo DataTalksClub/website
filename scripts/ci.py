@@ -75,6 +75,12 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/management/commands/flag_invalid_project_repositories.py",
     "courses/tests/test_project_repository_flags.py",
     "courses/tests/test_registration_concurrency.py",
+    # Course-page registration flow (owner decision 2026-12-06).
+    "courses/models/pending_registration.py",
+    "courses/services/registration_flow.py",
+    "courses/views/registration_panel.py",
+    "courses/tests/test_registration_flow.py",
+    "accounts/tests/test_newsletter_decision.py",
     "courses/models/homework_solution.py",
     "courses/tests/test_homework_solutions.py",
     "courses/views/homework_solution.py",

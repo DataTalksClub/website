@@ -501,6 +501,7 @@
 {% endblock %}
 
 {% block page_content %}
+      {% include "courses/_unconfirmed_email_banner.html" with show_course_name=True %}
       {% if SHOW_WRAPPED and wrapped_year %}
         {% comment %}
           The site's only entry point into Wrapped.  It sits between the hero and the

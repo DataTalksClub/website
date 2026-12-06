@@ -91,7 +91,19 @@ first-time visitors.
   becomes returning to their cohort workspace (`Continue in the <id> cohort`).
 - **Primary CTA:** One primary registration button (`courses/_family_primary_action.html`),
   repeated identically in the hero and closing panel (and in the cohort card of
-  the join section).
+  the join section). Each one is an anchor to the page's own `#register`
+  section.
+- **The page is the registration page (owner decision 2026-12-06).** The
+  `#register` section (`courses/_registration_panel.html`, one state include
+  per state, `courses/views/registration_panel.py`) holds the one form: a new
+  visitor registers or applies in one form (email or Google/GitHub/Slack,
+  profile, application questions, newsletter box) and finishes by confirming
+  the emailed link; a member sees one click, or only the missing fields plus
+  an "Is this still correct?" summary. `GET /courses/register/<campaign>/`
+  301s to `/courses/<family>?<query>#register`; that URL stays the forms'
+  POST target and the standalone page for a campaign with no family. Every
+  round trip (errors, sign-in `next=`, the confirm link) returns to
+  `/courses/<family>#register`.
 - **What is secondary or moved elsewhere:**
   - **Course materials / self-paced route:** Secondary option (not equal-weight
     with cohort registration in the hero or closing cluster). Lives as a

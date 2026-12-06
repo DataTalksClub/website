@@ -249,6 +249,12 @@ def hero_collage_cards(active_family_cards, open_registration_family_cards):
     ]
 
 
+def _unconfirmed_registrations(user):
+    from courses.registration_confirmation import user_unconfirmed_registrations
+
+    return user_unconfirmed_registrations(user)
+
+
 def course_list_context(request):
     course_groups = prepare_course_list_courses(request.user)
     today = timezone.localdate()
@@ -313,6 +319,8 @@ def course_list_context(request):
             displayed_active_family_cards,
             open_registration_family_cards,
         ),
+        # Registrations still waiting for their confirm link (CMP 972b661).
+        "unconfirmed_registrations": _unconfirmed_registrations(request.user),
         "all_projects_url": optional_all_projects_url(),
         "show_active_courses": True,
         "show_open_registration": True,

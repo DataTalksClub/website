@@ -1,0 +1,166 @@
+{% load static %}{% comment %}
+  The registration section's scripts: the country combobox, the GenMedia
+  Ukraine-region toggle, the email typo hint and the submit button's
+  validity state.  Included by every page that hosts the section, inside its
+  page_scripts block.
+{% endcomment %}
+    <script src="{% static 'country_combobox.js' %}"></script>
+    {% if campaign.slug == 'production-ai-agents-generative-media' %}
+    <script>
+      (function () {
+        const country = document.querySelector("[data-country-combobox-input]");
+        const region = document.querySelector("[data-ukraine-region-input]");
+        const regionField = region && region.closest("[data-registration-field]");
+        if (!country || !region || !regionField) return;
+        function updateUkraineRegion() {
+          const isUkraine = country.value.trim().toLowerCase() === "ukraine";
+          regionField.hidden = !isUkraine;
+          region.required = isUkraine;
+          region.setAttribute("aria-required", isUkraine ? "true" : "false");
+          if (!isUkraine) region.value = "";
+        }
+        country.addEventListener("input", updateUkraineRegion);
+        country.addEventListener("change", updateUkraineRegion);
+        updateUkraineRegion();
+      })();
+    </script>
+    {% endif %}
+    <script>
+      /* Client-side "did you mean ...?" hint for common email domain typos
+         (mirror of CMP). Non-blocking: the server still validates. */
+      (function () {
+        const TYPO_MAP = {
+          "hmail.com": "gmail.com",
+          "gamil.com": "gmail.com",
+          "gmali.com": "gmail.com",
+          "gmial.com": "gmail.com",
+          "gmai.com": "gmail.com",
+          "gmal.com": "gmail.com",
+          "gmail.co": "gmail.com",
+          "gmail.con": "gmail.com",
+          "gmail.cm": "gmail.com",
+          "gnail.com": "gmail.com",
+          "yahooo.com": "yahoo.com",
+          "yaho.com": "yahoo.com",
+          "yahoo.con": "yahoo.com",
+          "yahoo.co": "yahoo.com",
+          "hotmial.com": "hotmail.com",
+          "hotmai.com": "hotmail.com",
+          "hotmail.con": "hotmail.com",
+          "hotamil.com": "hotmail.com",
+          "outlok.com": "outlook.com",
+          "outllok.com": "outlook.com",
+          "outlook.co": "outlook.com",
+          "outlook.con": "outlook.com",
+          "iclod.com": "icloud.com",
+          "icloud.con": "icloud.com",
+          "protonmai.com": "protonmail.com"
+        };
+        function suggestionFor(value) {
+          const at = value.lastIndexOf("@");
+          if (at < 1) return null;
+          const local = value.slice(0, at);
+          const domain = value.slice(at + 1).toLowerCase();
+          if (!local || !domain || domain.indexOf("@") !== -1) return null;
+          const mapped = TYPO_MAP[domain];
+          if (mapped) return local + "@" + mapped;
+          return null;
+        }
+        function watchEmailInput(input, hint) {
+          if (!input || !hint) return;
+          const update = () => {
+            const suggestion = suggestionFor(input.value.trim());
+            if (suggestion) {
+              hint.textContent = "Did you mean " + suggestion + "?";
+              hint.hidden = false;
+            } else {
+              hint.textContent = "";
+              hint.hidden = true;
+            }
+          };
+          input.addEventListener("input", update);
+          update();
+        }
+        document.querySelectorAll('[data-registration-form]').forEach((form) => {
+          watchEmailInput(
+            form.querySelector('input[type="email"]'),
+            form.querySelector("[data-email-typo-hint]")
+          );
+        });
+        document.querySelectorAll('[data-fix-email-form]').forEach((form) => {
+          watchEmailInput(
+            form.querySelector("[data-fix-email-input]"),
+            form.querySelector("[data-fix-email-hint]")
+          );
+        });
+      })();
+    </script>
+    <script>
+      /* The Register button is never disabled (CMP 6c71cce): a dead button
+         with no feedback is worse than a message.  On submit, an invalid form
+         is stopped and every invalid field gets an inline message; the server
+         validates either way and answers with the accessible error summary. */
+      document.querySelectorAll("[data-registration-form]").forEach(function (form) {
+        form.setAttribute("novalidate", "");
+        function messageFor(control) {
+          if (control.validity.valueMissing) {
+            return control.type === "checkbox" ? "Please tick this box to continue." : "This field is required.";
+          }
+          if (control.validity.typeMismatch && control.type === "email") {
+            return "Enter a valid email address.";
+          }
+          return control.validationMessage || "Please check this value.";
+        }
+        function anchorFor(control) {
+          return control.closest(".checkbox-row") || control.closest("[data-registration-field]") || control.parentElement;
+        }
+        function clearError(control) {
+          var anchor = anchorFor(control);
+          var stale = anchor.querySelector("[data-client-error]");
+          if (stale) stale.remove();
+          if (control.getAttribute("data-client-invalid")) {
+            control.removeAttribute("aria-invalid");
+            control.removeAttribute("data-client-invalid");
+          }
+        }
+        function showError(control) {
+          clearError(control);
+          var message = document.createElement("p");
+          message.className = "a11y-error";
+          message.setAttribute("data-client-error", "");
+          message.textContent = messageFor(control);
+          anchorFor(control).appendChild(message);
+          control.setAttribute("aria-invalid", "true");
+          control.setAttribute("data-client-invalid", "true");
+        }
+        form.addEventListener("submit", function (event) {
+          var controls = Array.prototype.slice.call(form.querySelectorAll("input, select, textarea"));
+          controls.forEach(clearError);
+          var invalid = controls.filter(function (control) {
+            return !control.disabled && control.type !== "hidden" && !control.checkValidity();
+          });
+          if (!invalid.length) return;
+          event.preventDefault();
+          invalid.forEach(showError);
+          invalid[0].focus();
+        });
+        form.querySelectorAll("input, select, textarea").forEach(function (control) {
+          function revalidate() {
+            if (control.getAttribute("data-client-invalid") && control.checkValidity()) clearError(control);
+          }
+          control.addEventListener("input", revalidate);
+          control.addEventListener("change", revalidate);
+        });
+      });
+    </script>
+    <script>
+      /* The provider buttons need a CSRF token, which the cached course page
+         must not carry: swap in the uncached fragment.  Without JavaScript
+         the link to the sign-in page stays. */
+      document.querySelectorAll("[data-registration-providers]").forEach(function (slot) {
+        fetch(slot.getAttribute("data-registration-providers"), { credentials: "same-origin" })
+          .then(function (response) { return response.ok ? response.text() : ""; })
+          .then(function (html) { if (html.trim()) slot.innerHTML = html; })
+          .catch(function () {});
+      });
+    </script>

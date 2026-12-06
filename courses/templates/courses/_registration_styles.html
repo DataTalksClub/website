@@ -242,41 +242,6 @@
         margin-bottom: var(--space-5);
       }
 
-      /* The gate keeps the featured slab's own inset and rhythm over the
-         form card's `registration-panel` hook it also carries. */
-      .featured.registration-gate {
-        gap: var(--space-6);
-        padding: var(--space-6) var(--space-6);
-      }
-
-      .featured.registration-gate h2 {
-        font-size: clamp(1.5rem, 3vw, 2.1rem);
-        line-height: 1.1;
-      }
-
-      .registration-gate .chip {
-        justify-self: start;
-      }
-
-      .registration-gate .registration-fineprint {
-        margin: 0;
-      }
-
-      .registration-video {
-        aspect-ratio: 16 / 9;
-        border: var(--border-soft);
-        border-radius: var(--radius-media);
-        margin-top: var(--space-6);
-        overflow: hidden;
-      }
-
-      .registration-video iframe {
-        border: 0;
-        display: block;
-        height: 100%;
-        width: 100%;
-      }
-
       /* The form itself: one card filling the page's column.  The campaign's
          marketing copy is rendered markdown, so it is set in the shared prose
          primitive rather than in a second body style of this page's own. */
@@ -483,14 +448,8 @@
         padding-bottom: var(--space-4);
       }
 
-      .registration-gate-actions {
-        display: flex;
-        flex-wrap: wrap;
-        gap: var(--space-3);
-      }
-
-      /* The gate's sign-in provider stack (production, where the providers
-         create the account): the entrance pages' one-decision column. */
+      /* The new visitor's provider stack: the entrance pages' one-decision
+         column. */
       .registration-provider-choices {
         display: grid;
         gap: var(--space-3);
@@ -522,99 +481,12 @@
         padding-top: var(--space-5);
       }
 
-      /* The page's script disables the button until the form is valid, exactly
-         as the adopted page did; the state is drawn on the attention surface
-         (--olive on --sand) rather than by dimming the green. */
-      .registration-submit-button[disabled] {
-        background: var(--sand);
-        border-color: var(--line-soft);
-        box-shadow: none;
-        color: var(--olive);
-        cursor: not-allowed;
-      }
-
       .registration-submitted {
         margin: 0;
       }
 
       .registration-submitted h2 {
         font-size: 1.15rem;
-      }
-
-      /* The "what to do next" list (issue #373): the same row-list primitive
-         the signed-in home's getting-started checklist uses
-         (`templates/core/member_home.html`'s `.checklist-*` rules), styled
-         here under this page's own names since every design-system page
-         carries its complete stylesheet inline. */
-      .registration-next-steps {
-        border-top: var(--seam);
-        display: grid;
-        gap: var(--space-3);
-        margin-top: var(--space-5);
-        padding-top: var(--space-5);
-      }
-
-      .registration-next-step-row {
-        --row-cols: minmax(0, 1fr) auto;
-      }
-
-      /* Cross-sell (_registration_cross_sell.html): the same row-list as the
-         next steps, with a checkbox leading each one-click row. */
-      .registration-cross-sell,
-      .registration-cross-sell-flash {
-        border-top: var(--seam);
-        display: grid;
-        gap: var(--space-3);
-        margin-top: var(--space-5);
-        padding-top: var(--space-5);
-      }
-
-      .registration-cross-sell-flash ul {
-        margin: 0;
-        padding-left: var(--space-5);
-      }
-
-      .registration-cross-sell-main {
-        align-items: flex-start;
-        display: flex;
-        gap: var(--space-2);
-      }
-
-      .registration-cross-sell-main label {
-        cursor: pointer;
-        display: block;
-      }
-
-      .registration-cross-sell-actions {
-        display: flex;
-        flex-wrap: wrap;
-        gap: var(--space-2);
-        margin-top: var(--space-3);
-      }
-
-      .registration-next-step-title {
-        color: var(--ink);
-        font-weight: 700;
-        margin: 0;
-      }
-
-      .registration-next-step-description {
-        color: var(--body-text);
-        font-size: 0.88rem;
-        margin: 0.15rem 0 0;
-      }
-
-      .registration-next-step-actions {
-        align-items: center;
-        display: flex;
-        flex-wrap: wrap;
-        gap: var(--space-2);
-      }
-
-      @media (max-width: 47.99rem) {
-        .registration-next-step-actions {
-          justify-content: space-between;
-        }
       }
 
       @media (max-width: 47.99rem) {
@@ -628,14 +500,52 @@
           width: 100%;
         }
 
-        .registration-gate-actions .cta,
         .registration-hero-actions .cta {
           justify-content: center;
           width: 100%;
         }
+      }
 
-        .featured.registration-gate {
-          border-radius: var(--radius-card);
-          padding: var(--space-5);
+      /* The course-page registration flow's additions (owner decision 2026-12-06). */
+      /* The application callout, the state sentence and the notes. */
+      .registration-application {
+        margin-bottom: var(--space-5);
+      }
+
+      .registration-band-more {
+        margin-top: var(--space-4);
+      }
+
+      .registration-also-open {
+        border-top: var(--seam);
+        margin-top: var(--space-5);
+        padding-top: var(--space-4);
+      }
+
+      .registration-summary-edit summary {
+        cursor: pointer;
+        font-weight: 600;
+      }
+
+      .registration-summary-edit[open] .registration-fold-fields {
+        margin-top: var(--space-3);
+      }
+
+      .registration-divider {
+        color: var(--body-text);
+        font-size: 0.9rem;
+        margin: 0;
+      }
+
+      @media (max-width: 47.99rem) {
+        /* Reshape on a phone: the panel gives up its inset and the submit
+           button takes the full width. */
+        .registration-panel {
+          padding: var(--space-4);
+        }
+
+        .registration-actions .cta {
+          width: 100%;
         }
       }
+

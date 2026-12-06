@@ -408,9 +408,8 @@ def accessibility_environment() -> AccessibilityEnvironment:
             reverse("registration_campaign", kwargs={"campaign_slug": campaign.slug}),
             actor="learner",
         ),
-        # Registration is account-owned (signed-in-home spec §8.3), so the form
-        # that can be submitted invalidly is the signed-in "One final step"
-        # card; the anonymous campaign carries the sign-in gate instead.
+        # The signed-in member's registration card (the course page's
+        # #register section, reached through the campaign URL's 301).
         "registration-error": Surface(
             reverse("registration_campaign", kwargs={"campaign_slug": error_campaign.slug}),
             actor="learner",
@@ -1220,7 +1219,7 @@ def _learner_scenario(recorder: ScenarioRecorder) -> set[str]:
         (
             "learner.signed-out-registration",
             "registration",
-            "Create your free account to register",
+            "Already have an account?",
         ),
         ("learner.dashboard", "dashboard", None),
         ("learner.enrollment", "enrollment", "Edit Enrollment Details"),

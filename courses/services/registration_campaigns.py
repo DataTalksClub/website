@@ -39,6 +39,7 @@ __all__ = [
     "active_campaigns_for_cohorts",
     "campaign_family",
     "campaign_slug_in_registration_url",
+    "hosting_family",
     "family_registration",
     "next_edition_campaign_for_cohort",
     "next_edition_campaigns_for_cohorts",
@@ -207,6 +208,42 @@ def family_registration(
         if campaign is not None and campaign.current_course_id != cohort.id:
             return FamilyRegistration(campaign=campaign)
     return FamilyRegistration()
+
+
+def hosting_family(campaign: RegistrationCampaign) -> Course | None:
+    """The visible course family whose page hosts this campaign's registration.
+
+    Registration lives on ``/courses/<family>`` (owner decision 2026-12-06).
+    A campaign reaches its family through the cohort it promotes, a cohort
+    whose ``registration_url`` names it, or -- for a campaign promoting nothing
+    yet -- a family with the same slug; the family counts only when its page
+    actually offers this campaign (:func:`family_registration`).  ``None``
+    keeps the standalone campaign page.
+    """
+
+    from django.conf import settings
+
+    if not getattr(settings, "REGISTRATION_ON_COURSE_PAGE", True):
+        return None
+    candidates: list[Course] = []
+    if campaign.current_course_id is not None:
+        candidates.append(campaign.current_course.course)
+    for cohort in Cohort.objects.filter(
+        registration_url__contains=f"/register/{campaign.slug}"
+    ).select_related("course"):
+        candidates.append(cohort.course)
+    same_slug = Course.objects.filter(slug=campaign.slug).first()
+    if same_slug is not None:
+        candidates.append(same_slug)
+    seen: set[int] = set()
+    for family in candidates:
+        if family is None or family.pk in seen or not family.visible:
+            continue
+        seen.add(family.pk)
+        offered = family_registration(family).campaign
+        if offered is not None and offered.pk == campaign.pk:
+            return family
+    return None
 
 
 class RegistrationCampaignStateError(ValueError):

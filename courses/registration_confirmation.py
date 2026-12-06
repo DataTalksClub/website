@@ -150,7 +150,39 @@ def confirm_registration_by_token(model_class, token, now=None):
     # One-click suggestions taken on the success page share this address
     # and send no email of their own: this link confirms them too.
     cascade_confirmation(registration, now=now)
+    from courses.services.registration_flow import confirm_registration_newsletter
+
+    # The same click confirms the newsletter box ticked on that registration.
+    confirm_registration_newsletter(registration, now=now)
     return registration, "confirmed"
+
+
+def user_unconfirmed_registrations(user, course=None):
+    """A signed-in member's registrations still waiting for the confirm link.
+
+    Matched by account or normalized email, optionally for one cohort
+    (``registration.course`` or the campaign's ``current_course``); mirror of
+    CMP 972b661, the banner on the cohort page and the course list.
+    """
+
+    if user is None or not getattr(user, "is_authenticated", False):
+        return []
+    from django.db.models import Q
+
+    from courses.models.cohort import CourseRegistration
+
+    email_normalized = (getattr(user, "email", "") or "").strip().lower()
+    identity = Q(user=user)
+    if email_normalized:
+        identity |= Q(email_normalized=email_normalized)
+    registrations = (
+        CourseRegistration.objects.filter(identity, email_confirmed=False)
+        .select_related("campaign", "course")
+        .order_by("-created_at")
+    )
+    if course is not None:
+        registrations = registrations.filter(Q(course=course) | Q(campaign__current_course=course))
+    return list(registrations)
 
 
 MANAGEMENT_TOKEN_SALT = "registration-email-management"

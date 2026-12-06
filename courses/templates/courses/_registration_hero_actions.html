@@ -4,9 +4,9 @@
   (before an upcoming cohort starts, its materials).
 {% endcomment %}
 {% if registration %}
-  {% include "core/_button.html" with href="#registration-form-heading" label="Your registration" variant="primary" %}
+  {% include "core/_button.html" with href="#register" label="Your registration" variant="primary" %}
 {% else %}
-  {% include "core/_button.html" with href="#registration-form-heading" label="Register" variant="primary" %}
+  {% include "core/_button.html" with href="#register" label="Register" variant="primary" %}
 {% endif %}
 {% if course_is_open and start_course_url %}
   {% include "core/_button.html" with href=start_course_url label="Start course" variant="secondary" %}

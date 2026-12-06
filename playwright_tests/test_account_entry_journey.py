@@ -82,42 +82,36 @@ def test_apply_reaches_provider_buttons_that_start_sign_in(
     page: Page, live_server, viewport, viewport_name: str
 ) -> None:
     configure_site_providers(*ALL_PROVIDERS)
-    family, campaign = _course_with_campaign()
-    campaign_path = reverse("registration_campaign", kwargs={"campaign_slug": campaign.slug})
+    family, _campaign = _course_with_campaign()
     page.set_viewport_size(viewport)
     page.emulate_media(reduced_motion="reduce")
 
-    response = page.goto(f"{live_server.url}{reverse('course_family', args=[family.slug])}")
+    family_path = reverse("course_family", args=[family.slug])
+    response = page.goto(f"{live_server.url}{family_path}")
     assert response is not None and response.status == 200
     _dismiss_analytics(page)
-    page.locator(f'.family-card-actions a[href="{campaign_path}"]').first.click()
-    expect(page).to_have_url(f"{live_server.url}{campaign_path}")
+    # The course page hosts the registration: the button jumps to #register.
+    page.locator('.family-card-actions a[href="#register"]').first.click()
+    expect(page).to_have_url(f"{live_server.url}{family_path}#register")
 
-    panel = page.locator(".registration-panel")
-    expect(
-        panel.get_by_role("heading", name="Create your free account to register")
-    ).to_be_visible()
-    # Email + password accounts are open to everyone: the gate offers the signup
-    # page and the sign-in page, each keeping the way back to the campaign.
+    section = page.locator("#register")
+    panel = section.locator(".registration-panel")
+    expect(panel).to_have_attribute("data-registration-state", "new_visitor")
     expect(panel.get_by_role("link", name="Sign in")).to_have_attribute(
-        "href", f"/accounts/login/?next={campaign_path}"
+        "href", f"/accounts/login/?next={family_path}"
     )
-    expect(panel.get_by_role("button", name="Continue with GitHub")).to_have_count(0)
-    _assert_no_overflow(page)
-    _shot(page, "register-gate", viewport_name)
-
-    panel.get_by_role("link", name="Create account").click()
-    expect(page.get_by_role("heading", name="Create your account", exact=True)).to_be_visible()
-    auth = page.locator(".auth-panel")
+    # The provider buttons arrive from the uncached fragment (the course page
+    # carries no CSRF token, so it stays in the anonymous page cache).
+    auth = panel.locator(".registration-provider-choices")
     for provider, name in ALL_PROVIDERS:
         button = auth.get_by_role("button", name=f"Continue with {name}")
         expect(button).to_be_visible()
         action = button.locator("xpath=ancestor::form").get_attribute("action")
         assert action is not None
         assert urlsplit(action).path == f"/accounts/{provider}/login/"
-        assert parse_qs(urlsplit(action).query)["next"] == [campaign_path]
+        assert parse_qs(urlsplit(action).query)["next"] == [family_path]
     _assert_no_overflow(page)
-    _shot(page, "signup-providers", viewport_name)
+    _shot(page, "register-new-visitor", viewport_name)
 
     # The button really starts the provider's sign-in.  The form is submitted
     # with the browser's own cookies and CSRF token, but redirects are not
@@ -138,7 +132,7 @@ def test_apply_reaches_provider_buttons_that_start_sign_in(
     assert (location.hostname, location.path) == ("github.com", "/login/oauth/authorize")
     assert parse_qs(location.query)["client_id"] == ["test-github-client-id"]
 
-    page.goto(f"{live_server.url}/accounts/login/?next={campaign_path}")
+    page.goto(f"{live_server.url}/accounts/login/?next={family_path}")
     expect(page.get_by_role("heading", name="Sign In", exact=True)).to_be_visible()
     expect(
         page.locator(".auth-panel").get_by_role("button", name="Continue with Google")
@@ -151,18 +145,16 @@ def test_apply_reaches_provider_buttons_that_start_sign_in(
 def test_without_providers_every_step_is_honest_and_offers_contact(
     page: Page, live_server, viewport, viewport_name: str
 ) -> None:
-    _family, campaign = _course_with_campaign()
-    campaign_path = reverse("registration_campaign", kwargs={"campaign_slug": campaign.slug})
+    family, _campaign = _course_with_campaign()
     page.set_viewport_size(viewport)
     page.emulate_media(reduced_motion="reduce")
 
-    page.goto(f"{live_server.url}{campaign_path}")
+    page.goto(f"{live_server.url}{reverse('course_family', args=[family.slug])}#register")
     _dismiss_analytics(page)
-    panel = page.locator(".registration-panel")
-    expect(
-        panel.get_by_role("heading", name="Create your free account to register")
-    ).to_be_visible()
-    expect(panel.get_by_role("link", name="Create account")).to_be_visible()
+    panel = page.locator("#register .registration-panel")
+    # No provider configured: the one email form is still the way in.
+    expect(panel.get_by_role("textbox", name=re.compile("^Email"))).to_be_visible()
+    expect(panel.get_by_role("button", name=re.compile("^Continue with"))).to_have_count(0)
     _assert_no_overflow(page)
     _shot(page, "register-no-providers", viewport_name)
 

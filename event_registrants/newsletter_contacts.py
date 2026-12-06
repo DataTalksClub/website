@@ -33,11 +33,17 @@ def _confirmed_with_consent(registration) -> bool:
     from community_base.events.models import EventRegistration
 
     Status = EventRegistration.Status
-    return (
+    confirmed = (
         registration.status in {Status.CONFIRMED, Status.ATTENDED}
         and registration.verified_at is not None
         and registration.newsletter_consent is True
     )
+    if confirmed and registration.user_id is not None:
+        # A signed-in seat is confirmed at once, but its ticked box is only an
+        # opt-in until the account's own newsletter confirmation is clicked
+        # (``accounts.services.newsletter_consent``); that click pushes it.
+        return bool(registration.user.newsletter_subscribed)
+    return confirmed
 
 
 def queue_event_newsletter_consent(registration) -> None:

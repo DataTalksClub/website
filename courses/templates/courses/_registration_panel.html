@@ -1,37 +1,48 @@
 {% comment %}
-  The registration panel's frame: the application callout when the campaign
-  is approval-gated, then exactly one state, each its own include --
-  registered (done), the account gate, the signed-in final step, or the
-  anonymous form.  The page owns the section around it, whose heading id
-  stays registration-form-heading (emails and cross-sell links point at it).
+  The registration section's frame (owner decision 2026-12-06; Fable page
+  review D4).  The host page wraps it in
+  `<section id="register" aria-labelledby="registration-form-heading">`;
+  only the state include inside the one card changes between states, so the
+  section never moves or changes size class.
+
+  Context: `courses.views.registration_panel.registration_panel_context`.
+  `registration_state` is one of new_visitor, check_email, member, done,
+  anonymous_form.  Every form posts to `registration_action` with a hidden
+  `page`, and the answer is always a redirect back to `<page>#register`.
 {% endcomment %}
-{% if campaign.requires_approval and not registration %}
+<div class="band-head">
+  <div>
+    <h2 id="registration-form-heading" tabindex="-1">{{ registration_heading }}</h2>
+    {% if registration_state != "done" %}
+      <p class="registration-note" data-registration-state-sentence>{{ registration_state_sentence }}</p>
+    {% endif %}
+  </div>
+</div>
+{% if registration_requires_approval and registration_state != "done" %}
   <div class="callout callout-info registration-application" role="note">
     <p class="registration-state-title" id="registration-application-heading">
       Limited seats · medium–advanced level
     </p>
     <p class="registration-note">
-      Registration is an application: submitting the form does not
-      reserve a seat. Every application is reviewed, and targeted
-      applicants are approved after registration — acceptance is not
-      automatic.
+      Registration is an application: submitting it does not reserve a seat.
+      Every application is reviewed, and targeted applicants are approved after
+      registration — acceptance is not automatic.
     </p>
-    {% comment %}
-      The notice is an operational message editors set in Studio, so it
-      is always shown -- unless the campaign copy above already carries
-      the identical text (application_notice_in_copy).
-    {% endcomment %}
     {% if campaign.application_notice and not application_notice_in_copy %}
       <p class="registration-note">{{ campaign.application_notice|linebreaksbr }}</p>
     {% endif %}
   </div>
 {% endif %}
-{% if registration %}
-  {% include "courses/_registration_done.html" %}
-{% elif registration_gate %}
-  {% include "courses/_registration_gate.html" %}
-{% elif user.is_authenticated %}
-  {% include "courses/_registration_final_step.html" %}
-{% else %}
-  {% include "courses/_registration_form.html" %}
-{% endif %}
+<article class="card registration-panel" data-registration-state="{{ registration_state }}">
+  {% if registration_state == "new_visitor" %}
+    {% include "courses/_registration_state_new_visitor.html" with form=registration_form %}
+  {% elif registration_state == "check_email" %}
+    {% include "courses/_registration_state_check_email.html" %}
+  {% elif registration_state == "member" %}
+    {% include "courses/_registration_state_member.html" with form=registration_form %}
+  {% elif registration_state == "anonymous_form" %}
+    {% include "courses/_registration_form.html" with form=registration_form %}
+  {% else %}
+    {% include "courses/_registration_done.html" %}
+  {% endif %}
+</article>

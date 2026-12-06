@@ -1009,9 +1009,9 @@
                           </div>
                           <form method="post" action="{{ event.public_path }}/register" class="cmp-form event-register-form event-register-one-click" data-register-gate>
                             {% csrf_token %}
-                            {% if event.collect_company or event.sponsor_sharing_enabled or not request.user.newsletter_subscribed %}
+                            {% if event.collect_company or event.sponsor_sharing_enabled or event_asks_newsletter %}
                               <div class="cmp-form-fields">
-                                {% if not request.user.newsletter_subscribed %}
+                                {% if event_asks_newsletter %}
                                   {% include "public/_event_newsletter_consent.html" with invalid=newsletter_invalid %}
                                 {% endif %}
                                 {% if event.collect_company %}
@@ -1406,7 +1406,7 @@
                       if (!button || (!email && !agree)) return;
                       function update() {
                         var emailOk = !email || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.value.trim());
-                        button.disabled = !(emailOk && (!agree || agree.checked));
+                        button.disabled = !(emailOk && (!agree || !agree.required || agree.checked));
                       }
                       form.addEventListener("input", update);
                       form.addEventListener("change", update);

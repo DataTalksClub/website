@@ -75,7 +75,8 @@ class InviteLinkTestBase(RegistrationCampaignBase):
         user = self.create_signed_user()
         self.client.force_login(user)
         response = self.client.post(self.campaign_url(), self.blank_optional_logged_in_payload())
-        self.assertEqual(response.status_code, 200)
+        # The registration form posts and redirects back to the #register section.
+        self.assertEqual(response.status_code, 302)
         return CourseRegistration.objects.get(campaign=self.campaign, user=user)
 
 
@@ -327,7 +328,10 @@ class InviteSurfaceTests(InviteLinkTestBase):
         self.client.get(self.invite_url())
         user = self.create_signed_user()
         self.client.force_login(user)
-        response = self.client.post(self.campaign_url(), self.blank_optional_logged_in_payload())
+        # The done state is the course page's #register section the POST returns to.
+        response = self.client.post(
+            self.campaign_url(), self.blank_optional_logged_in_payload(), follow=True
+        )
         self.assertNotContains(response, "?ref=")
         self.assertNotContains(response, "Invite a friend")
         self.assertNotContains(response, "intent/")

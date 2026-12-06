@@ -18,7 +18,9 @@ VIEWPORTS = (
 
 
 def _campaign_with_count(settings, count: int) -> RegistrationCampaign:
-    del settings  # No registered-source configuration to thread through any more.
+    # The count is drawn on the standalone campaign page's hero; the course
+    # page draws its own (REGISTRATION_ON_COURSE_PAGE off keeps this page).
+    settings.REGISTRATION_ON_COURSE_PAGE = False
     course = Cohort.objects.create(
         slug=f"synthetic-count-cohort-{count}",
         title="Synthetic registration cohort",

@@ -30,21 +30,14 @@ class CourseContentSurfaceDesignTests(SimpleTestCase):
                 self.assertNotIn('class="band band-lavender', source)
 
     def test_registration_keeps_the_attention_surface_and_posted_form(self) -> None:
-        # The page's stylesheet and its anonymous form state are partials of
-        # register.html (design review D6.1); the contract is theirs now.
-        source = "".join(
-            (REPOSITORY_ROOT / "courses/templates/courses" / name).read_text(encoding="utf-8")
-            for name in (
-                "register.html",
-                "_registration_styles.html",
-                "_registration_panel.html",
-                "_registration_form.html",
-            )
-        )
+        templates = REPOSITORY_ROOT / "courses/templates/courses"
+        styles = (templates / "_registration_styles.html").read_text(encoding="utf-8")
+        member = (templates / "_registration_state_member.html").read_text(encoding="utf-8")
 
-        self.assertIn("background: var(--sand);", source)
+        self.assertIn("background: var(--sand);", styles)
         self.assertIn(
-            '<form method="post" class="registration-form" data-registration-form>',
-            source,
+            '<form method="post" action="{{ registration_action }}" class="registration-form"'
+            " data-registration-form>",
+            member,
         )
-        self.assertIn("{% csrf_token %}", source)
+        self.assertIn("{% csrf_token %}", member)

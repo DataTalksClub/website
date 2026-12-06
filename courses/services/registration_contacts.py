@@ -57,11 +57,20 @@ def _check_submission(intent_id: UUID, registration_id: int) -> None:
 
 
 def sync_registration_to_relay(registration_id: int) -> None:
-    registration = CourseRegistration.objects.select_related("course__course").get(
+    registration = CourseRegistration.objects.select_related("course__course", "user").get(
         pk=registration_id
     )
     # Imports never enqueue this job; replay must not invent newsletter consent.
-    if not registration.accepted_newsletter:
+    # A registration with an account follows the account's newsletter state:
+    # a member who was already subscribed is not asked again
+    # (``has_newsletter_decision``) and still gets the course tags, while a box
+    # ticked at registration is only an opt-in until the account's own
+    # confirmation click (owner rule 2026-12-06) -- that click pushes it.
+    # Nobody who said no is ever resubscribed.
+    if registration.user is not None:
+        if not registration.user.newsletter_subscribed:
+            return
+    elif not registration.accepted_newsletter:
         return
     tags = []
     if registration.course is not None:

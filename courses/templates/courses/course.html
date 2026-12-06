@@ -486,6 +486,7 @@
 {% endblock %}
 
 {% block page_content %}
+      {% include "courses/_unconfirmed_email_banner.html" with show_course_name=False %}
       {% comment %}
         The cohort's workspace, opened by its own navigation: the page itself,
         then every other destination a learner works from.  A destination the

@@ -41,7 +41,7 @@ class RegistrationConfirmationVerifyEmailMailTests(RegistrationCampaignBase):
         with self.captureOnCommitCallbacks(execute=True):
             self.client.post(self.campaign_url(), self.blank_optional_logged_in_payload())
 
-        delivery = EmailDelivery.objects.get()
+        delivery = EmailDelivery.objects.get(template_key="course-registration-confirmation")
         prompt = delivery.context_data["verify_email_prompt"]
         self.assertIn("One last step: verify your email", prompt)
         self.assertIn("so we can email you when the course starts", prompt)
@@ -59,8 +59,13 @@ class RegistrationConfirmationVerifyEmailMailTests(RegistrationCampaignBase):
             self.client.post(self.campaign_url(), self.blank_optional_logged_in_payload())
 
         # A verified account email is not asked to confirm again: the
-        # registration is confirmed at once and no double-opt-in email goes.
-        self.assertFalse(EmailDelivery.objects.exists())
+        # registration is confirmed at once and no double-opt-in email goes
+        # (only the "you're registered" one; the ticked newsletter box of an
+        # email + password account that already clicked its verification
+        # link is active at once).
+        self.assertFalse(
+            EmailDelivery.objects.filter(template_key="course-registration-confirmation").exists()
+        )
         self.assertTrue(CourseRegistration.objects.get().email_confirmed)
 
     def test_a_registration_with_no_account_has_no_account_to_verify(self):
@@ -86,54 +91,57 @@ class RegistrationConfirmationVerifyEmailMailTests(RegistrationCampaignBase):
 
 @override_settings(REGISTRATION_REQUIRES_ACCOUNT=True)
 class RegistrationConfirmationVerifyEmailScreenTests(RegistrationCampaignBase):
-    def test_the_screen_shows_the_reminder_for_an_unverified_registrant(self):
+    """The registered state is short (owner decision 2026-12-06).
+
+    The verify-your-email reminder lives in the confirmation email; the page
+    says "check your inbox" while the registration waits for its link, and the
+    old "what to do next" rows (Slack, Tweet, YouTube) are gone.
+    """
+
+    def test_the_screen_asks_an_unverified_registrant_to_check_the_inbox(self):
         user = self.create_signed_user()
         self.client.force_login(user)
 
-        response = self.client.post(self.campaign_url(), self.blank_optional_logged_in_payload())
+        response = self.client.post(
+            self.campaign_url(), self.blank_optional_logged_in_payload(), follow=True
+        )
 
         self.assertContains(response, "Check your inbox to finish registering")
         self.assertContains(response, "MUST click the confirmation link")
-        self.assertContains(response, "One last step: verify your email")
-        self.assertContains(response, "Check your inbox")
+        self.assertNotContains(response, "One last step: verify your email")
 
-    def test_the_screen_hides_the_reminder_for_an_already_verified_registrant(self):
+    def test_the_screen_confirms_an_already_verified_registrant(self):
         user = self.create_signed_user()
         EmailAddress.objects.create(user=user, email=user.email, verified=True, primary=True)
         self.client.force_login(user)
 
-        response = self.client.post(self.campaign_url(), self.blank_optional_logged_in_payload())
+        response = self.client.post(
+            self.campaign_url(), self.blank_optional_logged_in_payload(), follow=True
+        )
 
         self.assertNotContains(response, "Check your inbox to finish registering")
-        self.assertNotContains(response, "One last step: verify your email")
-        self.assertContains(response, "You are registered")
+        self.assertContains(response, "registered for")
 
-    def test_the_screen_always_offers_the_generic_next_steps(self):
+    def test_the_screen_has_no_what_to_do_next_rows(self):
         user = self.create_signed_user()
         EmailAddress.objects.create(user=user, email=user.email, verified=True, primary=True)
         self.client.force_login(user)
 
-        response = self.client.post(self.campaign_url(), self.blank_optional_logged_in_payload())
+        response = self.client.post(
+            self.campaign_url(), self.blank_optional_logged_in_payload(), follow=True
+        )
 
-        self.assertContains(response, "Join the DataTalks.Club Slack")
-        # Sharing lives on the cohort page's invite link, not on this screen.
+        self.assertNotContains(response, "What to do next")
         self.assertNotContains(response, "Tweet about it")
-        self.assertNotContains(response, "intent/")
-        self.assertContains(response, "Subscribe on YouTube")
+        self.assertNotContains(response, "Subscribe on YouTube")
 
-    def test_revisiting_while_still_registered_reflects_current_verification(self):
+    def test_revisiting_while_registered_shows_the_registered_state(self):
         user = self.create_registered_course_user()
         self.client.force_login(user)
 
         response = self.client.get(self.campaign_url())
 
         self.assertContains(response, "You are already registered")
-        self.assertContains(response, "One last step: verify your email")
-
-        EmailAddress.objects.create(user=user, email=user.email, verified=True, primary=True)
-
-        response = self.client.get(self.campaign_url())
-
         self.assertNotContains(response, "One last step: verify your email")
 
     def test_clicking_the_emailed_link_verifies_and_the_screen_acknowledges_it(self):
@@ -142,7 +150,7 @@ class RegistrationConfirmationVerifyEmailScreenTests(RegistrationCampaignBase):
 
         with self.captureOnCommitCallbacks(execute=True):
             self.client.post(self.campaign_url(), self.blank_optional_logged_in_payload())
-        delivery = EmailDelivery.objects.get()
+        delivery = EmailDelivery.objects.get(template_key="course-registration-confirmation")
         match = CONFIRM_LINK_PATTERN.search(delivery.context_data["verify_email_prompt"])
         assert match is not None
         key = match.group(1)

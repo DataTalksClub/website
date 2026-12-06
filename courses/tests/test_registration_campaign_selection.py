@@ -189,13 +189,17 @@ class RegistrationSurfaceTests(TestCase):
     def test_the_family_page_registers_for_the_open_edition(self) -> None:
         response = self.client.get("/courses/ai-dev-tools")
 
-        self.assertContains(response, 'href="/courses/register/ai-dev-tools/"')
+        # The family page hosts the registration: its buttons jump to the
+        # section, whose form posts to the campaign.
+        self.assertContains(response, 'href="#register"')
+        self.assertContains(response, 'action="/courses/register/ai-dev-tools/"')
         self.assertContains(response, "Register for the 2026 cohort")
 
     def test_the_family_page_of_a_closed_course_offers_the_next_edition(self) -> None:
         response = self.client.get("/courses/de-zoomcamp")
 
-        self.assertContains(response, 'href="/courses/register/de-zoomcamp/"')
+        self.assertContains(response, 'href="#register"')
+        self.assertContains(response, 'action="/courses/register/de-zoomcamp/"')
         self.assertContains(response, "Register for the next cohort")
         self.assertContains(response, "Hear about the next cohort")
         self.assertNotContains(response, "Register interest")
@@ -227,7 +231,7 @@ class FamilyHeadingRepetitionTests(TestCase):
         family.save(update_fields=["description"])
 
         self.assertEqual(family_lede(family), "")
-        self.assertNotContains(self.client.get("/courses/de-zoomcamp"), 'family-lede">')
+        self.assertNotContains(self.client.get("/courses/de-zoomcamp"), 'course-hero-lede">')
 
     def test_the_written_outcome_wins_over_a_readme_description(self) -> None:
         family = make_family("ai-dev-tools", "AI Dev Tools Zoomcamp")
@@ -283,9 +287,8 @@ class NewsletterConsentDefaultTests(TestCase):
         self.assertNotIn("checked", consent.split(">")[0])
 
     def test_the_newsletter_consent_box_renders_unchecked(self) -> None:
-        # The signed-in "One final step" card is the ordinary path now (§8.2),
-        # and a member who has already consented once still has to tick it:
-        # consent is never carried over from the profile or a previous
+        # A signed-in member with no recorded newsletter decision is asked,
+        # and the box is never carried over from the profile or a previous
         # registration.
         self._campaign()
         user = User.objects.create_user(
@@ -305,7 +308,7 @@ class NewsletterConsentDefaultTests(TestCase):
         )
         self.client.force_login(user)
 
-        response = self.client.get("/courses/register/ml-zoomcamp/")
+        response = self.client.get("/courses/register/ml-zoomcamp/", follow=True)
 
         self._assert_consent_box_renders_unchecked(response)
 
@@ -313,6 +316,6 @@ class NewsletterConsentDefaultTests(TestCase):
     def test_the_newsletter_consent_box_renders_unchecked_without_the_gate(self) -> None:
         self._campaign()
 
-        response = self.client.get("/courses/register/ml-zoomcamp/")
+        response = self.client.get("/courses/register/ml-zoomcamp/", follow=True)
 
         self._assert_consent_box_renders_unchecked(response)

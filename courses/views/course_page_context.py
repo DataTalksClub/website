@@ -323,6 +323,11 @@ def course_page_context(data: CoursePageData) -> dict:
         "next_edition_campaign": data.next_edition_campaign,
         "course_lede": course_lede(data.course),
     }
+    from courses.registration_confirmation import user_unconfirmed_registrations
+
+    context["unconfirmed_registrations"] = user_unconfirmed_registrations(
+        data.user, course=data.course
+    )
     course_editions = visible_course_editions(data.course)
     context["course_editions"] = course_editions
     context["other_course_editions"] = [
@@ -968,6 +973,11 @@ def course_family_page_context(family: Course, user) -> dict:
         "current_edition_row": current_edition_row,
         "previous_edition_rows": previous_edition_rows,
         "family_registration": registration,
+        "family_registration_href": (
+            reverse("registration_campaign", args=[registration.campaign.slug])
+            if registration.campaign is not None
+            else ""
+        ),
         "registration_cohort": registration_cohort,
         "registration_specs": family_registration_specs(
             registration_cohort,

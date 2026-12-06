@@ -45,7 +45,7 @@ def test_course_value_precedes_route_choice_and_anchors_work(
         github_repo_url="https://github.com/example/course",
     )
     cohort = make_cohort(family, 2026, project_count=1)
-    campaign = RegistrationCampaign.objects.create(
+    RegistrationCampaign.objects.create(
         slug="landing-review-course", title=family.title, current_course=cohort
     )
     curriculum = SharedCurriculum.objects.create(course=family)
@@ -84,7 +84,7 @@ def test_course_value_precedes_route_choice_and_anchors_work(
             page.locator("#dark-mode-toggle").click()
             expect(page.locator("body.dark-mode")).to_have_count(1)
         page.evaluate("scrollTo(0,0)")
-        expect(page.locator(".family-lede")).to_have_text(family.outcome)
+        expect(page.locator(".course-hero-lede")).to_have_text(family.outcome)
         # The prerequisites answer "who it's for" in their own chapter,
         # after what the course teaches -- not a stage-card fact.
         expect(page.locator("#audience-heading")).to_have_text("Who it's for")
@@ -108,12 +108,12 @@ def test_course_value_precedes_route_choice_and_anchors_work(
         )
         if width >= 768:
             # A phone gets the title, lede and action; wider screens the drawing.
-            expect(page.locator(".family-hero-art")).to_be_visible()
-            visible_hero_art = page.locator(".family-hero-art img:visible")
+            expect(page.locator(".course-hero-art")).to_be_visible()
+            visible_hero_art = page.locator(".course-hero-art img:visible")
             expect(visible_hero_art).to_have_count(1)
             assert expected_generic_art in visible_hero_art.get_attribute("src")
         else:
-            expect(page.locator(".family-hero-art")).to_be_hidden()
+            expect(page.locator(".course-hero-art")).to_be_hidden()
         # The family's own scene is drawn once, by the hero: the stages draw
         # the shared journey artwork instead of repeating it.
         journey_art = page.locator(".journey-grid .stage-card img:visible")
@@ -156,8 +156,9 @@ def test_course_value_precedes_route_choice_and_anchors_work(
             box = targets.nth(index).bounding_box()
             assert box is not None and box["height"] >= 44
         # Hero carries one primary action (open registration) plus a secondary
-        # self-paced option; both are also repeated in the closing CTA.
-        registration_url = reverse("registration_campaign", args=[campaign.slug])
+        # self-paced option; both are also repeated in the closing CTA.  The
+        # page hosts the registration, so the action jumps to its section.
+        registration_url = "#register"
         action = page.locator(".family-hero-actions .cta-primary")
         expect(action).to_have_count(1)
         expect(action).to_have_attribute("href", registration_url)
@@ -168,6 +169,7 @@ def test_course_value_precedes_route_choice_and_anchors_work(
         assert action.bounding_box()["height"] >= 44
         registration = page.locator(f".family-register a[href='{registration_url}']")
         expect(registration).to_be_visible()
+        expect(page.locator("section#register #registration-form-heading")).to_have_count(1)
         proof = page.locator(".family-proof-more")
         family_gallery_url = reverse("family_projects", args=[family.slug])
         expect(proof).to_have_attribute("href", family_gallery_url)

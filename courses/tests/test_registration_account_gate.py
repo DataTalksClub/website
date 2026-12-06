@@ -1,13 +1,14 @@
 """Course registration for people who have an account, and for people who don't.
 
-`_docs/design/specs/signed-in-home.md` §8: an anonymous visitor is offered an
-account instead of a seven-field form (§8.3), a signed-in member is shown what
-the account already knows instead of being asked for it again (§8.2), and
-registering finally hands off somewhere that knows about the registration.
+Owner decision 2026-12-06 (spec 04 "Registration flow"): a person without an
+account registers with one form -- email, profile, newsletter box -- and the
+emailed link finishes it, so no anonymous ``CourseRegistration`` exists before
+the address is confirmed; a signed-in member is shown what the account already
+knows instead of being asked for it again.
 
-The newsletter consent ruling of 2026-09-02 (§8.4, §13-Q1) is not touched by
-any of this and is asserted here from the signed-in side too: required to tick,
-never pre-ticked, never carried over from a previous registration.
+The newsletter consent ruling of 2026-09-02 (§8.4, §13-Q1) holds for anyone
+without a recorded decision, signed in or not: required to tick, never
+pre-ticked, never carried over from a previous registration.
 """
 
 from django.test import override_settings
@@ -15,56 +16,49 @@ from django.urls import reverse
 
 from accounts.models import User
 from courses.models import CourseRegistration
+from courses.models.pending_registration import PendingCourseRegistration
 from courses.tests.registration_campaign_base import RegistrationCampaignBase
 
 
 @override_settings(REGISTRATION_REQUIRES_ACCOUNT=True)
 class RegistrationAccountGateTests(RegistrationCampaignBase):
-    def test_anonymous_visitor_is_offered_an_account_instead_of_the_form(self):
+    def test_anonymous_visitor_gets_the_one_form_with_a_sign_in_link(self):
         response = self.client.get(self.campaign_url())
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Create your free account to register")
-        self.assertContains(response, "Create account")
-        self.assertContains(response, "Sign in")
-        self.assertNotContains(response, 'name="accepted_newsletter"')
+        self.assertContains(response, 'data-registration-state="new_visitor"')
+        self.assertContains(response, 'name="email"')
+        self.assertContains(response, 'name="name"')
+        self.assertContains(response, 'name="accepted_newsletter"')
+        self.assertContains(response, "Already have an account?")
 
-    def test_the_gate_keeps_the_campaign_marketing_visible(self):
+    def test_the_form_keeps_the_campaign_marketing_visible(self):
         response = self.client.get(self.campaign_url())
 
         self.assertContains(response, "LLM Zoomcamp")
         self.assertContains(response, "Build useful apps")
 
-    def test_the_gate_returns_the_visitor_to_the_campaign(self):
+    def test_sign_in_returns_the_visitor_to_the_registration_section(self):
         campaign_url = self.campaign_url()
 
         response = self.client.get(campaign_url)
 
-        signup_url = reverse("account_signup")
         login_url = reverse("login")
-        self.assertContains(response, f"{signup_url}?next={campaign_url}")
         self.assertContains(response, f"{login_url}?next={campaign_url}")
 
-    def test_an_anonymous_post_is_sent_to_sign_in_and_registers_nobody(self):
-        campaign_url = self.campaign_url()
+    def test_an_anonymous_post_registers_nobody_until_the_link_is_confirmed(self):
+        response = self.client.post(self.campaign_url(), self.registration_payload())
 
-        response = self.client.post(campaign_url, self.registration_payload())
-
-        login_url = reverse("login")
-        self.assertRedirects(
-            response,
-            f"{login_url}?next={campaign_url}",
-            fetch_redirect_response=False,
-        )
+        self.assertEqual(response.status_code, 302)
         self.assertEqual(CourseRegistration.objects.count(), 0)
+        self.assertEqual(PendingCourseRegistration.objects.count(), 1)
 
     @override_settings(REGISTRATION_REQUIRES_ACCOUNT=False)
     def test_turning_the_gate_off_restores_the_anonymous_form(self):
         response = self.client.get(self.campaign_url())
 
-        self.assertContains(response, "data-registration-form")
+        self.assertContains(response, 'data-registration-state="anonymous_form"')
         self.assertContains(response, 'name="accepted_newsletter"')
-        self.assertNotContains(response, "Create your free account to register")
 
 
 @override_settings(REGISTRATION_REQUIRES_ACCOUNT=True)
@@ -76,21 +70,15 @@ class RegistrationFinalStepTests(RegistrationCampaignBase):
             password="test",
         )
 
-    def test_a_known_profile_is_shown_rather_than_asked_for_again(self):
+    def test_a_known_profile_is_not_asked_for_again(self):
         user = self.create_signed_user()
         self.client.force_login(user)
 
         response = self.client.get(self.campaign_url())
 
-        self.assertContains(response, "One final step")
-        # The read-only profile block, filled from the learner profile.
+        self.assertContains(response, "Registering as")
         self.assertContains(response, "Signed Student")
         self.assertContains(response, "signed@example.com")
-        self.assertContains(response, "Canada")
-        # The stored role reads as its label, not as its stored value.
-        self.assertContains(response, "Data Scientist")
-        # Correcting it is the profile form, which comes back here.
-        self.assertContains(response, "data-registration-edit-profile")
         for name in ("name", "country", "role", "company_name"):
             self.assertNotContains(response, f'name="{name}"')
 
@@ -101,16 +89,17 @@ class RegistrationFinalStepTests(RegistrationCampaignBase):
         response = self.client.get(self.campaign_url())
 
         self.assertNotContains(response, 'name="email"')
-        self.assertContains(response, "to use a different email address")
+        self.assertContains(response, "Not you?")
+        self.assertContains(response, reverse("account_logout"))
 
-    def test_missing_details_are_asked_on_the_profile_form_first(self):
+    def test_missing_details_are_asked_inline(self):
         user = self.blank_profile_user()
         self.client.force_login(user)
 
         response = self.client.get(self.campaign_url())
 
-        self.assertEqual(response.status_code, 302)
-        self.assertTrue(response["Location"].startswith(reverse("account_welcome")))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'name="country"')
 
     def test_registering_copies_the_profile_onto_the_registration(self):
         user = self.create_signed_user()
@@ -121,7 +110,7 @@ class RegistrationFinalStepTests(RegistrationCampaignBase):
             {"email": "ignored@example.com", "accepted_newsletter": "on"},
         )
 
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 302)
         registration = CourseRegistration.objects.get()
         self.assertEqual(registration.user, user)
         self.assertEqual(registration.name, "Signed Student")
@@ -129,28 +118,27 @@ class RegistrationFinalStepTests(RegistrationCampaignBase):
         self.assertEqual(registration.region, "North America")
         self.assertEqual(registration.role, CourseRegistration.Role.DATA_SCIENTIST)
 
-    def test_registering_hands_the_member_off_to_their_home(self):
+    def test_an_unverified_member_is_asked_to_check_the_inbox(self):
         user = self.create_signed_user()
         self.client.force_login(user)
-        payload = {
-            "email": "ignored@example.com",
-            "accepted_newsletter": "on",
-        }
 
-        response = self.client.post(self.campaign_url(), payload)
+        response = self.client.post(
+            self.campaign_url(),
+            {"email": "ignored@example.com", "accepted_newsletter": "on"},
+            follow=True,
+        )
 
         self.assertContains(response, "Check your inbox to finish registering")
-        self.assertContains(response, "Go to your home")
-        self.assertContains(response, f'href="{reverse("home")}"')
+        self.assertNotContains(response, "Go to your home")
 
-    def test_the_hand_off_is_offered_to_a_member_who_is_already_registered(self):
+    def test_an_already_registered_member_sees_the_registered_state(self):
         user = self.create_registered_course_user()
         self.client.force_login(user)
 
         response = self.client.get(self.campaign_url())
 
         self.assertContains(response, "You are already registered")
-        self.assertContains(response, "Go to your home")
+        self.assertContains(response, "Go to the course")
 
     def test_consent_is_still_required_and_still_arrives_unticked(self):
         user = self.create_signed_user()
@@ -165,8 +153,8 @@ class RegistrationFinalStepTests(RegistrationCampaignBase):
         response = self.client.post(
             self.campaign_url(),
             {"email": "ignored@example.com"},
+            follow=True,
         )
 
-        self.assertEqual(response.status_code, 200)
         self.assertContains(response, "This field is required.")
         self.assertEqual(CourseRegistration.objects.count(), 0)

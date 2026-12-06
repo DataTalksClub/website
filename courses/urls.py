@@ -191,14 +191,19 @@ urlpatterns = [
         name="registration_confirmation_fix_email",
     ),
     path(
+        "register/finish/<str:token>/",
+        registration.registration_pending_confirm_view,
+        name="registration_pending_confirm",
+    ),
+    path(
+        "register/<slug:campaign_slug>/providers/",
+        registration.registration_providers_fragment_view,
+        name="registration_providers_fragment",
+    ),
+    path(
         "register/<slug:campaign_slug>/",
         registration.registration_campaign_view,
         name="registration_campaign",
-    ),
-    path(
-        "register/<slug:campaign_slug>/also/",
-        registration.registration_cross_sell_view,
-        name="registration_cross_sell",
     ),
     path("wrapped/<int:year>/", wrapped.wrapped_view, name="wrapped"),
     path("wrapped/<int:year>/<int:student_id>/", wrapped.user_wrapped_view, name="user_wrapped"),

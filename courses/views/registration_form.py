@@ -36,7 +36,16 @@ MOTIVATION_WIDGET = forms.Textarea(
         "placeholder": "What do you want to build or learn in this course?",
     }
 )
-PROFILE_URL_WIDGET = forms.URLInput(attrs={"class": "form-control"})
+#: A text input, not ``type=url``: "linkedin.com/in/name" without a scheme is
+#: accepted and the server adds it (CMP 6c71cce).
+PROFILE_URL_WIDGET = forms.TextInput(
+    attrs={
+        "class": "form-control",
+        "inputmode": "url",
+        "autocapitalize": "none",
+        "spellcheck": "false",
+    }
+)
 PREREQ_WIDGET = forms.CheckboxInput(attrs={"class": "h-4 w-4"})
 COMMENT_WIDGET = forms.Textarea(
     attrs={
@@ -81,6 +90,15 @@ PROFILE_OWNED_REGISTRATION_FIELDS = (
     "linkedin_url",
     "github_url",
 )
+
+
+#: The stored details a member is asked to confirm ("Is this still correct?")
+#: when one is missing or the profile was last confirmed too long ago.
+PROFILE_REVIEW_FIELDS = ("name", "country", "role")
+
+#: What a new visitor's one form asks besides the email: the profile the
+#: account will start with (company optional).
+NEW_VISITOR_PROFILE_FIELDS = ("name", "country", "role", "company_name")
 
 
 def configure_registration_form_fields(form, campaign=None):
@@ -214,13 +232,48 @@ def configure_authenticated_registration_user(form, user):
     form.fields["email"].initial = user.email
     form.fields["email"].disabled = True
     form.fields["email"].help_text = "Using your account email."
+    configure_member_newsletter_field(form, user)
 
+    reviewed = PROFILE_REVIEW_FIELDS if form.profile_review else ()
     for field_name in PROFILE_OWNED_REGISTRATION_FIELDS:
-        form.fields.pop(field_name, None)
+        if field_name not in reviewed:
+            form.fields.pop(field_name, None)
+    if reviewed:
+        initial = authenticated_registration_initial_values(user)
+        for field_name in reviewed:
+            form.fields[field_name].required = True
+            form.fields[field_name].initial = initial.get(field_name) or ""
+    pop_unasked_questions(form)
+
+
+def pop_unasked_questions(form):
     asked = set(campaign_registration_questions(form.campaign))
     for field_name in REGISTRATION_QUESTION_KEYS:
         if field_name not in asked:
             form.fields.pop(field_name, None)
+
+
+def configure_member_newsletter_field(form, user):
+    """The newsletter box: hidden once the member decided, else per the switch.
+
+    Owner direction 2026-12-06: a member who is already subscribed, or who
+    already said no, is not asked again, and registering never changes that
+    answer (``accounts.services.newsletter_consent.has_newsletter_decision``).
+    For a member with no decision the box follows
+    ``UNDECIDED_REGISTRATION_CONSENT_REQUIRED`` (§8.4 owner ruling: required).
+    """
+
+    from accounts.services.newsletter_consent import (
+        UNDECIDED_REGISTRATION_CONSENT_REQUIRED,
+        has_newsletter_decision,
+    )
+
+    if "accepted_newsletter" not in form.fields:
+        return
+    if has_newsletter_decision(user):
+        form.fields.pop("accepted_newsletter")
+        return
+    form.fields["accepted_newsletter"].required = UNDECIDED_REGISTRATION_CONSENT_REQUIRED
 
 
 def apply_profile_to_registration(registration, user):
@@ -259,14 +312,26 @@ def registration_email_taken(campaign, email_normalized):
     ).exists()
 
 
-def save_registration_user_profile(user, registration):
+def save_registration_user_profile(user, registration, *, confirmed=False):
+    """Write the registration's person fields back to the learner profile.
+
+    ``confirmed``: the member just looked at (and maybe corrected) the stored
+    name, country and role -- the "Is this still correct?" step -- so the
+    profile's confirmation date is stamped too.
+    """
+
     if not has_authenticated_registration_user(user):
         return
+
+    from courses.services.learner_profile_gate import mark_profile_confirmed
 
     profile, update_fields = update_user_profile_from_registration(
         user,
         registration,
     )
+    if confirmed:
+        mark_profile_confirmed(profile)
+        update_fields.append("profile_confirmed_at")
     if update_fields:
         profile.save(update_fields=update_fields)
 
@@ -305,13 +370,13 @@ class CourseRegistrationForm(forms.ModelForm):
         label="LinkedIn profile",
         required=False,
         widget=PROFILE_URL_WIDGET,
-        help_text="Optional. A link to your LinkedIn profile, starting with https://.",
+        help_text="Optional. A link to your LinkedIn profile, like linkedin.com/in/your-name.",
     )
     github_url = forms.URLField(
         label="GitHub profile",
         required=False,
         widget=PROFILE_URL_WIDGET,
-        help_text="Optional. A link to your GitHub profile, starting with https://.",
+        help_text="Optional. A link to your GitHub profile, like github.com/your-name.",
     )
     prereq_python = forms.BooleanField(
         label="I am comfortable with Python",
@@ -389,6 +454,7 @@ class CourseRegistrationForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
         self.campaign = kwargs.pop("campaign", None)
         self.user = kwargs.pop("user", None)
+        self.profile_review = bool(kwargs.pop("profile_review", False))
         super().__init__(*args, **kwargs)
         configure_registration_form_fields(self, self.campaign)
         if not self.campaign or self.campaign.slug != CAMPAIGN_SLUG:
@@ -406,6 +472,9 @@ class CourseRegistrationForm(forms.ModelForm):
             raise forms.ValidationError(
                 "You have already registered for this course."
             )
+        if has_authenticated_registration_user(self.user):
+            # The account's own address: never re-checked for typos or MX.
+            return email_normalized
         from courses.email_validation import (
             email_domain_has_mx,
             suggest_email_correction,
@@ -450,9 +519,9 @@ class CourseRegistrationForm(forms.ModelForm):
 
     def clean_accepted_newsletter(self):
         accepted_newsletter = self.cleaned_data["accepted_newsletter"]
-        if not accepted_newsletter:
+        if self.fields["accepted_newsletter"].required and not accepted_newsletter:
             raise forms.ValidationError("This field is required.")
-        return accepted_newsletter
+        return bool(accepted_newsletter)
 
     def clean_accepted_nebius_sharing(self):
         accepted_nebius_sharing = self.cleaned_data.get("accepted_nebius_sharing")
@@ -470,6 +539,9 @@ class CourseRegistrationForm(forms.ModelForm):
         registration.course = self.campaign.current_course
         if has_authenticated_registration_user(self.user):
             apply_profile_to_registration(registration, self.user)
+            for field_name in PROFILE_REVIEW_FIELDS:
+                if field_name in self.fields:
+                    setattr(registration, field_name, self.cleaned_data.get(field_name) or "")
         registration.region = region_for_country(registration.country)
         registration.ukraine_region = self.cleaned_data.get("ukraine_region", "")
         if campaign_requires_approval(self.campaign):
@@ -490,5 +562,39 @@ class CourseRegistrationForm(forms.ModelForm):
                 registration.email = raw_email
         if commit:
             registration.save()
-            save_registration_user_profile(self.user, registration)
+            save_registration_user_profile(
+                self.user, registration, confirmed=self.profile_review
+            )
         return registration
+
+
+class NewVisitorRegistrationForm(CourseRegistrationForm):
+    """A new visitor's one form: email, profile, questions, newsletter box.
+
+    Owner decision 2026-12-06: someone without an account registers (or
+    applies) without ever filling a second form.  The form is validated here
+    and never saved: its answers wait in a ``PendingCourseRegistration``
+    until the emailed link is confirmed
+    (``courses.services.registration_flow``).
+    """
+
+    def __init__(self, *args, **kwargs):
+        kwargs["user"] = None
+        kwargs.pop("profile_review", None)
+        super().__init__(*args, **kwargs)
+        for field_name in ("years_experience", "linkedin_url", "github_url"):
+            self.fields.pop(field_name, None)
+        pop_unasked_questions(self)
+        for field_name in ("name", "country", "role"):
+            self.fields[field_name].required = True
+        self.fields["name"].label = "Full name"
+        self.fields["name"].help_text = "As it should appear on your certificate."
+        self.fields["company_name"].label = "Company (optional)"
+        self.fields["email"].widget.attrs["autocomplete"] = "email"
+        self.fields["name"].widget.attrs["autocomplete"] = "name"
+        from accounts.services.newsletter_consent import UNDECIDED_REGISTRATION_CONSENT_REQUIRED
+
+        self.fields["accepted_newsletter"].required = UNDECIDED_REGISTRATION_CONSENT_REQUIRED
+
+    def save(self, commit=True):
+        raise NotImplementedError("A new visitor's answers wait in a pending registration.")
