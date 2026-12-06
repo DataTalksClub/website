@@ -49,7 +49,9 @@ DEVELOPMENT_ROBOTS_BODY = "User-agent: *\nDisallow: /\n"
 # ``NOINDEX`` flips at the apex swap.
 PRODUCTION_ROBOTS_BODY = (
     "User-agent: *\n"
+    "Disallow: /accounts/\n"
     "Disallow: /admin/\n"
+    "Disallow: /api/\n"
     "Disallow: /_site/\n"
     "Disallow: /drafts/\n"
     "Disallow: /config/\n"

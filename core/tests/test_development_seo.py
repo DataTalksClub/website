@@ -192,6 +192,32 @@ class DevelopmentRobotsAndSitemapTests(TestCase):
         self.assertEqual(head.content, b"")
 
     @override_settings(NOINDEX=False)
+    def test_robots_disallow_never_covers_a_sitemap_url(self) -> None:
+        import re
+        from urllib.parse import urlparse
+
+        from content.public_views import production_sitemap
+
+        disallowed = [
+            line.removeprefix("Disallow: ")
+            for line in PRODUCTION_ROBOTS_BODY.splitlines()
+            if line.startswith("Disallow: ")
+        ]
+        paths = [
+            urlparse(loc).path for loc in re.findall(r"<loc>([^<]+)</loc>", production_sitemap())
+        ]
+        self.assertTrue(paths)
+        blocked = [path for path in paths if any(path.startswith(rule) for rule in disallowed)]
+        self.assertEqual(blocked, [])
+
+    @override_settings(NOINDEX=False)
+    def test_account_and_api_routes_answer_noindex(self) -> None:
+        for path in ("/accounts/login/", "/api/courses/"):
+            with self.subTest(path=path):
+                response = self.client.get(path)
+                self.assertEqual(response.headers["X-Robots-Tag"], "noindex, nofollow")
+
+    @override_settings(NOINDEX=False)
     def test_production_robots_contract_and_public_sitemap(self) -> None:
         robots = self.client.get("/robots.txt")
         self.assertEqual(robots.status_code, 200)
@@ -205,6 +231,11 @@ class DevelopmentRobotsAndSitemapTests(TestCase):
         # rendered-page probe. Without this line it competes with the real homepage
         # as a duplicate the moment NOINDEX flips at the apex swap.
         self.assertIn("Disallow: /unified/\n", robots.content.decode())
+        # Account and API routes stay out of crawls (CMP 13d06c7); they
+        # already answer with X-Robots-Tag: noindex (core.middleware
+        # PRIVATE_PREFIXES) for clients that fetch them anyway.
+        self.assertIn("Disallow: /accounts/\n", robots.content.decode())
+        self.assertIn("Disallow: /api/\n", robots.content.decode())
 
         head = self.client.head("/robots.txt")
         self.assertEqual(head.status_code, 200)
