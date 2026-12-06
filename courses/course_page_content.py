@@ -553,8 +553,9 @@ def course_state_line(
     It replaces a grid of labelled facts (design review D3): when the next
     cohort starts (or, while one runs, when it ends), how long a cohort is,
     the weekly time and the price.  Each part is said only when a record backs
-    it -- the curated catalogue facets for the length and hours, never the
-    free-text ``weekly_commitment`` prose.
+    it: the length is the cohort's own start-to-end span (the curated catalogue
+    length only when the cohort has no end date), the hours the catalogue
+    facet -- never the free-text ``weekly_commitment`` prose.
     """
 
     parts: list[str] = []
@@ -562,6 +563,11 @@ def course_state_line(
         parts.append(f"Starts {next_cohort.start_date.strftime('%b %-d, %Y')}")
     elif running_cohort is not None and running_cohort.end_date:
         parts.append(f"Running now · ends {running_cohort.end_date.strftime('%b %-d, %Y')}")
+    # The cohort's own dates are its length; the catalogue's curated typical
+    # length only stands in when the cohort has no end date.
+    cohort = next_cohort if next_cohort is not None else running_cohort
+    if cohort is not None and cohort.start_date and cohort.end_date:
+        duration_weeks = max(1, round((cohort.end_date - cohort.start_date).days / 7))
     if duration_weeks:
         parts.append(f"{duration_weeks} week{'' if duration_weeks == 1 else 's'}")
     hours = (hours_per_week or "").strip()

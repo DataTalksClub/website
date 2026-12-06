@@ -7,6 +7,7 @@ the rendered page, for anonymous and signed-in readers alike.
 """
 
 from datetime import date, datetime, timedelta
+from types import SimpleNamespace
 
 from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
@@ -233,12 +234,23 @@ class FamilyHeroStateLineTests(TestCase):
         hero = self.hero(self.client.get(self.url))
 
         self.assertIn(
-            f"Running now · ends {cohort.end_date.strftime('%b %-d, %Y')} · 10 weeks", hero
+            # Its own span (65 days, 9 weeks), not the catalogue's 10.
+            f"Running now · ends {cohort.end_date.strftime('%b %-d, %Y')} · 9 weeks",
+            hero,
         )
         self.assertNotIn("Starts", hero)
 
 
 class CourseStateLineUnitTests(SimpleTestCase):
+    def test_the_cohort_span_is_the_length(self):
+        # DE 2027 runs Jan 18 - Apr 12: 12 weeks, whatever the catalogue says.
+        cohort = SimpleNamespace(start_date=date(2027, 1, 18), end_date=date(2027, 4, 12))
+
+        self.assertEqual(
+            course_state_line(next_cohort=cohort, duration_weeks=17),
+            "Starts Jan 18, 2027 · 12 weeks · free",
+        )
+
     def test_only_backed_parts_are_said(self):
         self.assertEqual(course_state_line(), "free")
         self.assertEqual(
