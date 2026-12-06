@@ -22,6 +22,7 @@ from accounts.studio_authorization import (
 )
 from accounts.studio_sessions import session_reference
 from core.audit import AuditWriteContext
+from core.cache_policy import PUBLIC_SHORT_CACHE_CONTROL
 from core.models import RevisionConflict
 from events.cohorts import cohort_entry, shared_room_redirect
 from events.lifecycle import is_published
@@ -618,7 +619,7 @@ def qna_qr(request: HttpRequest, event_id: str, slug: str, kind: str) -> HttpRes
             )
         else:
             raise QnaError(404, "not_found", "The QR resource was not found.")
-        response["Cache-Control"] = "public, max-age=300"
+        response["Cache-Control"] = PUBLIC_SHORT_CACHE_CONTROL
         return response
     except (QnaError, RevisionConflict) as error:
         return _json_error(error)

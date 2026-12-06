@@ -33,6 +33,7 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_safe
 
 from core.breadcrumbs import Trail, trail
+from core.cache_policy import PUBLIC_SHORT_CACHE_CONTROL
 from core.home_content import wiki_graph as home_wiki_graph
 from core.runtime_config import get_str_setting
 from core.schema_ids import ALEXEY_PATH, alexey_person_fields
@@ -189,7 +190,7 @@ def permanent_public_redirect(
         return _no_store(HttpResponse("Invalid request.", status=400, content_type="text/plain"))
     query = request.META.get("QUERY_STRING", "") if preserve_query else ""
     response = HttpResponsePermanentRedirect(f"{target}?{query}" if query else target)
-    response["Cache-Control"] = "public, max-age=300"
+    response["Cache-Control"] = PUBLIC_SHORT_CACHE_CONTROL
     return response
 
 
@@ -817,7 +818,7 @@ def event_banner(request: HttpRequest, event_id: str) -> HttpResponse:
         raise Http404
     content_type = config.banner_content_type or "image/png"
     response = HttpResponse(bytes(config.banner_image), content_type=content_type)
-    response["Cache-Control"] = "public, max-age=300"
+    response["Cache-Control"] = PUBLIC_SHORT_CACHE_CONTROL
     return response
 
 
@@ -834,7 +835,7 @@ def podcast_episode_picture(request: HttpRequest, slug: str, route: str) -> Http
     if picture is None or not picture.image:
         raise Http404
     response = HttpResponse(bytes(picture.image), content_type=picture.content_type or "image/png")
-    response["Cache-Control"] = "public, max-age=300"
+    response["Cache-Control"] = PUBLIC_SHORT_CACHE_CONTROL
     return response
 
 
@@ -2049,7 +2050,7 @@ def person_social_image(request: HttpRequest, slug: str) -> HttpResponse:
         portrait=portrait,
     )
     response = HttpResponse(payload, content_type="image/png")
-    response["Cache-Control"] = "public, max-age=300"
+    response["Cache-Control"] = PUBLIC_SHORT_CACHE_CONTROL
     return response
 
 

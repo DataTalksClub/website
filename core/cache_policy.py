@@ -19,6 +19,11 @@ from urllib.parse import parse_qsl
 
 ROUTE_CACHE_POLICY_VERSION = 1
 
+# The short shared TTL a view sets on a public redirect or generated image
+# (OG cards, event banners, QR codes, academy PDFs). The middleware still
+# vetoes it on any request the registry does not classify as shareable.
+PUBLIC_SHORT_CACHE_CONTROL = "public, max-age=300"
+
 # Credential-bearing requests bypass both cache layers. CloudFront keys the
 # public representation by normalized Accept-Encoding, and the origin page
 # cache stores the uncompressed representation.

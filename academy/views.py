@@ -27,6 +27,7 @@ from django.shortcuts import render
 from django.views.decorators.http import require_safe
 
 from content import catalogue
+from core.cache_policy import PUBLIC_SHORT_CACHE_CONTROL
 
 from . import documents, presentation
 from .calendars import calendar_for
@@ -114,7 +115,7 @@ def overview_pdf(request: HttpRequest, name: str, filename: str) -> HttpResponse
     body = held[1]
     response = HttpResponse(body, content_type="application/pdf")
     response["Content-Disposition"] = f'inline; filename="{name}-{filename}"'
-    response["Cache-Control"] = "public, max-age=300"
+    response["Cache-Control"] = PUBLIC_SHORT_CACHE_CONTROL
     response["ETag"] = _etag(body)
     response["X-Content-Type-Options"] = "nosniff"
     if request.META.get("HTTP_IF_NONE_MATCH") == response["ETag"]:
