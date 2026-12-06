@@ -242,6 +242,24 @@ def current_homework_url(course, homeworks) -> str:
     return ""
 
 
+def listed_modules(modules, is_module_curriculum: bool, curriculum_flow) -> tuple:
+    """The modules the progress bar counts: exactly the rows the page lists.
+
+    A module-shaped cohort lists its curriculum flow (each module's terminal
+    homework, then the projects placed in it), which can be fewer rows than
+    the cohort holds -- a module not published yet, a project not placed.
+    Counting the cohort's every row made the bar read "0 of 6" over a list of
+    three (owner audit 2026-12-06).  A table cohort lists every row.
+    """
+
+    if not is_module_curriculum:
+        return modules
+    items = [
+        entry.homework if entry.kind == "module" else entry.project for entry in curriculum_flow
+    ]
+    return tuple(module for module in modules if any(module.item is item for item in items))
+
+
 def course_page_context(data: CoursePageData) -> dict:
     has_completed_course_projects = has_completed_projects(data.projects)
     modules = course_modules(data.homeworks, data.projects)
@@ -310,7 +328,7 @@ def course_page_context(data: CoursePageData) -> dict:
     # The submitted counts are this learner's own, so the bar is only drawn for the
     # signed-in learner whose enrolment produced them.
     context["submission_progress"] = (
-        submission_progress(modules)
+        submission_progress(listed_modules(modules, is_module_curriculum, curriculum_flow))
         if data.user.is_authenticated and user_context["has_enrollment"]
         else None
     )

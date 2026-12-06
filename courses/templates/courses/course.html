@@ -573,6 +573,8 @@
                                       {% if is_authenticated %}
                                         <span class="course-row-note">Already scored</span>
                                       {% endif %}
+                                    {% elif hw.state == 'CL' %}
+                                      {% comment %}A closed row counts down to nothing.{% endcomment %}
                                     {% else %}
                                       <span
                                         class="time-left"
@@ -706,6 +708,11 @@
                         {% if is_authenticated %}
                           <span class="course-row-note">Already scored</span>
                         {% endif %}
+                      {% elif hw.state == 'CL' %}
+                        {% comment %}
+                          A closed row (also a homework not opened yet) shows its date
+                          only: "Closed" beside "2 days left" contradicts itself.
+                        {% endcomment %}
                       {% else %}
                         <span
                           class="time-left"

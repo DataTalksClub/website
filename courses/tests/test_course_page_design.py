@@ -30,6 +30,7 @@ from courses.models import (
     SharedModule,
 )
 from courses.tests.course_view_base import CourseDetailViewTestBase, credentials
+from courses.views.course_page_context import listed_modules
 from courses.views.course_primary_action import cohort_primary_action
 
 
@@ -55,6 +56,28 @@ class CoursePageEditorialContentTests(CourseDetailViewTestBase):
 
     def test_progress_is_absent_when_the_course_has_no_modules(self):
         self.assertIsNone(submission_progress(()))
+
+
+class ListedModulesTests(CourseDetailViewTestBase):
+    """The progress bar counts exactly the rows the page lists."""
+
+    def test_a_module_cohort_counts_only_its_flow(self):
+        class Entry:
+            def __init__(self, kind, item):
+                self.kind = kind
+                self.homework = item if kind == "module" else None
+                self.project = item if kind == "project" else None
+
+        homeworks = list(self.homeworks)
+        modules = course_modules(homeworks, [])
+        flow = [Entry("module", homeworks[0]), Entry("module", homeworks[1])]
+
+        listed = listed_modules(modules, True, flow)
+
+        self.assertEqual([module.item for module in listed], homeworks[:2])
+        self.assertEqual(submission_progress(listed).total, 2)
+        # A table cohort lists, and counts, every row.
+        self.assertEqual(listed_modules(modules, False, ()), modules)
 
 
 class CoursePageRenderTests(CourseDetailViewTestBase):
@@ -129,6 +152,18 @@ class CoursePageRenderTests(CourseDetailViewTestBase):
         self.assertNotContains(response, "Not submitted")
         # Nothing on the page has to be opened to read a deadline or a state.
         self.assertNotIn("<details", page)
+
+    def test_a_closed_row_shows_its_date_without_a_countdown(self):
+        """"Closed" beside "2 days left" contradicts itself (owner audit 2026-12-06)."""
+        self.homework3.state = HomeworkState.CLOSED.value
+        self.homework3.save(update_fields=["state"])
+        self.client.login(**credentials)
+
+        body = self.client.get(self.course_url()).content.decode()
+
+        self.assertNotIn(f'data-deadline="{self.homework3.due_date.isoformat()}"', body)
+        # The open row keeps its countdown, as on the old platform.
+        self.assertIn(f'data-deadline="{self.homework2.due_date.isoformat()}"', body)
 
     def test_assignment_table_columns_have_fixed_widths(self):
         """Every row of the Homework and Projects tables is its own grid.
