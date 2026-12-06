@@ -38,7 +38,7 @@ class RegistrationCanonicalTests(RegistrationCampaignBase):
                         '<link rel="canonical" href="https://datatalks.club/courses/llm-zoomcamp">',
                         count=1,
                     )
-                    self.assertEqual(response.content.count(b'<link rel="canonical"'), 1)
+                    self.assertEqual(response.content.count(b'rel="canonical"'), 1)
                     self.assertNotContains(response, "https://datatalks.club/register/")
                     self.assertNotContains(response, 'href="https://web.dtcdev.click/register/')
                     self.assertEqual(response.headers["X-Robots-Tag"], "noindex, nofollow")
