@@ -247,10 +247,6 @@ def _registration_email_verified(registration: CourseRegistration | None) -> boo
     return is_account_email_verified(registration.user, email)
 
 
-def _registration_share_text(campaign: RegistrationCampaign) -> str:
-    return f"I just registered for {campaign.title} on DataTalks.Club!"
-
-
 def _registration_context(
     request: HttpRequest,
     campaign: RegistrationCampaign,
@@ -309,7 +305,6 @@ def _registration_context(
         "registration_questions": registration_question_fields(form) if form is not None else [],
         "profile_edit_url": profile_form_url(request.get_full_path()),
         "registration_email_verified": _registration_email_verified(registration),
-        "registration_share_text": _registration_share_text(campaign),
         **_cross_sell_context(request, campaign, registration),
     }
 

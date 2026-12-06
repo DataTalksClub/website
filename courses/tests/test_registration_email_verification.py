@@ -116,7 +116,9 @@ class RegistrationConfirmationVerifyEmailScreenTests(RegistrationCampaignBase):
         response = self.client.post(self.campaign_url(), self.blank_optional_logged_in_payload())
 
         self.assertContains(response, "Join the DataTalks.Club Slack")
-        self.assertContains(response, "Tweet about it")
+        # Sharing lives on the cohort page's invite link, not on this screen.
+        self.assertNotContains(response, "Tweet about it")
+        self.assertNotContains(response, "intent/")
         self.assertContains(response, "Subscribe on YouTube")
 
     def test_revisiting_while_still_registered_reflects_current_verification(self):

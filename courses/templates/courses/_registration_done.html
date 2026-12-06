@@ -111,24 +111,6 @@
       </div>
       <div class="list-row registration-next-step-row">
         <div>
-          <p class="registration-next-step-title">Tell people you're in</p>
-          <p class="registration-next-step-description">
-            Share that you signed up for {{ campaign.title }}.
-          </p>
-        </div>
-        <div class="registration-next-step-actions">
-          {% with share_text=registration_share_text|urlencode %}
-            <a
-              class="cta cta-compact cta-secondary interactive-lift"
-              href="https://twitter.com/intent/tweet?text={{ share_text }}"
-              target="_blank"
-              rel="noopener noreferrer"
-            >Tweet about it</a>
-          {% endwith %}
-        </div>
-      </div>
-      <div class="list-row registration-next-step-row">
-        <div>
           <p class="registration-next-step-title">Subscribe on YouTube</p>
           <p class="registration-next-step-description">
             Course videos and live streams land there first.
