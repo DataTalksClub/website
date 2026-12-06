@@ -157,12 +157,22 @@ class ApexCutoverMiddleware:
             # Do not execute an unsafe view before refusing its request.
             apply_security_headers(redirect)
             apply_private_no_store(redirect)
-            redirect["X-Robots-Tag"] = "noindex, nofollow"
+            if not (300 <= redirect.status_code < 400):
+                redirect["X-Robots-Tag"] = "noindex, nofollow"
             return self.frames.process_response(
                 request, self.security.process_response(request, redirect)
             )
         response = self.get_response(request)
-        if host != "datatalks.club" or not getattr(settings, "APEX_CUTOVER_ENABLED", False):
+        if not getattr(settings, "APEX_CUTOVER_ENABLED", False):
+            return response
+        if (
+            host in {"datatalks.club", "courses.datatalks.club"}
+            and 300 <= response.status_code < 400
+        ):
+            if response.has_header("X-Robots-Tag"):
+                del response["X-Robots-Tag"]
+            return response
+        if host != "datatalks.club":
             return response
         view = _matched_view(request)
         if not _public_success(request, response, view):

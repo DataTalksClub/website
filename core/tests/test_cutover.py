@@ -5,6 +5,7 @@ from django.http import HttpResponse
 from django.test import Client, RequestFactory, TestCase, override_settings
 from django.urls import resolve
 
+from courses.models import Cohort, Course
 from website.cutover import ApexCutoverMiddleware, _public_success
 
 
@@ -12,6 +13,7 @@ from website.cutover import ApexCutoverMiddleware, _public_success
     ALLOWED_HOSTS=[
         "datatalks.club",
         "www.datatalks.club",
+        "courses.datatalks.club",
         "dev.datatalks.club",
     ],
     NOINDEX=True,
@@ -190,3 +192,63 @@ class ApexCutoverTests(TestCase):
         self.assertEqual(apex["Cache-Control"], cold["Cache-Control"])
         self.assertEqual(dev["X-Robots-Tag"], "noindex, nofollow")
         self.assertNotIn("s-maxage", dev.get("Cache-Control", ""))
+
+    def test_3xx_redirects_omit_x_robots_tag_on_production_hosts(self):
+        course = Course.objects.create(slug="ml-zoomcamp", title="ML Zoomcamp", visible=True)
+        Cohort.objects.create(
+            course=course, slug="ml-zoomcamp-2026", title="ML Zoomcamp 2026", visible=True
+        )
+        for path in ("/slack.html", "/podwiki/guides/machine-learning-zoomcamp/"):
+            with self.subTest(host="datatalks.club", path=path):
+                response = self.get(path, "datatalks.club")
+                self.assertEqual(response.status_code, 301)
+                self.assertNotIn("X-Robots-Tag", response)
+
+        for path in ("/ml-zoomcamp-2026/", "/register/ml-zoomcamp/"):
+            with self.subTest(host="courses.datatalks.club", path=path):
+                response = self.get(path, "courses.datatalks.club")
+                self.assertEqual(response.status_code, 301)
+                self.assertNotIn("X-Robots-Tag", response)
+
+        www_redirect = self.get("/courses?source=archive", "www.datatalks.club")
+        self.assertEqual(www_redirect.status_code, 301)
+        self.assertNotIn("X-Robots-Tag", www_redirect)
+        www_method = self.client.post(
+            "/courses", {"value": "opaque"}, HTTP_HOST="www.datatalks.club"
+        )
+        self.assertEqual(www_method.status_code, 405)
+        self.assertEqual(www_method["X-Robots-Tag"], "noindex, nofollow")
+        www_sensitive = self.get("/courses?token=opaque", "www.datatalks.club")
+        self.assertEqual(www_sensitive.status_code, 400)
+        self.assertEqual(www_sensitive["X-Robots-Tag"], "noindex, nofollow")
+
+        for status in (301, 302, 307, 308):
+            for host in ("datatalks.club", "courses.datatalks.club"):
+                with self.subTest(host=host, status=status):
+                    request = RequestFactory().get("/old", HTTP_HOST=host, secure=True)
+                    downstream = HttpResponse("", status=status)
+                    downstream["Location"] = "https://datatalks.club/new"
+                    downstream["X-Robots-Tag"] = "noindex, nofollow"
+                    result = ApexCutoverMiddleware(Mock(return_value=downstream))(request)
+                    self.assertNotIn("X-Robots-Tag", result)
+
+        dev_redirect = self.get("/slack.html", "dev.datatalks.club")
+        self.assertEqual(dev_redirect.status_code, 301)
+        self.assertEqual(dev_redirect["X-Robots-Tag"], "noindex, nofollow")
+
+    def test_404_and_cohort_pages_keep_noindex_on_apex(self):
+        course = Course.objects.create(slug="ml-zoomcamp", title="ML Zoomcamp", visible=True)
+        Cohort.objects.create(
+            course=course, slug="ml-zoomcamp-2026", title="ML Zoomcamp 2026", visible=True
+        )
+        apex_404 = self.get("/missing-page", "datatalks.club")
+        self.assertEqual(apex_404.status_code, 404)
+        self.assertEqual(apex_404["X-Robots-Tag"], "noindex, nofollow")
+
+        courses_404 = self.get("/no-such-course", "courses.datatalks.club")
+        self.assertEqual(courses_404.status_code, 404)
+        self.assertEqual(courses_404["X-Robots-Tag"], "noindex, nofollow")
+
+        cohort_page = self.get("/courses/ml-zoomcamp/2026", "datatalks.club")
+        self.assertEqual(cohort_page.status_code, 200)
+        self.assertEqual(cohort_page["X-Robots-Tag"], "noindex, nofollow")
