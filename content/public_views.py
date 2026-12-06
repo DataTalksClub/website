@@ -1246,16 +1246,9 @@ def _quick_account_rate_limited(request: HttpRequest) -> bool:
 def _unique_username(email: str) -> str:
     """``username`` is still a unique column; allauth does not fill it here."""
 
-    import re
-    import secrets
+    from accounts.services.confirmed_accounts import unique_username
 
-    from django.contrib.auth import get_user_model
-
-    base = re.sub(r"[^a-z0-9._-]", "", email.split("@", 1)[0].lower())[:120] or "member"
-    candidate = base
-    while get_user_model().objects.filter(username__iexact=candidate).exists():
-        candidate = f"{base}-{secrets.token_hex(3)}"
-    return candidate
+    return unique_username(email)
 
 
 def _create_verified_account(request: HttpRequest, registration):

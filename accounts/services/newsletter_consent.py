@@ -240,3 +240,53 @@ def registration_asks_newsletter(user) -> bool:
     """Whether a registration form shows the newsletter box to this visitor."""
 
     return not has_newsletter_decision(user)
+
+
+def request_consent_in_flow_mail(user, *, source: str, now=None) -> str:
+    """A ticked box whose confirm link travels in the flow's own email.
+
+    For a flow that already sends the member one email (the survey's "your
+    tree" email) and must not send a second ``newsletter-confirm`` message:
+    an email + password account that already clicked its verification link
+    is active at once, exactly as :func:`record_signup_email_choice`; anyone
+    else is left pending and the caller puts :func:`confirm_url` in its mail.
+    Returns the resulting state.
+    """
+
+    now = now or timezone.now()
+    if email_signup_already_confirmed(user):
+        _activate(user, now, source)
+    else:
+        user.newsletter_subscribed = False
+        user.newsletter_confirmation_sent_at = now
+        user.newsletter_consent_source = source
+        user.newsletter_consent_version = ""
+        user.newsletter_consented_at = None
+    user.save(update_fields=list(_FIELDS))
+    _push_if_active(user)
+    return newsletter_state(user)
+
+
+def confirm_url(user) -> str:
+    """The ``newsletter_confirm`` link for ``user`` (absolute, signed, 7 days)."""
+
+    site = str(settings.COMMUNITY_BASE["SITE_URL"]).rstrip("/")
+    return f"{site}{reverse('newsletter_confirm')}?{urlencode({'token': confirmation_token(user)})}"
+
+
+def activate_confirmed_consent(user, *, source: str, now=None) -> bool:
+    """Activate a consent the caller's own confirmation click just proved.
+
+    The click on a link we emailed to ``user.email`` is the double opt-in
+    (email-verification-and-list-quality.md): the subscription is active and
+    pushed to Relay.  An already-active subscription is left as it is, so a
+    newsletter-only subscriber is never subscribed twice.  Returns whether
+    anything changed.
+    """
+
+    if user.newsletter_subscribed:
+        return False
+    _activate(user, now or timezone.now(), source)
+    user.save(update_fields=list(_FIELDS))
+    _push_if_active(user)
+    return True
