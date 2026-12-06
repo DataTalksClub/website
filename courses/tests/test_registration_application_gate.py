@@ -220,3 +220,64 @@ class RegistrationApplicationGateTests(RegistrationCampaignBase):
 
         self.assertEqual(response.status_code, 200)
         self.assertNotContains(response, "Nebius and Nebius Academy")
+
+
+class ApplicationCampaignOpenCourseBoxTests(RegistrationCampaignBase):
+    """CMP 159e8a4: no "start now" box beside "acceptance is not automatic"."""
+
+    def setUp(self):
+        super().setUp()
+        from django.utils import timezone
+
+        from courses.models import Homework
+
+        Homework.objects.create(
+            course=self.course,
+            title="Homework 1",
+            slug="hw1",
+            due_date=timezone.now() + timezone.timedelta(days=7),
+        )
+
+    def context_for(self, registration=None):
+        from django.contrib.auth.models import AnonymousUser
+        from django.contrib.sessions.backends.db import SessionStore
+        from django.test import RequestFactory
+
+        from courses.views.registration import _registration_context
+
+        request = RequestFactory().get(self.campaign_url())
+        request.user = AnonymousUser()
+        request.session = SessionStore()
+        return _registration_context(request, self.campaign, None, registration)
+
+    def registration(self, status):
+        return CourseRegistration.objects.create(
+            campaign=self.campaign,
+            course=self.course,
+            email="applicant@example.com",
+            status=status,
+        )
+
+    def test_open_course_box_without_an_approval_step(self):
+        self.assertTrue(self.context_for()["course_is_open"])
+
+    def test_application_campaign_hides_the_open_course_box(self):
+        self.campaign.requires_approval = True
+        self.campaign.save(update_fields=["requires_approval"])
+
+        self.assertFalse(self.context_for()["course_is_open"])
+        pending = self.registration(CourseRegistration.Status.PENDING)
+        self.assertFalse(self.context_for(pending)["course_is_open"])
+
+        response = self.client.get(self.campaign_url())
+        self.assertContains(response, "Limited seats")
+        self.assertNotContains(response, "The course is already open.")
+        self.assertNotContains(response, "You can start now")
+
+    def test_approved_applicant_keeps_start_course(self):
+        self.campaign.requires_approval = True
+        self.campaign.save(update_fields=["requires_approval"])
+        approved = self.registration(CourseRegistration.Status.APPROVED)
+
+        self.assertTrue(self.context_for(approved)["course_is_open"])
+

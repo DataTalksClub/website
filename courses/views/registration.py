@@ -261,7 +261,16 @@ def _registration_context(
     video_embed_url = youtube_embed_url(campaign.video_url)
     start_course_url = _start_course_url(campaign)
     country_options = ordered_countries()
-    course_is_open = campaign_course_is_open(campaign)
+    # On an application campaign the "already open, start now" box would
+    # contradict the application box ("acceptance is not automatic"), so it
+    # shows only once the visitor's application is approved (CMP 159e8a4).
+    course_is_open = campaign_course_is_open(campaign) and (
+        not cross_sell.needs_application(campaign)
+        or (
+            registration is not None
+            and registration.status == CourseRegistration.Status.APPROVED
+        )
+    )
     course_starts_on = campaign_course_starts_on(campaign)
     materials_url = ""
     if course_starts_on is not None:
