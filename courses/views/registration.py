@@ -4,7 +4,7 @@ Registration lives on the course page ``/courses/<family>`` in its ``#register``
 section (owner decision 2026-12-06).  This URL
 
 * answers ``GET`` with a 301 to ``/courses/<family>?<same query>#register``
-  when the campaign has a family page (``campaign_family``), after counting a
+  when the campaign has a family page (``hosting_family``), after counting a
   cross-sell link click (``?src=``), so old links and emails keep working;
 * is the action every registration form posts to
   (``courses.views.registration_panel.handle_registration_post``), which
@@ -25,13 +25,14 @@ from django.urls import reverse
 from django.views.decorators.csrf import csrf_exempt
 
 from core.countries import ordered_countries
+from courses.course_page_content import registration_course_hero
 from courses.models.cohort import CourseRegistration, RegistrationCampaign
 from courses.models.homework import Homework
 from courses.models.project import Project
 from courses.registration import youtube_embed_url
 from courses.services import cross_sell
 from courses.services import registration_flow as flow
-from courses.services.registration_campaigns import campaign_family
+from courses.services.registration_campaigns import hosting_family
 from courses.services.registration_counts import public_course_registration_count
 from courses.views.registration_marketing import (
     application_notice_in_copy,
@@ -78,7 +79,7 @@ def _active_registration_campaign(campaign_slug: str) -> RegistrationCampaign:
 def registration_page_path(campaign: RegistrationCampaign) -> str:
     """The page whose ``#register`` section hosts this campaign."""
 
-    family = campaign_family(campaign)
+    family = hosting_family(campaign)
     if family is not None:
         return course_family_url(family)
     return reverse("registration_campaign", args=[campaign.slug])
@@ -88,21 +89,29 @@ def _standalone_context(request: HttpRequest, campaign: RegistrationCampaign) ->
     public_count = public_course_registration_count(campaign)
     panel = registration_panel_context(request, campaign, page_path=request.path)
     start_course_url = panel["registration_start_course_url"]
+    signup_count = public_count.count if public_count is not None else None
+    # On an application campaign the "already open, start now" box would
+    # contradict "acceptance is not automatic": it shows only once the
+    # visitor's application is approved (CMP 159e8a4).
+    course_is_open = campaign_course_is_open(campaign) and (
+        not cross_sell.needs_application(campaign)
+        or (
+            panel["registration"] is not None
+            and panel["registration"].status == CourseRegistration.Status.APPROVED
+        )
+    )
     return {
         **panel,
         "course": campaign.current_course,
-        # On an application campaign the "already open, start now" box would
-        # contradict "acceptance is not automatic": it shows only once the
-        # visitor's application is approved (CMP 159e8a4).
-        "course_is_open": campaign_course_is_open(campaign)
-        and (
-            not cross_sell.needs_application(campaign)
-            or (
-                panel["registration"] is not None
-                and panel["registration"].status == CourseRegistration.Status.APPROVED
-            )
+        "course_is_open": course_is_open,
+        "signup_count": signup_count,
+        "course_hero": registration_course_hero(
+            campaign,
+            signup_count=signup_count,
+            has_course=campaign.current_course is not None,
+            course_is_open=course_is_open,
+            start_course_url=start_course_url,
         ),
-        "signup_count": public_count.count if public_count is not None else None,
         "marketing": registration_marketing(campaign.marketing_markdown, title=campaign.title),
         "application_notice_in_copy": application_notice_in_copy(
             campaign.application_notice, campaign.marketing_markdown
@@ -141,7 +150,7 @@ def registration_campaign_view(request: HttpRequest, campaign_slug: str) -> Http
         return response
 
     cross_sell.remember_click(request, campaign)
-    family = campaign_family(campaign)
+    family = hosting_family(campaign)
     if family is not None:
         target = course_family_url(family)
         query = request.META.get("QUERY_STRING", "")

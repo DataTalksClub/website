@@ -1,0 +1,69 @@
+{% comment %}
+  One course hero for the registration page and the course family page
+  (design review D6.1).  ``hero`` is a courses.course_page_content.CourseHero:
+
+    title / heading_id   the h1 (sr-only under a title card image)
+    image_url            the campaign's title card, drawn instead of the h1
+    lede                 one-line outcome under the h1
+    illustration_slug    the family's drawing beside the copy (family page)
+    pills                edition and application rule, as plain .chip (no mono)
+    count_line           "890 already registered for the 2027 cohort"
+    state_title/_note    the registration page's two-line state
+    state_line           the family page's one-line state ("Starts ... · free")
+
+  ``actions_template`` draws the buttons: the page's own primary action.
+{% endcomment %}
+<div class="registration-hero-body{% if hero.illustration_slug %} course-hero-with-art{% endif %}">
+  <div class="course-hero-copy">
+    {% comment %}
+      A campaign's hero artwork is its title card: it already sets the
+      course name in display type, so with a banner the h1 stays for
+      assistive technology and the outline but is not drawn a second time.
+    {% endcomment %}
+    {% if hero.image_url %}
+      <div class="registration-hero-frame">
+        <img
+          class="registration-hero-image"
+          src="{{ hero.image_url }}"
+          alt=""
+          decoding="async"
+        >
+      </div>
+      <h1 id="{{ hero.heading_id }}" class="sr-only">{{ hero.title }}</h1>
+    {% else %}
+      <h1 id="{{ hero.heading_id }}">{{ hero.title }}</h1>
+    {% endif %}
+    {% if hero.lede %}
+      <p class="course-hero-lede">{{ hero.lede }}</p>
+    {% endif %}
+    {% if hero.pills %}
+      <div class="registration-hero-pills">
+        {% for pill in hero.pills %}
+          <span class="chip">{{ pill }}</span>
+        {% endfor %}
+      </div>
+    {% endif %}
+    {% if hero.count_line %}
+      <p class="registration-count">{{ hero.count_line }}</p>
+    {% endif %}
+    <div class="registration-state">
+      {% if hero.state_title %}
+        <p class="registration-state-title">{{ hero.state_title }}</p>
+      {% endif %}
+      {% if hero.state_note %}
+        <p class="registration-note">{{ hero.state_note }}</p>
+      {% endif %}
+      {% if hero.state_line %}
+        <p class="course-hero-state">{{ hero.state_line }}</p>
+      {% endif %}
+      <div class="registration-hero-actions">
+        {% include actions_template %}
+      </div>
+    </div>
+  </div>
+  {% if hero.illustration_slug %}
+    <div class="course-hero-art" aria-hidden="true">
+      {% include "core/_course_illustration.html" with family_slug=hero.illustration_slug only %}
+    </div>
+  {% endif %}
+</div>

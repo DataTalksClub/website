@@ -2,15 +2,20 @@ import re
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
+from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
 from django.utils import timezone
 
 from content.docs_reader import docs_page
 from content.faq_data import faq_course_for_family_slug, render_faq_answer
+from content.person_chip import PersonChip
+from course_management.mail_payloads import normalized_user_email
 from courses.course_page_content import (
-    CourseSpec,
+    CourseHero,
     course_modules,
+    course_state_line,
+    family_course_sections,
     family_edition_rows,
     family_outcome_stats,
     family_project_cards,
@@ -30,8 +35,9 @@ from courses.models.cohort import (
     Enrollment,
     RegistrationCampaign,
 )
-from courses.models.project import ProjectState
-from courses.models.shared_curriculum import CohortSharedModule, SharedLesson, SharedModule
+from courses.models.homework import Homework
+from courses.models.project import Project, ProjectState
+from courses.models.shared_curriculum import CohortSharedModule, SharedModule
 from courses.models.testimonial import TestimonialPlacement
 from courses.registration_wall import registration_wall_context
 from courses.services.curriculum_flow import build_curriculum_flow
@@ -49,7 +55,14 @@ from courses.views.course_homepage import add_course_homepage_info
 from courses.views.course_homeworks import get_homeworks_for_course
 from courses.views.course_primary_action import cohort_primary_action
 from courses.views.course_projects import get_projects_for_course
+from courses.views.family_primary_action import (
+    cohort_is_running,
+    cohort_words,
+    family_primary_action,
+    upcoming_cohort,
+)
 from courses.views.project_gallery_groups import family_project_submissions
+from courses.views.registration_marketing import registration_marketing
 from courses.views.site_project_gallery import _repository_identity
 from courses.views.url_utils import get_cohort_or_404
 
@@ -376,7 +389,7 @@ FAMILY_FAQ_PREVIEW_LIMIT = 5
 
 #: How many real project submissions the family landing page shows inline
 #: before pointing to the full family project gallery for the rest.
-FAMILY_GALLERY_PREVIEW_LIMIT = 6
+FAMILY_GALLERY_PREVIEW_LIMIT = 4
 
 
 def family_faq_preview(family: Course, *, limit: int = FAMILY_FAQ_PREVIEW_LIMIT) -> tuple:
@@ -440,6 +453,88 @@ def faq_question_without_section_label(question: str, section: str) -> str:
     return remainder[:1].upper() + remainder[1:]
 
 
+def _running_enrollment_cohort(user, family: Course, today) -> Cohort | None:
+    """The reader's newest published cohort of this family that is running now."""
+
+    enrollments = (
+        Enrollment.objects.filter(student=user, course__course=family, course__visible=True)
+        .select_related("course")
+        .order_by("-course__year", "-course__id")
+    )
+    return next(
+        (
+            enrollment.course
+            for enrollment in enrollments
+            if cohort_is_running(enrollment.course, today)
+        ),
+        None,
+    )
+
+
+def _registered_for_family_offer(
+    user,
+    *,
+    campaign: RegistrationCampaign | None,
+    offered_cohort: Cohort | None,
+    cohorts: list[Cohort],
+    today,
+) -> bool:
+    """Whether the reader already holds the registration the family offers.
+
+    An enrollment in the offered cohort counts, and so does a registration in the
+    family's campaign for it: one bound to the offered cohort or to the cohort the
+    campaign promotes (which may be unpublished), or an unbound waiting-list
+    registration.  A campaign outlives its editions and keeps one row per address,
+    so an unbound row only counts when it was made after the family's latest
+    cohort started -- a registration from before that was for that cohort.
+    """
+
+    if (
+        offered_cohort is not None
+        and Enrollment.objects.filter(student=user, course=offered_cohort).exists()
+    ):
+        return True
+    if campaign is None:
+        return False
+    email = normalized_user_email(user)
+    owner = Q(user=user) | Q(email_normalized=email) if email else Q(user=user)
+    rows = CourseRegistration.objects.filter(owner, campaign=campaign)
+    bound_ids = {
+        cohort_id
+        for cohort_id in (
+            offered_cohort.pk if offered_cohort is not None else None,
+            campaign.current_course_id,
+        )
+        if cohort_id is not None
+    }
+    if bound_ids and rows.filter(course_id__in=bound_ids).exists():
+        return True
+    unbound = rows.filter(course__isnull=True)
+    latest_start = max(
+        (
+            cohort.start_date
+            for cohort in cohorts
+            if cohort.start_date is not None and cohort.start_date <= today
+        ),
+        default=None,
+    )
+    if latest_start is not None:
+        unbound = unbound.filter(created_at__date__gte=latest_start)
+    return unbound.exists()
+
+
+def repository_name(label: str) -> str:
+    """The repository's own name from a ``host/owner/name/...`` label.
+
+    A long name has no spaces to wrap at, so a zero-width break after each
+    "-" or "_" lets it wrap there rather than mid-word.
+    """
+
+    parts = [part for part in label.split("/") if part]
+    name = parts[2] if len(parts) >= 3 else parts[-1] if parts else ""
+    return name.replace("-", "-\u200b").replace("_", "_\u200b")
+
+
 def course_family_page_context(family: Course, user) -> dict:
     """Build the family landing context without changing cohort view logic."""
 
@@ -487,16 +582,6 @@ def course_family_page_context(family: Course, user) -> dict:
         syllabus_urls = [
             reverse("shared_module", args=[family.slug, module.slug]) for module in shared_modules
         ]
-        lesson_count = SharedLesson.objects.filter(
-            module__in=shared_modules,
-            published=True,
-            retired_at__isnull=True,
-        ).count()
-        # A lesson count that only repeats the module count ("4 modules · 4
-        # lessons") says nothing; it is named only when modules hold more.
-        syllabus_fact = f"{len(shared_modules)} modules" + (
-            f" · {lesson_count} lessons" if lesson_count > len(shared_modules) else ""
-        )
         # A shared module carries no due date of its own -- it is shared
         # across every cohort of the family -- so the front cohort's own
         # placement (its terminal homework's real due date) stands in for
@@ -521,7 +606,6 @@ def course_family_page_context(family: Course, user) -> dict:
         ]
     else:
         syllabus_units = get_homeworks_for_course(front_cohort, user) if front_cohort else []
-        syllabus_fact = f"{len(syllabus_units)} homeworks" if syllabus_units else ""
         syllabus_urls = [
             reverse(
                 "cohort_homework",
@@ -599,15 +683,9 @@ def course_family_page_context(family: Course, user) -> dict:
             submission.repository_label, submission.repository_url = _repository_identity(
                 submission.github_link
             )
-            # The card names the repository, not the host it lives on.
-            # A repository path has no spaces to wrap at; a zero-width break
-            # after each separator lets a long one wrap at "/" or "_" rather
-            # than mid-word.
-            submission.repository_label = (
-                submission.repository_label.removeprefix("github.com/")
-                .replace("/", "/\u200b")
-                .replace("_", "_\u200b")
-            )
+            # The card names the repository itself -- not the host, the
+            # owner (the byline names the learner) or a /tree/<branch> path.
+            submission.repository_label = repository_name(submission.repository_label)
     # The same family-wide total the outcome strip publishes, written as the
     # journey's stage-3 proof reads it ("1,874 projects"); one count, one
     # queryset, so the two places on the page can never disagree.
@@ -686,25 +764,140 @@ def course_family_page_context(family: Course, user) -> dict:
         else None
     )
     is_authenticated = bool(getattr(user, "is_authenticated", False))
-    enrolled_cohort = None
-    if is_authenticated:
-        enrollment = (
-            Enrollment.objects.filter(
-                student=user,
-                course__course=family,
-                course__visible=True,
+    next_cohort = upcoming_cohort(cohorts, today)
+    # The published cohort a registration is for: the edition the campaign
+    # promotes, else the upcoming edition the family's campaign collects
+    # registrations for.  None with a campaign is an unpublished or
+    # unannounced cohort -- the campaign still registers, as "the next cohort".
+    offered_cohort = registration_cohort or next_cohort
+    wall = registration_wall_context(registration_cohort, user)
+    family_action = family_primary_action(
+        family_slug=family.slug,
+        registration_campaign=registration.campaign,
+        offered_cohort=offered_cohort,
+        registered_for_offer=(
+            is_authenticated
+            and _registered_for_family_offer(
+                user,
+                campaign=registration.campaign,
+                offered_cohort=offered_cohort,
+                cohorts=cohorts,
+                today=today,
             )
-            .select_related("course")
-            .order_by("-course__year", "-course__id")
-            .first()
+        ),
+        running_cohort=(
+            _running_enrollment_cohort(user, family, today) if is_authenticated else None
+        ),
+        registration_wall_blocked=wall["registration_wall_blocked"],
+        enroll_cohort=enroll_cohort,
+        self_paced_cohort=self_paced_cohort,
+        materials_url=materials_url,
+        materials_on_platform=materials_on_platform,
+    )
+    # When the next cohort starts: the upcoming edition, or the edition a
+    # campaign promotes while its start is still ahead.
+    hero_next_cohort = next_cohort or (
+        registration_cohort
+        if registration_cohort is not None
+        and registration_cohort.start_date
+        and registration_cohort.start_date >= today
+        else None
+    )
+    running_front_cohort = (
+        front_cohort
+        if front_cohort is not None
+        and front_cohort.delivery_mode == DeliveryMode.LIVE.value
+        and cohort_is_running(front_cohort, today)
+        else None
+    )
+    state_line = course_state_line(
+        next_cohort=hero_next_cohort,
+        running_cohort=running_front_cohort,
+        duration_weeks=family.catalog_duration_weeks,
+        hours_per_week=family.catalog_hours_per_week,
+    )
+    campaign = registration.campaign
+    approval = bool(
+        (campaign is not None and campaign.requires_approval)
+        or (registration_cohort is not None and registration_cohort.requires_registration_approval)
+    )
+    pills: list[str] = []
+    if campaign is not None:
+        pills.append(
+            f"{offered_cohort.identifier} cohort"
+            if offered_cohort is not None
+            else (campaign.edition_label or "Next cohort")
         )
-        if enrollment is not None:
-            enrolled_cohort = enrollment.course
+        if approval:
+            pills.append("application · limited seats")
+    count_line = ""
+    if campaign is not None and registered:
+        count_line = f"{registered:,} already registered" + (
+            f" for the {offered_cohort.identifier} cohort" if offered_cohort is not None else ""
+        )
+    # The dates section reads the cohort the reader would join, else the one
+    # running now.
+    schedule_cohort = hero_next_cohort or running_front_cohort
+    schedule_items: list[tuple[str, object]] = []
+    if schedule_cohort is not None:
+        # A homework the course team still marks "[DRAFT]" in its title is a
+        # placeholder, not a published deadline.
+        schedule_items = [
+            (homework.title, homework.due_date)
+            for homework in Homework.objects.filter(course=schedule_cohort)
+            .exclude(title__icontains="[draft]")
+            .only("title", "due_date")
+        ] + [
+            (project.title, project.submission_due_date)
+            for project in Project.objects.filter(course=schedule_cohort).only(
+                "title", "submission_due_date"
+            )
+        ]
+    family_tools = tuple(tool.strip() for tool in (family.catalog_tools or ()) if str(tool).strip())
     return {
         "course_family": family,
         "is_authenticated": is_authenticated,
-        "enrolled_cohort": enrolled_cohort,
-        **registration_wall_context(registration_cohort, user),
+        "family_action": family_action,
+        "family_state_line": state_line,
+        # One hero for this page and the registration page
+        # (courses/_course_hero.html, design review D6.1).
+        "family_hero": CourseHero(
+            title=family.title,
+            heading_id="family-heading",
+            lede=family_lede(family),
+            illustration_slug=family.slug,
+            pills=tuple(pills),
+            count_line=count_line,
+            state_line=state_line,
+        ),
+        # The intro, dates and program in the campaign's section shape:
+        # campaign copy where it has them, family and cohort records otherwise.
+        "family_marketing": family_course_sections(
+            campaign_marketing=(
+                registration_marketing(campaign.marketing_markdown, title=campaign.title)
+                if campaign is not None and campaign.marketing_markdown.strip()
+                else None
+            ),
+            overview=overview,
+            schedule_cohort=schedule_cohort,
+            schedule_items=schedule_items,
+            syllabus_rows=syllabus_rows,
+            tools=family_tools,
+        ),
+        "family_instructors": tuple(
+            PersonChip(
+                name=str(instructor.get("name", "")).strip(),
+                public_path=str(instructor.get("url", "") or "").strip(),
+                image_path="",
+                media_available=False,
+            )
+            for instructor in (family.instructors or ())
+            if isinstance(instructor, dict) and str(instructor.get("name", "")).strip()
+        ),
+        "family_next_cohort": hero_next_cohort,
+        "family_offered_cohort": offered_cohort,
+        "family_register_label": f"Register for {cohort_words(offered_cohort)}",
+        **wall,
         "cohorts": cohorts,
         "cohort_editions": editions,
         "current_edition_row": current_edition_row,
@@ -734,7 +927,6 @@ def course_family_page_context(family: Course, user) -> dict:
         "family_docs_path": family_docs_path(family),
         "family_starting_point": family.starting_point.strip(),
         "family_prerequisites": family.prerequisites.strip(),
-        "family_weekly_commitment": family.weekly_commitment.strip(),
         "family_transformation": transformation,
         "family_overview": overview,
         "front_cohort": front_cohort,
@@ -745,22 +937,8 @@ def course_family_page_context(family: Course, user) -> dict:
         "family_submissions_fact": submissions_fact,
         "family_project_brief": project_brief,
         "family_project_summary": family.project_summary.strip(),
-        "family_tools": tuple(
-            tool.strip() for tool in (family.catalog_tools or ()) if str(tool).strip()
-        ),
+        "family_tools": family_tools,
         "certificate_cohort": certificate_cohort,
-        "syllabus_fact": syllabus_fact,
-        "family_facts": family_hero_facts(
-            registration_cohort=registration_cohort,
-            format_label=family_format_label(
-                family,
-                cohorts=[edition.cohort for edition in editions],
-                registration_cohort=registration_cohort,
-                today=today,
-            ),
-            syllabus_fact=syllabus_fact,
-            weekly_commitment=family.weekly_commitment.strip(),
-        ),
         "family_first_module": first_module_row if materials_on_platform else None,
         "syllabus_has_brief": any(row.brief_url for row in syllabus_rows),
         # The landing ends on its own closing action; the site-wide Academy
@@ -788,9 +966,8 @@ def family_format_label(
 ) -> str:
     """How a family runs, in words: "Live cohort or self-paced", "Self-paced".
 
-    One reading for every surface that states it -- the family hero's Format
-    fact and the ``/courses`` catalogue card's facts line -- so the two cannot
-    disagree.  A family is *live* when it runs cohorts: its newest edition is
+    The ``/courses`` catalogue card's facts line reads it here, the one place
+    the format is decided.  A family is *live* when it runs cohorts: its newest edition is
     delivered live, or a cohort is open for registration or under way.  Between
     two cohorts a live family still says so -- the gap does not make it a
     self-paced course.  A family whose newest edition is the self-paced one
@@ -835,40 +1012,6 @@ def family_format_label(
         words for words, present in (("live cohort", live), ("self-paced", self_paced)) if present
     ]
     return " or ".join(formats).capitalize()
-
-
-def family_hero_facts(
-    *,
-    registration_cohort,
-    format_label: str,
-    syllabus_fact: str,
-    weekly_commitment: str,
-) -> tuple[CourseSpec, ...]:
-    """The facts at the foot of the family hero, only from data the family has.
-
-    The same label-over-value strip an Academy program closes its title block
-    with: when the next cohort starts, how the course runs, how big the
-    syllabus is and the weekly time it asks.  A fact the records cannot back
-    is left out rather than guessed.
-    """
-
-    facts: list[CourseSpec] = []
-    if format_label or syllabus_fact:
-        facts.append(CourseSpec("Cost", "Free"))
-    if registration_cohort is not None and registration_cohort.start_date:
-        facts.append(
-            CourseSpec(
-                "Next cohort",
-                registration_cohort.start_date.strftime("%b %-d, %Y"),
-            )
-        )
-    if format_label:
-        facts.append(CourseSpec("Format", format_label))
-    if syllabus_fact:
-        facts.append(CourseSpec("Syllabus", syllabus_fact))
-    if weekly_commitment:
-        facts.append(CourseSpec("Time", weekly_commitment))
-    return tuple(facts)
 
 
 def visible_course_editions_for_family(family: Course) -> list[Cohort]:

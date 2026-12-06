@@ -53,7 +53,7 @@ COURSE_PREREQUISITES = (
     "No diffusion theory required. "
     "Prior LLM or MLOps course experience helps, not required."
 )
-WEEKLY_COMMITMENT = "4 weeks, about 8-10 hours per week. Free."
+WEEKLY_COMMITMENT = "8–10 hours a week"
 
 APPLICATION_NOTICE = (
     "4 weeks over 5 calendar weeks (~8-10 h/week), free and open-source. "

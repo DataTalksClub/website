@@ -14,6 +14,9 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
+from django.utils.html import format_html, linebreaks
+from django.utils.safestring import mark_safe
+
 
 @dataclass(frozen=True, slots=True)
 class CourseSpec:
@@ -243,8 +246,37 @@ GROUPED_PROJECT_FALLBACK_TITLE = "Project"
 _PARENTHETICAL_ATTEMPT = re.compile(r"\s*\([^)]*\battempt\b[^)]*\)", re.IGNORECASE)
 
 
+_MARKDOWN_HEADING = re.compile(r"^\s*#{1,6}\s")
+_MARKDOWN_IMAGE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
+_MARKDOWN_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+_MARKDOWN_LINE_MARKER = re.compile(r"^\s*(?:>+|[-*+]|\d+[.)])\s+", re.MULTILINE)
+_MARKDOWN_EMPHASIS = re.compile(r"(\*\*|__|\*|`)")
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s")
+
+
+def plain_summary(text: str, *, first_sentence: bool = False) -> str:
+    """A one-line summary as plain text: Markdown never reaches a template.
+
+    Text that opens with a heading is a document body, not a summary, so it
+    yields nothing.  Otherwise links keep their words, images, quote and list
+    markers and emphasis go, and whitespace collapses; ``first_sentence``
+    keeps only the opening sentence.
+    """
+
+    if not text or _MARKDOWN_HEADING.match(text):
+        return ""
+    plain = _MARKDOWN_IMAGE.sub("", text)
+    plain = _MARKDOWN_LINK.sub(r"\1", plain)
+    plain = _MARKDOWN_LINE_MARKER.sub("", plain)
+    plain = _MARKDOWN_EMPHASIS.sub("", plain)
+    plain = re.sub(r"\s+", " ", plain).strip()
+    if first_sentence:
+        plain = _SENTENCE_END.split(plain, maxsplit=1)[0]
+    return plain
+
+
 def _usable_summary(text: str) -> str:
-    summary = (text or "").strip()
+    summary = plain_summary((text or "").strip())
     if not summary or _BARE_URL.match(summary):
         return ""
     return summary
@@ -294,7 +326,11 @@ def _project_group_row(projects: list, urls: list[str]) -> FamilySyllabusRow:
     first = projects[0]
     base = project_base_title(first.title)
     description = (getattr(first, "description", "") or "").strip()
-    summary = _usable_summary(_PARENTHETICAL_ATTEMPT.sub("", description))
+    # A project's description is often its whole brief in Markdown; the row
+    # shows one plain sentence of it, or nothing when it is a document.
+    summary = _usable_summary(
+        plain_summary(_PARENTHETICAL_ATTEMPT.sub("", description), first_sentence=True)
+    )
     if len(summary.split()) < 2:
         # A one-word placeholder ("TBA") says nothing about the project.
         summary = ""
@@ -503,3 +539,242 @@ def family_outcome_stats(
         noun = "graduate" if certificate_count == 1 else "graduates"
         stats.append(FamilyOutcomeStat(f"{certificate_count:,}", noun))
     return tuple(stats)
+
+
+def course_state_line(
+    *,
+    next_cohort=None,
+    running_cohort=None,
+    duration_weeks: int | None = None,
+    hours_per_week: str = "",
+) -> str:
+    """The hero's one state line: "Starts Jan 18, 2027 · 17 weeks · 10–15 h/week · free".
+
+    It replaces a grid of labelled facts (design review D3): when the next
+    cohort starts (or, while one runs, when it ends), how long a cohort is,
+    the weekly time and the price.  Each part is said only when a record backs
+    it: the length is the cohort's own start-to-end span (the curated catalogue
+    length only when the cohort has no end date), the hours the catalogue
+    facet -- never the free-text ``weekly_commitment`` prose.
+    """
+
+    parts: list[str] = []
+    if next_cohort is not None and next_cohort.start_date:
+        parts.append(f"Starts {next_cohort.start_date.strftime('%b %-d, %Y')}")
+    elif running_cohort is not None and running_cohort.end_date:
+        parts.append(f"Running now · ends {running_cohort.end_date.strftime('%b %-d, %Y')}")
+    # The cohort's own dates are its length; the catalogue's curated typical
+    # length only stands in when the cohort has no end date.
+    cohort = next_cohort if next_cohort is not None else running_cohort
+    if cohort is not None and cohort.start_date and cohort.end_date:
+        duration_weeks = max(1, round((cohort.end_date - cohort.start_date).days / 7))
+    if duration_weeks:
+        parts.append(f"{duration_weeks} week{'' if duration_weeks == 1 else 's'}")
+    hours = (hours_per_week or "").strip()
+    if hours:
+        parts.append(f"{hours} h/week")
+    parts.append("free")
+    return " · ".join(parts)
+
+
+@dataclass(frozen=True, slots=True)
+class CourseHero:
+    """What courses/_course_hero.html draws, for either page that uses it."""
+
+    title: str
+    heading_id: str
+    image_url: str = ""
+    lede: str = ""
+    illustration_slug: str = ""
+    pills: tuple[str, ...] = ()
+    count_line: str = ""
+    state_title: str = ""
+    state_note: str = ""
+    state_line: str = ""
+
+
+def registration_course_hero(
+    campaign,
+    *,
+    signup_count: int | None,
+    has_course: bool,
+    course_is_open: bool,
+    start_course_url: str,
+) -> CourseHero:
+    """The registration page's hero: title card, pills, count and two-line state."""
+
+    pills = [campaign.edition_label or "Next edition"]
+    if campaign.requires_approval:
+        pills.append("application · limited seats")
+    count_line = ""
+    if signup_count:
+        count_line = f"{signup_count} already registered" + (
+            f" for {campaign.edition_label}" if campaign.edition_label else ""
+        )
+    if course_is_open and start_course_url:
+        state = (
+            "The course is already open.",
+            "You can start now, and register if you want to receive course updates.",
+        )
+    elif has_course and start_course_url:
+        state = (
+            "Registration is open.",
+            "We will send course updates by email when the edition starts.",
+        )
+    else:
+        state = (
+            "Register for the next edition.",
+            "We will let you know when the next cohort is announced.",
+        )
+    return CourseHero(
+        title=campaign.title,
+        heading_id="registration-heading",
+        image_url=campaign.hero_image_url or "",
+        pills=tuple(pills),
+        count_line=count_line,
+        state_title=state[0],
+        state_note=state[1],
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class CourseSectionRow:
+    """One schedule or program row: a label/title beside its value/body."""
+
+    label: Any
+    value: Any
+
+
+@dataclass(frozen=True, slots=True)
+class CourseSection:
+    """One section of courses/_course_sections.html, whatever its source.
+
+    The same shape ``courses.views.registration_marketing`` gives a campaign's
+    copy (``heading``, ``slug``, ``kind`` of "schedule" / "features" / "prose",
+    ``rows`` or ``html``), plus an optional ``subline`` under the heading.
+    """
+
+    heading: str
+    slug: str
+    kind: str
+    html: Any = ""
+    rows: tuple[CourseSectionRow, ...] = ()
+    subline: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class CourseSections:
+    intro_html: Any
+    sections: tuple[CourseSection, ...]
+
+    def __bool__(self) -> bool:
+        return bool(str(self.intro_html).strip()) or bool(self.sections)
+
+
+def _schedule_date(value) -> str:
+    return value.strftime("%a %-d %b %Y")
+
+
+def family_course_sections(
+    *,
+    campaign_marketing=None,
+    overview: str = "",
+    schedule_cohort=None,
+    schedule_items: list[tuple[str, Any]] | None = None,
+    syllabus_rows: tuple[FamilySyllabusRow, ...] = (),
+    tools: tuple[str, ...] = (),
+) -> CourseSections:
+    """The family page's intro, dates and program, in the campaign section shape.
+
+    Design review D6.2: one section shape for both sources.  The campaign's copy
+    supplies what it has -- its intro, a dated schedule, a program of titled
+    rows -- and the family and cohort records fill in what it lacks: the
+    family overview as the intro, the cohort's start, deadlines and end as the
+    dates, one program step per module (the project last, with its brief).
+    Every other campaign section (who it is for, instructors, ...) is the
+    family page's own chapter, so it is not repeated here.  Anything empty is
+    left out.
+    """
+
+    intro_html = ""
+    campaign_schedule = campaign_features = None
+    if campaign_marketing is not None:
+        intro_html = campaign_marketing.intro_html
+        for section in campaign_marketing.sections:
+            if section.kind == "schedule" and campaign_schedule is None:
+                campaign_schedule = section
+            elif section.kind == "features" and campaign_features is None:
+                campaign_features = section
+    if not str(intro_html).strip() and overview.strip():
+        # linebreaks escapes the text itself (autoescape=True), so its result
+        # is safe to mark as such.
+        intro_html = mark_safe(linebreaks(overview.strip(), autoescape=True))  # noqa: S308
+
+    sections: list[CourseSection] = []
+    if campaign_schedule is not None:
+        sections.append(
+            CourseSection(
+                heading=campaign_schedule.heading,
+                slug=campaign_schedule.slug,
+                kind="schedule",
+                rows=tuple(
+                    CourseSectionRow(row.label, row.value) for row in campaign_schedule.rows
+                ),
+            )
+        )
+    elif schedule_cohort is not None and schedule_cohort.start_date:
+        dated = [("Course starts", schedule_cohort.start_date)]
+        dated += sorted(
+            ((label, when) for label, when in (schedule_items or []) if when),
+            key=lambda item: item[1] if isinstance(item[1], date) else item[1].date(),
+        )
+        if schedule_cohort.end_date:
+            dated.append(("Course ends", schedule_cohort.end_date))
+        sections.append(
+            CourseSection(
+                heading=f"Dates ({schedule_cohort.identifier} cohort)",
+                slug="course-dates",
+                kind="schedule",
+                rows=tuple(CourseSectionRow(label, _schedule_date(when)) for label, when in dated),
+            )
+        )
+
+    tools_line = ", ".join(tools)
+    if campaign_features is not None:
+        sections.append(
+            CourseSection(
+                heading=campaign_features.heading,
+                slug=campaign_features.slug,
+                kind="features",
+                rows=tuple(
+                    CourseSectionRow(row.label, row.value) for row in campaign_features.rows
+                ),
+                subline=tools_line,
+            )
+        )
+    elif syllabus_rows:
+        program = []
+        for row in syllabus_rows:
+            # A public overview: no links into a cohort's LMS pages.
+            label = row.title
+            if row.brief_url:
+                value = format_html(
+                    '{} <a class="band-link" href="{}" target="_blank" '
+                    'rel="noopener noreferrer">Read the project brief →'
+                    '<span class="sr-only"> (opens in a new tab)</span></a>',
+                    row.summary,
+                    row.brief_url,
+                )
+            else:
+                value = row.summary
+            program.append(CourseSectionRow(label, value))
+        sections.append(
+            CourseSection(
+                heading="Program",
+                slug="course-program",
+                kind="features",
+                rows=tuple(program),
+                subline=tools_line,
+            )
+        )
+    return CourseSections(intro_html=intro_html, sections=tuple(sections))

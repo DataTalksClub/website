@@ -1,10 +1,247 @@
 {% comment %}
-  The registration section's stylesheet: the panel card, its form fields,
-  consent rows, accessible error summary, the done state.  Both pages that
-  host the section (the course page and the standalone campaign page) carry
-  it inline in their page_styles block, like `_certificate_styles.html`.
-  Callers must include it inside a page_styles block.
+  The registration page's stylesheet, shared by every page that draws a
+  course hero, its sections or the registration panel (courses/register.html
+  and the course family page).  Included inside the page's own
+  page_styles block, the same pattern as courses/_certificate_styles.html.
 {% endcomment %}
+      /* ------------------------------------------------------------------ *
+       * Registration campaign page, design system (issue #179).  This is the one
+       * registration form the site owns — mockup 6b draws the same form on
+       * the course page, and the rebuilt course page deliberately links here
+       * instead of growing a second copy of a mutation surface.  Like every
+       * page in the system it carries its complete stylesheet inline and
+       * loads no external CSS, so the copied platform's widget and combobox
+       * class names are given the system's treatment here.
+       *
+       * Nothing about the registration behaviour moved with the design: the
+       * POST target and CSRF token, every field name and widget, the
+       * accessible error summary and per-field help/error relationships, the
+       * country combobox hooks (data-country-combobox-input,
+       * data-country-combobox-panel, country-options-json), the submit
+       * button's data-registration-submit/data-busy-label contract and the
+       * already-registered state are exactly what
+       * courses/views/registration.py already rendered.
+       * ------------------------------------------------------------------ */
+
+      :root {
+        --page: var(--lavender);
+      }
+
+      /* ------------------------------------------------------------------ *
+       * Registration rules.
+       * ------------------------------------------------------------------ */
+
+      .registration-hero .breadcrumbs {
+        margin-bottom: var(--space-eyebrow);
+        margin-top: calc(var(--space-3) * -1);
+      }
+
+      /* One rhythm for every section: the dashed seam and a band-head, the
+         same chapter frame the course family landing uses. */
+      .registration-section + .registration-section {
+        border-top: var(--seam);
+        margin-top: var(--space-section);
+        padding-top: var(--space-section);
+      }
+
+      .registration-section .band-head {
+        margin-bottom: var(--space-head);
+      }
+
+      .registration-section h2 {
+        letter-spacing: -0.02em;
+        scroll-margin-top: 1.5rem;
+      }
+
+      /* The campaign's own artwork, bounded by the column and keeping its
+         intrinsic proportions: no crop, so a hero that arrives at any size
+         still fits a phone without widening the page.  The system's frame is
+         drawn by the wrapper rather than by the image, so the image's own box
+         stays exactly the shape the file is. */
+      .registration-hero-frame {
+        border: var(--border-soft);
+        border-radius: var(--radius-media);
+        margin-bottom: var(--space-5);
+        overflow: hidden;
+      }
+
+      .registration-hero-image {
+        display: block;
+        height: auto;
+        max-width: 100%;
+        width: 100%;
+      }
+
+      .registration-hero h1 {
+        font-size: clamp(2.1rem, 4.9vw, 3.4rem);
+        letter-spacing: -0.03em;
+        margin-top: var(--space-eyebrow);
+        max-width: 22ch;
+        text-wrap: balance;
+      }
+
+      /* The edition, the application rule and the live count as status
+         pills: facts, set as the site sets facts, not as a mono caption. */
+      .registration-hero-pills {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-2);
+        margin-top: var(--space-4);
+      }
+
+      .registration-count {
+        color: var(--ink);
+        font-variant-numeric: tabular-nums;
+        font-weight: 700;
+        margin-top: var(--space-3);
+      }
+
+      .registration-state {
+        display: grid;
+        gap: var(--space-2);
+        justify-items: start;
+        margin-top: var(--space-5);
+      }
+
+      /* The state line is a statement, not a section, so it keeps the weight
+         it had rather than becoming a heading in the page's outline. */
+      .registration-state-title {
+        color: var(--ink);
+        font-size: 1.05rem;
+        font-weight: 800;
+      }
+
+      .registration-note {
+        color: var(--body-text);
+        font-size: 0.95rem;
+        /* The note prints an email address, and an address is one long
+           unbreakable token: at WCAG 1.4.12's letter and word spacing the
+           synthetic addresses pushed the card, the band and the page 25 CSS px
+           sideways at 320px, so the token wraps inside the measure instead. */
+        overflow-wrap: anywhere;
+      }
+
+      .registration-hero-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-3);
+        margin-top: var(--space-head);
+      }
+
+      /* The course family page draws the same hero with its lede, its one
+         state line and the family drawing beside the copy (dropped on a
+         phone, as the homepage hero drops its own). */
+      .course-hero-lede {
+        color: var(--body-text);
+        font-size: clamp(0.95rem, 1.5vw, 1.05rem);
+        line-height: 1.6;
+        margin-top: var(--space-stack);
+        max-width: var(--measure);
+      }
+
+      .course-hero-state {
+        color: var(--ink);
+        font-weight: 700;
+      }
+
+      .course-hero-with-art {
+        align-items: center;
+        display: grid;
+        gap: var(--space-5) var(--space-6);
+      }
+
+      .course-hero-with-art > * {
+        min-width: 0;
+      }
+
+      .course-hero-art {
+        display: none;
+      }
+
+      @media (min-width: 48rem) {
+        .course-hero-with-art {
+          grid-template-columns: minmax(0, 1fr) 12rem;
+        }
+
+        .course-hero-art {
+          aspect-ratio: 1;
+          display: block;
+          justify-self: end;
+          max-width: 12rem;
+          width: 100%;
+        }
+
+        .course-hero-art .doodle {
+          height: 100%;
+          object-fit: contain;
+        }
+      }
+
+      /* --- the campaign copy, shaped into sections ----------------------- */
+
+      .registration-intro-copy {
+        font-size: 1.05rem;
+        line-height: 1.7;
+        max-width: var(--measure);
+      }
+
+      /* The copy's pull question: the system's quote card, not a rule. */
+      .registration-intro-copy blockquote {
+        background: var(--card);
+        border: var(--border-soft);
+        border-radius: var(--radius-media);
+        color: var(--ink);
+        font-size: 1.1rem;
+        font-style: italic;
+        font-weight: 600;
+        line-height: 1.55;
+        margin: var(--space-5) 0;
+        padding: var(--space-4) var(--space-5);
+      }
+
+      .registration-intro-copy blockquote p {
+        margin: 0;
+      }
+
+      .registration-schedule-row {
+        --row-cols: minmax(0, 15rem) minmax(0, 1fr);
+        align-items: baseline;
+      }
+
+      .registration-schedule dt {
+        color: var(--ink);
+        font-weight: 700;
+      }
+
+      .registration-schedule dd {
+        color: var(--body-text);
+        font-size: 0.88rem;
+        margin: 0;
+      }
+
+      /* Artwork inside the copy (a roadmap, a project diagram) carries its own
+         drawn frame, so it is not boxed a second time: it simply takes the
+         column, rounded like the system's cards. */
+      .registration-prose img {
+        border: 0;
+        border-radius: var(--radius-media);
+        display: block;
+        height: auto;
+        max-width: 100%;
+      }
+
+      .registration-prose {
+        max-width: none;
+      }
+
+      .registration-prose > :not(:has(img)) {
+        max-width: var(--measure);
+      }
+
+      .registration-application {
+        margin-bottom: var(--space-5);
+      }
+
       /* The form itself: one card filling the page's column.  The campaign's
          marketing copy is rendered markdown, so it is set in the shared prose
          primitive rather than in a second body style of this page's own. */
@@ -211,14 +448,8 @@
         padding-bottom: var(--space-4);
       }
 
-      .registration-gate-actions {
-        display: flex;
-        flex-wrap: wrap;
-        gap: var(--space-3);
-      }
-
-      /* The gate's sign-in provider stack (production, where the providers
-         create the account): the entrance pages' one-decision column. */
+      /* The new visitor's provider stack: the entrance pages' one-decision
+         column. */
       .registration-provider-choices {
         display: grid;
         gap: var(--space-3);
@@ -250,17 +481,6 @@
         padding-top: var(--space-5);
       }
 
-      /* The page's script disables the button until the form is valid, exactly
-         as the adopted page did; the state is drawn on the attention surface
-         (--olive on --sand) rather than by dimming the green. */
-      .registration-submit-button[disabled] {
-        background: var(--sand);
-        border-color: var(--line-soft);
-        box-shadow: none;
-        color: var(--olive);
-        cursor: not-allowed;
-      }
-
       .registration-submitted {
         margin: 0;
       }
@@ -269,24 +489,24 @@
         font-size: 1.15rem;
       }
 
-      /* The state line is a statement, not a section, so it keeps the weight
-         it had rather than becoming a heading in the page's outline. */
-      .registration-state-title {
-        color: var(--ink);
-        font-size: 1.05rem;
-        font-weight: 800;
+      @media (max-width: 47.99rem) {
+        /* Reshape on a phone: the panel gives up its inset and both the login
+           link and the submit button take the full width. */
+        .registration-panel {
+          padding: var(--space-4);
+        }
+
+        .registration-actions .cta {
+          width: 100%;
+        }
+
+        .registration-hero-actions .cta {
+          justify-content: center;
+          width: 100%;
+        }
       }
 
-      .registration-note {
-        color: var(--body-text);
-        font-size: 0.95rem;
-        /* The note prints an email address, and an address is one long
-           unbreakable token: at WCAG 1.4.12's letter and word spacing the
-           synthetic addresses pushed the card, the band and the page 25 CSS px
-           sideways at 320px, so the token wraps inside the measure instead. */
-        overflow-wrap: anywhere;
-      }
-
+      /* The course-page registration flow's additions (owner decision 2026-12-06). */
       /* The application callout, the state sentence and the notes. */
       .registration-application {
         margin-bottom: var(--space-5);

@@ -367,3 +367,28 @@ class ProjectAttemptGroupingTests(SimpleTestCase):
         self.assertEqual(row.brief_url, "https://github.com/example/course/blob/main/project.md")
         # Nothing but attempt words: the row is simply the project.
         self.assertEqual(row.title, "Project")
+
+    def test_a_markdown_brief_is_never_printed_as_the_summary(self):
+        # Review A6 (2026-12): the DE project row printed its whole Markdown
+        # brief ("## Course Project ... ### Submitting ... [here](...)").
+        document = "## Course Project\n\n### Submitting\n\nSee [here](../../projects/README.md)."
+        prose = (
+            "Build an **end-to-end** pipeline, see [the brief](../projects/README.md). "
+            "Then submit it.\n\n> Peer review follows."
+        )
+        for description, summary in (
+            (document, ""),
+            (prose, "Build an end-to-end pipeline, see the brief."),
+        ):
+            with self.subTest(description=description[:20]):
+                projects = [
+                    self._project(
+                        "Project", date(2026, 3, 30), date(2026, 4, 8), description=description
+                    )
+                ]
+
+                merged = merge_syllabus_rows_with_projects(self._units(), [None], projects, ["/p"])
+
+                self.assertEqual(merged[1].summary, summary)
+                self.assertNotIn("#", merged[1].summary)
+                self.assertNotIn("](", merged[1].summary)

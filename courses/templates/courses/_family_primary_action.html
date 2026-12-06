@@ -1,35 +1,41 @@
 {% comment %}
   The course family landing's one goal, drawn identically in the hero and the
-  closing panel: the label says exactly where the button goes.
+  closing panel from the one decision courses/views/family_primary_action.py
+  makes: the label says exactly where the button goes.
 
-  An open registration is the goal while it exists (the application form when
-  the cohort is approval-gated).  Without a campaign but with a cohort to join,
-  registering is enrolling in it (the learner-profile gate runs first).
-  Otherwise, the strongest start-now route
-  the data has: the self-paced edition, the first module on the platform, or
-  the course repository for a family whose curriculum was never imported.
+  The upcoming cohort drives it, never a finished one: registered for it, the
+  reader sees that state with the materials one secondary click away; enrolled
+  in a running cohort, they continue; otherwise they register (or apply, behind
+  an approval wall).  Any sign-up action keeps a start-now route beside it.
 {% endcomment %}
-{% if enrolled_cohort %}
-  {% url 'cohort' course_family.slug enrolled_cohort.identifier as family_action_url %}
-  {% include "core/_button.html" with href=family_action_url label="Continue in the "|add:enrolled_cohort.identifier|add:" cohort" variant="primary" %}
-{% elif registration_wall_blocked %}
-  {% if registration_wall_status != "pending" and registration_wall_status != "rejected" %}
-    {% include "core/_button.html" with href=family_registration_href label="Apply for this course" variant="primary" %}
+{% with action=family_action %}
+  {% if action.kind == "registered" %}
+    <p class="family-action-status" role="status">
+      <span class="status-dot" aria-hidden="true"></span>
+      {{ action.status }}
+    </p>
+    {% if materials_url %}
+      {% if materials_on_platform %}
+        {% include "core/_button.html" with href=materials_url label="Course materials" variant="secondary" %}
+      {% else %}
+        {% include "core/_button.html" with href=materials_url label="Course materials" variant="secondary" target="_blank" rel="noopener noreferrer" %}
+      {% endif %}
+    {% endif %}
+  {% elif action.kind == "approval" %}
+    {% if registration_wall_status != "pending" and registration_wall_status != "rejected" %}
+      {% include "core/_button.html" with href=family_registration_href label="Apply for this course" variant="primary" %}
+    {% endif %}
+  {% elif action %}
+    {% include "core/_button.html" with href=action.href label=action.label variant="primary" target=action.target rel=action.rel %}
   {% endif %}
-{% elif family_registration %}
-  {% if registration_cohort %}
-    {% include "core/_button.html" with href=family_registration_href label="Register for the "|add:registration_cohort.identifier|add:" cohort" variant="primary" %}
-  {% else %}
-    {% include "core/_button.html" with href=family_registration_href label="Register interest" variant="primary" %}
+  {% if action.asks_to_sign_up %}
+    {% if self_paced_cohort %}
+      {% url 'cohort' course_family.slug self_paced_cohort.identifier as family_self_paced_url %}
+      {% include "core/_button.html" with href=family_self_paced_url label="Start self-paced now" variant="secondary" %}
+    {% elif materials_on_platform %}
+      {% include "core/_button.html" with href=materials_url label="Start module 1" variant="secondary" %}
+    {% elif materials_url %}
+      {% include "core/_button.html" with href=materials_url label="Open on GitHub" variant="secondary" target="_blank" rel="noopener noreferrer" %}
+    {% endif %}
   {% endif %}
-{% elif enroll_cohort %}
-  {% url 'cohort_enrollment' course_family.slug enroll_cohort.identifier as family_action_url %}
-  {% include "core/_button.html" with href=family_action_url label="Register for the course" variant="primary" %}
-{% elif self_paced_cohort %}
-  {% url 'cohort' course_family.slug self_paced_cohort.identifier as family_action_url %}
-  {% include "core/_button.html" with href=family_action_url label="Start the self-paced course" variant="primary" %}
-{% elif materials_on_platform %}
-  {% include "core/_button.html" with href=materials_url label="Start module 1" variant="primary" %}
-{% elif materials_url %}
-  {% include "core/_button.html" with href=materials_url label="Open the course on GitHub" variant="primary" target="_blank" rel="noopener noreferrer" %}
-{% endif %}
+{% endwith %}

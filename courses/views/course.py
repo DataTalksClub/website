@@ -1,6 +1,9 @@
+import dataclasses
+
 from django.conf import settings
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import render
+from django.urls import reverse
 
 from courses.views.course_page_context import (
     course_family_page_context,
@@ -77,6 +80,11 @@ def course_family_view(request: HttpRequest, course_slug: str) -> HttpResponse:
         context.update(registration_panel_context(request, campaign, page_path=request.path))
         context["registration_section"] = True
         context["family_registration_href"] = "#register"
+        # The primary action's own register link jumps to the section too.
+        campaign_url = reverse("registration_campaign", args=[campaign.slug])
+        action = context.get("family_action")
+        if action is not None and getattr(action, "href", "") == campaign_url:
+            context["family_action"] = dataclasses.replace(action, href="#register")
     return render(
         request,
         "courses/course_family.html",

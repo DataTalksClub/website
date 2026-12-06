@@ -42,12 +42,8 @@ class SharedSubmissionPrimitiveTests(SimpleTestCase):
     def test_callout_include_preserves_tones_and_accessible_roles(self) -> None:
         template = get_template("core/_callout.html")
 
-        info = template.render(
-            {"tone": "info", "role": "status", "message": "Saved"}
-        )
-        attention = template.render(
-            {"tone": "attention", "role": "alert", "message": "Check this"}
-        )
+        info = template.render({"tone": "info", "role": "status", "message": "Saved"})
+        attention = template.render({"tone": "attention", "role": "alert", "message": "Check this"})
         quiet = template.render(
             {
                 "tone": "info",
@@ -120,9 +116,7 @@ class SharedSubmissionPrimitiveTests(SimpleTestCase):
         """WCAG 1.4.11 exempts inactive components, not focusable readonly ones."""
 
         design_system = read_template("templates/core/_design_system.html")
-        start = design_system.index(
-            ".field-input[disabled],\n      .form-control[disabled] {"
-        )
+        start = design_system.index(".field-input[disabled],\n      .form-control[disabled] {")
         rule = design_system[start : design_system.index("}", start)]
 
         self.assertIn("border-color: var(--line-soft)", rule)
@@ -196,7 +190,8 @@ class SubmissionTemplateStructureTests(SimpleTestCase):
             source,
         )
         self.assertIn('class="cta cta-primary interactive-lift"', source)
-        self.assertIn(">Register for the next cohort</a>", source)
+        self.assertIn(">Choose a course</a>", source)
+        self.assertNotIn("hero_register_url", source)
         self.assertNotIn("Continue course", source)
         self.assertNotIn("Open course", source)
         self.assertNotIn("cta-ink", source)
@@ -249,7 +244,7 @@ class SubmissionTemplateStructureTests(SimpleTestCase):
         self.assertIn("include 'include/learning_in_public_links.html'", peer_review)
         self.assertIn('class="submission-hero-inner"', shared)
         self.assertIn('{% extends "core/content_page.html" %}', shared)
-        self.assertIn('{% block content_band_class %}submission-band{% endblock %}', shared)
+        self.assertIn("{% block content_band_class %}submission-band{% endblock %}", shared)
         # The shared partial owns the field names; the page source carries
         # only the include (rendered fields are covered by the view tests).
         for field in ("form_action", "submission_id", "note_to_peer", "time_spent_reviewing"):

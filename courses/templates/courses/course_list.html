@@ -443,6 +443,21 @@
         margin-inline: auto;
         max-width: var(--shell-content);
       }
+
+      /* The hero's "Choose a course" glides to the catalogue (the site-wide
+         reduced-motion rule turns the glide off) and focus lands on its
+         heading, so a keyboard reader continues from there. */
+      html:has(.courses-hero) {
+        scroll-behavior: smooth;
+      }
+
+      #catalog-heading {
+        scroll-margin-top: 1.5rem;
+      }
+
+      #catalog-heading:focus {
+        outline: none;
+      }
 {% endblock %}
 
 {% block header_band_class %}
@@ -461,11 +476,12 @@
               thousands of classmates doing the homework at the same time as you.
             </p>
             <div class="hero-actions">
-              {% if hero_register_url %}
-                <a class="cta cta-primary interactive-lift" href="{{ hero_register_url }}">Register for the next cohort</a>
-              {% else %}
-                <a class="cta cta-primary interactive-lift" href="#courses">Explore the courses</a>
-              {% endif %}
+              {% comment %}
+                The catalogue's goal is choosing a course, so its action goes
+                to the catalogue on this page.  It never names or links one
+                course's registration: that belongs on the course's own page.
+              {% endcomment %}
+              <a class="cta cta-primary interactive-lift" href="#catalog-heading">Choose a course</a>
               <a class="cta cta-secondary interactive-lift" href="{% url 'slack' %}">Join Slack</a>
             </div>
           </div>
@@ -523,7 +539,7 @@
         <section class="catalogue-section courses-catalog shell-breakout" aria-labelledby="catalog-heading">
           <div class="band-head">
             <div class="band-head-row">
-              <h2 id="catalog-heading">Course catalogue</h2>
+              <h2 id="catalog-heading" tabindex="-1">Course catalogue</h2>
             </div>
           </div>
           {% if catalog_cards %}

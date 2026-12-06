@@ -8,6 +8,8 @@ class Migration(migrations.Migration):
 
     dependencies = [
         ('courses', '0047_courseregistration_email_index'),
+        # Also merges the two 0047 leaves (the family-page branch's).
+        ('courses', '0047_weekly_commitment_is_time_only'),
     ]
 
     operations = [

@@ -41,7 +41,7 @@
   {% elif registration_state == "member" %}
     {% include "courses/_registration_state_member.html" with form=registration_form %}
   {% elif registration_state == "anonymous_form" %}
-    {% include "courses/_registration_state_anonymous_form.html" with form=registration_form %}
+    {% include "courses/_registration_form.html" with form=registration_form %}
   {% else %}
     {% include "courses/_registration_done.html" %}
   {% endif %}

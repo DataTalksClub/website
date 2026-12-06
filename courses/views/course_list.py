@@ -301,13 +301,6 @@ def course_list_context(request):
         course_groups.active_courses,
         course_groups.finished_courses,
     )
-    hero_register_url = None
-    for card in open_registration_family_cards:
-        campaign = getattr(card.cohort, "registration_campaign", None)
-        if campaign is not None:
-            hero_register_url = reverse("registration_campaign", args=[campaign.slug])
-            break
-
     # The single catalogue list the page renders: one card per family, in the site's
     # reviewed order, each carrying the honest state (`CatalogCard.kind`) the owner asked
     # for instead of a "running now" / "self-paced" section split.
@@ -333,7 +326,6 @@ def course_list_context(request):
             displayed_active_family_cards,
             open_registration_family_cards,
         ),
-        "hero_register_url": hero_register_url,
         # Registrations still waiting for their confirm link (CMP 972b661).
         "unconfirmed_registrations": _unconfirmed_registrations(request.user),
         "all_projects_url": optional_all_projects_url(),
