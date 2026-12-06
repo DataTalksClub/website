@@ -5,7 +5,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("courses", "0046_application_digest"),
+        ("courses", "0048_project_submission_recent_index"),
     ]
 
     operations = [
