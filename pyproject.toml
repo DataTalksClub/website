@@ -394,6 +394,8 @@ module = [
     # Owner request: no account entrance dead-ends.
     "accounts.account_entry",
     "accounts.checks",
+    # Survey sign-up-to-fill (issue 596).
+    "accounts.services.confirmed_accounts",
     "accounts.tests.provider_fixtures",
     "accounts.tests.test_account_entry",
     "accounts.tests.test_unconfigured_provider",

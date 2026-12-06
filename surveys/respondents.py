@@ -180,8 +180,13 @@ def after_submit(response: SurveyResponse, user, *, newsletter: bool) -> None:
             if state == newsletter_consent.STATE_PENDING:
                 confirm_url = newsletter_consent.confirm_url(user)
         if user.email:
-            send_tree_email(response, to=user.email, user=user, confirm_url=confirm_url,
-                            confirm_note=NEWSLETTER_NOTE if confirm_url else "")
+            send_tree_email(
+                response,
+                to=user.email,
+                user=user,
+                confirm_url=confirm_url,
+                confirm_note=NEWSLETTER_NOTE if confirm_url else "",
+            )
         return
     if response.contact_email:
         slug = response.version.survey.slug
@@ -205,8 +210,10 @@ NEWSLETTER_NOTE = (
 
 
 def account_note(definition, response: SurveyResponse) -> str:
-    parts = ["Confirming creates your free DataTalks.Club account with this address "
-             "(or links your answers to the account you already have)"]
+    parts = [
+        "Confirming creates your free DataTalks.Club account with this address "
+        "(or links your answers to the account you already have)"
+    ]
     profile_labels = [
         PROFILE_FIELD_NAMES[field]
         for qid, field in profile_questions(definition).items()
@@ -269,7 +276,9 @@ def tree_email_context(response: SurveyResponse, *, confirm_url: str, confirm_no
     }
 
 
-def send_tree_email(response: SurveyResponse, *, to: str, user, confirm_url: str, confirm_note: str):
+def send_tree_email(
+    response: SurveyResponse, *, to: str, user, confirm_url: str, confirm_note: str
+):
     return send_package_mail(
         purpose=PURPOSE_TREE,
         to=to,

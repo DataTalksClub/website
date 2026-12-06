@@ -162,9 +162,7 @@ def _prefill(definition, response) -> QueryDict:
     return posted
 
 
-def render_form(
-    request, survey, definition, *, posted, errors, contact_error, known=None, **extra
-):
+def render_form(request, survey, definition, *, posted, errors, contact_error, known=None, **extra):
     """The take template, for a respondent (take, edit) or for staff (preview)."""
     questions = _form_questions(definition, posted, errors, known)
     context = {
@@ -235,7 +233,11 @@ def take(request, slug):
     else:
         email, contact_error = clean_contact(definition, posted)
     name = " ".join((posted.get("respondent_name") or "").split())
-    name_error = f"Use at most {respondents.MAX_NAME} characters." if len(name) > respondents.MAX_NAME else ""
+    name_error = (
+        f"Use at most {respondents.MAX_NAME} characters."
+        if len(name) > respondents.MAX_NAME
+        else ""
+    )
     if errors or contact_error or name_error:
         return render_form(
             request,
@@ -448,7 +450,6 @@ def tree_page(request, slug, share_id):
             "canonical_url": page_url,
             "seo_title": "I planted one tree together with DataTalks.Club",
             "seo_description": f"Plant one too: fill in the {survey.title}.",
-            "share_text": "I planted one tree together with DataTalks.Club. Plant one too: fill in the survey.",
         },
     )
     page["X-Robots-Tag"] = "noindex"

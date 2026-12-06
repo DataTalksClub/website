@@ -51,7 +51,11 @@ class Canvas:
 CANVASES = {
     "png": Canvas("png", 800, 420, image={"device_scale_factor": 1.5}),
     "square": Canvas(
-        "png", 600, 600, image={"device_scale_factor": 1.8}, filename="datatalks-club-tree-square.png"
+        "png",
+        600,
+        600,
+        image={"device_scale_factor": 1.8},
+        filename="datatalks-club-tree-square.png",
     ),
     "pdf": Canvas(
         "pdf",

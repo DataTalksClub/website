@@ -153,6 +153,7 @@ def test_graph_is_valid_deterministic_and_preserves_reviewed_closures() -> None:
             "management_api",
             "studio",
             "studio_courses",
+            "surveys",
         ),
         "management_api": ("api", "management_api", "slack_access", "studio"),
         "management_auth": (
@@ -264,6 +265,7 @@ def test_impact_resolves_transitive_test_nodes_and_hostile_filenames() -> None:
         "management_api",
         "studio",
         "studio_courses",
+        "surveys",
     )
     assert not impact.unknown_paths
 

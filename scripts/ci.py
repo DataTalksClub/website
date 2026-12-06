@@ -46,6 +46,8 @@ PLAYWRIGHT_EXCLUSIONS: Final = (
 # These lists used to live in Makefile variables. They are part of the quality
 # gate, so keep them next to the command that consumes them.
 ADOPTION_INTEGRATION_PYTHON: Final = (
+    # Survey sign-up-to-fill (issue 596): the confirmed-address account resolver.
+    "accounts/services/confirmed_accounts.py",
     "courses/wrapped_statistics/events.py",
     "courses/wrapped_statistics/share.py",
     "courses/tests/test_wrapped_share.py",

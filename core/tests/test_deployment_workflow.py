@@ -229,7 +229,9 @@ HISTORICAL_WORKFLOW_SHA256 = "d6730d36c41866adcfd933ef733132e26ea67d292ddd0334ca
 # Registration on the course page enrolls its pending-registration model,
 # flow service, panel view and tests in strict mypy (configuration only, no
 # dependency change).
-STUDIO_COURSES_PYPROJECT_SHA256 = "3f3df0ee92ed194731c17a69a78304b2ab076298e0a438461520e79dd0cf1f09"
+# Issue 596 enrolls accounts.services.confirmed_accounts in strict mypy
+# (configuration only, no dependency change).
+STUDIO_COURSES_PYPROJECT_SHA256 = "71f376a4a87bb8f0c86be4be7fb3897b889aad2278aeb658b7372b57493b9d84"
 # Issue #456's cb v0.5.28 pin bump moved the lock one advisory step
 # (urllib3 2.7.0 -> 2.8.0). Issue #462's v0.5.29 pin bump changes only the
 # community-base entry (tag and commit 22d5fcd0); the reviewed remediation

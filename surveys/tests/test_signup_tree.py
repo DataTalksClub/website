@@ -149,7 +149,9 @@ class SignedOutTests(FlowTestCase):
         self.assertIn("your country", context["confirm_note"])
         self.assertTrue(context["tree_image_url"].endswith(f"/tree/{saved.share_id}/png/"))
         # The respondent's own text cannot become markup in the email.
-        self.assertIn(r"Great \*community\* \[link\](https://x.invalid)", context["answers_summary"])
+        self.assertIn(
+            r"Great \*community\* \[link\](https://x.invalid)", context["answers_summary"]
+        )
 
     def test_confirm_page_get_changes_nothing_post_creates_the_account(self):
         self.submit(contact_email="new@example.com", newsletter="yes", respondent_name="Ada")
@@ -208,7 +210,9 @@ def _confirm_path(url):
 class SignedInTests(FlowTestCase):
     def setUp(self):
         super().setUp()
-        self.member = User.objects.create_user(username="s", email="s@example.com", first_name="Sam")
+        self.member = User.objects.create_user(
+            username="s", email="s@example.com", first_name="Sam"
+        )
         self.client.force_login(self.member)
 
     def test_profile_country_is_not_asked_again_and_is_recorded(self):
