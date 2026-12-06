@@ -1,0 +1,305 @@
+"""CSS guardrails: keep the stylesheets lean, tokenised and shared.
+
+Each check scans every stylesheet the site ships (test_support/css_audit.py).
+Today's remaining violations are seeded below, counted per file, as a ratchet:
+a count may only go down, and when a file improves the test asks for its count to
+be lowered in the same change.  A new file never gets an entry for free.
+
+What to do when a check fails is in _docs/design/design-system.md#css-guardrails.
+"""
+
+from __future__ import annotations
+
+from django.test import SimpleTestCase
+
+from test_support import css_audit
+
+#: Raw colours outside the palette blocks, per file (legacy sheets and mail templates).
+COLOUR_LITERALS: dict[str, int] = {
+    "accounts/templates/accounts/login_popup_done.html": 5,
+    "content/faq_assets/css/main.css": 24,
+    "content/faq_assets/css/syntax.css": 62,
+    "core/static/core/accessibility.css": 6,
+    "core/templates/accessibility/email.html": 6,
+    "courses/static/courses.css": 191,
+    "courses/templates/courses/dashboard.html": 1,
+    "courses/templates/courses/leaderboard_score_breakdown.html": 1,
+    "event_qna/static/events/qna/qna.css": 4,
+    "templates/community_base/mail/email.html": 13,
+}
+
+#: font-family values that are not a --font-* token, per file.
+FONT_FAMILY_LITERALS: dict[str, int] = {
+    "accounts/templates/accounts/login_popup_done.html": 1,
+    "content/faq_assets/css/main.css": 2,
+    "core/templates/accessibility/email.html": 1,
+    "courses/static/courses.css": 1,
+    "event_qna/static/events/qna/qna.css": 1,
+    "templates/community_base/mail/email.html": 1,
+}
+
+#: border-radius values that are not a --radius-* token (or 0 / 50%), per file.
+RADIUS_LITERALS: dict[str, int] = {
+    "content/faq_assets/css/main.css": 9,
+    "content/faq_assets/css/syntax.css": 1,
+    "core/static/core/accessibility.css": 2,
+    "core/static/core/css/event-art.css": 1,
+    "core/templates/accessibility/email.html": 2,
+    "course_platform_templates/account/logout.html": 1,
+    "course_platform_templates/accounts/account_settings.html": 6,
+    "course_platform_templates/socialaccount/authentication_error.html": 1,
+    "course_platform_templates/socialaccount/connections.html": 1,
+    "courses/static/courses.css": 30,
+    "event_qna/static/events/qna/qna.css": 6,
+}
+
+#: Page rules that restyle a shared component on its own, per file.
+COMPONENT_COPIES: dict[str, int] = {
+    "core/static/core/accessibility.css": 2,
+    "core/templates/accessibility/email.html": 2,
+    "courses/static/courses.css": 5,
+    "courses/templates/courses/dashboard.html": 1,
+    "courses/templates/courses/leaderboard_complaint.html": 1,
+}
+
+#: Rules whose 3+ declaration block another file also writes, per file.
+DUPLICATE_BLOCKS: dict[str, int] = {
+    "academy/templates/academy/_session_media_styles.html": 1,
+    "academy/templates/academy/_styles.html": 8,
+    "accounts/templates/account/_auth_card_styles.html": 1,
+    "accounts/templates/account/_entrance_styles.html": 3,
+    "content/faq_assets/css/main.css": 1,
+    "core/static/core/css/design-system.css": 40,
+    "core/static/core/css/graph.css": 2,
+    "core/static/core/css/podcast-player.css": 4,
+    "core/static/core/css/wiki-finder.css": 3,
+    "course_platform_templates/account/logout.html": 4,
+    "course_platform_templates/accounts/account_settings.html": 2,
+    "course_platform_templates/socialaccount/authentication_error.html": 4,
+    "course_platform_templates/socialaccount/connections.html": 3,
+    "course_platform_templates/socialaccount/identity_conflict.html": 1,
+    "course_platform_templates/socialaccount/login_cancelled.html": 3,
+    "course_platform_templates/socialaccount/signup.html": 3,
+    "courses/templates/courses/_lesson_video_styles.html": 2,
+    "courses/templates/courses/_module_rail_styles.html": 12,
+    "courses/templates/courses/_submission_page.html": 3,
+    "courses/templates/courses/course.html": 8,
+    "courses/templates/courses/course_family.html": 14,
+    "courses/templates/courses/course_list.html": 2,
+    "courses/templates/courses/dashboard.html": 9,
+    "courses/templates/courses/enrollment.html": 3,
+    "courses/templates/courses/leaderboard.html": 3,
+    "courses/templates/courses/leaderboard_complaint.html": 2,
+    "courses/templates/courses/leaderboard_score_breakdown.html": 7,
+    "courses/templates/courses/module.html": 2,
+    "courses/templates/courses/register.html": 15,
+    "courses/templates/courses/registration_confirm.html": 1,
+    "courses/templates/courses/registration_fix_email_status.html": 1,
+    "courses/templates/courses/registration_resend_status.html": 1,
+    "courses/templates/courses/shared_module.html": 5,
+    "courses/templates/courses/shared_wrapped.html": 3,
+    "courses/templates/courses/user_wrapped.html": 5,
+    "courses/templates/courses/wrapped.html": 6,
+    "courses/templates/homework/stats.html": 9,
+    "courses/templates/projects/_base.html": 10,
+    "event_qna/static/events/qna/qna.css": 2,
+    "surveys/templates/surveys/take.html": 1,
+    "templates/core/home.html": 5,
+    "templates/core/member_home.html": 9,
+    "templates/core/newsletter.html": 3,
+    "templates/core/sponsors.html": 2,
+    "templates/core/tour.html": 5,
+    "templates/public/article_detail.html": 6,
+    "templates/public/book_detail.html": 3,
+    "templates/public/collection_hub.html": 1,
+    "templates/public/event_detail.html": 6,
+    "templates/public/events.html": 2,
+    "templates/public/person_detail.html": 2,
+    "templates/public/podcast_detail.html": 5,
+    "templates/public/podcast_hub.html": 1,
+    "templates/public/wiki_detail.html": 4,
+    "templates/public/wiki_graph.html": 1,
+    "templates/public/wiki_hub.html": 3,
+    "templates/public/wiki_special.html": 1,
+    "templates/review/_docs_styles.html": 8,
+    "templates/review/faq_detail.html": 2,
+    "templates/review/faq_home.html": 2,
+    "templates/review/slack.html": 6,
+    "templates/studio/base.html": 17,
+}
+
+#: Shipped bytes per sheet (minified, gzipped) -- just above today's size.  Growing a
+#: sheet past its budget is a reviewable decision: raise the number here, in the same
+#: change, and say why.
+BUNDLE_BUDGETS: dict[str, tuple[int, int]] = {
+    "design-system.css": (78200, 15000),
+    "event-art.css": (4800, 1050),
+    "graph-explorer.css": (2800, 800),
+    "graph.css": (2800, 850),
+    "podcast-player.css": (6600, 1800),
+    "wiki-finder.css": (2800, 950),
+}
+
+#: Templates that still carry a page <style> / page_styles block.  New page CSS goes
+#: into a feature sheet; this list may only shrink.
+PAGE_STYLE_TEMPLATES: frozenset[str] = frozenset(
+    {
+        "accounts/templates/account/auth_page.html",
+        "accounts/templates/accounts/login_popup_done.html",
+        "core/templates/accessibility/email.html",
+        "course_platform_templates/account/logout.html",
+        "course_platform_templates/accounts/account_settings.html",
+        "course_platform_templates/socialaccount/authentication_error.html",
+        "course_platform_templates/socialaccount/connections.html",
+        "course_platform_templates/socialaccount/identity_conflict.html",
+        "course_platform_templates/socialaccount/login_cancelled.html",
+        "course_platform_templates/socialaccount/signup.html",
+        "courses/templates/courses/_mermaid.html",
+        "courses/templates/courses/_submission_page.html",
+        "courses/templates/courses/course.html",
+        "courses/templates/courses/course_family.html",
+        "courses/templates/courses/course_list.html",
+        "courses/templates/courses/dashboard.html",
+        "courses/templates/courses/enrollment.html",
+        "courses/templates/courses/leaderboard.html",
+        "courses/templates/courses/leaderboard_complaint.html",
+        "courses/templates/courses/leaderboard_score_breakdown.html",
+        "courses/templates/courses/module.html",
+        "courses/templates/courses/register.html",
+        "courses/templates/courses/registration_confirm.html",
+        "courses/templates/courses/registration_fix_email_status.html",
+        "courses/templates/courses/registration_resend_status.html",
+        "courses/templates/courses/shared_lesson.html",
+        "courses/templates/courses/shared_module.html",
+        "courses/templates/courses/shared_wrapped.html",
+        "courses/templates/courses/unit.html",
+        "courses/templates/courses/user_wrapped.html",
+        "courses/templates/courses/wrapped.html",
+        "courses/templates/homework/stats.html",
+        "courses/templates/projects/_base.html",
+        "surveys/templates/surveys/take.html",
+        "templates/community_base/mail/email.html",
+        "templates/core/home.html",
+        "templates/core/member_home.html",
+        "templates/core/newsletter.html",
+        "templates/core/sponsors.html",
+        "templates/core/tour.html",
+        "templates/email/click_notice.html",
+        "templates/email/unsubscribe.html",
+        "templates/public/article_detail.html",
+        "templates/public/book_detail.html",
+        "templates/public/catalogue_fixture.html",
+        "templates/public/collection_hub.html",
+        "templates/public/event_detail.html",
+        "templates/public/events.html",
+        "templates/public/person_detail.html",
+        "templates/public/podcast_detail.html",
+        "templates/public/podcast_hub.html",
+        "templates/public/podcast_transcript.html",
+        "templates/public/text_page.html",
+        "templates/public/wiki_detail.html",
+        "templates/public/wiki_graph.html",
+        "templates/public/wiki_hub.html",
+        "templates/public/wiki_search.html",
+        "templates/public/wiki_special.html",
+        "templates/review/faq_detail.html",
+        "templates/review/faq_home.html",
+        "templates/review/slack.html",
+        "templates/studio/base.html",
+        "templates/unfold/layouts/skeleton.html",
+    }
+)
+
+
+class CssGuardrailTests(SimpleTestCase):
+    maxDiff = None
+
+    def assert_ratchet(self, allowlist: dict[str, int], scan, what: str) -> None:
+        found = {path: len(scan(path)) for path in css_audit.css_sources()}
+        found = {path: count for path, count in found.items() if count}
+        for path, count in sorted(found.items()):
+            with self.subTest(path=path):
+                allowed = allowlist.get(path, 0)
+                self.assertLessEqual(
+                    count,
+                    allowed,
+                    f"{path}: {count - allowed} new {what}: {scan(path)[:5]}",
+                )
+        for path, allowed in sorted(allowlist.items()):
+            with self.subTest(path=path, ratchet=True):
+                self.assertEqual(
+                    found.get(path, 0),
+                    allowed,
+                    f"{path} now has {found.get(path, 0)} {what} (allowlist says {allowed}); "
+                    "lower its entry so the gain is kept",
+                )
+
+    def test_colours_come_from_the_palette_tokens(self) -> None:
+        self.assert_ratchet(COLOUR_LITERALS, css_audit.colour_violations, "raw colour(s)")
+
+    def test_font_families_come_from_the_type_tokens(self) -> None:
+        self.assert_ratchet(
+            FONT_FAMILY_LITERALS, css_audit.font_family_violations, "raw font-family value(s)"
+        )
+
+    def test_radii_come_from_the_radius_tokens(self) -> None:
+        self.assert_ratchet(
+            RADIUS_LITERALS, css_audit.radius_violations, "raw border-radius value(s)"
+        )
+
+    def test_pages_do_not_restyle_shared_components(self) -> None:
+        self.assert_ratchet(
+            COMPONENT_COPIES, css_audit.page_component_copies, "page-local component rule(s)"
+        )
+
+    def test_declaration_blocks_are_written_once(self) -> None:
+        found = css_audit.duplicate_block_counts()
+        for path, count in sorted(found.items()):
+            with self.subTest(path=path):
+                self.assertLessEqual(
+                    count,
+                    DUPLICATE_BLOCKS.get(path, 0),
+                    f"{path} restates a declaration block another file already writes; "
+                    "reuse the shared rule (or add the selector to its list) instead",
+                )
+        for path, allowed in sorted(DUPLICATE_BLOCKS.items()):
+            with self.subTest(path=path, ratchet=True):
+                self.assertEqual(found.get(path, 0), allowed, f"lower {path}'s entry")
+
+    def test_no_shared_sheet_writes_the_same_rule_twice(self) -> None:
+        for path in css_audit.css_sources():
+            if path.startswith(css_audit.SHARED_SHEETS):
+                with self.subTest(path=path):
+                    self.assertEqual(css_audit.repeated_selectors(path), [])
+
+    def test_bundles_stay_within_their_budgets(self) -> None:
+        sizes = css_audit.bundle_sizes()
+        self.assertEqual(sorted(sizes), sorted(BUNDLE_BUDGETS), "every sheet needs a budget")
+        for name, (raw, gz) in sizes.items():
+            with self.subTest(sheet=name):
+                raw_budget, gz_budget = BUNDLE_BUDGETS[name]
+                self.assertLessEqual(raw, raw_budget, f"{name}: {raw} B minified")
+                self.assertLessEqual(gz, gz_budget, f"{name}: {gz} B gzipped")
+
+    def test_page_styles_only_on_the_shrinking_allowlist(self) -> None:
+        current = set(css_audit.templates_with_page_styles())
+        self.assertEqual(
+            sorted(current - PAGE_STYLE_TEMPLATES),
+            [],
+            "new page CSS belongs in a feature sheet (core/static/core/css/), not a <style>",
+        )
+        self.assertEqual(
+            sorted(PAGE_STYLE_TEMPLATES - current),
+            [],
+            "these templates no longer carry page CSS: remove them from the allowlist",
+        )
+
+    def test_the_scanners_catch_what_they_promise(self) -> None:
+        rule = css_audit.Rule("", ".x", "color: #fff; background: rgb(0 0 0); border-color: red")
+        self.assertEqual(
+            [css_audit.colour_literals_in_value(v) for _, v in css_audit.declarations(rule.body)],
+            [["#fff"], ["rgb("], ["red"]],
+        )
+        self.assertEqual(css_audit.colour_literals_in_value("var(--ink) transparent"), [])
+        self.assertIsNotNone(css_audit.SHARED_COMPONENT.match(".card"))
+        self.assertIsNone(css_audit.SHARED_COMPONENT.match(".home-card"))
