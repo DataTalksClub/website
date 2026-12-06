@@ -18,6 +18,14 @@ LEGACY_COHORT_SLUG_ALIASES: dict[str, str] = {
     "production-ai-agents-generative-media": "production-ai-agents-generative-media-2026",
 }
 
+#: Exact legacy CMP cohort slugs also answered without a trailing slash (README links).
+SLASHLESS_LEGACY_COHORT_SLUGS: tuple[str, ...] = (
+    "llm-zoomcamp-2026",
+    "de-zoomcamp-2026",
+    "ml-zoomcamp-2026",
+    "ai-dev-tools-2026",
+)
+
 #: Exact finite legacy CMP course-family slugs whose canonical Course.slug differs on this site.
 LEGACY_COURSE_SLUG_ALIASES: dict[str, str] = {
     "ai-dev-tools": "ai-dev-tools-zoomcamp",
@@ -63,8 +71,8 @@ def _permanent_redirect(request: HttpRequest, target: str) -> HttpResponse:
 def legacy_course_redirect(request: HttpRequest, course_slug: str) -> HttpResponse:
     """Answer the one-segment course alias (trailing slash optional).
 
-    The routes this view serves are ``<slug:course_slug>/`` and ``<slug:course_slug>``,
-    so two different shapes reach it:
+    The route this view serves is ``<slug:course_slug>/`` (plus the exact slashless
+    ``SLASHLESS_LEGACY_COHORT_SLUGS``), so two different shapes reach it:
 
     * a legacy edition slug -- ``/courses/de-zoomcamp-2025/`` and the root
       ``/de-zoomcamp-2025/`` -- which is why the alias exists, and

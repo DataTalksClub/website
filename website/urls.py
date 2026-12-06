@@ -323,10 +323,17 @@ urlpatterns = [
         course_aliases.legacy_course_redirect,
         name="legacy-course",
     ),
-    path(
-        "<slug:course_slug>",
-        course_aliases.legacy_course_redirect,
-        name="legacy-course-slashless",
+    # The slashless spelling of four 2026 CMP cohort links that GitHub READMEs
+    # use (``courses.datatalks.club/llm-zoomcamp-2026``).  Exact paths only: a
+    # one-segment catch-all would capture every unknown root path.
+    *(
+        path(
+            legacy_slug,
+            course_aliases.legacy_course_redirect,
+            {"course_slug": legacy_slug},
+            name=f"legacy-course-slashless-{legacy_slug}",
+        )
+        for legacy_slug in course_aliases.SLASHLESS_LEGACY_COHORT_SLUGS
     ),
     # The course-management platform's root-level pages (``courses.datatalks.club`` paths):
     # exact shapes only, each from the adopted course URLconf, so no reserved prefix is captured.

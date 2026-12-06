@@ -57,6 +57,8 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     # The cohort page's "Get set up" list.
     "courses/views/cohort_setup.py",
     "courses/tests/test_cohort_setup.py",
+    # Course hub "next step" sentence pointing at the Academy.
+    "courses/tests/test_course_family_academy_next.py",
     "accounts/tests/test_unconfigured_provider.py",
     # Certificates intake aa1a414f: per-course templates and generation.
     "courses/admin/certificate.py",
