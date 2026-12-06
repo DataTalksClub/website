@@ -114,6 +114,11 @@ BACKEND_PATTERN_EXCEPTIONS: dict[Path, frozenset[str]] = {
     # Keep the lock so concurrent approve/reject decisions cannot lose updates;
     # application-notification tests cover replay and rollback of mail failures.
     Path("courses/services/application_notifications.py"): frozenset({"select_for_update"}),
+    # Attaching a campaign's waiting registrations to the cohort it opens
+    # locks the unlinked rows for the batch update, so a concurrent signup or
+    # a second attach run cannot double-count them. PostgreSQL locks the
+    # rows; SQLite serializes the same transaction at database level.
+    Path("courses/services/registration_attach.py"): frozenset({"select_for_update"}),
     # A reviewed duplicate-event merge locks both Event rows for the whole
     # per-pair transaction, so a registrant import or Studio edit cannot write
     # to the duplicate between the plan and its deletion. PostgreSQL locks the
