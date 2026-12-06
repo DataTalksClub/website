@@ -40,6 +40,47 @@ class CampaignStudioCoursesViewTests(CampaignStudioCoursesViewBase):
         self.assertContains(response, "Acme Data")
         self.assertContains(response, "Europe")
 
+    def _registrations_with_status_filter(self, requires_approval):
+        campaign = RegistrationCampaign.objects.create(
+            slug="status-filter",
+            title="Status Filter",
+            current_course=self.course,
+            requires_approval=requires_approval,
+        )
+        for email, status in (
+            ("pending@example.com", CourseRegistration.Status.PENDING),
+            ("approved@example.com", CourseRegistration.Status.APPROVED),
+        ):
+            CourseRegistration.objects.create(
+                campaign=campaign,
+                course=self.course,
+                email=email,
+                name="Student",
+                country="Germany",
+                region="Europe",
+                role=CourseRegistration.Role.DATA_ENGINEER,
+                status=status,
+            )
+        self.client.login(**admin_credentials)
+        url = reverse(
+            "studio_courses_campaign_registrations",
+            kwargs={"campaign_slug": campaign.slug},
+        )
+        return self.client.get(url, {"status": "pending"})
+
+    def test_status_filter_ignored_without_an_approval_step(self):
+        # CMP 10e9af1.
+        response = self._registrations_with_status_filter(requires_approval=False)
+
+        self.assertContains(response, "pending@example.com")
+        self.assertContains(response, "approved@example.com")
+
+    def test_status_filter_applies_on_an_approval_campaign(self):
+        response = self._registrations_with_status_filter(requires_approval=True)
+
+        self.assertContains(response, "pending@example.com")
+        self.assertNotContains(response, "approved@example.com")
+
     def test_campaign_create_staff_allowed(self):
         self.client.login(**admin_credentials)
         url = reverse("studio_courses_campaign_create")

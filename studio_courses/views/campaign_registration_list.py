@@ -5,6 +5,7 @@ from django.db.models import Q
 from django.http import HttpRequest
 
 from courses.models.cohort import CourseRegistration, RegistrationCampaign
+from courses.services.cross_sell import needs_application
 
 from .campaign_metrics import registration_campaign_metrics
 from .helpers import paginate_queryset, pagination_querystring
@@ -76,6 +77,11 @@ def campaign_registrations_context(data):
 
 def campaign_registrations_context_data(request, campaign):
     filters = campaign_registration_filters(request)
+    if not needs_application(campaign):
+        # Every registration defaults to "pending"; without an approval step
+        # that status is meaningless, so a stale ?status= link (e.g. from
+        # the application digest) lists everyone (CMP 10e9af1).
+        filters["status"] = ""
     raw_search_query = request.GET.get("q", "")
     search_query = raw_search_query.strip()
 
