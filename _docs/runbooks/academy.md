@@ -150,6 +150,11 @@ is counts only:
    no `X-Robots-Tag`; a waitlist, syllabus and QR submission with a
    `dev+...@dtcdev.click` address each get one confirmation and nothing else
    until confirmed; the syllabus link opens the PDF.
+   After steps 1 and 2, merge the content repository branch
+   `academy-retired-copy` (drops the retired form copy, the Meetup lines and the
+   sessions' `zoom_url`; the older parser refuses it, and §24 reads `zoom_url`).
+   Its privacy-notice commit is a draft with owner placeholders: publish it only
+   once those are filled in.
 3. **Pull the full table scan** (read-only, AWS profile `main`) into
    `~/prod/dtc-data/academy-signups/`, after step 2 so nothing new lands in the
    Lambda afterwards (the scan command is in `scripts/prod/import_academy_signups.py`).
