@@ -259,6 +259,10 @@
       .registration-form {
         display: grid;
         gap: var(--space-4);
+        /* One column that may shrink below its widest child: without it the
+           implicit auto column grows to the error summary's longest line and
+           pushes the page wider than a 320px screen under text spacing. */
+        grid-template-columns: minmax(0, 1fr);
         margin: 0;
       }
 
@@ -409,6 +413,9 @@
       .registration-fineprint {
         color: var(--body-text);
         font-size: 0.85rem;
+        /* "Registering as <email>": the address is one long unbreakable token
+           and wraps inside the measure at 320px under text spacing. */
+        overflow-wrap: anywhere;
       }
 
       /* ------------------------------------------------------------------ *
