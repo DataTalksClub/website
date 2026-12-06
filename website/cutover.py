@@ -90,6 +90,7 @@ def _csrf_cookie_only_public_page(request, response, view):
         and response.status_code == 200
         and content_type == "text/html"
         and set(response.cookies.keys()) <= {csrf_name}
+        and "private" not in cache_control_directives(response.get("Cache-Control", ""))
         and not _is_credential_bearing_request(request)
         and not _is_private_surface(request)
         and not request.META.get("HTTP_AUTHORIZATION")
