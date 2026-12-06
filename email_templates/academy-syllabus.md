@@ -3,7 +3,7 @@ name: Academy syllabus by email
 subject: "{% if lang == 'de' %}Ihr Lehrplan: {{ program_name }} an der DataTalks.Club Academy{% else %}Your syllabus: {{ program_name }} at DataTalks.Club Academy{% endif %}"
 ---
 
-{% if lang == 'de' %}Guten Tag{% if user_name %} {{ user_name }}{% endif %}, hier ist der Lehrplan als PDF, den Sie angefordert haben. Er
+{% if lang == 'de' %}Guten Tag, hier ist der Lehrplan als PDF, den Sie angefordert haben. Er
 zeigt das Programm Woche für Woche, was Sie bauen und für wen es gedacht ist.
 Das Programm ist für die Förderung per Bildungsgutschein (AZAV) konzipiert, und
 die Zertifizierung folgt in Kürze.

@@ -594,6 +594,11 @@ COMMUNITY_BASE: dict[str, Any] = {
     # this resolver reads its rows; without it every send pins the package's
     # unresolved default 1 and Relay validates against a retired template.
     "MAIL_TEMPLATE_VERSION_RESOLVER": "core.mail_templates.published_version",
+    # Relay renders a missing name as "", and the package's Relay backend
+    # sends only the delivery's stored context: the deliver job runs this
+    # hook for every delivery so user_name and site_name reach every
+    # template ("Hi there," when the recipient has no name on record).
+    "MAIL_CONTEXT_RESOLVER": "core.mail_context.resolve_mail_context",
     "RELAY_BASE_URL": os.getenv("RELAY_BASE_URL", ""),
     "RELAY_API_KEY": os.getenv("RELAY_API_KEY", ""),
     "RELAY_WEBHOOK_SECRET": os.getenv("RELAY_WEBHOOK_SECRET", ""),

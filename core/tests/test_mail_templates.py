@@ -11,14 +11,20 @@ from __future__ import annotations
 from io import StringIO
 from unittest import mock
 
+from community_base import mail
+from community_base.mail import jobs as mail_jobs
 from community_base.mail.backends.ses_local import TEMPLATE_KEY_PATTERN, render_delivery
 from community_base.mail.models import EmailDelivery
 from community_base.mail.relay import RelayMailClient
 from community_base.testing import FakeRelay
+from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.core.management import CommandError, call_command
-from django.test import SimpleTestCase, TestCase
+from django.template import Context, Template
+from django.test import SimpleTestCase, TestCase, override_settings
 
 from core import mail_templates
+from core.mail_render_fixtures import CONTEXT_OVERRIDES
 from core.models import MailTemplatePublication
 
 #: The five DTC purposes the plan commits as the initial catalog, plus the
@@ -296,3 +302,70 @@ class ImportMailTemplatesTests(TestCase):
             {row.key: row.version for row in MailTemplatePublication.objects.all()}["slack-access"],
             1,
         )
+
+
+class RelayVariablePathTests(TestCase):
+    """Every purpose rendered from exactly the context Relay receives.
+
+    Relay renders a name the context lacks as an empty string, so a template
+    that relies on a built-in only reads correctly when the deliver path puts
+    it into the payload. The send passes only the purpose's own values, as
+    production callers do; the payload is taken from the fake Relay transport
+    and rendered the way Relay's ``render_template_string`` does.
+    """
+
+    @staticmethod
+    def _minimal_context(template):
+        context = {key: f"value-{key}" for key in template.required_context}
+        context.update(CONTEXT_OVERRIDES)
+        return context
+
+    @staticmethod
+    def _render_like_relay(text, context):
+        return Template(text).render(Context(context, autoescape=False))
+
+    def _relay_payload_context(self, template, *, user, position):
+        transport = FakeRelay()
+        client = RelayMailClient("https://relay.invalid", "relay-test-key", transport=transport)
+        delivery = mail.send(
+            purpose=template.key,
+            to="learner@example.com",
+            context=self._minimal_context(template),
+            idempotency_key=f"relay-variable-path-{position}-{template.key}",
+            user=user,
+        )
+        settings_value = {**settings.COMMUNITY_BASE, "MAIL_BACKEND": "relay"}
+        with (
+            override_settings(COMMUNITY_BASE=settings_value),
+            mock.patch("community_base.mail.backends.relay.configured_client", return_value=client),
+        ):
+            mail_jobs.deliver(None, {"delivery_id": str(delivery.id)})
+        sends = [call for call in transport.calls if call.url.endswith("/api/transactional/send")]
+        self.assertEqual(len(sends), 1)
+        return sends[0].kwargs["json"]["context"]
+
+    def test_every_purpose_greets_and_signs_off_through_relay(self):
+        nameless = get_user_model().objects.create_user(
+            username="nameless", email="nameless@example.com", password="x"
+        )
+        named = get_user_model().objects.create_user(
+            username="named",
+            email="named@example.com",
+            password="x",
+            first_name="Ada",
+        )
+        recipients = (("anonymous", None), ("nameless", nameless), ("named", named))
+        for template in mail_templates.load_templates():
+            for position, (label, user) in enumerate(recipients):
+                with self.subTest(template=template.key, recipient=label):
+                    context = self._relay_payload_context(template, user=user, position=position)
+                    self.assertEqual(context["site_name"], "DataTalks.Club")
+                    subject = self._render_like_relay(template.subject, context)
+                    body = self._render_like_relay(template.body, context)
+                    self.assertNotIn("Hi ,", body)
+                    self.assertNotRegex(body, r"(?m)^Hi,")
+                    lines = [line.strip() for line in body.splitlines()]
+                    self.assertNotIn("—", lines, "a sign-off line lost its site name")
+                    self.assertNotIn("{{", f"{subject}\n{body}")
+                    if user is named and "user_name" in template.body:
+                        self.assertIn("Ada", body)

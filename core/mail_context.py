@@ -1,0 +1,81 @@
+"""The built-in context every DTC mail receives, whichever backend sends it.
+
+Each ``email_templates/*.md`` file greets with ``{{ user_name }}`` and signs
+off with ``{{ site_name }}``; ``core.mail_templates.BUILT_IN_CONTEXT`` keeps
+those names out of the Relay catalog's ``required_context`` because the send
+call never passes them. The package's local renderer (``ses_local``) fills
+them itself, but the Relay backend sends only the delivery's stored context,
+and Relay renders an unknown name as an empty string: production mail read
+"Hi ," and ended with a bare "—".
+
+``resolve_mail_context`` is the ``MAIL_CONTEXT_RESOLVER`` hook, so the
+package's deliver job runs it for every delivery right before the backend
+(Relay or local) sees the context. That makes it the one place the built-ins
+are decided; callers keep passing only their purpose's own values.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+from community_base.kernel.conf import get
+
+#: The greeting word used when the recipient has no name on record, so
+#: "Hi {{ user_name }}," reads "Hi there,".
+FALLBACK_GREETING_NAME = "there"
+
+
+def site_name() -> str:
+    """The sign-off name, derived the same way the package renderer does."""
+
+    return str(get("STUDIO_TITLE")).removesuffix(" Studio")
+
+
+def site_url() -> str:
+    return str(get("SITE_URL")).rstrip("/")
+
+
+def greeting_name(user=None, *, name: object = "") -> str:
+    """The name a mail greets its recipient by.
+
+    An explicit ``name`` (an Academy signup's own name field, say) wins, then
+    the account's first name, then its full name; with none of those the
+    neutral fallback keeps the greeting a sentence.
+    """
+
+    candidates = [name]
+    if user is not None:
+        candidates.append(getattr(user, "first_name", ""))
+        get_full_name = getattr(user, "get_full_name", None)
+        if callable(get_full_name):
+            candidates.append(get_full_name())
+    for candidate in candidates:
+        text = str(candidate or "").strip()
+        if text:
+            return text
+    return FALLBACK_GREETING_NAME
+
+
+def resolve_mail_context(*, delivery, context: Mapping[str, Any]) -> dict[str, Any]:
+    """``MAIL_CONTEXT_RESOLVER``: the purpose context plus the built-ins.
+
+    A purpose value for a built-in name wins when it is non-empty, so a send
+    that knows a better value (the digest's operator name, a signup's name)
+    keeps it; an empty one never blanks the built-in. ``user_email`` is
+    deliberately not added: no template prints it, and Relay already holds
+    the recipient address, so copying it into every stored context would
+    only duplicate personal data.
+    """
+
+    resolved = dict(context)
+    resolved["user_name"] = greeting_name(
+        delivery.recipient_user, name=context.get("user_name", "")
+    )
+    for key, value in (
+        ("site_name", site_name()),
+        ("site_url", site_url()),
+    ):
+        if not resolved.get(key):
+            resolved[key] = value
+    return resolved

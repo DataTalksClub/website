@@ -6,8 +6,11 @@ optional `footer_note`) and a markdown body. The file name minus `.md` is the
 template key Relay knows; keys match `^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`.
 
 Bodies and subjects are Django templates. Every template receives
-`user_name`, `user_email`, `site_url` and `site_name` from the mail package,
-plus the purpose-specific context declared per template below. The deploy's
+`user_name` (the recipient's name, or `there` when none is on record, so
+"Hi {{ user_name }}," always reads as a greeting), `site_name` and `site_url`
+from `core.mail_context.resolve_mail_context`, the `MAIL_CONTEXT_RESOLVER`
+hook the deliver job runs before any backend, Relay included, sees the
+context; plus the purpose-specific context declared per template below. The deploy's
 `import_mail_templates` step derives `required_context` from the placeholders
 it finds, minus the file's `optional_context` frontmatter list (keys the send
 may legitimately leave empty — Relay rejects an empty string for any required
