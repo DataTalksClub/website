@@ -2,7 +2,7 @@
 
 Every margin, padding, gap and inset in page and partial CSS uses a step of
 the ``--space-*`` scale or one of its role tokens (``--space-head``,
-``--space-section``, ...) defined in ``templates/core/_design_system.html``
+``--space-section``, ...) defined in ``core/static/core/css/design-system.css``
 (see ``_docs/design/design-system.md#spacing``).  Before the scale, ~50
 distinct rem values were in use and the gap between a heading and its content
 changed from one section to the next.
@@ -24,6 +24,8 @@ import re
 from pathlib import Path
 
 from django.test import SimpleTestCase
+
+from test_support.css_rules import declarations_for
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -65,20 +67,20 @@ ALLOWED: dict[tuple[str, str], str] = {
         "padding-inline-start: calc(1.75rem + var(--space-2))",
     ): "The same marker-disc indent for a step without the inner gap.",
     (
-        "templates/core/_design_system.html",
+        "core/static/core/css/design-system.css",
         "padding-bottom: var(--consent-banner-space, 0px)",
     ): "A zero fallback for a runtime-measured banner height, not a spacing step.",
     (
-        "templates/core/_design_system.html",
+        "core/static/core/css/design-system.css",
         "margin-block-end: 0.28rem",
     ): "Optical: lifts the wordmark by half of it to centre it on the drawn DTC mark "
     "(the comment above .brand-name has the arithmetic); a glyph alignment, not a gap.",
     (
-        "templates/core/_design_system.html",
+        "core/static/core/css/design-system.css",
         "padding: 0.2rem 0.4rem",
     ): "Optical padding around a sponsor/podcast logo chip; a glyph-scale inset, not a gap.",
     (
-        "templates/core/_design_system.html",
+        "core/static/core/css/design-system.css",
         "margin-top: 0.2rem",
     ): "Optical: aligns a 1em meta icon with the first text baseline.",
     (
@@ -143,7 +145,7 @@ class SpacingTokenTests(SimpleTestCase):
         )
 
     def test_scale_and_roles_are_defined_once_in_the_partial(self):
-        partial = (ROOT / "templates/core/_design_system.html").read_text(encoding="utf-8")
+        partial = (ROOT / "core/static/core/css/design-system.css").read_text(encoding="utf-8")
         for step, value in enumerate(
             ("0.25rem", "0.5rem", "0.75rem", "1rem", "1.5rem", "2rem", "3rem", "4rem"),
             start=1,
@@ -163,15 +165,14 @@ class SpacingTokenTests(SimpleTestCase):
             self.assertIn(f"--space-{role}:", partial)
 
     def test_structural_rhythm_uses_the_roles(self):
-        partial = (ROOT / "templates/core/_design_system.html").read_text(encoding="utf-8")
+        partial = (ROOT / "core/static/core/css/design-system.css").read_text(encoding="utf-8")
         for selector, declaration in (
             (".band {", "padding-block: var(--space-band);"),
             (".band-head {", "margin-bottom: var(--space-head);"),
             (".band-head-secondary {", "margin-top: var(--space-section);"),
             (".card-grid {", "gap: var(--space-grid);"),
         ):
-            start = partial.index("\n      " + selector)
-            block = partial[start : partial.index("}", start)]
+            block = declarations_for(partial, selector.removesuffix(" {"))
             self.assertIn(declaration, block, selector)
 
     def test_the_scanner_catches_a_raw_literal(self):

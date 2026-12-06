@@ -1,4 +1,4 @@
-{% load seo %}
+{% load seo design_system %}
 <!DOCTYPE html>
 <html lang="en" class="no-js">
   <head>
@@ -20,6 +20,7 @@
     <meta name="twitter:site" content="@DataTalksClub">
     <meta name="twitter:title" content="{{ seo_title }}">
     <meta name="twitter:description" content="{{ seo_description }}">
+    {% design_system_css %}
     <style>
       /* ------------------------------------------------------------------ *
        * FAQ hub, design system (issue #179).  The page is an index over the
@@ -32,7 +33,6 @@
        * first, then only what this page adds — and links no external CSS.
        * ------------------------------------------------------------------ */
 
-      {% include "core/_design_system.html" %}
 
       /* ------------------------------------------------------------------ *
        * FAQ hub rules.  Everything visual is a shared primitive

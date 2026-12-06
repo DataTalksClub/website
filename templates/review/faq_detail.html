@@ -1,4 +1,4 @@
-{% load breadcrumbs faq seo %}
+{% load breadcrumbs faq seo design_system %}
 <!DOCTYPE html>
 <html lang="en" class="no-js">
   <head>
@@ -25,6 +25,7 @@
         {{ structured_data|safe }}
       </script>
     {% endif %}
+    {% design_system_css %}
     <style>
       /* ------------------------------------------------------------------ *
        * Course FAQ, design system (issue #179).  One long question-and-answer
@@ -40,7 +41,6 @@
        * carries one inline stylesheet and links no external CSS.
        * ------------------------------------------------------------------ */
 
-      {% include "core/_design_system.html" %}
 
       /* ------------------------------------------------------------------ *
        * Course FAQ rules.

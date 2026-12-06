@@ -31,47 +31,14 @@
 {% block page_styles %}
   :root { --page: var(--lavender); }
 
-  /* --- hero: the Slack page's hero grid, with the form where its button is. */
-  .newsletter-hero-inner {
-    align-items: center;
-    display: grid;
-    gap: var(--space-5) var(--space-6);
-    grid-template-columns: minmax(0, 1fr) minmax(0, 18rem);
-  }
-  .newsletter-hero-inner > * { min-width: 0; }
-  .newsletter-hero h1 {
-    font-size: clamp(2.1rem, 4.9vw, 3.4rem);
-    letter-spacing: -0.03em;
-    max-width: 19ch;
-    text-wrap: balance;
-  }
-  .newsletter-lede {
-    color: var(--body-text);
-    font-size: 1.15rem;
-    line-height: 1.6;
-    margin-top: var(--space-stack);
-    max-width: var(--measure);
-  }
+  /* --- hero: the shared .landing-hero (design-system.css), with the form
+         where its actions are. */
   .newsletter-hero-form { margin-top: var(--space-head); }
   .newsletter-proof {
     color: var(--ink);
     font-weight: 700;
   }
-  .newsletter-hero-art {
-    aspect-ratio: 1;
-    justify-self: end;
-    max-width: 20rem;
-    width: 100%;
-  }
-  .newsletter-hero-art .doodle { height: 100%; object-fit: contain; }
-
-  /* --- chapters: a seam and the section space above every chapter after
-         the first. */
-  .newsletter-chapter + .newsletter-chapter {
-    border-top: var(--seam);
-    margin-top: var(--space-section);
-    padding-top: var(--space-section);
-  }
+  /* --- chapters: the shared .page-chapter seam. */
 
   /* --- what's in an issue: one card per part, what the site holds for it
          right now listed under the part's own line. */
@@ -138,34 +105,33 @@
 
   /* --- narrow: reshape, not reflow */
   @media (max-width: 47.99rem) {
-    .newsletter-hero-inner { grid-template-columns: minmax(0, 1fr); }
     .newsletter-hero-art { display: none; }
     .newsletter-close-panel { padding: var(--space-5); }
   }
 {% endblock %}
 
 {% block header_band_class %}
-  newsletter-hero
+  newsletter-hero landing-hero
 {% endblock %}
 
 {% block page_header %}
-  <div class="newsletter-hero-inner">
+  <div class="newsletter-hero-inner landing-hero-inner">
     <div>
       <h1>{{ newsletter.title }}</h1>
-      <p class="newsletter-lede">{{ newsletter.lead }}</p>
+      <p class="newsletter-lede landing-lede">{{ newsletter.lead }}</p>
       <div class="newsletter-hero-form">
         {% include "core/_newsletter_signup_form.html" with input_id="newsletter-page-email" hide_hint=True %}
       </div>
       <p class="cta-hint newsletter-proof">{{ newsletter.proof }}</p>
     </div>
-    <div class="newsletter-hero-art">
+    <div class="newsletter-hero-art landing-hero-art">
       {% include "core/_hero_illustration.html" with art="newsletter-hero" only %}
     </div>
   </div>
 {% endblock %}
 
 {% block page_content %}
-  <section class="newsletter-chapter" aria-labelledby="newsletter-issue-heading">
+  <section class="newsletter-chapter page-chapter" aria-labelledby="newsletter-issue-heading">
     <div class="band-head">
       <div>
         <h2 id="newsletter-issue-heading">What's in an issue</h2>
@@ -201,7 +167,7 @@
     {% endif %}
   </section>
 
-  <section class="newsletter-chapter" aria-labelledby="newsletter-faq-heading">
+  <section class="newsletter-chapter page-chapter" aria-labelledby="newsletter-faq-heading">
     <div class="band-head">
       <div>
         <h2 id="newsletter-faq-heading">Questions before you subscribe</h2>
@@ -210,7 +176,7 @@
     {% include "core/_faq.html" with items=newsletter.faq %}
   </section>
 
-  <section class="newsletter-chapter" aria-labelledby="newsletter-close-heading">
+  <section class="newsletter-chapter page-chapter" aria-labelledby="newsletter-close-heading">
     <div class="panel panel-mint panel-outlined newsletter-close-panel">
       <div>
         <h2 id="newsletter-close-heading">{{ newsletter.close_title }}</h2>

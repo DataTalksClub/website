@@ -26,6 +26,7 @@ from content.person_content import (
     person_view,
 )
 from events.queries import published_event_records_by_path
+from test_support.css_rules import foreign_stylesheets, links_the_design_system
 
 # The profile with a body of work across all four contribution kinds (real
 # behavior: grouping, dating and folding, exercised end to end), and one that
@@ -371,8 +372,9 @@ class PersonPageTests(TestCase):
             with self.subTest(slug=slug):
                 body = self.rendered(slug)
                 self.assertIn("<style>", body)
-                self.assertIn("--bubble:", body)
-                self.assertEqual(re.findall(r'<link[^>]+rel="stylesheet"', body), [])
+                self.assertTrue(links_the_design_system(body))
+                self.assertEqual(foreign_stylesheets(body), [])
+                self.assertTrue(links_the_design_system(body))
                 for retired in (
                     "/static/courses.css",
                     "/static/core/site_shell.css",

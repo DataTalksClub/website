@@ -2,7 +2,7 @@
 
 Every ``border``, ``border-*`` side, ``border-radius``, ``box-shadow`` and
 ``outline`` in page and partial CSS is one of the tokens defined on
-``:root, body`` in ``templates/core/_design_system.html`` (see
+``:root, body`` in ``core/static/core/css/design-system.css`` (see
 ``_docs/design/design-system.md#borders``): ``--border-soft``,
 ``--border-strong``, ``--border-field``, ``--border-quiet``, ``--rule``,
 ``--seam``, the five ``--radius-*`` steps, the ``--shadow-cta*`` /
@@ -27,6 +27,8 @@ import re
 from pathlib import Path
 
 from django.test import SimpleTestCase
+
+from test_support.css_rules import declarations_for
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -55,12 +57,12 @@ RAW_COLOUR = re.compile(r"#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(")
 # Reviewed exceptions: (relative path, selector, declaration) -> why.
 ALLOWED: dict[tuple[str, str, str], str] = {
     (
-        "templates/core/_design_system.html",
+        "core/static/core/css/design-system.css",
         ".faq-fold-marker, .row-fold-marker",
         "border-bottom: 2px solid var(--indigo)",
     ): "Two borders rotated 45 degrees draw the fold chevron.",
     (
-        "templates/core/_design_system.html",
+        "core/static/core/css/design-system.css",
         ".faq-fold-marker, .row-fold-marker",
         "border-right: 2px solid var(--indigo)",
     ): "Two borders rotated 45 degrees draw the fold chevron.",
@@ -75,32 +77,32 @@ ALLOWED: dict[tuple[str, str, str], str] = {
         "border-left: 0.13rem solid var(--card)",
     ): "Two borders rotated 45 degrees draw the check glyph.",
     (
-        "templates/core/_design_system.html",
+        "core/static/core/css/design-system.css",
         ".masthead .theme-toggle .dot",
         "border: 2px solid currentColor",
     ): "The half-filled theme-toggle glyph is drawn as a ring in the text colour.",
     (
-        "templates/core/_design_system.html",
+        "core/static/core/css/design-system.css",
         ".event-day-dot",
         "border: 2px solid var(--muted)",
     ): "The hollow day marker on the events timeline -- a glyph, not a frame.",
     (
-        "templates/core/_design_system.html",
+        "core/static/core/css/design-system.css",
         ".event-timeline::before",
         "border-left: 2px dotted var(--line-soft)",
     ): "The dotted timeline rail behind the events days.",
     (
-        "templates/core/_design_system.html",
+        "core/static/core/css/design-system.css",
         ".archive-row:not(.archive-row-undated)::before",
         "border-left: 2px dotted var(--line-soft)",
     ): "The dotted timeline rail behind dated archive rows.",
     (
-        "templates/core/_design_system.html",
+        "core/static/core/css/design-system.css",
         ".graph-node",
         "border: 2px solid var(--indigo)",
     ): "A node of the knowledge-graph drawing; the legend swatch repeats it.",
     (
-        "templates/core/_design_system.html",
+        "core/static/core/css/design-system.css",
         ".legend-swatch",
         "border: 1.5px solid var(--line)",
     ): "Legend key for the graph drawing.",
@@ -227,7 +229,7 @@ class BorderTokenTests(SimpleTestCase):
         )
 
     def test_tokens_are_defined_once_in_the_partial(self):
-        partial = (ROOT / "templates/core/_design_system.html").read_text(encoding="utf-8")
+        partial = (ROOT / "core/static/core/css/design-system.css").read_text(encoding="utf-8")
         for declaration in (
             "--border-soft: 1px solid var(--line-soft);",
             "--border-strong: 2px solid var(--line);",
@@ -247,14 +249,13 @@ class BorderTokenTests(SimpleTestCase):
             self.assertEqual(partial.count(declaration), 1, declaration)
 
     def test_cards_carry_no_shadow_and_buttons_keep_theirs(self):
-        partial = (ROOT / "templates/core/_design_system.html").read_text(encoding="utf-8")
+        partial = (ROOT / "core/static/core/css/design-system.css").read_text(encoding="utf-8")
         for selector, present, absent in (
             (".card {", "border: var(--border-soft);", "box-shadow"),
             (".event-item {", "border: var(--border-soft);", "box-shadow"),
             (".cta {", "box-shadow: var(--shadow-cta);", None),
         ):
-            start = partial.index("\n      " + selector)
-            block = partial[start : partial.index("}", start)]
+            block = declarations_for(partial, selector.removesuffix(" {"))
             self.assertIn(present, block, selector)
             if absent:
                 self.assertNotIn(absent, block, selector)
@@ -262,11 +263,10 @@ class BorderTokenTests(SimpleTestCase):
     def test_the_search_field_is_drawn_as_one_control_with_its_button(self):
         """Role "Search field": the input takes the button's ink edge, radius and
         height, carries no shadow, and every search box is the one partial."""
-        partial = (ROOT / "templates/core/_design_system.html").read_text(encoding="utf-8")
+        partial = (ROOT / "core/static/core/css/design-system.css").read_text(encoding="utf-8")
 
         def block(selector: str) -> str:
-            start = partial.index("\n      " + selector + " {")
-            return partial[start : partial.index("}", start)]
+            return declarations_for(partial, selector)
 
         field = block(".search-row > .field-input")
         button = block(".search-row > .cta")
@@ -297,39 +297,33 @@ class BorderTokenTests(SimpleTestCase):
         )
 
     def test_the_newsletter_signup_is_the_search_fields_pairing(self):
-        """The signup row draws its field and Subscribe button exactly as the
-        search row draws its field and Search button."""
-        partial = (ROOT / "templates/core/_design_system.html").read_text(encoding="utf-8")
+        """The signup row IS the search row: one rule draws the field and the
+        button in both pairings, so the two cannot drift apart."""
+        partial = (ROOT / "core/static/core/css/design-system.css").read_text(encoding="utf-8")
+        form = (ROOT / "templates/core/_newsletter_signup_form.html").read_text(encoding="utf-8")
 
-        def block(selector: str) -> str:
-            start = partial.index("\n      " + selector + " {")
-            return partial[partial.index("{", start) : partial.index("}", start)]
-
-        for part in ("", " > .field-input", " > .cta", " > .field-input:focus-visible"):
-            search = block(".search-row" + part)
-            signup = block(".newsletter-form-row" + part)
-            if part:
-                self.assertEqual(search, signup, part)
-            else:
-                self.assertIn("grid-template-columns: minmax(0, 1fr) auto;", signup)
+        self.assertIn('<div class="search-row">', form)
+        self.assertNotIn("newsletter-form-row", partial)
+        self.assertIn(
+            "grid-template-columns: minmax(0, 1fr) auto;", partial[partial.index(".search-row {") :]
+        )
 
     def test_person_portraits_wear_the_soft_ring(self):
         """Role "Portrait": a person's face sits in the soft 1px edge, never the
         2px ink ring of a drawn mark (owner feedback 2026-11-26: the ink ring
         read as too heavy).  The hand-drawn number discs keep theirs."""
         for rel, selector in (
-            ("templates/core/_design_system.html", ".avatar"),
-            ("templates/core/_design_system.html", ".person-chip-portrait"),
+            ("core/static/core/css/design-system.css", ".avatar"),
+            ("core/static/core/css/design-system.css", ".person-chip-portrait"),
             ("templates/public/person_detail.html", ".person-portrait"),
             ("templates/public/article_detail.html", ".article-portrait"),
             ("academy/templates/academy/_styles.html", ".academy-person img"),
         ):
             with self.subTest(selector=selector):
                 text = (ROOT / rel).read_text(encoding="utf-8")
-                start = text.index("\n      " + selector + " {")
-                block = text[start : text.index("}", start)]
+                block = declarations_for(text, selector)
                 self.assertIn("border: var(--border-soft);", block)
-        partial = (ROOT / "templates/core/_design_system.html").read_text(encoding="utf-8")
+        partial = (ROOT / "core/static/core/css/design-system.css").read_text(encoding="utf-8")
         # One drawn badge rule for the stage card and the numbered-steps list.
-        start = partial.index("\n      .step-number,\n      .steps-badge {")
+        start = partial.index("\n.step-number,\n.steps-badge {")
         self.assertIn("var(--border-strong)", partial[start : partial.index("}", start)])

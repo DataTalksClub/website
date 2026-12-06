@@ -2,7 +2,7 @@
 
 Every "how it works", process and numbered-step block on the site is the list
 ``templates/core/_steps.html`` draws, styled once in the "numbered steps"
-section of ``templates/core/_design_system.html`` and called through
+section of ``core/static/core/css/design-system.css`` and called through
 ``{% steps %}``/``{% step %}`` (``core/templatetags/steps.py``).  Before it the
 site had seven hand-made versions -- heavy ink rules over a green mono "01",
 drawn discs on cards, "01" rows behind a rule, numbered lines in a card -- and
@@ -30,7 +30,7 @@ ROOT = Path(__file__).resolve().parents[2]
 TEMPLATE_GLOBS = ("templates/**/*.html", "*/templates/**/*.html")
 
 PARTIAL = "templates/core/_steps.html"
-DESIGN_SYSTEM = "templates/core/_design_system.html"
+DESIGN_SYSTEM = "core/static/core/css/design-system.css"
 
 # The component's own class names: only the partial writes them as markup and
 # only the design system styles them.
@@ -125,7 +125,7 @@ class NumberedStepsContractTests(SimpleTestCase):
             if rel != DESIGN_SYSTEM
             for line in _lines(text, COMPONENT_CSS)
         ]
-        self.assertEqual(found, [], "the steps are styled once, in _design_system.html")
+        self.assertEqual(found, [], "the steps are styled once, in design-system.css")
 
     def test_retired_step_implementations_stay_gone(self):
         found = [
@@ -157,20 +157,20 @@ class NumberedStepsContractTests(SimpleTestCase):
     def test_the_badge_is_the_shared_drawn_step_badge(self):
         """One badge rule: the steps list draws the stage card's hand-drawn disc."""
         css = (ROOT / DESIGN_SYSTEM).read_text(encoding="utf-8")
-        start = css.index("\n      .step-number,\n      .steps-badge {")
+        start = css.index("\n.step-number,\n.steps-badge {")
         shared = css[start : css.index("}", start)]
         self.assertIn("border: var(--border-strong);", shared)
         self.assertIn("border-radius: var(--drawn-circle);", shared)
-        match = re.search(r"[^,]\n      \.steps-badge \{([^}]*)\}", css)
-        assert match is not None
-        own = match.group(1)
+        own_rule = re.search(r"[^,]\n\.steps-badge \{([^}]*)\}", css)
+        assert own_rule is not None
+        own = own_rule.group(1)
         self.assertNotIn("border-radius", own)
         self.assertNotIn("height", own)
         for variant in ("--drawn-circle-b", "--drawn-circle-c"):
             self.assertRegex(
                 css,
-                r"\.steps-item:nth-child\([^)]*\) > \.steps-badge \{\s*"
-                r"border-radius: var\(" + variant,
+                r"\.steps-item:nth-child\([^)]*\) > \.steps-badge \{\s*border-radius: var\("
+                + variant,
             )
 
     def test_the_tag_renders_a_real_ordered_list(self):

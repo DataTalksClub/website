@@ -29,6 +29,7 @@ from content.podcast_content import (
 )
 from content.podcast_hub import guest_cards, podcast_season_path
 from core.seo import validated_canonical_url
+from test_support.css_rules import foreign_stylesheets, links_the_design_system
 
 AI_PRODUCTION_SLUG = "s24e06-how-to-build-ai-that-actually-ships-in-production"
 GENAI_PILOTS_PATH = "/podcast/s24/e04-from-genai-pilots-to-production"
@@ -989,6 +990,7 @@ class PodcastEpisodeParityTests(TestCase):
             "media_available": False,
             "resources": [],
             "video": None,
+            "audio_url": None,
             "transcript": [],
         }
         with patch("content.catalogue.podcasts", return_value=(synthetic,)):
@@ -996,8 +998,11 @@ class PodcastEpisodeParityTests(TestCase):
         body = response.content.decode()
         self.assertEqual(response.status_code, 200)
         # No player to draw: the page offers the one place to listen as text.
+        # (Asserted on the label element: the phrase also used to appear in a
+        # design-system CSS comment inlined into every page.)
         self.assertNotContains(response, 'class="player-frame')
-        self.assertContains(response, "Listen on")
+        self.assertNotContains(response, 'class="player-card')
+        self.assertRegex(body, r'class="podcast-listen-label">\s*Listen on\s*</span>')
         self.assertContains(response, 'href="https://open.spotify.com/episode/synthetic"')
         self.assertNotContains(response, 'id="show-notes-heading"')
         self.assertNotContains(response, "No show notes are available")
@@ -1606,8 +1611,9 @@ class PodcastSeasonNavigationTests(TestCase):
             with self.subTest(path=path):
                 body = self.client.get(path).content.decode()
                 self.assertIn("<style>", body)
-                self.assertIn("--bubble:", body)
-                self.assertEqual(re.findall(r'<link[^>]+rel="stylesheet"', body), [])
+                self.assertTrue(links_the_design_system(body))
+                self.assertEqual(foreign_stylesheets(body), [])
+                self.assertTrue(links_the_design_system(body))
                 for retired in (
                     "/static/courses.css",
                     "/static/core/site_shell.css",

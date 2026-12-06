@@ -116,7 +116,7 @@
   // one renders, and the per-node stagger cap on the way in.  Kept in one
   // place because home_graph.js's JS-driven *timing* (this setTimeout) isn't
   // touched by the CSS `prefers-reduced-motion` kill switch in
-  // _design_system.html — only the transitions themselves are.
+  // design-system.css — only the transitions themselves are.
   const LEAVE_DELAY_MS = 120;
   const MAX_STAGGER_INDEX = RING_SPOKES - 1;
   const REDUCE_MOTION_QUERY =

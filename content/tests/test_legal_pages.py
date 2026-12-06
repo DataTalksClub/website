@@ -346,13 +346,15 @@ class SharedLegalFooterTests(TestCase):
 
         These rules lived in `core/static/core/site_shell.css` while the site had an
         external shell stylesheet.  Design system pages load no stylesheet at all, so the
-        footer's styling now comes from the shared `core/_design_system.html` block
+        footer's styling now comes from the shared `core/css/design-system.css` block
         every page inlines, and the rules are read from there.  They no longer need
         `!important`, because there is no utility framework left to override.
         """
 
         footer = (ROOT / "templates/core/_site_footer.html").read_text(encoding="utf-8")
-        design_system = (ROOT / "templates/core/_design_system.html").read_text(encoding="utf-8")
+        design_system = (ROOT / "core/static/core/css/design-system.css").read_text(
+            encoding="utf-8"
+        )
         self.assertIn('rel="noopener noreferrer"', footer)
         for network, url in (
             ("LinkedIn", "https://www.linkedin.com/company/datatalks-club/"),

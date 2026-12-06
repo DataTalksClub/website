@@ -1,4 +1,4 @@
-{% load seo static accessibility steps %}
+{% load seo static accessibility steps design_system %}
 <!DOCTYPE html>
 <html lang="en" class="no-js">
   <head>
@@ -27,6 +27,7 @@
     {% for item in json_ld %}
       <script type="application/ld+json">{{ item }}</script>
     {% endfor %}
+    {% design_system_css %}
     <style>
       /* ------------------------------------------------------------------ *
        * Collection hub, design system (issue #179).  One template behind the
@@ -36,7 +37,6 @@
        * this page adds, and it links no external CSS.
        * ------------------------------------------------------------------ */
 
-      {% include "core/_design_system.html" %}
       /* ------------------------------------------------------------------ *
        * Collection-hub rules.  Everything visual is a shared primitive
        * (.row-list/.list-row, the numbered steps, .status-pill, .mono-label,

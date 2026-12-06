@@ -1,3 +1,4 @@
+{% load design_system %}
 <!DOCTYPE html>
 <html lang="en" class="no-js">
   <head>
@@ -8,6 +9,7 @@
       document.documentElement.classList.add("js");
     </script>
     <title>Authentication error · DataTalks.Club</title>
+    {% design_system_css %}
     <style>
       /* ------------------------------------------------------------------ *
        * Provider authentication error, design system (issue #179).  One narrow
@@ -15,7 +17,6 @@
        * on.  The recovery destinations are unchanged.
        * ------------------------------------------------------------------ */
 
-      {% include "core/_design_system.html" %}
 
       /* ------------------------------------------------------------------ *
        * Outcome-page rules.

@@ -305,6 +305,6 @@ class AcademyBannerShellTests(TestCase):
         self.assertNotIn("data-academy-banner", events)
 
     def test_the_link_has_its_style_in_the_design_system(self) -> None:
-        design_system = Path("templates/core/_design_system.html").read_text(encoding="utf-8")
+        design_system = Path("core/static/core/css/design-system.css").read_text(encoding="utf-8")
 
         self.assertIn(".academy-banner-link {", design_system)

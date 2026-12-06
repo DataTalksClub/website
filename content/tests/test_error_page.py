@@ -17,6 +17,7 @@ from django.test import TestCase, override_settings
 from django.urls import path, reverse
 
 from core.views import liveness
+from test_support.css_rules import foreign_stylesheets, links_the_design_system
 
 RETIRED_ASSETS = (
     "/static/courses.css",
@@ -46,9 +47,10 @@ class MissingPageTests(TestCase):
 
     def test_the_page_carries_one_inline_stylesheet_and_no_legacy_css(self) -> None:
         self.assertEqual(self.body.count("<style>"), 1)
-        # The shared design system partial, not a fork of it.
-        self.assertIn("--graph-edge:", self.body)
-        self.assertEqual(re.findall(r'<link[^>]+rel="stylesheet"', self.body), [])
+        # The shared design-system sheet, not a fork of it.
+        self.assertTrue(links_the_design_system(self.body))
+        self.assertEqual(foreign_stylesheets(self.body), [])
+        self.assertTrue(links_the_design_system(self.body))
         for retired in RETIRED_ASSETS:
             self.assertNotIn(retired, self.body, retired)
 

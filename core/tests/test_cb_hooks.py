@@ -4,7 +4,7 @@ from pathlib import Path
 
 from django.test import SimpleTestCase
 
-DESIGN_SYSTEM = Path(__file__).resolve().parents[2] / "templates/core/_design_system.html"
+DESIGN_SYSTEM = Path(__file__).resolve().parents[2] / "core/static/core/css/design-system.css"
 
 HOOKS = (
     "cb-button-primary",

@@ -12,7 +12,7 @@ import django
 from django.conf import settings
 from django.contrib.staticfiles.storage import staticfiles_storage
 
-EXPECTED_BACKEND = "whitenoise.storage.CompressedManifestStaticFilesStorage"
+EXPECTED_BACKEND = "core.staticfiles.MinifiedCssManifestStaticFilesStorage"
 INCOMPATIBLE_FIXTURE_BACKEND = "django.contrib.staticfiles.storage.StaticFilesStorage"
 REQUIRED_ASSET = "courses.css"
 

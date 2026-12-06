@@ -92,7 +92,8 @@ class SectionLinkTests(SimpleTestCase):
     def test_band_more_is_defined_once_and_on_the_left(self) -> None:
         rule = re.compile(r"^[ \t]*([^{}\n]*\.band-more\b[^{}\n]*)\{([^}]*)\}", re.MULTILINE)
         definitions: list[str] = []
-        for path in _templates():
+        stylesheets = sorted((REPOSITORY_ROOT / "core/static/core/css").glob("*.css"))
+        for path in [*_templates(), *stylesheets]:
             for match in rule.finditer(path.read_text(encoding="utf-8")):
                 relative = str(path.relative_to(REPOSITORY_ROOT))
                 self.assertNotRegex(
@@ -102,4 +103,4 @@ class SectionLinkTests(SimpleTestCase):
                 )
                 if match.group(1).strip() == ".band-more":
                     definitions.append(relative)
-        self.assertEqual(definitions, ["templates/core/_design_system.html"])
+        self.assertEqual(definitions, ["core/static/core/css/design-system.css"])

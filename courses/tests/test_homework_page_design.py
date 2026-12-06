@@ -79,10 +79,10 @@ class HomeworkAccentBorderTests(SimpleTestCase):
         styles = page_styles(HOMEWORK_TEMPLATE)
         self.assertNotIn(".submission-band .cmp-form", styles)
 
-        design_system = (REPOSITORY_ROOT / "templates/core/_design_system.html").read_text(
+        design_system = (REPOSITORY_ROOT / "core/static/core/css/design-system.css").read_text(
             encoding="utf-8"
         )
-        form_rule = re.search(r"\n      \.cmp-form \{(.*?)\}", design_system, re.DOTALL)
+        form_rule = re.search(r"\n\.cmp-form \{(.*?)\}", design_system, re.DOTALL)
 
         self.assertIsNotNone(form_rule)
         assert form_rule is not None

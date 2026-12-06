@@ -12,7 +12,6 @@ and is never drawn in the reading band.
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +29,7 @@ from content.article_content import (
     prose_sections,
 )
 from core.home_content import published_display, reading_minutes
+from test_support.css_rules import foreign_stylesheets, links_the_design_system
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 # The block kinds the projected article bodies actually contain.  The page must
@@ -322,7 +322,7 @@ class ArticleCompositionTests(TestCase):
         page = (REPOSITORY_ROOT / "templates/public/article_detail.html").read_text(
             encoding="utf-8"
         )
-        partial = (REPOSITORY_ROOT / "templates/core/_design_system.html").read_text(
+        partial = (REPOSITORY_ROOT / "core/static/core/css/design-system.css").read_text(
             encoding="utf-8"
         )
         self.assertIn('class="prose prose-reading article-body"', page)
@@ -350,7 +350,7 @@ class ArticleCompositionTests(TestCase):
         from this rule, so the rule no longer sets one.
         """
 
-        partial = (REPOSITORY_ROOT / "templates/core/_design_system.html").read_text(
+        partial = (REPOSITORY_ROOT / "core/static/core/css/design-system.css").read_text(
             encoding="utf-8"
         )
         rule = partial.split(".prose blockquote {", 1)[1].split("}", 1)[0]
@@ -374,7 +374,7 @@ class ArticleCompositionTests(TestCase):
 
         self.assertIn("background: var(--chart-ground);", declarations)
         self.assertIn("padding: var(--space-2);", declarations)
-        partial = (REPOSITORY_ROOT / "templates/core/_design_system.html").read_text(
+        partial = (REPOSITORY_ROOT / "core/static/core/css/design-system.css").read_text(
             encoding="utf-8"
         )
         self.assertIn("--chart-ground: #f7f7f5;", partial)
@@ -382,7 +382,7 @@ class ArticleCompositionTests(TestCase):
     def test_a_code_sample_wraps_instead_of_hiding_behind_a_scroll(self) -> None:
         """The FAQ pages settled this: a scroll with no focus stop is a barrier."""
 
-        partial = (REPOSITORY_ROOT / "templates/core/_design_system.html").read_text(
+        partial = (REPOSITORY_ROOT / "core/static/core/css/design-system.css").read_text(
             encoding="utf-8"
         )
         rule = partial.split(".prose pre {", 1)[1].split("}", 1)[0]
@@ -430,8 +430,8 @@ class ArticlePageTests(TestCase):
         body = self.client.get(article["public_path"]).content.decode()
 
         self.assertIn("<style>", body)
-        self.assertIn("--measure:", body)
-        self.assertEqual(re.findall(r'<link[^>]+rel="stylesheet"', body), [])
+        self.assertEqual(foreign_stylesheets(body), [])
+        self.assertTrue(links_the_design_system(body))
         for retired in (
             "/static/courses.css",
             "/static/core/site_shell.css",

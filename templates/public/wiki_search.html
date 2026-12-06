@@ -1,4 +1,4 @@
-{% load breadcrumbs static %}
+{% load breadcrumbs static design_system %}
 <!DOCTYPE html>
 <html lang="en" class="no-js">
   <head>
@@ -10,6 +10,7 @@
       document.documentElement.classList.add("js");
     </script>
     {% include "public/_wiki_head_meta.html" %}
+    {% design_system_css "wiki-finder" %}
     <style>
       /* ------------------------------------------------------------------ *
        * Wiki search results: the page the search box lands on without
@@ -18,9 +19,7 @@
        * soft topic cards, one column.
        * ------------------------------------------------------------------ */
 
-      {% include "core/_design_system.html" %}
 
-      {% include "public/_wiki_finder_styles.html" %}
 
       /* ------------------------------------------------------------------ *
        * Wiki search rules.

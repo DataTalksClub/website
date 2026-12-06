@@ -636,7 +636,7 @@ class PublicPaginationSeoAndRepositoryTests(TestCase):
         adopted = (REPOSITORY_ROOT / "course_platform_templates/include/pagination.html").read_text(
             encoding="utf-8"
         )
-        design_system = (REPOSITORY_ROOT / "templates/core/_design_system.html").read_text(
+        design_system = (REPOSITORY_ROOT / "core/static/core/css/design-system.css").read_text(
             encoding="utf-8"
         )
 
@@ -664,7 +664,8 @@ class PublicPaginationSeoAndRepositoryTests(TestCase):
         self.assertIn("border-radius: var(--drawn-circle);", design_system)
         for variant in ("--drawn-circle-b", "--drawn-circle-c"):
             self.assertIn(f"border-radius: var({variant});", design_system)
-        pagination_rules = design_system.split(".pagination {", 1)[1].split(".status-dot {", 1)[0]
+        pagination_rules = design_system.split(".pagination {", 1)[1]
+        pagination_rules = pagination_rules.split(".pill-button .dot-green {", 1)[0]
         self.assertNotRegex(pagination_rules, r"\d+%\s+\d+%\s+\d+%\s+\d+%")
 
     def test_public_sources_reject_bespoke_page_urls_templates_and_css(self) -> None:
@@ -692,7 +693,7 @@ class PublicPaginationSeoAndRepositoryTests(TestCase):
             if "?page=" in markup:
                 violations.append(str(path.relative_to(REPOSITORY_ROOT)))
 
-        design_system = (REPOSITORY_ROOT / "templates/core/_design_system.html").read_text(
+        design_system = (REPOSITORY_ROOT / "core/static/core/css/design-system.css").read_text(
             encoding="utf-8"
         )
         violations.extend(

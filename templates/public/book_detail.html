@@ -1,4 +1,4 @@
-{% load breadcrumbs seo accessibility people public %}
+{% load breadcrumbs seo accessibility people public design_system %}
 <!DOCTYPE html>
 <html lang="en" class="no-js">
   <head>
@@ -35,6 +35,7 @@
         {{ structured_data|safe }}
       </script>
     {% endif %}
+    {% design_system_css %}
     <style>
       /* ------------------------------------------------------------------ *
        * Book of the Week record, design system (issue #179).  The reader arrives
@@ -44,7 +45,6 @@
        * inline stylesheet: the shared design system partial, then this page.
        * ------------------------------------------------------------------ */
 
-      {% include "core/_design_system.html" %}
 
       /* ------------------------------------------------------------------ *
        * Book page rules.  The breadcrumb, status pill, mono note, prose body,

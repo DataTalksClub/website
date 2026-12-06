@@ -70,10 +70,10 @@ class HomeworkDetailViewTests(HomeworkDetailViewTestBase):
         self.assertNotIn("border-color: var(--line-soft)", extra_styles)
         self.assertNotIn(".submission-band .cmp-form", extra_styles)
         design_system = (
-            Path(__file__).resolve().parents[2] / "templates/core/_design_system.html"
+            Path(__file__).resolve().parents[2] / "core/static/core/css/design-system.css"
         ).read_text(encoding="utf-8")
         disabled_start = design_system.index(
-            ".field-input[disabled],\n      .form-control[disabled] {"
+            ".field-input[disabled],\n.form-control[disabled] {"
         )
         self.assertIn(
             "border-color: var(--line-soft)",

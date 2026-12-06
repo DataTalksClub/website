@@ -1,4 +1,4 @@
-{% load breadcrumbs people seo static %}
+{% load breadcrumbs people seo static design_system %}
 <!DOCTYPE html>
 <html lang="en" class="no-js">
   <head>
@@ -9,6 +9,7 @@
       document.documentElement.classList.add("js");
     </script>
     {% include "public/_wiki_head_meta.html" %}
+    {% design_system_css %}
     <style>
       /* ------------------------------------------------------------------ *
        * Wiki page, design system (issue #179).  One reading column: the trail
@@ -16,7 +17,6 @@
        * itself in the system's shared `.prose` primitive.
        * ------------------------------------------------------------------ */
 
-      {% include "core/_design_system.html" %}
 
       /* ------------------------------------------------------------------ *
        * Wiki page rules.

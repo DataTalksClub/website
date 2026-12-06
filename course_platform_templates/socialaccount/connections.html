@@ -1,3 +1,4 @@
+{% load design_system %}
 <!DOCTYPE html>
 <html lang="en" class="no-js">
   <head>
@@ -8,6 +9,7 @@
       document.documentElement.classList.add("js");
     </script>
     <title>Account connections · DataTalks.Club</title>
+    {% design_system_css %}
     <style>
       /* ------------------------------------------------------------------ *
        * Account connections, design system (issue #179).  The connected sign-in
@@ -18,7 +20,6 @@
        * unchanged: only the presentation moved.
        * ------------------------------------------------------------------ */
 
-      {% include "core/_design_system.html" %}
 
       /* ------------------------------------------------------------------ *
        * Connections rules.

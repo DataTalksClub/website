@@ -2,7 +2,7 @@
 
 Owner decision 2026-12-06: labels, status pills, dates, times, counts and
 countdowns are set in the body face (`--font-sans`).  The one monospace stack
-left is `--font-code`, defined once in `templates/core/_design_system.html`
+left is `--font-code`, defined once in `core/static/core/css/design-system.css`
 and allowed only on selectors that style real code: `<pre>`/`<code>` inside a
 rendered body, and the Studio's JSON/token block literal.  The retired
 `--font-mono` token must not come back under its old name either.
@@ -14,7 +14,7 @@ from pathlib import Path
 from django.test import SimpleTestCase
 
 ROOT = Path(__file__).resolve().parents[2]
-DESIGN_SYSTEM = ROOT / "templates/core/_design_system.html"
+DESIGN_SYSTEM = ROOT / "core/static/core/css/design-system.css"
 SKIP_PARTS = {
     ".git",
     ".tmp",

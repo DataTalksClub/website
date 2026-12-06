@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <title>I planted one tree together with DataTalks.Club</title>
 <style>
-{% include "core/_design_system.html" %}
+{{ design_system_css }}
 {% comment %}
   The banner generator renders this document with JavaScript off and every
-  non-data: request blocked, so the design system's Quicksand face is
-  restated here from the same file, inlined.
+  non-data: request blocked, so the design system's sheet (surveys.tree reads
+  core/css/design-system.css) and its Quicksand face are inlined here.
 {% endcomment %}
 @font-face { font-family: "Quicksand"; font-style: normal; font-weight: 300 700; src: url("{{ font_data_url }}") format("woff2"); }
 {% include "surveys/_tree_card_styles.html" %}

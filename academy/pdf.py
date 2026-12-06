@@ -46,7 +46,7 @@ rl_config.invariant = 1  # type: ignore[attr-defined]
 
 FONTS = Path(__file__).resolve().parent / "fonts"
 
-#: The site's palette (templates/core/_design_system.html), by its own names.
+#: The site's palette (core/static/core/css/design-system.css), by its own names.
 INK = colors.HexColor("#1e2136")
 BODY_TEXT = colors.HexColor("#4c5066")
 MUTED = colors.HexColor("#5c6076")

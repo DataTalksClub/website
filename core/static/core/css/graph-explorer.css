@@ -1,3 +1,10 @@
+/* ==================================================================== *
+ * Feature sheet: the wiki graph explorer (core/_wiki_graph_explorer.html,
+ * driven by core/home_graph.js).  Linked only by the wiki hub, after
+ * graph.css, through {% design_system_css "graph" "graph-explorer" %}.
+ * Its node colours are unscoped, which is why /wiki/graph does not load it.
+ * ==================================================================== */
+
 /* The wiki graph explorer's rules, shared by every page that draws
    core/_wiki_graph_explorer.html (the homepage's wiki band and the wiki
    hub's hero).
@@ -77,7 +84,7 @@
    the incoming ring fades and scales in with a slight per-node stagger
    (`.is-entering`, `--i`).  home_graph.js drives the class timing;
    prefers-reduced-motion skips its delay, and the page's global motion
-   kill switch (`_design_system.html`) neutralises these transitions
+   kill switch (`design-system.css`) neutralises these transitions
    outright for anyone who has asked for that. */
 
 [data-home-graph-live] .graph-svg-node {

@@ -1,4 +1,4 @@
-{% load static %}
+{% load static design_system %}
 <!DOCTYPE html>
 <html lang="en" class="no-js">
   <head>
@@ -9,6 +9,7 @@
       document.documentElement.classList.add("js");
     </script>
     {% include "public/_wiki_head_meta.html" %}
+    {% design_system_css "graph" "graph-explorer" "wiki-finder" %}
     <style>
       /* ------------------------------------------------------------------ *
        * Wiki hub.  The page has one job: get a reader into a topic that fits
@@ -19,11 +20,8 @@
        * the homepage's width.
        * ------------------------------------------------------------------ */
 
-      {% include "core/_design_system.html" %}
 
-      {% include "core/_wiki_graph_explorer_styles.html" %}
 
-      {% include "public/_wiki_finder_styles.html" %}
 
       /* ------------------------------------------------------------------ *
        * Wiki hub rules.

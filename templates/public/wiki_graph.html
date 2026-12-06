@@ -1,4 +1,4 @@
-{% load breadcrumbs seo static %}
+{% load breadcrumbs seo static design_system %}
 <!DOCTYPE html>
 <html lang="en" class="no-js">
   <head>
@@ -9,6 +9,7 @@
       document.documentElement.classList.add("js");
     </script>
     {% include "public/_wiki_head_meta.html" %}
+    {% design_system_css "graph" %}
     <style>
       /* ------------------------------------------------------------------ *
        * Podcast graph, design system (issue #179).  The page answers one
@@ -24,7 +25,6 @@
        * which collided with each other below full width.
        * ------------------------------------------------------------------ */
 
-      {% include "core/_design_system.html" %}
 
       /* ------------------------------------------------------------------ *
        * Graph page rules.

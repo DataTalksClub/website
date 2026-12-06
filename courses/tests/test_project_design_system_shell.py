@@ -42,6 +42,7 @@ from courses.models import (
     ProjectSubmission,
     User,
 )
+from test_support.css_rules import foreign_stylesheets, links_the_design_system
 
 PROJECT_TEMPLATES = Path(__file__).resolve().parents[1] / "templates/projects"
 SHARED_SUBMISSION_PAGES = {"project.html", "eval_submit.html"}
@@ -212,9 +213,9 @@ class ProjectDesignFiveAShellTests(TestCase):
         for name, body in self.rendered_pages().items():
             with self.subTest(page=name):
                 self.assertEqual(body.count("<style>"), 1)
-                self.assertNotIn('<link rel="stylesheet"', body)
-                # The design system partial is what that one style element holds.
-                self.assertIn("--lavender-deep:", body)
+                self.assertEqual(foreign_stylesheets(body), [])
+                # The tokens and primitives come from the linked design-system sheet.
+                self.assertTrue(links_the_design_system(body))
 
     def test_every_project_page_loads_the_shared_script_set_first(self) -> None:
         expected = [static(source) for source in EXPECTED_SCRIPTS]

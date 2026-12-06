@@ -1,6 +1,7 @@
 {% comment %}
   The newsletter signup: an email field and the Subscribe button on one row
-  (`.newsletter-form-row`, the search bar's pairing), posting to /newsletter
+  -- the shared `.search-row` the search bar uses, so the two pairings are one
+  rule (Borders role "Search field") -- posting to /newsletter
   through core/newsletter_signup.js.  Parameters: input_id; hide_hint drops the
   hint line where the page sets its own proof line under the form.
 {% endcomment %}
@@ -13,7 +14,7 @@
     data-relay-signup
     novalidate
   >
-    <div class="newsletter-form-row">
+    <div class="search-row">
       <label class="sr-only" for="{{ input_id|default:'newsletter-email' }}">Email address</label>
       <input
         id="{{ input_id|default:'newsletter-email' }}"

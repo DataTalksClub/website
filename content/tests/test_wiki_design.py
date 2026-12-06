@@ -32,6 +32,7 @@ from content.wiki_content import (
     graph_totals,
     node_connections,
 )
+from test_support.css_rules import foreign_stylesheets, links_the_design_system
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 RETIRED_ASSETS = (
@@ -80,9 +81,10 @@ class WikiDesignSystemTests(TestCase):
         for name, body in self.bodies().items():
             with self.subTest(page=name):
                 self.assertEqual(body.count("<style>"), 1)
-                # The shared design system partial, not a fork of it.
-                self.assertIn("--graph-edge:", body)
-                self.assertEqual(re.findall(r'<link[^>]+rel="stylesheet"', body), [])
+                # The shared design-system sheet, not a fork of it.
+                self.assertTrue(links_the_design_system(body))
+                self.assertEqual(foreign_stylesheets(body), [])
+                self.assertTrue(links_the_design_system(body))
                 for retired in RETIRED_ASSETS:
                     self.assertNotIn(retired, body, retired)
 

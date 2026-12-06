@@ -25,6 +25,7 @@ from django.contrib.staticfiles import finders
 from django.core.cache import cache
 from django.template.loader import render_to_string
 from django.urls import reverse
+from django.utils.safestring import mark_safe
 
 from core import banner_generator
 
@@ -118,11 +119,29 @@ def _font_data_url() -> str:
     return f"data:font/woff2;base64,{encoded}"
 
 
+@functools.cache
+def _design_system_css() -> str:
+    """The design system's sheet text, inlined: the renderer fetches nothing."""
+
+    from core.templatetags.design_system import CORE_STYLESHEET
+
+    path = finders.find(CORE_STYLESHEET)
+    if not path:
+        return ""
+    with open(path, encoding="utf-8") as handle:  # noqa: PTH123 - a staticfiles finder path
+        return handle.read()
+
+
 def document_html(tree: dict[str, str]) -> str:
     """The self-contained document the renderer receives (no external requests)."""
 
     return render_to_string(
-        "surveys/tree_document.html", {"tree": tree, "font_data_url": _font_data_url()}
+        "surveys/tree_document.html",
+        {
+            "tree": tree,
+            "font_data_url": _font_data_url(),
+            "design_system_css": mark_safe(_design_system_css()),  # noqa: S308 - our own static file
+        },
     )
 
 

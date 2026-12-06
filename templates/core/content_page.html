@@ -1,4 +1,4 @@
-{% load seo static %}
+{% load seo static design_system %}
 {% comment %}
   Shared content-page document for the public website and course platform.
 
@@ -26,8 +26,8 @@
     {% block metadata %}
       {% canonical_link canonical_url %}
     {% endblock %}
+    {% design_system_css %}
     <style>
-      {% include "core/_design_system.html" %}
       {% include "core/_studio_corner_link_styles.html" %}
       {% block page_styles %}
       {% endblock %}

@@ -1,4 +1,4 @@
-{% load seo %}
+{% load seo design_system %}
 {% comment %}
   A synthetic public catalogue, for proving the shared paginator on its own
   (issue #178).  It is reachable only under the test URLconf in
@@ -30,8 +30,8 @@
     <meta name="twitter:title" content="{{ seo_title }}">
     <meta name="twitter:description" content="{{ seo_description }}">
     {% include "public/_page_relations.html" %}
+    {% design_system_css %}
     <style>
-      {% include "core/_design_system.html" %}
 
       /* --page follows the cool ground, since that is what the tail below the
          last band continues. */

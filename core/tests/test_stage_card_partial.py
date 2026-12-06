@@ -11,7 +11,7 @@ from pathlib import Path
 from django.test import SimpleTestCase
 
 ROOT = Path(__file__).resolve().parents[2]
-DESIGN_SYSTEM = (ROOT / "templates/core/_design_system.html").read_text()
+DESIGN_SYSTEM = (ROOT / "core/static/core/css/design-system.css").read_text()
 FAMILY_PAGE = (ROOT / "courses/templates/courses/course_family.html").read_text()
 
 

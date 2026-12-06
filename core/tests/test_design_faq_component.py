@@ -5,7 +5,7 @@ canonical one, documented in the design system."  The canonical block is
 ``templates/core/_faq.html``: open questions (no accordion), the question as a
 bold heading with its answer right under it, the soft rule between items, two
 columns only for four or more short items, and the ``FAQPage`` JSON-LD written
-from the same items.  Its CSS lives once in ``templates/core/_design_system.html``.
+from the same items.  Its CSS lives once in ``core/static/core/css/design-system.css``.
 See _docs/design/design-system.md, "FAQ".
 
 These checks fail when a template writes its own FAQ again: its own question
@@ -30,7 +30,7 @@ TEMPLATE_ROOTS = (
 )
 
 PARTIAL = "templates/core/_faq.html"
-DESIGN_SYSTEM = "templates/core/_design_system.html"
+DESIGN_SYSTEM = "core/static/core/css/design-system.css"
 TEMPLATE_TAG = "core/templatetags/faq.py"
 
 #: The disclosure fold (`.faq-panel` + `.faq-fold`) folds one long block that is

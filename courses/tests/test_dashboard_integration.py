@@ -168,7 +168,7 @@ class DashboardIntegrationTestCase(TestCase):
         # a reader cannot land on the project list by clicking an
         # unrelated-looking area of the card (issue #237, finding 6). The
         # shared primitive's CSS still ships in every page's stylesheet
-        # (`core/_design_system.html`), so the check is for the class being
+        # (`core/css/design-system.css`), so the check is for the class being
         # used on an element, not for the bare string.
         self.assertNotContains(response, 'class="card stretched-card-link')
 

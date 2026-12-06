@@ -1,0 +1,250 @@
+/* ==================================================================== *
+ * Feature sheet: the drawn event card art (templates/public/_event_art.html).
+ * Linked only by the pages that show event cards with art -- the homepage
+ * and the event detail page's "more events" -- through
+ * {% design_system_css "event-art" %}.
+ * ==================================================================== */
+
+/* The top of an event's picture, drawn in HTML (public/_event_art.html):
+   banner-generator's dtc-event-speaker composition above its title.
+   Every length is in --art-u, one pixel of the picture's 1000-wide
+   canvas, so the drawing is the picture's own proportions at any card
+   width; the box is the canvas's top 590 rows, down into the gap above
+   the picture's title (two wrapped speaker names over the two-line date
+   reach row 578).  The kind sets the palette through the same four
+   roles the picture uses: ground, blob, pill and the date's accent. */
+.event-art {
+  --art-u: 0.1cqw;
+  --art-ground: var(--art-webinar-ground);
+  --art-shape: var(--art-webinar-shape);
+  --art-pill: var(--art-webinar-pill);
+  --art-pill-ink: var(--art-webinar-pill-ink);
+  --art-accent: var(--art-webinar-accent);
+  aspect-ratio: 1000 / 590;
+  background: var(--art-ground);
+  color: var(--ink);
+  container-type: inline-size;
+  font-weight: 700;
+  overflow: hidden;
+  position: relative;
+  z-index: 0;
+}
+
+.event-art-podcast {
+  --art-ground: var(--art-podcast-ground);
+  --art-shape: var(--art-podcast-shape);
+  --art-pill: var(--art-podcast-pill);
+  --art-pill-ink: var(--art-podcast-pill-ink);
+  --art-accent: var(--art-podcast-accent);
+}
+
+.event-art-workshop {
+  --art-ground: var(--art-workshop-ground);
+  --art-shape: var(--art-workshop-shape);
+  --art-pill: var(--art-workshop-pill);
+  --art-pill-ink: var(--art-workshop-pill-ink);
+  --art-accent: var(--art-workshop-accent);
+}
+
+.event-art-conference {
+  --art-ground: var(--art-conference-ground);
+  --art-shape: var(--art-conference-shape);
+  --art-pill: var(--art-conference-pill);
+  --art-pill-ink: var(--art-conference-pill-ink);
+  --art-accent: var(--art-conference-accent);
+}
+
+.event-art p {
+  margin: 0;
+}
+
+.event-art-blob {
+  background: var(--art-shape);
+  border-radius: 46% 54% 50% 50%;
+  height: calc(var(--art-u) * 720);
+  left: calc(var(--art-u) * -140);
+  position: absolute;
+  top: calc(var(--art-u) * -150);
+  width: calc(var(--art-u) * 720);
+  z-index: -1;
+}
+
+.event-art-faces {
+  height: calc(var(--art-u) * 470);
+  left: calc(var(--art-u) * 60);
+  position: absolute;
+  top: calc(var(--art-u) * 60);
+  width: calc(var(--art-u) * 450);
+}
+
+.event-art-avatar {
+  aspect-ratio: 1;
+  background: var(--art-pill);
+  border: calc(var(--art-u) * 6) solid var(--art-line);
+  border-radius: 50%;
+  box-shadow: calc(var(--art-u) * 12) calc(var(--art-u) * 12) 0 var(--art-shadow);
+  box-sizing: border-box;
+  color: var(--art-pill-ink);
+  display: grid;
+  height: auto;
+  line-height: 1.08;
+  object-fit: cover;
+  place-items: center;
+  position: absolute;
+  text-align: center;
+}
+
+.event-art-n1 .event-art-avatar {
+  font-size: calc(var(--art-u) * 170);
+  left: 0;
+  top: 0;
+  width: calc(var(--art-u) * 440);
+}
+
+.event-art-n2 .event-art-avatar {
+  font-size: calc(var(--art-u) * 112);
+  width: calc(var(--art-u) * 320);
+}
+
+.event-art-n2 .event-art-avatar:nth-child(1) {
+  left: 0;
+  top: 0;
+}
+
+.event-art-n2 .event-art-avatar:nth-child(2) {
+  bottom: 0;
+  right: 0;
+}
+
+.event-art-n3 .event-art-avatar,
+.event-art-n4 .event-art-avatar {
+  box-shadow: calc(var(--art-u) * 8) calc(var(--art-u) * 8) 0 var(--art-shadow);
+  font-size: calc(var(--art-u) * 80);
+  width: calc(var(--art-u) * 222);
+}
+
+.event-art-n3 .event-art-avatar:nth-child(1),
+.event-art-n4 .event-art-avatar:nth-child(1) {
+  left: 0;
+  top: 0;
+}
+
+.event-art-n3 .event-art-avatar:nth-child(2),
+.event-art-n4 .event-art-avatar:nth-child(2) {
+  right: calc(var(--art-u) * 8);
+  top: 0;
+}
+
+.event-art-n3 .event-art-avatar:nth-child(3) {
+  bottom: calc(var(--art-u) * 8);
+  left: calc(var(--art-u) * 124);
+}
+
+.event-art-n4 .event-art-avatar:nth-child(3) {
+  bottom: calc(var(--art-u) * 8);
+  left: 0;
+}
+
+.event-art-n4 .event-art-avatar:nth-child(4) {
+  bottom: calc(var(--art-u) * 8);
+  right: calc(var(--art-u) * 8);
+}
+
+.event-art-datedisc b,
+.event-art-datedisc i {
+  display: block;
+  font-style: normal;
+}
+
+.event-art-datedisc b {
+  font-size: calc(var(--art-u) * 62);
+  letter-spacing: -0.02em;
+}
+
+.event-art-datedisc i {
+  font-size: calc(var(--art-u) * 52);
+}
+
+.event-art-side {
+  align-items: flex-end;
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--art-u) * 30);
+  height: calc(var(--art-u) * 470);
+  left: calc(var(--art-u) * 546);
+  position: absolute;
+  right: calc(var(--art-u) * 60);
+  text-align: right;
+  top: calc(var(--art-u) * 60);
+}
+
+.event-art-pill {
+  background: var(--art-pill);
+  border: calc(var(--art-u) * 5) solid var(--art-line);
+  border-radius: var(--radius-pill);
+  box-shadow: calc(var(--art-u) * 8) calc(var(--art-u) * 8) 0 var(--art-shadow);
+  color: var(--art-pill-ink);
+  font-size: calc(var(--art-u) * 44);
+  letter-spacing: 0.06em;
+  line-height: 1;
+  padding: calc(var(--art-u) * 20) calc(var(--art-u) * 34) calc(var(--art-u) * 22);
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.event-art .event-art-who {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--art-u) * 14);
+  margin-top: auto;
+  overflow-wrap: normal;
+  width: 100%;
+  word-break: normal;
+}
+
+.event-art-who b {
+  font-size: calc(var(--art-u) * 74);
+  letter-spacing: -0.02em;
+  line-height: 1.05;
+}
+
+.event-art-who-2 b {
+  font-size: calc(var(--art-u) * 56);
+}
+
+.event-art-who-3 b {
+  font-size: calc(var(--art-u) * 48);
+}
+
+/* A long name (more than 15 characters) steps down a size so its
+   longest word fits the column instead of breaking mid-word. */
+.event-art-who b.is-long {
+  font-size: calc(var(--art-u) * 58);
+}
+
+.event-art-who-2 b.is-long {
+  font-size: calc(var(--art-u) * 46);
+}
+
+/* Four or more speakers: one "N speakers" line, as on the picture. */
+.event-art-who-4 b {
+  font-size: calc(var(--art-u) * 66);
+}
+
+.event-art-when time {
+  color: var(--art-accent);
+  display: flex;
+  flex-direction: column;
+  font-size: calc(var(--art-u) * 50);
+  gap: calc(var(--art-u) * 6);
+  line-height: 1.05;
+  white-space: nowrap;
+}
+
+.event-art-when b {
+  letter-spacing: -0.02em;
+}
+
+.event-art-when span {
+  color: var(--ink);
+}

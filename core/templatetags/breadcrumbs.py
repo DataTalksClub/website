@@ -6,7 +6,7 @@ levels into a single crumb ("Machine Learning Zoomcamp registration"), one drew
 ``<ul>`` where the primitive asks for ``<ol>``, and each copy had to remember the
 ``aria-label``, the link/plain-text rule and the ``aria-current`` spelling for
 itself.  The visual treatment already lived in one place — the ``.breadcrumbs``
-primitive in ``templates/core/_design_system.html`` — so the markup is the half
+primitive in ``core/static/core/css/design-system.css`` — so the markup is the half
 that had no owner.
 
 Two call shapes, one output:

@@ -26,6 +26,7 @@ from courses.views.course import course_view
 from courses.views.course_aliases import legacy_course_redirect
 from courses.views.course_list import course_list
 from test_support.course_catalog import build_reviewed_catalog
+from test_support.css_rules import foreign_stylesheets, links_the_design_system
 
 FEATURED_FAMILY = "ai-dev-tools-zoomcamp"
 
@@ -302,7 +303,8 @@ class MainHomepageRoutingTests(TestCase):
         ):
             with self.subTest(asset=retired):
                 self.assertNotIn(retired, body)
-        self.assertEqual(re.findall(r'<link[^>]+rel="stylesheet"', body), [])
+        self.assertEqual(foreign_stylesheets(body), [])
+        self.assertTrue(links_the_design_system(body))
 
     def test_single_destination_cards_stretch_their_existing_semantic_links(self) -> None:
         # The course card is a database row now, so the catalogue has to hold one.
@@ -318,7 +320,12 @@ class MainHomepageRoutingTests(TestCase):
         # than a home-only card, so there is one card language.
         self.assertIn('<div class="latest-grid">', body)
         self.assertNotIn("latest-card", body)
-        self.assertIn(".stretched-card-link .course-link::after", body)
+        self.assertIn(
+            ".stretched-card-link .course-link::after",
+            (
+                Path(__file__).resolve().parents[2] / "core/static/core/css/design-system.css"
+            ).read_text(encoding="utf-8"),
+        )
         self.assertIn(">View course</a>", body)
         self.assertNotIn(">View course →</a>", body)
 
@@ -497,7 +504,8 @@ class MainHomepageRoutingTests(TestCase):
         ):
             with self.subTest(asset=retired):
                 self.assertNotIn(retired, body)
-        self.assertEqual(re.findall(r'<link[^>]+rel="stylesheet"', body), [])
+        self.assertEqual(foreign_stylesheets(body), [])
+        self.assertTrue(links_the_design_system(body))
         for leak in ("{#", "#}", "{%", "%}", "{{", "}}"):
             with self.subTest(token=leak):
                 self.assertNotIn(leak, body)
@@ -705,7 +713,7 @@ class MemberStoriesCarouselTests(TestCase):
 
     Six real, sourced testimonials alternate man/woman; the section reuses the
     catalogue's `.scroller-button`/`.scroller-controls` carousel shape instead of
-    a second bespoke pattern (see `.stories-scroller` in `_design_system.html`).
+    a second bespoke pattern (see `.stories-scroller` in `design-system.css`).
     """
 
     def test_all_six_stories_render_in_the_alternating_order(self) -> None:
@@ -1308,7 +1316,7 @@ class HomepageDesignReviewTests(TestCase):
     """
 
     HOME = REPO_ROOT / "templates/core/home.html"
-    DESIGN_SYSTEM = REPO_ROOT / "templates/core/_design_system.html"
+    DESIGN_SYSTEM = REPO_ROOT / "core/static/core/css/design-system.css"
 
     home: str
     design_system: str

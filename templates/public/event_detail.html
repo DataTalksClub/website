@@ -1,4 +1,4 @@
-{% load breadcrumbs seo people %}
+{% load breadcrumbs seo people design_system %}
 <!DOCTYPE html>
 <html lang="en" class="no-js">
   <head>
@@ -38,6 +38,7 @@
         {{ structured_data|safe }}
       </script>
     {% endif %}
+    {% design_system_css "event-art" %}
     <style>
       /* ------------------------------------------------------------------ *
        * Event detail, design system (issue #179).  The page a reader reaches by
@@ -48,7 +49,6 @@
        * external CSS at all.
        * ------------------------------------------------------------------ */
 
-      {% include "core/_design_system.html" %}
       {% include "account/_entrance_styles.html" %}
       {% include "account/_auth_card_styles.html" %}
 

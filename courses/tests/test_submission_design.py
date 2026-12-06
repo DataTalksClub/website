@@ -76,7 +76,7 @@ class SharedSubmissionPrimitiveTests(SimpleTestCase):
         self.assertNotIn("cta-primary cta-compact callout-quiet", rendered)
 
     def test_subtle_button_and_quiet_callout_are_token_driven(self) -> None:
-        design_system = read_template("templates/core/_design_system.html")
+        design_system = read_template("core/static/core/css/design-system.css")
         subtle_start = design_system.index(".cta-subtle,")
         subtle_end = design_system.index(".cta-subtle:hover", subtle_start)
         subtle_rule = design_system[subtle_start:subtle_end]
@@ -100,7 +100,7 @@ class SharedSubmissionPrimitiveTests(SimpleTestCase):
     def test_cmp_form_is_a_measure_and_not_a_box(self) -> None:
         """The form sits on the lavender band; it does not repaint it."""
 
-        design_system = read_template("templates/core/_design_system.html")
+        design_system = read_template("core/static/core/css/design-system.css")
         start = design_system.index(".cmp-form {")
         rule = design_system[start : design_system.index("}", start)]
 
@@ -115,8 +115,10 @@ class SharedSubmissionPrimitiveTests(SimpleTestCase):
     def test_disabled_controls_recede_while_readonly_keeps_its_border(self) -> None:
         """WCAG 1.4.11 exempts inactive components, not focusable readonly ones."""
 
-        design_system = read_template("templates/core/_design_system.html")
-        start = design_system.index(".field-input[disabled],\n      .form-control[disabled] {")
+        design_system = read_template("core/static/core/css/design-system.css")
+        start = design_system.index(
+            ".field-input[disabled],\n.form-control[disabled] {"
+        )
         rule = design_system[start : design_system.index("}", start)]
 
         self.assertIn("border-color: var(--line-soft)", rule)
@@ -129,7 +131,7 @@ class SharedSubmissionPrimitiveTests(SimpleTestCase):
         self.assertNotIn("border-color", shared_rule)
 
     def test_choice_controls_use_the_shared_size_without_page_overrides(self) -> None:
-        design_system = read_template("templates/core/_design_system.html")
+        design_system = read_template("core/static/core/css/design-system.css")
         start = design_system.index(".form-check-input {")
         rule = design_system[start : design_system.index("}", start)]
         row_start = design_system.index(".form-check {")

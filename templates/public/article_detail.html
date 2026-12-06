@@ -1,4 +1,4 @@
-{% load breadcrumbs seo people %}
+{% load breadcrumbs seo people design_system %}
 <!DOCTYPE html>
 <html lang="{{ html_lang|default:'en' }}" class="no-js">
   <head>
@@ -55,6 +55,7 @@
     {% for alternate in alternates %}
       <link rel="alternate" hreflang="{{ alternate.lang }}" href="{{ alternate.href }}">
     {% endfor %}
+    {% design_system_css %}
     <style>
       /* ------------------------------------------------------------------ *
        * Blog article, design system (issue #179).  One inline stylesheet: the
@@ -64,7 +65,6 @@
        * not something this page redefines.
        * ------------------------------------------------------------------ */
 
-      {% include "core/_design_system.html" %}
 
       /* ------------------------------------------------------------------ *
        * Article page rules.  Everything here shapes the page around the

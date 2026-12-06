@@ -1,4 +1,4 @@
-{% load breadcrumbs seo static people podcast %}
+{% load breadcrumbs seo static people podcast design_system %}
 <!DOCTYPE html>
 <html lang="en" class="no-js">
   <head>
@@ -38,13 +38,13 @@
         {{ structured_data|safe }}
       </script>
     {% endif %}
+    {% design_system_css "podcast-player" %}
     <style>
       /* ------------------------------------------------------------------ *
        * Podcast episode, design system mockup 6d (issue #179).  One inline
        * stylesheet: the shared design system partial, then this page.
        * ------------------------------------------------------------------ */
 
-      {% include "core/_design_system.html" %}
 
       /* ------------------------------------------------------------------ *
        * Episode page rules: player first (owner pick "B", 2026-11-26).  A
@@ -80,13 +80,6 @@
 
       .episode-hero .breadcrumbs {
         margin-top: calc(var(--space-3) * -1);
-      }
-
-      .episode-hero h1 {
-        font-size: clamp(1.8rem, 3.6vw, 2.6rem);
-        letter-spacing: -0.025em;
-        line-height: 1.12;
-        margin: var(--space-eyebrow) 0 0;
       }
 
       /* Season, episode and date: the quiet fact line under the title, never
@@ -137,7 +130,6 @@
         font-weight: 600;
       }
 
-      {% include "public/_podcast_player_styles.html" %}
 
       /* Under the player: the other platforms on the left, the transcript
          on the right, both on one centred line. */

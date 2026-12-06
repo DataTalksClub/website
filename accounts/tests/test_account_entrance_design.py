@@ -29,6 +29,7 @@ from django.template import Context, Template
 from django.test import RequestFactory, TestCase
 
 from accounts.services.local_provider_seed import seed_local_social_providers
+from test_support.css_rules import foreign_stylesheets, links_the_design_system
 
 STYLE_ELEMENT = re.compile(r"<style\b")
 STYLESHEET_LINK = re.compile(r'<link[^>]+rel="stylesheet"')
@@ -61,9 +62,8 @@ class AccountEntranceDocumentTests(TestCase):
         for name, body in self.rendered_pages().items():
             with self.subTest(page=name):
                 self.assertEqual(len(STYLE_ELEMENT.findall(body)), 1)
-                self.assertEqual(STYLESHEET_LINK.findall(body), [])
-                # The stylesheet is the shared partial, not a page's own fork.
-                self.assertIn("--lavender:", body)
+                self.assertEqual(foreign_stylesheets(body), [])
+                self.assertTrue(links_the_design_system(body))
 
     def test_every_entrance_page_includes_the_shared_site_shell(self) -> None:
         for name, path in ENTRANCE_PATHS.items():

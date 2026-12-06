@@ -26,5 +26,5 @@ DATABASES = {
 }
 STORAGES = {
     **STORAGES,  # noqa: F405
-    "staticfiles": {"BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage"},
+    "staticfiles": {"BACKEND": "core.staticfiles.MinifiedCssManifestStaticFilesStorage"},
 }

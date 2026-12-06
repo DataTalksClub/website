@@ -19,44 +19,8 @@
 
   :root { --page: var(--lavender); }
 
-  /* --- hero: the family landing's hero (.family-hero-inner / -art / h1 /
-         -lede / -commitment / -actions), the same grid, sizes and art slot */
-  .tour-hero-inner {
-    align-items: center;
-    display: grid;
-    gap: var(--space-5) var(--space-6);
-    grid-template-columns: minmax(0, 1fr) minmax(0, 18rem);
-  }
-  .tour-hero-inner > * { min-width: 0; }
-  .tour-hero h1 {
-    font-size: clamp(2.1rem, 4.9vw, 3.4rem);
-    letter-spacing: -0.03em;
-    max-width: 19ch;
-    text-wrap: balance;
-  }
-  .tour-lede {
-    color: var(--body-text);
-    font-size: 1.15rem;
-    line-height: 1.6;
-    margin-top: var(--space-stack);
-    max-width: var(--measure);
-  }
+  /* --- hero: the shared .landing-hero (design-system.css). */
   .tour-lede strong { color: var(--ink); }
-  .tour-hero-actions {
-    align-items: center;
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-3) var(--space-5);
-    margin-top: var(--space-head);
-  }
-  .tour-hero-actions .cta { min-height: 3.25rem; }
-  .tour-hero-art {
-    aspect-ratio: 1;
-    justify-self: end;
-    max-width: 20rem;
-    width: 100%;
-  }
-  .tour-hero-art .doodle { height: 100%; object-fit: contain; }
 
   /* --- who's here: the shared one-row stat strip (core/_community_stats.html
          on the design system's .stat-tiles-row), under the section's own
@@ -150,7 +114,6 @@
          drawn full-bleed and flush with the band's foot.  The page hides that
          stripe (it would link to itself) and ends on this instead, which is
          where every other page on the site puts its one ink moment. */
-  :root { --tour-close-sub: #d7d9e6; }
   .tour-close {
     --breakout-width: 100vw;
     background: var(--band-ink-bg);
@@ -169,11 +132,11 @@
   }
   .tour-close-inner > div { flex: 1 1 26rem; }
   .tour-close-inner > .cta { flex: none; }
-  .tour-close h2 { color: #ffffff; font-size: clamp(1.15rem, 2.4vw, 1.55rem); }
-  .tour-close p { color: var(--tour-close-sub); font-size: 0.88rem; margin-top: var(--space-2); }
+  .tour-close h2 { color: var(--on-ink); font-size: clamp(1.15rem, 2.4vw, 1.55rem); }
+  .tour-close p { color: var(--on-ink-muted); font-size: 0.88rem; margin-top: var(--space-2); }
   .tour-close p + p { margin-top: var(--space-1); }
-  .tour-close a:not(.cta) { color: #ffffff; text-underline-offset: 0.2em; }
-  .tour-close .cta-primary { border-color: #ffffff; box-shadow: none; }
+  .tour-close a:not(.cta) { color: var(--on-ink); text-underline-offset: 0.2em; }
+  .tour-close .cta-primary { border-color: var(--on-ink); box-shadow: none; }
 
   /* The negative bottom margin cancels the band's own padding, the same way
      /courses pulls its stats stripe up into the seam, so the ink runs to the
@@ -184,9 +147,7 @@
 
   /* --- narrow: reshape, not reflow ---------------------------------- */
   @media (max-width: 47.99rem) {
-    .tour-hero-inner { grid-template-columns: minmax(0, 1fr); }
     .tour-hero-art { justify-self: center; max-width: 12rem; }
-    .tour-chapter { margin-top: var(--space-section); padding-top: var(--space-section); }
   }
 
   /* --- phone (below 36rem): full-width actions, list-shaped cards ---- */
@@ -213,7 +174,7 @@
 {% endblock %}
 
 {% block header_band_class %}
-  tour-hero
+  tour-hero landing-hero
 {% endblock %}
 
 {% block content_band_class %}
@@ -221,7 +182,7 @@
 {% endblock %}
 
 {% block page_header %}
-  <div class="tour-hero-inner">
+  <div class="tour-hero-inner landing-hero-inner">
     <div>
       <h1>About DataTalks.Club</h1>
       {% comment %}
@@ -230,13 +191,13 @@
         clause is gated on its real count, so an empty database states less
         rather than promising something it cannot back.
       {% endcomment %}
-      <p class="tour-lede">{{ tour_content.hero_intro }}</p>
-      <p class="tour-lede">
+      <p class="tour-lede landing-lede">{{ tour_content.hero_intro }}</p>
+      <p class="tour-lede landing-lede">
         {% if course_family_count %}Explore <strong>{{ course_family_count }} free course{{ course_family_count|pluralize }}</strong>.{% endif %}
         {% if counts.podcasts %}Listen to <strong>{{ counts.podcasts }} podcast conversation{{ counts.podcasts|pluralize }}</strong>.{% endif %}
         {% if counts.wiki %}Browse the member-written wiki's {{ counts.wiki }} topic{{ counts.wiki|pluralize }}.{% endif %}
       </p>
-      <div class="tour-hero-actions">
+      <div class="tour-hero-actions landing-hero-actions">
         <a class="cta cta-primary interactive-lift" href="{{ account_entry.landing_create_url }}">Create free account</a>
         <a class="cta cta-secondary interactive-lift" href="{% url 'slack' %}">Join Slack</a>
       </div>
@@ -247,7 +208,7 @@
       their own family's scene, so the hero introduces the people connecting
       those courses, events and conversations instead of another solo learner.
     {% endcomment %}
-    <div class="tour-hero-art">
+    <div class="tour-hero-art landing-hero-art">
       {% include "core/_tour_hero_illustration.html" with loading="eager" only %}
     </div>
   </div>

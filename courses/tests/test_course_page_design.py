@@ -9,6 +9,7 @@ contract; its colours, pills, mono labels and panels are.
 """
 
 import re
+from pathlib import Path
 from datetime import date
 
 from django.contrib.auth import get_user_model
@@ -32,6 +33,9 @@ from courses.models import (
 from courses.tests.course_view_base import CourseDetailViewTestBase, credentials
 from courses.views.course_page_context import listed_modules
 from courses.views.course_primary_action import cohort_primary_action
+from test_support.css_rules import foreign_stylesheets, links_the_design_system
+
+DESIGN_SYSTEM_CSS = Path(__file__).resolve().parents[2] / "core/static/core/css/design-system.css"
 
 
 class CoursePageEditorialContentTests(CourseDetailViewTestBase):
@@ -111,7 +115,8 @@ class CoursePageRenderTests(CourseDetailViewTestBase):
         ):
             with self.subTest(asset=retired):
                 self.assertNotIn(retired, body)
-        self.assertEqual(re.findall(r'<link[^>]+rel="stylesheet"', body), [])
+        self.assertEqual(foreign_stylesheets(body), [])
+        self.assertTrue(links_the_design_system(body))
 
     def test_course_page_leaks_no_unrendered_template_syntax(self):
         body = self.client.get(self.course_url()).content.decode()
@@ -761,4 +766,5 @@ class CoursePageBreadcrumbTests(CourseDetailViewTestBase):
         self.assertNotIn("aria-hidden", trail)
         # The shared stylesheet draws the separator with empty alternative
         # text, so assistive technology never announces it.
-        self.assertIn('content: "/" / ""', body)
+        self.assertTrue(links_the_design_system(body))
+        self.assertIn('content: "/" / ""', DESIGN_SYSTEM_CSS.read_text(encoding="utf-8"))

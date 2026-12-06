@@ -459,7 +459,7 @@ class CollectstaticSettingsTests(SimpleTestCase):
         self.assertEqual(
             json.loads(result.stdout),
             {
-                "backend": "whitenoise.storage.CompressedManifestStaticFilesStorage",
+                "backend": "core.staticfiles.MinifiedCssManifestStaticFilesStorage",
                 "database": "django.db.backends.sqlite3",
                 "test_runtime_loaded": False,
             },

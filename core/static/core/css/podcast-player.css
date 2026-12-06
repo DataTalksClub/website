@@ -1,0 +1,444 @@
+/* ==================================================================== *
+ * Feature sheet: the podcast player bar.  Linked only by the episode and
+ * transcript pages through {% design_system_css "podcast-player" %}.
+ * ==================================================================== */
+
+/* The episode and its transcript page open on the same title. */
+.episode-hero h1,
+.transcript-hero h1 {
+  font-size: clamp(1.8rem, 3.6vw, 2.6rem);
+  letter-spacing: -0.025em;
+  line-height: 1.12;
+  margin: var(--space-eyebrow) 0 0;
+}
+
+/* The player bar: the head's one primary action and the episode's own
+   player.  A soft card the reading width wide, one row: the round green
+   play button, the scrub bar (with a tick at every chapter start) over
+   all the room left, then the time, the speed and the Audio · Video
+   switch.  The H1 and fact line above name the episode, so the inline
+   bar does not.  Video opens a 16:9 frame under the bar, inside the
+   same card; the bar keeps driving it.  When the episode plays and the
+   bar scrolls away, the same bar docks at the foot of the screen, and
+   there it says what is playing over the scrub bar. */
+.episode-play {
+  margin-top: var(--space-5);
+}
+
+.player-card {
+  background: var(--card);
+  border: var(--border-soft);
+  border-radius: var(--radius-card);
+}
+
+.player-bar {
+  align-items: center;
+  column-gap: var(--space-3);
+  display: grid;
+  grid-template-areas: "play scrub time tools";
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  padding: var(--space-2) var(--space-4) var(--space-2) var(--space-2);
+}
+
+.player-play {
+  align-items: center;
+  background: var(--green);
+  border: var(--border-strong);
+  border-radius: var(--radius-pill);
+  box-shadow: var(--shadow-cta-sm);
+  color: var(--on-green);
+  cursor: pointer;
+  display: inline-flex;
+  flex: none;
+  grid-area: play;
+  height: 3rem;
+  justify-content: center;
+  padding: 0;
+  text-decoration: none;
+  width: 3rem;
+}
+
+.player-play svg {
+  fill: currentColor;
+  height: 1.25rem;
+  width: 1.25rem;
+}
+
+.player-play .player-icon-pause,
+.player-card.is-playing .player-play .player-icon-play {
+  display: none;
+}
+
+.player-card.is-playing .player-play .player-icon-pause {
+  display: block;
+}
+
+/* What is playing: the docked bar's top line only. */
+.player-title {
+  align-self: end;
+  display: none;
+  color: var(--ink);
+  font-size: 0.95rem;
+  font-weight: 700;
+  grid-area: title;
+  line-height: 1.3;
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.player-title-kicker {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+/* The scrub bar: a track on the lavender, the played part green, a tick
+   at each chapter start.  The whole strip is the hit area; the ticks
+   lie over it without taking the pointer, so a press next to one still
+   seeks where it lands. */
+.player-scrub {
+  grid-area: scrub;
+  height: 2rem;
+  position: relative;
+}
+
+.player-seek {
+  cursor: pointer;
+  inset: 0;
+  position: absolute;
+  touch-action: none;
+}
+
+.player-seek:focus-visible {
+  border-radius: var(--radius-sm);
+  outline: var(--outline-focus);
+  outline-offset: 2px;
+}
+
+.player-track {
+  background: var(--lavender-deep);
+  border-radius: var(--radius-pill);
+  height: 0.35rem;
+  inset: 50% 0 auto;
+  overflow: hidden;
+  position: absolute;
+  translate: 0 -50%;
+}
+
+.player-fill {
+  background: var(--green-bright);
+  height: 100%;
+  transform: scaleX(var(--progress, 0));
+  transform-origin: left;
+  width: 100%;
+}
+
+/* A chapter tick: a thin mark, named for its chapter, with the
+   chapter's time and title in a tip over it while the pointer is near
+   it on the bar, or, with the bar focused, over the chapter playing. */
+.player-tick {
+  height: 1.25rem;
+  pointer-events: none;
+  position: absolute;
+  top: 50%;
+  translate: -50% -50%;
+  width: 0.75rem;
+}
+
+.player-tick::before {
+  background: var(--muted);
+  border-radius: var(--radius-pill);
+  content: "";
+  height: 0.7rem;
+  inset: 50% auto auto 50%;
+  position: absolute;
+  translate: -50% -50%;
+  width: 2px;
+}
+
+.player-tick[data-tick="0"]::before {
+  display: none;
+}
+
+.player-tick[hidden],
+.player-card[data-ticks="off"] .player-tick {
+  display: none;
+}
+
+.player-tick-tip {
+  background: var(--ink);
+  border-radius: var(--radius-sm);
+  bottom: calc(100% + var(--space-1));
+  box-shadow: var(--shadow-popover);
+  color: var(--cream);
+  display: none;
+  font-size: 0.78rem;
+  font-weight: 600;
+  left: 50%;
+  line-height: 1.3;
+  max-width: min(24rem, 70vw);
+  padding: var(--space-1) var(--space-2);
+  position: absolute;
+  text-align: left;
+  translate: -50% 0;
+  width: max-content;
+  z-index: 2;
+}
+
+.player-tick[data-edge="start"] .player-tick-tip {
+  left: 0;
+  translate: 0 0;
+}
+
+.player-tick[data-edge="end"] .player-tick-tip {
+  left: auto;
+  right: 0;
+  translate: 0 0;
+}
+
+.player-tick.is-focus-chapter .player-tick-tip,
+.player-tick.is-near .player-tick-tip {
+  display: block;
+}
+
+.player-tick-time {
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  margin-right: var(--space-1);
+}
+
+.player-knob {
+  background: var(--card);
+  border: var(--border-strong);
+  border-radius: var(--radius-pill);
+  height: 0.85rem;
+  left: var(--progress-left, 0%);
+  position: absolute;
+  top: 50%;
+  translate: -50% -50%;
+  width: 0.85rem;
+}
+
+.player-tools {
+  align-items: center;
+  display: flex;
+  gap: var(--space-2);
+  grid-area: tools;
+}
+
+/* The time keeps one shape for the whole episode ("0:00:00 / 1:07:00"
+   from the start) in a box that fits the widest figures, so the scrub
+   bar never changes length as it counts.  Quicksand has no tabular
+   figures, so the box, not `tabular-nums`, holds the width: "0" is
+   its widest digit and the whole string is under 13 of them. */
+.player-time {
+  color: var(--muted);
+  font-family: var(--font-sans);
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+  grid-area: time;
+  justify-self: end;
+  margin: 0;
+  min-width: 13ch;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.player-speed,
+.player-mode button,
+.player-close {
+  align-items: center;
+  background: var(--card);
+  border: var(--border-soft);
+  border-radius: var(--radius-pill);
+  color: var(--ink);
+  cursor: pointer;
+  display: inline-flex;
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 700;
+  justify-content: center;
+  min-height: 1.85rem;
+  padding: 0 var(--space-3);
+  white-space: nowrap;
+}
+
+/* One width for every speed ("1×" to "1.25×"), so changing it never
+   moves the scrub bar. */
+.player-speed {
+  flex: none;
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  padding: 0;
+  width: 4rem;
+}
+
+.player-speed:hover,
+.player-close:hover,
+.player-mode button:not([aria-pressed="true"]):hover {
+  border-color: var(--indigo-soft);
+}
+
+.player-speed[hidden],
+.player-mode[hidden],
+.player-close[hidden],
+.player-scrub[hidden] {
+  display: none;
+}
+
+/* Audio · Video: two halves of one pill, the chosen one filled ink. */
+.player-mode {
+  border: var(--border-soft);
+  border-radius: var(--radius-pill);
+  display: inline-flex;
+  padding: 2px;
+}
+
+.player-mode button {
+  border-color: transparent;
+  min-height: 1.6rem;
+}
+
+.player-mode button[aria-pressed="true"] {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--cream);
+}
+
+.player-close {
+  padding: 0;
+  width: 1.85rem;
+}
+
+.player-close svg {
+  fill: currentColor;
+  height: 0.9rem;
+  width: 0.9rem;
+}
+
+/* Video: the 16:9 frame under the bar, inside the card. */
+.player-video {
+  aspect-ratio: 16 / 9;
+  background: var(--band-ink-bg);
+  border-radius: 0 0 var(--radius-card) var(--radius-card);
+  border-top: var(--border-soft);
+  overflow: hidden;
+  position: relative;
+}
+
+.player-video[hidden] {
+  display: none;
+}
+
+.player-video iframe {
+  border: 0;
+  height: 100%;
+  inset: 0;
+  position: absolute;
+  width: 100%;
+}
+
+/* Audio plays from an element that is never drawn. */
+.player-audio {
+  display: none;
+}
+
+.player-note {
+  color: var(--muted);
+  font-size: 0.85rem;
+  margin: var(--space-2) 0 0;
+}
+
+.player-note[hidden] {
+  display: none;
+}
+
+/* Docked: the same card, fixed at the foot of the screen while the
+   episode plays out of view.  Video stays in the page (a playing
+   picture never floats over the reading), so the dock is the bar. */
+.player-card.is-docked {
+  bottom: var(--space-3);
+  box-shadow: var(--shadow-popover);
+  left: 50%;
+  max-width: min(44rem, calc(100% - 2 * var(--space-4)));
+  position: fixed;
+  translate: -50% 0;
+  width: 100%;
+  z-index: 40;
+}
+
+.player-card.is-docked .player-video {
+  display: none;
+}
+
+.player-card.is-docked .player-bar {
+  grid-template-areas:
+    "play title time"
+    "play scrub tools";
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+
+.player-card.is-docked .player-title {
+  display: block;
+}
+
+.player-card.is-docked .player-time {
+  align-self: end;
+}
+
+body:has(.player-card.is-docked) {
+  padding-bottom: var(--space-8);
+}
+
+/* A phone: the scrub bar over the whole width beside the play
+   button, the time and the speed (and Audio · Video) under it.  Docked,
+   what is playing leads, then the time, then the scrub bar and the
+   controls. */
+@media (max-width: 35.99rem) {
+  .player-bar {
+    column-gap: var(--space-3);
+    grid-template-areas:
+      "play scrub scrub"
+      "play time tools";
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    padding: var(--space-2) var(--space-3);
+  }
+
+  .player-time {
+    justify-self: start;
+  }
+
+  .player-card.is-docked .player-bar {
+    grid-template-areas:
+      "play title title"
+      "play time time"
+      "scrub scrub tools";
+    padding: var(--space-3);
+  }
+
+  .player-card.is-docked .player-title {
+    -webkit-box-orient: vertical;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    white-space: normal;
+  }
+
+  .player-card.is-docked .player-time {
+    align-self: start;
+  }
+
+  .player-card.is-docked .player-scrub {
+    margin-top: var(--space-1);
+  }
+
+  .player-speed {
+    width: 3.5rem;
+  }
+
+  .player-mode button {
+    padding-inline: var(--space-2);
+  }
+}

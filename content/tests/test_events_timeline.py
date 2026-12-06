@@ -23,6 +23,7 @@ from content.pagination import PUBLIC_PAGE_SIZE
 from content.public_routes import public_paths
 from events.identity import canonical_detail_path
 from events.queries import published_event_records
+from test_support.css_rules import foreign_stylesheets, links_the_design_system
 
 from .pagination_support import catalogue_page_bodies
 
@@ -543,7 +544,8 @@ class EventIndexDesignSystemTests(StableEventClockTestCase):
                 body = self.client.get(path).content.decode()
 
                 self.assertIn("<style>", body)
-                self.assertEqual(re.findall(r'<link[^>]+rel="stylesheet"', body), [])
+                self.assertEqual(foreign_stylesheets(body), [])
+                self.assertTrue(links_the_design_system(body))
                 for retired in (
                     "/static/courses.css",
                     "/static/core/site_shell.css",
@@ -652,7 +654,8 @@ class EventDetailDesignSystemTests(StableEventClockTestCase):
         body = self.detail(event_groups().upcoming[0])
 
         self.assertIn("<style>", body)
-        self.assertEqual(re.findall(r'<link[^>]+rel="stylesheet"', body), [])
+        self.assertEqual(foreign_stylesheets(body), [])
+        self.assertTrue(links_the_design_system(body))
         for retired in (
             "/static/courses.css",
             "/static/core/site_shell.css",

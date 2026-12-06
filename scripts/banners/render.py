@@ -3,7 +3,7 @@
 Usage: ``uv run python scripts/banners/render.py [--out-dir DIR]``
 
 Every banner in ``banners.json`` is rendered with headless Chromium from one HTML
-template that uses the design-system tokens (``templates/core/_design_system.html``),
+template that uses the design-system tokens (``core/static/core/css/design-system.css``),
 the self-hosted Quicksand cut, and the official DataTalks.Club logo file from the
 brand assets.  The logo is always embedded from that file, never redrawn.
 """
@@ -23,7 +23,7 @@ SPECS = Path(__file__).with_name("banners.json")
 FONT = ROOT / "core/static/core/fonts/quicksand-latin-var.woff2"
 LOGO = ROOT / "content/docs_assets/images/brand-assets/svg/logo_main.svg"
 
-# Design-system tokens (light theme) from templates/core/_design_system.html.
+# Design-system tokens (light theme) from core/static/core/css/design-system.css.
 GROUNDS = {"cream": "#fdfaf3", "lavender": "#eff1fc", "mint": "#eff5ea"}
 BADGES = {
     "bubble": ("#b9bff0", "#1e2136"),

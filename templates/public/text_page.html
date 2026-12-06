@@ -1,4 +1,4 @@
-{% load seo %}
+{% load seo design_system %}
 {% comment %}
   The shared text page (issue #179).
 
@@ -60,6 +60,7 @@
       <meta name="twitter:title" content="{{ seo_title }}">
       <meta name="twitter:description" content="{{ seo_description }}">
     {% endblock %}
+    {% design_system_css %}
     <style>
       /* ------------------------------------------------------------------ *
        * Text pages, design system (issue #179).  These pages are prose, so almost
@@ -68,7 +69,6 @@
        * rhythm of its opening block, and the row its actions sit in.
        * ------------------------------------------------------------------ */
 
-      {% include "core/_design_system.html" %}
 
       /* ------------------------------------------------------------------ *
        * Text page rules.

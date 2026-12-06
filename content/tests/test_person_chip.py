@@ -267,7 +267,7 @@ class DesignSystemOwnershipTests(TestCase):
         from pathlib import Path
 
         root = Path(__file__).resolve().parents[2]
-        partial = (root / "templates/core/_design_system.html").read_text(encoding="utf-8")
+        partial = (root / "core/static/core/css/design-system.css").read_text(encoding="utf-8")
 
         for rule in (
             ".person-chip {",
@@ -275,9 +275,10 @@ class DesignSystemOwnershipTests(TestCase):
             ".person-chip-name {",
             ".person-chip-lead .person-chip .person-chip-portrait {",
             ".person-chips {",
-            ".person-chips-label {",
         ):
             self.assertIn(rule, partial)
+        # No template ever drew a label before a chip row; its rule is retired.
+        self.assertNotIn(".person-chips-label", partial)
 
     def test_every_surface_that_credits_a_person_uses_the_one_partial(self) -> None:
         from pathlib import Path

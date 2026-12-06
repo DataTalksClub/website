@@ -87,7 +87,7 @@ class HomeEventsCmpRepositoryContractTests(TestCase):
         self.assertNotIn("home-events-cmp-surface", detail)
         self.assertNotIn("max-w-3xl", detail)
         self.assertNotIn("primer-button", detail)
-        self.assertIn('{% include "core/_design_system.html" %}', detail)
+        self.assertIn('{% design_system_css "event-art" %}', detail)
         self.assertIn('{% include "core/_site_shell_head.html" %}', detail)
         self.assertIn('{% include "core/_site_shell_foot.html" %}', detail)
 

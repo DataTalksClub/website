@@ -37,6 +37,7 @@ from courses.models import (
 )
 from courses.models.cohort import Cohort
 from events.identity import create_event_identity
+from test_support.css_rules import foreign_stylesheets, links_the_design_system
 from test_support.event_pictures import TEST_EVENT_DESCRIPTION, TEST_EVENT_PICTURE
 
 SHELL_PARTIALS = ("core/_site_shell_head.html", "core/_site_shell_foot.html")
@@ -235,9 +236,9 @@ class StudioDesignFiveAShellTests(TestCase):
         for name, body in self.rendered_pages().items():
             with self.subTest(page=name):
                 self.assertEqual(body.count("<style>"), 1)
-                self.assertNotIn('<link rel="stylesheet"', body)
-                # The design system partial is what that one style element holds.
-                self.assertIn("--lavender-deep:", body)
+                self.assertEqual(foreign_stylesheets(body), [])
+                # The tokens and primitives come from the linked design-system sheet.
+                self.assertTrue(links_the_design_system(body))
 
     def test_every_studio_page_stays_out_of_the_index(self) -> None:
         for name, body in self.rendered_pages().items():

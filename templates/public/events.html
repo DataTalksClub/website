@@ -1,4 +1,4 @@
-{% load seo static people %}
+{% load seo static people design_system %}
 <!DOCTYPE html>
 <html lang="en" class="no-js">
   <head>
@@ -21,6 +21,7 @@
     <meta name="twitter:title" content="{{ seo_title }}">
     <meta name="twitter:description" content="{{ seo_description }}">
     {% include "public/_page_relations.html" %}
+    {% design_system_css %}
     <style>
       /* ------------------------------------------------------------------ *
        * Events index, design system mockup 6c (issue #179).  Like the homepage
@@ -29,7 +30,6 @@
        * none of the older site CSS.
        * ------------------------------------------------------------------ */
 
-      {% include "core/_design_system.html" %}
 
       /* ------------------------------------------------------------------ *
        * Events-specific rules: the heading with its Upcoming/Past control.

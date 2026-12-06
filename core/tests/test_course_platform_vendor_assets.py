@@ -19,6 +19,7 @@ from scripts.verify_course_platform_vendor_assets import (
     VendorAssetProvenanceError,
     verify,
 )
+from test_support.css_rules import foreign_stylesheets
 from test_support.runtime import current_worker_id
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -124,7 +125,7 @@ class CoursePlatformRenderedVendorAssetTests(TestCase):
         for response in responses:
             with self.subTest(path=response.request["PATH_INFO"]):
                 rendered = response.content.decode()
-                self.assertNotIn('<link rel="stylesheet"', rendered)
+                self.assertEqual(foreign_stylesheets(rendered), [])
                 self.assertNotIn("/static/core/vendor/", rendered)
 
         # No page is left on the adopted shell: issue #179 finished the design system

@@ -1,3 +1,4 @@
+{% load design_system %}
 <!DOCTYPE html>
 <html lang="en" class="no-js">
   <head>
@@ -8,6 +9,7 @@
       document.documentElement.classList.add("js");
     </script>
     <title>Sign-in needs review · DataTalks.Club</title>
+    {% design_system_css %}
     <style>
       /* ------------------------------------------------------------------ *
        * Fail-closed social linking, design system (issue #179).  The adapter
@@ -18,7 +20,6 @@
        * copy.
        * ------------------------------------------------------------------ */
 
-      {% include "core/_design_system.html" %}
 
       /* ------------------------------------------------------------------ *
        * Conflict-page rules.

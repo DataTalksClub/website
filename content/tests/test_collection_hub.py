@@ -19,6 +19,7 @@ from content.catalogue import PUBLIC_CONTENT_STABLE_ID
 from content.models import ContentSource
 from content.pagination import PUBLIC_PAGE_SIZE
 from core.templatetags.accessibility import counted, human_day, iso_day, short_day, year_only
+from test_support.css_rules import foreign_stylesheets, links_the_design_system
 
 from .pagination_support import catalogue_page_bodies
 
@@ -63,8 +64,9 @@ class CollectionHubDesignTests(TestCase):
             with self.subTest(path=path):
                 body = self.client.get(path).content.decode()
                 self.assertEqual(body.count("<style>"), 1)
-                self.assertIn("--bubble:", body)
-                self.assertEqual(re.findall(r'<link[^>]+rel="stylesheet"', body), [])
+                self.assertTrue(links_the_design_system(body))
+                self.assertEqual(foreign_stylesheets(body), [])
+                self.assertTrue(links_the_design_system(body))
                 for retired in RETIRED_ASSETS:
                     self.assertNotIn(retired, body)
                 for leak in TEMPLATE_SYNTAX:

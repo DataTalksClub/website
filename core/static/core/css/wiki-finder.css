@@ -1,3 +1,9 @@
+/* ==================================================================== *
+ * Feature sheet: the wiki finder (search box, live results, topic cards).
+ * Linked only by the wiki hub and its results page through
+ * {% design_system_css "wiki-finder" %}.
+ * ==================================================================== */
+
 /* ------------------------------------------------------------------ *
  * Wiki finder rules, shared by the wiki hub and its results page:
  * the search box with its live results list, and the soft topic card
@@ -49,13 +55,21 @@
   font-size: 1rem;
 }
 
-.wiki-search-option-summary {
+/* Both finder summaries use the design system's clamp shape (see
+   `--clamp-lines` in design-system.css): one line in the live list, two
+   on a topic card. */
+.wiki-search-option-summary,
+.wiki-card-summary {
   display: -webkit-box;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 1;
-  line-clamp: 1;
-  font-size: 0.85rem;
+  -webkit-line-clamp: var(--clamp-lines, 2);
+  line-clamp: var(--clamp-lines, 2);
   overflow: hidden;
+}
+
+.wiki-search-option-summary {
+  --clamp-lines: 1;
+  font-size: 0.85rem;
 }
 
 .wiki-search-option-meta {
@@ -142,14 +156,9 @@
 }
 
 .wiki-card-summary {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
   color: var(--body-text);
   font-size: 0.92rem;
   margin: 0;
-  overflow: hidden;
 }
 
 /* The meta line sits on the card's floor, clear of the → cue. */

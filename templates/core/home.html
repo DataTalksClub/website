@@ -1,4 +1,4 @@
-{% load seo static people %}
+{% load seo static people design_system %}
 <!DOCTYPE html>
 <html lang="en" class="no-js">
   <head>
@@ -29,6 +29,7 @@
       name="twitter:description"
       content="Free Zoomcamps: multi-week courses in data and AI where you do weekly homework, build a project of your own, and get help from 100,000+ people in Slack."
     >
+    {% design_system_css "event-art" %}
     <style>
       /* ------------------------------------------------------------------ *
        * Homepage design system (issue #179).  This page carries its own complete
@@ -36,7 +37,6 @@
        * own sections.  It deliberately loads none of the older site CSS.
        * ------------------------------------------------------------------ */
 
-      {% include "core/_design_system.html" %}
 
       /* ------------------------------------------------------------------ *
        * Homepage-specific rules.  Shared primitives live in the partial
@@ -91,7 +91,7 @@
       /* --- member stories -------------------------------------------------
          The member-story card itself (.story-transition/.story-quote/
          .story-person/...) is a shared component, drawn once in
-         core/_design_system.html so a course family page's graduate stories
+         core/css/design-system.css so a course family page's graduate stories
          render with the exact same card.  Nothing page-specific is left to
          say about it here. */
 
@@ -201,7 +201,7 @@
          Declaring the same length as `scroll-padding` puts the snapport on the
          content box, so the resting card is aligned *and* inset, and the lift
          has room at every width.  The length mirrors the shared scroller
-         padding in `core/_design_system.html`; the browser test asserts the two
+         padding in `core/css/design-system.css`; the browser test asserts the two
          stay equal rather than trusting the constant. */
       .catalog-scroller,
       .stories-scroller {
@@ -473,18 +473,18 @@
       }
 
       .closing h2 {
-        color: #ffffff;
+        color: var(--on-ink);
         font-size: clamp(1.15rem, 2.4vw, 1.55rem);
       }
 
       .closing p {
-        color: #d7d9e6;
+        color: var(--on-ink-muted);
         font-size: 0.88rem;
         margin-top: var(--space-2);
       }
 
       .closing-link {
-        color: #ffffff;
+        color: var(--on-ink);
         text-underline-offset: 0.2em;
       }
 
@@ -492,7 +492,7 @@
          account signup is the ink button, edged in white so it reads on the
          ink band in the light theme (in dark the ink token is the light one). */
       .closing .cta-ink {
-        border-color: #ffffff;
+        border-color: var(--on-ink);
         box-shadow: none;
       }
 
@@ -513,10 +513,10 @@
       @media (max-width: 47.99rem) {
         /* The climb reads as a numbered list: badge, then title over its
            line.  The card's own mobile rules live with the rest of the
-           component in core/_design_system.html. */
+           component in core/css/design-system.css. */
 
         /* The member-story card's own mobile rules live with the rest of the
-           component in core/_design_system.html. */
+           component in core/css/design-system.css. */
 
         /* The featured card is the only card with a wider gutter than the rest; on a
            narrow screen that reads as a mistake, so it takes the shared card inset. */

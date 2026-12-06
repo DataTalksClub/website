@@ -62,7 +62,7 @@ class NewsletterSignupTests(TestCase):
             self.assertIn(escape(part["title"]), body)
         # The hero and the closing panel carry the same form, input and button
         # on one row, and Subscribe is the same button in both.
-        self.assertEqual(body.count('class="newsletter-form-row"'), 2)
+        self.assertEqual(body.count('<div class="search-row">'), 2)
         self.assertEqual(body.count(">Subscribe</button>"), 2)
 
     def test_newsletter_page_is_absent_without_its_row(self) -> None:

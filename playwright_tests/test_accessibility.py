@@ -706,7 +706,7 @@ def test_homework_breadcrumb_target_spacing_ignores_closed_account_menu(
         # then over-corrected to a 44px row, which is the AAA (2.5.5) figure and
         # cost a whole row of the page.  The settled quiet trail draws a 2rem
         # crumb; measured on the homework route at both widths, the smallest is
-        # "2026" at 29x32 CSS px (`templates/core/_design_system.html`,
+        # "2026" at 29x32 CSS px (`core/static/core/css/design-system.css`,
         # `.breadcrumbs a`).  This asserts the AA floor, not a specific height,
         # so a later type-scale change is free as long as the floor holds.
         for crumb in geometry:

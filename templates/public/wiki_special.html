@@ -1,4 +1,4 @@
-{% load breadcrumbs seo static %}
+{% load breadcrumbs seo static design_system %}
 <!DOCTYPE html>
 <html lang="en" class="no-js">
   <head>
@@ -9,6 +9,7 @@
       document.documentElement.classList.add("js");
     </script>
     {% include "public/_wiki_head_meta.html" %}
+    {% design_system_css %}
     <style>
       /* ------------------------------------------------------------------ *
        * Wiki special pages, design system (issue #179).  The categories are the
@@ -17,7 +18,6 @@
        * hub uses, so a reader meets one catalogue shape, not two.
        * ------------------------------------------------------------------ */
 
-      {% include "core/_design_system.html" %}
 
       /* ------------------------------------------------------------------ *
        * Special pages rules.

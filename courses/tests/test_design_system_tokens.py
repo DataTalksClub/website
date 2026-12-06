@@ -5,7 +5,7 @@ course-platform stylesheet.  Issue #179 rebuilt every learner page on the design
 the pages carry their stylesheet inline and load no external CSS at all, so the
 old file had stopped describing anything the site serves and was acting as the
 source of truth for a design system it is not part of.  The same concerns are
-read here from `templates/core/_design_system.html`, the shared stylesheet
+read here from `core/static/core/css/design-system.css`, the shared stylesheet
 partial every design system page inlines, and from the pages that own the deadline
 countdown: control borders, the focus ring, the deadline states `time_left.js`
 writes, readonly controls, and the impersonation banner must each resolve
@@ -20,7 +20,7 @@ from django.test import SimpleTestCase
 
 COURSES_DIR = Path(__file__).resolve().parents[1]
 REPOSITORY_ROOT = COURSES_DIR.parent
-DESIGN_SYSTEM = REPOSITORY_ROOT / "templates/core/_design_system.html"
+DESIGN_SYSTEM = REPOSITORY_ROOT / "core/static/core/css/design-system.css"
 CODE_BLOCK_SCRIPT = REPOSITORY_ROOT / "core/static/core/code_blocks.js"
 # The pages that render the countdown `time_left.js` writes its status class into.
 DEADLINE_PAGES = (
@@ -85,7 +85,7 @@ def _palette(source: str, selector: str) -> set[str]:
     """Return the custom properties declared in one palette block."""
 
     start = source.index(f"{selector} {{")
-    end = source.index("\n      }", start)
+    end = source.index("\n}", start)
     return set(DECLARED_TOKEN.findall(source[start:end]))
 
 
@@ -93,7 +93,7 @@ def _palette_values(source: str, selector: str) -> dict[str, str]:
     """Return the declared value of every custom property in one palette block."""
 
     start = source.index(f"{selector} {{")
-    end = source.index("\n      }", start)
+    end = source.index("\n}", start)
     return {
         name: value.strip()
         for name, value in re.findall(r"(--[a-z0-9-]+):\s*([^;]+);", source[start:end])
@@ -329,7 +329,7 @@ class DesignSystemTokenTests(SimpleTestCase):
         # somewhere.  A fine pointer keeps the sample's compact padding, and the
         # inline gutter goes away with the overlay that needed it.
         coarse_start = stylesheet.index("@media (hover: none) {")
-        coarse = stylesheet[coarse_start : stylesheet.index("\n      }", coarse_start)]
+        coarse = stylesheet[coarse_start : stylesheet.index("\n}", coarse_start)]
         self.assertIn("opacity: 1;", coarse)
         self.assertIn(".prose .code-block pre {", coarse)
         self.assertIn("padding-top: var(--space-7);", coarse)

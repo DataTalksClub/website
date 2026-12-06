@@ -8,7 +8,7 @@ from pathlib import Path
 from django.test import SimpleTestCase
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
-DESIGN_SYSTEM = REPOSITORY_ROOT / "templates/core/_design_system.html"
+DESIGN_SYSTEM = REPOSITORY_ROOT / "core/static/core/css/design-system.css"
 TEMPLATE_ROOTS = (
     REPOSITORY_ROOT / "accounts/templates",
     REPOSITORY_ROOT / "courses/templates/courses",
@@ -117,7 +117,7 @@ class InteractiveSurfaceContractTests(SimpleTestCase):
         self.assertNotIn("translate:", cue_rule)
         self.assertIn("@media (hover: hover) and (pointer: fine)", styles)
         self.assertIn(".interactive-lift:focus-visible", styles)
-        self.assertIn(":has(\n        > a:focus-visible", styles)
+        self.assertIn(":has(\n  > a:focus-visible", styles)
         self.assertIn("@media (prefers-reduced-motion: reduce)", styles)
         self.assertIn("translate: none !important;", styles)
         self.assertNotIn(":where(button", styles)

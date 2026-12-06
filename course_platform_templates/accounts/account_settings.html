@@ -1,4 +1,4 @@
-{% load accessibility cache socialaccount static %}
+{% load accessibility cache socialaccount static design_system %}
 <!DOCTYPE html>
 <html lang="en" class="no-js">
   <head>
@@ -9,6 +9,7 @@
       document.documentElement.classList.add("js");
     </script>
     <title>Account settings · DataTalks.Club</title>
+    {% design_system_css %}
     <style>
       /* ------------------------------------------------------------------ *
        * Account settings, design system (issue #179).  Four bands, one per thing
@@ -24,7 +25,6 @@
        * drive; the script itself is loaded after the shared shell foot.
        * ------------------------------------------------------------------ */
 
-      {% include "core/_design_system.html" %}
 
       /* ------------------------------------------------------------------ *
        * Account-settings rules.

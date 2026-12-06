@@ -32,51 +32,9 @@
 {% block page_styles %}
   :root { --page: var(--lavender); }
 
-  /* --- hero: the About page's hero grid -- title, lede, the one action and
-         the proof line beside the community drawing. */
-  .slack-hero-inner {
-    align-items: center;
-    display: grid;
-    gap: var(--space-5) var(--space-6);
-    grid-template-columns: minmax(0, 1fr) minmax(0, 18rem);
-  }
-  .slack-hero-inner > * { min-width: 0; }
-  .slack-hero h1 {
-    font-size: clamp(2.1rem, 4.9vw, 3.4rem);
-    letter-spacing: -0.03em;
-    max-width: 19ch;
-    text-wrap: balance;
-  }
-  .slack-lede {
-    color: var(--body-text);
-    font-size: 1.15rem;
-    line-height: 1.6;
-    margin-top: var(--space-stack);
-    max-width: var(--measure);
-  }
-  .slack-hero-actions {
-    align-items: center;
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-3) var(--space-5);
-    margin-top: var(--space-head);
-  }
-  .slack-hero-actions .cta { min-height: 3.25rem; }
-  .slack-hero-art {
-    aspect-ratio: 1;
-    justify-self: end;
-    max-width: 20rem;
-    width: 100%;
-  }
-  .slack-hero-art .doodle { height: 100%; object-fit: contain; }
-
-  /* --- chapters: the About page's rhythm, a rule and the section space
-         above every chapter after the first. */
-  .slack-chapter + .slack-chapter {
-    border-top: var(--seam);
-    margin-top: var(--space-section);
-    padding-top: var(--space-section);
-  }
+  /* --- hero: the shared .landing-hero -- title, lede, the one action and
+         the proof line beside the community drawing; chapters: the shared
+         .page-chapter seam (both in design-system.css). */
 
   /* --- benefits: one card per thing members do, the channels it happens
          in as plain chips holding mono literals.  Two columns inside the
@@ -161,7 +119,6 @@
 
   /* --- narrow: reshape, not reflow */
   @media (max-width: 47.99rem) {
-    .slack-hero-inner { grid-template-columns: minmax(0, 1fr); }
     .slack-hero-art { display: none; }
     .slack-start .band-link { margin-left: 0; }
   }
@@ -173,21 +130,21 @@
 {% endblock %}
 
 {% block header_band_class %}
-  slack-hero
+  slack-hero landing-hero
 {% endblock %}
 
 {% block page_header %}
   {% url 'slack-access:application' as join_url %}
-  <div class="slack-hero-inner">
+  <div class="slack-hero-inner landing-hero-inner">
     <div>
       <h1>{{ slack.title }}</h1>
-      <p class="slack-lede">{{ slack.lead }}</p>
-      <div class="slack-hero-actions">
+      <p class="slack-lede landing-lede">{{ slack.lead }}</p>
+      <div class="slack-hero-actions landing-hero-actions">
         <a class="cta cta-primary interactive-lift" href="{{ join_url }}">Join Slack</a>
       </div>
       <p class="cta-hint slack-proof">{{ slack.proof }}</p>
     </div>
-    <div class="slack-hero-art">
+    <div class="slack-hero-art landing-hero-art">
       {% include "core/_tour_hero_illustration.html" with loading="eager" only %}
     </div>
   </div>
@@ -196,7 +153,7 @@
 {% block page_content %}
   {% url 'slack-access:application' as join_url %}
 
-  <section class="slack-chapter" aria-labelledby="slack-benefits-heading">
+  <section class="slack-chapter page-chapter" aria-labelledby="slack-benefits-heading">
     <div class="band-head">
       <div>
         <h2 id="slack-benefits-heading">What you'll find inside</h2>
@@ -243,7 +200,7 @@
     </section>
   {% endif %}
 
-  <section class="slack-chapter" aria-labelledby="slack-steps-heading">
+  <section class="slack-chapter page-chapter" aria-labelledby="slack-steps-heading">
     <div class="band-head">
       <div>
         <h2 id="slack-steps-heading">How joining works</h2>
@@ -258,7 +215,7 @@
     {% endsteps %}
   </section>
 
-  <section class="slack-chapter" aria-labelledby="slack-faq-heading">
+  <section class="slack-chapter page-chapter" aria-labelledby="slack-faq-heading">
     <div class="band-head">
       <div>
         <h2 id="slack-faq-heading">Questions before you join</h2>
@@ -267,7 +224,7 @@
     {% include "core/_faq.html" with items=slack.faq %}
   </section>
 
-  <section class="slack-chapter" aria-labelledby="slack-close-heading">
+  <section class="slack-chapter page-chapter" aria-labelledby="slack-close-heading">
     <div class="panel panel-mint panel-outlined slack-close-panel">
       <div>
         <h2 id="slack-close-heading">{{ slack.close_title }}</h2>

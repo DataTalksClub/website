@@ -18,10 +18,11 @@ from django.template.loader import render_to_string
 from django.test import TestCase
 
 from core.templatetags.accessibility import counted
+from test_support.css_rules import declarations_for
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 ROW_TEMPLATE = "public/_archive_row.html"
-DESIGN_SYSTEM = REPOSITORY_ROOT / "templates/core/_design_system.html"
+DESIGN_SYSTEM = REPOSITORY_ROOT / "core/static/core/css/design-system.css"
 # Every template that draws the row, and the two event surfaces that deliberately
 # do not (see the partial's own comment for why).
 SURFACES = (
@@ -279,11 +280,14 @@ class ArchiveRowSurfaceTests(TestCase):
                     self.assertNotIn(retired, source)
 
     def test_the_event_card_is_drawn_once_for_the_two_pages_that_use_it(self) -> None:
-        """The events index and the homepage draw one card, so it has one home."""
+        """The events index and the homepage draw one card -- the shared
+        `.event-item` -- so it has one home; the retired `.event-card` rules are
+        gone from the design system rather than left behind unused."""
 
         design_system = DESIGN_SYSTEM.read_text(encoding="utf-8")
-        self.assertIn(".event-card h3 a::after", design_system)
-        self.assertIn(".event-summary {", design_system)
+        self.assertIn(".event-item :is(h3, h4) a::after", design_system)
+        self.assertNotIn(".event-card", design_system)
+        self.assertNotIn(".event-summary", design_system)
         for template in EVENT_SURFACES:
             with self.subTest(template=template.name):
                 source = template.read_text(encoding="utf-8")
@@ -311,12 +315,13 @@ class ArchiveRowSurfaceTests(TestCase):
         assert title_rule is not None
         self.assertIn("text-wrap: balance;", title_rule.group(0))
         self.assertNotIn("line-clamp", title_rule.group(0))
-        clamp_rule = re.search(
-            r"\.event-item \.archive-title,\s*\.podcast-episode-card h3 \{[^}]*\}", design_system
-        )
-        assert clamp_rule is not None
-        self.assertIn("-webkit-line-clamp: 2;", clamp_rule.group(0))
-        self.assertIn("overflow: hidden;", clamp_rule.group(0))
+        # Both titles are in the design system's one clamp rule, at its default
+        # of two lines (`--clamp-lines`).
+        for title in (".event-item .archive-title", ".podcast-episode-card h3"):
+            clamp = declarations_for(design_system, title)
+            self.assertIn("-webkit-line-clamp: var(--clamp-lines, 2);", clamp, title)
+            self.assertIn("overflow: hidden;", clamp, title)
+            self.assertNotIn("--clamp-lines:", clamp, title)
 
         # The clamp hides text only visually; the whole title stays the link
         # text and its hover tooltip.
