@@ -47,6 +47,51 @@ ACADEMY_BANNER_PATHS: dict[str, str] = {
     "/docs/courses/ml-zoomcamp/": "docs-ml-zoomcamp",
     "/wiki/llm-rag-production-roadmap": "llm-rag-production-roadmap",
     "/wiki/data-engineer-roadmap": "data-engineer-roadmap",
+    # Internal-link expansion of 2026-12-06 (academy-internal-links-gaps-2026-12-06.md):
+    # the top podcast episodes, five books, one blog post, and the hub pages.  Pages that
+    # are served both with and without the trailing slash are listed under both paths.
+    "/podcast/s07/e05-machine-learning-system-design-interview": (
+        "podcast-s07-e05-machine-learning-system-design-interview"
+    ),
+    "/podcast/s20/e02-kaggle-grandmaster-to-production-ml-and-education": (
+        "podcast-s20-e02-kaggle-grandmaster-to-production-ml-and-education"
+    ),
+    "/podcast/s04/e01-from-software-engineer-to-machine-learning": (
+        "podcast-s04-e01-from-software-engineer-to-machine-learning"
+    ),
+    "/podcast/s04/e04-building-mlops-startup": "podcast-s04-e04-building-mlops-startup",
+    "/books/a-visual-introduction-to-deep-learning.html": "a-visual-introduction-to-deep-learning",
+    "/books/grokking-machine-learning.html": "grokking-machine-learning",
+    "/books/interpretable-machine-learning-with-python.html": (
+        "interpretable-machine-learning-with-python"
+    ),
+    "/books/grokking-deep-reinforcement-learning.html": "grokking-deep-reinforcement-learning",
+    "/books/ai-and-machine-learning-for-coders.html": "ai-and-machine-learning-for-coders",
+    "/blog/8-newsletters-for-data-science-ai-and-ml-enthusiasts.html": (
+        "8-newsletters-for-data-science-ai-and-ml-enthusiasts"
+    ),
+    "/events": "events",
+    "/wiki": "wiki",
+    "/podcast": "podcast",
+    "/docs/general/": "docs-general",
+    "/docs/general": "docs-general",
+}
+
+# Pages that explain the free Zoomcamps carry a different one-line bar: it points to the
+# Zoomcamps-versus-Academy guide instead of the AI Engineering program.  Same slot, same
+# rules (exact paths, excluded trees win), a plain internal link without UTM.
+ACADEMY_GUIDE_NOTE_PATHS: dict[str, str] = {
+    "/faq/data-engineering-zoomcamp.html": "faq-data-engineering-zoomcamp",
+    "/docs/courses/zoomcamp-logistics/": "docs-zoomcamp-logistics",
+    "/docs/courses/zoomcamp-logistics": "docs-zoomcamp-logistics",
+    "/docs/courses/zoomcamp-logistics/certification/": "docs-zoomcamp-logistics-certification",
+    "/docs/courses/zoomcamp-logistics/certification": "docs-zoomcamp-logistics-certification",
+    "/docs/courses/zoomcamp-logistics/asking-questions/": (
+        "docs-zoomcamp-logistics-asking-questions"
+    ),
+    "/docs/courses/zoomcamp-logistics/asking-questions": (
+        "docs-zoomcamp-logistics-asking-questions"
+    ),
 }
 
 
@@ -56,3 +101,11 @@ def academy_banner_utm_content(path: str) -> str | None:
     if any(path == prefix or path.startswith(f"{prefix}/") for prefix in ACADEMY_BANNER_EXCLUDED):
         return None
     return ACADEMY_BANNER_PATHS.get(path)
+
+
+def academy_guide_note_slug(path: str) -> str | None:
+    """Return the page slug for the Zoomcamps-versus-Academy note on ``path``, or ``None``."""
+
+    if any(path == prefix or path.startswith(f"{prefix}/") for prefix in ACADEMY_BANNER_EXCLUDED):
+        return None
+    return ACADEMY_GUIDE_NOTE_PATHS.get(path)

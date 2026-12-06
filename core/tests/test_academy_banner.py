@@ -19,7 +19,12 @@ from django.template.loader import render_to_string
 from django.test import RequestFactory, SimpleTestCase, TestCase
 
 from content import catalogue
-from core.academy_banner import ACADEMY_BANNER_PATHS, academy_banner_utm_content
+from core.academy_banner import (
+    ACADEMY_BANNER_PATHS,
+    ACADEMY_GUIDE_NOTE_PATHS,
+    academy_banner_utm_content,
+    academy_guide_note_slug,
+)
 from core.site_settings import (
     ANNOUNCEMENT_ENABLED_KEY,
     ANNOUNCEMENT_MESSAGE_KEY,
@@ -56,6 +61,44 @@ BRIEF_TABLE = {
     "/wiki/llm-rag-production-roadmap": "llm-rag-production-roadmap",
     "/wiki/data-engineer-roadmap": "data-engineer-roadmap",
 }
+# Internal-link expansion, 2026-12-06: groups 1, 2, 4 and 5 of the intake.
+EXPANSION_TABLE = {
+    "/podcast/s07/e05-machine-learning-system-design-interview": (
+        "podcast-s07-e05-machine-learning-system-design-interview"
+    ),
+    "/podcast/s20/e02-kaggle-grandmaster-to-production-ml-and-education": (
+        "podcast-s20-e02-kaggle-grandmaster-to-production-ml-and-education"
+    ),
+    "/podcast/s04/e01-from-software-engineer-to-machine-learning": (
+        "podcast-s04-e01-from-software-engineer-to-machine-learning"
+    ),
+    "/podcast/s04/e04-building-mlops-startup": "podcast-s04-e04-building-mlops-startup",
+    "/books/a-visual-introduction-to-deep-learning.html": "a-visual-introduction-to-deep-learning",
+    "/books/grokking-machine-learning.html": "grokking-machine-learning",
+    "/books/interpretable-machine-learning-with-python.html": (
+        "interpretable-machine-learning-with-python"
+    ),
+    "/books/grokking-deep-reinforcement-learning.html": "grokking-deep-reinforcement-learning",
+    "/books/ai-and-machine-learning-for-coders.html": "ai-and-machine-learning-for-coders",
+    "/blog/8-newsletters-for-data-science-ai-and-ml-enthusiasts.html": (
+        "8-newsletters-for-data-science-ai-and-ml-enthusiasts"
+    ),
+    "/events": "events",
+    "/wiki": "wiki",
+    "/podcast": "podcast",
+    "/docs/general/": "docs-general",
+    "/docs/general": "docs-general",
+}
+GUIDE_NOTE_PATHS = (
+    "/faq/data-engineering-zoomcamp.html",
+    "/docs/courses/zoomcamp-logistics/",
+    "/docs/courses/zoomcamp-logistics",
+    "/docs/courses/zoomcamp-logistics/certification/",
+    "/docs/courses/zoomcamp-logistics/certification",
+    "/docs/courses/zoomcamp-logistics/asking-questions/",
+    "/docs/courses/zoomcamp-logistics/asking-questions",
+)
+GUIDE_NOTE_HREF = "/academy/guides/zoomcamps-vs-academy/"
 # Section 3 of the brief, the signed-in surfaces it names, and the shapes a
 # looser rule (a prefix, a substring) would have let through.
 OFF_PATHS = (
@@ -76,6 +119,9 @@ OFF_PATHS = (
     "/courses",
     "/courses/ml-zoomcamp/",
     "/events/",
+    "/wiki/",
+    "/podcast/",
+    "/docs/general/more",
     "/terms",
     "/blog/",
     "/docs/courses/data-engineering-zoomcamp",
@@ -118,11 +164,21 @@ def link_href(inner: str) -> str:
 
 class AcademyBannerAllowlistTests(SimpleTestCase):
     def test_the_allowlist_is_the_brief_table(self) -> None:
-        self.assertEqual(ACADEMY_BANNER_PATHS, BRIEF_TABLE)
-        self.assertEqual(len(ACADEMY_BANNER_PATHS), 19)
+        self.assertEqual(ACADEMY_BANNER_PATHS, {**BRIEF_TABLE, **EXPANSION_TABLE})
+        self.assertEqual(len(BRIEF_TABLE), 19)
+
+    def test_the_guide_note_paths_are_exact_and_never_overlap_the_banner(self) -> None:
+        self.assertEqual(set(ACADEMY_GUIDE_NOTE_PATHS), set(GUIDE_NOTE_PATHS))
+        self.assertFalse(set(ACADEMY_GUIDE_NOTE_PATHS) & set(ACADEMY_BANNER_PATHS))
+        for path in GUIDE_NOTE_PATHS:
+            self.assertIsNotNone(academy_guide_note_slug(path))
+            self.assertIsNone(academy_banner_utm_content(path))
+        for path in ("/academy/", "/people/alexey-grigorev", "/slack", "/terms", "/docs/courses/"):
+            self.assertIsNone(academy_guide_note_slug(path))
+            self.assertIsNone(academy_banner_utm_content(path))
 
     def test_every_allowlisted_path_answers_its_own_utm_content(self) -> None:
-        for path, utm_content in BRIEF_TABLE.items():
+        for path, utm_content in {**BRIEF_TABLE, **EXPANSION_TABLE}.items():
             with self.subTest(path=path):
                 self.assertEqual(academy_banner_utm_content(path), utm_content)
 
@@ -162,8 +218,18 @@ class AcademyBannerShellTests(TestCase):
         self.assertLess(head.index('aria-label="Site announcement"'), head.index(include))
         self.assertEqual(head.count(include), 1)
 
+    def test_the_guide_note_links_the_zoomcamps_versus_academy_guide(self) -> None:
+        for path in GUIDE_NOTE_PATHS:
+            with self.subTest(path=path):
+                markup = self.bar(path)
+                self.assertNotIn("data-academy-banner", markup)
+                self.assertEqual(markup.count("data-academy-guide-note"), 1)
+                self.assertEqual(link_href(banner_inner(markup)), GUIDE_NOTE_HREF)
+                self.assertIn(">the Academy</a>", markup)
+                self.assertNotIn("utm_", markup)
+
     def test_the_bar_is_drawn_on_every_allowlisted_path(self) -> None:
-        for path, utm_content in BRIEF_TABLE.items():
+        for path, utm_content in {**BRIEF_TABLE, **EXPANSION_TABLE}.items():
             with self.subTest(path=path):
                 banners = list(BANNER.finditer(self.bar(path)))
                 self.assertEqual(len(banners), 1)
@@ -269,7 +335,7 @@ class AcademyBannerShellTests(TestCase):
         off_article = next(
             article["public_path"]
             for article in catalogue.articles()
-            if article["public_path"] not in BRIEF_TABLE
+            if article["public_path"] not in ACADEMY_BANNER_PATHS
         )
         for path in (off_article, "/academy/ai-engineering/", "/blog/not-a-real-article.html"):
             with self.subTest(path=path):
@@ -302,7 +368,10 @@ class AcademyBannerShellTests(TestCase):
         # Elsewhere only the site-wide announcement shows.
         events = self.client.get("/events").content.decode()
         self.assertIn('aria-label="Site announcement"', events)
-        self.assertNotIn("data-academy-banner", events)
+        self.assertIn("data-academy-banner", events)
+        courses = self.client.get("/courses").content.decode()
+        self.assertIn('aria-label="Site announcement"', courses)
+        self.assertNotIn("data-academy-banner", courses)
 
     def test_the_link_has_its_style_in_the_design_system(self) -> None:
         design_system = Path("core/static/core/css/design-system.css").read_text(encoding="utf-8")

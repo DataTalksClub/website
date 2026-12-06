@@ -29,4 +29,13 @@
       <p>From April 2027 we will teach a full-time AI Engineering course in English. Experienced developers in Germany can join in Berlin or online. <a class="academy-banner-link" href="/academy/ai-engineering/?utm_source=datatalks.club&amp;utm_medium=banner&amp;utm_campaign=academy-ai-eng-2027&amp;utm_content={{ academy_banner_utm_content }}">See the Academy program</a></p>
     </div>
   </aside>
+{% else %}
+  {% academy_guide_note_for_path request.path as academy_guide_note_slug %}
+  {% if academy_guide_note_slug %}
+    <aside class="site-announcement academy-banner" aria-label="Academy guide" data-academy-guide-note>
+      <div class="shell">
+        <p>Not sure whether a free Zoomcamp or <a class="academy-banner-link" href="/academy/guides/zoomcamps-vs-academy/">the Academy</a> fits you better? Our guide compares the two formats.</p>
+      </div>
+    </aside>
+  {% endif %}
 {% endif %}

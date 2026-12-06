@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from django import template
 
-from core.academy_banner import academy_banner_utm_content
+from core.academy_banner import academy_banner_utm_content, academy_guide_note_slug
 
 register = template.Library()
 
@@ -18,3 +18,8 @@ register = template.Library()
 @register.simple_tag
 def academy_banner_for_path(path: str) -> str:
     return academy_banner_utm_content(path) or ""
+
+
+@register.simple_tag
+def academy_guide_note_for_path(path: str) -> str:
+    return academy_guide_note_slug(path) or ""
