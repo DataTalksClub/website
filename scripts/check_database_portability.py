@@ -33,6 +33,7 @@ AUTHORITATIVE_SPECIFICATIONS = (
     "10-verification-strategy.md",
     "open-decisions.md",
     "slack-invite-approval.md",
+    "email-verification-and-list-quality.md",
 )
 # The former AWS sandbox specification was deleted with its stack.  Nothing is
 # expected to exist for it any more; only the stale-link check below still
