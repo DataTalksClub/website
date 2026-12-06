@@ -107,6 +107,33 @@
     </div>
   </section>
 
+  <section class="admin-section" aria-labelledby="registration-invites-heading">
+    {% comment %}
+      Personal invite links (courses/services/invite_links.py): who brought
+      registrations to this campaign, most first.  Only same-campaign
+      referrals count; a cross-sell suggestion is not an invite.
+    {% endcomment %}
+    <div class="admin-section-head">
+      <h2 id="registration-invites-heading">Invites</h2>
+      <p class="mono-note">{{ inviter_counts|length }} inviter{{ inviter_counts|length|pluralize }}</p>
+    </div>
+    {% if inviter_counts %}
+      <div class="row-list">
+        {% for row in inviter_counts %}
+          <div class="list-row" style="--row-cols: minmax(0, 1fr) 8rem">
+            <div>
+              <h3>{{ row.registration.name|default:"Unnamed" }}</h3>
+              <p class="admin-note">{{ row.registration.email_normalized }}</p>
+            </div>
+            <p>{{ row.invited }} registration{{ row.invited|pluralize }}</p>
+          </div>
+        {% endfor %}
+      </div>
+    {% else %}
+      <p class="admin-empty">No registrations through invite links yet.</p>
+    {% endif %}
+  </section>
+
   <section class="admin-section" aria-labelledby="registration-list-heading">
     <div class="admin-section-head">
       <h2 id="registration-list-heading">Registration list</h2>

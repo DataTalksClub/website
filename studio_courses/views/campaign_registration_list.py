@@ -6,6 +6,7 @@ from django.http import HttpRequest
 
 from courses.models.cohort import CourseRegistration, RegistrationCampaign
 from courses.services.cross_sell import needs_application
+from courses.services.invite_links import campaign_inviter_counts
 
 from .campaign_metrics import registration_campaign_metrics
 from .helpers import paginate_queryset, pagination_querystring
@@ -69,6 +70,7 @@ def campaign_registrations_context(data):
         "registrations_page": data.registrations_page,
         "page_range": page_range,
         "metrics": metrics,
+        "inviter_counts": campaign_inviter_counts(data.campaign),
         "filters": data.filters,
         "search_query": data.search_query,
         "pagination_querystring": querystring,

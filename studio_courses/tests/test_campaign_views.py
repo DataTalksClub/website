@@ -81,6 +81,33 @@ class CampaignStudioCoursesViewTests(CampaignStudioCoursesViewBase):
         self.assertContains(response, "pending@example.com")
         self.assertNotContains(response, "approved@example.com")
 
+    def test_campaign_registrations_list_invite_counts(self):
+        campaign = RegistrationCampaign.objects.create(
+            slug="llm-zoomcamp",
+            title="LLM Zoomcamp",
+            current_course=self.course,
+        )
+        inviter = CourseRegistration.objects.create(
+            campaign=campaign, email="inviter@example.com", name="Inviter One"
+        )
+        for index in range(3):
+            CourseRegistration.objects.create(
+                campaign=campaign, email=f"friend{index}@example.com", referred_by=inviter
+            )
+
+        self.client.login(**admin_credentials)
+        response = self.client.get(
+            reverse(
+                "studio_courses_campaign_registrations",
+                kwargs={"campaign_slug": campaign.slug},
+            )
+        )
+
+        self.assertContains(response, 'id="registration-invites-heading"')
+        self.assertContains(response, "1 inviter<")
+        self.assertContains(response, "3 registrations")
+        self.assertContains(response, "Inviter One")
+
     def test_campaign_create_staff_allowed(self):
         self.client.login(**admin_credentials)
         url = reverse("studio_courses_campaign_create")
@@ -129,7 +156,6 @@ class CampaignStudioCoursesViewTests(CampaignStudioCoursesViewBase):
         self.assertRedirects(response, url)
         self.assert_campaign_updated(campaign)
 
-
     def test_campaign_edit_shows_stop_registration_when_open(self):
         campaign = self.create_llm_registration_campaign()
         url = reverse(
@@ -166,9 +192,7 @@ class CampaignStudioCoursesViewTests(CampaignStudioCoursesViewBase):
         )
 
         self.client.login(**admin_credentials)
-        response = self.client.post(
-            url, {"campaign_action": "stop_registration"}, follow=True
-        )
+        response = self.client.post(url, {"campaign_action": "stop_registration"}, follow=True)
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Registration stopped")
@@ -184,9 +208,7 @@ class CampaignStudioCoursesViewTests(CampaignStudioCoursesViewBase):
         )
 
         self.client.login(**admin_credentials)
-        response = self.client.post(
-            url, {"campaign_action": "stop_registration"}, follow=True
-        )
+        response = self.client.post(url, {"campaign_action": "stop_registration"}, follow=True)
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "no open cohort")
