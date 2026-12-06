@@ -1,0 +1,138 @@
+"""Responsive WebP variants of published raster images (content/media_variants.py)."""
+
+from __future__ import annotations
+
+import io
+from unittest.mock import patch
+
+from django.template import Context, Template
+from django.test import SimpleTestCase, TestCase
+from PIL import Image
+
+from content import media_variants
+from content.media_store import MediaStoreUnavailable
+
+PATH = "/images/posts/2023-11-18-data-engineering-zoomcamp/screenshot.png"
+CHECKSUM = "ab" * 32
+RECORD = {"public_path": PATH, "content_type": "image/png", "provenance": {"checksum": CHECKSUM}}
+
+
+def _png(width: int, height: int) -> bytes:
+    out = io.BytesIO()
+    Image.new("RGB", (width, height), (40, 120, 200)).save(out, "PNG")
+    return out.getvalue()
+
+
+def _record(path: str) -> dict[str, object] | None:
+    return dict(RECORD) if path == PATH else None
+
+
+@patch("content.media_variants.catalogue.media_at", _record)
+class SrcsetTests(SimpleTestCase):
+    def test_offers_every_variant_width_below_the_original(self) -> None:
+        srcset = media_variants.srcset(PATH, 1300)
+
+        self.assertEqual(
+            srcset,
+            ", ".join(
+                f"/images/_w/{width}/{CHECKSUM[:12]}/posts/2023-11-18-data-engineering-zoomcamp/"
+                f"screenshot.png.webp {width}w"
+                for width in (480, 800, 1200)
+            ),
+        )
+
+    def test_a_small_original_or_an_unpublished_path_gets_no_srcset(self) -> None:
+        self.assertEqual(media_variants.srcset(PATH, 480), "")
+        self.assertEqual(media_variants.srcset("/images/posts/unknown.png", 3000), "")
+        self.assertEqual(media_variants.srcset("/static/core/x.png", 3000), "")
+        self.assertEqual(media_variants.srcset(PATH, 0), "")
+
+    def test_svg_and_gif_records_are_not_resized(self) -> None:
+        with patch(
+            "content.media_variants.catalogue.media_at",
+            lambda path: {**RECORD, "content_type": "image/svg+xml"},
+        ):
+            self.assertEqual(media_variants.srcset(PATH, 3000), "")
+
+    def test_the_template_tag_sizes_the_figure_by_its_height_cap(self) -> None:
+        rendered = Template(
+            "{% load responsive_images %}"
+            "{% responsive_image src 2562 1404 as r %}{{ r.sizes }}|{{ r.srcset|length }}"
+        ).render(Context({"src": PATH}))
+
+        # 320px tall at 2562x1404 is 584px wide, under the 704px reading column.
+        self.assertTrue(rendered.startswith("min(calc(100vw - 2rem), 584px)|"))
+        self.assertNotEqual(rendered.split("|")[1], "0")
+
+
+class RenderVariantTests(SimpleTestCase):
+    def setUp(self) -> None:
+        media_variants._cache.clear()
+
+    def test_encodes_a_webp_at_the_requested_width_and_keeps_the_ratio(self) -> None:
+        with patch(
+            "content.media_variants.read_media_object", return_value=_png(2000, 1000)
+        ) as read:
+            payload = media_variants.render_variant(RECORD, 800)
+            again = media_variants.render_variant(RECORD, 800)
+
+        image = Image.open(io.BytesIO(payload))
+        self.assertEqual(image.format, "WEBP")
+        self.assertEqual(image.size, (800, 400))
+        self.assertEqual(payload, again)
+        # The second call is served from the in-process cache.
+        self.assertEqual(read.call_count, 1)
+
+    def test_a_width_at_or_above_the_original_has_no_variant(self) -> None:
+        with patch("content.media_variants.read_media_object", return_value=_png(600, 300)):
+            with self.assertRaises(media_variants.VariantTooWide):
+                media_variants.render_variant(RECORD, 800)
+
+
+@patch("content.media_variants.catalogue.media_at", _record)
+class VariantViewTests(TestCase):
+    url = (
+        f"/images/_w/800/{CHECKSUM[:12]}/posts/2023-11-18-data-engineering-zoomcamp/"
+        "screenshot.png.webp"
+    )
+
+    def setUp(self) -> None:
+        media_variants._cache.clear()
+
+    def test_serves_an_immutable_webp(self) -> None:
+        with patch("content.media_variants.read_media_object", return_value=_png(1600, 900)):
+            response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "image/webp")
+        self.assertIn("max-age=31536000", response["Cache-Control"])
+        self.assertIn("immutable", response["Cache-Control"])
+        self.assertEqual(Image.open(io.BytesIO(response.content)).size, (800, 450))
+
+    def test_unknown_widths_and_paths_are_not_found(self) -> None:
+        self.assertEqual(self.client.get(self.url.replace("/800/", "/700/")).status_code, 404)
+        self.assertEqual(
+            self.client.get(f"/images/_w/800/{CHECKSUM[:12]}/posts/missing.png.webp").status_code,
+            404,
+        )
+
+    def test_a_width_wider_than_the_original_is_not_found(self) -> None:
+        with patch("content.media_variants.read_media_object", return_value=_png(700, 400)):
+            self.assertEqual(self.client.get(self.url).status_code, 404)
+
+    def test_a_stale_digest_redirects_to_the_current_variant_uncached(self) -> None:
+        response = self.client.get(self.url.replace(CHECKSUM[:12], "0" * 12))
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response["Location"], self.url)
+        self.assertEqual(response["Cache-Control"], "no-store")
+
+    def test_an_unreadable_original_fails_closed(self) -> None:
+        with patch(
+            "content.media_variants.read_media_object",
+            side_effect=MediaStoreUnavailable("store-unavailable"),
+        ):
+            response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, 502)
+        self.assertEqual(response["Cache-Control"], "no-store")

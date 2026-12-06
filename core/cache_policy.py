@@ -143,6 +143,7 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     # -- Public: stable release assets (invalidate on activation; PUB-07 owns
     # the durable invalidation intent).
     "content.public_views.media": STABLE_RELEASE_ASSET,
+    "content.public_views.media_variant": STABLE_RELEASE_ASSET,
     "content.public_views.wiki_asset": STABLE_RELEASE_ASSET,
     "content.review_views.docs_asset": STABLE_RELEASE_ASSET,
     "content.review_views.faq_asset": STABLE_RELEASE_ASSET,

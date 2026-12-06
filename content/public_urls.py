@@ -293,5 +293,10 @@ urlpatterns = [
     path("podwiki", public_views.podwiki_redirect, name="podwiki-home-redirect"),
     path("podwiki/", public_views.podwiki_redirect, name="podwiki-slash-redirect"),
     path("podwiki/<path:rest>", public_views.podwiki_redirect, name="podwiki-redirect"),
+    path(
+        "images/_w/<int:width>/<str:digest>/<path:media_path>.webp",
+        public_views.media_variant,
+        name="public-media-variant",
+    ),
     path("images/<path:media_path>", public_views.media, name="public-media"),
 ]

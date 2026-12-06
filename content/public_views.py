@@ -54,7 +54,7 @@ from events.identity import (
 from events.lifecycle import accepts_registrations
 from events.queries import event_public_record, published_event_records
 
-from . import catalogue, wiki_content, wiki_reader
+from . import catalogue, media_variants, wiki_content, wiki_reader
 from . import wiki_hub as wiki_hub_content
 from .article_content import article_view, render_body_markdown
 from .article_faq import article_faq
@@ -2481,6 +2481,40 @@ def media(request: HttpRequest, media_path: str) -> HttpResponseBase:
         content_type=record["content_type"],
         filename=record_filename(record),
     )
+
+
+@require_safe
+def media_variant(
+    request: HttpRequest, width: int, digest: str, media_path: str
+) -> HttpResponseBase:
+    """Serve a smaller WebP copy of one recorded raster image (content/media_variants.py).
+
+    Unknown widths, non-raster records and widths at or above the original's are
+    an ordinary ``404``.  A digest that no longer names the published original
+    redirects (uncached) to the current variant; an unreadable original fails
+    closed exactly like the original's own route.
+    """
+
+    public_path = f"/images/{media_path}"
+    if width not in media_variants.VARIANT_WIDTHS:
+        raise Http404
+    record = media_variants.variant_record(public_path)
+    if record is None:
+        raise Http404
+    if not media_variants.is_current(record, digest):
+        redirect = HttpResponseRedirect(media_variants.variant_url(public_path, record, width))
+        redirect["Cache-Control"] = "no-store"
+        return redirect
+    try:
+        payload = media_variants.render_variant(record, width)
+    except media_variants.VariantTooWide:
+        raise Http404 from None
+    except MediaStoreError as error:
+        _record_media_failure(request, store=media_store(), record=record, error=error)
+        return _media_unavailable()
+    response = HttpResponse(payload, content_type="image/webp")
+    response["Cache-Control"] = media_variants.VARIANT_CACHE_CONTROL
+    return response
 
 
 def _media_unavailable() -> HttpResponse:

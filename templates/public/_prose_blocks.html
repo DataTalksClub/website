@@ -1,6 +1,7 @@
+{% load responsive_images %}
 {% comment %}
   A composed long-form body, rendered into the design system's `.prose` primitive
-  (core/_design_system.html).  It expects `sections` — the value
+  (core/css/design-system.css).  It expects `sections` — the value
   content.article_content.prose_sections returns — and draws no styling of its
   own, so the book and podcast bodies can render through it when they join the
   system.
@@ -56,22 +57,25 @@
       is the description a reader gets, and a screen reader reads it with the
       figure.
     {% endcomment %}
+    {% comment %}
+      A large screenshot is also offered as smaller WebP copies (srcset, from
+      content/media_variants.py), so a phone fetches tens of kilobytes instead of
+      the full capture.  The figure then links to the original file, so the
+      full-size image -- and text too small to read in the column -- stays one
+      tap away.
+    {% endcomment %}
+    {% responsive_image section.src section.width section.height as responsive %}
     <figure>
-      <img
-        src="{{ section.src }}"
-        alt="{{ section.alt }}"
-        {% if section.title %}
-          title="{{ section.title }}"
-        {% endif %}
-        {% if section.width %}
-          width="{{ section.width }}"
-        {% endif %}
-        {% if section.height %}
-          height="{{ section.height }}"
-        {% endif %}
-        loading="lazy"
-        decoding="async"
-      >
+      {% if responsive.srcset %}
+        <a class="prose-figure-link" href="{{ section.src }}">
+          <picture>
+            <source type="image/webp" srcset="{{ responsive.srcset }}" sizes="{{ responsive.sizes }}">
+            {% include "public/_prose_img.html" %}
+          </picture>
+        </a>
+      {% else %}
+        {% include "public/_prose_img.html" %}
+      {% endif %}
       {% if section.caption %}
         <figcaption>{{ section.caption }}</figcaption>
       {% endif %}
@@ -84,7 +88,7 @@
       scrollable box no keyboard can reach is a barrier, not a layout.
 
       On a phone a headed table stacks each row into a block instead
-      (core/_design_system.html, `.prose-scroll:has(thead)`), so every cell
+      (core/css/design-system.css, `.prose-scroll:has(thead)`), so every cell
       carries its column's heading as `data-label` for the stacked layout to
       print.  Stacking changes the boxes' display, which some browsers take as
       a reason to drop the table semantics, so the explicit roles keep them.

@@ -142,6 +142,20 @@
         padding: var(--space-2);
       }
 
+      /* With its pixel size known, the figure's width is set to exactly what
+         the loaded picture would take -- its own width, the column, or the
+         20rem height cap through its ratio, whichever is least -- so the box
+         is reserved before the file arrives.  `width: auto` alone overrides
+         the width/height attributes, and an unloaded screenshot collapsed to
+         nothing and pushed the text down when it landed. */
+      .article-body.prose-reading img[width][height] {
+        width: min(
+          100%,
+          calc(var(--figure-w) * 1px),
+          calc(20rem * var(--figure-w) / var(--figure-h))
+        );
+      }
+
       .article-hero .breadcrumbs {
         margin-bottom: var(--space-eyebrow);
         margin-top: calc(var(--space-3) * -1);

@@ -1,0 +1,24 @@
+{% comment %}
+  One body illustration's img element, shared by the plain figure and the
+  responsive picture in public/_prose_blocks.html.  The pixel size also goes
+  out as --figure-w / --figure-h so a page that caps its figures (the article's
+  20rem) can reserve the drawn box before the file arrives.
+{% endcomment %}
+<img
+  src="{{ section.src }}"
+  alt="{{ section.alt }}"
+  {% if section.title %}
+    title="{{ section.title }}"
+  {% endif %}
+  {% if section.width %}
+    width="{{ section.width }}"
+  {% endif %}
+  {% if section.height %}
+    height="{{ section.height }}"
+  {% endif %}
+  {% if section.width and section.height %}
+    style="--figure-w: {{ section.width }}; --figure-h: {{ section.height }}"
+  {% endif %}
+  loading="lazy"
+  decoding="async"
+>
