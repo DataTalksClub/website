@@ -73,29 +73,31 @@ PODCAST_ALIASES: dict[str, str] = {
 }
 
 #: Podwiki pages (normalized ``/podwiki/<rest>`` without slashes at either end)
-#: that never became native pages, to the target Marketer's proposal
-#: (bots-management 011c0cc3) reviewed for each.
+#: that never became native pages.  Wiki first: each goes to its Wiki topic page,
+#: and to a non-Wiki page only when that page is an exact match (the book of the
+#: same name, the episode's event page).  Reviewed from Marketer's proposal
+#: (bots-management 011c0cc3) with the wiki-first override of 6 Dec 2026.
 PODWIKI_RETIRED_PAGES: dict[str, str] = {
-    "guides/machine-learning-zoomcamp": "/courses/ml-zoomcamp",
-    "guides/best-data-engineering-course": "/blog/free-data-engineering-courses.html",
+    "guides/machine-learning-zoomcamp": "/wiki/machine-learning",
+    "guides/best-data-engineering-course": "/wiki/data-engineering",
     "how-tos/airflow-docker-compose": (
         "/blog/how-to-setup-lightweight-local-version-for-airflow.html"
     ),
     "guides/data-product-manager-role": "/wiki/data-product-manager",
     "wiki/search-rag-and-knowledge-systems": "/wiki/llm-rag-production-roadmap",
     "guides/data-engineering-podcast": "/podcast",
-    "guides/data-engineering-course": "/courses/de-zoomcamp",
+    "guides/data-engineering-course": "/wiki/data-engineering",
     "wiki/ai-agents": "/wiki/agent-engineering",
-    "guides/fundamentals-of-data-engineering": "/wiki/data-engineering",
+    "guides/fundamentals-of-data-engineering": "/books/fundamentals-of-data-engineering.html",
     "wiki/rag": "/wiki/llm-rag-production-roadmap",
-    "wiki/data-engineering-courses": "/blog/free-data-engineering-courses.html",
-    "guides/mlops-courses": "/courses/mlops-zoomcamp",
+    "wiki/data-engineering-courses": "/wiki/data-engineering",
+    "guides/mlops-courses": "/wiki/mlops",
     "wiki/career-transition": "/wiki/career-transitions-in-data",
-    "guides/interpretable-machine-learning": "/podcast/s16/e07-interpretable-machine-learning",
+    "guides/interpretable-machine-learning": "/books/interpretable-machine-learning.html",
     "guides/data-scientist": "/wiki/data-science-careers",
     "wiki/data-observability": "/wiki/data-observability-for-data-engineering",
     "guides/mlops-frameworks": "/wiki/mlops-tools",
-    "guides/free-data-engineering-course": "/courses/de-zoomcamp",
+    "guides/free-data-engineering-course": "/wiki/data-engineering",
     "guides/airflow": "/wiki/apache-airflow",
     "guides/analytics-engineer": "/wiki/analytics-engineering",
 }
