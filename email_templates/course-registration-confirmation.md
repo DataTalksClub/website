@@ -16,6 +16,8 @@ email you once it is approved.
 
 You MUST click this confirmation link to complete registration. The link expires after 7 days. If you did not register, ignore this email.
 
+Tip: if this email landed in Spam, click Not spam; if it is in the Promotions tab, drag it to Primary so you get all course updates.
+
 {% endif %}{% if start_date %}The course starts on {{ start_date }}. {% endif %}Everything you need lives on the
 course page:
 

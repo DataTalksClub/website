@@ -155,6 +155,14 @@ class RegistrationConfirmationRelayContextTests(TestCase):
         self.assertNotIn("start_date", template.required_context)
         self.assertNotIn("verify_email_prompt", template.required_context)
 
+    def test_confirmation_link_block_says_where_the_email_may_hide(self):
+        # CMP e70a705: Spam -> Not spam, Promotions -> Primary, only next to
+        # the confirmation link.
+        body = self._template().body
+        link_block = body.split("{% if confirmation_url %}", 1)[1].split("{% endif %}", 1)[0]
+        self.assertIn("click Not spam", link_block)
+        self.assertIn("drag it to Primary", link_block)
+
     @override_settings(**FLOW_SETTINGS)
     def test_send_pins_the_recorded_catalog_version(self):
         # Relay validates a send's context against the version the delivery
