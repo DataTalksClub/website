@@ -29,10 +29,11 @@ pending confirmation) bypasses that cache by construction.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 from urllib.parse import quote
 
 from django.conf import settings
-from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
+from django.http import HttpRequest, HttpResponse, HttpResponseBase, HttpResponseRedirect
 from django.middleware.csrf import CsrfViewMiddleware
 from django.urls import reverse
 
@@ -250,7 +251,7 @@ def _legacy_registration(request, campaign):
 class PanelState:
     state: str
     heading: str
-    form: object = None
+    form: Any = None
     registration: CourseRegistration | None = None
     pending: PendingCourseRegistration | None = None
     flash: str = ""
@@ -389,8 +390,14 @@ def _redirect(page_path: str) -> HttpResponse:
     return HttpResponseRedirect(f"{page_path}#register")
 
 
-def _csrf_failure(request) -> HttpResponse | None:
-    return CsrfViewMiddleware(lambda _request: None).process_view(request, None, (), {})
+def _csrf_failure(request) -> HttpResponseBase | None:
+    def _no_response(_request: HttpRequest) -> HttpResponse:  # never called by process_view
+        raise AssertionError("CSRF check only")
+
+    def _no_view(*_args: Any, **_kwargs: Any) -> HttpResponse:  # never called by process_view
+        raise AssertionError("CSRF check only")
+
+    return CsrfViewMiddleware(_no_response).process_view(request, _no_view, (), {})
 
 
 def handle_registration_post(
@@ -419,8 +426,8 @@ def handle_registration_post(
         if action == "change_email":
             _session_pop(request, SESSION_PENDING, campaign)
             return _redirect(page_path)
-        form = NewVisitorRegistrationForm(request.POST, campaign=campaign)
-        if not form.is_valid():
+        visitor_form = NewVisitorRegistrationForm(request.POST, campaign=campaign)
+        if not visitor_form.is_valid():
             _session_set(
                 request,
                 SESSION_FORM,
@@ -429,7 +436,7 @@ def handle_registration_post(
             )
             return _redirect(page_path)
         pending = flow.start_pending_registration(
-            campaign, request.POST.get("email", ""), form.cleaned_data
+            campaign, request.POST.get("email", ""), visitor_form.cleaned_data
         )
         _session_set(request, SESSION_PENDING, campaign, pending.pk)
         return _redirect(page_path)

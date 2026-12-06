@@ -119,8 +119,8 @@ class NewVisitorTests(RegistrationFlowBase):
         self.assertNotIn("new.person", path)
         other_device = Client()
         # A mail scanner's GET registers nobody.
-        page = other_device.get(path)
-        self.assertContains(page, "Confirm and register")
+        confirm_page = other_device.get(path)
+        self.assertContains(confirm_page, "Confirm and register")
         self.assertFalse(CourseRegistration.objects.exists())
 
         with self.captureOnCommitCallbacks(execute=True):
@@ -286,6 +286,7 @@ class MemberTests(RegistrationFlowBase):
         self.assertEqual(registration.country, "Germany")
         profile = LearnerProfile.objects.get(user=account)
         self.assertEqual(profile.country, "Germany")
+        assert profile.profile_confirmed_at is not None
         self.assertGreater(profile.profile_confirmed_at, timezone.now() - timedelta(minutes=1))
 
     def test_a_stale_profile_gets_the_quick_confirmation(self):

@@ -507,8 +507,9 @@ def complete_pending_registration(pending: PendingCourseRegistration, now=None) 
         campaign: RegistrationCampaign = pending.campaign
         email = pending.email_normalized
         if pending.completed_at is not None and pending.registration_id:
-            registration = pending.registration
-            return Completion(registration, registration.user, False, False)
+            done = pending.registration
+            assert done is not None
+            return Completion(done, done.user, False, False)
         payload = dict(pending.payload or {})
         user = _account_for_email(email)
         created_account = user is None
@@ -530,6 +531,7 @@ def complete_pending_registration(pending: PendingCourseRegistration, now=None) 
         pending.registration = registration
         pending.payload = {}
         pending.save(update_fields=["completed_at", "registration", "payload"])
+    assert registration is not None
     if created_registration:
         record_submitted(registration, user=user)
     return Completion(registration, user, created_account, created_registration)

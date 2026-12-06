@@ -430,6 +430,12 @@ module = [
     # The repeatable project enrichment generator.
     "scripts.build_project_repo_enrichment",
     "scripts.tests.test_build_project_repo_enrichment",
+    # Registration on the course page: pending registration, flow, panel.
+    "accounts.tests.test_newsletter_decision",
+    "courses.models.pending_registration",
+    "courses.services.registration_flow",
+    "courses.tests.test_registration_flow",
+    "courses.views.registration_panel",
     # Project gallery performance: query budget and shared-cache contract.
     "courses.tests.test_site_project_gallery_query_budget",
     "courses.tests.test_site_project_gallery_cache",
