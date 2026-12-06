@@ -31,7 +31,8 @@ class FamilyDocsCrossLinkTests(TestCase):
 
         self.assertContains(
             response,
-            '<a class="band-link" href="/docs/courses/ai-dev-tools-zoomcamp/">Read the course docs →</a>',
+            '<a class="band-link" href="/docs/courses/ai-dev-tools-zoomcamp/">'
+            "Read the course docs →</a>",
             html=True,
         )
         # Never an absolute host or a new tab for a same-site destination.

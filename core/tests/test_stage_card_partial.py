@@ -17,10 +17,13 @@ FAMILY_PAGE = (ROOT / "courses/templates/courses/course_family.html").read_text(
 
 class StageCardPartialTests(SimpleTestCase):
     def test_badge_is_top_aligned_with_the_first_heading_line_centred_on_it(self):
-        step = re.search(r"\.stage-card-step \{([^}]*)\}", DESIGN_SYSTEM).group(1)
+        step_match = re.search(r"\.stage-card-step \{([^}]*)\}", DESIGN_SYSTEM)
+        assert step_match is not None
+        step = step_match.group(1)
         self.assertIn("align-items: start", step)
         heading = re.search(r"\.stage-card:not\(\.stage-card-rail\) h3 \{([^}]*)\}", DESIGN_SYSTEM)
         self.assertIsNotNone(heading)
+        assert heading is not None
         self.assertIn("padding-top: calc((var(--step-badge-size) - 1lh) / 2)", heading.group(1))
         self.assertIn("line-height: 1.25", heading.group(1))
         self.assertIn("text-wrap: balance", heading.group(1))

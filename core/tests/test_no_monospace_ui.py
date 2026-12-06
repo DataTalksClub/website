@@ -60,7 +60,9 @@ class NoMonospaceUiTests(SimpleTestCase):
         self.assertRegex(source, r"--font-code:[^;]*monospace;")
 
     def test_the_retired_mono_token_is_gone(self) -> None:
-        offenders = [str(p.relative_to(ROOT)) for p in styled_files() if "--font-mono" in p.read_text()]
+        offenders = [
+            str(p.relative_to(ROOT)) for p in styled_files() if "--font-mono" in p.read_text()
+        ]
         self.assertEqual(offenders, [])
 
     def test_only_code_selectors_use_the_code_font(self) -> None:
@@ -73,7 +75,9 @@ class NoMonospaceUiTests(SimpleTestCase):
 
     def test_no_inline_style_sets_a_monospace_face(self) -> None:
         inline = re.compile(r"style=\"[^\"]*(monospace|--font-code)", re.I)
-        offenders = [str(p.relative_to(ROOT)) for p in styled_files() if inline.search(p.read_text())]
+        offenders = [
+            str(p.relative_to(ROOT)) for p in styled_files() if inline.search(p.read_text())
+        ]
         self.assertEqual(offenders, [])
 
     def test_the_guard_sees_a_ui_rule_that_borrows_the_code_font(self) -> None:

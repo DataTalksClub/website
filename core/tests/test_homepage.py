@@ -1310,6 +1310,9 @@ class HomepageDesignReviewTests(TestCase):
     HOME = REPO_ROOT / "templates/core/home.html"
     DESIGN_SYSTEM = REPO_ROOT / "templates/core/_design_system.html"
 
+    home: str
+    design_system: str
+
     @classmethod
     def setUpClass(cls) -> None:
         super().setUpClass()
@@ -1319,6 +1322,7 @@ class HomepageDesignReviewTests(TestCase):
     def rule(self, source: str, selector: str) -> str:
         match = re.search(re.escape(selector) + r" \{([^}]*)\}", source)
         self.assertIsNotNone(match, selector)
+        assert match is not None
         return match.group(1)
 
     def test_the_featured_label_hugs_its_words_instead_of_filling_the_grid(self) -> None:
