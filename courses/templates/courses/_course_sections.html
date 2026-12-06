@@ -1,0 +1,56 @@
+{% load steps %}
+{% comment %}
+  The course's sections, one shape from two sources (design review D6.2): the
+  campaign's marketing copy, shaped by courses.views.registration_marketing,
+  or the same shape built from the family and cohort records
+  (courses.course_page_content.family_course_sections): the intro first, then one section
+  per heading of the source, a dated list as a schedule, a bold-led list
+  as titled rows, and the rest as prose.  The words are all the source's.
+{% endcomment %}
+{% if marketing.intro_html or video_embed_url %}
+  <section class="registration-section registration-intro" aria-labelledby="registration-about-heading">
+    <h2 id="registration-about-heading" class="sr-only">About {{ course_title }}</h2>
+    {% if marketing.intro_html %}
+      <div class="prose registration-intro-copy">{{ marketing.intro_html }}</div>
+    {% endif %}
+    {% if video_embed_url %}
+      <div class="registration-video">
+        <iframe
+          src="{{ video_embed_url }}"
+          title="{{ course_title }} video"
+          allowfullscreen
+        ></iframe>
+      </div>
+    {% endif %}
+  </section>
+{% endif %}
+
+{% for section in marketing.sections %}
+  <section class="registration-section registration-section-{{ section.kind }}" aria-labelledby="{{ section.slug }}">
+    <div class="band-head">
+      <div>
+        <h2 id="{{ section.slug }}">{{ section.heading }}</h2>
+      </div>
+    </div>
+    {% if section.kind == "schedule" %}
+      <dl class="row-list registration-schedule">
+        {% for row in section.rows %}
+          <div class="list-row registration-schedule-row">
+            <dt>{{ row.label }}</dt>
+            <dd>{{ row.value }}</dd>
+          </div>
+        {% endfor %}
+      </dl>
+    {% elif section.kind == "features" %}
+      {% steps %}
+        {% for row in section.rows %}
+          {% step title=row.label %}
+            {{ row.value }}
+          {% endstep %}
+        {% endfor %}
+      {% endsteps %}
+    {% else %}
+      <div class="prose registration-prose">{{ section.html }}</div>
+    {% endif %}
+  </section>
+{% endfor %}

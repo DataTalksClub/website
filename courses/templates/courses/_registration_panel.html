@@ -1,0 +1,37 @@
+{% comment %}
+  The registration panel's frame: the application callout when the campaign
+  is approval-gated, then exactly one state, each its own include --
+  registered (done), the account gate, the signed-in final step, or the
+  anonymous form.  The page owns the section around it, whose heading id
+  stays registration-form-heading (emails and cross-sell links point at it).
+{% endcomment %}
+{% if campaign.requires_approval and not registration %}
+  <div class="callout callout-info registration-application" role="note">
+    <p class="registration-state-title" id="registration-application-heading">
+      Limited seats · medium–advanced level
+    </p>
+    <p class="registration-note">
+      Registration is an application: submitting the form does not
+      reserve a seat. Every application is reviewed, and targeted
+      applicants are approved after registration — acceptance is not
+      automatic.
+    </p>
+    {% comment %}
+      The notice is an operational message editors set in Studio, so it
+      is always shown -- unless the campaign copy above already carries
+      the identical text (application_notice_in_copy).
+    {% endcomment %}
+    {% if campaign.application_notice and not application_notice_in_copy %}
+      <p class="registration-note">{{ campaign.application_notice|linebreaksbr }}</p>
+    {% endif %}
+  </div>
+{% endif %}
+{% if registration %}
+  {% include "courses/_registration_done.html" %}
+{% elif registration_gate %}
+  {% include "courses/_registration_gate.html" %}
+{% elif user.is_authenticated %}
+  {% include "courses/_registration_final_step.html" %}
+{% else %}
+  {% include "courses/_registration_form.html" %}
+{% endif %}

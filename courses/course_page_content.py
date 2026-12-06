@@ -566,3 +566,63 @@ def course_state_line(
         parts.append(f"{hours} h/week")
     parts.append("free")
     return " · ".join(parts)
+
+
+@dataclass(frozen=True, slots=True)
+class CourseHero:
+    """What courses/_course_hero.html draws, for either page that uses it."""
+
+    title: str
+    heading_id: str
+    image_url: str = ""
+    lede: str = ""
+    illustration_slug: str = ""
+    pills: tuple[str, ...] = ()
+    count_line: str = ""
+    state_title: str = ""
+    state_note: str = ""
+    state_line: str = ""
+
+
+def registration_course_hero(
+    campaign,
+    *,
+    signup_count: int | None,
+    has_course: bool,
+    course_is_open: bool,
+    start_course_url: str,
+) -> CourseHero:
+    """The registration page's hero: title card, pills, count and two-line state."""
+
+    pills = [campaign.edition_label or "Next edition"]
+    if campaign.requires_approval:
+        pills.append("application · limited seats")
+    count_line = ""
+    if signup_count:
+        count_line = f"{signup_count} already registered" + (
+            f" for {campaign.edition_label}" if campaign.edition_label else ""
+        )
+    if course_is_open and start_course_url:
+        state = (
+            "The course is already open.",
+            "You can start now, and register if you want to receive course updates.",
+        )
+    elif has_course and start_course_url:
+        state = (
+            "Registration is open.",
+            "We will send course updates by email when the edition starts.",
+        )
+    else:
+        state = (
+            "Register for the next edition.",
+            "We will let you know when the next cohort is announced.",
+        )
+    return CourseHero(
+        title=campaign.title,
+        heading_id="registration-heading",
+        image_url=campaign.hero_image_url or "",
+        pills=tuple(pills),
+        count_line=count_line,
+        state_title=state[0],
+        state_note=state[1],
+    )

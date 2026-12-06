@@ -1,0 +1,12 @@
+{% comment %}
+  The registration page's hero buttons, drawn inside courses/_course_hero.html:
+  the anchor to the panel below and, while the course is open, the course.
+{% endcomment %}
+{% if registration %}
+  {% include "core/_button.html" with href="#registration-form-heading" label="Your registration" variant="primary" %}
+{% else %}
+  {% include "core/_button.html" with href="#registration-form-heading" label="Register" variant="primary" %}
+{% endif %}
+{% if course_is_open and start_course_url %}
+  {% include "core/_button.html" with href=start_course_url label="Start course" variant="secondary" %}
+{% endif %}

@@ -15,6 +15,7 @@ from course_management.observability import record_event
 from course_management.package_mail import (
     send_registration_confirmation_mail,
 )
+from courses.course_page_content import registration_course_hero
 from courses.models.cohort import CourseRegistration, RegistrationCampaign
 from courses.models.homework import Homework
 from courses.models.project import Project
@@ -233,6 +234,13 @@ def _registration_context(
         "course": campaign.current_course,
         "course_is_open": course_is_open,
         "signup_count": public_count.count if public_count is not None else None,
+        "course_hero": registration_course_hero(
+            campaign,
+            signup_count=public_count.count if public_count is not None else None,
+            has_course=campaign.current_course is not None,
+            course_is_open=course_is_open,
+            start_course_url=start_course_url,
+        ),
         "form": form,
         "registration": registration,
         "marketing": marketing,
