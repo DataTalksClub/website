@@ -24,6 +24,7 @@
 {% block page_styles %}
 
       {% include "courses/_certificate_styles.html" %}
+      {% include "courses/_registration_styles.html" %}
 
       {% comment %}
         Family landing page.  One width from the title to the closing action:
@@ -31,9 +32,9 @@
         Academy pages use, and every block fills it -- no block is capped
         narrower than the column, so no chapter leaves a dead strip on its
         right.  Every chapter is the same frame -- a dashed seam, a
-        .band-head, then the site's own components (featured
-        slab, stage cards, cards, stat tiles, list rows, the FAQ list, the
-        mint panel).  Every fact is read from the family record and its
+        .band-head, then the site's own components (the shared course
+        sections, featured slab, stage cards, cards, person chips, stat
+        tiles, list rows, the FAQ list).  Every fact is read from the family record and its
         cohorts (see courses.course_page_content); a fact the data cannot back
         is not drawn.
       {% endcomment %}
@@ -42,7 +43,6 @@
         --page: var(--lavender);
       }
 
-
       /* --- hero --------------------------------------------------------- */
 
       .family-hero .breadcrumbs {
@@ -50,55 +50,10 @@
         margin-top: calc(var(--space-3) * -1);
       }
 
-      .family-hero-inner {
-        align-items: center;
-        display: grid;
-        gap: var(--space-5) var(--space-6);
-      }
-
-      .family-hero-inner > * {
-        min-width: 0;
-      }
-
-      .family-hero-art {
-        aspect-ratio: 1;
-        justify-self: center;
-        max-width: 11rem;
-        width: 100%;
-      }
-
-      .family-hero-art .doodle {
-        height: 100%;
-        object-fit: contain;
-      }
-
       .family-hero h1 {
         font-size: clamp(2.1rem, 4.9vw, 3.4rem);
         letter-spacing: -0.03em;
         text-wrap: balance;
-      }
-
-      .family-lede {
-        color: var(--body-text);
-        font-size: clamp(0.95rem, 1.5vw, 1.05rem);
-        line-height: 1.6;
-        margin-top: var(--space-stack);
-      }
-
-      .family-hero-actions {
-        align-items: center;
-        display: flex;
-        flex-wrap: wrap;
-        gap: var(--space-3) var(--space-5);
-        margin-top: var(--space-head);
-      }
-
-      /* The hero's one state line (when, how long, how much time, the
-         price): it replaces the old facts grid, said once above the action. */
-      .family-hero-state {
-        color: var(--ink);
-        font-weight: 700;
-        margin-top: var(--space-stack);
       }
 
       /* The registered state stands where the primary button would. */
@@ -120,12 +75,16 @@
 
       /* --- chapter rhythm ------------------------------------------------ */
 
-      .family-chapter {
+      /* The shared course sections (intro, dates, program) take the same
+         chapter frame as the page's own chapters. */
+      .family-chapter,
+      .registration-section {
         border-top: var(--seam);
         margin-top: var(--space-section);
         padding-top: var(--space-section);
       }
 
+      .registration-section:first-child,
       .family-chapter:first-child {
         border-top: 0;
         margin-top: 0;
@@ -149,17 +108,6 @@
       .family-empty {
         color: var(--muted);
         margin: 0;
-      }
-
-      /* --- about: the overview, then the live numbers under it ----------- */
-
-      .family-about-grid {
-        display: grid;
-        gap: var(--space-6);
-      }
-
-      .family-overview {
-        line-height: 1.65;
       }
 
       /* --- join: two option cards side by side (cohort vs self-paced) ---- */
@@ -250,95 +198,15 @@
         object-fit: contain;
       }
 
-
-      /* --- syllabus: one list on one card -------------------------------- *
-       * Modules and projects are the same row: a mono index, then the title,
-       * the one line on what it builds and -- for a project -- its attempts
-       * and their deadlines.  Only the index's words differ.  The rows fill
-       * the column; nothing is held to a narrower measure inside it. */
-      .family-syllabus-list {
-        background: var(--card);
-        border: var(--border-soft);
-        border-radius: var(--radius-card);
-        list-style: none;
-        margin: 0;
-        padding: var(--space-2) var(--space-5);
-      }
-
-      .family-syllabus-row {
-        display: grid;
-        gap: 0 var(--space-4);
-        grid-template-columns: 4.25rem minmax(0, 1fr);
-        padding-block: var(--space-4);
-      }
-
-      .family-syllabus-row + .family-syllabus-row {
-        border-top: var(--rule);
-      }
-
-      .family-syllabus-index {
-        color: var(--indigo);
-        font-family: var(--font-mono);
-        font-size: 0.85rem;
-        font-weight: 700;
-        padding-top: 0.15rem;
-      }
-
-      .family-syllabus-marker {
-        color: var(--green-ship);
-        font-size: 0.66rem;
-        letter-spacing: 0.1em;
-        padding-top: var(--space-1);
-        text-transform: uppercase;
-      }
-
-      .family-syllabus-body {
-        display: grid;
-        gap: var(--space-1);
-        justify-items: start;
-        min-width: 0;
-      }
-
-      .family-syllabus-row h3 {
-        font-size: 1.05rem;
-        margin: 0;
-      }
-
-      .family-syllabus-row h3 a,
       .family-attempt-title {
         color: var(--ink);
         text-decoration: none;
       }
 
-      /* A linked title keeps the 44px target; the index sits level with the
-         middle of that first line. */
-      .family-syllabus-row h3 a {
-        align-items: center;
-        display: inline-flex;
-        min-height: 2.75rem;
-      }
-
-      .family-syllabus-row h3:has(a) {
-        margin-block: calc(var(--space-2) * -1);
-      }
-
-      .family-syllabus-row:has(h3 a) .family-syllabus-index {
-        padding-top: var(--space-2);
-      }
-
-      .family-syllabus-row h3 a:hover,
-      .family-syllabus-row h3 a:focus-visible,
       a.family-attempt-title:hover,
       a.family-attempt-title:focus-visible {
         text-decoration: underline;
         text-underline-offset: 0.2em;
-      }
-
-      .family-syllabus-row p {
-        color: var(--body-text);
-        font-size: 0.95rem;
-        margin: 0;
-        overflow-wrap: anywhere;
       }
 
       .family-attempts {
@@ -411,6 +279,11 @@
 
       /* --- what people built ---------------------------------------------- */
 
+      /* The live numbers open the chapter, above the projects. */
+      .family-outcomes {
+        margin-bottom: var(--space-5);
+      }
+
       .family-proof {
         align-items: center;
         display: flex;
@@ -475,57 +348,15 @@
         z-index: 3;
       }
 
-      .family-tools-list {
-        display: flex;
-        flex-wrap: wrap;
-        gap: var(--space-2);
-        list-style: none;
-        margin: 0;
-        padding: 0;
-      }
-
       /* A list that ends a chapter does not draw its own last rule: the
          chapter seam below already divides it from what follows. */
       .family-chapter > .row-list > :last-child {
         border-bottom: 0;
       }
 
-      /* --- closing action ------------------------------------------------ */
-
-      .family-close-panel {
-        align-items: center;
-        gap: var(--space-4) var(--space-6);
-        padding: var(--space-6) var(--space-6);
-      }
-
-      .family-close-panel p {
-        color: var(--body-text);
-        margin-top: var(--space-2);
-      }
-
-      .family-close-panel .cta {
-        justify-self: start;
-      }
-
-      .family-close-actions {
-        align-items: center;
-        display: flex;
-        flex-wrap: wrap;
-        gap: var(--space-3);
-      }
-
       /* --- wide ------------------------------------------------------------ */
 
       @media (min-width: 48rem) {
-        .family-hero-inner {
-          grid-template-columns: minmax(0, 1fr) 12rem;
-        }
-
-        .family-hero-art {
-          justify-self: end;
-          max-width: 12rem;
-        }
-
         /* Two side-by-side option cards: join a live cohort vs learn
            self-paced now, equal height with clear comparison lists. */
         .family-join.has-two {
@@ -538,9 +369,6 @@
           height: 100%;
         }
 
-        .family-close-panel {
-          grid-template-columns: minmax(0, 1fr) auto;
-        }
       }
 
       /* --- narrow: reshape, not reflow ----------------------------------- */
@@ -549,10 +377,8 @@
          a numbered list with thumbnail drawings so the three stages are not
          three screens.  From 36rem the journey is a row of three cards. */
       @media (max-width: 35.99rem) {
-        .family-hero-actions .cta,
         .family-card-actions .cta,
-        .family-proof .cta,
-        .family-close-panel .cta {
+        .family-proof .cta {
           justify-content: center;
           width: 100%;
         }
@@ -569,12 +395,6 @@
       }
 
       @media (max-width: 47.99rem) {
-        /* A phone gets the title, the lede and the action; the drawing
-           would only push them down, as the homepage hero's does. */
-        .family-hero-art {
-          display: none;
-        }
-
         .family-chapter {
           margin-top: var(--space-section);
           padding-top: var(--space-section);
@@ -597,37 +417,6 @@
           display: none;
         }
 
-        .family-syllabus-list {
-          padding-inline: var(--space-4);
-        }
-
-        /* A linked title keeps its 44px target as padding the layout does
-           not see, so a one-line title and a wrapped one sit at the same
-           distance from the index above and the summary below. */
-        .family-syllabus-row h3:has(a) {
-          margin-block: 0;
-        }
-
-        .family-syllabus-row h3 a {
-          --target: 2.75rem;
-          display: inline-block;
-          margin-block: calc((1lh - var(--target)) / 2);
-          min-height: 0;
-          padding-block: calc((var(--target) - 1lh) / 2);
-        }
-
-        .family-syllabus-row {
-          gap: 0.15rem;
-          grid-template-columns: minmax(0, 1fr);
-        }
-
-        .family-syllabus-row:has(h3 a) .family-syllabus-index {
-          padding-top: 0;
-        }
-
-        .family-close-panel {
-          padding: var(--space-5);
-        }
       }
 {% endblock %}
 
@@ -641,48 +430,38 @@
 {% block page_header %}
         {% url 'course_list' as course_list_url %}
         {% breadcrumbs "Courses" course_list_url %}
-        <div class="family-hero-inner">
-          <div>
-            <h1 id="family-heading">{{ course_family.title }}</h1>
-            {% if family_lede %}
-              <p class="family-lede">{{ family_lede }}</p>
-            {% endif %}
-            {% comment %}
-              One goal per page: the hero carries the single primary action,
-              drawn by the same include as the closing panel so the two can
-              never disagree.  The facts a registration decision needs are
-              one state line above it ("Starts Jan 18, 2027 · 17 weeks ·
-              free"); the rest of the course is the page below (the docs link
-              closes the syllabus).
-            {% endcomment %}
-            <p class="family-hero-state">{{ family_state_line }}</p>
-            <div class="family-hero-actions">
-              {% include "courses/_family_primary_action.html" %}
-            </div>
-          </div>
-          <div class="family-hero-art family-course-art">
-            {% include "core/_course_illustration.html" with family_slug=course_family.slug only %}
-          </div>
-        </div>
+        {% comment %}
+          The one course hero this page shares with the registration page
+          (courses/_course_hero.html): title, lede and drawing, the edition
+          and application pills, the registered count, one state line
+          ("Starts Jan 18, 2027 · 17 weeks · free") and the single primary
+          action from courses/_family_primary_action.html.
+        {% endcomment %}
+        {% include "courses/_course_hero.html" with hero=family_hero actions_template="courses/_family_primary_action.html" %}
 {% endblock %}
 
 {% block page_content %}
       {% comment %}
-        Public course landing (site feedback 3.2, 11-block structure):
-          1. Hero (above) — title, outcome, primary + secondary action, next cohort start date
-          2. Who it's for — starting point & prerequisites
-          3. What you'll build & about the course — 3-stage progression, overview & outcome stats
-          4. How the course works — two side-by-side option cards (live cohort vs self-paced now)
-          5. Syllabus (overview) — modules & projects without cohort deadlines or LMS clutter
-          6. Final project & what people built — summary, passed learner projects, certificate preview
-          (7. Tools & 8. Instructors are drawn only when database-backed fields exist)
-          9. Graduate stories — reviews from people who finished this course
-         10. FAQ — the shared FAQ list (core/_faq.html)
-         11. Final CTA — repeats both options (join cohort / start self-paced now)
-
-        Cohort editions belong to the LMS layer and are shown only to signed-in
-        learners so guests meet a clean landing page without mixed LMS controls.
+        Course family landing, modelled on the registration page (design
+        review D3): hero (above), intro, dates, program, who it is for, what
+        you build, instructors, what people built and said (stat tiles,
+        projects, stories, certificate), questions, then how to take it (the
+        two option cards, until the registration panel replaces them), and
+        for a signed-in learner their cohort editions.  Every chapter is
+        omitted when its data is empty.
       {% endcomment %}
+      {% comment %}
+        The intro, dates and program: the registration page's own section
+        partial over the one section shape (courses/_course_sections.html),
+        from the campaign copy where it has them and the family and cohort
+        records otherwise.  The docs link closes them.
+      {% endcomment %}
+      {% include "courses/_course_sections.html" with marketing=family_marketing course_title=course_family.title %}
+      {% if family_docs_path %}
+        <p class="band-more">
+          <a class="band-link" href="{{ family_docs_path }}">Read the course docs →</a>
+        </p>
+      {% endif %}
 
       {% if family_starting_point or family_prerequisites %}
         <section class="family-chapter family-audience" aria-labelledby="audience-heading">
@@ -730,31 +509,200 @@
         </section>
       {% endif %}
 
-      {% if family_overview or family_outcome_stats %}
-        <section class="family-chapter family-about" aria-labelledby="about-heading">
+      {% if family_instructors %}
+        <section class="family-chapter family-instructors" aria-labelledby="instructors-heading">
           <div class="band-head">
             <div>
-              <h2 id="about-heading">About the course</h2>
+              <h2 id="instructors-heading">Instructors</h2>
             </div>
           </div>
-          <div class="family-about-grid">
-            {% if family_overview %}
-              <div class="family-overview prose">{{ family_overview|linebreaks }}</div>
-            {% endif %}
-            {% if family_outcome_stats %}
-              <div class="family-outcomes">
-                <h3 id="outcomes-heading" class="sr-only">This course family so far</h3>
-                <div class="stat-tiles stat-tiles-row">
-                  {% for stat in family_outcome_stats %}
-                    <div class="stat-tile">
-                      <strong>{{ stat.value }}</strong>
-                      <span>{{ stat.label }}</span>
-                    </div>
-                  {% endfor %}
-                </div>
-              </div>
-            {% endif %}
+          <p class="person-chips">
+            {% for person in family_instructors %}
+              {% include "public/_person_chip.html" with person=person chip_external=True %}
+            {% endfor %}
+          </p>
+        </section>
+      {% endif %}
+
+      {% if family_outcome_stats or has_learner_projects or family_project_summary or family_project_brief and not syllabus_has_brief %}
+        <section class="family-chapter family-proof-section" aria-labelledby="built-heading">
+          <div class="band-head">
+            <div>
+              {% if has_learner_projects or family_outcome_stats %}
+                <h2 id="built-heading">See what people have built</h2>
+              {% else %}
+                <h2 id="built-heading">Your final project</h2>
+              {% endif %}
+              {% if family_project_summary %}
+                <p>{{ family_project_summary }}</p>
+              {% endif %}
+              {% if family_submissions_fact %}
+                <p>{{ family_submissions_fact }} submitted by learners so far.</p>
+              {% endif %}
+            </div>
           </div>
+          {% if family_outcome_stats %}
+            <h3 id="outcomes-heading" class="sr-only">This course family so far</h3>
+            <div class="stat-tiles stat-tiles-row family-outcomes">
+              {% for stat in family_outcome_stats %}
+                <div class="stat-tile">
+                  <strong>{{ stat.value }}</strong>
+                  <span>{{ stat.label }}</span>
+                </div>
+              {% endfor %}
+            </div>
+          {% endif %}
+          {% if family_project_brief and not syllabus_has_brief %}
+            <div class="family-proof">
+              {% include "core/_button.html" with href=family_project_brief.project.instructions_url label="Read the project brief" variant="secondary" target="_blank" rel="noopener noreferrer" %}
+            </div>
+          {% endif %}
+          {% if family_gallery_submissions %}
+            <div class="card-grid card-grid-2 family-proof-gallery">
+              {% for submission in family_gallery_submissions %}
+                <article class="card family-proof-card interactive-card interactive-lift">
+                  <h3>
+                    {% if submission.repository_url %}
+                      <a
+                        href="{{ submission.repository_url }}"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >{{ submission.repository_label }}</a>
+                    {% else %}
+                      {{ submission.repository_label }}
+                    {% endif %}
+                  </h3>
+                  <p class="family-proof-byline">
+                    by
+                    <a href="{% url 'cohort_leaderboard_score_breakdown' course_slug=course_family.slug cohort_identifier=submission.cohort.identifier enrollment_id=submission.enrollment.id %}">{{ submission.enrollment.display_name }}</a>
+                    · {{ submission.cohort.identifier }} cohort
+                  </p>
+                </article>
+              {% endfor %}
+            </div>
+          {% endif %}
+          {% if has_learner_projects %}
+            {% family_projects_url course_family as family_projects_url %}
+            <p class="band-more">
+              <a class="band-link" href="{{ family_projects_url }}">Explore all learner projects →</a>
+            </p>
+          {% endif %}
+        </section>
+      {% endif %}
+
+      {% if family_stories %}
+        <section class="family-chapter family-stories" aria-labelledby="stories-heading">
+          <div class="band-head">
+            <div>
+              <h2 id="stories-heading">People who finished it</h2>
+            </div>
+            <div class="scroller-controls" aria-label="Course stories controls">
+              <button
+                class="scroller-button interactive-lift"
+                type="button"
+                data-scroll="-1"
+                data-scroll-target="family-stories-scroller"
+                aria-label="Scroll course stories left"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path d="M15 5l-7 7 7 7"/>
+                </svg>
+              </button>
+              <button
+                class="scroller-button interactive-lift"
+                type="button"
+                data-scroll="1"
+                data-scroll-target="family-stories-scroller"
+                aria-label="Scroll course stories right"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path d="M9 5l7 7-7 7"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+          <div
+            class="stories-scroller"
+            id="family-stories-scroller"
+            role="group"
+            aria-label="Course stories"
+            tabindex="0"
+          >
+            {% for story in family_stories %}
+              <figure class="card">
+                {% if story.role_before and story.role_after %}
+                  <div class="story-transition">
+                    <span class="chip chip-plain">{{ story.role_before }}</span>
+                    <span aria-hidden="true">→</span>
+                    <span class="chip chip-plain chip-green">{{ story.role_after }}</span>
+                  </div>
+                {% endif %}
+                <blockquote class="story-quote">“{{ story.quote }}”</blockquote>
+                <figcaption class="story-person">
+                  <span class="story-identity">
+                    {% if story.portrait_url %}
+                      <img class="avatar" src="{{ story.portrait_url }}" alt="" loading="lazy">
+                    {% else %}
+                      <span class="avatar" aria-hidden="true"></span>
+                    {% endif %}
+                    <span>
+                      <strong>
+                        {% if story.source_url %}
+                          <a href="{{ story.source_url }}" target="_blank" rel="noopener noreferrer">
+                            {{ story.name }}
+                            <span class="sr-only"> (opens in a new tab)</span>
+                          </a>
+                        {% else %}
+                          {{ story.name }}
+                        {% endif %}
+                      </strong>
+                      <span class="story-context">{{ story.attribution }}</span>
+                    </span>
+                  </span>
+                  {% if story.elapsed %}
+                    <span class="story-elapsed">{{ story.elapsed }}</span>
+                  {% endif %}
+                </figcaption>
+              </figure>
+            {% endfor %}
+          </div>
+        </section>
+      {% endif %}
+
+      {% if certificate_cohort %}
+        <section class="family-chapter family-certificate" aria-labelledby="certificate-heading">
+          <div class="band-head">
+            <div>
+              <h2 id="certificate-heading">A certificate for completing the cohort</h2>
+              <p>Certificate eligibility depends on the {{ certificate_cohort.identifier }} cohort's completion requirements. Reading the materials on your own does not earn a certificate.</p>
+            </div>
+          </div>
+          {% include "courses/_certificate_preview.html" %}
+        </section>
+      {% endif %}
+
+      {% if family_faq_questions or family_has_a_real_cohort or course_family.faq_document_url %}
+        <section class="family-chapter family-faq" aria-labelledby="faq-heading">
+          <div class="band-head">
+            <div>
+              <h2 id="faq-heading">Questions before you start?</h2>
+            </div>
+          </div>
+          {% if family_faq_questions or family_has_a_real_cohort %}
+            {% faq items=family_faq_questions closing_url=family_faq_url closing_label="See the full course FAQ →" %}
+              {% if family_has_a_real_cohort %}
+                {% include "courses/_common_faq_items.html" %}
+              {% endif %}
+            {% endfaq %}
+          {% elif course_family.faq_document_url %}
+            <p class="family-empty">This course keeps its own frequently asked questions.</p>
+            <a
+              class="band-link"
+              href="{{ course_family.faq_document_url }}"
+              target="_blank"
+              rel="noopener noreferrer"
+            >Course FAQ →</a>
+          {% endif %}
         </section>
       {% endif %}
 
@@ -852,236 +800,6 @@
         </section>
       {% endif %}
 
-      {% comment %}
-        Syllabus overview: clean module & project summary for the public
-        landing, without cohort deadlines, attempt dates, or LMS submission
-        links (those live on the cohort page).
-      {% endcomment %}
-      {% if family_syllabus_rows %}
-        <section class="family-chapter family-syllabus" aria-labelledby="syllabus-heading">
-          <div class="band-head family-syllabus-intro">
-            <div>
-              <h2 id="syllabus-heading">Syllabus</h2>
-              <p>An overview of what each module covers and what you will build.</p>
-            </div>
-          </div>
-          <ol class="family-syllabus-list" role="list">
-            {% for row in family_syllabus_rows %}
-              <li class="family-syllabus-row{% if row.is_project %} family-syllabus-project{% endif %}">
-                {% if row.is_project %}
-                  <span class="family-syllabus-index family-syllabus-marker">Project</span>
-                {% else %}
-                  <span class="family-syllabus-index" aria-hidden="true">{{ row.index }}</span>
-                {% endif %}
-                <div class="family-syllabus-body">
-                  <h3>{{ row.title }}</h3>
-                  {% if row.summary %}
-                    <p>{{ row.summary }}</p>
-                  {% endif %}
-                  {% if row.brief_url %}
-                    <a class="band-link family-brief-link" href="{{ row.brief_url }}" target="_blank" rel="noopener noreferrer">
-                      Read the project brief →
-                      <span class="sr-only">(opens in a new tab)</span>
-                    </a>
-                  {% endif %}
-                </div>
-              </li>
-            {% endfor %}
-          </ol>
-          {% if family_docs_path %}
-            <p class="band-more">
-              <a class="band-link" href="{{ family_docs_path }}">Read the course docs →</a>
-            </p>
-          {% endif %}
-        </section>
-      {% endif %}
-
-      {% if has_learner_projects or family_project_summary or family_project_brief and not syllabus_has_brief %}
-        <section class="family-chapter family-proof-section" aria-labelledby="built-heading">
-          <div class="band-head">
-            <div>
-              {% if has_learner_projects %}
-                <h2 id="built-heading">See what people have built</h2>
-              {% else %}
-                <h2 id="built-heading">Your final project</h2>
-              {% endif %}
-              {% if family_project_summary %}
-                <p>{{ family_project_summary }}</p>
-              {% endif %}
-              {% if family_submissions_fact %}
-                <p>{{ family_submissions_fact }} submitted by learners so far.</p>
-              {% endif %}
-            </div>
-          </div>
-          {% if family_project_brief and not syllabus_has_brief %}
-            <div class="family-proof">
-              {% include "core/_button.html" with href=family_project_brief.project.instructions_url label="Read the project brief" variant="secondary" target="_blank" rel="noopener noreferrer" %}
-            </div>
-          {% endif %}
-          {% if family_gallery_submissions %}
-            <div class="card-grid card-grid-2 family-proof-gallery">
-              {% for submission in family_gallery_submissions %}
-                <article class="card family-proof-card interactive-card interactive-lift">
-                  <h3>
-                    {% if submission.repository_url %}
-                      <a
-                        href="{{ submission.repository_url }}"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >{{ submission.repository_label }}</a>
-                    {% else %}
-                      {{ submission.repository_label }}
-                    {% endif %}
-                  </h3>
-                  <p class="family-proof-byline">
-                    by
-                    <a href="{% url 'cohort_leaderboard_score_breakdown' course_slug=course_family.slug cohort_identifier=submission.cohort.identifier enrollment_id=submission.enrollment.id %}">{{ submission.enrollment.display_name }}</a>
-                    · {{ submission.cohort.identifier }} cohort
-                  </p>
-                </article>
-              {% endfor %}
-            </div>
-          {% endif %}
-          {% if has_learner_projects %}
-            {% family_projects_url course_family as family_projects_url %}
-            <p class="band-more">
-              <a class="band-link" href="{{ family_projects_url }}">Explore all learner projects →</a>
-            </p>
-          {% endif %}
-        </section>
-      {% endif %}
-
-      {% if certificate_cohort %}
-        <section class="family-chapter family-certificate" aria-labelledby="certificate-heading">
-          <div class="band-head">
-            <div>
-              <h2 id="certificate-heading">A certificate for completing the cohort</h2>
-              <p>Certificate eligibility depends on the {{ certificate_cohort.identifier }} cohort's completion requirements. Reading the materials on your own does not earn a certificate.</p>
-            </div>
-          </div>
-          {% include "courses/_certificate_preview.html" %}
-        </section>
-      {% endif %}
-
-      {% if family_tools %}
-        <section class="family-chapter family-tools" aria-labelledby="tools-heading">
-          <div class="band-head">
-            <div>
-              <h2 id="tools-heading">Tools you will work with</h2>
-            </div>
-          </div>
-          <ul class="family-tools-list" role="list">
-            {% for tool in family_tools %}
-              <li><span class="chip chip-plain">{{ tool }}</span></li>
-            {% endfor %}
-          </ul>
-        </section>
-      {% endif %}
-
-      {% if family_stories %}
-        <section class="family-chapter family-stories" aria-labelledby="stories-heading">
-          <div class="band-head">
-            <div>
-              <h2 id="stories-heading">People who finished it</h2>
-            </div>
-            <div class="scroller-controls" aria-label="Course stories controls">
-              <button
-                class="scroller-button interactive-lift"
-                type="button"
-                data-scroll="-1"
-                data-scroll-target="family-stories-scroller"
-                aria-label="Scroll course stories left"
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-                  <path d="M15 5l-7 7 7 7"/>
-                </svg>
-              </button>
-              <button
-                class="scroller-button interactive-lift"
-                type="button"
-                data-scroll="1"
-                data-scroll-target="family-stories-scroller"
-                aria-label="Scroll course stories right"
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-                  <path d="M9 5l7 7-7 7"/>
-                </svg>
-              </button>
-            </div>
-          </div>
-          <div
-            class="stories-scroller"
-            id="family-stories-scroller"
-            role="group"
-            aria-label="Course stories"
-            tabindex="0"
-          >
-            {% for story in family_stories %}
-              <figure class="card">
-                {% if story.role_before and story.role_after %}
-                  <div class="story-transition">
-                    <span class="chip chip-plain">{{ story.role_before }}</span>
-                    <span aria-hidden="true">→</span>
-                    <span class="chip chip-plain chip-green">{{ story.role_after }}</span>
-                  </div>
-                {% endif %}
-                <blockquote class="story-quote">“{{ story.quote }}”</blockquote>
-                <figcaption class="story-person">
-                  <span class="story-identity">
-                    {% if story.portrait_url %}
-                      <img class="avatar" src="{{ story.portrait_url }}" alt="" loading="lazy">
-                    {% else %}
-                      <span class="avatar" aria-hidden="true"></span>
-                    {% endif %}
-                    <span>
-                      <strong>
-                        {% if story.source_url %}
-                          <a href="{{ story.source_url }}" target="_blank" rel="noopener noreferrer">
-                            {{ story.name }}
-                            <span class="sr-only"> (opens in a new tab)</span>
-                          </a>
-                        {% else %}
-                          {{ story.name }}
-                        {% endif %}
-                      </strong>
-                      <span class="story-context">{{ story.attribution }}</span>
-                    </span>
-                  </span>
-                  {% if story.elapsed %}
-                    <span class="story-elapsed">{{ story.elapsed }}</span>
-                  {% endif %}
-                </figcaption>
-              </figure>
-            {% endfor %}
-          </div>
-        </section>
-      {% endif %}
-
-      {% if family_faq_questions or family_has_a_real_cohort or course_family.faq_document_url %}
-        <section class="family-chapter family-faq" aria-labelledby="faq-heading">
-          <div class="band-head">
-            <div>
-              <h2 id="faq-heading">Questions before you start?</h2>
-            </div>
-          </div>
-          {% if family_faq_questions or family_has_a_real_cohort %}
-            {% faq items=family_faq_questions closing_url=family_faq_url closing_label="See the full course FAQ →" %}
-              {% if family_has_a_real_cohort %}
-                {% include "courses/_common_faq_items.html" %}
-              {% endif %}
-            {% endfaq %}
-          {% elif course_family.faq_document_url %}
-            <p class="family-empty">This course keeps its own frequently asked questions.</p>
-            <a
-              class="band-link"
-              href="{{ course_family.faq_document_url }}"
-              target="_blank"
-              rel="noopener noreferrer"
-            >Course FAQ →</a>
-          {% endif %}
-        </section>
-      {% endif %}
-
       {% if is_authenticated and current_edition_row or is_authenticated and previous_edition_rows %}
         <section class="family-chapter family-editions" aria-labelledby="editions-heading">
           <div class="band-head">
@@ -1108,36 +826,6 @@
                 </h3>
               </article>
             {% endfor %}
-          </div>
-        </section>
-      {% endif %}
-
-      {% if family_action %}
-        <section class="family-chapter family-close" aria-labelledby="close-heading">
-          <div class="panel panel-mint panel-outlined family-close-panel">
-            <div>
-              <h2 id="close-heading">Ready to start {{ course_family.title }}?</h2>
-              {% if family_action.kind == "continue" %}
-                <p>Jump straight back into your {{ family_action.cohort.identifier }} cohort workspace.</p>
-              {% elif family_action.kind == "registered" %}
-                <p>{{ family_action.status }}. The materials are open now, so you can get a head start.</p>
-              {% elif family_action.asks_to_sign_up and family_next_cohort %}
-                <p>Cohort {{ family_next_cohort.identifier }} starts {{ family_next_cohort.start_date|date:"M j, Y" }} — or start learning at your own pace right now.</p>
-              {% elif registration_cohort %}
-                <p>Registration for cohort {{ registration_cohort.identifier }} is open — or start learning at your own pace right now.</p>
-              {% elif family_registration %}
-                <p>Register your interest for the next cohort, or start learning at your own pace right now.</p>
-              {% elif self_paced_cohort %}
-                <p>Start any time: the self-paced edition has no deadlines, grading, or certificate.</p>
-              {% elif family_first_module %}
-                <p>Begin with module 1: {{ family_first_module.title }}.</p>
-              {% elif materials_url %}
-                <p>Every module, video, and homework is in the course repository.</p>
-              {% endif %}
-            </div>
-            <div class="family-close-actions">
-              {% include "courses/_family_primary_action.html" %}
-            </div>
           </div>
         </section>
       {% endif %}

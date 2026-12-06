@@ -9,10 +9,13 @@ from django.utils import timezone
 
 from content.docs_reader import docs_page
 from content.faq_data import faq_course_for_family_slug, render_faq_answer
+from content.person_chip import PersonChip
 from course_management.mail_payloads import normalized_user_email
 from courses.course_page_content import (
+    CourseHero,
     course_modules,
     course_state_line,
+    family_course_sections,
     family_edition_rows,
     family_outcome_stats,
     family_project_cards,
@@ -32,7 +35,8 @@ from courses.models.cohort import (
     Enrollment,
     RegistrationCampaign,
 )
-from courses.models.project import ProjectState
+from courses.models.homework import Homework
+from courses.models.project import Project, ProjectState
 from courses.models.shared_curriculum import CohortSharedModule, SharedModule
 from courses.models.testimonial import TestimonialPlacement
 from courses.registration_wall import registration_wall_context
@@ -58,6 +62,7 @@ from courses.views.family_primary_action import (
     upcoming_cohort,
 )
 from courses.views.project_gallery_groups import family_project_submissions
+from courses.views.registration_marketing import registration_marketing
 from courses.views.site_project_gallery import _repository_identity
 from courses.views.url_utils import get_cohort_or_404
 
@@ -793,24 +798,96 @@ def course_family_page_context(family: Course, user) -> dict:
         and registration_cohort.start_date >= today
         else None
     )
+    running_front_cohort = (
+        front_cohort
+        if front_cohort is not None
+        and front_cohort.delivery_mode == DeliveryMode.LIVE.value
+        and cohort_is_running(front_cohort, today)
+        else None
+    )
+    state_line = course_state_line(
+        next_cohort=hero_next_cohort,
+        running_cohort=running_front_cohort,
+        duration_weeks=family.catalog_duration_weeks,
+        hours_per_week=family.catalog_hours_per_week,
+    )
+    campaign = registration.campaign
+    approval = bool(
+        (campaign is not None and campaign.requires_approval)
+        or (registration_cohort is not None and registration_cohort.requires_registration_approval)
+    )
+    pills: list[str] = []
+    if campaign is not None:
+        pills.append(
+            f"{offered_cohort.identifier} cohort"
+            if offered_cohort is not None
+            else (campaign.edition_label or "Next cohort")
+        )
+        if approval:
+            pills.append("application · limited seats")
+    count_line = ""
+    if campaign is not None and registered:
+        count_line = f"{registered:,} already registered" + (
+            f" for the {offered_cohort.identifier} cohort" if offered_cohort is not None else ""
+        )
+    # The dates section reads the cohort the reader would join, else the one
+    # running now.
+    schedule_cohort = hero_next_cohort or running_front_cohort
+    schedule_items: list[tuple[str, object]] = []
+    if schedule_cohort is not None:
+        # A homework the course team still marks "[DRAFT]" in its title is a
+        # placeholder, not a published deadline.
+        schedule_items = [
+            (homework.title, homework.due_date)
+            for homework in Homework.objects.filter(course=schedule_cohort)
+            .exclude(title__icontains="[draft]")
+            .only("title", "due_date")
+        ] + [
+            (project.title, project.submission_due_date)
+            for project in Project.objects.filter(course=schedule_cohort).only(
+                "title", "submission_due_date"
+            )
+        ]
+    family_tools = tuple(tool.strip() for tool in (family.catalog_tools or ()) if str(tool).strip())
     return {
         "course_family": family,
         "is_authenticated": is_authenticated,
         "family_action": family_action,
-        # When the next cohort starts: the upcoming edition, or the edition a
-        # campaign promotes while its start is still ahead.  The one fact the
-        # hero states, beside its action.
-        "family_state_line": course_state_line(
-            next_cohort=hero_next_cohort,
-            running_cohort=(
-                front_cohort
-                if front_cohort is not None
-                and front_cohort.delivery_mode == DeliveryMode.LIVE.value
-                and cohort_is_running(front_cohort, today)
+        "family_state_line": state_line,
+        # One hero for this page and the registration page
+        # (courses/_course_hero.html, design review D6.1).
+        "family_hero": CourseHero(
+            title=family.title,
+            heading_id="family-heading",
+            lede=family_lede(family),
+            illustration_slug=family.slug,
+            pills=tuple(pills),
+            count_line=count_line,
+            state_line=state_line,
+        ),
+        # The intro, dates and program in the campaign's section shape:
+        # campaign copy where it has them, family and cohort records otherwise.
+        "family_marketing": family_course_sections(
+            campaign_marketing=(
+                registration_marketing(campaign.marketing_markdown, title=campaign.title)
+                if campaign is not None and campaign.marketing_markdown.strip()
                 else None
             ),
-            duration_weeks=family.catalog_duration_weeks,
-            hours_per_week=family.catalog_hours_per_week,
+            overview=overview,
+            schedule_cohort=schedule_cohort,
+            schedule_items=schedule_items,
+            syllabus_rows=syllabus_rows,
+            tools=family_tools,
+        ),
+        "family_instructors": tuple(
+            PersonChip(
+                name=str(instructor.get("name", "")).strip(),
+                public_path=str(instructor.get("url", "") or "").strip(),
+                image_path="",
+                media_available=False,
+            )
+            for instructor in (family.instructors or ())
+            if isinstance(instructor, dict) and str(instructor.get("name", "")).strip()
         ),
         "family_next_cohort": hero_next_cohort,
         "family_offered_cohort": offered_cohort,
@@ -850,9 +927,7 @@ def course_family_page_context(family: Course, user) -> dict:
         "family_submissions_fact": submissions_fact,
         "family_project_brief": project_brief,
         "family_project_summary": family.project_summary.strip(),
-        "family_tools": tuple(
-            tool.strip() for tool in (family.catalog_tools or ()) if str(tool).strip()
-        ),
+        "family_tools": family_tools,
         "certificate_cohort": certificate_cohort,
         "family_first_module": first_module_row if materials_on_platform else None,
         "syllabus_has_brief": any(row.brief_url for row in syllabus_rows),

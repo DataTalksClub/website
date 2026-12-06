@@ -54,8 +54,8 @@ class FamilyPrimaryActionTests(TestCase):
 
     def hero(self, response) -> str:
         body = response.content.decode()
-        start = body.index('class="family-hero-actions"')
-        return body[start : body.index('class="family-hero-art', start)]
+        start = body.index('class="registration-hero-actions"')
+        return body[start : body.index('class="course-hero-art"', start)]
 
     def register(self, **fields) -> CourseRegistration:
         return CourseRegistration.objects.create(
@@ -178,13 +178,14 @@ class FamilyPrimaryActionTests(TestCase):
 
         self.assertIn("You&#x27;re registered for the next cohort", hero)
 
-    def test_the_closing_panel_draws_the_same_action(self):
+    def test_the_join_card_draws_the_same_action(self):
+        # Hero and join card; the closing panel is gone (design review D5).
         self.client.force_login(self.user)
 
         response = self.client.get(self.url)
 
-        self.assertContains(response, "Register for the 2027 cohort", count=3)
-        self.assertNotContains(response, "workspace")
+        self.assertContains(response, "Register for the 2027 cohort", count=2)
+        self.assertNotContains(response, 'id="close-heading"')
 
 
 class FamilyHeroStateLineTests(TestCase):
@@ -203,8 +204,8 @@ class FamilyHeroStateLineTests(TestCase):
 
     def hero(self, response) -> str:
         body = response.content.decode()
-        start = body.index('class="family-hero-inner"')
-        return body[start : body.index('class="family-hero-art', start)]
+        start = body.index('class="registration-hero-body')
+        return body[start : body.index('class="course-hero-art"', start)]
 
     def test_the_upcoming_cohort_leads_the_state_line(self):
         start = timezone.localdate() + timedelta(days=43)
@@ -214,14 +215,14 @@ class FamilyHeroStateLineTests(TestCase):
         hero = self.hero(response)
 
         self.assertIn(
-            f'<p class="family-hero-state">Starts {start.strftime("%b %-d, %Y")}'
+            f'<p class="course-hero-state">Starts {start.strftime("%b %-d, %Y")}'
             " · 10 weeks · 10–15 h/week · free</p>",
             hero,
         )
         # One line, not a grid, and never the weekly_commitment prose.
         self.assertNotContains(response, "family-facts")
         self.assertNotContains(response, "Plan for 10 to 15 hours")
-        self.assertLess(hero.index("family-hero-state"), hero.index("family-hero-actions"))
+        self.assertLess(hero.index("course-hero-state"), hero.index("registration-hero-actions"))
 
     def test_a_running_cohort_says_when_it_ends(self):
         today = timezone.localdate()

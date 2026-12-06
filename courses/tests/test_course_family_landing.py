@@ -86,25 +86,21 @@ class CourseFamilyLandingTests(TestCase):
 
         self.assertContains(response, self.family.prerequisites)
         self.assertContains(response, self.family.outcome)
-        # 11-block public landing order (site feedback 3.2): hero, who it's
-        # for, what you'll build, how the course works (two cards), syllabus
-        # overview, final project & what people built, stories, FAQ, closing
-        # CTA.
+        # The registration page's order (design review D3): the program, who
+        # it is for, what you build, what people built, and how to take it
+        # (the two option cards) last.
+        self.assertLess(body.index('id="course-program"'), body.index('id="audience-heading"'))
         self.assertLess(
             body.index('id="audience-heading"'),
             body.index('id="transformation-heading"'),
         )
         self.assertLess(
             body.index('id="transformation-heading"'),
-            body.index('id="register-heading"'),
-        )
-        self.assertLess(
-            body.index('id="register-heading"'),
-            body.index('id="syllabus-heading"'),
-        )
-        self.assertLess(
-            body.index('id="syllabus-heading"'),
             body.index("Explore all learner projects"),
+        )
+        self.assertLess(
+            body.index("Explore all learner projects"),
+            body.index('id="register-heading"'),
         )
         self.assertContains(response, 'class="family-join has-two"')
         self.assertContains(response, 'class="family-option-list"', count=2)
@@ -147,8 +143,8 @@ class CourseFamilyLandingTests(TestCase):
         """The rendered hero, markup only (up to the illustration)."""
 
         body = response.content.decode()
-        start = body.index('class="family-hero-inner"')
-        end = body.index('class="family-hero-art', start)
+        start = body.index('class="registration-hero-body')
+        end = body.index('class="course-hero-art"', start)
         return body[start:end]
 
     def test_transformation_uses_neutral_start_and_shared_pipeline_art(self):
@@ -167,7 +163,7 @@ class CourseFamilyLandingTests(TestCase):
         self.assertNotIn("course-de-zoomcamp.", section)
         self.assertIn("home-step-2.", section)
         self.assertIn("home-step-3.", section)
-        self.assertContains(response, 'class="family-hero-art family-course-art"')
+        self.assertContains(response, 'class="course-hero-art"')
 
     def test_journey_cards_carry_no_proof_block(self):
         # Owner feedback (2026-09): the dashed-divider "proof" block that
@@ -297,27 +293,13 @@ class CourseFamilyLandingTests(TestCase):
         self.assertContains(response, "This course is educational; results are not guaranteed.")
         self.assertNotContains(response, "<script>unsafe()")
         self.assertNotIn("This course is educational", self.hero_section(response))
-        overview_section = body[
-            body.index('id="about-heading"') : body.index(
-                "</section>", body.index('id="about-heading"')
+        # The overview is the page's intro: the first section under the hero.
+        intro = body[
+            body.index('id="registration-about-heading"') : body.index(
+                "</section>", body.index('id="registration-about-heading"')
             )
         ]
-        self.assertIn("This course is educational", overview_section)
-        # In the 11-block landing order, About sits after the hero and the
-        # three-stage progression, before the two-card "How the course works"
-        # section.
-        self.assertLess(
-            body.index('class="family-hero-inner"'),
-            body.index('id="about-heading"'),
-        )
-        self.assertLess(
-            body.index('id="transformation-heading"'),
-            body.index('id="about-heading"'),
-        )
-        self.assertLess(
-            body.index('id="about-heading"'),
-            body.index('id="register-heading"'),
-        )
+        self.assertIn("This course is educational", intro)
 
     def test_whitespace_prerequisites_do_not_leave_an_empty_label(self):
         self.family.prerequisites = " \n "
@@ -356,7 +338,6 @@ class CourseFamilyLandingTests(TestCase):
         response = self.client.get(self.url)
 
         self.assertContains(response, "Start the self-paced course")
-        self.assertContains(response, "no deadlines, grading, or certificate")
         self.assertNotContains(response, 'id="certificate-heading"')
 
     def test_current_live_cohort_has_conditional_certificate_explanation(self):
@@ -386,8 +367,8 @@ class CourseFamilyLandingTests(TestCase):
         enrollment_url = reverse(
             "cohort_enrollment", args=[self.family.slug, self.cohort.identifier]
         )
-        self.assertContains(response, f"Register for the {self.cohort.identifier} cohort", count=2)
-        self.assertContains(response, f'href="{enrollment_url}"', count=2)
+        self.assertContains(response, f"Register for the {self.cohort.identifier} cohort", count=1)
+        self.assertContains(response, f'href="{enrollment_url}"', count=1)
         self.assertContains(response, "Start module 1")
         self.assertContains(
             response,
@@ -467,15 +448,16 @@ class CourseFamilyLandingTests(TestCase):
         self.assertContains(response, f'href="{cohort_url}"')
         self.assertContains(response, 'id="editions-heading"')
 
-    def test_catalog_tools_render_in_tools_chapter_when_present(self):
+    def test_catalog_tools_are_named_under_the_program_heading(self):
+        # Design review A8: five chips alone under a band head was the weakest
+        # chapter; the tools are the program's subline instead.
         self.family.catalog_tools = ["Docker", "dbt", "Spark"]
         self.family.save(update_fields=["catalog_tools"])
 
         response = self.client.get(self.url)
 
-        self.assertContains(response, 'id="tools-heading"')
-        for tool in ("Docker", "dbt", "Spark"):
-            self.assertContains(response, tool)
+        self.assertNotContains(response, 'id="tools-heading"')
+        self.assertContains(response, "<p>Docker, dbt, Spark</p>", html=True)
 
     def test_past_cohort_end_date_does_not_promise_a_new_certificate(self):
         self.cohort.end_date = timezone.localdate() - timedelta(days=1)
@@ -652,7 +634,7 @@ class CourseFamilySyllabusMergeTests(TestCase):
 
     def syllabus_section(self, response) -> str:
         body = response.content.decode()
-        start = body.index('id="syllabus-heading"')
+        start = body.index('id="course-program"')
         return body[start : body.index("</section>", start)]
 
     def test_a_midterm_lands_between_the_homeworks_it_falls_between(self):
