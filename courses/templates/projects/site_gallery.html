@@ -555,20 +555,11 @@
                         <p class="repo-summary">{{ enrichment.public_summary }}</p>
                         {% if enrichment.topic_list %}
                           <p class="repo-topics">
-                            {% for topic in enrichment.topic_list|slice:":4" %}
+                            {% for topic in enrichment.topic_list|slice:":5" %}
                               <span class="chip chip-plain">{{ topic }}</span>
                             {% endfor %}
                           </p>
                         {% endif %}
-                      {% endif %}
-                      {% if enrichment.structured.course_fields and not enrichment.is_unavailable and enrichment.confidence != "low" and enrichment.confidence != "baseline" %}
-                        <p class="repo-topics">
-                          {% for key, field in enrichment.structured.course_fields.items %}
-                            {% if field.value and forloop.counter0 < 4 %}
-                              <span class="chip chip-plain">{{ key }}: {{ field.value|truncatechars:32 }}</span>
-                            {% endif %}
-                          {% endfor %}
-                        </p>
                       {% endif %}
                       {% if user.is_staff and enrichment and enrichment.improvements %}
                         <p class="repo-reviewer-note">
@@ -578,7 +569,7 @@
                       {% endif %}
                     {% endwith %}
                   </td>
-                  <td class="gallery-cell-words" data-label="Assignment">{{ submission.assignment.title }}</td>
+                  <td class="gallery-cell-fact" data-label="Assignment">{{ submission.assignment.title }}</td>
                   <td class="gallery-cell-words" data-label="Author">
                     <a href="{% url 'cohort_leaderboard_score_breakdown' course_slug=submission.family.slug cohort_identifier=submission.cohort.identifier enrollment_id=submission.enrollment.id %}">
                       {{ submission.enrollment.display_name }}

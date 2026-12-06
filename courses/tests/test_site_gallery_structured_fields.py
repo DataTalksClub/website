@@ -1,9 +1,9 @@
-"""Gallery rendering of the structured course-fields chips (issue #416).
+"""The structured course-fields record stays out of the gallery table (issue #416).
 
 ProjectRepoEnrichment.structured holds the course-structured-v1 record
-written by the ingest run. The gallery shows a bounded set of evidence-backed
-pipeline fields (orchestration, warehouse, ...) as chips on cards whose
-write-up confidence is not low or baseline, and stays silent otherwise.
+written by the ingest run. The table once drew its pipeline fields as
+"key: value" chips; they repeated the topic chips and read as debug output,
+so the table now shows the topics only and the record stays on the row.
 """
 
 from datetime import timedelta
@@ -96,16 +96,12 @@ class RepoStructuredFieldsTests(TestCase):
             passed=True,
         )
 
-    def test_pipeline_fields_render_as_chips(self):
+    def test_structured_fields_stay_out_of_the_table(self):
+        # The key:value pipeline facts read as debug output next to the topic
+        # chips they repeat; the record stays on the row, the table shows
+        # the topics only.
         response = self.client.get(reverse("all_projects"))
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "warehouse: BigQuery")
-        self.assertContains(response, "orchestration: Prefect")
-
-    def test_low_confidence_and_null_structured_stay_silent(self):
-        response = self.client.get(reverse("all_projects"))
-
-        # The chip markup appears for the high-confidence card only: the
-        # low-confidence row suppresses it and the null row has nothing.
-        self.assertEqual(response.content.decode().count("warehouse: BigQuery"), 1)
+        self.assertNotContains(response, "warehouse: BigQuery")
+        self.assertNotContains(response, "orchestration: Prefect")
