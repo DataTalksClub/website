@@ -33,7 +33,10 @@ page writes one tag in its `<head>`, before its own `<style>`:
 The tag (`core/templatetags/design_system.py`) emits the `<link rel="stylesheet">`
 for `core/css/design-system.css` and then each
 requested feature sheet **in the fixed `FEATURE_STYLESHEETS` order**, so the cascade
-between sheets never depends on how a template lists them. A page loads a feature
+between sheets never depends on how a template lists them. For a signed-out visitor it
+first writes a one-line script that marks the root `dark-mode-boot` when the stored theme
+is dark, so the dark ground (`--page-dark`) paints from the first frame instead of after
+the body bootstrap runs. A page loads a feature
 sheet only if it draws that feature; an unknown name is a template error.
 
 - **Why linked, not inlined.** The system used to be included into every page's
