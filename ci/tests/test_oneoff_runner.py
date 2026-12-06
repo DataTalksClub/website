@@ -105,3 +105,13 @@ def test_container_contract() -> None:
     assert "--env-file" not in text
     assert 'env_names+=(--env "$key")' in text
     assert "--filter health=healthy" in text
+
+
+def test_job_shares_only_the_media_root_mount_of_web() -> None:
+    # The course repository importer writes lesson assets to default_storage;
+    # without web's MEDIA_ROOT bind mount the job dies on a read-only path.
+    text = SCRIPT.read_text()
+
+    assert "s/^MEDIA_ROOT=//p" in text
+    assert '[ "$mount_target" = "$media_root" ]' in text
+    assert 'mounts+=(--mount "type=bind,source=$mount_source,target=$mount_target")' in text

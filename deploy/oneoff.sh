@@ -132,6 +132,18 @@ if [ -n "$upload" ]; then
   chmod -R u=rwX,g=rX,o= "$work/input"
   mounts+=(--mount "type=bind,source=$work/input,target=/oneoff/input,readonly")
 fi
+# Jobs that write durable media (the course repository importer saves lesson
+# assets to default_storage) need web's MEDIA_ROOT volume, or they fail on a
+# read-only path. Share exactly that bind mount and nothing else of web's.
+media_root="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$source_container" \
+  | sed -n 's/^MEDIA_ROOT=//p' | head -n 1)"
+if [ -n "$media_root" ]; then
+  while IFS=$'\t' read -r mount_type mount_source mount_target; do
+    if [ "$mount_type" = bind ] && [ "$mount_target" = "$media_root" ]; then
+      mounts+=(--mount "type=bind,source=$mount_source,target=$mount_target")
+    fi
+  done < <(docker inspect -f '{{range .Mounts}}{{printf "%s\t%s\t%s\n" .Type .Source .Destination}}{{end}}' "$source_container")
+fi
 
 # Copy the serving container's runtime environment through this shell's
 # environment (NUL-separated, so multi-line values survive), then pass each
