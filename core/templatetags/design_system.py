@@ -65,10 +65,12 @@ def stylesheet_paths(features: tuple[str, ...] = ()) -> list[str]:
     ]
 
 
-#: Marks the root dark before the body exists (see the module docstring).
+#: Marks the root dark before the body exists (see the module docstring).  The
+#: ``if`` takes no braces, so the page never carries a ``}}`` that the template
+#: leak checks would read as unrendered syntax.
 DARK_BOOT_SCRIPT = mark_safe(
     "<script>try{if(localStorage.getItem('darkMode')==='true')"
-    "{document.documentElement.classList.add('dark-mode-boot')}}catch(e){}</script>"
+    "document.documentElement.classList.add('dark-mode-boot')}catch(e){}</script>"
 )
 
 
