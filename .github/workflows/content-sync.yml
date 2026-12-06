@@ -50,6 +50,9 @@ jobs:
           # repository until they move to DataTalksClub/content.
           - source: dtc-main-site
             repository: DataTalksClub/datatalksclub.github.io
+          # Course FAQs (_questions/) are authored in DataTalksClub/faq.
+          - source: dtc-faq
+            repository: DataTalksClub/faq
     env:
       ENDPOINT: https://datatalks.club/api/content-sync/ci/
       AUDIENCE: https://datatalks.club/api/content-sync/ci/

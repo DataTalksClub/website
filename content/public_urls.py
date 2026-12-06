@@ -22,6 +22,21 @@ urlpatterns = [
     path("articles/", public_views.permanent_public_redirect, {"target": "/blog"}),
     path("articles.html", public_views.permanent_public_redirect, {"target": "/blog"}),
     path("blog/", public_views.permanent_public_redirect, {"target": "/blog"}),
+    path(
+        "blog/ai-dev-tools-zoomcamp-2025-free-course-to-master-coding-assistants-agents-and-automation.html",
+        public_views.permanent_public_redirect,
+        {"target": "/blog/ai-dev-tools-zoomcamp.html"},
+    ),
+    path(
+        "blog/guide-to-",
+        public_views.permanent_public_redirect,
+        {"target": "/blog/guide-to-free-online-courses-at-datatalks-club.html"},
+    ),
+    path(
+        "blog/ai-engineering-with-alexey.html",
+        public_views.permanent_public_redirect,
+        {"target": "/academy/guides/ai-engineering-vs-agentic-engineering/"},
+    ),
     path("blog/<path:slug>.html", public_views.article_detail, name="public-article"),
     path(
         "blog/<path:slug>",
@@ -52,6 +67,21 @@ urlpatterns = [
         "podcast/from-software-engineer-to-machine-learning.html",
         public_views.permanent_public_redirect,
         {"target": "/podcast/s04/e01-from-software-engineer-to-machine-learning"},
+    ),
+    path(
+        "podcast/s10e04-lessons-learned-about-data-&-ai-at-enterprises.html",
+        public_views.permanent_public_redirect,
+        {"target": "/podcast/s10/e04-scaling-enterprise-ai-mlops-data-first-strategy"},
+    ),
+    path(
+        "podcast/s09e03-getting-data-engineering-job-(summary-and-q&a).html",
+        public_views.permanent_public_redirect,
+        {"target": "/podcast/s09/e03-get-data-engineering-job-prep-and-interview"},
+    ),
+    path(
+        "podcast/s21e09-from-theme-parks-to-tesla-building-data-products-that-work.html",
+        public_views.permanent_public_redirect,
+        {"target": "/events/428/from-theme-parks-to-tesla-building-data-products-that-work"},
     ),
     # Podcast seasons and episodes (``content.podcast_routes``): ``/podcast/s18/`` and
     # ``/podcast/s18/e09-<slug>``.  The season and episode numbers are the identity and

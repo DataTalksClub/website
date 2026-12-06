@@ -8,7 +8,7 @@ level, and pin the legacy edition-slug redirect that shares the same route so
 the fix cannot silently swallow it.
 """
 
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import resolve
 
 from courses.models import Cohort, Course
@@ -99,3 +99,41 @@ class CourseTrailingSlashTests(TestCase):
         response = self.client.post("/courses/slash-camp/")
 
         self.assertEqual(response.status_code, 405)
+
+    @override_settings(
+        ALLOWED_HOSTS=["courses.datatalks.club", "testserver"],
+        CMP_BASE_URL="https://courses.datatalks.club",
+        ACCOUNT_CANONICAL_ORIGIN="https://datatalks.club",
+    )
+    def test_legacy_courses_host_2026_aliases_redirect_with_or_without_trailing_slash(
+        self,
+    ) -> None:
+        Cohort.objects.create(title="LLM Zoomcamp 2026", slug="llm-zoomcamp-2026", visible=True)
+        Cohort.objects.create(title="DE Zoomcamp 2026", slug="de-zoomcamp-2026", visible=True)
+        Cohort.objects.create(title="ML Zoomcamp 2026", slug="ml-zoomcamp-2026", visible=True)
+        Cohort.objects.create(
+            title="AI Dev Tools Zoomcamp 2026", slug="ai-dev-tools-zoomcamp-2026", visible=True
+        )
+
+        cases = (
+            ("llm-zoomcamp-2026", "https://datatalks.club/courses/llm-zoomcamp/2026"),
+            ("de-zoomcamp-2026", "https://datatalks.club/courses/de-zoomcamp/2026"),
+            ("ml-zoomcamp-2026", "https://datatalks.club/courses/ml-zoomcamp/2026"),
+            ("ai-dev-tools-2026", "https://datatalks.club/courses/ai-dev-tools-zoomcamp/2026"),
+        )
+        for slug, target in cases:
+            for path in (f"/{slug}", f"/{slug}/"):
+                for method in ("GET", "HEAD"):
+                    with self.subTest(path=path, method=method):
+                        response = self.client.generic(
+                            method,
+                            f"{path}?utm_source=github",
+                            HTTP_HOST="courses.datatalks.club",
+                        )
+                        self.assertEqual(response.status_code, 301)
+                        self.assertEqual(response["Location"], f"{target}?utm_source=github")
+
+        self.assertEqual(
+            self.client.get("/no-such-course", HTTP_HOST="courses.datatalks.club").status_code,
+            404,
+        )

@@ -214,6 +214,59 @@ class CanonicalRouteTests(TestCase):
         self.assertEqual(untouched.status_code, 200)
         self.assertContains(untouched, 'href="https://datatalks.club/docs/general/slack/"')
 
+    def test_priority_seo_301_batch_aliases_redirect_permanently_and_preserve_query(self) -> None:
+        query = "utm_source=newsletter.diversifytech.com&utm_medium=referral"
+        cases = (
+            (
+                "/blog/ai-dev-tools-zoomcamp-2025-free-course-to-master-coding-assistants-agents-and-automation.html",
+                "/blog/ai-dev-tools-zoomcamp.html",
+            ),
+            ("/courses/2021-winter-ml-zoomcamp.html", "/courses/ml-zoomcamp"),
+            ("/slack.html**", "/slack"),
+            ("/mlops-zoomcamp.html", "/courses/mlops-zoomcamp"),
+            ("/courses/data-engineering-zoomcamp.html", "/courses/de-zoomcamp"),
+            ("/blog/guide-to-", "/blog/guide-to-free-online-courses-at-datatalks-club.html"),
+            (
+                "/docs/courses/data-engineering-zoomcamp/resources/github/",
+                "/docs/courses/data-engineering-zoomcamp/resources/",
+            ),
+            (
+                "/podcast/s10e04-lessons-learned-about-data-&-ai-at-enterprises.html",
+                "/podcast/s10/e04-scaling-enterprise-ai-mlops-data-first-strategy",
+            ),
+            (
+                "/podcast/s09e03-getting-data-engineering-job-(summary-and-q&a).html",
+                "/podcast/s09/e03-get-data-engineering-job-prep-and-interview",
+            ),
+            (
+                "/podcast/s09e03-getting-data-engineering-job-%28summary-and-q%26a%29.html",
+                "/podcast/s09/e03-get-data-engineering-job-prep-and-interview",
+            ),
+            (
+                "/blog/ai-engineering-with-alexey.html",
+                "/academy/guides/ai-engineering-vs-agentic-engineering/",
+            ),
+            ("/surveys/", "/courses"),
+            ("/surveys/2025-2026/ml-mlops", "/courses"),
+            (
+                "/podcast/s21e09-from-theme-parks-to-tesla-building-data-products-that-work.html",
+                "/events/428/from-theme-parks-to-tesla-building-data-products-that-work",
+            ),
+        )
+        for alias, target in cases:
+            for method in ("GET", "HEAD"):
+                with self.subTest(alias=alias, method=method):
+                    response = self.client.generic(method, f"{alias}?{query}")
+                    self.assertEqual(response.status_code, 301)
+                    self.assertEqual(response["Location"], f"{target}?{query}")
+                    self.assertEqual(response["Cache-Control"], "public, max-age=300")
+                    if method == "HEAD":
+                        self.assertEqual(response.content, b"")
+            post_response = self.client.post(alias)
+            self.assertEqual(post_response.status_code, 405)
+            self.assertEqual(post_response["Allow"], "GET, HEAD")
+            self.assertEqual(post_response["Cache-Control"], "no-store, max-age=0")
+
 
 def visible_html(response) -> str:
     """The page without its JSON-LD, whose Club ``sameAs`` names /slack.html on purpose."""

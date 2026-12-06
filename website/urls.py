@@ -55,6 +55,18 @@ namespaced_course_patterns.append(
 urlpatterns = [
     path("community/slack/", include("slack_access.urls")),
     path("academy/", include("academy.urls")),
+    path(
+        "surveys/",
+        public_views.permanent_public_redirect,
+        {"target": "/courses"},
+        name="surveys-root-redirect",
+    ),
+    path(
+        "surveys/2025-2026/ml-mlops",
+        public_views.permanent_public_redirect,
+        {"target": "/courses"},
+        name="surveys-2025-2026-ml-mlops-redirect",
+    ),
     path("surveys/", include("surveys.urls")),
     path("sitemaps/academy.xml", include("academy.sitemap_urls")),
     path("feed.xml", site_feed, name="site-feed"),
@@ -124,6 +136,11 @@ urlpatterns = [
     path("docs/", review_views.docs_home, name="docs-home"),
     path("docs", public_views.permanent_public_redirect, {"target": "/docs/"}),
     path("docs/assets/<path:asset>", review_views.docs_asset, name="docs-asset"),
+    path(
+        "docs/courses/data-engineering-zoomcamp/resources/github/",
+        public_views.permanent_public_redirect,
+        {"target": "/docs/courses/data-engineering-zoomcamp/resources/"},
+    ),
     path("docs/<path:doc_path>", review_views.docs_page, name="docs-page"),
     path("faq/", review_views.faq_home, name="faq-home"),
     path("faq", public_views.permanent_public_redirect, {"target": "/faq/"}),
@@ -146,6 +163,7 @@ urlpatterns = [
     path("faq/<slug:course_slug>.html", review_views.faq_course, name="faq-course"),
     path("slack", review_views.slack, name="slack"),
     path("slack.html", public_views.permanent_public_redirect, {"target": "/slack"}),
+    path("slack.html**", public_views.permanent_public_redirect, {"target": "/slack"}),
     path(
         "slack/",
         public_views.permanent_public_redirect,
@@ -236,6 +254,11 @@ urlpatterns = [
         name="legacy-studio-courses-root",
     ),
     path("cadmin/", include("cadmin.legacy_urls")),
+    path(
+        "mlops-zoomcamp.html",
+        public_views.permanent_public_redirect,
+        {"target": "/courses/mlops-zoomcamp"},
+    ),
     path("courses", course_list.course_list, name="course_list"),
     path(
         "courses.html",
@@ -247,6 +270,16 @@ urlpatterns = [
         public_views.permanent_public_redirect,
         {"target": "/courses"},
         name="course-list-slash-redirect",
+    ),
+    path(
+        "courses/2021-winter-ml-zoomcamp.html",
+        public_views.permanent_public_redirect,
+        {"target": "/courses/ml-zoomcamp"},
+    ),
+    path(
+        "courses/data-engineering-zoomcamp.html",
+        public_views.permanent_public_redirect,
+        {"target": "/courses/de-zoomcamp"},
     ),
     # Site-wide project gallery: every learner project across every course
     # family. Registered ahead of the family catch-all below (the same
@@ -289,6 +322,11 @@ urlpatterns = [
         "<slug:course_slug>/",
         course_aliases.legacy_course_redirect,
         name="legacy-course",
+    ),
+    path(
+        "<slug:course_slug>",
+        course_aliases.legacy_course_redirect,
+        name="legacy-course-slashless",
     ),
     # The course-management platform's root-level pages (``courses.datatalks.club`` paths):
     # exact shapes only, each from the adopted course URLconf, so no reserved prefix is captured.

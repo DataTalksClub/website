@@ -61,10 +61,10 @@ def _permanent_redirect(request: HttpRequest, target: str) -> HttpResponse:
 
 @require_safe
 def legacy_course_redirect(request: HttpRequest, course_slug: str) -> HttpResponse:
-    """Answer the one-segment slashed course alias.
+    """Answer the one-segment course alias (trailing slash optional).
 
-    The route this view serves is ``<slug:course_slug>/``, so two different
-    shapes reach it:
+    The routes this view serves are ``<slug:course_slug>/`` and ``<slug:course_slug>``,
+    so two different shapes reach it:
 
     * a legacy edition slug -- ``/courses/de-zoomcamp-2025/`` and the root
       ``/de-zoomcamp-2025/`` -- which is why the alias exists, and
