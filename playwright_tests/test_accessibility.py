@@ -1309,8 +1309,10 @@ def _studio_courses_scenario(recorder: ScenarioRecorder) -> set[str]:
         f"{recorder.live_server.url}/studio/courses",
         max_redirects=0,
     )
-    assert denied.status == 302
-    assert "/accounts/login/" in denied.headers["location"]
+    # A signed-in account without the role is refused with 403; only an
+    # anonymous visitor is sent to sign in (no login redirect loop).
+    assert denied.status == 403
+    assert "location" not in denied.headers
     recorder.checked.add("studio-courses.denied")
 
     _cookie(
