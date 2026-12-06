@@ -108,7 +108,7 @@ def discover_routes(page: Page, origin: str) -> list[str]:
 
 def inspect_page(page: Page, *, route: str, theme: str, width: int) -> dict:
     catalogue = route == "/courses"
-    selector = f".hero-collage-card, {CATALOGUE_MEDIA}" if catalogue else ".family-hero-art"
+    selector = f".hero-collage-card, {CATALOGUE_MEDIA}" if catalogue else ".course-hero-art"
     slots = page.locator(selector)
     failures = []
     if slots.count() == 0:

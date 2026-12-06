@@ -84,7 +84,7 @@ def test_course_value_precedes_route_choice_and_anchors_work(
             page.locator("#dark-mode-toggle").click()
             expect(page.locator("body.dark-mode")).to_have_count(1)
         page.evaluate("scrollTo(0,0)")
-        expect(page.locator(".family-lede")).to_have_text(family.outcome)
+        expect(page.locator(".course-hero-lede")).to_have_text(family.outcome)
         # The prerequisites answer "who it's for" in their own chapter,
         # after what the course teaches -- not a stage-card fact.
         expect(page.locator("#audience-heading")).to_have_text("Who it's for")
@@ -108,12 +108,12 @@ def test_course_value_precedes_route_choice_and_anchors_work(
         )
         if width >= 768:
             # A phone gets the title, lede and action; wider screens the drawing.
-            expect(page.locator(".family-hero-art")).to_be_visible()
-            visible_hero_art = page.locator(".family-hero-art img:visible")
+            expect(page.locator(".course-hero-art")).to_be_visible()
+            visible_hero_art = page.locator(".course-hero-art img:visible")
             expect(visible_hero_art).to_have_count(1)
             assert expected_generic_art in visible_hero_art.get_attribute("src")
         else:
-            expect(page.locator(".family-hero-art")).to_be_hidden()
+            expect(page.locator(".course-hero-art")).to_be_hidden()
         # The family's own scene is drawn once, by the hero: the stages draw
         # the shared journey artwork instead of repeating it.
         journey_art = page.locator(".journey-grid .stage-card img:visible")
@@ -124,16 +124,18 @@ def test_course_value_precedes_route_choice_and_anchors_work(
         # Each stage carries its numbered disc beside its heading, so the
         # three stages read as a sequence.
         expect(page.locator(".journey-grid .stage-card-step .step-number")).to_have_count(3)
-        # Four modules and the project, one row component; clean public
-        # overview without cohort LMS links or attempt deadlines; a summary
-        # that is only a link is not drawn as a summary.
-        expect(page.locator(".family-syllabus-row h3")).to_have_count(5)
-        expect(page.locator(".family-syllabus-row h3 a")).to_have_count(0)
-        expect(page.locator(".family-syllabus-row p")).to_have_count(3)
-        expect(page.locator(".family-syllabus-project .family-syllabus-marker")).to_have_text(
+        # Four modules and the project, one numbered-steps list under the
+        # Program heading; clean public overview without cohort LMS links or
+        # attempt deadlines; a summary that is only a link is not drawn as a
+        # summary.
+        program = page.locator("section[aria-labelledby=course-program]")
+        expect(program.locator(".steps-title")).to_have_count(5)
+        expect(program.locator(".steps-title a")).to_have_count(0)
+        expect(program.locator(".steps-body")).to_have_count(3)
+        expect(program.locator(".steps-item").last.locator(".steps-title")).to_contain_text(
             "Project"
         )
-        expect(page.locator(".family-syllabus-project .family-attempt-dates")).to_have_count(0)
+        expect(program.locator(".family-attempt-dates")).to_have_count(0)
         audience = page.locator(".family-audience").bounding_box()
         value = page.locator(".family-transformation").bounding_box()
         routes = page.locator(".family-register").bounding_box()
@@ -149,8 +151,8 @@ def test_course_value_precedes_route_choice_and_anchors_work(
                           width: el.getBoundingClientRect().width}))"""
         )
         targets = page.locator(
-            ".family-hero-actions a, .family-register a, .family-syllabus-intro a, "
-            ".family-proof-repository a, .family-proof-byline a, .family-proof > a"
+            ".registration-hero-actions a, .family-register a, .family-syllabus-intro a, "
+            ".family-proof-card h3 a, .family-proof-byline a, .family-proof > a"
         )
         for index in range(targets.count()):
             box = targets.nth(index).bounding_box()
@@ -158,7 +160,7 @@ def test_course_value_precedes_route_choice_and_anchors_work(
         # Hero carries one primary action (open registration) plus a secondary
         # self-paced option; both are also repeated in the closing CTA.
         registration_url = reverse("registration_campaign", args=[campaign.slug])
-        action = page.locator(".family-hero-actions .cta-primary")
+        action = page.locator(".registration-hero-actions .cta-primary")
         expect(action).to_have_count(1)
         expect(action).to_have_attribute("href", registration_url)
         page.keyboard.press("Tab")
@@ -168,7 +170,7 @@ def test_course_value_precedes_route_choice_and_anchors_work(
         assert action.bounding_box()["height"] >= 44
         registration = page.locator(f".family-register a[href='{registration_url}']")
         expect(registration).to_be_visible()
-        proof = page.locator(".family-proof-more")
+        proof = page.locator(".family-proof-section .band-more a")
         family_gallery_url = reverse("family_projects", args=[family.slug])
         expect(proof).to_have_attribute("href", family_gallery_url)
         # "cards like the rest of the cards - entire card clickable" (owner
@@ -176,10 +178,10 @@ def test_course_value_precedes_route_choice_and_anchors_work(
         # (the same stretched-card-link mechanism the editions cards above
         # already use), rather than just the underlined repository text.
         proof_card = page.locator(".family-proof-card").first
-        expect(proof_card).to_have_class(re.compile(r"\bstretched-card-link\b"))
+        expect(proof_card).to_have_class(re.compile(r"\binteractive-card\b"))
         overlay_position = proof_card.evaluate(
             "el => getComputedStyle("
-            "el.querySelector('.family-proof-repository a'), '::after').position"
+            "el.querySelector('.family-proof-card h3 a'), '::after').position"
         )
         assert overlay_position == "absolute"
         # The byline stays its own, separately reachable link above that
@@ -199,7 +201,7 @@ def test_course_value_precedes_route_choice_and_anchors_work(
                 },
             ),
         )
-        expect(page.locator(".family-proof-repository a").first).to_have_attribute(
+        expect(page.locator(".family-proof-card h3 a").first).to_have_attribute(
             "href", submission.github_link
         )
     proof.click()

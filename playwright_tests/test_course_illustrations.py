@@ -37,7 +37,7 @@ def test_course_art_preserves_theme_geometry_and_course_actions(
     page.set_viewport_size({"width": width, "height": height})
     response = page.goto(f"{live_server.url}{path}", wait_until="networkidle")
     assert response is not None and response.status == 200
-    art = page.locator(".family-hero-art")
+    art = page.locator(".course-hero-art")
     images = art.locator("img")
     expect(images).to_have_count(2)
     # A phone gets the title, lede and action; the drawing is for wider screens.
@@ -66,7 +66,7 @@ def test_course_art_preserves_theme_geometry_and_course_actions(
             "document.documentElement.scrollWidth <= document.documentElement.clientWidth"
         )
         registration_url = reverse("registration_campaign", kwargs={"campaign_slug": campaign.slug})
-        action = page.locator(f".family-hero-actions a[href='{registration_url}']")
+        action = page.locator(f".registration-hero-actions a[href='{registration_url}']")
         expect(action).to_be_visible()
         action.focus()
         expect(action).to_be_focused()

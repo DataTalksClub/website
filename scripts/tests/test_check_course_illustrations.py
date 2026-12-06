@@ -176,7 +176,7 @@ def test_checker_requires_visible_family_art_on_mobile(page, theme):
     page.set_viewport_size({"width": 390, "height": 844})
     page.set_content(
         f"<style>.doodle-{hidden} {{ display:none }}</style>"
-        '<div class="family-hero-art">'
+        '<div class="course-hero-art">'
         f'<img class="doodle-light" src="{image_url}" alt="" decoding="async">'
         f'<img class="doodle-dark" src="{image_url}" alt="" decoding="async">'
         "</div>"
