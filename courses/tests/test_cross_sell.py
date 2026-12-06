@@ -133,6 +133,15 @@ class SuccessPageTests(CrossSellBase):
         names = [call.args[0] for call in event.call_args_list]
         self.assertIn("cross_sell.impression", names)
 
+    def test_application_only_suggestions_explain_apply(self):
+        # CMP a20aab1: no one-click row, so no "same details" promise.
+        RegistrationCampaign.objects.exclude(pk=self.campaign.pk).update(requires_approval=True)
+        response = self.register()
+        self.assertContains(response, "You might also like")
+        self.assertContains(response, "take applications")
+        self.assertNotContains(response, "no new form to fill in")
+        self.assertNotContains(response, "Register for selected")
+
     def test_form_page_before_registration_has_no_suggestions(self):
         response = self.client.get(self.campaign_url())
         self.assertNotContains(response, "You might also like")

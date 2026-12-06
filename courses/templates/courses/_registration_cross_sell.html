@@ -22,7 +22,11 @@
   <div class="registration-cross-sell" data-cross-sell>
     <p class="mono-label" id="registration-cross-sell-heading">You might also like</p>
     <p class="registration-next-step-description">
-      Register with the same details — no new form to fill in.
+      {% if cross_sell_has_one_click %}
+        Register with the same details — no new form to fill in.
+      {% else %}
+        These courses take applications with a few extra answers.
+      {% endif %}
     </p>
     <form method="post" action="{% url 'registration_cross_sell' campaign.slug %}" data-cross-sell-form>
       {% csrf_token %}
