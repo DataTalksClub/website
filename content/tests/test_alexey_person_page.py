@@ -52,7 +52,7 @@ class AlexeyOverrideTests(_CheckoutCase):
         self.assertIn("Product Shipping with AI", body_text)
         self.assertIn("Ask him about AI engineering", body_text)
         headings = [b["text"] for b in record["blocks"] if b["kind"] == "heading"]
-        self.assertEqual(headings, ["Topics he speaks about", "Where to hear him"])
+        self.assertEqual(headings, ["Topics he speaks about"])
         links = " ".join(b.get("markdown", "") for b in record["blocks"])
         self.assertIn("https://alexeygrigorev.com/speaker.html", links)
         # The record carries the legacy checksum and the override's together.
@@ -101,7 +101,18 @@ class AlexeyPageTests(_CheckoutCase):
         body = response.content.decode()
         self.assertIn("<title>Alexey Grigorev, Founder and Podcast Host</title>", body)
         self.assertIn('<h2 id="topics-he-speaks-about">Topics he speaks about</h2>', body)
-        self.assertIn('<h2 id="where-to-hear-him">Where to hear him</h2>', body)
+        self.assertNotIn("where-to-hear-him", body)
+        for appearance in (
+            "Humans of Reliability by Rootly",
+            "Trends in AI Engineering",
+            "Decoding AI",
+            "The Data Hustle",
+            "Guardrails for AI Agents",
+            "The DataTalks.Club podcast anniversary episode",
+        ):
+            with self.subTest(appearance=appearance):
+                self.assertNotIn(appearance, body)
+        self.assertIn('aria-label="Public profile links"', body)
         self.assertIn('href="https://alexeygrigorev.com/speaker.html"', body)
         self.assertIn("more than 12 years in AI and machine learning", body)
         self.assertNotIn("These are the topics", body)
