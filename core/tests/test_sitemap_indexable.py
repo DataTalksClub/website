@@ -38,6 +38,14 @@ class SitemapUrlsAreIndexableTests(SharedWorldTestCase):
             description="What the session is about.",
             starts_at=datetime(2030, 1, 7, 16, tzinfo=UTC),
         )
+        self.past_event = create_event_identity(
+            picture=TEST_EVENT_PICTURE,
+            title="A past session",
+            event_type="webinar",
+            speakers=[("janedoe", "Jane Doe")],
+            description="What happened.",
+            starts_at=datetime(2021, 1, 7, 16, tzinfo=UTC),
+        )
 
     def get(self, path: str):
         # A crawler carries no cookies: a fresh client per request, never a shared jar.
@@ -61,6 +69,7 @@ class SitemapUrlsAreIndexableTests(SharedWorldTestCase):
         paths = self.sitemap_paths()
         # The fixtures must actually reach the two page kinds that regressed.
         self.assertIn(f"/events/{self.event.public_id}/{self.event.slug}", paths)
+        self.assertIn(f"/events/{self.past_event.public_id}/{self.past_event.slug}", paths)
         self.assertIn(self.module_url(), paths)
         for path in paths:
             with self.subTest(path=path):
@@ -69,6 +78,13 @@ class SitemapUrlsAreIndexableTests(SharedWorldTestCase):
                 self.assertNotIn("noindex", response.get("X-Robots-Tag", "").lower())
                 if response.get("Content-Type", "").startswith("text/html"):
                     self.assertIsNone(NOINDEX_META.search(response.content.decode()))
+
+    def test_repeat_event_fetch_stays_indexable(self) -> None:
+        # The second anonymous fetch can be answered without a fresh CSRF cookie.
+        path = f"/events/{self.event.public_id}/{self.event.slug}"
+        for _ in range(3):
+            response = self.get(path)
+            self.assertNotIn("noindex", response.get("X-Robots-Tag", "").lower())
 
     def test_legal_pages_stay_noindex_and_out_of_the_sitemap(self) -> None:
         paths = self.sitemap_paths()

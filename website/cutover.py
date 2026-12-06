@@ -89,7 +89,7 @@ def _csrf_cookie_only_public_page(request, response, view):
         request.method in {"GET", "HEAD"}
         and response.status_code == 200
         and content_type == "text/html"
-        and set(response.cookies.keys()) == {csrf_name}
+        and set(response.cookies.keys()) <= {csrf_name}
         and not _is_credential_bearing_request(request)
         and not _is_private_surface(request)
         and not request.META.get("HTTP_AUTHORIZATION")
