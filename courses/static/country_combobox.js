@@ -1,13 +1,25 @@
 (function () {
-  const input = document.querySelector("[data-country-combobox-input]");
-  const panel = document.querySelector("[data-country-combobox-panel]");
-  const optionsScript = document.getElementById("country-options-json");
+  // One dropdown per panel. The country dropdown (registration, onboarding,
+  // the survey country question) keeps its historic ids and wording; another
+  // instance (a survey "suggest" question) names itself with
+  // data-combobox-id, and data-combobox-free-entry lets the typed text stand:
+  // nothing is pre-highlighted, so Enter keeps what the person wrote, and an
+  // unmatched query simply shows no list.
+  document.querySelectorAll("[data-country-combobox-panel]").forEach((panel) => {
+    const field = panel.parentElement;
+    const input = field && field.querySelector("[data-country-combobox-input]");
+    const optionsScript =
+      (field && field.querySelector('script[type="application/json"]')) ||
+      document.getElementById("country-options-json");
+    if (input && optionsScript) {
+      setUp(input, panel, JSON.parse(optionsScript.textContent));
+    }
+  });
 
-  if (!input || !panel || !optionsScript) {
-    return;
-  }
-
-  const countries = JSON.parse(optionsScript.textContent);
+function setUp(input, panel, countries) {
+  const prefix = input.dataset.comboboxId || "country";
+  const freeEntry = input.hasAttribute("data-combobox-free-entry");
+  const emptyText = input.dataset.comboboxEmpty || "No matching countries";
   let activeIndex = -1;
   let visibleCountries = [];
 
@@ -67,13 +79,19 @@
 
   function renderOptions() {
     visibleCountries = matchingCountries(input.value);
-    activeIndex = visibleCountries.length ? 0 : -1;
+    activeIndex = visibleCountries.length && !freeEntry ? 0 : -1;
     panel.innerHTML = "";
+
+    if (!visibleCountries.length && freeEntry) {
+      panel.hidden = true;
+      input.removeAttribute("aria-activedescendant");
+      return;
+    }
 
     if (!visibleCountries.length) {
       const empty = document.createElement("div");
       empty.className = "country-combobox-empty";
-      empty.textContent = "No matching countries";
+      empty.textContent = emptyText;
       panel.appendChild(empty);
       panel.hidden = false;
       // The options were just removed; never leave a reference to one.
@@ -84,7 +102,7 @@
     visibleCountries.forEach((country, index) => {
       const option = document.createElement("button");
       option.type = "button";
-      option.id = "country-option-" + index;
+      option.id = prefix + "-option-" + index;
       option.className = "country-combobox-option";
       option.textContent = country;
       option.setAttribute("role", "option");
@@ -106,13 +124,15 @@
     });
 
     panel.hidden = false;
-    input.setAttribute("aria-activedescendant", "country-option-" + activeIndex);
+    if (activeIndex >= 0) {
+      input.setAttribute("aria-activedescendant", prefix + "-option-" + activeIndex);
+    } else {
+      input.removeAttribute("aria-activedescendant");
+    }
   }
 
   function announceMatches() {
-    announcements.textContent = visibleCountries.length
-      ? ""
-      : "No matching countries";
+    announcements.textContent = visibleCountries.length || freeEntry ? "" : emptyText;
   }
 
   // The single open transition, paired with closePanel above.
@@ -135,14 +155,14 @@
         option.scrollIntoView({ block: "nearest" });
       }
     });
-    input.setAttribute("aria-activedescendant", "country-option-" + activeIndex);
+    input.setAttribute("aria-activedescendant", prefix + "-option-" + activeIndex);
   }
 
   input.setAttribute("role", "combobox");
   input.setAttribute("aria-autocomplete", "list");
   input.setAttribute("aria-expanded", "false");
-  input.setAttribute("aria-controls", "country-combobox-listbox");
-  panel.id = "country-combobox-listbox";
+  input.setAttribute("aria-controls", prefix + "-combobox-listbox");
+  panel.id = prefix + "-combobox-listbox";
   panel.setAttribute("role", "listbox");
 
   input.addEventListener("focus", () => {
@@ -175,6 +195,10 @@
     } else if (event.key === "Enter" && !panel.hidden && activeIndex >= 0) {
       event.preventDefault();
       selectCountry(visibleCountries[activeIndex]);
+    } else if (event.key === "Enter" && freeEntry) {
+      // The typed answer stands; Enter never submits a long form mid-way.
+      event.preventDefault();
+      closePanel();
     } else if (event.key === "Escape") {
       // Close without discarding the typed value.
       closePanel();
@@ -193,4 +217,5 @@
       }
     }, 120);
   });
+}
 })();

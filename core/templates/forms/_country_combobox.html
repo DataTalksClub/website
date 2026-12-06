@@ -4,7 +4,9 @@
   itself is ``core.countries.country_combobox_widget()``, rendered by the
   caller, so the input's attributes are defined once too. Registration,
   onboarding and the survey country question all include this file, and all
-  pass ``core.countries.ordered_countries()`` as ``country_options``.
+  pass ``core.countries.ordered_countries()`` as ``country_options``. A survey
+  question with suggestions passes its own ``combobox_options`` and a unique
+  ``options_id`` instead; the script reads the list inside its own field.
 {% endcomment %}
-{{ country_options|json_script:"country-options-json" }}
+{% if options_id %}{{ combobox_options|json_script:options_id }}{% else %}{{ country_options|json_script:"country-options-json" }}{% endif %}
 <div class="country-combobox-panel" data-country-combobox-panel hidden></div>
