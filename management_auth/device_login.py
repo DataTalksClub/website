@@ -21,7 +21,9 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from accounts.identity_resolution import identity_state_eligible
+from accounts.navigation import can_access_course_studio
 from accounts.studio_authorization import has_explicit_permission
+from accounts.studio_roles import STUDIO_ACCESS
 from management_auth.constants import (
     DEFAULT_CREDENTIAL_LIFETIME,
     DIGEST_ALGORITHM,
@@ -30,6 +32,7 @@ from management_auth.constants import (
 )
 from management_auth.models import APIPrincipal
 from management_auth.services import (
+    COMPATIBILITY_COURSE_OPERATIONS_SCOPE,
     _audit_credential,
     create_principal,
     normalize_scopes,
@@ -128,6 +131,14 @@ def mint_device_credential(*, user, label: str, request) -> dict:
             continue
         principal.permissions.add(permission)
         entitled.append(scope)
+    if can_access_course_studio(user):
+        studio_app, studio_codename = STUDIO_ACCESS.split(".", 1)
+        studio_permission = Permission.objects.filter(
+            content_type__app_label=studio_app, codename=studio_codename
+        ).first()
+        if studio_permission is not None:
+            principal.permissions.add(studio_permission)
+            entitled.append(COMPATIBILITY_COURSE_OPERATIONS_SCOPE)
     if "courses.launch.read" not in entitled and "events.manage.list" not in entitled:
         raise ValueError("approver needs course launch or event management read access")
     scopes = normalize_scopes(entitled, principal=principal)

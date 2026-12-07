@@ -541,9 +541,7 @@ class HomeworkStudioCoursesInlineAnswersTests(HomeworkStudioCoursesViewTestBase)
         self.assertEqual(cb_question.correct_answer, "1,3")
         self.assertEqual(self.question2.correct_answer, "2")
         response = self.client.get(self.submissions_url())
-        self.assertContains(
-            response, f'id="correct_answer_{cb_question.id}_1"'
-        )
+        self.assertContains(response, f'id="correct_answer_{cb_question.id}_1"')
         self.assertEqual(cb_question.get_correct_answer_indices(), {1, 3})
 
     def test_legacy_blank_segment_answer_still_parses(self):
@@ -606,3 +604,40 @@ class HomeworkStudioCoursesInlineAnswersTests(HomeworkStudioCoursesViewTestBase)
         self.assertRedirects(response, course_url)
         cb_question.refresh_from_db()
         self.assertEqual(cb_question.correct_answer, "1,3")
+
+    def test_studio_courses_homework_open_opens_closed_homework(self):
+        self.homework.state = HomeworkState.CLOSED.value
+        self.homework.save(update_fields=["state"])
+        self.login_admin()
+
+        course_response = self.studio_courses_course_response()
+        open_url = self.homework_action_url("studio_courses_homework_open")
+        self.assertContains(course_response, open_url)
+
+        response = self.client.post(open_url, follow=True)
+        self.assertRedirects(response, self.studio_courses_course_url())
+        self.homework.refresh_from_db()
+        self.assertEqual(self.homework.state, HomeworkState.OPEN.value)
+
+    def test_studio_courses_homework_close_closes_open_homework_without_submissions(self):
+        self.homework.state = HomeworkState.OPEN.value
+        self.homework.save(update_fields=["state"])
+        self.login_admin()
+
+        close_url = self.homework_action_url("studio_courses_homework_close")
+        response = self.client.post(close_url, follow=True)
+        self.assertRedirects(response, self.studio_courses_course_url())
+        self.homework.refresh_from_db()
+        self.assertEqual(self.homework.state, HomeworkState.CLOSED.value)
+
+    def test_studio_courses_homework_close_refuses_homework_with_submissions(self):
+        self.homework.state = HomeworkState.OPEN.value
+        self.homework.save(update_fields=["state"])
+        self.create_homework_submission()
+        self.login_admin()
+
+        close_url = self.homework_action_url("studio_courses_homework_close")
+        response = self.client.post(close_url, follow=True)
+        self.assertRedirects(response, self.studio_courses_course_url())
+        self.homework.refresh_from_db()
+        self.assertEqual(self.homework.state, HomeworkState.OPEN.value)

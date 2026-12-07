@@ -155,3 +155,57 @@ class DeviceLoginFlowTests(TestCase):
     def test_verification_page_requires_login(self):
         response = self.client.get("/device")
         self.assertEqual(response.status_code, 302)
+
+    def test_course_operator_device_login_mints_course_operations_scope(self):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from accounts.studio_roles import set_single_studio_role
+        from courses.models import Cohort, Homework, HomeworkState
+        from management_auth.services import COMPATIBILITY_COURSE_OPERATIONS_SCOPE
+
+        operator = User.objects.create_user(
+            username="course-op-device@example.com",
+            email="course-op-device@example.com",
+            is_staff=True,
+        )
+        set_single_studio_role(operator, "course_operator")
+
+        offer = self._start()
+        self.client.force_login(operator)
+        approved = self._approve(offer["user_code"])
+        self.assertEqual(approved.status_code, 200)
+
+        token_response = self._poll(offer["device_code"])
+        self.assertEqual(token_response.status_code, 200)
+        token = token_response.json()["token"]
+
+        identity = self.client.get(
+            "/api/v1/admin/course-launch?resource=identity",
+            HTTP_AUTHORIZATION=f"Bearer {token}",
+        )
+        self.assertEqual(identity.status_code, 200)
+        self.assertIn(COMPATIBILITY_COURSE_OPERATIONS_SCOPE, identity.json()["scopes"])
+
+        cohort = Cohort.objects.create(
+            title="Device Ops Course",
+            slug="device-ops-course",
+            description="Test",
+        )
+        homework = Homework.objects.create(
+            course=cohort,
+            slug="hw1",
+            title="HW 1",
+            due_date=timezone.now() + timedelta(days=7),
+            state=HomeworkState.CLOSED.value,
+        )
+        patch_response = self.client.patch(
+            f"/api/courses/{cohort.slug}/homeworks/by-slug/{homework.slug}/",
+            data=json.dumps({"state": "OP"}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {token}",
+        )
+        self.assertEqual(patch_response.status_code, 200)
+        homework.refresh_from_db()
+        self.assertEqual(homework.state, HomeworkState.OPEN.value)

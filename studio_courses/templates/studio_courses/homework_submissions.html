@@ -63,6 +63,17 @@
     </div>
 
     <div class="admin-toolbar">
+      {% if homework.state == 'CL' %}
+        <form method="post"
+              action="{% url 'studio_courses_homework_open' course.slug homework.slug %}"
+              data-confirm-message="Open {{ homework.title }} for student submissions?">
+          {% csrf_token %}
+          <input type="hidden"
+                 name="next"
+                 value="{% url 'studio_courses_homework_submissions' course.slug homework.slug %}">
+          <button type="submit" class="cta cta-compact cta-primary">Open homework</button>
+        </form>
+      {% endif %}
       <form method="post"
             action="{% url 'studio_courses_homework_set_correct_answers' course.slug homework.slug %}"
             data-confirm-message="Set missing correct answers for {{ homework.title }} to the most frequent submitted answers?">

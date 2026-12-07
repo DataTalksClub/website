@@ -69,7 +69,13 @@ from management_auth.idempotency import (
 )
 from management_auth.models import APIPrincipal
 from management_auth.policies import require_high_risk_policy
-from management_auth.services import manageable_service_principals, principal_has_permission
+from management_auth.services import (
+    COMPATIBILITY_SCOPE_PERMISSIONS,
+    is_known_scope,
+    manageable_service_principals,
+    principal_can_hold_scope,
+    principal_has_permission,
+)
 from management_registry import CAPABILITY_REGISTRY
 
 from .auth import (
@@ -279,7 +285,7 @@ def _render_credentials(
 ) -> HttpResponse:
     inventory = _credential_inventory(actor)
     targets = tuple(manageable_service_principals(actor.principal).order_by("name", "id"))
-    available_scopes = tuple(
+    registry_scopes = tuple(
         capability.key
         for capability in CAPABILITY_REGISTRY
         if not capability.test_only
@@ -288,6 +294,12 @@ def _render_credentials(
             principal_has_permission(target, capability.django_permission) for target in targets
         )
     )
+    compatibility_scopes = tuple(
+        scope
+        for scope in COMPATIBILITY_SCOPE_PERMISSIONS
+        if any(principal_can_hold_scope(target, scope) for target in targets)
+    )
+    available_scopes = (*registry_scopes, *compatibility_scopes)
     now = timezone.now()
     expiry_options = tuple(
         ((now + timedelta(days=days)).isoformat(), f"{days} days") for days in (30, 60, 90)
@@ -1567,11 +1579,7 @@ def credential_list(request: HttpRequest) -> HttpResponse:
             status=400,
         )
     scopes = request.POST.getlist("scopes")
-    if (
-        not scopes
-        or len(scopes) > 64
-        or any(CAPABILITY_REGISTRY.get(scope) is None for scope in scopes)
-    ):
+    if not scopes or len(scopes) > 64 or any(not is_known_scope(scope) for scope in scopes):
         _audit_credential_denial(request, actor, reason="scope_invalid")
         return _render_credentials(
             request,

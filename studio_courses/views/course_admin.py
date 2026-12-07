@@ -19,6 +19,7 @@ from studio_courses.deadline_extension import (
     EXTENSION_OPTIONS,
     project_extension_plan,
 )
+
 from .campaign_metrics import registration_campaign_metrics
 from .helpers import staff_required
 
@@ -44,16 +45,16 @@ def course_homeworks_for_admin(course):
     )
     homeworks = list(homework_queryset)
     for homework in homeworks:
+        homework.can_open = homework.state == HomeworkState.CLOSED.value
+        homework.can_close = (
+            homework.state == HomeworkState.OPEN.value and homework.submissions_count == 0
+        )
         homework.can_score = homework.state in [
             HomeworkState.OPEN.value,
             HomeworkState.CLOSED.value,
         ]
-        homework.can_notify_scores = (
-            homework.state == HomeworkState.SCORED.value
-        )
-        homework.can_extend_deadline = (
-            homework.state == HomeworkState.OPEN.value
-        )
+        homework.can_notify_scores = homework.state == HomeworkState.SCORED.value
+        homework.can_extend_deadline = homework.state == HomeworkState.OPEN.value
     return homeworks
 
 
@@ -65,15 +66,9 @@ def course_projects_for_admin(course):
     )
     projects = list(project_queryset)
     for project in projects:
-        project.needs_review_assignment = (
-            project.state == ProjectState.COLLECTING_SUBMISSIONS.value
-        )
-        project.needs_scoring = (
-            project.state == ProjectState.PEER_REVIEWING.value
-        )
-        extension_fields, extension_label = project_extension_plan(
-            project
-        )
+        project.needs_review_assignment = project.state == ProjectState.COLLECTING_SUBMISSIONS.value
+        project.needs_scoring = project.state == ProjectState.PEER_REVIEWING.value
+        extension_fields, extension_label = project_extension_plan(project)
         project.can_extend_deadline = extension_fields is not None
         project.extend_deadline_label = extension_label
     return projects
@@ -81,13 +76,9 @@ def course_projects_for_admin(course):
 
 def course_support_metrics(course):
     enrollments = Enrollment.objects.filter(course=course)
-    disabled_lip = enrollments.filter(
-        disable_learning_in_public=True
-    ).count()
+    disabled_lip = enrollments.filter(disable_learning_in_public=True).count()
     zero_score = enrollments.filter(total_score=0).count()
-    hidden_leaderboard = enrollments.filter(
-        display_on_leaderboard=False
-    ).count()
+    hidden_leaderboard = enrollments.filter(display_on_leaderboard=False).count()
     open_complaints = LeaderboardComplaint.objects.filter(
         enrollment__course=course,
         resolved=False,

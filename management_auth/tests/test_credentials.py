@@ -352,3 +352,165 @@ class RateLimitTests(TestCase):
         with self.assertRaises(RateLimitExceeded):
             verify_with_adaptive_limit(prefix="a" * 16, verifier=rejected)
         self.assertEqual(checks, 10)
+
+
+class CompatibilityCourseOperationsScopeTests(TestCase):
+    def setUp(self) -> None:
+        self.studio_access = Permission.objects.get(
+            content_type__app_label="core",
+            codename="access_studio",
+        )
+        self.manage_credentials = Permission.objects.get(
+            content_type__app_label="management_auth",
+            codename="manage_api_credentials",
+        )
+
+    def test_service_principal_with_studio_access_can_issue_and_rotate_course_ops_scope(
+        self,
+    ) -> None:
+        import uuid
+
+        from management_auth.services import (
+            COMPATIBILITY_COURSE_OPERATIONS_SCOPE,
+            issue_credential_once,
+            rotate_credential_once,
+        )
+
+        actor = create_principal(
+            kind=APIPrincipal.Kind.SERVICE,
+            name="actor",
+            identity_snapshot="service:actor",
+            permissions=(self.manage_credentials,),
+        )
+        target = create_principal(
+            kind=APIPrincipal.Kind.SERVICE,
+            name="course-ops-target",
+            identity_snapshot="service:course-ops-target",
+            permissions=(self.studio_access,),
+        )
+
+        issued = issue_credential_once(
+            actor_principal=actor,
+            target_principal_id=target.id,
+            name="course-ops",
+            scopes=(COMPATIBILITY_COURSE_OPERATIONS_SCOPE,),
+            idempotency_key="course-ops-issue-1",
+            actor_permission="management_auth.manage_api_credentials",
+        )
+        self.assertEqual(
+            issued.response["scopes"],
+            [COMPATIBILITY_COURSE_OPERATIONS_SCOPE],
+        )
+
+        rotated = rotate_credential_once(
+            actor_principal=actor,
+            credential_id=uuid.UUID(str(issued.response["credential_id"])),
+            expected_revision=int(str(issued.response["revision"])),
+            idempotency_key="course-ops-rotate-1",
+            actor_permission="management_auth.manage_api_credentials",
+        )
+        self.assertEqual(
+            rotated.response["scopes"],
+            [COMPATIBILITY_COURSE_OPERATIONS_SCOPE],
+        )
+
+    def test_service_principal_without_studio_access_is_denied_course_ops_scope(self) -> None:
+        from management_auth.services import COMPATIBILITY_COURSE_OPERATIONS_SCOPE
+
+        target = create_principal(
+            kind=APIPrincipal.Kind.SERVICE,
+            name="no-studio",
+            identity_snapshot="service:no-studio",
+        )
+        with self.assertRaises(PermissionError):
+            normalize_scopes((COMPATIBILITY_COURSE_OPERATIONS_SCOPE,), principal=target)
+
+    def test_human_principal_requires_course_studio_role_for_course_ops_scope(self) -> None:
+        from accounts.studio_roles import set_single_studio_role
+        from management_auth.services import COMPATIBILITY_COURSE_OPERATIONS_SCOPE
+
+        user = get_user_model().objects.create_user(
+            username="course-ops-human",
+            email="course-ops-human@example.com",
+            is_staff=True,
+        )
+        human = create_principal(
+            kind=APIPrincipal.Kind.HUMAN,
+            name="human-course-ops",
+            identity_snapshot="human:course-ops",
+            user=user,
+            permissions=(self.studio_access,),
+        )
+        with self.assertRaises(PermissionError):
+            normalize_scopes((COMPATIBILITY_COURSE_OPERATIONS_SCOPE,), principal=human)
+
+        set_single_studio_role(user, "course_operator")
+        self.assertEqual(
+            normalize_scopes((COMPATIBILITY_COURSE_OPERATIONS_SCOPE,), principal=human),
+            (COMPATIBILITY_COURSE_OPERATIONS_SCOPE,),
+        )
+
+    def test_studio_credentials_ui_lists_and_mints_course_ops_scope(self) -> None:
+        from accounts.studio_test_support import authenticated_studio_client, make_studio_user
+        from courses.models import Cohort, Homework, HomeworkState
+        from management_auth.services import COMPATIBILITY_COURSE_OPERATIONS_SCOPE
+
+        admin_user = make_studio_user(
+            username="studio-course-ops-admin",
+            roles=("site_admin",),
+        )
+        create_principal(
+            kind=APIPrincipal.Kind.HUMAN,
+            name="studio-course-ops-admin",
+            identity_snapshot="human:studio-course-ops-admin",
+            user=admin_user,
+            permissions=(self.manage_credentials, self.studio_access),
+        )
+        target = create_principal(
+            kind=APIPrincipal.Kind.SERVICE,
+            name="studio-course-ops-service",
+            identity_snapshot="service:development-automation",
+            permissions=(self.studio_access,),
+        )
+        client = authenticated_studio_client(admin_user)
+        get_response = client.get("/studio/access/api-credentials/")
+        self.assertEqual(get_response.status_code, 200)
+        self.assertContains(get_response, COMPATIBILITY_COURSE_OPERATIONS_SCOPE)
+
+        expires_at = (timezone.now() + timedelta(days=30)).isoformat()
+        post_response = client.post(
+            "/studio/access/api-credentials/",
+            {
+                "name": "Studio Course Ops",
+                "target_principal_id": str(target.id),
+                "scopes": [COMPATIBILITY_COURSE_OPERATIONS_SCOPE],
+                "expires_at": expires_at,
+                "idempotency_key": "studio-course-ops-1",
+                "confirmed": "true",
+            },
+        )
+        self.assertEqual(post_response.status_code, 201)
+        token = post_response.context["raw_token"]
+        self.assertTrue(token)
+
+        cohort = Cohort.objects.create(
+            title="Course Ops Test",
+            slug="course-ops-test",
+            description="Test",
+        )
+        homework = Homework.objects.create(
+            course=cohort,
+            slug="hw-test",
+            title="HW Test",
+            due_date=timezone.now() + timedelta(days=7),
+            state=HomeworkState.CLOSED.value,
+        )
+        api_response = self.client.patch(
+            f"/api/courses/{cohort.slug}/homeworks/by-slug/{homework.slug}/",
+            data='{"state": "OP"}',
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {token}",
+        )
+        self.assertEqual(api_response.status_code, 200)
+        homework.refresh_from_db()
+        self.assertEqual(homework.state, HomeworkState.OPEN.value)

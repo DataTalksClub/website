@@ -36,6 +36,16 @@ ROUTE_DEFINITIONS: tuple[RouteDefinition, ...] = (
     ),
     ("<slug:course_slug>/", course_admin.course_admin, "course"),
     (
+        "<slug:course_slug>/homework/<slug:homework_slug>/open",
+        homework.homework_open,
+        "homework_open",
+    ),
+    (
+        "<slug:course_slug>/homework/<slug:homework_slug>/close",
+        homework.homework_close,
+        "homework_close",
+    ),
+    (
         "<slug:course_slug>/homework/<slug:homework_slug>/score",
         homework.homework_score,
         "homework_score",

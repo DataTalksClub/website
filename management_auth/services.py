@@ -13,7 +13,9 @@ from django.db.models import Q
 from django.utils import timezone
 
 from accounts.identity_resolution import identity_state_eligible
+from accounts.navigation import can_access_course_studio
 from accounts.studio_authorization import has_explicit_permission
+from accounts.studio_roles import STUDIO_ACCESS
 from core.audit import AuditWriteContext, record_audit_event
 from core.capabilities import Capability
 from core.idempotency import JsonObject, JsonValue
@@ -369,17 +371,44 @@ def lock_actor_authority(
     return actor
 
 
-def normalize_scopes(scopes: Iterable[str], *, principal: APIPrincipal) -> tuple[str, ...]:
+COMPATIBILITY_COURSE_OPERATIONS_SCOPE = "compatibility.course_operations"
+COMPATIBILITY_SCOPE_PERMISSIONS: dict[str, str] = {
+    COMPATIBILITY_COURSE_OPERATIONS_SCOPE: STUDIO_ACCESS,
+}
+
+
+def is_known_scope(scope: str) -> bool:
     from management_registry import CAPABILITY_REGISTRY
 
+    return CAPABILITY_REGISTRY.get(scope) is not None or scope in COMPATIBILITY_SCOPE_PERMISSIONS
+
+
+def principal_can_hold_scope(principal: APIPrincipal, scope: str) -> bool:
+    from management_registry import CAPABILITY_REGISTRY
+
+    capability = CAPABILITY_REGISTRY.get(scope)
+    if capability is not None:
+        return principal_has_permission(principal, capability.django_permission)
+    compatibility_permission = COMPATIBILITY_SCOPE_PERMISSIONS.get(scope)
+    if compatibility_permission is None:
+        return False
+    if principal.kind == APIPrincipal.Kind.SERVICE:
+        return principal_has_permission(principal, compatibility_permission)
+    return (
+        principal.user is not None
+        and can_access_course_studio(principal.user)
+        and principal_has_permission(principal, compatibility_permission)
+    )
+
+
+def normalize_scopes(scopes: Iterable[str], *, principal: APIPrincipal) -> tuple[str, ...]:
     normalized: set[str] = set()
     for value in scopes:
         if not isinstance(value, str) or not value or len(value) > 128:
             raise ValueError("credential scope is invalid")
-        capability = CAPABILITY_REGISTRY.get(value)
-        if capability is None:
+        if not is_known_scope(value):
             raise ValueError("credential scope is unknown")
-        if not principal_has_permission(principal, capability.django_permission):
+        if not principal_can_hold_scope(principal, value):
             raise PermissionError("credential scope exceeds principal authority")
         normalized.add(value)
     if not normalized or len(normalized) > 64:

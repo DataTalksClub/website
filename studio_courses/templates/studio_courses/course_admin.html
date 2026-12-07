@@ -232,6 +232,22 @@
                 <a href="{% url 'studio_courses_homework_submissions' course.slug hw.slug %}" class="admin-menu-item">
                   Submissions
                 </a>
+                {% if hw.can_open %}
+                  <form method="post" action="{% url 'studio_courses_homework_open' course.slug hw.slug %}" data-confirm-message="Open {{ hw.title }} for student submissions?">
+                    {% csrf_token %}
+                    <button type="submit" class="admin-menu-item">
+                      Open homework
+                    </button>
+                  </form>
+                {% endif %}
+                {% if hw.can_close %}
+                  <form method="post" action="{% url 'studio_courses_homework_close' course.slug hw.slug %}" data-confirm-message="Close {{ hw.title }}?">
+                    {% csrf_token %}
+                    <button type="submit" class="admin-menu-item">
+                      Close homework
+                    </button>
+                  </form>
+                {% endif %}
                 {% if hw.can_extend_deadline %}
                   {% url 'studio_courses_homework_extend_deadline' course.slug hw.slug as hw_extend_url %}
                   {% include 'studio_courses/_extend_deadline_menu.html' with extend_url=hw_extend_url title=hw.title deadline_label='the deadline' %}
