@@ -1817,7 +1817,7 @@ def _render_podcast_detail(request: HttpRequest, episode: dict) -> HttpResponse:
     }
     episode_page = episode_view(
         episode,
-        people_by_slug=catalogue.people_by_slug(),
+        people_by_slug=catalogue.chip_people_by_slug(),
         resource_podcast_records=podcasts,
     )
     topic_further = wiki_content.episode_topic_further(
@@ -1930,7 +1930,7 @@ def podcast_transcript(
         return permanent_public_redirect(request, target=page_path)
     if "transcript" not in record and record.get("has_transcript"):
         record = catalogue.podcast(str(record["slug"])) or record
-    episode_page = episode_view(record, people_by_slug=catalogue.people_by_slug())
+    episode_page = episode_view(record, people_by_slug=catalogue.chip_people_by_slug())
     if not episode_page.transcript:
         raise Http404
     # A transcript time's own link (``?t=``) cues the player there, as on the

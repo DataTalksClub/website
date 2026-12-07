@@ -329,7 +329,7 @@ def hub_season(season: PodcastSeason) -> HubSeason:
     """Compose one season's timeline group from its catalogue records."""
 
     events = event_index()
-    people = catalogue.people_by_slug()
+    people = catalogue.chip_people_by_slug()
     return HubSeason(
         number=season.number,
         episodes=tuple(
@@ -350,7 +350,9 @@ def hub_episode(record: dict[str, Any]) -> HubEpisode:
 
     return _hub_episode(
         record,
-        episode_view(record, people_by_slug=catalogue.people_by_slug(), include_transcript=False),
+        episode_view(
+            record, people_by_slug=catalogue.chip_people_by_slug(), include_transcript=False
+        ),
         event_index(),
     )
 
@@ -372,7 +374,7 @@ def _published_hub_episodes_map(
 
     del editorial_stamp, people_stamp, wiki_stamp, event_stamp
     events = event_index()
-    people = catalogue.people_by_slug()
+    people = catalogue.chip_people_by_slug()
     return {
         record["slug"]: _hub_episode(
             record,
@@ -433,7 +435,7 @@ def hub_episodes(
         ):
             return tuple(cached[record["slug"]] for record in records)
     events = events if events is not None else event_index()
-    people = catalogue.people_by_slug()
+    people = catalogue.chip_people_by_slug()
     return tuple(
         _hub_episode(
             record,

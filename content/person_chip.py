@@ -83,14 +83,47 @@ def person_chip(
     if public_path and not public_path.startswith("/"):
         raise ImproperlyConfigured("A credited person's link must be a site path.")
 
+    # Fast path: a composed podcast `Guest` already carries the portrait and
+    # bio summary the chip draws, resolved from the same people rows a lookup
+    # would re-read.  Reusing them skips the people catalogue entirely -- and,
+    # via the full indexes, the event-backed credit derivation the chip never
+    # draws -- which is what keeps origin episode renders over budget.  Raw
+    # dict credits (event speakers, article bylines) carry neither field, so
+    # they still fall through to the lookup below with identical results.
+    if isinstance(credit, dict):
+        has_composed = "summary" in credit or "image_path" in credit
+    else:
+        has_composed = hasattr(credit, "summary") and hasattr(credit, "image_path")
+    if has_composed:
+        if isinstance(credit, dict):
+            summary = credit.get("summary") or ""
+            image_path = str(credit.get("image_path") or "")
+            media_available = bool(credit.get("media_available")) and bool(image_path)
+        else:
+            summary = credit.summary or ""
+            image_path = str(credit.image_path or "")
+            media_available = bool(getattr(credit, "media_available", False)) and bool(image_path)
+        from .podcast_hub import guest_role
+
+        return PersonChip(
+            name=name,
+            public_path=public_path,
+            image_path=image_path,
+            media_available=media_available,
+            role=guest_role(str(summary or "")),
+        )
+
     # The composed values a page already holds (a podcast `Guest`, for instance) carry no source
     # key, so the profile path is the second way home: it is the person's own canonical address.
+    # The chip draws only the portrait and the bio role, never work credits, so
+    # the lightweight indexes (people rows only, no event-backed derivation)
+    # are sufficient and keep every chip off the event records.
     key = _field(credit, "key", "slug")
     use_memo = people_by_slug is None and people_by_path is None
 
     def resolve() -> PersonChip:
-        slug_index = catalogue.people_by_slug() if people_by_slug is None else people_by_slug
-        path_index = catalogue.people_by_path() if people_by_path is None else people_by_path
+        slug_index = catalogue.chip_people_by_slug() if people_by_slug is None else people_by_slug
+        path_index = catalogue.chip_people_by_path() if people_by_path is None else people_by_path
         person = slug_index.get(key) or path_index.get(public_path) or {}
         image_path = str(person.get("image_path") or "")
         summary = str(person.get("summary") or "")
@@ -124,7 +157,7 @@ def person_chips(
     """Return a whole byline, speaker list or guest list in one call."""
 
     if people_by_slug is None:
-        people_by_slug = catalogue.people_by_slug()
+        people_by_slug = catalogue.chip_people_by_slug()
     if people_by_path is None:
-        people_by_path = catalogue.people_by_path()
+        people_by_path = catalogue.chip_people_by_path()
     return tuple(person_chip(credit, people_by_slug, people_by_path) for credit in credits or ())

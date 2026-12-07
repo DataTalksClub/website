@@ -739,7 +739,7 @@ class WikiRelationGroups:
 def wiki_relation_groups(record: dict[str, Any]) -> WikiRelationGroups:
     """Sort one wiki page's body links by what they point at, each target once."""
 
-    people_by_path = catalogue.people_by_path()
+    people_by_path = catalogue.chip_people_by_path()
     people: dict[str, dict[str, str]] = {}
     further: dict[str, WikiFurtherReading] = {}
     for relation in record.get("relations") or ():

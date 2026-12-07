@@ -754,6 +754,74 @@ def raw_people_indexes() -> tuple[
     return _raw_people_lookup(synced_stamp(PEOPLE_SOURCE_SLUG))
 
 
+@lru_cache(maxsize=2)
+def _chip_people(
+    people_stamp: tuple[int, str],
+) -> tuple[Record, ...]:
+    """Profiles for guest/chip composition, without work credits or event reads.
+
+    Podcast episode pages, hub cards and person chips only draw a person's
+    name, profile path, portrait and bio summary/links -- never the work
+    credits (``relationships``/``roles``) that :func:`_people` derives from
+    the article, book, podcast and event collections.  Deriving those credits
+    reads every published event (with sponsors, hosts and registration
+    counts) on the way to every podcast render, which is what keeps origin
+    episode renders over budget.  This reads only the people rows themselves
+    (already stamp-cached via :func:`_synced_records`) and derives the same
+    portrait fields :func:`person_record` does, so chips and guests keep
+    their faces and bios with no event queries at all.
+    """
+
+    if not people_stamp[0]:
+        return ()
+    from . import public_records
+
+    held: list[Record] = []
+    for record in _synced_records(people_stamp, PEOPLE_SOURCE_SLUG, PEOPLE_KIND):
+        derived = dict(record)
+        image_path = public_records.image_public_path(record)
+        derived["image_path"] = image_path
+        derived["media_available"] = bool(image_path)
+        held.append(derived)
+    return tuple(held)
+
+
+def chip_people_by_slug() -> dict[str, Record]:
+    """Lightweight people index for chips/guests (no event reads).
+
+    Same per-request memo contract as :func:`people_by_slug`, but backed by
+    :func:`_chip_people` instead of :func:`people`, so podcast renders never
+    trigger the event-backed credit derivation the chips they draw do not
+    read.
+    """
+
+    from core.request_cache import memoized
+
+    return memoized(
+        "content.catalogue.chip_people_by_slug",
+        lambda: {
+            person["slug"]: person
+            for person in _chip_people(synced_stamp(PEOPLE_SOURCE_SLUG))
+            if "slug" in person
+        },
+    )
+
+
+def chip_people_by_path() -> dict[str, Record]:
+    """Lightweight people index by canonical address (no event reads)."""
+
+    from core.request_cache import memoized
+
+    return memoized(
+        "content.catalogue.chip_people_by_path",
+        lambda: {
+            person["public_path"]: person
+            for person in _chip_people(synced_stamp(PEOPLE_SOURCE_SLUG))
+            if "public_path" in person
+        },
+    )
+
+
 def people_by_path() -> dict[str, Record]:
     """Profiles indexed by their own canonical address.
 
