@@ -25,7 +25,7 @@ from core.cache_policy import (
 from core.request_cache import bind_request_memo, reset_request_memo
 from core.security import MAX_REQUEST_BODY_BYTES
 from core.sensitive_query import has_sensitive_query_key
-from core.source_policy import UMAMI_ORIGIN
+from core.source_policy import ANALYTICS_COOKIE_PREFIXES, UMAMI_ORIGIN
 
 PRIVATE_PREFIXES = (
     "/accounts/",
@@ -116,9 +116,19 @@ _CREDENTIAL_HEADER_NAMES = frozenset(
         "X-Management-Token",
     }
 )
-# These cookies are documented, non-credential preferences.  Every other
-# viewer cookie is treated as unknown credential-like state and is private.
+# These cookies are documented, non-credential preferences or client-side
+# analytics identifiers that Django never reads.  Every other viewer cookie is
+# treated as unknown credential-like state and is private.
 _ANONYMOUS_COOKIE_NAMES = frozenset({"browser_timezone", "dtc_analytics_consent"})
+
+
+def _is_anonymous_cookie(name: str) -> bool:
+    if name in _ANONYMOUS_COOKIE_NAMES:
+        return True
+    lowered = name.casefold()
+    return any(
+        lowered == prefix or lowered.startswith(prefix) for prefix in ANALYTICS_COOKIE_PREFIXES
+    )
 
 
 def apply_security_headers(response: HttpResponse) -> None:
@@ -322,10 +332,10 @@ def _is_credential_bearing_request(request: HttpRequest) -> bool:
     csrf_cookie_name = getattr(settings, "CSRF_COOKIE_NAME", "csrftoken")
     if session_cookie_name in request.COOKIES or csrf_cookie_name in request.COOKIES:
         return True
-    # Only documented non-credential preferences are anonymous-safe.  Any
-    # other cookie is unknown credential-like state and must not share a
-    # response.
-    return any(name not in _ANONYMOUS_COOKIE_NAMES for name in request.COOKIES)
+    # Only documented non-credential preferences and analytics cookies are
+    # anonymous-safe.  Any other cookie is unknown credential-like state and
+    # must not share a response.
+    return any(not _is_anonymous_cookie(name) for name in request.COOKIES)
 
 
 def _is_private_surface(request: HttpRequest) -> bool:

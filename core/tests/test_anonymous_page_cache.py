@@ -144,12 +144,23 @@ class AnonymousPageCacheTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertNotIn("X-Page-Cache", response.headers)
 
-    def test_unknown_cookie_bypasses_but_preference_cookie_still_hits(self) -> None:
+    def test_unknown_cookie_bypasses_but_preference_and_analytics_cookies_hit(self) -> None:
         self._miss_then_hit("/blog")
         preference = self.client_class()
         preference.cookies.load({"browser_timezone": "Europe/Berlin"})
         hit = preference.get("/blog")
         self.assertEqual(hit.headers.get("X-Page-Cache"), "HIT")
+        analytics = self.client_class()
+        analytics.cookies.load(
+            {
+                "_ga": "GA1.2.123456.789",
+                "_ga_XYZ123": "GS1.1.1",
+                "_gid": "GA1.2.987654.321",
+                "_gcl_au": "1.1.111.222",
+            }
+        )
+        analytics_hit = analytics.get("/blog")
+        self.assertEqual(analytics_hit.headers.get("X-Page-Cache"), "HIT")
         stranger = self.client_class()
         stranger.cookies.load({"someone_elses_state": "1"})
         miss = stranger.get("/blog")
@@ -399,3 +410,16 @@ class AnonymousPageCacheTests(TestCase):
         assert page_key is not None
         self.assertLess(page_key, _GENERATION_KEY)
         self.assertLess(page_key, _COUNTS_CHANGED_KEY)
+
+    def test_course_cohort_view_is_cacheable_and_count_sensitive(self) -> None:
+        from django.test import RequestFactory
+
+        from core.page_cache import CACHEABLE_VIEWS, COUNT_FREE_VIEWS, lookup_key
+
+        self.assertIn("courses.views.course.course_view", CACHEABLE_VIEWS)
+        self.assertNotIn("courses.views.course.course_view", COUNT_FREE_VIEWS)
+        request = RequestFactory().get("/courses/de-zoomcamp/2027")
+        key = lookup_key(request)
+        self.assertIsNotNone(key)
+        assert key is not None
+        self.assertIn("courses.views.course.course_view", key)
