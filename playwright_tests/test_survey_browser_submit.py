@@ -132,20 +132,24 @@ def test_staff_preview_combobox_opens_when_typed_before_scripts_finish(
     def hold(route: Route) -> None:
         held.append(route)
 
-    page.route("**/static/country_combobox.js", hold)
-    page.route("**/static/core/accessibility.js", hold)
+    page.route("**/static/country_combobox*.js", hold)
+    page.route("**/static/core/accessibility*.js", hold)
+    try:
+        page.get_by_role("button", name="Check answers").click()
+        expect(page.get_by_text("Check the highlighted questions")).to_be_visible()
 
-    page.get_by_role("button", name="Check answers").click()
-    expect(page.get_by_text("Check the highlighted questions")).to_be_visible()
+        field = page.locator("[data-country-combobox-input]")
+        field.click()
+        field.fill("Bra")
 
-    field = page.locator("[data-country-combobox-input]")
-    field.click()
-    field.fill("Bra")
+        assert len(held) == 2, f"Expected both hydration scripts to be intercepted, got {len(held)}"
+        while held:
+            held.pop(0).continue_()
 
-    while held:
-        held.pop(0).continue_()
-
-    page.locator("[data-country-combobox-panel]").get_by_text("Brazil", exact=True).click()
-    expect(field).to_have_value("Brazil")
-    page.unroute("**/static/country_combobox.js")
-    page.unroute("**/static/core/accessibility.js")
+        page.locator("[data-country-combobox-panel]").get_by_text("Brazil", exact=True).click()
+        expect(field).to_have_value("Brazil")
+    finally:
+        while held:
+            held.pop(0).continue_()
+        page.unroute("**/static/country_combobox*.js")
+        page.unroute("**/static/core/accessibility*.js")
