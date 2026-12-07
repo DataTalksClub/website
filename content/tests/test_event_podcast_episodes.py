@@ -35,9 +35,17 @@ def _event(identity: str, title: str, season: int | None = None, number: int | N
 
 
 class EventEpisodesIndexTests(TestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        podcast_hub._cached_event_index.cache_clear()
+        podcast_hub._EVENT_INDEX_STAMP_CACHE.clear()
+        self.addCleanup(podcast_hub._cached_event_index.cache_clear)
+        self.addCleanup(podcast_hub._EVENT_INDEX_STAMP_CACHE.clear)
+
     def _index(self, events: list[dict], episodes: list[dict]) -> dict[str, EventEpisode]:
+        podcast_hub._cached_event_index.cache_clear()
         with (
-            patch("content.podcast_hub.published_event_records", return_value=events),
+            patch("content.podcast_hub._podcast_event_records", return_value=tuple(events)),
             patch("content.podcast_hub.ordered_podcasts", return_value=tuple(episodes)),
         ):
             return event_episodes()
@@ -88,7 +96,8 @@ class EventEpisodesIndexTests(TestCase):
         events = [_event("e1", "Live title", 1, 2), _event("e2", "Exact")]
         episodes = [_episode(1, 2, "Retitled", "a"), _episode(3, 3, "Exact", "b")]
         found = self._index(events, episodes)
-        with patch("content.podcast_hub.published_event_records", return_value=events):
+        podcast_hub._cached_event_index.cache_clear()
+        with patch("content.podcast_hub._podcast_event_records", return_value=tuple(events)):
             index = podcast_hub.event_index()
         for record in episodes:
             event = index.match(record)
@@ -161,3 +170,107 @@ class PastPodcastEventQueryTests(StableEventClockTestCase):
         self.assertEqual(response.status_code, 200)
         # One catalogue pass for the whole page, never one per card.
         self.assertEqual(catalogue_reads.call_count, 1)
+
+
+class EventIndexQueryIsolationTests(TestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        podcast_hub._cached_event_index.cache_clear()
+        podcast_hub._EVENT_INDEX_STAMP_CACHE.clear()
+        self.addCleanup(podcast_hub._cached_event_index.cache_clear)
+        self.addCleanup(podcast_hub._EVENT_INDEX_STAMP_CACHE.clear)
+
+    def test_event_index_reads_only_event_columns_and_ignores_registrations(self) -> None:
+        from datetime import UTC, datetime
+
+        from community_base.events.models import Event, EventRegistration
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        from events.identity import create_event_identity
+        from test_support.event_pictures import TEST_EVENT_DESCRIPTION, TEST_EVENT_PICTURE
+
+        podcast_event = create_event_identity(
+            title="Decoupled Podcast Recording",
+            event_type="podcast",
+            season=27,
+            episode=4,
+            starts_at=datetime(2026, 6, 1, 16, 0, tzinfo=UTC),
+            description=TEST_EVENT_DESCRIPTION,
+            picture=TEST_EVENT_PICTURE,
+            speakers=[("test-speaker", "Test Speaker")],
+        )
+        create_event_identity(
+            title="Non-Podcast Webinar",
+            event_type="webinar",
+            starts_at=datetime(2026, 6, 2, 16, 0, tzinfo=UTC),
+            description=TEST_EVENT_DESCRIPTION,
+            picture=TEST_EVENT_PICTURE,
+            speakers=[("test-speaker", "Test Speaker")],
+        )
+        draft_podcast = create_event_identity(
+            title="Draft Podcast Recording",
+            event_type="podcast",
+            season=27,
+            episode=5,
+            starts_at=datetime(2026, 6, 3, 16, 0, tzinfo=UTC),
+            description=TEST_EVENT_DESCRIPTION,
+            picture=TEST_EVENT_PICTURE,
+            speakers=[("test-speaker", "Test Speaker")],
+        )
+        Event.objects.filter(pk=draft_podcast.pk).update(status="draft")
+
+        podcast_hub._cached_event_index.cache_clear()
+        podcast_hub._EVENT_INDEX_STAMP_CACHE.clear()
+
+        with CaptureQueriesContext(connection) as queries:
+            index = podcast_hub.event_index()
+
+        # Exactly 2 queries on cold load: stamp aggregate + lightweight Event values_list.
+        self.assertEqual(len(queries), 2)
+        for q in queries:
+            sql = q["sql"].lower()
+            self.assertIn("events_event", sql)
+            self.assertNotIn("eventoperatorconfig", sql)
+            self.assertNotIn("eventregistration", sql)
+            self.assertNotIn("eventhost", sql)
+            self.assertNotIn("eventsponsor", sql)
+
+        matched = index.match({"season": 27, "episode": 4, "title": "Different"})
+        assert matched is not None
+        self.assertEqual(matched["identity_id"], str(podcast_event.content_id))
+        self.assertEqual(matched["public_id"], podcast_event.public_id)
+        self.assertIsNone(
+            index.match({"season": 27, "episode": 5, "title": "Draft Podcast Recording"})
+        )
+        self.assertIsNone(
+            index.match({"season": 99, "episode": 99, "title": "Non-Podcast Webinar"})
+        )
+
+        # A registration write must not invalidate the podcast event index.
+        EventRegistration.objects.create(
+            event=podcast_event,
+            original_email="listener@example.com",
+            normalized_email="listener@example.com",
+            status=EventRegistration.Status.CONFIRMED,
+        )
+        with CaptureQueriesContext(connection) as warm_queries:
+            index_after_reg = podcast_hub.event_index()
+        self.assertEqual(len(warm_queries), 0)
+        self.assertIs(index_after_reg, index)
+
+        # Creating a new published podcast event invalidates the stamp cache and rebuilds.
+        newer = create_event_identity(
+            title="Brand New Podcast Episode",
+            event_type="podcast",
+            season=27,
+            episode=6,
+            starts_at=datetime(2026, 6, 4, 16, 0, tzinfo=UTC),
+            description=TEST_EVENT_DESCRIPTION,
+            picture=TEST_EVENT_PICTURE,
+            speakers=[("test-speaker", "Test Speaker")],
+        )
+        index_after_event = podcast_hub.event_index()
+        matched_new = index_after_event.match({"season": 27, "episode": 6, "title": ""})
+        assert matched_new is not None
+        self.assertEqual(matched_new["identity_id"], str(newer.content_id))

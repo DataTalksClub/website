@@ -23,9 +23,15 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from datetime import date, datetime
+from functools import lru_cache
 from typing import Any
 
-from events.queries import published_event_records
+from community_base.events.models import Event
+from django.db.models import Count, Max
+
+from core.ttl_cache import MonotonicTTLCache
+from events.identity import decode_event_tags
+from events.lifecycle import PUBLISHED_STATUSES
 
 from . import catalogue, wiki_content
 from .podcast_content import (
@@ -107,13 +113,65 @@ class _EventIndex:
         )
 
 
-def event_index() -> _EventIndex:
-    """Index the published podcast events by season/episode and by unique title (one query)."""
+_EVENT_INDEX_STAMP_CACHE: MonotonicTTLCache[str, tuple[int, str]] = MonotonicTTLCache(
+    invalidated_by_labels=frozenset({Event._meta.label_lower}),
+)
 
+
+def _read_event_index_stamp() -> tuple[int, str]:
+    agg = Event.objects.filter(status__in=PUBLISHED_STATUSES).aggregate(
+        total=Count("id"), latest=Max("updated_at")
+    )
+    return (int(agg["total"] or 0), str(agg["latest"] or ""))
+
+
+def _event_index_stamp() -> tuple[int, str]:
+    from core.request_cache import memoized
+
+    return memoized(
+        "content.podcast_hub.event_index_stamp",
+        lambda: _EVENT_INDEX_STAMP_CACHE.get_or_compute("published", _read_event_index_stamp),
+    )
+
+
+def _podcast_event_records() -> tuple[dict[str, Any], ...]:
+    """Lightweight published podcast event rows for :func:`event_index`.
+
+    Reads only the few ``Event`` columns the podcast hub and episode pages
+    need, never touching ``EventOperatorConfig``, hosts, sponsors, or
+    registration counts.
+    """
+
+    rows = (
+        Event.objects.filter(status__in=PUBLISHED_STATUSES)
+        .order_by("-start_datetime", "pk")
+        .values_list("content_id", "title", "tags", "start_datetime", "public_id", "slug")
+    )
+    records: list[dict[str, Any]] = []
+    for content_id, title, tags, start_datetime, public_id, slug in rows:
+        event_type, season, episode = decode_event_tags(tags)
+        if event_type != "podcast":
+            continue
+        records.append(
+            {
+                "identity_id": str(content_id),
+                "public_id": public_id,
+                "slug": slug,
+                "title": title,
+                "type": event_type,
+                "season": season,
+                "episode": episode,
+                "starts_at": start_datetime.isoformat(),
+            }
+        )
+    return tuple(records)
+
+
+def _build_event_index(events: tuple[dict[str, Any], ...] | list[dict[str, Any]]) -> _EventIndex:
     by_number: dict[tuple[int, int], dict[str, Any]] = {}
     by_title: dict[str, dict[str, Any]] = {}
     ambiguous: set[str] = set()
-    for event in published_event_records():
+    for event in events:
         if event.get("type") != "podcast":
             continue
         if event.get("season") and event.get("episode"):
@@ -128,6 +186,23 @@ def event_index() -> _EventIndex:
     for title in ambiguous:
         del by_title[title]
     return _EventIndex(by_number=by_number, by_title=by_title)
+
+
+@lru_cache(maxsize=8)
+def _cached_event_index(stamp: tuple[int, str]) -> _EventIndex:
+    del stamp
+    return _build_event_index(_podcast_event_records())
+
+
+def event_index() -> _EventIndex:
+    """Index the published podcast events by season/episode and by unique title."""
+
+    from core.request_cache import memoized
+
+    return memoized(
+        "content.podcast_hub.event_index",
+        lambda: _cached_event_index(_event_index_stamp()),
+    )
 
 
 @dataclass(frozen=True, slots=True)

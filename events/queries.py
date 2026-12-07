@@ -200,7 +200,9 @@ def _registration_counts_by_event_id(event_ids: Iterable[Any]) -> dict[Any, int]
         NativeRegistration.objects.filter(
             event_id__in=ids,
             status__in=COUNTED_NATIVE_STATUSES,
-        ).values_list("event_id", "normalized_email", "user_id")
+        )
+        .order_by()
+        .values_list("event_id", "normalized_email", "user_id")
     )
     if not native_rows:
         return counts
@@ -221,6 +223,7 @@ def _registration_counts_by_event_id(event_ids: Iterable[Any]) -> dict[Any, int]
         for event_id, id_email, acct_email, acct_id in (
             provider_rows.filter(event_id__in=native_event_ids)
             .filter(match_q)
+            .order_by()
             .values_list(
                 "event_id",
                 "identity__normalized_email",

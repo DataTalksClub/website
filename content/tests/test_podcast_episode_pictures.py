@@ -87,7 +87,11 @@ class EpisodeCardPictureTests(TestCase):
             "has_uploaded_banner": True,
             "public_id": 7,
         }
-        with patch("content.podcast_hub.published_event_records", return_value=[event]):
+        podcast_hub._cached_event_index.cache_clear()
+        podcast_hub._EVENT_INDEX_STAMP_CACHE.clear()
+        self.addCleanup(podcast_hub._cached_event_index.cache_clear)
+        self.addCleanup(podcast_hub._EVENT_INDEX_STAMP_CACHE.clear)
+        with patch("content.podcast_hub._podcast_event_records", return_value=(event,)):
             html = self._card_html(record)
         for stored in (f"/podcast/{SLUG}/picture", "/events/7/banner", "/images/podcast/x.jpg"):
             self.assertNotIn(stored, html)
