@@ -206,7 +206,7 @@ def reset_page_cache_state() -> None:
         pass
 
 
-def invalidate_anonymous_page_cache() -> None:
+def invalidate_anonymous_page_cache(*, reason: str = "") -> None:
     """Orphan every stored anonymous page so the next lookup re-renders.
 
     Stored pages are keyed by path, so orphaning means replacing the shared
@@ -219,6 +219,8 @@ def invalidate_anonymous_page_cache() -> None:
 
     try:
         _backend().set(_GENERATION_KEY, uuid.uuid4().hex, _GENERATION_TTL_SECONDS)
+        if reason:
+            logger.info("anonymous_page_cache_invalidated model=%s", reason)
     except Exception:  # A cache backend outage must never fail the writer.
         logger.warning("anonymous page cache invalidation failed", exc_info=True)
 
@@ -303,11 +305,14 @@ _NON_PUBLIC_CACHE_MODELS = frozenset(
         # saves, enrollments, welcome/profile edits, and sync logs).
         "academy.academysignup",
         "cb_config.settingchange",
+        "cb_content_sync.contentsource",
         "cb_content_sync.synclog",
         "cb_content_sync.webhooklog",
+        "cb_coursework.homeworkstatistics",
         "cb_coursework.leaderboardcomplaint",
         "cb_coursework.peerreviewbatch",
         "cb_coursework.projectevaluationscore",
+        "cb_coursework.projectstatistics",
         "cb_coursework.projectsubmission",
         "cb_coursework.projectvote",
         "cb_coursework.submission",
@@ -316,11 +321,14 @@ _NON_PUBLIC_CACHE_MODELS = frozenset(
         "cb_curriculum.courseenrollment",
         "cb_curriculum.enrollment",
         "cb_studio.membernote",
+        "content.podcastepisodepicture",
         "courses.applicationdigest",
         "courses.cmphistoryclaim",
         "courses.cmphistoryimportbinding",
+        "courses.homeworkstatistics",
         "courses.learnerprofile",
         "courses.projectevaluationscore",
+        "courses.projectstatistics",
         "courses.projectvote",
         "courses.userwrappedstatistics",
         "events.eventfeedback",
@@ -432,7 +440,13 @@ def _handle_model_write(sender: Any = None, **kwargs: Any) -> None:
         return
     from django.db import transaction
 
-    callback = mark_public_counts_changed if kind == "count" else invalidate_anonymous_page_cache
+    meta = getattr(sender, "_meta", None)
+    model_label = getattr(meta, "label_lower", "") if meta is not None else ""
+    callback = (
+        mark_public_counts_changed
+        if kind == "count"
+        else (lambda: invalidate_anonymous_page_cache(reason=model_label))
+    )
     transaction.get_connection().on_commit(callback)
 
 
