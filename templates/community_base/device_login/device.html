@@ -1,0 +1,290 @@
+{% load static tz device_login_page %}<!DOCTYPE html>
+{% comment %}
+Site override of community_base/device_login/device.html (the package view
+renders that name; templates/ is on TEMPLATES DIRS, so this file wins).
+
+dakit docs/device-login.md §2: the device page does not render inside the app
+shell. This page is standalone on purpose: no site header, nav, footer or
+analytics consent sheet, one .dk-auth-page__bar with the DataTalks.Club
+wordmark and the identity line, and the dakit card below it. The package
+template extends the site shell (community_base/public/base.html ->
+course_platform_templates/base.html), which stacked two headers and loaded
+none of the shell's own styles (designer review 0b2ae348, F1-F4).
+
+Also per dakit: a malformed code is one sentence under the field and nowhere
+else (§4.1, F5); an unknown code is a "Code not found" callout with one
+recovery action (§4.4); Started shows local time plus relative time in the
+viewer's zone and Expires is an m:ss countdown on the server clock (§4.2, F6).
+{% endcomment %}
+{% with viewer_tz=request.user|viewer_timezone field_error=code|device_code_error %}
+<html lang="en" data-theme="{% if DARK_MODE %}dark{% else %}light{% endif %}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>{% if result == "approved" %}Device authorized{% elif result == "denied" %}Request denied{% elif facts %}Authorize this device?{% elif error and not field_error %}Code not found{% else %}Authorize a device{% endif %} · DataTalks.Club</title>
+<link rel="stylesheet" href="{% static 'community_base/device_login/dakit.css' %}">
+</head>
+<body>
+<div class="dk-auth-page dk-device-page">
+  <header class="dk-auth-page__bar">
+    <a class="dk-auth-page__brand" href="/">DataTalks.Club</a>
+    {% if request.user.is_authenticated %}
+      <p class="dk-auth-page__identity" role="status">
+        {{ request.user.email|default:request.user.get_username }} · <a href="/accounts/logout/?next=/device{% if code %}%3Fcode%3D{{ code|urlencode }}{% endif %}">Switch account</a>
+      </p>
+    {% endif %}
+  </header>
+  <main class="dk-auth-page__main">
+    <section class="dk-auth-card" id="card" aria-labelledby="card-title">
+      {% if result == "approved" %}
+        <div class="dk-auth-card__head" role="status">
+          <h1 class="dk-auth-card__title" id="card-title" tabindex="-1">
+            <svg class="dk-auth-card__icon--success" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>
+            Device authorized
+          </h1>
+          <p class="dk-auth-card__lede">Return to your terminal. The CLI finishes signing in within a few seconds.</p>
+        </div>
+      {% elif result == "denied" %}
+        <div class="dk-auth-card__head" role="status">
+          <h1 class="dk-auth-card__title" id="card-title" tabindex="-1">Request denied</h1>
+          <p class="dk-auth-card__lede">Nothing was authorized and the code no longer works. If you meant to sign in, start the login again in your terminal.</p>
+        </div>
+      {% elif facts %}
+        <div class="dk-auth-card__head">
+          <h1 class="dk-auth-card__title" id="card-title" tabindex="-1">Authorize this device?</h1>
+          <p class="dk-auth-card__lede">It will be able to act as <strong>{{ request.user.email|default:request.user.get_username }}</strong> on DataTalks.Club for {% device_credential_days %} days, until you sign it out.</p>
+        </div>
+        <div class="dk-auth-card__body">
+          <dl class="dk-dl">
+            <dt>Code</dt>
+            <dd class="dk-mono">{{ code }}</dd>
+            <dt>Machine</dt>
+            <dd><span class="dk-mono">{{ facts.label }}</span> <span class="dk-dl__note">reported by the machine</span></dd>
+            <dt>Requested from</dt>
+            <dd class="dk-mono">{{ facts.request_ip }}</dd>
+            <dt>Started</dt>
+            {% timezone viewer_tz %}
+              <dd class="dk-mono" id="started"><time datetime="{{ facts.created_at|date:'c' }}" title="{{ viewer_tz }}">{{ facts.created_at|date:"H:i" }}</time> · {{ facts.created_at|minutes_ago:facts.now }}</dd>
+            {% endtimezone %}
+            <dt>Expires in</dt>
+            <dd class="dk-mono" id="expires" data-expires-ms="{{ facts.expires_at|epoch_ms }}" data-now-ms="{{ facts.now|epoch_ms }}">{% timezone viewer_tz %}{{ facts.expires_at|date:"H:i" }}{% endtimezone %}</dd>
+          </dl>
+          {% if not is_admin %}
+            <div class="dk-callout dk-callout--danger" role="alert">
+              <div class="dk-callout__body">
+                <span>Only admins can approve a device login.</span>
+              </div>
+            </div>
+          {% else %}
+            {% if facts.same_network is False %}
+              <div class="dk-callout dk-callout--warning" id="net-warning">
+                <svg class="dk-callout__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 20h16a2 2 0 0 0 1.73-2"/><path d="M12 9v4M12 17h.01"/></svg>
+                <div class="dk-callout__body">
+                  <span class="dk-callout__title">This request came from a different network.</span>
+                  <span>Only continue if you started this login yourself on that machine.</span>
+                  <label class="dk-check"><input type="checkbox" id="ack" name="ack"> I started this login on that machine</label>
+                </div>
+              </div>
+            {% endif %}
+            <form method="post" id="decision-form">
+              {% csrf_token %}
+              <input type="hidden" name="user_code" value="{{ code }}">
+              <input type="hidden" name="action" value="decide">
+              <div class="dk-auth-card__actions">
+                <button class="dk-button dk-button--secondary dk-button--lg" type="submit" name="decision" value="deny" id="deny">Deny</button>
+                <button class="dk-button dk-button--primary dk-button--lg" type="submit" name="decision" value="approve" id="approve"{% if facts.same_network is False %} disabled aria-describedby="net-warning"{% endif %}>Authorize</button>
+              </div>
+            </form>
+          {% endif %}
+        </div>
+        <div class="dk-auth-card__foot">
+          <span>Didn't start this? Deny it. Nothing is shared.</span>
+          <span>Wrong account? <a href="/accounts/logout/?next=/device%3Fcode%3D{{ code|urlencode }}">Switch account</a></span>
+        </div>
+        <template id="expired-state">
+          <div class="dk-auth-card__head">
+            <h1 class="dk-auth-card__title" id="card-title" tabindex="-1">Code expired</h1>
+          </div>
+          <div class="dk-auth-card__body">
+            <div class="dk-callout dk-callout--danger" role="alert">
+              <div class="dk-callout__body"><span>Codes last 10 minutes. Start the login again in your terminal for a new one.</span></div>
+            </div>
+            <div class="dk-auth-card__actions">
+              <a class="dk-button dk-button--secondary dk-button--lg" href="/device">Enter another code</a>
+            </div>
+          </div>
+        </template>
+      {% elif error and not field_error %}
+        <div class="dk-auth-card__head">
+          <h1 class="dk-auth-card__title" id="card-title" tabindex="-1">Code not found</h1>
+        </div>
+        <div class="dk-auth-card__body">
+          <div class="dk-callout dk-callout--danger" role="alert">
+            <div class="dk-callout__body">
+              <span>This code is wrong, expired, or already used. Start the login again in your terminal for a new one.</span>
+            </div>
+          </div>
+          <div class="dk-auth-card__actions">
+            <a class="dk-button dk-button--secondary dk-button--lg" href="/device">Enter another code</a>
+          </div>
+        </div>
+      {% else %}
+        <div class="dk-auth-card__head">
+          <h1 class="dk-auth-card__title" id="card-title" tabindex="-1">Authorize a device</h1>
+          <p class="dk-auth-card__lede">A CLI asked to sign in as you. Enter the code shown in your terminal.</p>
+        </div>
+        <form class="dk-auth-card__body" method="post" id="enter-form" action="/device">
+          {% csrf_token %}
+          <div>
+            <label class="dk-label" for="device-user-code">Device code</label>
+            <input class="dk-input dk-code-input" id="device-user-code" name="user_code"
+              value="{{ code }}" autocomplete="off" autocapitalize="characters"
+              spellcheck="false" inputmode="text" enterkeyhint="go"
+              placeholder="XXXX-XXXX"
+              aria-describedby="{% if code and not error %}code-hint {% endif %}code-error"
+              {% if error %}aria-invalid="true"{% endif %}>
+            {% if code and not error %}
+              <p class="dk-hint" id="code-hint">Check that this matches your terminal exactly.</p>
+            {% endif %}
+            <p class="dk-field-error" id="code-error" role="alert" {% if not error %}hidden{% endif %}>{% if error %}{{ field_error }}{% endif %}</p>
+          </div>
+          <div class="dk-auth-card__actions">
+            <button class="dk-button dk-button--primary dk-button--lg" type="submit" name="action" value="lookup" id="continue">Continue</button>
+          </div>
+        </form>
+      {% endif %}
+    </section>
+  </main>
+</div>
+<script type="module">
+  import { bindCodeInput, describeUserCodeError, formatUserCode, normalizeUserCode } from "{% static 'community_base/device_login/device-code.js' %}";
+
+  var card = document.getElementById("card");
+  var title = document.getElementById("card-title");
+  var input = document.getElementById("device-user-code");
+  var continueBtn = document.getElementById("continue");
+  var errorEl = document.getElementById("code-error");
+  var enterForm = document.getElementById("enter-form");
+  var decisionForm = document.getElementById("decision-form");
+  var ack = document.getElementById("ack");
+  var approveBtn = document.getElementById("approve");
+  var expiresEl = document.getElementById("expires");
+
+  // dakit §1.3: focus never lands on Authorize; it goes to the step heading.
+  if (title && (!input || input.value)) {
+    title.focus();
+  } else if (input && !input.value) {
+    input.focus();
+  }
+
+  // dakit §4.1: a prefilled ?code= must not linger in history.
+  if (new URLSearchParams(window.location.search).has("code")) {
+    history.replaceState(null, "", window.location.pathname);
+  }
+
+  function showError(message) {
+    if (!errorEl) return;
+    errorEl.textContent = message;
+    errorEl.hidden = !message;
+    if (message) {
+      input.setAttribute("aria-invalid", "true");
+    } else {
+      input.removeAttribute("aria-invalid");
+    }
+  }
+
+  if (input) {
+    if (input.value) {
+      input.value = formatUserCode(input.value);
+    }
+    bindCodeInput(input);
+    input.addEventListener("dk-code-change", function(e) {
+      var res = e.detail;
+      if (res.error === "too_long" || res.error === "invalid_char") {
+        showError(describeUserCodeError(res));
+      } else if (res.ok || res.error === "empty") {
+        showError("");
+      }
+    });
+  }
+
+  if (enterForm && input) {
+    // Too short waits for Continue (dakit §4.1), then shows one sentence.
+    enterForm.addEventListener("submit", function(e) {
+      var res = normalizeUserCode(input.value);
+      if (!res.ok) {
+        e.preventDefault();
+        showError(describeUserCodeError(res) || "Enter the 8-character code shown in your terminal.");
+        input.focus();
+        return;
+      }
+      continueBtn.disabled = true;
+      continueBtn.textContent = "Checking…";
+      continueBtn.setAttribute("aria-busy", "true");
+    });
+  }
+
+  if (ack && approveBtn) {
+    ack.addEventListener("change", function(e) {
+      approveBtn.disabled = !e.target.checked;
+    });
+  }
+
+  if (decisionForm) {
+    decisionForm.addEventListener("submit", function(e) {
+      var submitter = e.submitter;
+      var denyBtn = document.getElementById("deny");
+      if (submitter && (submitter === approveBtn || submitter === denyBtn)) {
+        var hidden = document.createElement("input");
+        hidden.type = "hidden";
+        hidden.name = "decision";
+        hidden.value = submitter.value;
+        this.appendChild(hidden);
+        if (approveBtn) approveBtn.disabled = true;
+        if (denyBtn) denyBtn.disabled = true;
+        submitter.textContent = submitter.value === "approve" ? "Authorizing…" : "Denying…";
+      }
+    });
+  }
+
+  // dakit §4.2: "Expires in m:ss" on the server clock; the badge appears at
+  // 60s and the card switches to Code expired at 0. Not aria-live.
+  if (expiresEl) {
+    var expiresMs = Number(expiresEl.dataset.expiresMs);
+    var offset = Date.now() - Number(expiresEl.dataset.nowMs);
+    var warned = false;
+    var timer = null;
+    var tick = function() {
+      var left = Math.max(0, Math.round((expiresMs - (Date.now() - offset)) / 1000));
+      var text = Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0");
+      if (left <= 60) {
+        if (!warned) {
+          warned = true;
+          expiresEl.textContent = "";
+          var value = document.createElement("span");
+          var badge = document.createElement("span");
+          badge.className = "dk-badge dk-badge--warning";
+          badge.textContent = "ending";
+          expiresEl.append(value, " ", badge);
+        }
+        expiresEl.firstChild.textContent = text;
+      } else {
+        expiresEl.textContent = text;
+      }
+      if (left === 0) {
+        clearInterval(timer);
+        var expired = document.getElementById("expired-state");
+        if (expired) {
+          card.replaceChildren(expired.content.cloneNode(true));
+          document.getElementById("card-title").focus();
+        }
+      }
+    };
+    tick();
+    timer = setInterval(tick, 1000);
+  }
+</script>
+</body>
+</html>
+{% endwith %}

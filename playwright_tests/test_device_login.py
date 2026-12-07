@@ -90,11 +90,11 @@ def test_admin_device_login_browser_flow(page: Page, live_server) -> None:
     _authenticated_cookie(page, live_server, manager)
     page.goto(f"{live_server.url}/device?code={user_code}")
 
-    expect(page.get_by_role("heading", name="Authorize this machine?")).to_be_visible()
+    expect(page.get_by_role("heading", name="Authorize this device?")).to_be_visible()
     expect(page.get_by_text("pw-agent@box")).to_be_visible()
 
     page.get_by_role("button", name="Authorize").click()
-    expect(page.get_by_role("status")).to_contain_text("Sign-in approved")
+    expect(page.get_by_role("heading", name="Device authorized")).to_be_visible()
 
     status, credential = _poll_token(live_server.url, device_code)
     assert status == 200
@@ -129,7 +129,7 @@ def test_non_admin_device_login_browser_refusal(page: Page, live_server) -> None
     _authenticated_cookie(page, live_server, member)
     page.goto(f"{live_server.url}/device?code={user_code}")
 
-    expect(page.get_by_role("heading", name="Authorize this machine?")).to_be_visible()
+    expect(page.get_by_role("heading", name="Authorize this device?")).to_be_visible()
     expect(page.get_by_role("alert")).to_contain_text("Only admins can approve a device login.")
     expect(page.get_by_role("button", name="Authorize")).to_have_count(0)
 

@@ -150,7 +150,79 @@ class DeviceLoginFlowTests(TestCase):
         self.client.force_login(self.manager)
         response = self.client.get(f"/device?code={offer['user_code']}")
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Authorize this machine?")
+        self.assertContains(response, "Authorize this device?")
+
+    def test_verification_page_is_standalone_dakit_shell(self):
+        # dakit device-login §2 (designer review 0b2ae348 F1-F4): one bar with
+        # the site wordmark and identity line; no site header, nav, footer or
+        # analytics consent sheet, and no package "Community Base" brand.
+        self.client.force_login(self.manager)
+        response = self.client.get("/device")
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode()
+        self.assertEqual(html.count("<header"), 1)
+        self.assertIn('class="dk-auth-page__brand" href="/">DataTalks.Club</a>', html)
+        self.assertIn("device-manager@example.com", html)
+        self.assertNotIn("Community Base", html)
+        self.assertNotIn("<footer", html)
+        self.assertNotIn("site-navigation", html)
+        self.assertNotIn("analytics_preferences", html)
+        self.assertNotIn("course-platform-tailwind", html)
+        self.assertIn("community_base/device_login/dakit.css", html)
+        self.assertIn('<meta name="robots" content="noindex, nofollow">', html)
+
+    def test_verification_page_follows_the_viewer_dark_mode(self):
+        from courses.models.learner_profile import ensure_learner_profile
+
+        profile = ensure_learner_profile(self.manager)
+        profile.dark_mode = True
+        profile.save()
+        self.client.force_login(self.manager)
+        self.assertContains(self.client.get("/device"), 'data-theme="dark"')
+
+    def test_malformed_code_shows_one_sentence_under_the_field(self):
+        # dakit §4.1 (review F5): no duplicate danger callout.
+        self.client.force_login(self.manager)
+        response = self.client.get("/device?code=BCDF")
+        html = response.content.decode()
+        sentence = "Codes have 8 characters. This one has 4."
+        self.assertEqual(html.count(sentence), 1)
+        self.assertNotIn("dk-callout--danger", html)
+        self.assertNotIn("Enter the 8-character code shown by the CLI.", html)
+        self.assertIn('id="code-error" role="alert" >' + sentence, html)
+
+    def test_unknown_code_shows_code_not_found_with_one_recovery_action(self):
+        self.client.force_login(self.manager)
+        response = self.client.get("/device?code=BCDF-GHJK")
+        html = response.content.decode()
+        self.assertIn("Code not found", html)
+        self.assertEqual(html.count("This code is wrong, expired, or already used."), 1)
+        self.assertIn('href="/device">Enter another code</a>', html)
+        self.assertNotIn("That code is not waiting for confirmation.", html)
+        self.assertNotIn('id="device-user-code"', html)
+
+    def test_review_facts_use_viewer_zone_relative_start_and_countdown(self):
+        # dakit §4.2 (review F6).
+        from datetime import UTC, datetime, timedelta
+
+        from community_base.device_login.codes import normalize_user_code, sha256_hex
+        from community_base.device_login.models import DeviceGrant
+        from django.utils import timezone
+
+        offer = self._start()
+        started = datetime(2026, 12, 7, 20, 5, tzinfo=UTC)
+        DeviceGrant.objects.filter(
+            user_code_hash=sha256_hex(normalize_user_code(offer["user_code"]) or "")
+        ).update(created_at=started, expires_at=timezone.now() + timedelta(minutes=7))
+        self.manager.preferred_timezone = "America/New_York"
+        self.manager.save(update_fields=("preferred_timezone",))
+        self.client.force_login(self.manager)
+        html = self.client.get(f"/device?code={offer['user_code']}").content.decode()
+        self.assertIn(">15:05</time> · ", html)
+        self.assertRegex(html, r"</time> · \d+ min ago</dd>")
+        self.assertIn("<dt>Expires in</dt>", html)
+        self.assertRegex(html, r'id="expires" data-expires-ms="\d+" data-now-ms="\d+"')
+        self.assertIn("for 30 days, until you sign it out", html)
 
     def test_verification_page_requires_login(self):
         response = self.client.get("/device")
