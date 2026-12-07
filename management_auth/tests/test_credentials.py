@@ -514,3 +514,70 @@ class CompatibilityCourseOperationsScopeTests(TestCase):
         self.assertEqual(api_response.status_code, 200)
         homework.refresh_from_db()
         self.assertEqual(homework.state, HomeworkState.OPEN.value)
+
+    def test_unscoped_bearer_and_legacy_cmp_token_are_rejected_for_homework_writes(self) -> None:
+        from courses.models import Cohort, Homework, HomeworkState
+        from management_auth.services import issue_credential_once
+        from management_registry import CAPABILITY_REGISTRY
+
+        capability = CAPABILITY_REGISTRY.get("courses.launch.read")
+        self.assertIsNotNone(capability)
+        assert capability is not None
+        app_label, codename = capability.django_permission.split(".", 1)
+        launch_read_perm = Permission.objects.get(
+            content_type__app_label=app_label,
+            codename=codename,
+        )
+        actor = create_principal(
+            kind=APIPrincipal.Kind.SERVICE,
+            name="actor-unscoped",
+            identity_snapshot="service:actor-unscoped",
+            permissions=(self.manage_credentials,),
+        )
+        target = create_principal(
+            kind=APIPrincipal.Kind.SERVICE,
+            name="launch-read-only",
+            identity_snapshot="service:launch-read-only",
+            permissions=(launch_read_perm,),
+        )
+        issued = issue_credential_once(
+            actor_principal=actor,
+            target_principal_id=target.id,
+            name="launch-read-only-cred",
+            scopes=("courses.launch.read",),
+            idempotency_key="course-ops-unscoped-1",
+            actor_permission="management_auth.manage_api_credentials",
+        )
+        cohort = Cohort.objects.create(
+            title="Course Ops Rejection Test",
+            slug="course-ops-rejection-test",
+            description="Test",
+        )
+        homework = Homework.objects.create(
+            course=cohort,
+            slug="hw-reject",
+            title="HW Reject",
+            due_date=timezone.now() + timedelta(days=7),
+            state=HomeworkState.CLOSED.value,
+        )
+        url = f"/api/courses/{cohort.slug}/homeworks/by-slug/{homework.slug}/"
+
+        unscoped_response = self.client.patch(
+            url,
+            data='{"state": "OP"}',
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {issued.response['token']}",
+        )
+        self.assertEqual(unscoped_response.status_code, 403)
+        self.assertEqual(unscoped_response.json().get("error"), "Staff token required")
+
+        cmp_response = self.client.patch(
+            url,
+            data='{"state": "OP"}',
+            content_type="application/json",
+            HTTP_AUTHORIZATION="Token legacy-cmp-staff-token",
+        )
+        self.assertEqual(cmp_response.status_code, 401)
+
+        homework.refresh_from_db()
+        self.assertEqual(homework.state, HomeworkState.CLOSED.value)
