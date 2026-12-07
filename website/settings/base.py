@@ -116,6 +116,12 @@ for _studio_timeout_name, _studio_timeout_value in (
     if _studio_timeout_value < 1:
         raise ImproperlyConfigured(f"{_studio_timeout_name} must be at least one second")
 CANONICAL_ORIGIN = os.getenv("CANONICAL_ORIGIN", "https://datatalks.club").rstrip("/")
+# IndexNow verification key and post-deploy sitemap ping.  Empty disables both
+# the /<key>.txt endpoint (404) and the boot ping; production sets INDEXNOW_KEY
+# while dev/staging leave it unset.
+INDEXNOW_KEY = os.getenv("INDEXNOW_KEY", "").strip()
+INDEXNOW_ENDPOINT = os.getenv("INDEXNOW_ENDPOINT", "https://api.indexnow.org/indexnow").strip()
+INDEXNOW_PING_ON_BOOT = env_flag("INDEXNOW_PING_ON_BOOT", default=True)
 # Source-managed homework answer keys are injected by the runtime secret boundary.  An empty
 # value deliberately fails closed when encrypted curriculum is used without configuration.
 COURSE_HOMEWORK_ANSWER_KEYRING = os.getenv("COURSE_HOMEWORK_ANSWER_KEYRING", "")

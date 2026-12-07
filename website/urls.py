@@ -72,6 +72,11 @@ urlpatterns = [
     path("feed.xml", site_feed, name="site-feed"),
     path("robots.txt", core_views.robots, name="development-robots"),
     path("sitemap.xml", core_views.sitemap, name="development-sitemap"),
+    re_path(
+        r"^(?P<key>[A-Za-z0-9-]{8,128})\.txt$",
+        core_views.indexnow_key,
+        name="indexnow-key",
+    ),
     path(
         "sitemaps/<slug:section>.xml",
         public_views.section_sitemap,

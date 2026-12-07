@@ -262,6 +262,24 @@ def sitemap(request: HttpRequest) -> HttpResponse:
     return HttpResponse(body, content_type="application/xml; charset=utf-8")
 
 
+def indexnow_key(request: HttpRequest, key: str) -> HttpResponse:
+    """Serve the official IndexNow verification key file at ``/<key>.txt``."""
+
+    if request.method not in ROBOTS_ALLOWED_METHODS:
+        not_allowed_response = HttpResponseNotAllowed(ROBOTS_ALLOWED_METHODS)
+        not_allowed_response["Cache-Control"] = "no-store, max-age=0"
+        return not_allowed_response
+    from core.indexnow import configured_key, key_matches
+
+    expected = configured_key()
+    if not expected or not key_matches(key, expected):
+        raise Http404
+    response = HttpResponse(expected, content_type=ROBOTS_CONTENT_TYPE)
+    response["Cache-Control"] = "public, max-age=300"
+    response["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
 @require_GET
 def liveness(request: HttpRequest) -> JsonResponse:
     del request

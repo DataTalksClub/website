@@ -257,6 +257,7 @@ _NON_PUBLIC_CACHE_APPS = frozenset(
 _NON_PUBLIC_CACHE_MODELS = frozenset(
     {
         "core.auditevent",
+        "core.indexnowpingstate",
         "courses.enrollment",
         "courses.submission",
         "courses.projectsubmission",

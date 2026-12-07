@@ -201,6 +201,7 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "content.review_views.faq_course_json": PUBLIC_HUB_FEED,
     "content.review_views.faq_courses_json": PUBLIC_HUB_FEED,
     "core.views.home": PUBLIC_HUB_FEED,
+    "core.views.indexnow_key": PUBLIC_HUB_FEED,
     "core.views.robots": PUBLIC_HUB_FEED,
     "core.views.sitemap": PUBLIC_HUB_FEED,
     # -- Public: anonymous-stable catalogue/detail surfaces (cohort-specific

@@ -9,6 +9,9 @@ mirror.
 
 import logging
 import os
+import subprocess
+import sys
+import threading
 
 
 def _int_env(name: str, default: int, minimum: int) -> int:
@@ -38,12 +41,52 @@ max_requests_jitter = 2000
 _health_server = None
 
 
+def _start_indexnow_boot_ping() -> None:
+    """Spawn a one-shot post-deploy IndexNow ping on production boots.
+
+    Runs only when ``INDEXNOW_KEY`` is set, ``DTC_APEX_CUTOVER`` is enabled,
+    and ``INDEXNOW_PING_ON_BOOT`` is not disabled.  Executes in a child process
+    reaped by a daemon thread so Gunicorn master memory stays small, startup
+    and ``/health/ready`` are never blocked, and failures never affect serving.
+    """
+
+    key = os.getenv("INDEXNOW_KEY", "").strip()
+    apex_enabled = os.getenv("DTC_APEX_CUTOVER", "").strip().lower() in {"1", "true", "yes", "on"}
+    boot_enabled = os.getenv("INDEXNOW_PING_ON_BOOT", "true").strip().lower() not in {
+        "0",
+        "false",
+        "no",
+        "off",
+    }
+    if not key or not apex_enabled or not boot_enabled:
+        return
+
+    def _run() -> None:
+        logger = logging.getLogger("gunicorn.error")
+        try:
+            completed = subprocess.run(
+                [sys.executable, "manage.py", "indexnow_ping", "--wait-for-key"],
+                check=False,
+                timeout=180,
+            )
+            if completed.returncode != 0:
+                logger.warning("indexnow_boot_ping_exited returncode=%s", completed.returncode)
+        except Exception as error:
+            logger.warning(
+                "indexnow_boot_ping_failed exception_type=%s",
+                type(error).__name__,
+            )
+
+    threading.Thread(target=_run, name="indexnow-boot-ping", daemon=True).start()
+
+
 def when_ready(server) -> None:
     """Start the dedicated health server off the worker request pool."""
     global _health_server
     from core.health_server import start_for_gunicorn
 
     _health_server = start_for_gunicorn(server)
+    _start_indexnow_boot_ping()
 
 
 def on_exit(server) -> None:  # noqa: ARG001

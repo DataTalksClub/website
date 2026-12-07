@@ -654,3 +654,25 @@ class MailTemplatePublication(models.Model):
 
     def __str__(self) -> str:
         return f"{self.key}:v{self.version}"
+
+
+class IndexNowPingState(models.Model):
+    """Last IndexNow sitemap snapshot successfully pinged per host.
+
+    Maps each submitted canonical URL to its ``lastmod`` string (``""`` when
+    absent) so subsequent deploy pings only submit new or updated URLs and stay
+    idempotent across redeploys.
+    """
+
+    host = models.CharField(max_length=255, unique=True)
+    url_lastmods = models.JSONField(default=dict)
+    last_pinged_at = models.DateTimeField(null=True, blank=True)
+    last_http_status = models.PositiveSmallIntegerField(null=True, blank=True)
+    last_url_count = models.PositiveIntegerField(default=0)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ("host",)
+
+    def __str__(self) -> str:
+        return f"{self.host}:{self.last_url_count}"
