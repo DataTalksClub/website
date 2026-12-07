@@ -216,15 +216,26 @@ class RegistrationCountPageTests(TestCase):
         self.assertEqual(self._hub_count(), "2")
         self.assertEqual(self._detail_count(), "2")
 
-    def test_an_upcoming_detail_page_is_not_shared_even_at_zero(self) -> None:
+    def test_upcoming_detail_page_is_shareable_and_count_endpoint_tracks_registrations(
+        self,
+    ) -> None:
         response = self.client.get(self.path)
 
         self.assertEqual(response.status_code, 200)
         self.assertIsNone(self._detail_count())
-        self.assertIn("no-store", response.headers["Cache-Control"])
+        self.assertNotIn("no-store", response.headers.get("Cache-Control", ""))
+
+        count_path = f"/events/{self.event.public_id}/registration-count"
+        before = self.client.get(count_path)
+        self.assertEqual(before.status_code, 200)
+        self.assertEqual(before.json(), {"registration_count": 0})
+        self.assertIn("s-maxage=30", before.headers["Cache-Control"])
 
         _native(self.event, "first@example.test")
 
+        after = self.client.get(count_path)
+        self.assertEqual(after.status_code, 200)
+        self.assertEqual(after.json(), {"registration_count": 1})
         self.assertEqual(self._detail_count(), "1")
 
     def test_listing_query_count_does_not_grow_with_registrations(self) -> None:

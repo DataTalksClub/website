@@ -621,3 +621,65 @@ class ApexCutoverTests(TestCase):
             secure=True,
         )
         self.assertEqual(authed_with_csrf.status_code, 302)
+
+    def test_upcoming_event_registration_count_endpoint_is_shareable_and_fresh_within_60s(self):
+        from datetime import timedelta
+
+        from community_base.events.models import EventRegistration
+        from django.utils import timezone
+
+        from events.identity import create_event_identity
+        from test_support.event_pictures import TEST_EVENT_DESCRIPTION, TEST_EVENT_PICTURE
+
+        now = timezone.now()
+        event = create_event_identity(
+            picture=TEST_EVENT_PICTURE,
+            description=TEST_EVENT_DESCRIPTION,
+            event_type="webinar",
+            speakers=[("synthetic-speaker", "Synthetic Speaker")],
+            title="Fresh Count Event",
+            starts_at=now + timedelta(days=3),
+            ends_at=now + timedelta(days=3, hours=1),
+            status="upcoming",
+        )
+        event_path = f"/events/{event.public_id}/{event.slug}"
+        count_path = f"/events/{event.public_id}/registration-count"
+
+        html_response = self.get(event_path)
+        self.assertEqual(html_response.status_code, 200)
+        body = html_response.content.decode("utf-8")
+        self.assertIn(f'data-registration-count-url="{count_path}"', body)
+        self.assertNotIn("0 registered", body)
+
+        before = self.get(count_path)
+        self.assertEqual(before.status_code, 200)
+        self.assertFalse(before.cookies)
+        self.assertNotIn("Set-Cookie", before.headers)
+        self.assertEqual(before.json(), {"registration_count": 0})
+        directives = {part.strip() for part in before["Cache-Control"].split(",")}
+        for expected in (
+            "public",
+            "max-age=0",
+            "s-maxage=30",
+            "stale-while-revalidate=15",
+            "stale-if-error=300",
+        ):
+            self.assertIn(expected, directives)
+        self.assertNotIn("no-store", directives)
+        self.assertNotIn("private", directives)
+
+        EventRegistration.objects.create(
+            event=event,
+            original_email="fresh@example.com",
+            normalized_email="fresh@example.com",
+            status=EventRegistration.Status.CONFIRMED,
+        )
+        after = self.get(count_path)
+        self.assertEqual(after.status_code, 200)
+        self.assertEqual(after.json(), {"registration_count": 1})
+
+        self.assertEqual(
+            self.client.post(count_path, HTTP_HOST="datatalks.club", secure=True).status_code,
+            405,
+        )
+        self.assertEqual(self.get("/events/999999999/registration-count").status_code, 404)
