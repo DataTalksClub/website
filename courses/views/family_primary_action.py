@@ -51,8 +51,9 @@ class FamilyPrimaryAction:
     """What the family hero's primary slot shows.
 
     ``label``/``href`` are the button; ``status`` is a sentence drawn instead of a
-    button (the registered state, or an application's state).  ``APPROVAL``
-    carries neither: its panel reads the reader's own application status.
+    button (the registered state, or an application's state) and is paired with
+    ``pill`` (an existing ``.status-pill`` label) in ``pill_variant``.
+    ``APPROVAL`` carries neither: its panel reads the reader's own application status.
     """
 
     kind: str
@@ -61,6 +62,8 @@ class FamilyPrimaryAction:
     target: str = ""
     rel: str = ""
     status: str = ""
+    pill: str = ""
+    pill_variant: str = ""
     cohort: Cohort | None = None
 
     @property
@@ -159,12 +162,15 @@ def family_primary_action(
         return FamilyPrimaryAction(
             kind=APPLICATION,
             status=f"Your application for {cohort_words(offered_cohort)} is under review",
+            pill="Under review",
+            pill_variant="status-pill-wait",
             cohort=offered_cohort,
         )
     if application_status == "rejected":
         return FamilyPrimaryAction(
             kind=APPLICATION,
             status=f"Your application for {cohort_words(offered_cohort)} was not accepted",
+            pill="Not accepted",
             cohort=offered_cohort,
         )
     if registration_wall_blocked:
@@ -173,18 +179,24 @@ def family_primary_action(
         return FamilyPrimaryAction(
             kind=REGISTERED,
             status=f"You're enrolled in {cohort_words(offered_cohort)}",
+            pill="Enrolled",
+            pill_variant="status-pill-mint",
             cohort=offered_cohort,
         )
     if application_status == "approved":
         return FamilyPrimaryAction(
             kind=REGISTERED,
-            status=f"Application accepted for {cohort_words(offered_cohort)} · not enrolled yet",
+            status=f"Application accepted for {cohort_words(offered_cohort)}. Not enrolled yet.",
+            pill="Accepted",
+            pill_variant="status-pill-mint",
             cohort=offered_cohort,
         )
     if registered_for_offer:
         return FamilyPrimaryAction(
             kind=REGISTERED,
             status=f"You're registered for {cohort_words(offered_cohort)}",
+            pill="Registered",
+            pill_variant="status-pill-mint",
             cohort=offered_cohort,
         )
     if continue_action is not None:

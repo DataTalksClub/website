@@ -151,7 +151,7 @@ class FamilyLandingApplicationStatusTests(ApplicationStatusFixture):
 
         hero = self.hero(self.client.get(self.family_url))
 
-        self.assertIn("Application accepted for the 2026 cohort · not enrolled yet", hero)
+        self.assertIn("Application accepted for the 2026 cohort. Not enrolled yet.", hero)
         self.assertNotIn("registered for", hero)
         self.assertIn("Course materials", hero)
 

@@ -54,7 +54,7 @@
   {% elif registration_requires_approval and registration.status == "pending" %}
     <p class="registration-note">
       We review every application and will email {{ registration.email_normalized }} with the
-      result — acceptance is not automatic. Submitting does not reserve a seat.
+      result. Acceptance is not automatic. Submitting does not reserve a seat.
     </p>
   {% else %}
     <p class="registration-note">

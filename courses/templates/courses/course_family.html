@@ -67,15 +67,29 @@
         text-wrap: balance;
       }
 
-      /* The registered state stands where the primary button would. */
+      /* The registered state stands where the primary button would: one
+         status line per application state, the existing status pill flush on
+         the left axis with its sentence, the secondary actions on their own
+         row so every state wraps the same way. */
       .family-action-status {
         align-items: center;
         color: var(--ink);
-        display: inline-flex;
+        display: flex;
+        flex: 1 1 100%;
+        flex-wrap: wrap;
         font-weight: 700;
-        gap: var(--space-2);
+        gap: var(--space-2) var(--space-3);
         margin: 0;
         min-height: 2.75rem;
+      }
+
+      .family-action-status .status-pill {
+        flex: none;
+      }
+
+      .family-action-text {
+        flex: 1 1 12rem;
+        min-width: 0;
       }
 
       .family-chapter .band-link {
@@ -855,15 +869,15 @@
                 <div class="featured-actions family-card-actions">
                   {% if family_action.kind == "registered" %}
                     <p class="family-action-status" role="status">
-                      <span class="status-dot" aria-hidden="true"></span>
-                      {{ family_action.status }}
+                      <span class="status-pill {{ family_action.pill_variant }}">{{ family_action.pill }}</span>
+                      <span class="family-action-text">{{ family_action.status }}</span>
                     </p>
                   {% elif registration_wall_blocked %}
                     {% include "courses/_registration_approval.html" with registration_campaign=family_registration.campaign %}
                   {% elif family_action.kind == "application" %}
                     <p class="family-action-status" role="status">
-                      <span class="status-dot" aria-hidden="true"></span>
-                      {{ family_action.status }}
+                      <span class="status-pill {{ family_action.pill_variant }}">{{ family_action.pill }}</span>
+                      <span class="family-action-text">{{ family_action.status }}</span>
                     </p>
                   {% else %}
                     {% include "core/_button.html" with href=family_registration_href label=family_register_label variant="primary" %}

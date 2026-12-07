@@ -80,17 +80,19 @@
               </h4>
               <p class="mono-note">
                 <span class="status-pill{% if application.status == "pending" %} status-pill-wait{% endif %}">{{ application.status_label }}</span>
+                <span class="your-application-meta">
                 {% if application.status == "pending" %}
                   {{ application.cohort_label }} · Not enrolled yet. We'll email you the decision.
                 {% else %}
                   {{ application.cohort_label }} · The course materials stay open to read.
                 {% endif %}
+                </span>
               </p>
             </div>
           </article>
         {% endfor %}
       </div>
     {% endif %}
+    <script src="{% static 'courses/invite_link.js' %}" defer></script>
   </section>
-  <script src="{% static 'courses/invite_link.js' %}" defer></script>
 {% endif %}

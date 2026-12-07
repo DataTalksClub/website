@@ -861,7 +861,15 @@
                 are the hero's own decision, read from its action's kind.
               {% endcomment %}
               {% if primary_action.kind == "approval" %}
+                {% comment %}
+                  Pending and refused applications are neutral states, never a
+                  success tint: only an accepted registration keeps panel-mint.
+                {% endcomment %}
+                {% if registration_wall_status == "pending" or registration_wall_status == "rejected" %}
+                <div class="panel panel-outlined course-register-panel">
+                {% else %}
                 <div class="panel panel-mint panel-outlined course-register-panel">
+                {% endif %}
                   {% include "courses/_registration_approval.html" %}
                 </div>
               {% elif primary_action.kind == "register" %}
@@ -880,8 +888,14 @@
                 {% comment %}
                   Behind an approval gate the registration is an application, and
                   its status is not an enrollment: the panel names which one it is.
+                  Pending and refused applications stay neutral; only an accepted
+                  application or a plain registration keeps the mint tint.
                 {% endcomment %}
+                {% if application_status == "pending" or application_status == "rejected" %}
+                <div class="panel panel-outlined course-register-panel">
+                {% else %}
                 <div class="panel panel-mint panel-outlined course-register-panel">
+                {% endif %}
                   {% if application_status == "approved" %}
                     <h3>Your application is accepted</h3>
                     <p>You're not enrolled yet: your first homework or project submission enrolls you in this cohort.</p>

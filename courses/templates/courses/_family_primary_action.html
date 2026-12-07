@@ -13,8 +13,8 @@
 {% with action=family_action %}
   {% if action.kind == "registered" or action.kind == "application" %}
     <p class="family-action-status" role="status">
-      <span class="status-dot" aria-hidden="true"></span>
-      {{ action.status }}
+      <span class="status-pill {{ action.pill_variant }}">{{ action.pill }}</span>
+      <span class="family-action-text">{{ action.status }}</span>
     </p>
     {% if materials_url %}
       {% if materials_on_platform %}

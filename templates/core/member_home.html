@@ -210,9 +210,35 @@
         color: var(--ink);
       }
 
-      .your-course-row .mono-note,
-      .your-application-row .mono-note {
+      /* Application titles are h4, which the shared interactive-card title
+         rule does not cover: the same no-underline contract as the course
+         rows above, so long titles do not render heavy underlines. */
+      .your-application-row .course-link,
+      .your-application-row .course-link:hover {
+        text-decoration: none;
+      }
+
+      .your-course-row .mono-note {
         margin: 0;
+      }
+
+      /* The pill and its metadata share one row: the text wraps inside its
+         own measure instead of sliding tightly under the pill on a phone. */
+      .your-application-row .mono-note {
+        align-items: flex-start;
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-2);
+        margin: 0;
+      }
+
+      .your-application-row .status-pill {
+        flex: none;
+        margin: 0;
+      }
+
+      .your-application-meta {
+        min-width: 0;
       }
 
       /* Applications under review or refused: listed in the member's course
