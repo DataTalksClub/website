@@ -105,6 +105,7 @@ class VariantViewTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response["Content-Type"], "image/webp")
+        self.assertIn("public", response["Cache-Control"])
         self.assertIn("max-age=31536000", response["Cache-Control"])
         self.assertIn("immutable", response["Cache-Control"])
         self.assertEqual(Image.open(io.BytesIO(response.content)).size, (800, 450))

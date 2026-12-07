@@ -38,6 +38,8 @@ _PUBLIC_HTML_CLASSES = frozenset({EDITORIAL_DETAIL, PUBLIC_HUB_FEED, PUBLIC_CATA
 _EDGE_TTL_SECONDS = 60
 _STALE_WHILE_REVALIDATE_SECONDS = 300
 _STALE_IF_ERROR_SECONDS = 86400
+_IMAGE_EDGE_TTL_SECONDS = 86400
+_IMAGE_STALE_WHILE_REVALIDATE_SECONDS = 604800
 
 
 def _matched_view(request):
@@ -122,7 +124,7 @@ def _enable_public_edge_cache(request, response, view):
     content_type = response.get("Content-Type", "").partition(";")[0].strip().lower()
     public_html = cache_class in _PUBLIC_HTML_CLASSES and content_type == "text/html"
     public_image = cache_class == STABLE_RELEASE_ASSET and content_type.startswith("image/")
-    if public_html or public_image:
+    if public_html:
         if "max-age" not in directives:
             patch_cache_control(response, max_age=0)
         patch_cache_control(
@@ -135,6 +137,16 @@ def _enable_public_edge_cache(request, response, view):
         # Standard downstream caches also need to separate authenticated
         # viewers. CloudFront does so before lookup in its viewer policy.
         patch_vary_headers(response, ("Cookie", "Authorization"))
+    elif public_image:
+        if "max-age" not in directives:
+            patch_cache_control(response, max_age=_IMAGE_EDGE_TTL_SECONDS)
+        patch_cache_control(
+            response,
+            public=True,
+            s_maxage=_IMAGE_EDGE_TTL_SECONDS,
+            stale_while_revalidate=_IMAGE_STALE_WHILE_REVALIDATE_SECONDS,
+            stale_if_error=_STALE_IF_ERROR_SECONDS,
+        )
 
 
 class ApexCutoverMiddleware:

@@ -36,11 +36,11 @@ VARIANT_WIDTHS = (480, 800, 1200, 1600)
 VARIANT_CONTENT_TYPES = frozenset({"image/png", "image/jpeg"})
 DIGEST_LENGTH = 12
 WEBP_QUALITY = 82
-#: Variants are content-addressed, so the browser may keep them for a year.
-VARIANT_CACHE_CONTROL = "max-age=31536000, immutable"
+#: Variants are content-addressed, so the browser and edge may keep them for a year.
+VARIANT_CACHE_CONTROL = "public, max-age=31536000, immutable"
 URL_PREFIX = "/images/_w/"
 #: Encoded variants kept per process (a 1600w screenshot is ~100 KB).
-CACHE_ENTRIES = 16
+CACHE_ENTRIES = 128
 
 _cache: OrderedDict[tuple[str, int], bytes] = OrderedDict()
 _cache_lock = threading.Lock()

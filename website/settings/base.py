@@ -445,6 +445,8 @@ USE_TZ = True
 
 STATIC_URL = "/static/"
 STATIC_ROOT = Path(os.getenv("DTC_STATIC_ROOT") or (BASE_DIR / "staticfiles"))
+WHITENOISE_ROOT = BASE_DIR / "core" / "root_static"
+WHITENOISE_MAX_AGE = 86400
 # Managed shared-curriculum assets are written through the default storage by
 # the schema-2 importer.  Production points MEDIA_ROOT at a durable,
 # non-source location via the environment; the default keeps developer bytes

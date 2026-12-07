@@ -242,9 +242,33 @@ class ApexCutoverTests(TestCase):
             response = HttpResponse(b"", content_type=content_type)
             result = ApexCutoverMiddleware(Mock(return_value=response))(request)
             cache_control = result.get("Cache-Control", "")
-            self.assertEqual("s-maxage=60" in cache_control, expected)
-            self.assertEqual("stale-while-revalidate=300" in cache_control, expected)
+            self.assertEqual("max-age=86400" in cache_control, expected)
+            self.assertEqual("s-maxage=86400" in cache_control, expected)
+            self.assertEqual("stale-while-revalidate=604800" in cache_control, expected)
             self.assertEqual("stale-if-error=86400" in cache_control, expected)
+            self.assertNotIn("Cookie", result.get("Vary", ""))
+
+    def test_root_favicon_assets_served_by_whitenoise_with_public_day_ttl(self):
+        with override_settings(
+            MIDDLEWARE=[
+                "website.cutover.ApexCutoverMiddleware",
+                "core.middleware.ResponsePolicyMiddleware",
+                "whitenoise.middleware.WhiteNoiseMiddleware",
+            ]
+        ):
+            for path, content_type_prefix in (
+                ("/favicon.ico", "image/"),
+                ("/favicon-32x32.png", "image/png"),
+                ("/apple-touch-icon.png", "image/png"),
+                ("/apple-touch-icon-precomposed.png", "image/png"),
+            ):
+                with self.subTest(path=path):
+                    response = self.get(path)
+                    self.assertEqual(response.status_code, 200)
+                    self.assertTrue(response["Content-Type"].startswith(content_type_prefix))
+                    cache_control = response.get("Cache-Control", "")
+                    self.assertIn("public", cache_control)
+                    self.assertIn("max-age=86400", cache_control)
 
     def test_immutable_image_keeps_its_long_edge_ttl(self):
         """A digest-named image (social card) is cached a year at the edge too."""
