@@ -1,4 +1,7 @@
+from urllib.parse import urlsplit
+
 from django import template
+from django.template import Context
 from django.utils.html import format_html
 from django.utils.safestring import SafeString
 
@@ -20,12 +23,21 @@ def canonical_link(value: object) -> SafeString:
 DEFAULT_SOCIAL_IMAGE_PATH = "/wiki/assets/og-default.png"
 
 
-def social_image_url(value: object) -> str:
-    """An absolute https link-preview image URL; the branded default when empty."""
+def _origin(canonical_url: object) -> str:
+    """The site origin, read off the page's own canonical URL (no settings read)."""
 
+    parts = urlsplit(str(canonical_url or ""))
+    if parts.scheme in {"http", "https"} and parts.netloc:
+        return f"{parts.scheme}://{parts.netloc}"
     from core.runtime_config import get_str_setting
 
-    origin = get_str_setting("site.origin.canonical").rstrip("/")
+    return get_str_setting("site.origin.canonical").rstrip("/")
+
+
+def social_image_url(value: object, canonical_url: object = "") -> str:
+    """An absolute https link-preview image URL; the branded default when empty."""
+
+    origin = _origin(canonical_url)
     text = str(value or "").strip()
     if not text:
         text = DEFAULT_SOCIAL_IMAGE_PATH
@@ -34,8 +46,10 @@ def social_image_url(value: object) -> str:
     return text
 
 
-@register.simple_tag
-def social_image(value: object = "", alt: str = "", width: int = 0, height: int = 0) -> SafeString:
+@register.simple_tag(takes_context=True)
+def social_image(
+    context: Context, value: object = "", alt: str = "", width: int = 0, height: int = 0
+) -> SafeString:
     """The link-preview image tags every public page carries.
 
     Emits ``twitter:card=summary_large_image``, ``og:image`` and
@@ -43,7 +57,7 @@ def social_image(value: object = "", alt: str = "", width: int = 0, height: int 
     default, so no public page is ever without a preview image.
     """
 
-    url = social_image_url(value)
+    url = social_image_url(value, context.get("canonical_url"))
     parts = [
         SafeString('<meta name="twitter:card" content="summary_large_image">'),
         format_html('<meta property="og:image" content="{}">', url),

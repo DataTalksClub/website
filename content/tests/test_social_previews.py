@@ -7,6 +7,7 @@ import re
 from unittest.mock import patch
 
 from community_base.events.models import Event
+from django.template import Context
 from django.test import TestCase
 from PIL import Image
 
@@ -35,7 +36,7 @@ class SocialCardTests(TestCase):
 
 class SocialImageTagTests(TestCase):
     def test_empty_value_uses_the_branded_default(self) -> None:
-        html = str(social_image(""))
+        html = str(social_image(Context({"canonical_url": "https://datatalks.club/x"}), ""))
         self.assertIn('content="summary_large_image"', html)
         self.assertIn(DEFAULT_SOCIAL_IMAGE_PATH, html)
         self.assertRegex(html, r'og:image" content="https://')
@@ -43,7 +44,13 @@ class SocialImageTagTests(TestCase):
         self.assertRegex(html, r'twitter:image" content="https://')
 
     def test_own_picture_is_kept_and_made_absolute(self) -> None:
-        html = str(social_image("/events/7/social.png", alt="A <talk>"))
+        html = str(
+            social_image(
+                {"canonical_url": "https://datatalks.club/x"},
+                "/events/7/social.png",
+                alt="A <talk>",
+            )
+        )
         self.assertIn("/events/7/social.png", html)
         self.assertNotIn(DEFAULT_SOCIAL_IMAGE_PATH, html)
         self.assertIn("A &lt;talk&gt;", html)
