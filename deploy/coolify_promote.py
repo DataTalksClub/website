@@ -230,21 +230,36 @@ def verify_rolling_guard(app: dict[str, Any]) -> None:
     """Enforce zero-downtime health-gated rolling settings before mutating production."""
 
     settings = app.get("settings") or {}
-    labels = base64.b64decode(app.get("custom_labels") or "").decode("utf-8", errors="replace")
-    if (
-        app.get("build_pack") != "dockerimage"
-        or app.get("ports_mappings")
-        or settings.get("is_consistent_container_name_enabled")
-        or settings.get("custom_internal_name")
-        or not app.get("health_check_enabled")
-        or ".loadbalancer.healthcheck.path=/ready" not in labels
-        or ".loadbalancer.healthcheck.port=8099" not in labels
-        or "dtc.rolling-web.application=" not in labels
-        or "/opt/coolify-healthcheck.py" not in str(app.get("health_check_command") or "")
-        or "/opt/rolling-launch.py" not in str(app.get("custom_docker_run_options") or "")
-    ):
+    raw_labels = str(app.get("custom_labels") or "")
+    try:
+        labels = base64.b64decode(raw_labels, validate=True).decode("utf-8", errors="replace")
+    except Exception:
+        labels = raw_labels
+    failures: list[str] = []
+    if app.get("build_pack") != "dockerimage":
+        failures.append(f"build_pack={app.get('build_pack')!r}")
+    if app.get("ports_mappings"):
+        failures.append(f"ports_mappings={app.get('ports_mappings')!r}")
+    if settings.get("is_consistent_container_name_enabled"):
+        failures.append("is_consistent_container_name_enabled=True")
+    if settings.get("custom_internal_name"):
+        failures.append(f"custom_internal_name={settings.get('custom_internal_name')!r}")
+    if not app.get("health_check_enabled"):
+        failures.append(f"health_check_enabled={app.get('health_check_enabled')!r}")
+    if ".loadbalancer.healthcheck.path=/ready" not in labels:
+        failures.append("missing_healthcheck_path_ready")
+    if ".loadbalancer.healthcheck.port=8099" not in labels:
+        failures.append("missing_healthcheck_port_8099")
+    if "dtc.rolling-web.application=" not in labels:
+        failures.append("missing_dtc_rolling_web_label")
+    if "/opt/coolify-healthcheck.py" not in str(app.get("health_check_command") or ""):
+        failures.append(f"health_check_command={app.get('health_check_command')!r}")
+    if "/opt/rolling-launch.py" not in str(app.get("custom_docker_run_options") or ""):
+        failures.append(f"custom_docker_run_options={app.get('custom_docker_run_options')!r}")
+    if failures:
         raise RuntimeError(
-            f"Coolify application {app.get('uuid')} failed zero-downtime rolling guard check"
+            f"Coolify application {app.get('uuid')} failed zero-downtime rolling guard check: "
+            + ", ".join(failures)
         )
 
 
