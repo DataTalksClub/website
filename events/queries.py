@@ -327,6 +327,7 @@ def _event_stamp() -> tuple[int, str]:
 
 _PUBLISHED_RECORDS_STAMP_CACHE: MonotonicTTLCache[str, tuple[tuple[int, str], ...]] = (
     MonotonicTTLCache(
+        invalidated_by_labels=frozenset({"courses.course"}),
         invalidated_by_apps=frozenset(
             {
                 "cb_events",
@@ -334,7 +335,6 @@ _PUBLISHED_RECORDS_STAMP_CACHE: MonotonicTTLCache[str, tuple[tuple[int, str], ..
                 "event_registrants",
                 "content",
                 "cb_content_sync",
-                "courses",
             }
         ),
     )

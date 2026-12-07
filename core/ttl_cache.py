@@ -67,14 +67,20 @@ class MonotonicTTLCache[K: Hashable, V]:
         )
 
 
-def invalidate_ttl_caches_for_model(sender: type[Model]) -> None:
-    """Clear every registered TTL cache that depends on ``sender``."""
+def invalidate_ttl_caches_for_model(sender: type[Model]) -> bool:
+    """Clear every registered TTL cache that depends on ``sender``.
+
+    Returns ``True`` when at least one cache matched ``sender``.
+    """
 
     with _registry_lock:
         caches = tuple(_registered_caches)
+    matched = False
     for cache in caches:
         if cache.matches_model(sender):
             cache.clear()
+            matched = True
+    return matched
 
 
 def clear_all_ttl_caches() -> None:

@@ -45,8 +45,8 @@ class CoreConfig(AppConfig):
 
         def _handle_ttl_cache_write(sender: type, using: str = "default", **kwargs: object) -> None:
             del kwargs
-            invalidate_ttl_caches_for_model(sender)
-            transaction.on_commit(lambda: invalidate_ttl_caches_for_model(sender), using=using)
+            if invalidate_ttl_caches_for_model(sender):
+                transaction.on_commit(lambda: invalidate_ttl_caches_for_model(sender), using=using)
 
         post_save.connect(
             _handle_ttl_cache_write,
