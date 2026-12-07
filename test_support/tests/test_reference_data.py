@@ -41,7 +41,7 @@ class ReferenceDataLoadOrderTests(SimpleTestCase):
             patch.object(DatabaseCreation, "create_test_db", side_effect=create),
             patch("test_support.django_runner.load_reviewed_reference_data", side_effect=load),
         ):
-            name = creation.create_test_db(verbosity=0)
+            name = creation.create_test_db(verbosity=0, serialize=False)
 
         self.assertEqual(name, "test-database")
         self.assertEqual(order, ["create", "load"])

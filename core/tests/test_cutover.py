@@ -272,8 +272,8 @@ class ApexCutoverTests(TestCase):
         real = page_cache.cached_response
         hits = []
 
-        def recording(key):
-            response = real(key)
+        def recording(key, *args, **kwargs):
+            response = real(key, *args, **kwargs)
             hits.append(response is not None)
             return response
 
