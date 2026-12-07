@@ -222,12 +222,13 @@ class _EventIndex:
             ]
             candidates = tagged or sorted(shared.values(), key=lambda e: str(e["starts_at"]))
             return candidates[0], LINK_RECORDING
-        for event, link in (
+        hints: tuple[tuple[dict[str, Any] | None, int], ...] = (
             (self.by_number.get((record["season"], record["episode"])), LINK_TAG),
             (self.by_title.get(str(record.get("title", "")).strip().casefold()), LINK_TITLE),
-        ):
-            if event is not None and event_episode_conflict(event, record) is None:
-                return event, link
+        )
+        for hinted, link in hints:
+            if hinted is not None and event_episode_conflict(hinted, record) is None:
+                return hinted, link
         return None
 
     def match(self, record: dict[str, Any]) -> dict[str, Any] | None:
