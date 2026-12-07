@@ -8,6 +8,7 @@ from accounts.views.continuity import explicit_reauthentication
 from accounts.views.impersonation import admin_impersonation_exit
 from cadmin.legacy_urls import legacy_course_list_redirect
 from content import public_views, review_views
+from content.phase1_301_redirects import PHASE1_301_REDIRECTS
 from content.feeds import site_feed
 from content_sync import ci_trigger as content_sync_ci_trigger
 from core import views as core_views
@@ -55,6 +56,15 @@ namespaced_course_patterns.append(
 urlpatterns = [
     path("community/slack/", include("slack_access.urls")),
     path("academy/", include("academy.urls")),
+    *(
+        path(
+            source_path.lstrip("/"),
+            public_views.permanent_public_redirect,
+            {"target": target_path},
+            name=f"phase1-301-{idx}",
+        )
+        for idx, (source_path, target_path) in enumerate(PHASE1_301_REDIRECTS, start=1)
+    ),
     path(
         "surveys/",
         public_views.permanent_public_redirect,

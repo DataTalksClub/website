@@ -13,7 +13,7 @@ from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
 from unittest import mock
 
-from django.test import SimpleTestCase, TestCase
+from django.test import SimpleTestCase, TestCase, override_settings
 
 from content import legacy_redirects
 from content.legacy_redirects import (
@@ -328,3 +328,22 @@ class PatternRuleTests(SimpleTestCase):
         # Two episodes stem alike: ambiguous, so no redirect.
         self.assertIsNone(podcast_title_target("scale-ml", paths))
         self.assertIsNone(podcast_title_target("build-another-team", paths))
+
+
+class Phase1DeadUrlRedirectsTests(TestCase):
+    @override_settings(
+        ALLOWED_HOSTS=["datatalks.club", "testserver"],
+        APEX_CUTOVER_ENABLED=True,
+    )
+    def test_all_54_dead_urls_redirect_in_one_hop_without_noindex(self) -> None:
+        from content.phase1_301_redirects import PHASE1_301_REDIRECTS
+
+        self.assertEqual(len(PHASE1_301_REDIRECTS), 54)
+        for source_path, expected_target in PHASE1_301_REDIRECTS:
+            with self.subTest(source_path=source_path):
+                response = self.client.get(
+                    source_path, HTTP_HOST="datatalks.club", secure=True
+                )
+                self.assertEqual(response.status_code, 301)
+                self.assertEqual(response["Location"], expected_target)
+                self.assertNotIn("X-Robots-Tag", response)
