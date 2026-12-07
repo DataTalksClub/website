@@ -33,7 +33,7 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_safe
 
 from core.breadcrumbs import Trail, trail
-from core.cache_policy import PUBLIC_SHORT_CACHE_CONTROL
+from core.cache_policy import PUBLIC_SHORT_CACHE_CONTROL, request_query_keys
 from core.home_content import wiki_graph as home_wiki_graph
 from core.runtime_config import get_str_setting
 from core.schema_ids import ALEXEY_PATH, alexey_person_fields
@@ -1701,6 +1701,19 @@ def _start_seconds(request: HttpRequest) -> int | None:
     return int(raw) if re.fullmatch(r"[0-9]{1,6}", raw) else None
 
 
+#: The only reviewed query selector on the podcast pages: ``?t=`` changes just
+#: the player's start offset, so a cued render stays shareable (keyed by the
+#: exact query, as the page cache does).  Any other query keeps the response
+#: out of every shared store.
+_PLAYER_QUERY_KEYS = frozenset({"t"})
+
+
+def _player_query_is_shareable(request: HttpRequest) -> bool:
+    """Whether this episode/transcript request's query may be cached."""
+
+    return request_query_keys(request.META.get("QUERY_STRING", "")) <= _PLAYER_QUERY_KEYS
+
+
 def _player_context(record: dict, episode_page, start_seconds: int | None) -> dict:
     """What `public/_podcast_player.html` reads, for the episode and its transcript page."""
 
@@ -1863,7 +1876,7 @@ def _render_podcast_detail(request: HttpRequest, episode: dict) -> HttpResponse:
         },
     )
     response["Cache-Control"] = (
-        "no-store, max-age=0" if request.META.get("QUERY_STRING", "") else "max-age=0"
+        "max-age=0" if _player_query_is_shareable(request) else "no-store, max-age=0"
     )
     return response
 
@@ -1960,7 +1973,7 @@ def podcast_transcript(
         },
     )
     response["Cache-Control"] = (
-        "no-store, max-age=0" if request.META.get("QUERY_STRING", "") else "max-age=0"
+        "max-age=0" if _player_query_is_shareable(request) else "no-store, max-age=0"
     )
     return response
 

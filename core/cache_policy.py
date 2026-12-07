@@ -77,6 +77,12 @@ QUERY_ALLOWLISTS: dict[str, frozenset[str]] = {
     # itself rejects every other combination.
     "content.public_views.events": frozenset({"filter"}),
     "content.public_views.events_past": frozenset({"page"}),
+    # `?t=` cues the episode/transcript player at that second (timestamp links on
+    # every transcript page); it changes only the player's start offset, so it is
+    # the one reviewed query selector on the podcast pages.  Any other query
+    # stays uncacheable (the canonical path is the whole contract otherwise).
+    "content.public_views.podcast_detail": frozenset({"t"}),
+    "content.public_views.podcast_transcript": frozenset({"t"}),
     # The site-wide project gallery shares its pagination only; course,
     # cohort, assignment and sort filters stay private (spec 02: arbitrary
     # filters are not cached).

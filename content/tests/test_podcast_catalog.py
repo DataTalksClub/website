@@ -971,6 +971,12 @@ class PodcastEpisodeParityTests(TestCase):
         response = self.client.get(record["public_path"] + "?utm_source=test")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.headers["Cache-Control"], "no-store, max-age=0")
+        cued = self.client.get(record["public_path"] + "?t=95")
+        self.assertEqual(cued.status_code, 200)
+        self.assertEqual(cued.headers["Cache-Control"], "max-age=0")
+        mixed = self.client.get(record["public_path"] + "?t=95&utm_source=test")
+        self.assertEqual(mixed.status_code, 200)
+        self.assertEqual(mixed.headers["Cache-Control"], "no-store, max-age=0")
         post = self.client.post(record["public_path"])
         self.assertEqual(post.status_code, 405)
         self.assertEqual(post.headers["Allow"], "GET, HEAD")
@@ -1053,7 +1059,8 @@ class PodcastEpisodeParityTests(TestCase):
         cued_body = cued.content.decode()
         self.assertIn('data-start="95"', cued_body)
         self.assertIn(f'href="{view.video.watch_url}&amp;t=95"', cued_body)
-        self.assertEqual(cued.headers["Cache-Control"], "no-store, max-age=0")
+        # ``?t=`` is the reviewed player selector: cued renders stay shareable.
+        self.assertEqual(cued.headers["Cache-Control"], "max-age=0")
         self.assertIn('data-start=""', junk.content.decode())
 
     def test_player_controls_are_revealed_by_script_only(self) -> None:

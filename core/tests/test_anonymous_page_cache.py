@@ -173,6 +173,41 @@ class AnonymousPageCacheTests(TestCase):
             self.assertEqual(response.status_code, 200)
             self.assertNotIn("X-Page-Cache", response.headers)
 
+    def test_player_cue_query_hits_but_marketing_query_bypasses(self) -> None:
+        """``?t=`` timestamp links (intake 46b3f9a6) stay shareable; other queries bypass."""
+
+        podcasts = catalogue.podcasts()
+        self.assertTrue(podcasts)
+        episode_path = podcasts[0]["public_path"]
+        transcript_path = next(
+            (
+                f"{episode['public_path']}/transcript"
+                for episode in podcasts
+                if episode.get("has_transcript") or "transcript" in episode
+            ),
+            None,
+        )
+        cued_paths = [f"{episode_path}?t=95"]
+        if transcript_path is not None:
+            probe = self.client.get(transcript_path)
+            if probe.status_code == 200:
+                cued_paths.append(f"{transcript_path}?t=95")
+        self.assertTrue(cued_paths)
+        for path in cued_paths:
+            with self.subTest(path=path):
+                first = self.client.get(path)
+                self.assertEqual(first.status_code, 200, path)
+                self.assertNotIn("X-Page-Cache", first.headers, path)
+                second = self.client.get(path)
+                self.assertEqual(second.headers.get("X-Page-Cache"), "HIT", path)
+                self.assertEqual(second.content, first.content, path)
+        for path in (f"{episode_path}?utm_source=test",):
+            with self.subTest(path=path):
+                for _ in range(2):
+                    response = self.client.get(path)
+                    self.assertEqual(response.status_code, 200, path)
+                    self.assertNotIn("X-Page-Cache", response.headers, path)
+
     def test_uncacheable_statuses_are_never_stored(self) -> None:
         response = self.client.get("/no-such-page-here")
         self.assertEqual(response.status_code, 404)
