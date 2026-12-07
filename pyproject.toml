@@ -266,6 +266,7 @@ module = [
     "courses.tests.test_homework_submission_learning_public_markup",
     "courses.tests.test_mailchimp_course_tag_import",
     "scripts.prod.import_historical_course_registrations",
+    "scripts.prod.fix_event_episode_links",
     "courses.tests.test_registration_email_verification",
     "scripts.build_eventbrite_descriptions",
     "scripts.build_luma_event_identities",

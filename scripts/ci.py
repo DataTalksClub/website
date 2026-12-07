@@ -470,6 +470,8 @@ PRODUCTION_IMPORT_PYTHON: Final = (
     "courses/services/historical_registration_import.py",
     "courses/tests/test_historical_registration_import.py",
     "scripts/prod/import_historical_course_registrations.py",
+    # Event-episode link batch repair script.
+    "scripts/prod/fix_event_episode_links.py",
 )
 TYPECHECK_PATHS: Final = (
     "slack_access",
