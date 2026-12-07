@@ -1,0 +1,140 @@
+name: Promote Website Prod Coolify (Same Digest)
+
+# Instant zero-rebuild, zero-retest production promotion of a certified green
+# GHCR image digest already proven on dev and passed by parallel core-backend +
+# core-playwright gates (AC15, AC16, AC17, AC19).
+#
+# Runs automatically when `Deploy Website Coolify (Contabo)` certifies a new
+# green release on `main` (unless `vars.PROD_PIN_VERSION` is set), and on demand
+# via `workflow_dispatch` for instant manual promote or rollback to any earlier
+# certified `YYYYMMDD-HHMMSS-<7sha>` version.
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_run:
+    workflows: ["Deploy Website Coolify (Contabo)"]
+    branches: [main]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      target_version:
+        description: >-
+          Certified version (YYYYMMDD-HHMMSS-<7sha>) or SHA to promote/roll back
+          to. Leave empty to promote the newest certified green release on main.
+        required: false
+        default: ""
+        type: string
+      ignore_pin:
+        description: Override an active PROD_PIN_VERSION variable for this manual promotion/rollback
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+  actions: read
+  issues: write
+
+jobs:
+  lag-guard:
+    name: Verify Prod Does Not Lag Newest Green (>15m)
+    if: github.event_name == 'schedule'
+    runs-on: [self-hosted, contabo]
+    timeout-minutes: 5
+    concurrency:
+      group: website-coolify-prod-lag
+      cancel-in-progress: true
+    environment: coolify-staging
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Check production lag against newest certified green release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROD_PIN_VERSION: ${{ vars.PROD_PIN_VERSION }}
+          RELAY_OPS_ALERT_API_KEY: ${{ secrets.RELAY_OPS_ALERT_API_KEY }}
+        run: |
+          python3 -m deploy.coolify_promote check-lag \
+            --repository "$GITHUB_REPOSITORY" \
+            --max-lag-minutes 15
+
+  promote:
+    name: Promote Certified Image Digest to Production
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_branch == 'main')
+    runs-on: [self-hosted, contabo]
+    timeout-minutes: 10
+    concurrency:
+      group: website-coolify-prod-env
+      cancel-in-progress: false
+    environment: coolify-staging
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 50
+
+      - name: Check the Coolify API token
+        env:
+          COOLIFY_URL: ${{ secrets.COOLIFY_URL }}
+          COOLIFY_TOKEN: ${{ secrets.COOLIFY_TOKEN }}
+        run: python3 -m deploy.coolify_token check
+
+      - name: Promote exact certified GHCR digest to Coolify production
+        env:
+          COOLIFY_URL: ${{ secrets.COOLIFY_URL }}
+          COOLIFY_TOKEN: ${{ secrets.COOLIFY_TOKEN }}
+          PROD_PIN_VERSION: ${{ vars.PROD_PIN_VERSION }}
+          GH_TOKEN: ${{ github.token }}
+          TARGET_VERSION: ${{ inputs.target_version }}
+          IGNORE_PIN: ${{ inputs.ignore_pin }}
+        run: |
+          set -euo pipefail
+          extra_args=()
+          if [[ -n "${TARGET_VERSION:-}" ]]; then
+            extra_args+=(--target-version "$TARGET_VERSION")
+          fi
+          if [[ "${IGNORE_PIN:-false}" == "true" ]]; then
+            extra_args+=(--ignore-pin)
+          fi
+          result="$(python3 -m deploy.coolify_promote promote-prod \
+            --repository "$GITHUB_REPOSITORY" \
+            "${extra_args[@]}")"
+          echo "$result"
+          status="$(jq -er '.status' <<< "$result")"
+          if [[ "$status" == "promoted" ]]; then
+            ver="$(jq -er '.version' <<< "$result")"
+            sha="$(jq -er '.source_sha' <<< "$result")"
+            dev_dig="$(jq -er '.dev_image_digest' <<< "$result")"
+            prod_dig="$(jq -er '.prod_image_digest' <<< "$result")"
+            eq="$(jq -er '.digest_equal' <<< "$result")"
+            secs="$(jq -er '.promote_seconds' <<< "$result")"
+            {
+              echo "### Production Digest Promotion"
+              echo "- **Version:** \`${ver}\`"
+              echo "- **Source SHA:** \`${sha}\`"
+              echo "- **Dev Digest:** \`${dev_dig}\`"
+              echo "- **Prod Digest:** \`${prod_dig}\`"
+              echo "- **Digest Equal:** \`${eq}\`"
+              echo "- **Promote Duration:** \`${secs}s\`"
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Promotion skipped/noop: $result" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Alert dev@ immediately if production promotion failed
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELAY_OPS_ALERT_API_KEY: ${{ secrets.RELAY_OPS_ALERT_API_KEY }}
+        run: |
+          python3 -m ci.heavy_failure_alert \
+            --repository "$GITHUB_REPOSITORY" \
+            --sha "$GITHUB_SHA" \
+            --run-id "$GITHUB_RUN_ID" \
+            --issue-title "[CI] Production deploy lagging newest certified green release" \
+            --status failure \
+            --require-email \
+            --failed-job "promote-prod"

@@ -85,37 +85,35 @@ def test_dev_publish_depends_on_the_ci_verdict_gate() -> None:
     assert "--timeout-seconds" in script
 
 
-def test_coolify_staging_requires_full_ci_and_scopes_package_write() -> None:
+def test_coolify_staging_runs_parallel_core_gates_before_certifying_digest() -> None:
     coolify = workflow("deploy-coolify.yml")
     jobs = coolify["jobs"]
-    build = jobs["build-and-push"]
     deploy = jobs["deploy"]
+    certify = jobs["certify-release"]
 
-    assert build["permissions"].get("packages") == "write"
-    assert deploy["permissions"].get("packages") is None
-    verdict = jobs["ci-verdict"]
-    assert verdict["permissions"].get("actions") == "read"
-    gate = run_step(verdict, "Require the full CI verdict for this source SHA")
-    assert gate["env"]["GH_TOKEN"] == "${{ github.token }}"
-    assert "deploy.ci_verdict require" in gate["run"]
-    assert "--workflow ci.yml" in gate["run"]
-    assert '--repository "$GITHUB_REPOSITORY"' in gate["run"]
-    assert '--sha "$GITHUB_SHA"' in gate["run"]
-    assert "--timeout-seconds" in gate["run"]
-    # Only a cancel that main has moved past is skipped, and only green deploys.
-    assert "--superseded-on main" in gate["run"]
-    assert '--verdict-output "$GITHUB_OUTPUT"' in gate["run"]
-    assert verdict["outputs"]["verdict"] == "${{ steps.verdict.outputs.verdict }}"
-    assert gate["id"] == "verdict"
-    assert set(deploy["needs"]) == {"build-and-push", "ci-verdict"}
-    assert deploy["if"] == "needs.ci-verdict.outputs.verdict == 'green'"
-    # A docs-only head must still get its own run, or a superseded code SHA
-    # before it would leave staging behind.
+    assert deploy["permissions"].get("packages") == "write"
+    assert certify["permissions"].get("packages") is None
+    assert set(certify["needs"]) == {
+        "deploy",
+        "test",
+        "core-django",
+        "core-postgres",
+        "core-playwright",
+    }
+    # Parallel core backend and Playwright gates must start at t=0 without waiting on deploy.
+    for parallel_gate in ("test", "core-django", "core-postgres", "core-playwright"):
+        assert jobs[parallel_gate].get("needs") is None
+
+    # A docs-only head must still get its own run so staging and certified digests move forward.
     assert "*.md" not in coolify["on"]["push"].get("paths-ignore", [])
 
     deploy_run = runs(deploy)
     assert "COOLIFY_WEBSITE_SERVICE_UUID" not in deploy_run
     assert "deploy/prod" not in deploy_run
+
+    prod_promote = workflow("deploy-coolify-prod.yml")
+    assert "Deploy Website Coolify (Contabo)" in (prod_promote["on"]["workflow_run"]["workflows"])
+    assert "deploy.coolify_promote promote-prod" in runs(prod_promote["jobs"]["promote"])
 
 
 def test_retired_aws_prod_workflow_stays_disabled_and_keeps_its_ci_gate() -> None:

@@ -1,9 +1,8 @@
-# Coolify supplies SOURCE_COMMIT and the same runtime .env to both services.
+# Coolify supplies VERSION, SOURCE_SHA, IMAGE_DIGEST and the runtime .env to both services.
+# Built once in CI and pushed to GHCR; never rebuilt on the Coolify host (AC14, AC15).
 x-website: &website
-  image: dtc-website:${SOURCE_COMMIT:?Set the immutable source revision}
-  build:
-    context: .
-    dockerfile: Dockerfile
+  image: ghcr.io/datatalksclub/website:${VERSION:?Set the immutable release version}@${IMAGE_DIGEST:?Set the immutable sha256 image digest}
+  pull_policy: missing
   restart: unless-stopped
   env_file: .env
   networks: [coolify]
@@ -30,9 +29,6 @@ services:
       timeout: 10s
       retries: 5
       start_period: 90s
-      # Probe every 2 s while starting: Traefik routes only to a healthy
-      # container, so the 30 s interval alone kept a ready replacement out
-      # of rotation for up to 30 s after boot.
       start_interval: 2s
   worker:
     <<: *website

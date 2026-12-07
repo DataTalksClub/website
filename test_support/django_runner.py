@@ -10,6 +10,7 @@ from typing import Any
 from django.conf import settings
 from django.db import connections
 from django.db.backends.sqlite3.creation import DatabaseCreation
+from django.test import utils as django_test_utils
 from django.test.runner import (
     DiscoverRunner,
     ParallelTestSuite,
@@ -17,7 +18,6 @@ from django.test.runner import (
     RemoteTestRunner,
     partition_suite_by_case,
 )
-from django.test.utils import iter_test_cases
 
 from .email_backend import SYNTHETIC_EMAIL_BACKEND, reset_capture_mailbox
 from .network import NetworkGuard
@@ -127,20 +127,20 @@ class IsolatedSQLiteCreation(DatabaseCreation):
         template_path = Path(raw_template) if raw_template else None
 
         if template_path is not None and _is_valid_template_sqlite(template_path):
-            test_database_name = self._get_test_db_name()
+            test_database_name = str(self._get_test_db_name())  # type: ignore[attr-defined]
             if verbosity >= 1:
-                print(
-                    f"Restoring isolated test database from cached template {template_path}..."
-                )
+                print(f"Restoring isolated test database from cached template {template_path}...")
             self.connection.close()
             self.connection.settings_dict["NAME"] = test_database_name
-            target_path = Path(str(test_database_name))
+            target_path = Path(test_database_name)
             target_path.unlink(missing_ok=True)
             _sqlite_backup_copy(template_path, target_path)
             self.connection.ensure_connection()
             if serialize:
-                self.connection._test_serialized_contents = self.serialize_db_to_string()
-            return str(test_database_name)
+                self.connection._test_serialized_contents = (  # type: ignore[attr-defined]
+                    self.serialize_db_to_string()
+                )
+            return test_database_name
 
         # Pass serialize=False to super() so reference data is included before
         # any serialized_rollback snapshot is captured below.
@@ -152,7 +152,9 @@ class IsolatedSQLiteCreation(DatabaseCreation):
         )
         load_reviewed_reference_data()
         if serialize:
-            self.connection._test_serialized_contents = self.serialize_db_to_string()
+            self.connection._test_serialized_contents = (  # type: ignore[attr-defined]
+                self.serialize_db_to_string()
+            )
         if template_path is not None:
             self.connection.close()
             _save_template_atomic(Path(str(name)), template_path)
@@ -215,13 +217,12 @@ class IsolatedDiscoverRunner(DiscoverRunner):
         if shard is None:
             return suite
         index, count = shard
-        all_cases = list(iter_test_cases(suite))
-        kept_cases = [
-            test for test in all_cases if shard_for_test_id(test.id(), count) == index
-        ]
+        all_cases = list(django_test_utils.iter_test_cases(suite))  # type: ignore[attr-defined]
+        kept_cases = [test for test in all_cases if shard_for_test_id(test.id(), count) == index]
         self.log(
             f"Test sharding active: shard {index}/{count} selected "
-            f"{len(kept_cases)} of {len(all_cases)} test(s)."
+            f"{len(kept_cases)} of {len(all_cases)} test(s).",
+            level=1,
         )
         kept: Any = self.test_suite(kept_cases)
         if self.parallel > 1:
@@ -229,7 +230,8 @@ class IsolatedDiscoverRunner(DiscoverRunner):
             processes = min(self.parallel, len(subsuites))
             self.parallel = processes
             if processes > 1:
-                kept = self.parallel_test_suite(
+                parallel_cls: Any = self.parallel_test_suite
+                kept = parallel_cls(
                     subsuites,
                     processes,
                     self.failfast,

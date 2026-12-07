@@ -1,0 +1,366 @@
+"""Scheduled heavy-suite failure & deploy-lag alerting to dev@dtcdev.click (AC4, AC19).
+
+Delivers immediate email alerts to ``dev@dtcdev.click`` using the repository's
+Relay ``ops-alert`` transactional template (``RELAY_OPS_ALERT_API_KEY``), with
+direct ``msmtp -a alerts`` fallback on Contabo/Hetzner hosts when Relay is
+unreachable, and maintains a single deduplicated GitHub tracking issue so heavy
+regressions never go unnoticed or spam duplicate tickets.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import urllib.error
+import urllib.request
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+OPS_ALERT_RECIPIENT = "dev@dtcdev.click"
+OPS_ALERT_SENDER = "DTC Alerts <alerts@dtcdev.click>"
+DEFAULT_RELAY_BASE_URL = "https://relay.datatalks.club"
+DEFAULT_ISSUE_TITLE = "[CI] Scheduled heavy regression suite failing"
+OPS_TEMPLATE_KEY = "ops-alert"
+
+
+@dataclass(frozen=True)
+class EmailResult:
+    delivered: bool
+    transport: str
+    detail: str
+
+
+def validate_ops_recipient(recipient: str) -> str:
+    cleaned = recipient.strip().lower()
+    if cleaned != OPS_ALERT_RECIPIENT:
+        raise ValueError(
+            f"Scheduled CI alerts must target {OPS_ALERT_RECIPIENT!r}, got {recipient!r}"
+        )
+    return cleaned
+
+
+def send_via_relay(
+    *,
+    alert_kind: str,
+    alert_summary: str,
+    idempotency_key: str,
+    recipient: str = OPS_ALERT_RECIPIENT,
+    relay_base_url: str = DEFAULT_RELAY_BASE_URL,
+    api_key: str,
+    urlopen: Callable[..., Any] = urllib.request.urlopen,
+) -> EmailResult:
+    target = validate_ops_recipient(recipient)
+    if not api_key.strip():
+        return EmailResult(False, "relay", "missing_relay_ops_alert_api_key")
+    payload = {
+        "email": target,
+        "template_key": OPS_TEMPLATE_KEY,
+        "idempotency_key": idempotency_key[:200],
+        "context": {
+            "user_name": "DTC Ops",
+            "alert_kind": alert_kind,
+            "alert_summary": alert_summary,
+            "site_name": "DataTalks.Club",
+        },
+    }
+    req = urllib.request.Request(
+        f"{relay_base_url.rstrip('/')}/api/transactional/send",
+        data=json.dumps(payload).encode("utf-8"),
+        method="POST",
+        headers={
+            "Authorization": f"Bearer {api_key.strip()}",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        },
+    )
+    try:
+        with urlopen(req, timeout=20) as resp:
+            status = getattr(resp, "status", 202)
+            body = json.loads(resp.read().decode("utf-8") or "{}")
+    except urllib.error.HTTPError as exc:
+        return EmailResult(False, "relay", f"http_{exc.code}")
+    except (OSError, ValueError) as exc:
+        return EmailResult(False, "relay", type(exc).__name__)
+    if status not in (200, 202):
+        return EmailResult(False, "relay", f"unexpected_status_{status}")
+    msg_id = str((body.get("message") or {}).get("id", "accepted"))
+    return EmailResult(True, "relay", f"message_id={msg_id}")
+
+
+def send_via_msmtp(
+    *,
+    subject: str,
+    body: str,
+    recipient: str = OPS_ALERT_RECIPIENT,
+    ssh_host: str = "",
+    runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+) -> EmailResult:
+    target = validate_ops_recipient(recipient)
+    mime = f"To: {target}\nFrom: {OPS_ALERT_SENDER}\nSubject: {subject}\n\n{body}\n"
+    cmd = (
+        [
+            "ssh",
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "ConnectTimeout=10",
+            ssh_host,
+            "sudo",
+            "msmtp",
+            "-a",
+            "alerts",
+            target,
+        ]
+        if ssh_host
+        else ["sudo", "-n", "msmtp", "-a", "alerts", target]
+    )
+    try:
+        proc = runner(cmd, input=mime, text=True, capture_output=True, timeout=20, check=False)
+    except OSError as exc:
+        return EmailResult(False, "msmtp", type(exc).__name__)
+    if proc.returncode == 0:
+        return EmailResult(True, "msmtp", "sent")
+    return EmailResult(False, "msmtp", f"exit_{proc.returncode}")
+
+
+def deliver_ops_email(
+    *,
+    alert_kind: str,
+    subject: str,
+    summary: str,
+    idempotency_key: str,
+    recipient: str = OPS_ALERT_RECIPIENT,
+    relay_base_url: str | None = None,
+    api_key: str | None = None,
+    msmtp_ssh_host: str | None = None,
+    urlopen: Callable[..., Any] = urllib.request.urlopen,
+    runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+) -> EmailResult:
+    resolved_url = (
+        relay_base_url
+        if relay_base_url is not None
+        else os.environ.get("RELAY_BASE_URL", DEFAULT_RELAY_BASE_URL)
+    )
+    resolved_key = api_key if api_key is not None else os.environ.get("RELAY_OPS_ALERT_API_KEY", "")
+    if resolved_key.strip():
+        res = send_via_relay(
+            alert_kind=alert_kind,
+            alert_summary=summary,
+            idempotency_key=idempotency_key,
+            recipient=recipient,
+            relay_base_url=resolved_url,
+            api_key=resolved_key,
+            urlopen=urlopen,
+        )
+        if res.delivered:
+            return res
+    ssh_host = (
+        msmtp_ssh_host
+        if msmtp_ssh_host is not None
+        else os.environ.get("OPS_ALERT_MSMTP_SSH_HOST", "")
+    )
+    msmtp_res = send_via_msmtp(
+        subject=subject,
+        body=summary,
+        recipient=recipient,
+        ssh_host=ssh_host,
+        runner=runner,
+    )
+    if msmtp_res.delivered:
+        return msmtp_res
+    return EmailResult(
+        False,
+        "none",
+        f"relay_and_msmtp_unavailable ({msmtp_res.detail})",
+    )
+
+
+def sync_tracking_issue(
+    *,
+    repository: str,
+    failed: bool,
+    sha: str,
+    run_url: str,
+    failed_jobs: Sequence[str],
+    issue_title: str = DEFAULT_ISSUE_TITLE,
+    drill: bool = False,
+    gh_runner: Callable[[list[str]], str] | None = None,
+) -> str:
+    """Create/comment on the single deduplicated open issue on failure, or close on recovery."""
+
+    def _gh(args: list[str]) -> str:
+        if gh_runner is not None:
+            return gh_runner(args)
+        proc = subprocess.run(
+            ["gh", *args],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        return proc.stdout
+
+    raw_list = _gh(
+        [
+            "issue",
+            "list",
+            "--repo",
+            repository,
+            "--state",
+            "open",
+            "--search",
+            f'"{issue_title}" in:title',
+            "--json",
+            "number,title",
+        ]
+    )
+    issues = json.loads(raw_list or "[]")
+    existing_number: int | None = next(
+        (int(item["number"]) for item in issues if item.get("title") == issue_title),
+        None,
+    )
+
+    if failed:
+        jobs_md = "\n".join(f"- `{name}`" for name in failed_jobs) or "- `(unknown job)`"
+        drill_note = (
+            "\n> Note: triggered by deliberate failure verification drill.\n" if drill else ""
+        )
+        body = (
+            f"Scheduled heavy regression failed on `main`.\n{drill_note}\n"
+            f"- **Commit:** `{sha}`\n"
+            f"- **Run:** {run_url}\n\n"
+            f"### Failed jobs\n{jobs_md}\n"
+        )
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".md", delete=False) as tmp:
+            tmp.write(body)
+            body_path = Path(tmp.name)
+        try:
+            if existing_number is not None:
+                _gh(
+                    [
+                        "issue",
+                        "comment",
+                        str(existing_number),
+                        "--repo",
+                        repository,
+                        "--body-file",
+                        body_path.as_posix(),
+                    ]
+                )
+                return f"commented:{existing_number}"
+            created = _gh(
+                [
+                    "issue",
+                    "create",
+                    "--repo",
+                    repository,
+                    "--title",
+                    issue_title,
+                    "--body-file",
+                    body_path.as_posix(),
+                ]
+            ).strip()
+            return f"created:{created}"
+        finally:
+            body_path.unlink(missing_ok=True)
+
+    if existing_number is None:
+        return "noop:no_open_issue"
+    comment = f"Scheduled heavy regression recovered on `main`: {run_url}\nCommit: `{sha}`"
+    _gh(
+        [
+            "issue",
+            "close",
+            str(existing_number),
+            "--repo",
+            repository,
+            "--comment",
+            comment,
+        ]
+    )
+    return f"closed:{existing_number}"
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--repository", default=os.environ.get("GITHUB_REPOSITORY", "DataTalksClub/website")
+    )
+    parser.add_argument("--sha", default=os.environ.get("GITHUB_SHA", "unknown"))
+    parser.add_argument("--run-id", default=os.environ.get("GITHUB_RUN_ID", "0"))
+    parser.add_argument("--run-url", default="")
+    parser.add_argument("--status", choices=("failure", "success"), required=True)
+    parser.add_argument("--failed-job", action="append", default=[])
+    parser.add_argument(
+        "--drill", action="store_true", help="Mark alert as deliberate verification drill."
+    )
+    parser.add_argument(
+        "--issue-title",
+        default=DEFAULT_ISSUE_TITLE,
+        help="Title of the deduplicated GitHub tracking issue.",
+    )
+    parser.add_argument("--skip-issue", action="store_true")
+    parser.add_argument("--require-email", action="store_true")
+    args = parser.parse_args(argv)
+
+    run_url = args.run_url or f"https://github.com/{args.repository}/actions/runs/{args.run_id}"
+    failed = args.status == "failure"
+    issue_action = "skipped"
+    if not args.skip_issue:
+        issue_action = sync_tracking_issue(
+            repository=args.repository,
+            failed=failed,
+            sha=args.sha,
+            run_url=run_url,
+            failed_jobs=args.failed_job,
+            issue_title=args.issue_title,
+            drill=args.drill,
+        )
+
+    if not failed:
+        print(json.dumps({"status": "recovered", "issue": issue_action}))
+        return 0
+
+    kind_prefix = "scheduled_heavy_drill" if args.drill else "scheduled_heavy_failure"
+    jobs_csv = ", ".join(args.failed_job) if args.failed_job else "heavy-suite"
+    timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    summary = (
+        f"Workflow: Scheduled Heavy Regression ({'DRILL' if args.drill else 'FAILURE'})\n"
+        f"Repository: {args.repository}\n"
+        f"Commit: {args.sha}\n"
+        f"Failed jobs: {jobs_csv}\n"
+        f"Run: {run_url}\n"
+        f"Tracking issue: {issue_action}"
+    )
+    subject = f"[DTC website CI] {kind_prefix} on {args.sha[:8]} ({jobs_csv})"
+    email_res = deliver_ops_email(
+        alert_kind=kind_prefix,
+        subject=subject,
+        summary=summary,
+        idempotency_key=f"ci-heavy:{kind_prefix}:{args.run_id}:{timestamp}",
+    )
+    print(
+        json.dumps(
+            {
+                "status": "alerted" if email_res.delivered else "email_failed",
+                "transport": email_res.transport,
+                "detail": email_res.detail,
+                "issue": issue_action,
+            }
+        )
+    )
+    if args.require_email and not email_res.delivered:
+        print(f"Failed to deliver ops alert email: {email_res.detail}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

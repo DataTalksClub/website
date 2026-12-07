@@ -111,7 +111,7 @@ class ShardingAndTemplateCacheTests(SimpleTestCase):
     def test_sharding_partitions_every_test_deterministically_with_no_overlap_or_drop(self) -> None:
         ids = [f"courses.tests.test_flow.FlowTests.test_{i}" for i in range(50)]
         for shard_count in (2, 3, 4):
-            buckets = {idx: set() for idx in range(1, shard_count + 1)}
+            buckets: dict[int, set[str]] = {idx: set() for idx in range(1, shard_count + 1)}
             for test_id in ids:
                 bucket = shard_for_test_id(test_id, shard_count)
                 self.assertGreaterEqual(bucket, 1)

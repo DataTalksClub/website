@@ -236,7 +236,7 @@ HISTORICAL_WORKFLOW_SHA256 = "d6730d36c41866adcfd933ef733132e26ea67d292ddd0334ca
 # The newsletter reconcile and sync-health modules join strict mypy
 # (configuration only, no dependency change).
 # Intake beb93767 adds the resvg-py 0.3.2 runtime dependency (in-app social cards).
-STUDIO_COURSES_PYPROJECT_SHA256 = "20bc13678fee2611281a4abf386be60040dd9e84065c74957d73b2503b648789"
+STUDIO_COURSES_PYPROJECT_SHA256 = "609173ced0984c07691fa171a5a3e365d763459cab6a2c2dd85b0a2e5bf58c73"
 # Issue #456's cb v0.5.28 pin bump moved the lock one advisory step
 # (urllib3 2.7.0 -> 2.8.0). Issue #462's v0.5.29 pin bump changes only the
 # community-base entry (tag and commit 22d5fcd0); the reviewed remediation
@@ -282,9 +282,8 @@ class DeploymentWorkflowContractTests(SimpleTestCase):
             hashlib.sha256(reviewed).hexdigest(),
             STUDIO_COURSES_PYPROJECT_SHA256,
             "pyproject.toml changed without resealing: review `git diff pyproject.toml`, "
-            "then `sha256sum pyproject.toml` and update "
-            "STUDIO_COURSES_PYPROJECT_SHA256 in core/tests/test_deployment_workflow.py "
-            "in the same commit (same for scripts/ci.py opt-ins).",
+            "then auto-fix in one command: `uv run python scripts/reseal_contracts.py` "
+            "(updates STUDIO_COURSES_PYPROJECT_SHA256 in core/tests/test_deployment_workflow.py).",
         )
         self.assertNotEqual(
             hashlib.sha256(synthetic_drift).hexdigest(),

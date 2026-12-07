@@ -1,6 +1,8 @@
 """Poll durable jobs without bootstrapping Django again on every empty tick."""
 
 import logging
+import signal
+import threading
 import time
 
 from django.core.management import call_command
@@ -29,40 +31,67 @@ class Command(BaseCommand):
         if options.get("check"):
             self._check()
             return
-        while True:
-            close_old_connections()
-            touch_worker_heartbeat()
-            try:
-                dispatch_due_schedules()
-            except Exception as error:
-                logger.error(
-                    "worker schedules failed (%s); retry next poll",
-                    type(error).__name__,
-                    extra={"exception_type": type(error).__name__},
-                )
-            for name in ("jobs_run_due", "jobs_sweep"):
+        stop_requested = False
+        in_tick = False
+        installed_handler = False
+        previous_handler = None
+        if threading.current_thread() is threading.main_thread():
+            previous_handler = signal.getsignal(signal.SIGTERM)
+
+            def _handle_sigterm(_signum, _frame):
+                nonlocal stop_requested
+                stop_requested = True
+                if not in_tick:
+                    raise SystemExit(0)
+
+            signal.signal(signal.SIGTERM, _handle_sigterm)
+            installed_handler = True
+        try:
+            while not stop_requested:
+                in_tick = True
+                close_old_connections()
+                touch_worker_heartbeat()
                 try:
-                    call_command(
-                        name,
-                        limit=100,
-                        skip_checks=True,
-                        stdout=self.stdout,
-                        stderr=self.stderr,
-                    )
+                    dispatch_due_schedules()
                 except Exception as error:
-                    # Preserve the former shell loop's per-command retry.
-                    # Safe frame locations help diagnose it without logging
-                    # exception text, which may hold job data or credentials.
                     logger.error(
-                        "%s failed (%s); retry next poll",
-                        name,
+                        "worker schedules failed (%s); retry next poll",
                         type(error).__name__,
-                        extra={
-                            "exception_type": type(error).__name__,
-                            "traceback": safe_traceback((type(error), error, error.__traceback__)),
-                        },
+                        extra={"exception_type": type(error).__name__},
                     )
-            time.sleep(10)
+                for name in ("jobs_run_due", "jobs_sweep"):
+                    if stop_requested:
+                        break
+                    try:
+                        call_command(
+                            name,
+                            limit=100,
+                            skip_checks=True,
+                            stdout=self.stdout,
+                            stderr=self.stderr,
+                        )
+                    except Exception as error:
+                        # Preserve the former shell loop's per-command retry.
+                        # Safe frame locations help diagnose it without logging
+                        # exception text, which may hold job data or credentials.
+                        logger.error(
+                            "%s failed (%s); retry next poll",
+                            name,
+                            type(error).__name__,
+                            extra={
+                                "exception_type": type(error).__name__,
+                                "traceback": safe_traceback(
+                                    (type(error), error, error.__traceback__)
+                                ),
+                            },
+                        )
+                in_tick = False
+                if stop_requested:
+                    break
+                time.sleep(10)
+        finally:
+            if installed_handler and previous_handler is not None:
+                signal.signal(signal.SIGTERM, previous_handler)
 
     def _check(self):
         # Compose/worker healthcheck: prove the worker can reach the durable

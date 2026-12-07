@@ -1,0 +1,165 @@
+"""Verify the Core CI gate manifest and prove zero test coverage is dropped (AC6, AC7, AC13)."""
+
+from __future__ import annotations
+
+import ast
+import importlib
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from ci.core_test_gate import (
+    CORE_DJANGO_TEST_MODULES,
+    CORE_GATE_QUALIFICATION_RULE,
+    CORE_PLAYWRIGHT_EXPECTED_NODES,
+    CORE_PLAYWRIGHT_MARKER,
+    CORE_POSTGRES_TEST_MODULES,
+    CORE_PYTEST_CONTRACT_MODULES,
+)
+
+ROOT = Path(__file__).resolve().parents[1]
+
+#: Standalone remote live-mutation E2E suite (runs against a remote target, never local CI).
+REMOTE_E2E_PREFIX = "e2e/"
+
+
+def _load_yaml(path: Path) -> dict[str, Any]:
+    return yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+
+
+def test_core_gate_qualification_rule_and_manifests_are_non_empty_and_unique() -> None:
+    assert len(CORE_GATE_QUALIFICATION_RULE) > 40
+    assert len(CORE_DJANGO_TEST_MODULES) >= 15
+    assert len(CORE_DJANGO_TEST_MODULES) == len(set(CORE_DJANGO_TEST_MODULES))
+    assert len(CORE_POSTGRES_TEST_MODULES) >= 2
+    assert len(CORE_POSTGRES_TEST_MODULES) == len(set(CORE_POSTGRES_TEST_MODULES))
+    assert len(CORE_PYTEST_CONTRACT_MODULES) >= 4
+    assert len(CORE_PYTEST_CONTRACT_MODULES) == len(set(CORE_PYTEST_CONTRACT_MODULES))
+
+
+def test_every_core_django_and_postgres_module_exists_on_disk() -> None:
+    for dotted in (*CORE_DJANGO_TEST_MODULES, *CORE_POSTGRES_TEST_MODULES):
+        module = importlib.import_module(dotted)
+        assert getattr(module, "__file__", None), f"{dotted} has no __file__"
+
+
+def test_every_core_pytest_contract_file_exists() -> None:
+    for rel_path in CORE_PYTEST_CONTRACT_MODULES:
+        assert (ROOT / rel_path).is_file(), f"missing contract test {rel_path}"
+
+
+def test_core_playwright_marker_is_registered_and_selects_minimal_journeys() -> None:
+    assert CORE_PLAYWRIGHT_MARKER == "core_gate"
+    assert len(CORE_PLAYWRIGHT_EXPECTED_NODES) == 4
+    pyproject_text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    assert '"core_gate:' in pyproject_text
+    journeys_file = (ROOT / "playwright_tests/test_core_user_journeys.py").read_text(
+        encoding="utf-8"
+    )
+    assert "pytest.mark.core_gate" in journeys_file
+    assert "def test_course_registration_with_email_confirm_journey(" in journeys_file
+    assert "def test_sign_in_journey(" in journeys_file
+    assert "def test_view_course_page_journey(" in journeys_file
+    hw_file = (ROOT / "playwright_tests/test_homework_steps.py").read_text(encoding="utf-8")
+    assert "@pytest.mark.core_gate" in hw_file
+
+
+def test_zero_dropped_coverage_between_core_gate_and_scheduled_heavy_suite() -> None:
+    """Every test either gates in deploy-coolify.yml or runs in scheduled-heavy.yml."""
+
+    heavy = _load_yaml(ROOT / ".github/workflows/scheduled-heavy.yml")
+    jobs = heavy["jobs"]
+
+    # 1. Full Django suite runs sharded across all discovered Django tests (no subset filter),
+    # plus migrations, factories, PostgreSQL regression, and quality/seal contracts.
+    django_runs = "\n".join(
+        step.get("run", "") for step in jobs["django-full"]["steps"] if isinstance(step, dict)
+    )
+    assert "manage.py test" in django_runs
+    assert "TEST_SHARD_COUNT" in jobs["django-full"]["env"]
+
+    # 2. Full Playwright suite runs EVERY local browser test (including unmarked local
+    # smoke tests), excluding only explicit remote/live opt-in markers.
+    pw_runs = "\n".join(
+        step.get("run", "") for step in jobs["playwright-full"]["steps"] if isinstance(step, dict)
+    )
+    assert "playwright_tests" in pw_runs
+    assert (
+        "not remote_readonly and not remote_mutation and not live_email and not live_provider"
+        in pw_runs
+    )
+    assert len(list((ROOT / "playwright_tests").glob("test_*.py"))) >= 20
+
+    # 3. Quality, seal/adoption contracts, factories, migrations, screenshots,
+    # container smoke, and legacy-scheduled failure forwarding all run in heavy.
+    assert "quality-and-contracts" in jobs
+    quality_runs = "\n".join(
+        step.get("run", "")
+        for step in jobs["quality-and-contracts"]["steps"]
+        if isinstance(step, dict)
+    )
+    assert "verification-quality" in quality_runs
+    assert "test-factories" in quality_runs
+    assert "test-migrations" in quality_runs
+    assert "test_support/tests" in quality_runs
+    assert "screenshots" in jobs
+    shots_runs = "\n".join(
+        step.get("run", "") for step in jobs["screenshots"]["steps"] if isinstance(step, dict)
+    )
+    assert "ci.screenshot_runtime" in shots_runs
+    assert "container-smoke" in jobs
+    assert "legacy-regression-alert" in jobs
+    assert "notify" in jobs
+
+
+def _is_package_reachable_by_django_discover(rel_posix: str) -> bool:
+    """True when unittest/DiscoverRunner walks down to ``rel_posix`` and finds TestCase classes."""
+
+    parts = Path(rel_posix).parts
+    # Every ancestor directory must be a Python package (__init__.py) for unittest discovery.
+    cur = ROOT
+    for part in parts[:-1]:
+        cur = cur / part
+        if not (cur / "__init__.py").is_file():
+            return False
+    tree = ast.parse((ROOT / rel_posix).read_text(encoding="utf-8"), filename=rel_posix)
+    return any(isinstance(node, ast.ClassDef) and node.bases for node in tree.body)
+
+
+def test_every_repository_test_file_is_executed_by_gate_or_scheduled_heavy() -> None:
+    """Walk disk test_*.py files and prove zero test files are silently unexecuted."""
+
+    heavy_text = (ROOT / ".github/workflows/scheduled-heavy.yml").read_text(encoding="utf-8")
+    explicit_pytest_dirs = (
+        "ci/tests/",
+        "tests_ci/",
+        "scripts/tests/",
+        "test_support/tests/",
+        "event_qna/tests/",
+        "event_registrants/tests/",
+        "playwright_tests/",
+    )
+
+    uncovered: list[str] = []
+    for path in sorted(ROOT.rglob("test_*.py")):
+        rel = path.relative_to(ROOT).as_posix()
+        if "/.venv/" in f"/{rel}" or rel.startswith(
+            (".tmp/", ".local/", ".agents/", "website/settings/", REMOTE_E2E_PREFIX)
+        ):
+            continue
+        if rel.startswith("dtc_cli/tests/"):
+            if "--project dtc_cli" not in heavy_text:
+                uncovered.append(rel)
+            continue
+        if rel.startswith(explicit_pytest_dirs):
+            continue
+        if rel in heavy_text:
+            continue
+        if _is_package_reachable_by_django_discover(rel):
+            continue
+        uncovered.append(rel)
+
+    assert not uncovered, (
+        f"Test files neither discovered by manage.py test nor run by pytest: {uncovered}"
+    )

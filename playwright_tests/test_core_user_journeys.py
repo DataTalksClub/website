@@ -85,13 +85,18 @@ def test_course_registration_with_email_confirm_journey(page: Page, live_server,
 
         panel.locator('input[name="email"]').fill(learner_email)
         panel.locator('input[name="name"]').fill("Core Journey Learner")
-        country_input = panel.locator("[data-country-combobox-input]")
-        if country_input.count():
-            country_input.fill("Germany")
-            page.keyboard.press("Escape")
+        combobox_input = panel.locator("[data-country-combobox-input]")
+        if combobox_input.count():
+            combobox_input.click()
+            combobox_input.fill("Germ")
+            panel.locator("[data-country-combobox-panel]").get_by_text(
+                "Germany", exact=True
+            ).click()
+            expect(combobox_input).to_have_value("Germany")
         else:
             panel.locator('[name="country"]').fill("Germany")
         panel.locator('select[name="role"]').select_option(CourseRegistration.Role.DATA_ENGINEER)
+        panel.locator('input[name="accepted_newsletter"]').check()
 
         panel.locator("[data-registration-submit]").click()
         expect(page.locator("#register .registration-panel")).to_have_attribute(
