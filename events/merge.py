@@ -317,7 +317,7 @@ def _plan(
     if duplicate_config is not None:
         if keep_config is None:
             operator_config = "moved"
-        elif not keep_config.banner_image and duplicate_config.banner_image:
+        elif not keep_config.banner_object_key and duplicate_config.banner_object_key:
             operator_config = "picture_moved"
         else:
             operator_config = "dropped_duplicate"
@@ -400,7 +400,9 @@ def _apply(
     elif plan["operator_config"] == "picture_moved":
         picture = EventOperatorConfig.objects.get(event=duplicate)
         EventOperatorConfig.objects.filter(event=keep).update(
-            banner_image=picture.banner_image,
+            banner_object_key=picture.banner_object_key,
+            banner_sha256=picture.banner_sha256,
+            banner_size_bytes=picture.banner_size_bytes,
             banner_content_type=picture.banner_content_type,
             banner_updated_at=picture.banner_updated_at,
         )

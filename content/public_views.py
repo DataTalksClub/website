@@ -869,6 +869,25 @@ def event_detail_slash_alias(request: HttpRequest, event_id: str, slug: str = ""
     return permanent_public_redirect(request, target=target)
 
 
+def _serve_banner_config(request: HttpRequest, config: Any, *, cache_control: str) -> HttpResponse:
+    from events.pictures import banner_media_record
+
+    record = banner_media_record(
+        object_key=config.banner_object_key,
+        content_type=config.banner_content_type or "image/png",
+        sha256_hex=config.banner_sha256,
+    )
+    store = media_store()
+    try:
+        payload = read_media_object(store, record)
+    except MediaStoreError as error:
+        _record_media_failure(request, store=store, record=record, error=error)
+        return _media_unavailable()
+    response = HttpResponse(payload, content_type=config.banner_content_type or "image/png")
+    response["Cache-Control"] = cache_control
+    return response
+
+
 @_public_event_route
 def event_banner(request: HttpRequest, event_id: str) -> HttpResponse:
     from event_registrants.models import EventOperatorConfig
@@ -878,12 +897,22 @@ def event_banner(request: HttpRequest, event_id: str) -> HttpResponse:
     except EventIdentityNotFound as exc:
         raise Http404 from exc
     config = EventOperatorConfig.objects.filter(event=identity).first()
-    if config is None or not config.banner_image:
+    if config is None or not config.banner_object_key:
         raise Http404
-    content_type = config.banner_content_type or "image/png"
-    response = HttpResponse(bytes(config.banner_image), content_type=content_type)
-    response["Cache-Control"] = PUBLIC_SHORT_CACHE_CONTROL
-    return response
+    return _serve_banner_config(request, config, cache_control=PUBLIC_SHORT_CACHE_CONTROL)
+
+
+@require_safe
+def event_banner_object(request: HttpRequest, scope: str, filename: str) -> HttpResponse:
+    """Serve a content-addressed event banner from the configured media store."""
+
+    from event_registrants.models import EventOperatorConfig
+
+    object_key = f"images/events/banners/{scope}/{filename}"
+    config = EventOperatorConfig.objects.filter(banner_object_key=object_key).first()
+    if config is None or not config.banner_object_key:
+        raise Http404
+    return _serve_banner_config(request, config, cache_control=media_variants.VARIANT_CACHE_CONTROL)
 
 
 @_public_event_route

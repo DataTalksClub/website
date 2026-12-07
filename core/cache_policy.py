@@ -144,6 +144,7 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     # the durable invalidation intent).
     "content.public_views.media": STABLE_RELEASE_ASSET,
     "content.public_views.media_variant": STABLE_RELEASE_ASSET,
+    "content.public_views.event_banner_object": STABLE_RELEASE_ASSET,
     "content.public_views.wiki_asset": STABLE_RELEASE_ASSET,
     "content.review_views.docs_asset": STABLE_RELEASE_ASSET,
     "content.review_views.faq_asset": STABLE_RELEASE_ASSET,

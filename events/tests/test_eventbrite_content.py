@@ -187,9 +187,14 @@ def _event(*, source_key: str, repository: str = "DataTalksClub/datatalksclub.gi
     )
     event.save()
     # This fixture bypasses the creation path, so it writes the picture row itself.
+    from events.pictures import banner_object_key_for
+
+    object_key, sha256_hex, size_bytes = banner_object_key_for(event, TEST_EVENT_PICTURE)
     EventOperatorConfig.objects.create(
         event=event,
-        banner_image=TEST_EVENT_PICTURE.data,
+        banner_object_key=object_key,
+        banner_sha256=sha256_hex,
+        banner_size_bytes=size_bytes,
         banner_content_type=TEST_EVENT_PICTURE.content_type,
     )
     EventSource.objects.create(

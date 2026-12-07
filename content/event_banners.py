@@ -30,6 +30,9 @@ def event_banner_url(event: Mapping[str, Any]) -> str:
     the stable unhashed URL instead of turning a public event page into a 500.
     """
 
+    banner_object_key = event.get("banner_object_key")
+    if isinstance(banner_object_key, str) and banner_object_key:
+        return f"/{banner_object_key.lstrip('/')}"
     if event.get("has_uploaded_banner") and event.get("public_id"):
         return f"/events/{event['public_id']}/banner"
     identity_id = event.get("identity_id")

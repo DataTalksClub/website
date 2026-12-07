@@ -114,8 +114,10 @@ class EventBackfillTests(TestCase):
         self.assertEqual(self.one.description, "What it is about.")
         self.assertEqual(self.one.materials, [LUMA, RECORDING])
         self.assertFalse(EventSponsor.objects.exists())
+        import hashlib
+
         config = EventOperatorConfig.objects.get(event=self.one)
-        self.assertNotEqual(bytes(config.banner_image or b""), NEW_PICTURE)
+        self.assertNotEqual(config.banner_sha256, hashlib.sha256(NEW_PICTURE).hexdigest())
 
     def test_apply_writes_the_manifest_and_a_replay_changes_nothing(self) -> None:
         manifest = self._manifest([self._entry_one()])
@@ -136,8 +138,10 @@ class EventBackfillTests(TestCase):
             ),
             ["acme"],
         )
+        import hashlib
+
         config = EventOperatorConfig.objects.get(event=self.one)
-        self.assertEqual(bytes(config.banner_image or b""), NEW_PICTURE)
+        self.assertEqual(config.banner_sha256, hashlib.sha256(NEW_PICTURE).hexdigest())
 
         again = entry_point.run(manifest=manifest, apply=True)
         self.assertEqual(again.events_changed, {})

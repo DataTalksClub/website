@@ -148,8 +148,9 @@ def _public_url(event: Event) -> str:
 
 
 def _banner_url(event: Event, config: EventOperatorConfig | None) -> str:
-    if config is not None and config.banner_image and event.public_id is not None:
-        return f"/events/{event.public_id}/banner"
+    del event
+    if config is not None and config.banner_object_key:
+        return f"/{config.banner_object_key.lstrip('/')}"
     return ""
 
 
@@ -443,9 +444,7 @@ def _audit_snapshot(event: Event) -> dict[str, Any]:
         "cohort": _cohort_audit(event),
         # A replaced picture shows as a changed digest; the bytes stay out of the trail.
         "picture_sha256_12": (
-            hashlib.sha256(bytes(config.banner_image)).hexdigest()[:12]
-            if config is not None and config.banner_image
-            else ""
+            config.banner_sha256[:12] if config is not None and config.banner_sha256 else ""
         ),
     }
 
@@ -1074,20 +1073,32 @@ def _save_event_banner_bytes(event: Event, raw_bytes: bytes, content_type: str) 
 
 
 def _store_event_picture(event: Event, picture: EventPicture) -> EventOperatorConfig:
-    """Write ``picture`` as the event's banner; the caller saves the event after."""
+    """Write ``picture`` to the media store; the caller saves the event after."""
 
+    from events.pictures import store_event_banner_object
+
+    object_key, sha256_hex, size_bytes = store_event_banner_object(event, picture)
     config = _get_config(event)
     if config is None:
         # An event written before the picture rule: this write gives it one.
         config = EventOperatorConfig(event=event)
-    config.banner_image = picture.data
+    config.banner_object_key = object_key
+    config.banner_sha256 = sha256_hex
+    config.banner_size_bytes = size_bytes
     config.banner_content_type = picture.content_type
     config.banner_updated_at = timezone.now()
     if config.pk is None:
         config.save()
     else:
         config.save(
-            update_fields=("banner_image", "banner_content_type", "banner_updated_at", "updated_at")
+            update_fields=(
+                "banner_object_key",
+                "banner_sha256",
+                "banner_size_bytes",
+                "banner_content_type",
+                "banner_updated_at",
+                "updated_at",
+            )
         )
     return config
 
@@ -1296,7 +1307,7 @@ def _require_picture_config(event: Event) -> EventOperatorConfig:
     """The event's picture row; an event without a picture cannot be edited until it has one."""
 
     config = _get_config(event)
-    if config is None or not config.banner_image:
+    if config is None or not config.banner_object_key:
         raise EventAdminError(
             "This event has no picture. Upload one first "
             "(dtc events upload-banner, or POST .../banner); no other edit is accepted until then.",

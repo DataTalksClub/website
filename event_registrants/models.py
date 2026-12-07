@@ -304,6 +304,9 @@ class EventOperatorConfig(models.Model):
     collect_company = models.BooleanField(default=False)
     sponsor_name = models.CharField(max_length=200, blank=True, default="")
     banner_image = models.BinaryField(null=True, blank=True)
+    banner_object_key = models.CharField(max_length=512, blank=True, default="", db_index=True)
+    banner_sha256 = models.CharField(max_length=64, blank=True, default="")
+    banner_size_bytes = models.PositiveIntegerField(null=True, blank=True)
     banner_content_type = models.CharField(max_length=64, blank=True, default="")
     banner_updated_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -328,11 +331,11 @@ class EventOperatorConfig(models.Model):
         picture would be an event without one (``events.pictures``).
         """
 
-        from events.pictures import EventPictureRequired, has_picture_bytes
+        from events.pictures import EventPictureRequired, has_picture_key
 
         update_fields = kwargs.get("update_fields")
-        if (update_fields is None or "banner_image" in update_fields) and not has_picture_bytes(
-            self.banner_image
+        if (update_fields is None or "banner_object_key" in update_fields) and not has_picture_key(
+            self.banner_object_key
         ):
             raise EventPictureRequired()
         super().save(*args, **kwargs)

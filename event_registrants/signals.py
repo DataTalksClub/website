@@ -44,8 +44,8 @@ def event_requires_picture(
 
     has_picture = (
         EventOperatorConfig.objects.using(instance._state.db or "default")
-        .filter(event_id=instance.pk, banner_image__isnull=False)
-        .exclude(banner_image=b"")
+        .filter(event_id=instance.pk, banner_object_key__isnull=False)
+        .exclude(banner_object_key="")
         .exists()
     )
     if not has_picture:

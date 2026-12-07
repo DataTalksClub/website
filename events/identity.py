@@ -379,13 +379,17 @@ def create_event_identity(
 def _attach_picture(
     event: Event, picture: EventPicture, operator_config: Mapping[str, Any] | None
 ) -> None:
-    """Write the event's picture row, with any other operator columns, at creation."""
+    """Write the event's picture object to the media store and record its key."""
 
     from event_registrants.models import EventOperatorConfig
+    from events.pictures import store_event_banner_object
 
+    object_key, sha256_hex, size_bytes = store_event_banner_object(event, picture)
     EventOperatorConfig.objects.create(
         event=event,
-        banner_image=picture.data,
+        banner_object_key=object_key,
+        banner_sha256=sha256_hex,
+        banner_size_bytes=size_bytes,
         banner_content_type=picture.content_type,
         banner_updated_at=timezone.now(),
         **dict(operator_config or {}),

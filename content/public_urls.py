@@ -376,6 +376,11 @@ urlpatterns = [
     path("podwiki/", public_views.podwiki_redirect, name="podwiki-slash-redirect"),
     path("podwiki/<path:rest>", public_views.podwiki_redirect, name="podwiki-redirect"),
     path(
+        "images/events/banners/<str:scope>/<str:filename>",
+        public_views.event_banner_object,
+        name="public-event-banner-object",
+    ),
+    path(
         "images/_w/<int:width>/<str:digest>/<path:media_path>.webp",
         public_views.media_variant,
         name="public-media-variant",

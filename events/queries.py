@@ -70,7 +70,8 @@ def _record(event: Event, *, registration_count: int = 0) -> dict[str, Any]:
     if "has_uploaded_banner" in event.__dict__:
         has_uploaded_banner = bool(event.has_uploaded_banner)
     else:
-        has_uploaded_banner = bool(config is not None and config.banner_image)
+        has_uploaded_banner = bool(config is not None and config.banner_object_key)
+    banner_object_key = config.banner_object_key if config is not None else ""
     return {
         "identity_id": str(event.content_id),
         "public_id": event.public_id,
@@ -97,6 +98,7 @@ def _record(event: Event, *, registration_count: int = 0) -> dict[str, Any]:
         # to a viewer holding a confirmed seat.
         "online_on_zoom": event.platform == "zoom" and bool(event.zoom_join_url),
         "has_uploaded_banner": has_uploaded_banner,
+        "banner_object_key": banner_object_key,
         "collect_company": bool(config is not None and config.collect_company),
         "sponsor_sharing_enabled": bool(config is not None and config.sponsor_sharing_enabled),
         "sponsor_name": config.sponsor_name if config is not None else "",
@@ -258,8 +260,8 @@ def _published() -> Any:
         .annotate(
             has_uploaded_banner=Case(
                 When(
-                    Q(operator_config__banner_image__isnull=False)
-                    & ~Q(operator_config__banner_image=b""),
+                    Q(operator_config__banner_object_key__isnull=False)
+                    & ~Q(operator_config__banner_object_key=""),
                     then=Value(True),
                 ),
                 default=Value(False),

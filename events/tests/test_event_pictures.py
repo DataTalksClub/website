@@ -91,11 +91,19 @@ class EventPicturesTests(TestCase):
         )
 
     def _stored(self) -> bytes:
-        stored = EventOperatorConfig.objects.get(
-            event__public_id=self.event["public_id"]
-        ).banner_image
-        assert stored is not None
-        return bytes(stored)
+        from content.media_store import media_store, read_media_object
+        from events.pictures import banner_media_record
+
+        config = EventOperatorConfig.objects.get(event__public_id=self.event["public_id"])
+        assert config.banner_object_key
+        return read_media_object(
+            media_store(),
+            banner_media_record(
+                object_key=config.banner_object_key,
+                content_type=config.banner_content_type,
+                sha256_hex=config.banner_sha256,
+            ),
+        )
 
     def test_the_api_renders_every_variant_and_stores_the_card(self) -> None:
         with patch("content.speaker_pictures.render_png", return_value=RENDERED) as render:

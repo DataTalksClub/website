@@ -155,8 +155,8 @@ def _has_picture(event: Any) -> bool:
     from event_registrants.models import EventOperatorConfig
 
     return (
-        EventOperatorConfig.objects.filter(event_id=event.pk, banner_image__isnull=False)
-        .exclude(banner_image=b"")
+        EventOperatorConfig.objects.filter(event_id=event.pk, banner_object_key__isnull=False)
+        .exclude(banner_object_key="")
         .exists()
     )
 
@@ -172,8 +172,8 @@ def incomplete_events() -> list[dict[str, Any]]:
     from event_registrants.models import EventOperatorConfig
 
     with_picture = set(
-        EventOperatorConfig.objects.filter(banner_image__isnull=False)
-        .exclude(banner_image=b"")
+        EventOperatorConfig.objects.filter(banner_object_key__isnull=False)
+        .exclude(banner_object_key="")
         .values_list("event_id", flat=True)
     )
     with_speakers = set(

@@ -663,7 +663,9 @@ class EventAdminAPITests(TestCase):
         self.assertEqual(repaired.status_code, 200, repaired.content)
         payload = repaired.json()["event"]
         self.assertEqual(payload["description"], "Full event description.")
-        self.assertEqual(payload["banner_url"], f"/events/{event.public_id}/banner")
+        self.assertTrue(
+            payload["banner_url"].startswith(f"/images/events/banners/{event.public_id}/")
+        )
 
         banner_resp = self.client.get(f"/events/{event.public_id}/banner")
         self.assertEqual(banner_resp.status_code, 200)
@@ -672,4 +674,4 @@ class EventAdminAPITests(TestCase):
         public_resp = self.client.get(payload["public_path"])
         self.assertEqual(public_resp.status_code, 200)
         self.assertContains(public_resp, "Full event description.")
-        self.assertContains(public_resp, f"/events/{event.public_id}/banner")
+        self.assertContains(public_resp, payload["banner_url"])

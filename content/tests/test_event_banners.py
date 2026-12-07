@@ -101,3 +101,87 @@ class EventBannerPageTests(TestCase):
             rf'/events/{event.public_id}/social/[0-9a-f]{{20}}\.png">',
         )
         self.assertIn('<meta name="twitter:image"', body)
+
+    def test_content_addressed_banner_url_and_immutable_serving(self) -> None:
+        from unittest.mock import patch
+
+        from content.media_store import MediaStoreUnavailable
+        from events.pictures import store_event_banner_object
+        from test_support.event_pictures import TEST_EVENT_PICTURE
+
+        event = Event.objects.first()
+        assert event is not None
+        object_key, sha256_hex, size_bytes = store_event_banner_object(event, TEST_EVENT_PICTURE)
+        EventOperatorConfig.objects.update_or_create(
+            event=event,
+            defaults={
+                "banner_object_key": object_key,
+                "banner_sha256": sha256_hex,
+                "banner_size_bytes": size_bytes,
+                "banner_content_type": TEST_EVENT_PICTURE.content_type,
+            },
+        )
+        self.assertEqual(
+            event_banner_url({"banner_object_key": object_key, "has_uploaded_banner": True}),
+            f"/{object_key}",
+        )
+
+        resp = self.client.get(f"/{object_key}")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.content, TEST_EVENT_PICTURE.data)
+        self.assertEqual(resp["Content-Type"], TEST_EVENT_PICTURE.content_type)
+        self.assertEqual(resp["Cache-Control"], "public, max-age=31536000, immutable")
+
+        missing = self.client.get(f"/images/events/banners/{event.public_id}/{'0' * 64}.png")
+        self.assertEqual(missing.status_code, 404)
+
+        with patch(
+            "content.public_views.read_media_object",
+            side_effect=MediaStoreUnavailable("down"),
+        ):
+            outage = self.client.get(f"/{object_key}")
+        self.assertEqual(outage.status_code, 502)
+        self.assertEqual(outage["Cache-Control"], "no-store")
+
+    def test_backfill_migration_is_idempotent_and_verifies_checksum(self) -> None:
+        from importlib import import_module
+        from types import SimpleNamespace
+
+        from django.apps import apps
+        from django.db import connection
+
+        from content.media_store import media_store, read_media_object
+        from events.pictures import banner_media_record
+        from test_support.event_pictures import TEST_EVENT_PICTURE
+
+        mig = import_module(
+            "event_registrants.migrations.0014_backfill_event_banners_to_s3_and_update_trigger"
+        )
+        event = Event.objects.first()
+        assert event is not None
+        EventOperatorConfig.objects.filter(event=event).update(
+            banner_image=TEST_EVENT_PICTURE.data,
+            banner_object_key="",
+            banner_sha256="",
+            banner_size_bytes=None,
+            banner_content_type=TEST_EVENT_PICTURE.content_type,
+        )
+        schema_editor = SimpleNamespace(connection=connection)
+        mig.backfill_banners_to_s3(apps, schema_editor)
+        # Re-run to prove idempotency.
+        mig.backfill_banners_to_s3(apps, schema_editor)
+
+        config = EventOperatorConfig.objects.get(event=event)
+        self.assertTrue(
+            config.banner_object_key.startswith(f"images/events/banners/{event.public_id}/")
+        )
+        self.assertEqual(config.banner_size_bytes, len(TEST_EVENT_PICTURE.data))
+        stored = read_media_object(
+            media_store(),
+            banner_media_record(
+                object_key=config.banner_object_key,
+                content_type=config.banner_content_type,
+                sha256_hex=config.banner_sha256,
+            ),
+        )
+        self.assertEqual(stored, TEST_EVENT_PICTURE.data)

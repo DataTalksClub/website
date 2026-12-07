@@ -87,7 +87,7 @@ class LegacyEventsYamlTests(TestCase):
         self.assertEqual(event.start_datetime, datetime(2030, 1, 8, 16, tzinfo=UTC))
         self.assertEqual(event.description, "What we will talk about.")
         self.assertIn("What we will talk about.", event.description_html)
-        self.assertTrue(EventOperatorConfig.objects.get(event=event).banner_image)
+        self.assertTrue(EventOperatorConfig.objects.get(event=event).banner_object_key)
         self.assertEqual(
             list(EventHost.objects.filter(event=event).values_list("host__slug", flat=True)),
             ["janedoe"],

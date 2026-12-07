@@ -161,9 +161,9 @@ def _stored_picture_sha256(event: Any) -> str | None:
     from event_registrants.models import EventOperatorConfig
 
     config = EventOperatorConfig.objects.filter(event=event).first()
-    if config is None or not config.banner_image:
+    if config is None or not config.banner_object_key:
         return None
-    return hashlib.sha256(bytes(config.banner_image)).hexdigest()
+    return config.banner_sha256 or None
 
 
 def _same_instant(current: datetime | None, wanted: Any) -> bool:

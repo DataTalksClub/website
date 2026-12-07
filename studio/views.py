@@ -1548,9 +1548,12 @@ def _event_picture_panel(request: HttpRequest, identity: dict[str, Any]) -> dict
     can_generate = has_studio_capability(request, "events.manage.pictures")
     public_id = identity.get("public_id")
     status = request.GET.get("picture", "")
+    image_path = identity.get("banner_url") or (
+        f"/events/{public_id}/banner" if public_id is not None else ""
+    )
     return {
         "can_generate": can_generate and public_id is not None,
-        "image_path": f"/events/{public_id}/banner" if public_id is not None else "",
+        "image_path": image_path,
         "status": status if status in {"generated", "failed"} else "",
     }
 

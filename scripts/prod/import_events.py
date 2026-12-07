@@ -1087,7 +1087,7 @@ def _legacy_event_changes(
     if entry.speakers and not EventHost.objects.filter(event=event).exists():
         changes["speakers"] = list(entry.speakers)
     config = EventOperatorConfig.objects.filter(event=event).first()
-    has_picture = config is not None and bool(config.banner_image)
+    has_picture = config is not None and bool(config.banner_object_key)
     if picture is not None and not has_picture:
         changes["picture"] = picture
     return changes

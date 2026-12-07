@@ -68,7 +68,11 @@ def _event(
     if picture is None:
         EventOperatorConfig.objects.filter(event=event).delete()
     elif picture != TEST_EVENT_PICTURE.data:
-        EventOperatorConfig.objects.filter(event=event).update(banner_image=picture)
+        EventOperatorConfig.objects.filter(event=event).update(
+            banner_object_key="",
+            banner_sha256="",
+            banner_size_bytes=0,
+        )
     return event
 
 
@@ -164,17 +168,30 @@ class PictureRuleTests(_WithoutSeedEvents):
         self.assertFalse(Event.objects.exists())
 
     def test_an_event_is_created_with_its_picture(self) -> None:
+        from content.media_store import media_store, read_media_object
+        from events.pictures import banner_media_record
+
         event = _event()
-        self.assertEqual(bytes(event.operator_config.banner_image), TEST_EVENT_PICTURE.data)
+        config = event.operator_config
+        self.assertTrue(config.banner_object_key.startswith("images/events/banners/"))
+        payload = read_media_object(
+            media_store(),
+            banner_media_record(
+                object_key=config.banner_object_key,
+                content_type=config.banner_content_type,
+                sha256_hex=config.banner_sha256,
+            ),
+        )
+        self.assertEqual(payload, TEST_EVENT_PICTURE.data)
 
     def test_the_picture_cannot_be_cleared_or_deleted(self) -> None:
         config = _event().operator_config
-        config.banner_image = b""
+        config.banner_object_key = ""
         with self.assertRaises(EventPictureRequired):
             config.save()
-        config.banner_image = None
+        config.banner_object_key = ""
         with self.assertRaises(EventPictureRequired):
-            config.save(update_fields=["banner_image"])
+            config.save(update_fields=["banner_object_key"])
         with self.assertRaises(EventPictureRequired):
             config.delete()
 
@@ -296,10 +313,23 @@ class LegacyDescriptionAndPictureTests(_WithoutSeedEvents):
         self.assertEqual(event.ics_sequence, sequence)
         self.assertEqual(event.status, "published")
         self.assertEqual(event.description, "About it.")
+        from content.media_store import media_store, read_media_object
+        from events.pictures import banner_media_record
+
         config = EventOperatorConfig.objects.get(event=event)
-        assert config.banner_image is not None
-        self.assertEqual(bytes(config.banner_image), TEST_EVENT_PICTURE.data)
-        self.assertEqual(result["event"]["banner_url"], f"/events/{event.public_id}/banner")
+        self.assertTrue(
+            config.banner_object_key.startswith(f"images/events/banners/{event.public_id}/")
+        )
+        payload = read_media_object(
+            media_store(),
+            banner_media_record(
+                object_key=config.banner_object_key,
+                content_type=config.banner_content_type,
+                sha256_hex=config.banner_sha256,
+            ),
+        )
+        self.assertEqual(payload, TEST_EVENT_PICTURE.data)
+        self.assertEqual(result["event"]["banner_url"], f"/{config.banner_object_key}")
         self.assertEqual(completeness_gaps(event), ())
         self.assertEqual(mail.outbox, [])
 
@@ -426,7 +456,7 @@ class CompletenessTriggerTests(_WithoutSeedEvents):
         self._assert_refused(lambda: EventHost.objects.filter(event=event).delete())
         self._assert_refused(lambda: EventOperatorConfig.objects.filter(event=event).delete())
         self._assert_refused(
-            lambda: EventOperatorConfig.objects.filter(event=event).update(banner_image=b"")
+            lambda: EventOperatorConfig.objects.filter(event=event).update(banner_object_key="")
         )
         self._assert_refused(lambda: Event.objects.filter(pk=event.pk).update(description=" "))
 

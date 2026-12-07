@@ -25,6 +25,7 @@ from django.test.utils import CaptureQueriesContext
 
 from event_registrants.models import EventOperatorConfig, EventRegistrantIdentity
 from event_registrants.models import EventRegistration as ProviderRegistration
+from events.pictures import banner_object_key_for
 from events.queries import (
     _cached_published_records,
     _published_records_stamp,
@@ -57,9 +58,12 @@ def _event(index: int, **overrides: object) -> Event:
     event = Event.objects.create(**values)
     # Every event has a picture (events.pictures); this fixture bypasses the
     # creation path, so it writes the picture row itself.
+    object_key, sha256_hex, size_bytes = banner_object_key_for(event, TEST_EVENT_PICTURE)
     EventOperatorConfig.objects.create(
         event=event,
-        banner_image=TEST_EVENT_PICTURE.data,
+        banner_object_key=object_key,
+        banner_sha256=sha256_hex,
+        banner_size_bytes=size_bytes,
         banner_content_type=TEST_EVENT_PICTURE.content_type,
     )
     return event
