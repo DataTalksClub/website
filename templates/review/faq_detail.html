@@ -134,6 +134,12 @@
             Answers to common questions from {{ faq_course.name }} learners. Each question has a
             stable ten-character link for sharing.
           </p>
+          {% if course_family_url %}
+            <p class="faq-lede">
+              Looking for dates, syllabus, or registration? Visit the
+              <a href="{{ course_family_url }}">{{ faq_course.name }} course page</a>.
+            </p>
+          {% endif %}
           <p class="mono-note faq-count">
             {{ faq_course.section_count }} section{{ faq_course.section_count|pluralize }}
             ·

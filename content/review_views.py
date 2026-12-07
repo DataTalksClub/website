@@ -13,6 +13,7 @@ from django.http import (
     JsonResponse,
 )
 from django.shortcuts import render
+from django.urls import reverse
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_safe
 
@@ -43,6 +44,7 @@ from .docs_reader import (
     docs_page as published_docs_page,
 )
 from .faq_data import (
+    family_slug_for_faq_course,
     faq_asset_content_type,
     faq_asset_path,
     faq_courses,
@@ -301,6 +303,14 @@ def faq_course(request: HttpRequest, course_slug: str) -> HttpResponse:
     if course is None:
         raise Http404("FAQ course is unavailable.")
     sections = _faq_sections(course)
+    from courses.models import Course
+
+    family_slug = family_slug_for_faq_course(course["slug"])
+    course_family_url = (
+        reverse("course_family", kwargs={"course_slug": family_slug})
+        if Course.objects.filter(slug=family_slug, visible=True).exists()
+        else ""
+    )
     return _render(
         request,
         "review/faq_detail.html",
@@ -309,6 +319,7 @@ def faq_course(request: HttpRequest, course_slug: str) -> HttpResponse:
         description=f"Answers to common questions about {course['name']}.",
         context={
             "faq_course": course,
+            "course_family_url": course_family_url,
             "faq_sections": sections,
             "faq_questions": tuple(
                 question for section in sections for question in section["questions"]
