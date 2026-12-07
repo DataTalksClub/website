@@ -105,6 +105,9 @@ class BooksParser:
             # address drops the date (content.book_routes).
             "public_path": book_canonical_path(slug),
             "title": builder._title_from_record(raw, slug),
+            "seo_title": builder._string(
+                raw.get("seo_title"), field="book seo title", maximum=500, optional=True
+            ),
             "description": builder._string(
                 raw.get("description"), field="book description", maximum=4_000, optional=True
             ),

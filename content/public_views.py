@@ -2065,7 +2065,7 @@ def _render_book_detail(request: HttpRequest, book: dict) -> HttpResponse:
         request,
         "public/book_detail.html",
         path=book["public_path"],
-        title=f"{book['title']} — DataTalks.Club Books",
+        title=book.get("seo_title") or f"{book['title']} — DataTalks.Club Books",
         description=book["description"],
         context={
             "record": book,
