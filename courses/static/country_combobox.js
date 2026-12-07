@@ -217,5 +217,11 @@ function setUp(input, panel, countries) {
       }
     }, 120);
   });
+
+  // If the user focused (or started typing into) the input before this script
+  // finished loading, open the panel now so they see matching options.
+  if (document.activeElement === input) {
+    openPanel();
+  }
 }
 })();

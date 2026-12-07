@@ -3,15 +3,27 @@
 
   const summary = document.querySelector("[data-focus-error-summary]");
   if (summary instanceof HTMLElement) {
-    summary.focus();
+    const hashId = window.location.hash.slice(1);
+    const hashTarget = hashId ? document.getElementById(hashId) : null;
+    const focusSummaryIfIdle = function () {
+      const active = document.activeElement;
+      if (
+        active === null ||
+        active === document.body ||
+        active === document.documentElement ||
+        (hashTarget !== null && active === hashTarget)
+      ) {
+        summary.focus();
+      }
+    };
+    focusSummaryIfIdle();
     // A redirect back to a page fragment (/course#register) makes the browser
     // run its fragment navigation after this script, which drops the focus
     // from a summary that is not the fragment's target.  Take it back once the
-    // page has settled so the error summary is what a keyboard or screen
-    // reader user lands on.
-    window.addEventListener("load", function () {
-      if (document.activeElement !== summary) summary.focus();
-    });
+    // page has settled, unless the user has already moved focus elsewhere.
+    if (window.location.hash) {
+      window.addEventListener("load", focusSummaryIfIdle);
+    }
   }
 
   document.querySelectorAll("[data-busy-label]").forEach(function (control) {

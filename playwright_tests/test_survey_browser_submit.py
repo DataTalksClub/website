@@ -11,7 +11,7 @@ import pytest
 from django.conf import settings
 from django.test import Client
 from django.urls import reverse
-from playwright.sync_api import Page, expect
+from playwright.sync_api import Page, Route, expect
 
 from accounts.studio_test_support import make_studio_user
 from surveys import services
@@ -101,3 +101,51 @@ def test_staff_preview_checks_answers_in_the_browser_and_stores_nothing(
     assert Survey.objects.get().status == Survey.Status.DRAFT
     public = page.request.get(f"{live_server.url}/surveys/browser-draft/")
     assert public.status == 404
+
+
+def test_staff_preview_combobox_opens_when_typed_before_scripts_finish(
+    page: Page, live_server
+) -> None:
+    """Focusing and typing into the combobox before post-submit scripts finish
+    must neither lose focus to the error summary nor leave the dropdown closed.
+    """
+    survey = services.create_survey(slug="browser-draft-race", title="Browser draft")
+    services.save_draft(survey, DEFINITION)
+    staff = make_studio_user(username="browser-staff-race", roles=("site_admin",))
+    client = Client()
+    client.force_login(staff)
+    page.context.add_cookies(
+        [
+            {
+                "name": settings.SESSION_COOKIE_NAME,
+                "value": client.cookies[settings.SESSION_COOKIE_NAME].value,
+                "url": live_server.url,
+            }
+        ]
+    )
+
+    page.goto(f"{live_server.url}{reverse('studio:survey-preview', args=['browser-draft-race'])}")
+    _dismiss_consent(page)
+
+    held: list[Route] = []
+
+    def hold(route: Route) -> None:
+        held.append(route)
+
+    page.route("**/static/country_combobox.js", hold)
+    page.route("**/static/core/accessibility.js", hold)
+
+    page.get_by_role("button", name="Check answers").click()
+    expect(page.get_by_text("Check the highlighted questions")).to_be_visible()
+
+    field = page.locator("[data-country-combobox-input]")
+    field.click()
+    field.fill("Bra")
+
+    while held:
+        held.pop(0).continue_()
+
+    page.locator("[data-country-combobox-panel]").get_by_text("Brazil", exact=True).click()
+    expect(field).to_have_value("Brazil")
+    page.unroute("**/static/country_combobox.js")
+    page.unroute("**/static/core/accessibility.js")

@@ -98,6 +98,9 @@ EXPECTED_LOCAL_RESPONSES: dict[str, tuple[tuple[re.Pattern[str], int], ...]] = {
     "test_staff_preview_checks_answers_in_the_browser_and_stores_nothing": (
         (re.compile(r"^/studio/surveys/browser-draft/preview/$"), 400),
     ),
+    "test_staff_preview_combobox_opens_when_typed_before_scripts_finish": (
+        (re.compile(r"^/studio/surveys/browser-draft-race/preview/$"), 400),
+    ),
     "test_preview_token_and_response_matrix_are_safe": (
         (re.compile(r"^/private/preview/$"), 400),
         (re.compile(r"^/deliberate-missing$"), 404),
