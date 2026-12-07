@@ -1,42 +1,23 @@
-{% load static %}
+{% load illustrations %}
 {% comment %}
 Decorative artwork mapped by the database-owned family slug. Every installed
 course scene has a true dark companion; unknown families keep the generic pair.
+Delivery copies are served via srcset/sizes and dark variants always load lazily.
 {% endcomment %}
-{% static 'core/illustrations/course-learning.webp' as generic_light %}
-{% static 'core/illustrations/course-learning-dark.webp' as generic_dark %}
 {% if family_slug == "ai-dev-tools-zoomcamp" %}
-  {% static 'core/illustrations/course-ai-dev-tools-zoomcamp.webp' as course_light %}
-  {% static 'core/illustrations/course-ai-dev-tools-zoomcamp-dark.webp' as course_dark %}
+  {% illustration_pair "course-ai-dev-tools-zoomcamp" width=1254 height=1254 sizes=sizes|default:"(max-width: 47.99rem) 96px, 210px" loading=loading|default:"eager" fetchpriority=fetchpriority|default:"" %}
 {% elif family_slug == "de-zoomcamp" %}
-  {% static 'core/illustrations/course-de-zoomcamp.webp' as course_light %}
-  {% static 'core/illustrations/course-de-zoomcamp-dark.webp' as course_dark %}
+  {% illustration_pair "course-de-zoomcamp" width=1254 height=1254 sizes=sizes|default:"(max-width: 47.99rem) 96px, 210px" loading=loading|default:"eager" fetchpriority=fetchpriority|default:"" %}
 {% elif family_slug == "ml-zoomcamp" %}
-  {% static 'core/illustrations/course-ml-zoomcamp.webp' as course_light %}
-  {% static 'core/illustrations/course-ml-zoomcamp-dark.webp' as course_dark %}
+  {% illustration_pair "course-ml-zoomcamp" width=1254 height=1254 sizes=sizes|default:"(max-width: 47.99rem) 96px, 210px" loading=loading|default:"eager" fetchpriority=fetchpriority|default:"" %}
 {% elif family_slug == "mlops-zoomcamp" %}
-  {% static 'core/illustrations/course-mlops-zoomcamp.webp' as course_light %}
-  {% static 'core/illustrations/course-mlops-zoomcamp-dark.webp' as course_dark %}
+  {% illustration_pair "course-mlops-zoomcamp" width=1254 height=1254 sizes=sizes|default:"(max-width: 47.99rem) 96px, 210px" loading=loading|default:"eager" fetchpriority=fetchpriority|default:"" %}
 {% elif family_slug == "llm-zoomcamp" %}
-  {% static 'core/illustrations/course-llm-zoomcamp.webp' as course_light %}
-  {% static 'core/illustrations/course-llm-zoomcamp-dark.webp' as course_dark %}
+  {% illustration_pair "course-llm-zoomcamp" width=1254 height=1254 sizes=sizes|default:"(max-width: 47.99rem) 96px, 210px" loading=loading|default:"eager" fetchpriority=fetchpriority|default:"" %}
 {% elif family_slug == "sma-zoomcamp" %}
-  {% static 'core/illustrations/course-sma-zoomcamp.webp' as course_light %}
-  {% static 'core/illustrations/course-sma-zoomcamp-dark.webp' as course_dark %}
+  {% illustration_pair "course-sma-zoomcamp" width=1254 height=1254 sizes=sizes|default:"(max-width: 47.99rem) 96px, 210px" loading=loading|default:"eager" fetchpriority=fetchpriority|default:"" %}
 {% elif family_slug == "production-ai-agents-generative-media" %}
-  {% static 'core/illustrations/course-production-ai-agents-generative-media.webp' as course_light %}
-  {% static 'core/illustrations/course-production-ai-agents-generative-media-dark.webp' as course_dark %}
+  {% illustration_pair "course-production-ai-agents-generative-media" width=1254 height=1254 sizes=sizes|default:"(max-width: 47.99rem) 96px, 210px" loading=loading|default:"eager" fetchpriority=fetchpriority|default:"" %}
 {% else %}
-  {% static 'core/illustrations/course-learning.webp' as course_light %}
-  {% static 'core/illustrations/course-learning-dark.webp' as course_dark %}
+  {% illustration_pair "course-learning" width=1254 height=1254 sizes=sizes|default:"(max-width: 47.99rem) 96px, 210px" loading=loading|default:"eager" fetchpriority=fetchpriority|default:"" %}
 {% endif %}
-<span class="doodle-variants">
-  <img class="doodle doodle-light" src="{{ course_light }}"
-       alt="" width="{% if course_light == generic_light %}1024{% else %}1254{% endif %}"
-       height="{% if course_light == generic_light %}1024{% else %}1254{% endif %}"
-       decoding="async" loading="{{ loading|default:'eager' }}">
-  <img class="doodle doodle-dark" src="{{ course_dark }}" alt=""
-       width="{% if course_dark == generic_dark %}1024{% else %}1254{% endif %}"
-       height="{% if course_dark == generic_dark %}1024{% else %}1254{% endif %}"
-       decoding="async" loading="{{ loading|default:'eager' }}">
-</span>

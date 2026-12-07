@@ -63,7 +63,7 @@
   </div>
   {% if hero.illustration_slug %}
     <div class="course-hero-art" aria-hidden="true">
-      {% include "core/_course_illustration.html" with family_slug=hero.illustration_slug only %}
+      {% include "core/_course_illustration.html" with family_slug=hero.illustration_slug sizes="192px" fetchpriority="high" only %}
     </div>
   {% endif %}
 </div>

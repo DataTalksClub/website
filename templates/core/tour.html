@@ -258,7 +258,7 @@
         {% for course in catalog_courses|slice:":3" %}
           <article class="card catalog-card interactive-card interactive-lift stretched-card-link">
             <div class="catalog-card-media">
-              {% include "core/_course_illustration.html" with family_slug=course.family loading="lazy" only %}
+              {% include "core/_course_illustration.html" with family_slug=course.family sizes="96px" loading="lazy" only %}
             </div>
             <div class="catalog-card-body">
               <h3>

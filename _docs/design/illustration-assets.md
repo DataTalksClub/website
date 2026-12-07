@@ -1,11 +1,29 @@
 # Adding illustration assets
 
 Homepage and other design-system illustrations are stored in
-`core/static/core/illustrations/` as transparent WebP files. The drawing keeps its
-own white fills; only the outer background is transparent. The consuming template
-must treat decorative artwork as `alt=""`, with `decoding="async"`. Below-the-fold
-artwork normally uses `loading="lazy"`; the homepage's paired light/dark files use
-`loading="eager"` so a theme switch or a mobile scroll cannot expose an empty slot.
+`core/static/core/illustrations/` as canonical **lossless `VP8L` transparent WebP masters**.
+The drawing keeps its own white fills; only the outer background is transparent.
+
+## Responsive delivery copies (designer-approved contract)
+
+Canonical lossless `VP8L` masters in `core/static/core/illustrations/*.webp` are kept
+byte-for-byte intact (and remain the source for `content/social_images/` and
+`check_illustration_quality.py`). Browser delivery serves responsive lossy WebP copies
+generated directly from those lossless masters into
+`core/static/core/illustrations/delivery/<name>-<width>w.webp` by
+`uv run python scripts/build_illustration_delivery.py`:
+
+- **Encoding floor:** lossy WebP RGB **`quality >= 85`** (default `85`), mandatory
+  **lossless alpha (`alpha_quality=100`)**, encoder effort **`method=6`**. Never
+  transcode from a lossy intermediate or drop below `quality=85`.
+- **Width ladder:** `320w`, `480w`, `768w`, `1024w` (clamped to `<= native_width` and
+  deduplicated per asset; downscaled via RGBA `LANCZOS`, never upscaled).
+- **Markup contract:** render via `{% illustration_pair %}` (`core/templatetags/illustrations.py`)
+  with fallback `src` pointing to the `768w` delivery copy, explicit `srcset` and slot-accurate
+  `sizes`, explicit `width` and `height` matching the master aspect ratio (preventing CLS),
+  `alt=""`, `decoding="async"`, `fetchpriority="high"` on above-the-fold light heroes, and
+  unconditional `loading="lazy"` on `.doodle-dark` so hidden dark-theme variants are never
+  fetched in light mode.
 
 ## How assets are produced
 

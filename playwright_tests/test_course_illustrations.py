@@ -5,6 +5,7 @@ from django.templatetags.static import static
 from django.urls import reverse
 from playwright.sync_api import Page, expect
 
+from core.templatetags.illustrations import FALLBACK_WIDTH, delivery_asset_path
 from courses.models import Cohort, Course, RegistrationCampaign
 from playwright_tests.accessibility_support import axe_issues
 
@@ -42,10 +43,13 @@ def test_course_art_preserves_theme_geometry_and_course_actions(
     expect(images).to_have_count(2)
     # A phone gets the title, lede and action; the drawing is for wider screens.
     narrow = width < 768
-    images.evaluate_all("imgs => Promise.all(imgs.map(img => img.decode()))")
     for image in images.all():
         expect(image).to_have_attribute("alt", "")
-        assert image.evaluate("img => img.complete && img.naturalWidth === 1254")
+    if not narrow:
+        light = art.locator(".doodle-light")
+        light.evaluate("img => img.decode()")
+        assert light.evaluate("img => img.complete && img.naturalWidth > 0")
+        assert "/illustrations/delivery/" in light.evaluate("img => img.currentSrc")
 
     screenshot_dir = Path(".tmp/screenshots/issue-401-engineer")
     screenshot_dir.mkdir(parents=True, exist_ok=True)
@@ -58,8 +62,11 @@ def test_course_art_preserves_theme_geometry_and_course_actions(
         if narrow:
             expect(art).to_be_hidden()
         else:
+            active = art.locator(f".doodle-{theme}")
             expect(art.locator("img:visible")).to_have_count(1)
-            expect(art.locator(f".doodle-{theme}")).to_be_visible()
+            expect(active).to_be_visible()
+            active.evaluate("img => img.decode()")
+            assert active.evaluate("img => img.complete && img.naturalWidth > 0")
             assert art.bounding_box() == slot_before
         assert page.locator("main h1").bounding_box() == heading_before
         assert page.evaluate(
@@ -130,16 +137,19 @@ def test_course_index_collage_matches_family_artwork(page: Page, live_server, wi
     if width >= 576:
         slots.insert(0, card)
     for slot in slots:
-        slot.locator("img").evaluate_all("imgs => Promise.all(imgs.map(img => img.decode()))")
         light = slot.locator(".doodle-light")
-        expect(light).to_have_attribute("src", static("core/illustrations/course-ml-zoomcamp.webp"))
-        assert light.evaluate("img => img.complete && img.naturalWidth === 1254")
+        light.evaluate("img => img.decode()")
+        expect(light).to_have_attribute(
+            "src", static(delivery_asset_path("course-ml-zoomcamp", FALLBACK_WIDTH))
+        )
+        assert light.evaluate("img => img.complete && img.naturalWidth > 0")
+        assert "/illustrations/delivery/" in light.evaluate("img => img.currentSrc")
         expect(light).to_have_attribute("alt", "")
         dark = slot.locator(".doodle-dark")
         expect(dark).to_have_attribute(
-            "src", static("core/illustrations/course-ml-zoomcamp-dark.webp")
+            "src", static(delivery_asset_path("course-ml-zoomcamp-dark", FALLBACK_WIDTH))
         )
-        assert dark.evaluate("img => img.complete && img.naturalWidth === 1254")
+        expect(dark).to_have_attribute("loading", "lazy")
         expect(dark).to_have_attribute("alt", "")
     slot_before = card.bounding_box() if width >= 576 else None
     for theme in ("light", "dark"):
@@ -147,7 +157,10 @@ def test_course_index_collage_matches_family_artwork(page: Page, live_server, wi
             page.locator("#dark-mode-toggle").click()
         for slot in slots:
             expect(slot.locator("img:visible")).to_have_count(1)
-            expect(slot.locator(f".doodle-{theme}")).to_be_visible()
+            active = slot.locator(f".doodle-{theme}")
+            expect(active).to_be_visible()
+            active.evaluate("img => img.decode()")
+            assert active.evaluate("img => img.complete && img.naturalWidth > 0")
         if width >= 576:
             assert card.bounding_box() == slot_before
     expect(page.locator("#courses-hero-heading")).to_be_visible()

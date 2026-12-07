@@ -55,7 +55,7 @@
       {% endwith %}
     </div>
     <div class="hero-art">
-      {% include "core/_course_illustration.html" with loading="eager" only %}
+      {% include "core/_course_illustration.html" with sizes="240px" loading="eager" only %}
     </div>
   </div>
 {% endblock %}
@@ -119,7 +119,7 @@
           {% for guide in docs_hub.families %}
             <article class="card interactive-card interactive-lift stretched-card-link docs-course-card">
               <div class="docs-course-figure">
-                {% include "core/_course_illustration.html" with family_slug=guide.family_slug loading="lazy" only %}
+                {% include "core/_course_illustration.html" with family_slug=guide.family_slug sizes="96px" loading="lazy" only %}
               </div>
               <h3>
                 <a class="course-link" href="{{ guide.public_path }}">{{ guide.title }}</a>

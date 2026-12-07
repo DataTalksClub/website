@@ -504,7 +504,7 @@
             <div class="hero-collage">
               {% for mascot in hero_collage %}
                 <a class="hero-collage-card interactive-lift" href="{% url 'course_family' mascot.family_slug %}">
-                  {% include "core/_course_illustration.html" with family_slug=mascot.family_slug only %}
+                  {% include "core/_course_illustration.html" with family_slug=mascot.family_slug sizes="210px" only %}
                   <p class="hero-collage-caption">{{ mascot.title }}</p>
                 </a>
               {% endfor %}
@@ -569,7 +569,7 @@
                         photo: one consistent shape for every card, and a
                         quieter icon rather than a dominant banner.
                       {% endcomment %}
-                      {% include "core/_course_illustration.html" with family_slug=entry.family.slug loading="lazy" only %}
+                      {% include "core/_course_illustration.html" with family_slug=entry.family.slug sizes="(max-width: 35.99rem) 72px, 96px" loading="lazy" only %}
                     </div>
                     <div class="catalog-card-body">
                       <h3>
@@ -619,7 +619,7 @@
         <section class="courses-projects shell-breakout" aria-labelledby="courses-projects-heading">
           <div class="courses-projects-grid">
             <div class="courses-projects-art" aria-hidden="true">
-              {% include "core/_home_illustration.html" with variant="shipping" only %}
+              {% include "core/_home_illustration.html" with variant="shipping" sizes="(max-width: 47.99rem) calc(100vw - 2rem), 416px" only %}
             </div>
             <div class="courses-projects-copy">
               <h2 id="courses-projects-heading">Learn by building</h2>
