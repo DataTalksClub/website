@@ -188,7 +188,7 @@ def test_deployed_public_and_studio_html_are_exact_and_read_only(
     ):
         redirected = page.request.get(f"{origin}{alias}?{query}", max_redirects=0)
         assert redirected.status == 301
-        assert redirected.headers["location"] == f"{REPRESENTATIVE_COURSE_PATH}?{query}"
+        assert redirected.headers["location"] == f"/courses/de-zoomcamp?{query}"
 
     course = page.goto(f"{origin}{REPRESENTATIVE_COURSE_PATH}", wait_until="networkidle")
     assert course is not None

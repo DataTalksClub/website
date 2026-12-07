@@ -58,7 +58,7 @@ class CourseTrailingSlashTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTemplateUsed(response, "courses/course_family.html")
 
-    def test_legacy_edition_slug_with_a_trailing_slash_still_redirects_to_the_cohort(
+    def test_legacy_edition_slug_with_a_trailing_slash_redirects_to_the_family(
         self,
     ) -> None:
         for alias in ("/courses/slash-camp-2026/", "/slash-camp-2026/"):
@@ -66,7 +66,7 @@ class CourseTrailingSlashTests(TestCase):
                 response = self.client.get(alias)
 
                 self.assertEqual(response.status_code, 301)
-                self.assertEqual(response.headers["Location"], "/courses/slash-camp/2026")
+                self.assertEqual(response.headers["Location"], "/courses/slash-camp")
 
     def test_an_unknown_slug_with_a_trailing_slash_still_404s(self) -> None:
         for alias in ("/courses/no-such-course/", "/no-such-course/"):
@@ -116,10 +116,10 @@ class CourseTrailingSlashTests(TestCase):
         )
 
         cases = (
-            ("llm-zoomcamp-2026", "https://datatalks.club/courses/llm-zoomcamp/2026"),
-            ("de-zoomcamp-2026", "https://datatalks.club/courses/de-zoomcamp/2026"),
-            ("ml-zoomcamp-2026", "https://datatalks.club/courses/ml-zoomcamp/2026"),
-            ("ai-dev-tools-2026", "https://datatalks.club/courses/ai-dev-tools-zoomcamp/2026"),
+            ("llm-zoomcamp-2026", "https://datatalks.club/courses/llm-zoomcamp"),
+            ("de-zoomcamp-2026", "https://datatalks.club/courses/de-zoomcamp"),
+            ("ml-zoomcamp-2026", "https://datatalks.club/courses/ml-zoomcamp"),
+            ("ai-dev-tools-2026", "https://datatalks.club/courses/ai-dev-tools-zoomcamp"),
         )
         for slug, target in cases:
             for path in (f"/{slug}", f"/{slug}/"):
