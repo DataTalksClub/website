@@ -1,0 +1,396 @@
+"""In-app social cards (``content.social_images``): drawing, lazy storage, routes, og tags."""
+
+from __future__ import annotations
+
+import dataclasses
+import io
+import re
+import statistics
+import time
+from collections.abc import Callable
+from io import StringIO
+from typing import Any
+from unittest.mock import patch
+
+from community_base.events.models import Event
+from django.contrib.admin.sites import AdminSite
+from django.core.management import CommandError, call_command
+from django.test import RequestFactory, SimpleTestCase, TestCase
+from PIL import Image
+
+from content import catalogue
+from content.admin import SocialImageAdmin, regenerate_selected
+from content.event_content import event_groups
+from content.models import SocialImage
+from content.social_images import cards, render, subjects
+from content.social_images.cards import CardPerson, SocialCard
+from content.social_images.store import get_or_render
+from core import page_cache
+from courses.models import Course
+from events.identity import canonical_detail_path
+from events.queries import _cached_published_records
+from test_support.course_catalog import make_cohort
+from test_support.reference_data import load_reviewed_reference_data
+
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+ORIGIN = "https://datatalks.club"
+
+
+def _portrait(color: tuple[int, int, int] = (90, 98, 196)) -> bytes:
+    image = Image.new("RGB", (600, 520), color)
+    out = io.BytesIO()
+    image.save(out, format="JPEG", quality=88)
+    return out.getvalue()
+
+
+def _card(**overrides: Any) -> SocialCard:
+    card = SocialCard(
+        kind="webinar",
+        chip="webinar",
+        title="Production AI Agents for Generative Media",
+        people=(CardPerson("Ada Lovelace", "a" * 64, _portrait),),
+        date_line="Thu 18 Dec 2026 · 17:00 CET",
+    )
+    return dataclasses.replace(card, **overrides)
+
+
+def _loader(color: tuple[int, int, int]) -> Callable[[], bytes]:
+    return lambda: _portrait(color)
+
+
+def _size(png: bytes) -> tuple[int, int]:
+    with Image.open(io.BytesIO(png)) as image:
+        return image.size
+
+
+class CardDigestTests(SimpleTestCase):
+    def test_the_digest_is_stable_and_names_every_drawn_input(self) -> None:
+        base = _card()
+        self.assertEqual(base.digest(), _card().digest())
+        self.assertRegex(base.digest(), r"^[0-9a-f]{20}$")
+        changed = {
+            "title": _card(title="Production AI Agents, revised"),
+            "date": _card(date_line="Fri 19 Dec 2026 · 17:00 CET"),
+            "speaker": _card(people=(CardPerson("Grace Hopper", "a" * 64),)),
+            "photo": _card(people=(CardPerson("Ada Lovelace", "b" * 64),)),
+            "kind": _card(kind="workshop"),
+            "chip": _card(chip="workshop"),
+        }
+        for name, card in changed.items():
+            with self.subTest(changed=name):
+                self.assertNotEqual(card.digest(), base.digest())
+
+    def test_the_template_version_is_part_of_the_digest(self) -> None:
+        before = _card().digest()
+        with patch.object(cards, "TEMPLATE_VERSION", "test-next"):
+            self.assertNotEqual(_card().digest(), before)
+
+    def test_the_photo_loader_is_not_an_input(self) -> None:
+        self.assertEqual(
+            _card(people=(CardPerson("Ada Lovelace", "a" * 64, lambda: b"other"),)).digest(),
+            _card().digest(),
+        )
+
+    def test_names_line_follows_the_event_art(self) -> None:
+        people = tuple(CardPerson(name) for name in ("A One", "B Two", "C Three", "D Four"))
+        self.assertEqual(_card(people=people[:1]).names_line, "A One")
+        self.assertEqual(_card(people=people[:3]).names_line, "A One, B Two & C Three")
+        self.assertEqual(_card(people=people).names_line, "4 speakers")
+
+
+class RenderTests(SimpleTestCase):
+    def test_a_card_is_a_1200_by_630_png(self) -> None:
+        for count in range(0, 6):
+            people = tuple(
+                CardPerson(f"Person {index}", str(index), _loader((index * 40, 80, 120)))
+                if index % 2
+                else CardPerson(f"Person {index}")
+                for index in range(count)
+            )
+            with self.subTest(people=count):
+                rendered = render.render_png(_card(people=people))
+                self.assertTrue(rendered.png.startswith(PNG_SIGNATURE))
+                self.assertEqual(_size(rendered.png), (1200, 630))
+
+    def test_markup_in_a_title_is_escaped_text_not_svg(self) -> None:
+        card = _card(title='Agents <script> & "quotes" </text></svg>', chip="A&B")
+        svg = render.render_svg(card)
+        self.assertIn("Agents &lt;script&gt; &amp;", svg)
+        self.assertNotIn("<script>", svg)
+        self.assertEqual(_size(render.render_png(card).png), (1200, 630))
+
+    def test_the_svg_uses_only_bundled_fonts_and_no_external_reference(self) -> None:
+        svg = render.render_svg(_card())
+        self.assertNotRegex(svg, r'href="(?!data:|#)')
+        self.assertIn("Quicksand", svg)
+        for path in render.FONT_FILES:
+            self.assertTrue(path.endswith(".ttf"))
+
+    def test_a_long_title_is_wrapped_inside_the_column(self) -> None:
+        context = render.layout(_card(title="Building " + "very long words " * 20 + "the end"))
+        lines = context["title"]["lines"]
+        self.assertLessEqual(len(lines), render.TITLE_MAX_LINES)
+        self.assertTrue(lines[-1]["text"].endswith("…"))
+        for line in lines:
+            self.assertLessEqual(
+                render.text_width(line["text"], context["title"]["size"]), render.COLUMN_W
+            )
+        # The title never runs into the names block below it.
+        last_title = lines[-1]["y"]
+        first_name = context["names"]["lines"][0]["y"]
+        self.assertLess(last_title, first_name - render.NAMES_FONT)
+
+    def test_a_short_title_takes_the_largest_size(self) -> None:
+        self.assertEqual(render.layout(_card(title="Short"))["title"]["size"], 68)
+
+    def test_an_unreadable_photo_falls_back_to_initials(self) -> None:
+        card = _card(people=(CardPerson("Ada Lovelace", "x", lambda: b"not an image"),))
+        svg = render.render_svg(card)
+        self.assertIn(">AL</text>", svg)
+
+    def test_render_time_benchmark(self) -> None:
+        """The render budget: under ~100 ms a card on a production-class host.
+
+        CI runners are slower and shared, so the assertion is a regression
+        guard (a nested <image> SVG or resvg-py's max-compression encoder each
+        roughly tripled it), not the target itself.
+        """
+
+        people = (
+            CardPerson("Ada Lovelace", "a", _portrait),
+            CardPerson("Grace Hopper", "b", _loader((40, 120, 60))),
+        )
+        samples = {
+            "one speaker": _card(),
+            "two speakers": _card(people=people),
+            "page card": SocialCard(kind="webinar", chip="Free courses", title="Free courses"),
+        }
+        for name, card in samples.items():
+            render.render_png(card)  # warm the font and mask caches
+            timings = []
+            for _ in range(5):
+                started = time.perf_counter()
+                render.render_png(card)
+                timings.append((time.perf_counter() - started) * 1000)
+            with self.subTest(card=name):
+                self.assertLess(statistics.median(timings), 400, f"{name}: {timings}")
+
+
+class _ReferenceData(TestCase):
+    @classmethod
+    def setUpTestData(cls) -> None:
+        load_reviewed_reference_data()
+
+    def setUp(self) -> None:
+        page_cache.reset_page_cache_state()
+        _cached_published_records.cache_clear()
+        self.addCleanup(_cached_published_records.cache_clear)
+
+    def _event(self) -> dict:
+        groups = event_groups()
+        return next(item for item in (*groups.upcoming, *groups.recent) if item["speakers"])
+
+    def _og_image(self, path: str) -> str:
+        body = self.client.get(path).content.decode()
+        match = re.search(r'<meta property="og:image" content="([^"]+)">', body)
+        self.assertIsNotNone(match, f"no og:image on {path}")
+        assert match is not None
+        twitter = re.search(r'<meta name="twitter:image" content="([^"]+)">', body)
+        self.assertIsNotNone(twitter, f"no twitter:image on {path}")
+        assert twitter is not None
+        self.assertEqual(twitter.group(1), match.group(1))
+        self.assertIn('<meta name="twitter:card" content="summary_large_image">', body)
+        return match.group(1)
+
+
+class EventSocialImageTests(_ReferenceData):
+    def test_the_bare_route_redirects_to_the_digest_url(self) -> None:
+        event = self._event()
+        card = subjects.event_card_from_record(event)
+        response = self.client.get(f"/events/{event['public_id']}/social")
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(
+            response["Location"], f"/events/{event['public_id']}/social/{card.digest()}.png"
+        )
+        self.assertEqual(response["Cache-Control"], "public, max-age=300")
+
+    def test_the_first_request_renders_and_stores_later_ones_read_the_store(self) -> None:
+        event = self._event()
+        path = subjects.image_path(
+            "event", str(event["public_id"]), subjects.event_card_from_record(event).digest()
+        )
+        first = self.client.get(path)
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(first["Content-Type"], "image/png")
+        self.assertEqual(first["Cache-Control"], "public, max-age=31536000, immutable")
+        self.assertEqual(_size(first.content), (1200, 630))
+        self.assertEqual(SocialImage.objects.count(), 1)
+        self.assertNotIn("render;dur=0,", first["Server-Timing"])
+
+        with patch("content.social_images.store.render_png") as draw:
+            second = self.client.get(path)
+        draw.assert_not_called()
+        self.assertEqual(second.content, first.content)
+        self.assertIn("render;dur=0,", second["Server-Timing"])
+
+    def test_a_stale_or_unknown_digest_redirects_to_the_current_picture(self) -> None:
+        event = self._event()
+        key = str(event["public_id"])
+        current = subjects.event_card_from_record(event).digest()
+        response = self.client.get(f"/events/{key}/social/{'0' * 20}.png")
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response["Location"], subjects.image_path("event", key, current))
+        self.assertFalse(SocialImage.objects.exists())
+
+    def test_an_unknown_event_is_a_404(self) -> None:
+        self.assertEqual(self.client.get("/events/999999/social").status_code, 404)
+        self.assertEqual(self.client.get(f"/events/999999/social/{'0' * 20}.png").status_code, 404)
+
+    def test_the_event_page_names_the_digest_url_and_a_title_change_names_a_new_one(self) -> None:
+        event = self._event()
+        page = canonical_detail_path(event["identity_id"])
+        before = self._og_image(page)
+        key = str(event["public_id"])
+        self.assertEqual(
+            before,
+            ORIGIN
+            + subjects.image_path("event", key, subjects.event_card_from_record(event).digest()),
+        )
+        body = self.client.get(page).content.decode()
+        self.assertIn('<meta property="og:image:width" content="1200">', body)
+        self.assertIn('<meta property="og:image:height" content="630">', body)
+        self.assertEqual(self.client.get(before.removeprefix(ORIGIN)).status_code, 200)
+
+        row = Event.objects.get(content_id=event["identity_id"])
+        row.title = f"{row.title} (rescheduled)"
+        row.save(update_fields=["title"])
+        _cached_published_records.cache_clear()
+        page_cache.reset_page_cache_state()
+
+        after = self._og_image(page)
+        self.assertNotEqual(after, before)
+        # The old URL now redirects to the new picture, and the new one renders.
+        old = self.client.get(before.removeprefix(ORIGIN))
+        self.assertEqual(old.status_code, 302)
+        self.assertEqual(ORIGIN + old["Location"], after)
+        self.assertEqual(self.client.get(after.removeprefix(ORIGIN)).status_code, 200)
+        # Storing the new picture dropped the subject's older one.
+        self.assertEqual(
+            list(SocialImage.objects.values_list("subject_key", flat=True)),
+            [key],
+        )
+
+
+class PageSocialImageTests(_ReferenceData):
+    def test_site_pages_name_their_section_card(self) -> None:
+        for path, key in (
+            ("/", "home"),
+            ("/events", "events"),
+            ("/courses", "courses"),
+            ("/podcast", "podcast"),
+            ("/blog", "blog"),
+        ):
+            with self.subTest(path=path):
+                url = self._og_image(path)
+                card = subjects.page_card(key)
+                assert card is not None
+                self.assertEqual(url, f"{ORIGIN}/social/{key}/{card.digest()}.png")
+                image = self.client.get(url.removeprefix(ORIGIN))
+                self.assertEqual(image.status_code, 200)
+                self.assertEqual(_size(image.content), (1200, 630))
+
+    def test_an_unknown_page_card_is_a_404(self) -> None:
+        self.assertEqual(self.client.get("/social/nope").status_code, 404)
+
+
+class PodcastSocialImageTests(_ReferenceData):
+    def test_an_episode_page_names_its_card(self) -> None:
+        record = next(item for item in catalogue.podcasts() if item.get("public_path"))
+        url = self._og_image(record["public_path"])
+        card = subjects.episode_card_from_record(dict(record))
+        self.assertEqual(url, f"{ORIGIN}/podcast/{record['slug']}/social/{card.digest()}.png")
+        redirect = self.client.get(f"/podcast/{record['slug']}/social")
+        self.assertEqual(redirect.status_code, 302)
+        self.assertEqual(ORIGIN + redirect["Location"], url)
+        image = self.client.get(url.removeprefix(ORIGIN))
+        self.assertEqual(image.status_code, 200)
+        self.assertEqual(_size(image.content), (1200, 630))
+
+
+class CourseSocialImageTests(TestCase):
+    def setUp(self) -> None:
+        page_cache.reset_page_cache_state()
+        self.family = Course.objects.create(
+            slug="practical-course",
+            title="Practical Course",
+            outcome="Build and publish a useful prediction service.",
+            instructors=[{"name": "Ada Lovelace", "url": ""}],
+        )
+        make_cohort(self.family, 2026, project_count=1)
+
+    def test_the_course_page_names_its_card_and_the_card_renders(self) -> None:
+        body = self.client.get("/courses/practical-course").content.decode()
+        card = subjects.course_card_from_course(self.family)
+        url = f"{ORIGIN}/courses/practical-course/social/{card.digest()}.png"
+        self.assertIn(f'<meta property="og:image" content="{url}">', body)
+        self.assertIn(f'<meta name="twitter:image" content="{url}">', body)
+        self.assertEqual(
+            self.client.get("/courses/practical-course/social")["Location"],
+            url.removeprefix(ORIGIN),
+        )
+        image = self.client.get(url.removeprefix(ORIGIN))
+        self.assertEqual(image.status_code, 200)
+        self.assertEqual(_size(image.content), (1200, 630))
+
+    def test_a_hidden_course_has_no_card(self) -> None:
+        Course.objects.filter(pk=self.family.pk).update(visible=False)
+        self.assertEqual(self.client.get("/courses/practical-course/social").status_code, 404)
+
+
+class RegenerateTests(_ReferenceData):
+    def test_the_command_regenerates_one_subject(self) -> None:
+        out = StringIO()
+        call_command("regenerate_social_images", "--kind", "page", "--key", "home", stdout=out)
+        row = SocialImage.objects.get()
+        self.assertEqual((row.subject_kind, row.subject_key), ("page", "home"))
+        self.assertIn(f"/social/home/{row.digest}.png", out.getvalue())
+        self.assertEqual(_size(bytes(row.image)), (1200, 630))
+
+    def test_the_command_regenerates_all_subjects(self) -> None:
+        with patch(
+            "content.management.commands.regenerate_social_images.all_subjects",
+            return_value=[("page", "home"), ("page", "events"), ("event", "999999")],
+        ):
+            err = StringIO()
+            call_command("regenerate_social_images", "--all", stdout=StringIO(), stderr=err)
+        self.assertEqual(SocialImage.objects.count(), 2)
+        self.assertIn("event:999999 no such subject", err.getvalue())
+
+    def test_the_command_needs_a_subject(self) -> None:
+        with self.assertRaises(CommandError):
+            call_command("regenerate_social_images", stdout=StringIO())
+
+    def test_the_admin_action_redraws_the_selected_subjects(self) -> None:
+        card = subjects.page_card("home")
+        assert card is not None
+        get_or_render("page", "home", card)
+        row = SocialImage.objects.get()
+        SocialImage.objects.filter(pk=row.pk).update(image=b"stale")
+        modeladmin = SocialImageAdmin(SocialImage, AdminSite())
+        request = RequestFactory().post("/admin/")
+        with patch.object(modeladmin, "message_user") as message:
+            regenerate_selected(modeladmin, request, SocialImage.objects.all())
+        message.assert_called_once()
+        self.assertTrue(bytes(SocialImage.objects.get().image).startswith(PNG_SIGNATURE))
+
+    def test_storing_a_picture_does_not_invalidate_the_page_cache(self) -> None:
+        self.assertEqual(page_cache._write_kind(SocialImage), "private")
+
+
+class CardPeopleTests(SimpleTestCase):
+    def test_a_credit_with_an_off_site_link_is_drawn_by_name_and_never_fails(self) -> None:
+        faces = subjects.people(
+            [{"name": "Ada Lovelace", "public_path": "https://example.com/ada"}]
+        )
+        self.assertEqual([face.name for face in faces], ["Ada Lovelace"])
+        self.assertEqual(faces[0].photo_ref, "")

@@ -27,13 +27,21 @@ def _store(variant: str, slug: str = SLUG) -> None:
 
 class EpisodePictureRouteTests(TestCase):
     def test_each_stored_variant_is_served_at_its_route(self) -> None:
-        for variant, route in (("card", "picture"), ("poster", "poster"), ("social", "social")):
+        for variant, route in (("card", "picture"), ("poster", "poster")):
             _store(variant)
             response = self.client.get(f"/podcast/{SLUG}/{route}")
             with self.subTest(route=route):
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual(response["Content-Type"], "image/png")
                 self.assertEqual(response.content, PNG)
+
+    def test_the_social_route_is_the_in_app_card_not_a_stored_picture(self) -> None:
+        # t4294u/t4295u: /podcast/<slug>/social redirects to the in-app card's
+        # digest URL (content.social_images); a stored "social" variant is unused.
+        _store("social")
+        response = self.client.get(f"/podcast/{SLUG}/social")
+        self.assertEqual(response.status_code, 302)
+        self.assertRegex(response["Location"], rf"^/podcast/{SLUG}/social/[0-9a-f]{{20}}\.png$")
 
     def test_a_missing_picture_is_a_not_found(self) -> None:
         self.assertEqual(self.client.get(f"/podcast/{SLUG}/picture").status_code, 404)
@@ -90,18 +98,19 @@ class EpisodeCardPictureTests(TestCase):
 
 
 class EpisodePagePictureTests(TestCase):
-    def test_the_social_image_is_the_generated_picture_and_the_page_draws_none(self) -> None:
-        # 2026-11-26 owner review: the generated pictures are for social
-        # previews only.  The page draws no poster or card picture; the guest's
-        # chip in the head is its one picture.
+    def test_the_social_image_is_the_in_app_card_and_the_page_draws_none(self) -> None:
+        # 2026-11-26 owner review: the page draws no poster or card picture;
+        # the guest's chip in the head is its one picture.  The link preview
+        # is the episode's in-app card (t4294u), not a stored picture.
         record = {**_episode(), "image_path": "/images/podcast/old.jpg", "media_available": True}
         _store("card")
         _store("poster")
         _store("social")
         with patch("content.catalogue.podcasts", return_value=(record,)):
             body = self.client.get(record["public_path"]).content.decode()
-        self.assertRegex(body, rf'property="og:image" content="[^"]*/podcast/{SLUG}/social"')
-        self.assertRegex(body, rf'name="twitter:image" content="[^"]*/podcast/{SLUG}/social"')
+        card = rf"[^\"]*/podcast/{SLUG}/social/[0-9a-f]{{20}}\.png"
+        self.assertRegex(body, rf'property="og:image" content="{card}"')
+        self.assertRegex(body, rf'name="twitter:image" content="{card}"')
         page = body.split("</head>", 1)[1]
         for variant in ("poster", "picture", "card", "social"):
             self.assertNotIn(f"/podcast/{SLUG}/{variant}", page)

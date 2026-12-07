@@ -5,6 +5,8 @@ from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import render
 from django.urls import reverse
 
+from content.social_images.subjects import course_card_from_course, og_image_url
+
 from courses.services.invite_links import (
     INVITE_QUERY_PARAM,
     family_campaign,
@@ -95,6 +97,8 @@ def course_family_view(request: HttpRequest, course_slug: str) -> HttpResponse:
         action = context.get("family_action")
         if action is not None and getattr(action, "href", "") == campaign_url:
             context["family_action"] = dataclasses.replace(action, href="#register")
+    # The link preview: the course's in-app social card (/courses/<slug>/social).
+    context["og_image_url"] = og_image_url("course", family.slug, course_card_from_course(family))
     return render(
         request,
         "courses/course_family.html",

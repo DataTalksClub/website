@@ -1,5 +1,5 @@
 {% extends "core/content_page.html" %}
-{% load faq seo static custom_filters steps %}
+{% load faq seo static custom_filters steps social_cards %}
 
 {% block document_title %}
   Courses — DataTalks.Club
@@ -19,7 +19,8 @@
       property="og:description"
       content="Free, community-created data and AI courses with practical homework, real projects, public leaderboards and peer review."
     >
-    {% social_image og_image_url %}
+    {% page_social_image "courses" as courses_card %}
+    {% social_image courses_card alt="Courses — DataTalks.Club" %}
     <meta name="twitter:site" content="@DataTalksClub">
     <meta name="twitter:title" content="Courses — DataTalks.Club">
     <meta

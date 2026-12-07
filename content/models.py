@@ -952,3 +952,37 @@ class PodcastEpisodePicture(models.Model):
 
     def __str__(self) -> str:
         return f"{self.episode_slug}:{self.variant}"
+
+
+class SocialImage(models.Model):
+    """One generated 1200 x 630 link-preview PNG (``content.social_images``).
+
+    The site draws each social card in-app from an SVG template rasterized with
+    resvg, on the first request for it.  A row is keyed by ``digest``: a hash of
+    everything the card shows (title, date, speakers, their photos, the kind)
+    and of the template version, so a changed title is a new digest, a new URL
+    and a new row, and a link preview (Slack, X, LinkedIn) fetches it afresh.
+    ``subject_kind`` + ``subject_key`` name what the card is of, so the
+    regenerate command and the admin action can find one subject's card and
+    an older card of the same subject is dropped when a newer one is stored.
+    These rows are a cache: deleting one only means the next request renders it.
+    """
+
+    digest = models.CharField(max_length=64, unique=True)
+    subject_kind = models.CharField(max_length=16)
+    subject_key = models.CharField(max_length=255)
+    template_version = models.CharField(max_length=16)
+    image = models.BinaryField()
+    width = models.PositiveSmallIntegerField(default=1200)
+    height = models.PositiveSmallIntegerField(default=630)
+    render_ms = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ("subject_kind", "subject_key", "-created_at")
+        indexes = [
+            models.Index(fields=("subject_kind", "subject_key"), name="content_social_subject_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.subject_kind}:{self.subject_key}:{self.digest[:12]}"

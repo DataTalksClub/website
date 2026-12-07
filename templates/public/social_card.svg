@@ -1,0 +1,35 @@
+{% comment %}
+  The 1200 x 630 social (og:image) card, rasterized by content.social_images.render
+  with resvg.  It is the event art of public/_event_art.html on a landscape
+  canvas; every position is precomputed by render.layout(), so this file only
+  places them.  Text is escaped by the template engine, which is valid XML.
+{% endcomment %}<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="{{ width }}" height="{{ height }}" viewBox="0 0 {{ width }} {{ height }}" font-family="{{ font_family }}" font-weight="700">
+  <title>{{ label }}</title>
+  <rect width="{{ width }}" height="{{ height }}" fill="{{ palette.ground }}"/>
+  <path d="M -140 210 C -140 -10 20 -150 240 -150 C 450 -150 580 0 580 210 C 580 420 430 570 220 570 C 10 570 -140 420 -140 210 Z" fill="{{ palette.shape }}"/>
+  {% for face in faces %}
+    <circle cx="{{ face.shadow_cx }}" cy="{{ face.shadow_cy }}" r="{{ face.r }}" fill="{{ ink }}"/>
+    <circle cx="{{ face.cx }}" cy="{{ face.cy }}" r="{{ face.r }}" fill="{{ ink }}"/>
+    {% if face.photo_uri %}
+      <image href="{{ face.photo_uri }}" x="{{ face.inner_x }}" y="{{ face.inner_y }}" width="{{ face.inner_d }}" height="{{ face.inner_d }}"/>
+    {% else %}
+      <circle cx="{{ face.cx }}" cy="{{ face.cy }}" r="{{ face.inner_r }}" fill="{% if face.mark %}#ffffff{% else %}{{ palette.pill }}{% endif %}"/>
+      {% if face.mark %}
+        {{ face.mark_svg }}
+      {% else %}
+        <text x="{{ face.cx }}" y="{{ face.text_y }}" font-size="{{ face.font_size }}" text-anchor="middle" fill="{{ palette.pill_ink }}">{{ face.initials }}</text>
+      {% endif %}
+    {% endif %}
+  {% endfor %}
+  <rect x="{{ pill.shadow_x }}" y="{{ pill.shadow_y }}" width="{{ pill.w }}" height="{{ pill.h }}" rx="{{ pill.r }}" fill="{{ ink }}"/>
+  <rect x="{{ pill.x }}" y="{{ pill.y }}" width="{{ pill.w }}" height="{{ pill.h }}" rx="{{ pill.r }}" fill="{{ palette.pill }}" stroke="{{ ink }}" stroke-width="4"/>
+  <text x="{{ pill.text_x }}" y="{{ pill.text_y }}" font-size="{{ pill.font }}" letter-spacing="{{ pill.tracking }}" fill="{{ palette.pill_ink }}">{{ pill.text }}</text>
+  {{ logo }}
+  <text font-size="{{ title.size }}" fill="{{ ink }}" letter-spacing="-0.5">{% for line in title.lines %}<tspan x="{{ title.x }}" y="{{ line.y }}">{{ line.text }}</tspan>{% endfor %}</text>
+  {% if names.lines %}
+    <text font-size="{{ names.size }}" fill="{{ ink }}">{% for line in names.lines %}<tspan x="{{ names.x }}" y="{{ line.y }}">{{ line.text }}</tspan>{% endfor %}</text>
+  {% endif %}
+  {% if date.line %}
+    <text x="{{ date.x }}" y="{{ date.line.y }}" font-size="{{ date.size }}" fill="{{ palette.accent }}">{{ date.line.text }}</text>
+  {% endif %}
+</svg>

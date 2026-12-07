@@ -105,8 +105,13 @@ class CollectionHubDesignTests(TestCase):
                     f'<meta property="og:url" content="https://datatalks.club{path}">',
                     body,
                 )
+                # The hub previews as its section's in-app card (blog, else home).
                 self.assertIn('<meta name="twitter:card" content="summary_large_image">', body)
-                self.assertRegex(body, r'<meta property="og:image" content="https://')
+                self.assertRegex(
+                    body,
+                    r'<meta property="og:image" content="https://datatalks.club'
+                    r'/social/(blog|home)/[0-9a-f]{20}\.png">',
+                )
 
 
 # One record row of the shared archive row partial: the undated spelling adds a class.

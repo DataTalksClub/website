@@ -1013,10 +1013,9 @@ class PodcastEpisodeParityTests(TestCase):
         # A guest without a portrait gets their initials, decorative, in the chip.
         self.assertContains(response, "person-chip-initials")
         self.assertNotIn("not-available.jpg", body)
-        # No picture of its own: the branded default card, never an absent preview.
-        self.assertIn(
-            'property="og:image" content="https://datatalks.club/wiki/assets/og-default.png"', body
-        )
+        # Without artwork the preview is still the episode's in-app card.
+        self.assertRegex(body, r'property="og:image" content="[^"]+/social/[0-9a-f]{20}\.png"')
+        self.assertIn('name="twitter:image"', body)
 
     def test_youtube_player_is_a_first_party_click_to_play_frame(self) -> None:
         """Nothing loads from YouTube until the reader presses play.
@@ -1067,7 +1066,7 @@ class PodcastEpisodeParityTests(TestCase):
         self.assertRegex(player, r"data-player-scrub[^>]*\shidden")
         self.assertRegex(player, r"data-player-speed[^>]*\shidden")
 
-    def test_valid_video_without_artwork_omits_the_redundant_artwork_and_social_image(
+    def test_valid_video_without_artwork_omits_the_redundant_artwork(
         self,
     ) -> None:
         record = self.representative()
@@ -1093,9 +1092,8 @@ class PodcastEpisodeParityTests(TestCase):
         # image shows no separate artwork note and no picture in the bar.
         self.assertNotIn("Artwork unavailable.", body)
         self.assertNotIn("<img", body.split('id="episode-player"', 1)[1].split("</div>", 1)[0])
-        self.assertIn(
-            'property="og:image" content="https://datatalks.club/wiki/assets/og-default.png"', body
-        )
+        # The link preview is the episode's in-app card, never the missing artwork.
+        self.assertRegex(body, r'property="og:image" content="[^"]+/social/[0-9a-f]{20}\.png"')
 
 
 class PodcastSeasonNavigationTests(TestCase):

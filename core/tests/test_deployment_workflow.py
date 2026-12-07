@@ -235,7 +235,8 @@ HISTORICAL_WORKFLOW_SHA256 = "d6730d36c41866adcfd933ef733132e26ea67d292ddd0334ca
 # no dependency change).
 # The newsletter reconcile and sync-health modules join strict mypy
 # (configuration only, no dependency change).
-STUDIO_COURSES_PYPROJECT_SHA256 = "dc4825e461fbd696bd36fd5413ec5a43160e302c906be8ec69b7220f85651a0e"
+# Intake beb93767 adds the resvg-py 0.3.2 runtime dependency (in-app social cards).
+STUDIO_COURSES_PYPROJECT_SHA256 = "db28d5a90b81581fabffa85c5cba88d8051c2c0cb68bf9d68bf99aed37a8c35e"
 # Issue #456's cb v0.5.28 pin bump moved the lock one advisory step
 # (urllib3 2.7.0 -> 2.8.0). Issue #462's v0.5.29 pin bump changes only the
 # community-base entry (tag and commit 22d5fcd0); the reviewed remediation
@@ -259,8 +260,10 @@ STUDIO_COURSES_PYPROJECT_SHA256 = "dc4825e461fbd696bd36fd5413ec5a43160e302c906be
 # Community-base v0.5.39 (learner attempt flow, review autosave) moves the pin.
 # Intake 09a9a574 adds reportlab 4.5.1 and its one dependency, pillow 13.0.0,
 # to the lock; nothing else in it moves.
+# Intake beb93767 adds resvg-py 0.3.2 (in-app social cards, no transitive
+# dependency) to the lock; nothing else in it moves.
 SECURITY_REMEDIATED_UV_LOCK_SHA256 = (
-    "4def79fb3f64192f40cb5f6b050836c5427b265e1ebfb997f1e59a6c365afb1d"
+    "b83ecbf2c38472c559dbfe408082c36bde9fb1d97ab66ec372ff20b537270f55"
 )
 SECRET_PREFIX = (
     f"arn:aws:secretsmanager:{SELECTED_TARGET.aws_region}:{SELECTED_TARGET.aws_account_id}"

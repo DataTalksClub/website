@@ -1,0 +1,85 @@
+"""Lazy generation: the first request for a card renders it; later ones read it.
+
+Pictures are kept in ``content.SocialImage`` (bytes in the database, like the
+event banners and ``PodcastEpisodePicture``), keyed by the card's digest.  The
+edge (CloudFront) and browsers keep a served picture for a year, since its URL
+changes whenever its content does; the table is what survives a deploy, so a
+picture is drawn once per content change rather than once per process.
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+
+from django.db import IntegrityError, transaction
+
+from .cards import HEIGHT, TEMPLATE_VERSION, WIDTH, SocialCard
+from .render import render_png
+from .subjects import card_for
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class StoredImage:
+    png: bytes
+    digest: str
+    render_ms: int
+    created: bool
+
+
+def get_or_render(kind: str, key: str, card: SocialCard) -> StoredImage:
+    """The stored picture of ``card``, rendering and storing it on first use."""
+
+    from content.models import SocialImage
+
+    digest = card.digest()
+    row = SocialImage.objects.filter(digest=digest).only("image", "render_ms").first()
+    if row is not None:
+        return StoredImage(bytes(row.image), digest, row.render_ms, created=False)
+    return _store(kind, key, card, digest)
+
+
+def _store(kind: str, key: str, card: SocialCard, digest: str) -> StoredImage:
+    from content.models import SocialImage
+
+    rendered = render_png(card)
+    try:
+        with transaction.atomic():
+            # An older picture of the same subject is no longer named by any page.
+            SocialImage.objects.filter(subject_kind=kind, subject_key=key).exclude(
+                digest=digest
+            ).delete()
+            SocialImage.objects.update_or_create(
+                digest=digest,
+                defaults={
+                    "subject_kind": kind,
+                    "subject_key": key,
+                    "template_version": TEMPLATE_VERSION,
+                    "image": rendered.png,
+                    "width": WIDTH,
+                    "height": HEIGHT,
+                    "render_ms": rendered.render_ms,
+                },
+            )
+    except IntegrityError:
+        # A concurrent first request stored the same digest; its bytes are equal.
+        logger.info("social image %s:%s stored concurrently", kind, key)
+    logger.info(
+        "social image rendered",
+        extra={"kind": kind, "key": key, "digest": digest, "render_ms": rendered.render_ms},
+    )
+    return StoredImage(rendered.png, digest, rendered.render_ms, created=True)
+
+
+def regenerate(kind: str, key: str) -> StoredImage | None:
+    """Drop the subject's stored pictures and render its current card afresh."""
+
+    from content.models import SocialImage
+
+    card = card_for(kind, key)
+    SocialImage.objects.filter(subject_kind=kind, subject_key=key).delete()
+    if card is None:
+        return None
+    return _store(kind, key, card, card.digest())

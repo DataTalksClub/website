@@ -5,8 +5,48 @@ from event_qna import views as qna_views
 from . import legal_views, public_views
 from .book_routes import DATED_BOOK_SLUG_PATTERN
 from .podcast_routes import EPISODE_PATTERN, SEASON_PATTERN
+from .social_images import views as social_views
+
+#: In-app social (og:image) cards, ``content.social_images``: each subject's
+#: ``<base>`` redirects to ``<base>/<digest>.png``.  They come first, so
+#: ``/events/<id>/social`` is not read as an event slug and
+#: ``/courses/<slug>/social`` not as a cohort.
+_SOCIAL_SUBJECTS = (
+    ("event", r"events/(?P<key>[1-9][0-9]*)"),
+    ("podcast", r"podcast/(?P<key>[-a-zA-Z0-9_]+)"),
+    ("course", r"courses/(?P<key>[-a-zA-Z0-9_]+)"),
+    ("page", r"social/(?P<key>[a-z]+)"),
+)
+social_urlpatterns = []
+for _kind, _prefix in _SOCIAL_SUBJECTS:
+    _base = _prefix if _kind == "page" else f"{_prefix}/social"
+    social_urlpatterns += [
+        re_path(
+            rf"^{_base}$",
+            social_views.social_redirect,
+            {"kind": _kind},
+            name=f"social-{_kind}",
+        ),
+        re_path(
+            rf"^{_base}/(?P<digest>[0-9a-f]{{20}})\.png$",
+            social_views.social_image,
+            {"kind": _kind},
+            name=f"social-{_kind}-image",
+        ),
+    ]
+# ``/events/<id>/social.png`` named the banner-composited card for a few hours
+# before the in-app cards; links that unfurled with it now reach the card.
+social_urlpatterns.append(
+    re_path(
+        r"^events/(?P<key>[1-9][0-9]*)/social\.png$",
+        social_views.social_redirect,
+        {"kind": "event"},
+        name="social-event-legacy-png",
+    )
+)
 
 urlpatterns = [
+    *social_urlpatterns,
     path("terms", legal_views.terms, name="terms"),
     path("terms/", public_views.permanent_public_redirect, {"target": "/terms"}),
     path("privacy", legal_views.privacy, name="privacy"),
@@ -95,9 +135,10 @@ urlpatterns = [
         name="podcast-season",
     ),
     # Generated episode pictures (``content.podcast_pictures``), keyed by the
-    # episode's source slug.
+    # episode's source slug.  ``/podcast/<slug>/social`` is the in-app social
+    # card now (``social_urlpatterns`` above), no longer the stored picture.
     re_path(
-        r"^podcast/(?P<slug>[-a-zA-Z0-9_]+)/(?P<route>picture|poster|social)$",
+        r"^podcast/(?P<slug>[-a-zA-Z0-9_]+)/(?P<route>picture|poster)$",
         public_views.podcast_episode_picture,
         name="public-podcast-episode-picture",
     ),
@@ -233,11 +274,6 @@ urlpatterns = [
         r"^events/(?P<event_id>[1-9][0-9]*)/banner$",
         public_views.event_banner,
         name="public-event-banner",
-    ),
-    re_path(
-        r"^events/(?P<event_id>[1-9][0-9]*)/social\.png$",
-        public_views.event_social_image,
-        name="public-event-social",
     ),
     path(
         "events/registration/verify",

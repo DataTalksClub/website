@@ -30,6 +30,9 @@ dependencies = [
     "urllib3>=2.8,<3",
     "whitenoise>=6.9,<7",
     "segno>=1.6,<2",
+    # Pinned: from 0.3.3 the binding encodes PNG at maximum compression, which tripled
+    # a 1200 x 630 render (content.social_images; benchmark in its tests).
+    "resvg-py==0.3.2",
 ]
 
 [dependency-groups]

@@ -42,7 +42,12 @@ class CourseFamilySeoTests(TestCase):
         self.assertIn(f'<meta property="og:url" content="{canonical}">', body)
         self.assertIn('property="og:title"', body)
         self.assertIn('property="og:description"', body)
+        # The in-app social card (/courses/<slug>/social/<digest>.png) is the preview.
         self.assertIn('name="twitter:card" content="summary_large_image"', body)
+        self.assertRegex(
+            body,
+            rf'<meta property="og:image" content="{canonical}/social/[0-9a-f]{{20}}\.png">',
+        )
         self.assertIn('name="twitter:site" content="@DataTalksClub"', body)
         self.assertIn('name="twitter:title"', body)
         self.assertIn('name="twitter:description"', body)
