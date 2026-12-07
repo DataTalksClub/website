@@ -339,12 +339,38 @@ class AnonymousPageCacheTests(TestCase):
                 "cb_curriculum.enrollment",
                 "cb_curriculum.courseenrollment",
                 "courses.learnerprofile",
+                "cb_content_sync.contentsource",
                 "cb_content_sync.synclog",
+                "cb_coursework.homeworkstatistics",
+                "cb_coursework.projectstatistics",
+                "content.podcastepisodepicture",
+                "courses.homeworkstatistics",
+                "courses.invitecode",
+                "courses.projectstatistics",
                 "events.eventfeedback",
             ):
                 _handle_model_write(sender=apps.get_model(label))
         self.assertEqual(cache_generation(), generation_before)
         self.assertEqual(self.client.get("/sponsors").headers.get("X-Page-Cache"), "HIT")
+
+    def test_invalidation_logs_triggering_model_label(self) -> None:
+        from django.apps import apps
+
+        from core.page_cache import _handle_model_write
+
+        self._miss_then_hit("/sponsors")
+        with (
+            self.assertLogs("core.page_cache", level="INFO") as logs,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            _handle_model_write(sender=apps.get_model("content.synceddocument"))
+        self.assertTrue(
+            any(
+                "anonymous_page_cache_invalidated model=content.synceddocument" in entry
+                for entry in logs.output
+            ),
+            logs.output,
+        )
 
     def test_count_free_views_are_cacheable_views(self) -> None:
         from core.page_cache import CACHEABLE_VIEWS, COUNT_FREE_VIEWS
