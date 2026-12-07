@@ -35,6 +35,7 @@ contabo-a (measure from Hetzner, not the Grok box):
 ssh contabo-a 'bash -s' < scripts/ops/response_times.sh hourly 24h   # p50/p95/p99 + count per hour
 ssh contabo-a 'bash -s' < scripts/ops/response_times.sh auth 24h     # same, split by auth
 ssh contabo-a 'bash -s' < scripts/ops/response_times.sh paths 1h     # 25 paths with most server time
+ssh contabo-a 'bash -s' < scripts/ops/response_times.sh routes 2h    # /, /courses/<slug>, /events/<id>/<slug> by auth
 ```
 
 An hourly report can call the `hourly` and `auth` modes with window `1h`.
