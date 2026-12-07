@@ -37,6 +37,9 @@ class CoreConfig(AppConfig):
 
         from core import operational_settings, site_settings  # noqa: F401
         from core.page_cache import _handle_model_write
+        from core.relay_diagnostics import install_relay_diagnostics
+
+        install_relay_diagnostics()
 
         # The anonymous page cache keys carry no content stamp (a hit costs
         # only its two cache-table reads), so any database write must orphan
