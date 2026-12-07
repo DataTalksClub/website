@@ -159,6 +159,92 @@ class CITriggerTests(TestCase):
         sync.assert_called_once_with(self.source, force=False)
         close_all.assert_called_once_with()
 
+    def _running_log(self, *, age_seconds, lock_age_seconds):
+        from django.utils import timezone
+
+        now = timezone.now()
+        log = SyncLog.objects.create(source=self.source, status=SyncStatus.RUNNING)
+        SyncLog.objects.filter(pk=log.pk).update(started_at=now - timedelta(seconds=age_seconds))
+        ContentSource.objects.filter(pk=self.source.pk).update(
+            sync_locked_at=None
+            if lock_age_seconds is None
+            else now - timedelta(seconds=lock_age_seconds)
+        )
+        return log
+
+    def test_get_reaps_a_sync_whose_process_was_killed(self):
+        """2026-12-07: a prod promote killed a sync; its log stayed running forever."""
+
+        log = self._running_log(age_seconds=300, lock_age_seconds=200)
+
+        latest = self.get(token()).json()["latest_sync"]
+
+        self.assertEqual(latest["status"], "failed")
+        self.assertTrue(latest["errors"][-1]["error"].startswith("interrupted:"))
+        log.refresh_from_db()
+        self.assertIsNotNone(log.finished_at)
+        self.source.refresh_from_db()
+        self.assertIsNone(self.source.sync_locked_at)
+        self.assertEqual(self.source.last_sync_status, SyncStatus.FAILED)
+        # The last fully synchronised commit is not forgotten.
+        self.assertEqual(self.source.last_synced_commit, "a" * 40)
+
+    def test_reap_leaves_a_heartbeating_or_fresh_sync_alone(self):
+        cases: dict[str, dict[str, Any]] = {
+            "fresh heartbeat": dict(age_seconds=300, lock_age_seconds=10),
+            "just started": dict(age_seconds=10, lock_age_seconds=None),
+        }
+        for name, ages in cases.items():
+            with self.subTest(name):
+                SyncLog.objects.all().delete()
+                log = self._running_log(**ages)
+
+                self.assertEqual(ci_trigger.reap_interrupted_sync(self.source.pk), 0)
+                log.refresh_from_db()
+                self.assertEqual(log.status, SyncStatus.RUNNING)
+
+    def test_run_sync_reaps_an_orphan_before_running(self):
+        orphan = self._running_log(age_seconds=300, lock_age_seconds=None)
+
+        with (
+            patch.object(ci_trigger, "sync_content_source") as sync,
+            patch.object(ci_trigger.connections, "close_all"),
+        ):
+            ci_trigger.run_sync(self.source.pk, False)
+
+        sync.assert_called_once()
+        orphan.refresh_from_db()
+        self.assertEqual(orphan.status, SyncStatus.FAILED)
+
+    def test_heartbeat_refreshes_only_a_held_lock(self):
+        from django.utils import timezone
+
+        class OneBeat(threading.Event):
+            """A stop event that lets exactly one heartbeat through."""
+
+            def __init__(self):
+                super().__init__()
+                self.calls = 0
+
+            def wait(self, timeout=None):
+                self.calls += 1
+                return self.calls > 1
+
+        old = timezone.now() - timedelta(minutes=5)
+        ContentSource.objects.filter(pk=self.source.pk).update(sync_locked_at=old)
+        with patch.object(ci_trigger.connection, "close") as close:
+            ci_trigger._heartbeat(self.source.pk, OneBeat())
+        close.assert_called_once_with()
+        self.source.refresh_from_db()
+        self.assertGreater(self.source.sync_locked_at, old)
+
+        # A released lock is never re-taken by a late heartbeat.
+        ContentSource.objects.filter(pk=self.source.pk).update(sync_locked_at=None)
+        with patch.object(ci_trigger.connection, "close"):
+            ci_trigger._heartbeat(self.source.pk, OneBeat())
+        self.source.refresh_from_db()
+        self.assertIsNone(self.source.sync_locked_at)
+
     def test_post_rejects_malformed_force(self):
         response = self.post(token(), {"source": "dtc-content", "force": "yes"})
 
@@ -369,3 +455,7 @@ class WorkflowContractTests(TestCase):
         text = path.read_text(encoding="utf-8")
         self.assertIn(CONFIG["audience"], text)
         self.assertNotIn("secrets.", text)
+        # A sync killed by a deploy is re-requested, not waited out (t1044u).
+        marker = ci_trigger.INTERRUPTED_ERROR.split(" ", 1)[0]
+        self.assertIn(f'startswith("{marker}")', text)
+        self.assertIn("request_sync", text)

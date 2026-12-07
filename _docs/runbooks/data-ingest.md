@@ -2217,6 +2217,14 @@ resulting sync log, failing the run if the sync fails. The endpoint is
 `/api/content-sync/ci/` (`content_sync/ci_trigger.py`): `GET` reports the source state and
 latest sync log, `POST` starts `sync_content_source` in the background (a full sync takes
 about a minute, longer than the CDN waits for an origin response) and answers 202.
+The sync runs in a thread of a serving web container, so a deploy or restart can kill
+it mid-run (2026-12-07 16:16 UTC: a prod promote two minutes into a dtc-content sync
+left its `SyncLog` `running` forever and the workflow timed out). While a CI-started
+sync runs it refreshes the source's `sync_locked_at` every 15 s; `GET`/`POST` reap a
+`running` log whose lock is gone or older than 90 s as `failed` with an `interrupted:`
+error and release the lock, and the workflow re-requests such a sync up to twice.
+A by-hand `manage.py sync_content` of a CI source does not heartbeat, so a CI run
+during it may reap its log after 90 s; the hand run still writes its own final status.
 
 There is no shared secret. The workflow presents a GitHub Actions OIDC token for the
 audience in `settings.CONTENT_SYNC_CI`; production verifies it against GitHub's signing

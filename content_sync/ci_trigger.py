@@ -14,6 +14,17 @@ synchronised and can wait for the outcome of a run it started.  ``POST`` starts
 ``community_base.content_sync``'s ``sync_content_source`` for one declared
 source and answers 202 at once.  The engine's per-source lock keeps concurrent
 runs from overlapping.
+
+The sync runs in a thread of the serving web process, so a rolling deploy or
+restart can kill it mid-run (Gunicorn's 30 s graceful timeout is shorter than a
+sync).  The engine only writes the sync log's terminal status at the end, so a
+killed run would otherwise stay ``running`` forever and the workflow would wait
+out its whole budget (2026-12-07 16:16 UTC: a ``66bab44`` prod promote replaced
+the web containers two minutes into a dtc-content sync).  While a sync started
+here runs, a heartbeat thread refreshes the source's ``sync_locked_at``; a
+``running`` log whose heartbeat has gone stale is reaped as ``failed`` with an
+``interrupted:`` error and its lock is released, so the workflow sees a terminal
+state and requests the sync again.
 """
 
 from __future__ import annotations
@@ -21,15 +32,16 @@ from __future__ import annotations
 import json
 import logging
 import threading
-from datetime import UTC
+from datetime import UTC, timedelta
 from functools import lru_cache
 from typing import Any
 
 import jwt
-from community_base.content_sync.models import ContentSource, SyncLog
+from community_base.content_sync.models import ContentSource, SyncLog, SyncStatus
 from community_base.content_sync.orchestration import sync_content_source
 from django.conf import settings
-from django.db import connections
+from django.db import connection, connections, transaction
+from django.db.models import Q
 from django.http import HttpRequest, JsonResponse
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
@@ -40,6 +52,15 @@ GITHUB_OIDC_ISSUER = "https://token.actions.githubusercontent.com"
 GITHUB_OIDC_JWKS_URL = f"{GITHUB_OIDC_ISSUER}/.well-known/jwks"
 MAX_REQUEST_BYTES = 4096
 CLOCK_LEEWAY_SECONDS = 30
+# A running sync refreshes its lock this often ...
+HEARTBEAT_SECONDS = 15
+# ... and is presumed dead once neither the lock nor the log is this fresh.
+STALE_AFTER_SECONDS = 90
+# Prefix the workflow matches to re-request a sync instead of failing.
+INTERRUPTED_ERROR = (
+    "interrupted: the process running this sync stopped before it finished "
+    "(deploy or restart); the sync must be requested again"
+)
 
 
 class CITokenError(Exception):
@@ -177,6 +198,8 @@ def content_sync(request: HttpRequest) -> JsonResponse:
     source = ContentSource.objects.filter(slug=slug).first()
     if source is None:
         return _error("source_not_found", 404)
+    # Reap before reporting, so the workflow sees a killed run as terminal.
+    reap_interrupted_sync(source.pk)
     if request.method == "GET":
         return JsonResponse(_state(source))
 
@@ -231,10 +254,81 @@ def start_sync(source_id, force: bool) -> threading.Thread:
     return thread
 
 
+def reap_interrupted_sync(source_id) -> int:
+    """Fail ``running`` logs whose process died, and release their lock.
+
+    A sync started by :func:`run_sync` refreshes ``sync_locked_at`` every
+    ``HEARTBEAT_SECONDS``.  When the lock is gone or older than
+    ``STALE_AFTER_SECONDS``, no live process owns the run: the engine always
+    releases the lock in ``finally`` after writing the terminal status, so a
+    log still ``running`` then was cut off by a kill.  Returns the number of
+    logs reaped.
+    """
+
+    now = timezone.now()
+    stale_before = now - timedelta(seconds=STALE_AFTER_SECONDS)
+    orphans = SyncLog.objects.filter(
+        source_id=source_id, status=SyncStatus.RUNNING, started_at__lt=stale_before
+    )
+    if not orphans.exists():
+        return 0
+    with transaction.atomic():
+        # Compare-and-swap on the heartbeat: a heartbeat committed after the
+        # check above makes this update match no row, so a live run is kept.
+        stale_lock = Q(sync_locked_at__isnull=True) | Q(sync_locked_at__lt=stale_before)
+        released = ContentSource.objects.filter(stale_lock, pk=source_id).update(
+            sync_locked_at=None,
+            last_sync_status=SyncStatus.FAILED,
+            last_sync_log=INTERRUPTED_ERROR,
+            last_synced_at=now,
+            updated_at=now,
+        )
+        if not released:
+            return 0
+        reaped = list(orphans.values_list("pk", flat=True))
+        orphans.update(
+            status=SyncStatus.FAILED, errors=[{"error": INTERRUPTED_ERROR}], finished_at=now
+        )
+    logger.warning(
+        "content sync CI trigger: reaped interrupted sync source=%s logs=%s",
+        source_id,
+        ",".join(str(pk) for pk in reaped),
+    )
+    return len(reaped)
+
+
+def _heartbeat(source_id, stop: threading.Event) -> None:
+    """Keep the source lock fresh while this process's sync runs."""
+
+    try:
+        while not stop.wait(HEARTBEAT_SECONDS):
+            try:
+                ContentSource.objects.filter(pk=source_id, sync_locked_at__isnull=False).update(
+                    sync_locked_at=timezone.now()
+                )
+            except Exception:
+                logger.warning("content sync CI trigger: heartbeat failed", exc_info=True)
+    finally:
+        connection.close()
+
+
 def run_sync(source_id, force: bool) -> None:
     try:
         with _source_lock(source_id):
-            sync_content_source(ContentSource.objects.get(pk=source_id), force=force)
+            reap_interrupted_sync(source_id)
+            stop = threading.Event()
+            beat = threading.Thread(
+                target=_heartbeat,
+                args=(source_id, stop),
+                name="content-sync-heartbeat",
+                daemon=True,
+            )
+            beat.start()
+            try:
+                sync_content_source(ContentSource.objects.get(pk=source_id), force=force)
+            finally:
+                stop.set()
+                beat.join(timeout=HEARTBEAT_SECONDS)
     except Exception:
         logger.exception("content sync CI trigger: sync raised")
     finally:

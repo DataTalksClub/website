@@ -90,13 +90,22 @@ jobs:
             exit 0
           fi
 
+          request_sync() {
+            local started
+            started="$(curl --fail-with-body --silent --show-error --max-time 30 \
+              --header "Authorization: Bearer ${oidc}" \
+              --header "Content-Type: application/json" \
+              --data "$(jq -cn --arg source "$SOURCE" --argjson force "$FORCE" '{source: $source, force: $force}')" \
+              "${ENDPOINT}")"
+            requested_at="$(jq -er .requested_at <<< "$started")"
+          }
+
           echo "Syncing ${CONTENT_REPOSITORY}@${head} (force=${FORCE})"
-          started="$(curl --fail-with-body --silent --show-error --max-time 30 \
-            --header "Authorization: Bearer ${oidc}" \
-            --header "Content-Type: application/json" \
-            --data "$(jq -cn --arg source "$SOURCE" --argjson force "$FORCE" '{source: $source, force: $force}')" \
-            "${ENDPOINT}")"
-          requested_at="$(jq -er .requested_at <<< "$started")"
+          request_sync
+          # Production runs the sync in a web process; a deploy or restart can
+          # kill it mid-run.  Production then reports that log as failed with an
+          # "interrupted:" error (content_sync/ci_trigger.py), and we ask again.
+          retries=2
 
           # The OIDC token lives about five minutes; refresh it while polling.
           for attempt in $(seq 1 90); do
@@ -130,6 +139,12 @@ jobs:
                 ;;
               *)
                 jq . <<< "$current"
+                if (( retries > 0 )) && jq -e '[.errors[]? | objects | .error // "" | select(startswith("interrupted:"))] | length > 0' <<< "$latest" > /dev/null; then
+                  retries=$(( retries - 1 ))
+                  echo "::warning::Content sync of ${SOURCE} was interrupted by a production restart; requesting it again"
+                  request_sync
+                  continue
+                fi
                 echo "::error::Content sync of ${SOURCE} ended $(jq -r .status <<< "$latest")"
                 exit 1
                 ;;
