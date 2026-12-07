@@ -107,6 +107,21 @@ class SrcsetTests(SimpleTestCase):
             result = media_variants.small_image(tiny, 96)
         self.assertEqual(result, {"src": tiny, "srcset": "", "sizes": ""})
 
+    def test_small_image_template_tag_renders_variant_and_srcset(self) -> None:
+        rendered = Template(
+            "{% load responsive_images %}"
+            "{% small_image src 96 sizes='48px' as img %}"
+            "{{ img.src }}|{{ img.srcset }}|{{ img.sizes }}"
+        ).render(Context({"src": PATH}))
+
+        src, srcset, sizes = rendered.split("|")
+        self.assertEqual(
+            src,
+            f"/images/_w/96/{CHECKSUM[:12]}/posts/2023-11-18-data-engineering-zoomcamp/screenshot.png.webp",
+        )
+        self.assertIn(f"/images/_w/192/{CHECKSUM[:12]}/", srcset)
+        self.assertEqual(sizes, "48px")
+
 
 class RenderVariantTests(SimpleTestCase):
     def setUp(self) -> None:
@@ -178,3 +193,11 @@ class VariantViewTests(TestCase):
 
         self.assertEqual(response.status_code, 502)
         self.assertEqual(response["Cache-Control"], "no-store")
+
+    def test_head_variant_returns_immutable_webp_headers(self) -> None:
+        with patch("content.media_variants.read_media_object", return_value=_png(1600, 900)):
+            response = self.client.head(self.url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "image/webp")
+        self.assertEqual(response["Cache-Control"], "public, max-age=31536000, immutable")

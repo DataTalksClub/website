@@ -205,7 +205,12 @@ class MediaResponseContractTests(TestCase):
                 head = self.client.head(path)
                 get = self.client.get(path)
                 self.assertEqual(head.status_code, 200)
-                for header in ("Content-Type", "Content-Length", "Content-Disposition"):
+                for header in (
+                    "Content-Type",
+                    "Content-Length",
+                    "Content-Disposition",
+                    "Cache-Control",
+                ):
                     self.assertEqual(head.headers[header], get.headers[header])
 
     def test_unknown_traversal_and_orphan_paths_stay_ordinary_404s(self) -> None:
