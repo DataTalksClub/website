@@ -292,6 +292,36 @@ _NON_PUBLIC_CACHE_MODELS = frozenset(
         "management_auth.apirateadmission",
         "management_auth.apiratesubject",
         "management_auth.managementidempotencyrecord",
+        # Package-owned learner/enrollment/profile/operational mirrors and
+        # per-user records missed by the initial list (real traffic on 7 Dec
+        # 2026 still churned the entire page cache every 30-90 s on homework
+        # saves, enrollments, welcome/profile edits, and sync logs).
+        "academy.academysignup",
+        "cb_config.settingchange",
+        "cb_content_sync.synclog",
+        "cb_content_sync.webhooklog",
+        "cb_coursework.leaderboardcomplaint",
+        "cb_coursework.peerreviewbatch",
+        "cb_coursework.projectevaluationscore",
+        "cb_coursework.projectsubmission",
+        "cb_coursework.projectvote",
+        "cb_coursework.submission",
+        "cb_coursework.userwrappedstatistics",
+        "cb_curriculum.certificate",
+        "cb_curriculum.courseenrollment",
+        "cb_curriculum.enrollment",
+        "cb_studio.membernote",
+        "courses.applicationdigest",
+        "courses.cmphistoryclaim",
+        "courses.cmphistoryimportbinding",
+        "courses.learnerprofile",
+        "courses.projectevaluationscore",
+        "courses.projectvote",
+        "courses.userwrappedstatistics",
+        "events.eventfeedback",
+        "events.seriesoccurrenceoptout",
+        "management_auth.apicredential",
+        "management_auth.apiprincipal",
     }
 )
 
@@ -315,24 +345,42 @@ _COUNT_ONLY_CACHE_MODELS = frozenset(
 )
 
 #: Minimum age before a page that predates a count-only write is re-rendered.
-COUNT_FRESHNESS_SECONDS = 30
+#: Matches the edge's stale-while-revalidate window (300 s) so busy-hour
+#: registration bursts refresh counts every ~5 minutes instead of every 30 s.
+COUNT_FRESHNESS_SECONDS = 300
 
-#: Cacheable views whose bytes never contain a registration count, so a count
-#: write cannot make them stale.  Anything not listed here (home, events,
-#: course pages, person and topic pages that embed the event timeline) keeps
-#: the count-freshness rule; an unreviewed view is count-sensitive by default.
+#: Cacheable views whose bytes never contain a live registration count, so a
+#: count write cannot make them stale.  Anything not listed here (home,
+#: upcoming events, event detail, course list, course family pages, person
+#: pages that embed the event timeline) keeps the count-freshness rule; an
+#: unreviewed view is count-sensitive by default.
 COUNT_FREE_VIEWS = frozenset(
     {
         "content.public_views.article_detail",
         "content.public_views.book_detail",
+        "content.public_views.collection_hub",
+        "content.public_views.events_past",
         "content.public_views.podcast_detail",
+        "content.public_views.podcast_hub",
         "content.public_views.podcast_transcript",
+        "content.public_views.wiki_detail",
+        "content.public_views.wiki_graph",
+        "content.public_views.wiki_hub",
+        "content.public_views.wiki_search",
+        "content.public_views.wiki_special",
         "content.review_views.docs_home",
         "content.review_views.docs_page",
         "content.review_views.faq_home",
         "content.review_views.faq_course",
         "content.review_views.slack",
         "core.views.sponsors",
+        "core.views.tour",
+        "courses.views.shared_course.shared_lesson_view",
+        "courses.views.shared_course.shared_module_view",
+        "courses.views.site_project_gallery.cohort_projects_view",
+        "courses.views.site_project_gallery.family_projects_view",
+        "courses.views.site_project_gallery.site_project_gallery_view",
+        "courses.views.wrapped.wrapped_view",
     }
 )
 

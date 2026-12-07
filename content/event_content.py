@@ -46,7 +46,16 @@ class EventGroups:
     upcoming: tuple[dict[str, Any], ...]
     recent: tuple[dict[str, Any], ...]
     upcoming_groups: tuple[EventDateGroup, ...] = ()
-    recent_groups: tuple[EventDateGroup, ...] = ()
+    _recent_groups: tuple[EventDateGroup, ...] | None = None
+    _now: datetime | None = None
+
+    @property
+    def recent_groups(self) -> tuple[EventDateGroup, ...]:
+        if self._recent_groups is not None:
+            return self._recent_groups
+        if not self.recent:
+            return ()
+        return event_date_groups(list(self.recent), descending=True, now=self._now)
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,7 +164,7 @@ def _grouped(now: datetime | None) -> EventGroups:
         tuple(upcoming),
         tuple(recent),
         event_date_groups(upcoming, now=current),
-        event_date_groups(recent, descending=True, now=current),
+        _now=current,
     )
 
 

@@ -547,10 +547,16 @@ def people_by_slug() -> dict[str, Record]:
     """Profiles indexed by the source key a credit names them with.
 
     A credit is resolved once per name drawn on a page, so both indexes are
-    built with the profiles rather than scanned for each one.
+    built once per request via ``core.request_cache`` rather than rebuilt on
+    every ``person_chip`` template filter call.
     """
 
-    return {person["slug"]: person for person in people() if "slug" in person}
+    from core.request_cache import memoized
+
+    return memoized(
+        "content.catalogue.people_by_slug",
+        lambda: {person["slug"]: person for person in people() if "slug" in person},
+    )
 
 
 def person_paths_by_slug() -> dict[str, str]:
@@ -579,7 +585,12 @@ def people_by_path() -> dict[str, Record]:
     source key, so its profile link is the second way home.
     """
 
-    return {person["public_path"]: person for person in people() if "public_path" in person}
+    from core.request_cache import memoized
+
+    return memoized(
+        "content.catalogue.people_by_path",
+        lambda: {person["public_path"]: person for person in people() if "public_path" in person},
+    )
 
 
 def podcasts() -> tuple[Record, ...]:

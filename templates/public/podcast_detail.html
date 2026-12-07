@@ -555,7 +555,7 @@
                   {% for entry in episode.timestamp_entries %}
                     <li class="chapter-row" data-chapter-start="{{ entry.seconds }}" data-chapter-title="{{ entry.label }}">
                       {% if entry.seek_href %}
-                        <a class="chapter-link" href="{{ entry.seek_href }}" data-seconds="{{ entry.seconds }}">
+                        <a class="chapter-link" href="{{ entry.seek_href }}" rel="nofollow" data-seconds="{{ entry.seconds }}">
                           <span class="chapter-time">{{ entry.time }}</span>
                           <span class="chapter-label">{{ entry.label }}</span>
                         </a>

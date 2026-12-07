@@ -311,12 +311,16 @@ class AnonymousPageCacheTests(TestCase):
 
         from core import page_cache
 
-        self._miss_then_hit("/sponsors")
-        with self.captureOnCommitCallbacks(execute=True):
-            page_cache._handle_model_write(sender=apps.get_model("events.eventregistration"))
-        later = page_cache.time.time() + page_cache.COUNT_FRESHNESS_SECONDS + 1
-        with mock.patch.object(page_cache.time, "time", return_value=later):
-            self.assertEqual(self.client.get("/sponsors").headers.get("X-Page-Cache"), "HIT")
+        for path in ("/sponsors", "/events/past", "/blog"):
+            with self.subTest(page=path):
+                self._miss_then_hit(path)
+                with self.captureOnCommitCallbacks(execute=True):
+                    page_cache._handle_model_write(
+                        sender=apps.get_model("events.eventregistration")
+                    )
+                later = page_cache.time.time() + page_cache.COUNT_FRESHNESS_SECONDS + 1
+                with mock.patch.object(page_cache.time, "time", return_value=later):
+                    self.assertEqual(self.client.get(path).headers.get("X-Page-Cache"), "HIT")
 
     def test_learner_answers_and_operational_records_do_not_invalidate(self) -> None:
         from django.apps import apps
@@ -326,7 +330,18 @@ class AnonymousPageCacheTests(TestCase):
         self._miss_then_hit("/sponsors")
         generation_before = cache_generation()
         with self.captureOnCommitCallbacks(execute=True):
-            for label in ("courses.answer", "core.idempotencyrecord", "courses.peerreview"):
+            for label in (
+                "courses.answer",
+                "core.idempotencyrecord",
+                "courses.peerreview",
+                "cb_coursework.submission",
+                "cb_coursework.projectsubmission",
+                "cb_curriculum.enrollment",
+                "cb_curriculum.courseenrollment",
+                "courses.learnerprofile",
+                "cb_content_sync.synclog",
+                "events.eventfeedback",
+            ):
                 _handle_model_write(sender=apps.get_model(label))
         self.assertEqual(cache_generation(), generation_before)
         self.assertEqual(self.client.get("/sponsors").headers.get("X-Page-Cache"), "HIT")
