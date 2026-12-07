@@ -141,7 +141,7 @@ class RenderTests(SimpleTestCase):
         self.assertLess(last_title, first_name - render.NAMES_FONT)
 
     def test_a_short_title_takes_the_largest_size(self) -> None:
-        self.assertEqual(render.layout(_card(title="Short"))["title"]["size"], 68)
+        self.assertEqual(render.layout(_card(title="Short"))["title"]["size"], 72)
 
     def test_an_unreadable_photo_falls_back_to_initials(self) -> None:
         card = _card(people=(CardPerson("Ada Lovelace", "x", lambda: b"not an image"),))
@@ -394,3 +394,101 @@ class CardPeopleTests(SimpleTestCase):
         )
         self.assertEqual([face.name for face in faces], ["Ada Lovelace"])
         self.assertEqual(faces[0].photo_ref, "")
+
+
+class RedesignAndNewKindsTests(SimpleTestCase):
+    def test_page_cards_use_illustrations_or_motifs_not_lone_logo_disc(self) -> None:
+        for key in ("home", "events", "courses", "podcast", "blog"):
+            card = subjects.page_card(key)
+            assert card is not None
+            ctx = render.layout(card)
+            self.assertEqual(ctx["faces"], [], msg=f"{key} should not fall back to lone logo disc")
+            self.assertTrue(
+                ctx["illustration"] is not None or bool(ctx["motif_svg"]),
+                msg=f"{key} must have an illustration or vector motif",
+            )
+            png = render.render_png(card).png
+            self.assertEqual(_size(png), (1200, 630))
+
+    def test_course_card_omits_initials_circles_and_uses_illustration(self) -> None:
+        card = SocialCard(
+            kind="course",
+            chip="Free course",
+            title="Data Engineering Zoomcamp",
+            people=(CardPerson("Ada Lovelace"), CardPerson("Grace Hopper")),
+            date_line="Next cohort starts 18 Jan 2027",
+            illustration="core/illustrations/course-de-zoomcamp.webp",
+        )
+        svg = render.render_svg(card)
+        self.assertNotIn(">AL</text>", svg)
+        self.assertNotIn(">GH</text>", svg)
+        self.assertIn("Ada Lovelace &amp; Grace Hopper", svg)
+        self.assertEqual(_size(render.render_png(card).png), (1200, 630))
+
+    def test_series_card_renders_from_plain_inputs(self) -> None:
+        card = subjects.series_card(
+            title="Modern Data Engineering",
+            subtitle="with Alexey Grigorev",
+            session_summary="6 sessions · from 14 Dec 2026",
+            host=CardPerson("Alexey Grigorev", "ref1", _portrait),
+        )
+        svg = render.render_svg(card)
+        self.assertIn("FREE LIVE SERIES", svg)
+        self.assertIn("Modern Data Engineering", svg)
+        self.assertIn("with Alexey Grigorev", svg)
+        self.assertIn("6 sessions · from 14 Dec 2026", svg)
+        self.assertEqual(_size(render.render_png(card).png), (1200, 630))
+
+    def test_article_uses_in_app_social_card_rule(self) -> None:
+        # Static navy cover.png -> in-app card
+        self.assertTrue(
+            subjects.article_uses_in_app_social_card(
+                {"social_image_path": "/images/posts/2026-12-06-modern-data-engineering/cover.png"}
+            )
+        )
+        # 1000x1000 square cover-illustration.png -> in-app card
+        self.assertTrue(
+            subjects.article_uses_in_app_social_card(
+                {
+                    "social_image_path": (
+                        "/images/posts/2023-11-18-data-engineering-zoomcamp/cover-illustration.png"
+                    ),
+                    "card_width": 1000,
+                    "card_height": 1000,
+                }
+            )
+        )
+        # Legacy Lambda preview_og_path -> in-app card
+        self.assertTrue(
+            subjects.article_uses_in_app_social_card(
+                {
+                    "social_image_path": "/images/posts/a/preview-og.png",
+                    "preview_og_path": "/images/posts/a/preview-og.png",
+                }
+            )
+        )
+        # Real designed landscape illustration -> keep post's own illustration
+        self.assertFalse(
+            subjects.article_uses_in_app_social_card(
+                {
+                    "social_image_path": "/images/posts/2026-01-01-x/architecture-diagram.png",
+                    "card_width": 1600,
+                    "card_height": 900,
+                }
+            )
+        )
+
+
+class SeriesAndArticleRouteTests(_ReferenceData):
+    def test_series_route_renders_modern_data_engineering(self) -> None:
+        card = subjects.card_for("series", "modern-data-engineering")
+        assert card is not None
+        redirect = self.client.get("/series/modern-data-engineering/social")
+        self.assertEqual(redirect.status_code, 302)
+        self.assertEqual(
+            redirect["Location"],
+            f"/series/modern-data-engineering/social/{card.digest()}.png",
+        )
+        image = self.client.get(redirect["Location"])
+        self.assertEqual(image.status_code, 200)
+        self.assertEqual(_size(image.content), (1200, 630))

@@ -1590,7 +1590,13 @@ def article_detail(request: HttpRequest, slug: str) -> HttpResponse:
     # the page then draws no FAQ region.
     faq = article_faq(slug)
     article_trail = trail(("Blog", "/blog"), (article["title"], article["public_path"]))
-    social_image = article["social_image_path"]
+    if social_subjects.article_uses_in_app_social_card(article):
+        og_image = social_subjects.og_image_url(
+            "article", slug, social_subjects.article_card_from_record(article)
+        )
+    else:
+        social_image = article["social_image_path"]
+        og_image = _canonical(social_image) if social_image else ""
     return _render(
         request,
         "public/article_detail.html",
@@ -1605,8 +1611,8 @@ def article_detail(request: HttpRequest, slug: str) -> HttpResponse:
             # reading estimate the design writes, and the body as prose sections.
             "article": article_view(article, catalogue.people_by_slug(), faq),
             "og_type": "article",
-            # The generated social card when the article has one, else its own image.
-            "og_image_url": _canonical(social_image) if social_image else "",
+            # In-app event-style card unless the article carries a real designed landscape image.
+            "og_image_url": og_image,
             "published_time": article["published"],
             "structured_data": _json_ld(
                 {
@@ -1623,7 +1629,7 @@ def article_detail(request: HttpRequest, slug: str) -> HttpResponse:
                         }
                         for author in article["author_profiles"]
                     ],
-                    **({"image": _canonical(social_image)} if social_image else {}),
+                    **({"image": og_image} if og_image else {}),
                 },
                 # The FAQPage node, when the article has a FAQ, is written by
                 # the FAQ block itself (core/_faq.html) from the questions it

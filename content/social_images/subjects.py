@@ -17,7 +17,8 @@ the media records' checksums); photo bytes are fetched only to render.
 from __future__ import annotations
 
 import datetime as dt
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from django.utils import timezone
@@ -26,34 +27,61 @@ from content.templatetags.event_art import art_headline
 
 from .cards import CardPerson, SocialCard
 
-KINDS = ("event", "podcast", "course", "page")
+KINDS = ("event", "podcast", "course", "article", "series", "page")
 
-#: Site pages with no subject of their own: chip, title, subline.
-PAGES: dict[str, tuple[str, str, str]] = {
+_STATIC_DIR = Path(__file__).resolve().parent.parent.parent / "core" / "static"
+_DEFAULT_COURSE_ILLUSTRATION = "core/illustrations/course-learning.webp"
+#: Static cover filenames produced by legacy plain/square cover scripts; posts
+#: carrying only one of these use the in-app event-style card instead.
+_STATIC_COVER_FILENAMES = frozenset({"cover.png", "cover-illustration.png"})
+
+#: Site pages with no subject of their own:
+#: (kind, chip, title, people_line, date_line, illustration, motif).
+PAGES: dict[str, tuple[str, str, str, str, str, str, str]] = {
     "home": (
-        "Free courses",
+        "webinar",
+        "DataTalks.Club",
         "Free courses for data and AI engineers",
-        "Zoomcamps, events, podcast and a 100,000+ member Slack",
+        "Zoomcamps · Live events · Podcast · 100k+ Slack",
+        "datatalks.club",
+        "core/illustrations/home-hero.webp",
+        "",
     ),
     "events": (
+        "webinar",
         "Events",
-        "Free webinars, workshops and live podcasts on data and AI",
+        "Free webinars, workshops and live podcasts",
         "Live with practitioners · ask your questions",
+        "datatalks.club/events",
+        "",
+        "events",
     ),
     "courses": (
-        "Courses",
-        "Free data and AI courses with homework and real projects",
-        "Zoomcamps by DataTalks.Club",
+        "course",
+        "Free courses",
+        "Data and AI courses with real projects",
+        "Homework, peer review & certificates",
+        "datatalks.club/courses",
+        _DEFAULT_COURSE_ILLUSTRATION,
+        "",
     ),
     "podcast": (
+        "podcast",
         "Podcast",
         "DataTalks.Club Podcast",
         "Conversations about data, AI and careers",
+        "datatalks.club/podcast",
+        "core/illustrations/podcast-hero.webp",
+        "",
     ),
     "blog": (
+        "article",
         "Blog",
         "DataTalks.Club Blog",
-        "Articles on data engineering, ML and AI",
+        "Practical articles on data, ML and AI",
+        "datatalks.club/blog",
+        "",
+        "blog",
     ),
 }
 
@@ -65,6 +93,10 @@ def base_path(kind: str, key: str) -> str:
         return f"/podcast/{key}/social"
     if kind == "course":
         return f"/courses/{key}/social"
+    if kind == "article":
+        return f"/blog/{key}/social"
+    if kind == "series":
+        return f"/series/{key}/social"
     return f"/social/{key}"
 
 
@@ -177,21 +209,52 @@ def episode_card_from_record(record: dict[str, Any]) -> SocialCard:
     )
 
 
+def _course_illustration(slug: str) -> str:
+    candidate = f"core/illustrations/course-{slug}.webp"
+    if (_STATIC_DIR / candidate).is_file():
+        return candidate
+    return _DEFAULT_COURSE_ILLUSTRATION
+
+
+def _people_by_name() -> dict[str, dict[str, Any]]:
+    from content import catalogue
+
+    by_name: dict[str, dict[str, Any]] = {}
+    for person in catalogue.people_by_slug().values():
+        title = str(person.get("title") or "").strip().lower()
+        if title and title not in by_name:
+            by_name[title] = person
+    return by_name
+
+
 def course_card_from_course(course: Any, *, today: dt.date | None = None) -> SocialCard:
-    """The card of a course family: its title, instructors and next cohort."""
+    """The card of a course family: its illustration, title, instructors and next cohort."""
 
     from courses.models import Cohort
 
     today = today or timezone.localdate()
-    instructors = [
-        {
-            "name": str(item.get("name", "")).strip(),
-            # Only a site path is a person page; an off-site profile link is not.
-            "public_path": url if (url := str(item.get("url") or "")).startswith("/") else "",
-        }
-        for item in (course.instructors or ())
-        if isinstance(item, dict) and str(item.get("name", "")).strip()
-    ]
+    by_name = _people_by_name()
+    instructors = []
+    for item in course.instructors or ():
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name", "")).strip()
+        if not name:
+            continue
+        url = str(item.get("url") or "")
+        matched = by_name.get(name.lower()) if not url.startswith("/") else None
+        instructors.append(
+            {
+                "name": name,
+                "key": str(matched.get("slug") or "") if matched else "",
+                # Only a site path is a person page; an off-site profile link is not.
+                "public_path": (
+                    url
+                    if url.startswith("/")
+                    else (str(matched.get("public_path") or "") if matched else "")
+                ),
+            }
+        )
     upcoming = (
         Cohort.objects.filter(course=course, visible=True, start_date__gte=today)
         .order_by("start_date")
@@ -208,14 +271,112 @@ def course_card_from_course(course: Any, *, today: dt.date | None = None) -> Soc
         # The event art says "N speakers" past three faces; a course has instructors.
         people_line=f"{len(faces)} instructors" if len(faces) > 3 else "",
         date_line=date_line,
+        illustration=_course_illustration(str(course.slug)),
     )
+
+
+def article_uses_in_app_social_card(article: Mapping[str, Any]) -> bool:
+    """Whether ``article`` should render an in-app event-style social card.
+
+    An article uses the in-app card unless it carries a real designed
+    landscape illustration of its own:
+
+    * no ``social_image_path``;
+    * ``preview_og_path`` is set (legacy Lambda-generated ``dtc-article`` card);
+    * ``card_path`` is square (``card_width == card_height``, e.g. 1000x1000);
+    * ``social_image_path`` is a legacy static cover filename (``cover.png`` or
+      ``cover-illustration.png``).
+    """
+
+    if article.get("preview_og_path"):
+        return True
+    path = str(article.get("social_image_path") or "").strip()
+    if not path:
+        return True
+    if PurePosixPath(path).name in _STATIC_COVER_FILENAMES:
+        return True
+    width = article.get("card_width")
+    height = article.get("card_height")
+    if width and height and width == height:
+        return True
+    return False
+
+
+def _format_published_date(raw: object) -> str:
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    try:
+        parsed = dt.date.fromisoformat(text[:10])
+    except ValueError:
+        return text
+    return f"{parsed.day} {parsed:%b %Y}"
+
+
+def article_card_from_record(article: Mapping[str, Any]) -> SocialCard:
+    """The card of a blog article: chip, title, author portrait(s) and date."""
+
+    authors = article.get("author_profiles") or ()
+    date_line = _format_published_date(article.get("published")) or "datatalks.club/blog"
+    return SocialCard(
+        kind="article",
+        chip="Blog",
+        title=art_headline(str(article.get("title") or "")),
+        people=people(authors),
+        date_line=date_line,
+    )
+
+
+def series_card(
+    *,
+    title: str,
+    subtitle: str = "",
+    session_summary: str = "",
+    host: CardPerson | None = None,
+    people_list: tuple[CardPerson, ...] = (),
+    chip: str = "Free live series",
+) -> SocialCard:
+    """Build an event-series card from plain inputs (no model coupling)."""
+
+    faces = people_list or ((host,) if host is not None else ())
+    return SocialCard(
+        kind="series",
+        chip=chip,
+        title=art_headline(title),
+        people=faces,
+        people_line=subtitle,
+        date_line=session_summary,
+    )
+
+
+def _modern_data_engineering_series_card() -> SocialCard:
+    host_faces = people(({"key": "alexey-grigorev", "name": "Alexey Grigorev"},))
+    return series_card(
+        title="Modern Data Engineering",
+        subtitle="with Alexey Grigorev",
+        session_summary="6 sessions · from 14 Dec 2026",
+        people_list=host_faces,
+    )
+
+
+SERIES_CARDS: dict[str, Callable[[], SocialCard]] = {
+    "modern-data-engineering": _modern_data_engineering_series_card,
+}
 
 
 def page_card(key: str) -> SocialCard | None:
     if key not in PAGES:
         return None
-    chip, title, line = PAGES[key]
-    return SocialCard(kind="webinar", chip=chip, title=title, people_line=line)
+    kind, chip, title, line, date_line, illustration, motif = PAGES[key]
+    return SocialCard(
+        kind=kind,
+        chip=chip,
+        title=title,
+        people_line=line,
+        date_line=date_line,
+        illustration=illustration,
+        motif=motif,
+    )
 
 
 def card_for(kind: str, key: str) -> SocialCard | None:
@@ -234,6 +395,14 @@ def card_for(kind: str, key: str) -> SocialCard | None:
 
         course = Course.objects.filter(slug=key, visible=True).first()
         return course_card_from_course(course) if course else None
+    if kind == "article":
+        from content import catalogue
+
+        record = catalogue.article(key)
+        return article_card_from_record(record) if record else None
+    if kind == "series":
+        builder = SERIES_CARDS.get(key)
+        return builder() if builder else None
     if kind == "page":
         return page_card(key)
     return None
@@ -248,6 +417,8 @@ def all_subjects() -> Iterable[tuple[str, str]]:
 
     for key in PAGES:
         yield "page", key
+    for key in SERIES_CARDS:
+        yield "series", key
     grouped = event_groups()
     for item in (*grouped.upcoming, *grouped.recent):
         if item.get("public_id"):
@@ -257,6 +428,9 @@ def all_subjects() -> Iterable[tuple[str, str]]:
             yield "podcast", str(record["slug"])
     for slug in Course.objects.filter(visible=True).values_list("slug", flat=True):
         yield "course", slug
+    for record in catalogue.articles():
+        if record.get("slug") and article_uses_in_app_social_card(record):
+            yield "article", str(record["slug"])
 
 
 def og_image_url(kind: str, key: str, card: SocialCard | None = None) -> str:

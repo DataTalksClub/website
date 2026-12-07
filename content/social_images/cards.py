@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 
 #: Bump on any change to the drawing (template, layout, fonts, palette): every
 #: digest changes with it, so every page names a new URL and previews refetch.
-TEMPLATE_VERSION = "1"
+TEMPLATE_VERSION = "2"
 
 WIDTH = 1200
 HEIGHT = 630
@@ -46,6 +46,20 @@ PALETTES: dict[str, dict[str, str]] = {
         "pill_ink": "#ffffff",
         "accent": "#5a62c4",
     },
+    "series": {
+        "ground": "#fdfaf3",
+        "shape": "#dfe2f7",
+        "pill": "#5a62c4",
+        "pill_ink": "#ffffff",
+        "accent": "#5a62c4",
+    },
+    "article": {
+        "ground": "#fdfaf3",
+        "shape": "#dfe2f7",
+        "pill": "#b9bff0",
+        "pill_ink": "#1e2136",
+        "accent": "#5a62c4",
+    },
 }
 #: A course card uses the green workshop palette (the site's course colour).
 PALETTES["course"] = PALETTES["workshop"]
@@ -78,9 +92,11 @@ class SocialCard:
     """Everything one card draws.
 
     ``kind`` picks the palette; ``chip`` is the pill text; ``people`` are the
-    portraits (none: the DataTalks.Club mark is drawn instead); ``people_line``
-    overrides the names line (a page card's subline); ``date_line`` is the
-    accent line under it.
+    portraits; ``people_line`` overrides the names line (a page card's
+    subline); ``date_line`` is the accent line under it; ``illustration``
+    is a static asset path (e.g. ``core/illustrations/course-de-zoomcamp.webp``)
+    drawn in the left field; ``motif`` names a vector motif (``"events"`` or
+    ``"blog"``) when neither portraits nor an illustration are shown.
     """
 
     kind: str
@@ -89,6 +105,8 @@ class SocialCard:
     people: tuple[CardPerson, ...] = ()
     people_line: str = ""
     date_line: str = ""
+    illustration: str = ""
+    motif: str = ""
 
     @property
     def palette(self) -> dict[str, str]:
@@ -116,6 +134,8 @@ class SocialCard:
             "people": [[person.name, person.photo_ref] for person in self.people],
             "people_line": self.people_line,
             "date_line": self.date_line,
+            "illustration": self.illustration,
+            "motif": self.motif,
         }
         encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
         return hashlib.sha256(encoded).hexdigest()[:20]

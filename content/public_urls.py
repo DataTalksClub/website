@@ -15,6 +15,8 @@ _SOCIAL_SUBJECTS = (
     ("event", r"events/(?P<key>[1-9][0-9]*)"),
     ("podcast", r"podcast/(?P<key>[-a-zA-Z0-9_]+)"),
     ("course", r"courses/(?P<key>[-a-zA-Z0-9_]+)"),
+    ("article", r"blog/(?P<key>[-a-zA-Z0-9_]+)"),
+    ("series", r"series/(?P<key>[-a-zA-Z0-9_]+)"),
     ("page", r"social/(?P<key>[a-z]+)"),
 )
 social_urlpatterns = []

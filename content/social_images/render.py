@@ -44,6 +44,7 @@ FONT_FAMILY = "Quicksand, 'Source Sans 3', sans-serif"
 _BRAND_DIR = (
     Path(__file__).resolve().parent.parent / "docs_assets" / "images" / "brand-assets" / "svg"
 )
+_STATIC_DIR = Path(__file__).resolve().parent.parent.parent / "core" / "static"
 LOGO_SVG = _BRAND_DIR / "logo_main.svg"
 MARK_SVG = _BRAND_DIR / "favicon_main.svg"
 #: The wordmark's own aspect ratio (its viewBox is 636.26 x 222.14).
@@ -53,19 +54,22 @@ _LOGO_RATIO = 636.26 / 222.14
 MARGIN = 60
 FACES_X, FACES_Y = 60, 80  # the portrait box (450 x 470), as in the event art
 FACES_W, FACES_H = 450, 470
-COLUMN_X = 590
+ILLUSTRATION_X, ILLUSTRATION_Y, ILLUSTRATION_SIZE = 45, 75, 480
+COLUMN_X = 580
 COLUMN_W = WIDTH - MARGIN - COLUMN_X
-PILL_Y, PILL_H, PILL_FONT, PILL_PAD = 60, 56, 28, 28
+PILL_Y, PILL_H, PILL_FONT, PILL_PAD = 56, 54, 26, 26
 PILL_TRACKING = 0.06  # em, as .event-art-pill
-LOGO_H = 56
-TITLE_TOP = PILL_Y + PILL_H + 44
-TITLE_SIZES = (68, 60, 52, 46, 40)
-TITLE_LEADING = 1.1
+LOGO_H = 54
+TITLE_TOP = PILL_Y + PILL_H + 38
+TITLE_SIZES = (72, 64, 56, 48, 42)
+TITLE_LEADING = 1.12
 TITLE_MAX_LINES = 4
-NAMES_FONT, NAMES_LEADING, NAMES_MAX_LINES = 32, 40, 2
-DATE_FONT = 28
+NAMES_FONT, NAMES_LEADING, NAMES_MAX_LINES = 34, 42, 2
+DATE_FONT = 30
 BOTTOM_BASELINE = HEIGHT - MARGIN
-META_GAP = 30
+META_GAP = 28
+INLINE_FACE_D, INLINE_FACE_BORDER, INLINE_FACE_SHADOW = 54, 3, 3
+INLINE_FACE_STEP = 40
 
 
 @functools.cache
@@ -258,6 +262,144 @@ def circle_photo(payload: bytes, diameter: int) -> bytes | None:
     return out.getvalue()
 
 
+@functools.cache
+def _illustration_payload(rel_path: str, max_size: int) -> tuple[str, int, int] | None:
+    """Load and size a static watercolor illustration once per process."""
+
+    asset_path = _STATIC_DIR / rel_path.lstrip("/")
+    if not asset_path.is_file():
+        return None
+    try:
+        with Image.open(asset_path) as source:
+            fitted = ImageOps.contain(
+                ImageOps.exif_transpose(source).convert("RGBA"),
+                (max_size, max_size),
+                Image.Resampling.LANCZOS,
+            )
+    except (OSError, ValueError, Image.DecompressionBombError):
+        return None
+    out = io.BytesIO()
+    fitted.save(out, format="PNG", compress_level=1)
+    return _data_uri(out.getvalue(), "image/png"), fitted.width, fitted.height
+
+
+def _events_motif_svg() -> SafeString:
+    """Crisp calendar + event-type pill stack in the event-art language."""
+
+    ink = INK
+    svg = f"""
+    <g transform="translate(82, 118)">
+      <rect x="12" y="12" width="336" height="300" rx="28" fill="{ink}"/>
+      <rect x="0" y="0" width="336" height="300" rx="28"
+            fill="#ffffff" stroke="{ink}" stroke-width="5"/>
+      <path d="M 0 28 Q 0 0 28 0 L 308 0 Q 336 0 336 28 L 336 74 L 0 74 Z" fill="#5a62c4"/>
+      <line x1="0" y1="74" x2="336" y2="74" stroke="{ink}" stroke-width="5"/>
+      <rect x="78" y="-18" width="22" height="44" rx="11"
+            fill="#fdfaf3" stroke="{ink}" stroke-width="5"/>
+      <rect x="236" y="-18" width="22" height="44" rx="11"
+            fill="#fdfaf3" stroke="{ink}" stroke-width="5"/>
+      <circle cx="72" cy="128" r="18" fill="#dfe2f7" stroke="{ink}" stroke-width="3.5"/>
+      <circle cx="136" cy="128" r="18" fill="#dfe2f7" stroke="{ink}" stroke-width="3.5"/>
+      <circle cx="200" cy="128" r="18" fill="#e2c67a" stroke="{ink}" stroke-width="3.5"/>
+      <circle cx="264" cy="128" r="18" fill="#dfe2f7" stroke="{ink}" stroke-width="3.5"/>
+      <circle cx="72" cy="188" r="18" fill="#2b7a35" stroke="{ink}" stroke-width="3.5"/>
+      <circle cx="136" cy="188" r="18" fill="#dfe2f7" stroke="{ink}" stroke-width="3.5"/>
+      <circle cx="200" cy="188" r="18" fill="#dfe2f7" stroke="{ink}" stroke-width="3.5"/>
+      <circle cx="264" cy="188" r="18" fill="#b9bff0" stroke="{ink}" stroke-width="3.5"/>
+      <g transform="translate(-14, 246)">
+        <rect x="5" y="5" width="144" height="44" rx="22" fill="{ink}"/>
+        <rect x="0" y="0" width="144" height="44" rx="22"
+              fill="#b9bff0" stroke="{ink}" stroke-width="3.5"/>
+        <text x="72" y="29" font-size="19" text-anchor="middle"
+              letter-spacing="1.1" fill="{ink}">WEBINAR</text>
+      </g>
+      <g transform="translate(114, 294)">
+        <rect x="5" y="5" width="154" height="44" rx="22" fill="{ink}"/>
+        <rect x="0" y="0" width="154" height="44" rx="22"
+              fill="#2b7a35" stroke="{ink}" stroke-width="3.5"/>
+        <text x="77" y="29" font-size="19" text-anchor="middle"
+              letter-spacing="1.1" fill="#ffffff">WORKSHOP</text>
+      </g>
+      <g transform="translate(212, 232)">
+        <rect x="5" y="5" width="144" height="44" rx="22" fill="{ink}"/>
+        <rect x="0" y="0" width="144" height="44" rx="22"
+              fill="#e2c67a" stroke="{ink}" stroke-width="3.5"/>
+        <text x="72" y="29" font-size="19" text-anchor="middle"
+              letter-spacing="1.1" fill="{ink}">PODCAST</text>
+      </g>
+    </g>
+    """
+    return mark_safe(svg)  # noqa: S308 -- static SVG motif, no user input
+
+
+def _blog_motif_svg() -> SafeString:
+    """Crisp editorial article card motif in the event-art language."""
+
+    ink = INK
+    svg = f"""
+    <g transform="translate(88, 108)">
+      <rect x="12" y="12" width="330" height="360" rx="28" fill="{ink}"/>
+      <rect x="0" y="0" width="330" height="360" rx="28"
+            fill="#ffffff" stroke="{ink}" stroke-width="5"/>
+      <path d="M 0 28 Q 0 0 28 0 L 302 0 Q 330 0 330 28 L 330 68 L 0 68 Z" fill="#b9bff0"/>
+      <line x1="0" y1="68" x2="330" y2="68" stroke="{ink}" stroke-width="5"/>
+      <circle cx="42" cy="34" r="9" fill="{ink}"/>
+      <circle cx="72" cy="34" r="9" fill="#fdfaf3" stroke="{ink}" stroke-width="3"/>
+      <circle cx="102" cy="34" r="9" fill="#fdfaf3" stroke="{ink}" stroke-width="3"/>
+      <rect x="36" y="102" width="180" height="22" rx="11" fill="{ink}"/>
+      <rect x="36" y="138" width="248" height="22" rx="11" fill="{ink}"/>
+      <rect x="36" y="188" width="258" height="14" rx="7" fill="#dfe2f7"/>
+      <rect x="36" y="216" width="236" height="14" rx="7" fill="#dfe2f7"/>
+      <rect x="36" y="244" width="204" height="14" rx="7" fill="#dfe2f7"/>
+      <g transform="translate(36, 286)">
+        <rect x="4" y="4" width="130" height="42" rx="21" fill="{ink}"/>
+        <rect x="0" y="0" width="130" height="42" rx="21"
+              fill="#2b7a35" stroke="{ink}" stroke-width="3.5"/>
+        <text x="65" y="28" font-size="18" text-anchor="middle"
+              letter-spacing="1.0" fill="#ffffff">ARTICLE</text>
+      </g>
+    </g>
+    """
+    return mark_safe(svg)  # noqa: S308 -- static SVG motif, no user input
+
+
+def _motif_svg(name: str) -> SafeString:
+    if name == "events":
+        return _events_motif_svg()
+    if name == "blog":
+        return _blog_motif_svg()
+    return SafeString("")
+
+
+def _inline_photo_faces(card: SocialCard) -> list[_Face]:
+    """Small ringed portraits for instructors on a course card (real photos only)."""
+
+    faces: list[_Face] = []
+    for person in card.people:
+        if person.load_photo is None:
+            continue
+        payload = person.load_photo()
+        circle = circle_photo(payload, INLINE_FACE_D - 2 * INLINE_FACE_BORDER) if payload else None
+        if not circle:
+            continue
+        idx = len(faces)
+        faces.append(
+            _Face(
+                COLUMN_X + idx * INLINE_FACE_STEP,
+                0,
+                INLINE_FACE_D,
+                INLINE_FACE_SHADOW,
+                INLINE_FACE_BORDER,
+                "",
+                0,
+                _data_uri(circle, "image/png"),
+            )
+        )
+        if len(faces) == 3:
+            break
+    return faces
+
+
 def _faces(card: SocialCard) -> list[_Face]:
     people = card.people[:4]
     if not people:
@@ -311,6 +453,55 @@ def layout(card: SocialCard) -> dict:
     chip = ellipsize(chip, PILL_FONT, chip_max, PILL_TRACKING)
     pill_w = round(text_width(chip, PILL_FONT, PILL_TRACKING) - tracking + 2 * PILL_PAD)
 
+    illustration_ctx: dict[str, Any] | None = None
+    motif_svg = SafeString("")
+    faces: list[_Face] = []
+    inline_faces: list[_Face] = []
+
+    if card.illustration:
+        loaded = _illustration_payload(card.illustration, ILLUSTRATION_SIZE)
+        if loaded is not None:
+            uri, w, h = loaded
+            illustration_ctx = {
+                "uri": uri,
+                "x": round(ILLUSTRATION_X + (ILLUSTRATION_SIZE - w) / 2),
+                "y": round(ILLUSTRATION_Y + (ILLUSTRATION_SIZE - h) / 2),
+                "w": w,
+                "h": h,
+            }
+            if card.kind == "course" and card.people:
+                inline_faces = _inline_photo_faces(card)
+    if illustration_ctx is None:
+        if card.motif:
+            motif_svg = _motif_svg(card.motif)
+        elif card.kind == "article":
+            # Articles use author portraits only when at least one real photo
+            # exists; otherwise show the editorial motif instead of initials.
+            candidate_faces = _faces(card) if card.people else []
+            if any(face.photo_uri for face in candidate_faces):
+                faces = [face for face in candidate_faces if face.photo_uri]
+                if len(faces) != len(candidate_faces):
+                    # Re-slot only the people with photos so there is no gap.
+                    photo_people = tuple(
+                        p
+                        for p, f in zip(card.people[:4], candidate_faces, strict=True)
+                        if f.photo_uri
+                    )
+                    faces = _faces(
+                        SocialCard(
+                            kind=card.kind,
+                            chip=card.chip,
+                            title=card.title,
+                            people=photo_people,
+                        )
+                    )
+            else:
+                motif_svg = _blog_motif_svg()
+        elif card.kind == "series" and not card.people:
+            motif_svg = _events_motif_svg()
+        else:
+            faces = _faces(card)
+
     # The bottom block (names, then date) sits on the bottom margin; the title
     # takes what is left above it.
     baseline = BOTTOM_BASELINE
@@ -321,11 +512,40 @@ def layout(card: SocialCard) -> dict:
             "text": ellipsize(card.date_line, DATE_FONT, COLUMN_W),
         }
         baseline -= DATE_FONT + 16
-    names, _ = wrap(card.names_line, NAMES_FONT, COLUMN_W, NAMES_MAX_LINES)
+    names_x = COLUMN_X + (
+        (len(inline_faces) - 1) * INLINE_FACE_STEP + INLINE_FACE_D + 18 if inline_faces else 0
+    )
+    names_w = WIDTH - MARGIN - names_x
+    names, _ = wrap(card.names_line, NAMES_FONT, names_w, NAMES_MAX_LINES)
     name_lines: list[dict[str, Any]] = []
     for index, line in enumerate(reversed(names)):
         name_lines.insert(0, {"y": baseline - index * NAMES_LEADING, "text": line})
+    if inline_faces:
+        # Vertically centre the small avatar strip against the names block.
+        if len(name_lines) == 1:
+            strip_y = round(name_lines[0]["y"] - NAMES_FONT * 0.45 - INLINE_FACE_D / 2)
+        else:
+            strip_y = round(
+                (name_lines[0]["y"] + name_lines[-1]["y"]) / 2
+                - NAMES_FONT * 0.35
+                - INLINE_FACE_D / 2
+            )
+        inline_faces = [
+            _Face(
+                f.x,
+                strip_y,
+                f.d,
+                f.shadow,
+                f.border,
+                f.initials,
+                f.font_size,
+                f.photo_uri,
+            )
+            for f in inline_faces
+        ]
     block_top = baseline - (len(names) - 1) * NAMES_LEADING - NAMES_FONT if names else baseline
+    if inline_faces:
+        block_top = min(block_top, inline_faces[0].y)
     if not names and date_line:
         block_top = date_line["y"] - DATE_FONT
     title_bottom = block_top - META_GAP
@@ -356,7 +576,11 @@ def layout(card: SocialCard) -> dict:
         "ink": INK,
         "palette": palette,
         "font_family": FONT_FAMILY,
-        "faces": _faces(card),
+        "show_blob": illustration_ctx is None,
+        "illustration": illustration_ctx,
+        "motif_svg": motif_svg,
+        "faces": faces,
+        "inline_faces": inline_faces,
         "pill": {
             "x": COLUMN_X,
             "y": PILL_Y,
@@ -380,7 +604,7 @@ def layout(card: SocialCard) -> dict:
             h=LOGO_H,
         ),
         "title": {"x": COLUMN_X, "size": size, "lines": title_lines},
-        "names": {"x": COLUMN_X, "size": NAMES_FONT, "lines": name_lines},
+        "names": {"x": names_x, "size": NAMES_FONT, "lines": name_lines},
         "date": {"x": COLUMN_X, "size": DATE_FONT, "line": date_line},
         "label": title,
     }
