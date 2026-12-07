@@ -55,6 +55,12 @@ TWO_COLUMN_MIN_ITEMS = 4
 SHORT_QUESTION_CHARS = 90
 SHORT_ANSWER_CHARS = 280
 
+#: Cap large FAQPage JSON-LD payloads (such as 400-question course FAQ pages)
+#: so structured data stays fast and compact without duplicating hundreds of
+#: kilobytes of full answers into every HTML response.
+FAQ_STRUCTURED_DATA_MAX_ITEMS = 50
+FAQ_STRUCTURED_DATA_MAX_ANSWER_CHARS = 500
+
 _WHITESPACE = re.compile(r"\s+")
 _CLOSING_BRACES = re.compile(r"\}(?=\})")
 #: Block boundaries become spaces before the tags go, so two paragraphs or list
@@ -71,12 +77,24 @@ def _field(item: Any, name: str) -> Any:
 def answer_text(item: Any) -> str:
     """The plain text of one item's answer, as structured data reads it."""
 
+    precomputed = _field(item, "answer_text")
+    if isinstance(precomputed, str) and (precomputed or not _field(item, "answer_html")):
+        return precomputed
     answer_html = _field(item, "answer_html")
     if answer_html:
         text = html.unescape(strip_tags(_BLOCK_END.sub(" ", str(answer_html))))
     else:
         text = str(_field(item, "answer") or "")
     return _WHITESPACE.sub(" ", text).strip()
+
+
+def _truncate_answer_text(text: str, max_chars: int) -> str:
+    if len(text) <= max_chars:
+        return text
+    cutoff = text.rfind(" ", 0, max_chars)
+    if cutoff < max_chars // 2:
+        cutoff = max_chars
+    return text[:cutoff].rstrip(" ,;:-") + "…"
 
 
 @register.filter
@@ -94,17 +112,29 @@ def faq_columns(items: Iterable[Any] | None) -> int:
     return 2
 
 
-def faq_page_node(items: Iterable[Any], page_url: str = "") -> dict[str, Any]:
+def faq_page_node(
+    items: Iterable[Any],
+    page_url: str = "",
+    *,
+    max_items: int | None = FAQ_STRUCTURED_DATA_MAX_ITEMS,
+    max_answer_chars: int | None = FAQ_STRUCTURED_DATA_MAX_ANSWER_CHARS,
+) -> dict[str, Any]:
     """The ``FAQPage`` node for *items*; questions with an id get their own URL."""
 
+    rows = list(items)
+    capped = max_items is not None and len(rows) > max_items
+    selected = rows[:max_items] if capped else rows
     questions = []
-    for item in items:
+    for item in selected:
         question: dict[str, Any] = {"@type": "Question"}
         anchor = _field(item, "id")
         if page_url and anchor:
             question["@id"] = question["url"] = f"{page_url}#{anchor}"
         question["name"] = str(_field(item, "question") or "")
-        question["acceptedAnswer"] = {"@type": "Answer", "text": answer_text(item)}
+        text = answer_text(item)
+        if capped and max_answer_chars is not None:
+            text = _truncate_answer_text(text, max_answer_chars)
+        question["acceptedAnswer"] = {"@type": "Answer", "text": text}
         questions.append(question)
     node: dict[str, Any] = {"@context": "https://schema.org", "@type": "FAQPage"}
     if page_url:
@@ -148,8 +178,11 @@ class FaqNode(template.Node):
         collected: list[Any] = list(options.pop("items", None) or ())
         with context.push({_COLLECTOR: collected}):
             self.nodelist.render(context)
+        render_context: dict[str, Any] = {**options, "items": collected}
         request = context.get("request")
-        return render_to_string("core/_faq.html", {**options, "items": collected}, request=request)
+        if request is not None:
+            render_context["request"] = request
+        return render_to_string("core/_faq.html", render_context)
 
 
 class FaqItemNode(template.Node):

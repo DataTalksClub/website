@@ -15,13 +15,21 @@ questions, or a ``FAQPage`` node built anywhere but the block's template tag.
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
+from unittest.mock import patch
 
 from django.template import Context, Template
-from django.test import SimpleTestCase
+from django.test import RequestFactory, SimpleTestCase
 
-from core.templatetags.faq import faq_columns
+from core.templatetags.faq import (
+    FAQ_STRUCTURED_DATA_MAX_ANSWER_CHARS,
+    FAQ_STRUCTURED_DATA_MAX_ITEMS,
+    answer_text,
+    faq_columns,
+    faq_page_node,
+)
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 TEMPLATE_ROOTS = (
@@ -223,3 +231,57 @@ class FaqBlockTagTests(SimpleTestCase):
             Template('{% load faq %}{% faqitem question="Q?" %}A{% endfaqitem %}').render(
                 Context({})
             )
+
+    def test_faq_node_does_not_rerun_context_processors_and_keeps_request_url(self) -> None:
+        request = RequestFactory().get("/courses/de-zoomcamp")
+        template = Template(
+            "{% load faq %}{% faq items=items %}"
+            '{% faqitem question="Is it free?" id="free" %}Yes.{% endfaqitem %}'
+            "{% endfaq %}"
+        )
+        with patch(
+            "django.template.context.RequestContext",
+            side_effect=AssertionError("FaqNode must not construct a RequestContext"),
+        ):
+            html = template.render(
+                Context(
+                    {
+                        "request": request,
+                        "items": [{"id": "q1", "question": "Q1?", "answer": "A1."}],
+                    }
+                )
+            )
+        self.assertIn('"@type": "FAQPage"', html)
+        self.assertIn("/courses/de-zoomcamp#q1", html)
+        self.assertIn("/courses/de-zoomcamp#free", html)
+
+    def test_answer_text_uses_precomputed_value_without_restripping_html(self) -> None:
+        item = {"answer_html": "<p>stale html</p>", "answer_text": "precomputed text"}
+        self.assertEqual(answer_text(item), "precomputed text")
+
+    def test_large_faq_structured_data_is_capped_and_slimmed(self) -> None:
+        long_answer = "word " * 200
+        items = [
+            {
+                "id": f"q{index:04d}",
+                "question": f"Question {index}?",
+                "answer_text": long_answer.strip(),
+            }
+            for index in range(FAQ_STRUCTURED_DATA_MAX_ITEMS + 20)
+        ]
+        node = faq_page_node(items, page_url="https://datatalks.club/faq/test.html")
+        self.assertEqual(node["@type"], "FAQPage")
+        self.assertEqual(len(node["mainEntity"]), FAQ_STRUCTURED_DATA_MAX_ITEMS)
+        for entry in node["mainEntity"]:
+            text = entry["acceptedAnswer"]["text"]
+            self.assertLessEqual(len(text), FAQ_STRUCTURED_DATA_MAX_ANSWER_CHARS + 1)
+            self.assertTrue(text.endswith("…"))
+        # Payload stays compact instead of hundreds of kilobytes.
+        self.assertLess(len(json.dumps(node, ensure_ascii=False)), 40_000)
+
+    def test_small_faq_structured_data_keeps_full_answers_untruncated(self) -> None:
+        long_answer = ("word " * 200).strip()
+        items = [{"id": "q1", "question": "Question 1?", "answer_text": long_answer}]
+        node = faq_page_node(items, page_url="https://datatalks.club/blog/test")
+        self.assertEqual(len(node["mainEntity"]), 1)
+        self.assertEqual(node["mainEntity"][0]["acceptedAnswer"]["text"], long_answer)

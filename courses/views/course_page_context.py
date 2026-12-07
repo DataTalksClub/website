@@ -8,7 +8,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from content.docs_reader import docs_page
-from content.faq_data import faq_course_for_family_slug, render_faq_answer
+from content.faq_data import faq_course_for_family_slug, rendered_faq_preview_questions
 from content.person_chip import PersonChip
 from course_management.mail_payloads import normalized_user_email
 from courses.course_page_content import (
@@ -511,9 +511,7 @@ def family_faq_preview(family: Course, *, limit: int = FAMILY_FAQ_PREVIEW_LIMIT)
     course = faq_course_for_family_slug(family.slug)
     if course is None:
         return (), family.faq_document_url
-    questions = [
-        (question, section) for section in course["sections"] for question in section["questions"]
-    ][:limit]
+    questions = rendered_faq_preview_questions(course["slug"], limit)
     if not questions:
         return (), family.faq_document_url
     rows = tuple(
@@ -522,7 +520,8 @@ def family_faq_preview(family: Course, *, limit: int = FAMILY_FAQ_PREVIEW_LIMIT)
             "question": faq_question_without_section_label(
                 question["question"], section_title(section)
             ),
-            "answer_html": render_faq_answer(question),
+            "answer_html": question["answer_html"],
+            "answer_text": question["answer_text"],
         }
         for question, section in questions
     )

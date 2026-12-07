@@ -49,7 +49,7 @@ from .faq_data import (
     faq_asset_path,
     faq_courses,
     faq_questions,
-    render_faq_answer,
+    rendered_faq_sections,
 )
 from .faq_data import (
     faq_course as faq_course_data,
@@ -244,19 +244,7 @@ def faq_home(request: HttpRequest) -> HttpResponse:
 
 
 def _faq_sections(course: dict[str, Any]) -> tuple[dict[str, Any], ...]:
-    return tuple(
-        {
-            **section,
-            "questions": tuple(
-                {
-                    **question,
-                    "answer_html": render_faq_answer(question),
-                }
-                for question in section["questions"]
-            ),
-        }
-        for section in course["sections"]
-    )
+    return rendered_faq_sections(course["slug"])
 
 
 def _faq_breadcrumb_data(course: dict[str, Any]) -> str:

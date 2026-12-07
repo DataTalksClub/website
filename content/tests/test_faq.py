@@ -1,17 +1,25 @@
 from __future__ import annotations
 
+import copy
 import re
+from datetime import timedelta
+from unittest.mock import patch
 
 from django.test import TestCase
 from django.utils.html import escape
 
 from content.faq_data import (
+    FAQ_CONTENT_KIND,
     FAQ_COURSE_ORDER,
+    FAQ_ENGINE_SOURCE_SLUG,
     faq_course_for_family_slug,
     faq_courses,
     faq_questions,
     render_faq_answer,
+    rendered_faq_preview_questions,
+    rendered_faq_sections,
 )
+from content.models import SyncedDocument
 
 
 def _stored_questions() -> dict[str, tuple[str, str]]:
@@ -419,3 +427,77 @@ class FaqRoutesTests(TestCase):
                 self.assertEqual(course["slug"], faq_slug)
 
         self.assertIsNone(faq_course_for_family_slug("no-such-family"))
+
+
+class FaqPreRenderCacheTests(TestCase):
+    def test_course_page_reuses_prerendered_html_without_reparsing_markdown(self) -> None:
+        slug = "data-engineering-zoomcamp"
+        path = f"/faq/{slug}.html"
+
+        first_sections = rendered_faq_sections(slug)
+        self.assertTrue(first_sections)
+        first_question = first_sections[0]["questions"][0]
+        self.assertIn("answer_html", first_question)
+        self.assertIn("answer_text", first_question)
+        self.assertTrue(first_question["answer_html"])
+        self.assertTrue(first_question["answer_text"])
+
+        with patch("content.faq_data.render_faq_answer", side_effect=AssertionError("re-parsed")):
+            second_sections = rendered_faq_sections(slug)
+            response = self.client.get(path)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIs(first_sections, second_sections)
+        self.assertContains(response, first_question["answer_html"], html=False)
+
+    def test_cache_invalidates_when_faq_sync_stamp_changes(self) -> None:
+        slug = "data-engineering-zoomcamp"
+        path = f"/faq/{slug}.html"
+
+        # Warm both full sections and preview caches at the initial stamp.
+        before_sections = rendered_faq_sections(slug)
+        before_preview = rendered_faq_preview_questions(slug, 2)
+        self.assertTrue(before_sections)
+        self.assertTrue(before_preview)
+        self.assertNotIn(
+            "Updated synced FAQ marker", before_sections[0]["questions"][0]["answer_html"]
+        )
+
+        row = SyncedDocument.objects.get(
+            source__slug=FAQ_ENGINE_SOURCE_SLUG,
+            content_kind=FAQ_CONTENT_KIND,
+            stable_key=slug,
+            is_published=True,
+        )
+        updated_record = copy.deepcopy(row.record)
+        updated_record["sections"][0]["questions"][0]["body"] = (
+            "Updated synced FAQ marker with **bold** detail."
+        )
+        # Advance updated_at explicitly so the sync stamp always moves even
+        # within the same clock tick.
+        SyncedDocument.objects.filter(pk=row.pk).update(
+            record=updated_record,
+            updated_at=row.updated_at + timedelta(seconds=5),
+        )
+
+        after_sections = rendered_faq_sections(slug)
+        after_preview = rendered_faq_preview_questions(slug, 2)
+        response = self.client.get(path)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(
+            "Updated synced FAQ marker with <strong>bold</strong> detail.",
+            after_sections[0]["questions"][0]["answer_html"],
+        )
+        self.assertIn(
+            "Updated synced FAQ marker with bold detail.",
+            after_sections[0]["questions"][0]["answer_text"],
+        )
+        self.assertIn(
+            "Updated synced FAQ marker with <strong>bold</strong> detail.",
+            after_preview[0][0]["answer_html"],
+        )
+        self.assertContains(
+            response,
+            "Updated synced FAQ marker with <strong>bold</strong> detail.",
+        )

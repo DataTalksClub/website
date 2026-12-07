@@ -10,6 +10,7 @@ courses or stale question links (audit ARC-02).
 
 from __future__ import annotations
 
+import html
 import mimetypes
 import re
 from collections.abc import Mapping
@@ -20,6 +21,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import mistune
+from django.utils.html import strip_tags
 
 from .models import SyncedDocument
 from .services import sanitize_rendered_html
@@ -56,6 +58,14 @@ _FAQ_IMAGE_WRAPPER = re.compile(
 _COMMUNITY_WORKSPACE_HOST = "datatalks-club.slack.com"
 _SLACK_CLIENT_HOST = "app.slack.com"
 _COMMUNITY_WORKSPACE_ID = "T01ATQK62F8"
+_FENCED_CODE_SPLIT = re.compile(r"(```.*?```)", re.DOTALL)
+_INLINE_CODE_SPLIT = re.compile(r"(`[^`]+`)")
+_PLAIN_URL_RE = re.compile(r"(?<!\[)(?<!\()(?<!<)(https?://[^\s<>\)]+)(?!\])(?!\))(?!>)")
+_SLACK_LEGACY_URL_RE = re.compile(r"https?://datatalks\.club/slack\.html(?P<fragment>#[^\s)]+)?")
+_IMAGE_ID_RE = re.compile(r"[A-Za-z0-9_-]+")
+_FENCE_CLOSING_RE = re.compile(r" {0,3}(?P<fence>[`~]{3,})[ \t]*$")
+_BLOCK_END = re.compile(r"</(?:p|li|h[1-6]|div|pre|tr|td|th|blockquote|dd|dt)>|<br\s*/?>", re.I)
+_WHITESPACE = re.compile(r"\s+")
 
 
 class _FAQRenderer(mistune.HTMLRenderer):
@@ -408,14 +418,13 @@ def faq_asset_path(course_slug: str, asset: str) -> Path | None:
 def _convert_plain_urls_to_links(text: str) -> str:
     """Match the legacy generator's plain URL behavior outside code spans and fences."""
 
-    chunks = re.split(r"(```.*?```)", text, flags=re.DOTALL)
+    chunks = _FENCED_CODE_SPLIT.split(text)
     result: list[str] = []
-    url_pattern = re.compile(r"(?<!\[)(?<!\()(?<!<)(https?://[^\s<>\)]+)(?!\])(?!\))(?!>)")
     for index, chunk in enumerate(chunks):
         if index % 2:
             result.append(chunk)
             continue
-        inline = re.split(r"(`[^`]+`)", chunk)
+        inline = _INLINE_CODE_SPLIT.split(chunk)
         for inline_index, piece in enumerate(inline):
             if inline_index % 2:
                 result.append(piece)
@@ -429,7 +438,7 @@ def _convert_plain_urls_to_links(text: str) -> str:
                     url = url[:-1]
                 return f"[{url}]({url}){trailing}"
 
-            result.append(url_pattern.sub(link, piece))
+            result.append(_PLAIN_URL_RE.sub(link, piece))
     return "".join(result)
 
 
@@ -476,7 +485,7 @@ def _faq_image_map(
         public_path = image.get("public_path")
         if (
             not isinstance(image_id, str)
-            or not re.fullmatch(r"[A-Za-z0-9_-]+", image_id)
+            or not _IMAGE_ID_RE.fullmatch(image_id)
             or not isinstance(description, str)
             or not isinstance(public_path, str)
             or _faq_declared_image_path(course_slug, public_path) is None
@@ -553,7 +562,7 @@ def _markdown_code_end(text: str, position: int) -> int | None:
             else:
                 next_cursor = line_end + 1
             line = text[cursor:line_end]
-            closing = re.match(r" {0,3}(?P<fence>[`~]{3,})[ \t]*$", line)
+            closing = _FENCE_CLOSING_RE.match(line)
             if (
                 closing is not None
                 and closing.group("fence")[0] == character
@@ -608,7 +617,38 @@ def _replace_image_tokens(
     return _replace_image_tokens_outside_code(answer, image_map)
 
 
-def render_faq_answer(question: dict[str, Any]) -> str:
+@lru_cache(maxsize=32)
+def _faq_course_markdown(stamp: tuple[int, str], course_slug: str) -> mistune.Markdown:
+    """Build one Mistune parser per (sync stamp, course slug) instead of per question."""
+
+    question_links, question_slugs = _faq_question_reference_index(stamp, course_slug)
+    renderer = _FAQRenderer(
+        escape=False,
+        faq_course_slug=course_slug,
+        faq_question_links=question_links,
+        faq_question_slugs=question_slugs,
+    )
+    return mistune.create_markdown(
+        renderer=renderer,
+        escape=False,
+        plugins=("strikethrough", "table"),
+    )
+
+
+def _answer_text_from_html(answer_html: str) -> str:
+    """Derive plain text for structured data and column sizing from sanitized HTML."""
+
+    if not answer_html:
+        return ""
+    text = html.unescape(strip_tags(_BLOCK_END.sub(" ", answer_html)))
+    return _WHITESPACE.sub(" ", text).strip()
+
+
+def render_faq_answer(
+    question: dict[str, Any],
+    *,
+    markdown_renderer: mistune.Markdown | None = None,
+) -> str:
     course_slug = question.get("course")
     if not isinstance(course_slug, str):
         course_slug = None
@@ -617,31 +657,104 @@ def render_faq_answer(question: dict[str, Any]) -> str:
     )
     # Keep checked-in FAQ source content unchanged while replacing its legacy site link in the
     # rendered answer.  This prevents public pages from sending readers back to the legacy alias.
-    markdown = re.sub(
-        r"https?://datatalks\.club/slack\.html(?P<fragment>#[^\s)]+)?",
+    markdown = _SLACK_LEGACY_URL_RE.sub(
         lambda match: "/slack" + (match.group("fragment") or ""),
         markdown,
     )
-    if isinstance(course_slug, str):
-        question_links, question_slugs = _faq_question_reference_index(
-            faq_sync_stamp(), course_slug
-        )
-    else:
-        course_slug = None
-        question_links, question_slugs = {}, {}
-    renderer = _FAQRenderer(
-        escape=False,
-        faq_course_slug=course_slug,
-        faq_question_links=question_links,
-        faq_question_slugs=question_slugs,
-    )
-    markdown_renderer = mistune.create_markdown(
-        renderer=renderer,
-        escape=False,
-        plugins=("strikethrough", "table"),
-    )
+    if markdown_renderer is None:
+        if isinstance(course_slug, str):
+            markdown_renderer = _faq_course_markdown(faq_sync_stamp(), course_slug)
+        else:
+            markdown_renderer = _MARKDOWN
     rendered = str(markdown_renderer(_convert_plain_urls_to_links(markdown)))
     return sanitize_rendered_html("faq", rendered)
+
+
+@lru_cache(maxsize=32)
+def _rendered_faq_sections(
+    stamp: tuple[int, str],
+    course_slug: str,
+) -> tuple[dict[str, Any], ...]:
+    """Return pre-rendered FAQ sections for one course, bound to one synced state.
+
+    Each question carries pre-rendered ``answer_html`` and ``answer_text`` so
+    requests never re-parse Markdown or strip HTML tags on the hot path. Keying
+    by ``stamp`` ensures any FAQ sync invalidates the cached output.
+    """
+
+    courses = _faq_synced_catalogue(stamp)["courses"]
+    course = next((held for held in courses if held["slug"] == course_slug), None)
+    if course is None:
+        return ()
+    markdown_renderer = _faq_course_markdown(stamp, course_slug)
+    rendered_sections: list[dict[str, Any]] = []
+    for section in course["sections"]:
+        rendered_questions: list[dict[str, Any]] = []
+        for question in section["questions"]:
+            answer_html = render_faq_answer(question, markdown_renderer=markdown_renderer)
+            rendered_questions.append(
+                {
+                    **question,
+                    "answer_html": answer_html,
+                    "answer_text": _answer_text_from_html(answer_html),
+                }
+            )
+        rendered_sections.append(
+            {
+                **section,
+                "questions": tuple(rendered_questions),
+            }
+        )
+    return tuple(rendered_sections)
+
+
+def rendered_faq_sections(course_slug: str) -> tuple[dict[str, Any], ...]:
+    """Return pre-rendered FAQ sections for *course_slug* at the current sync stamp."""
+
+    return _rendered_faq_sections(faq_sync_stamp(), course_slug)
+
+
+@lru_cache(maxsize=64)
+def _rendered_faq_preview_questions(
+    stamp: tuple[int, str],
+    course_slug: str,
+    limit: int,
+) -> tuple[tuple[dict[str, Any], dict[str, Any]], ...]:
+    """Return the first *limit* pre-rendered (question, section) pairs for *course_slug*."""
+
+    if limit <= 0:
+        return ()
+    courses = _faq_synced_catalogue(stamp)["courses"]
+    course = next((held for held in courses if held["slug"] == course_slug), None)
+    if course is None:
+        return ()
+    markdown_renderer = _faq_course_markdown(stamp, course_slug)
+    result: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    for section in course["sections"]:
+        for question in section["questions"]:
+            answer_html = render_faq_answer(question, markdown_renderer=markdown_renderer)
+            result.append(
+                (
+                    {
+                        **question,
+                        "answer_html": answer_html,
+                        "answer_text": _answer_text_from_html(answer_html),
+                    },
+                    section,
+                )
+            )
+            if len(result) >= limit:
+                return tuple(result)
+    return tuple(result)
+
+
+def rendered_faq_preview_questions(
+    course_slug: str,
+    limit: int,
+) -> tuple[tuple[dict[str, Any], dict[str, Any]], ...]:
+    """Return the first *limit* pre-rendered (question, section) pairs at the current sync stamp."""
+
+    return _rendered_faq_preview_questions(faq_sync_stamp(), course_slug, limit)
 
 
 class _TextExtractor(HTMLParser):
@@ -654,8 +767,14 @@ class _TextExtractor(HTMLParser):
 
 
 def faq_answer_text(question: dict[str, Any]) -> str:
+    precomputed = question.get("answer_text")
+    if isinstance(precomputed, str) and (precomputed or not question.get("answer_html")):
+        return precomputed
+    answer_html = question.get("answer_html")
+    if not isinstance(answer_html, str):
+        answer_html = render_faq_answer(question)
     parser = _TextExtractor()
-    parser.feed(render_faq_answer(question))
+    parser.feed(answer_html)
     return " ".join(" ".join(parser.parts).split())
 
 
