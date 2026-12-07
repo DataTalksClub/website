@@ -159,10 +159,26 @@ def _warm_worker() -> None:
             catalogue.articles()
             catalogue.books()
             catalogue.media_at("/images/_warmup")
+            # The episode pages resolve guests through the lightweight chip
+            # index, not the event-backed catalogue above: warm its lru entry
+            # so the first live episode render does not build it.
+            catalogue.chip_people_by_slug()
+            catalogue.chip_people_by_path()
+            podcast_hub.event_index()
             wiki_reader.wiki_pages_by_slug()
             podcasts = podcast_content.ordered_podcasts()
             if podcasts:
                 wiki_content.episode_graph(podcasts[0])
+                wiki_content.related_episode_matches(podcasts[0])
+                podcast_hub.guest_cards(
+                    podcast_content.episode_view(
+                        podcasts[0],
+                        people_by_slug=catalogue.chip_people_by_slug(),
+                        include_transcript=False,
+                    ).guests,
+                    records=catalogue.podcasts(),
+                    current_slug=str(podcasts[0].get("slug") or ""),
+                )
             wiki_content.topic_episode_weights("/wiki/_warmup")
             topic_reading.articles_citing("/wiki/_warmup")
             event_content.event_groups()

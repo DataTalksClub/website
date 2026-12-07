@@ -679,6 +679,66 @@ class GuestEpisode:
     season_episode: str
 
 
+@lru_cache(maxsize=2)
+def _published_guest_episodes(
+    editorial_stamp: tuple[int, str],
+    people_stamp: tuple[int, str],
+) -> dict[str, tuple[GuestEpisode, ...]]:
+    """Every guest key's other episodes, newest first, keyed by catalogue stamps.
+
+    The episode page's guest cards list each guest's other episodes; scanning
+    the whole catalogue per guest per request repeats the same derivation on
+    every warm hit.  The inputs move only when the episode catalogue does, so
+    one stamp-keyed pass serves every card with identical bytes.
+    """
+
+    del editorial_stamp, people_stamp
+    from .podcast_content import ordered_podcasts
+
+    records = ordered_podcasts(catalogue.podcasts())
+    by_guest: dict[str, list[dict[str, Any]]] = {}
+    for record in records:
+        for key in record.get("guests") or ():
+            by_guest.setdefault(str(key), []).append(record)
+    index: dict[str, tuple[GuestEpisode, ...]] = {}
+    for key, found in by_guest.items():
+        found.sort(key=lambda item: (item["season"], item["episode"]), reverse=True)
+        index[key] = tuple(
+            GuestEpisode(
+                title=item["title"],
+                public_path=item["public_path"],
+                season_episode=f"Season {item['season']} · Episode {item['episode']}",
+            )
+            for item in found
+        )
+    return index
+
+
+def _guest_episode_index(
+    records: tuple[dict[str, Any], ...] | list[dict[str, Any]],
+) -> dict[str, tuple[GuestEpisode, ...]] | None:
+    """Return the stamp-cached guest-episode index when ``records`` is live."""
+
+    if not records or not isinstance(records, tuple):
+        return None
+    try:
+        editorial_stamp = catalogue.synced_stamp(catalogue.EDITORIAL_SOURCE_SLUG)
+        people_stamp = catalogue.synced_stamp(catalogue.PEOPLE_SOURCE_SLUG)
+    except Exception:
+        return None
+    if not editorial_stamp[0]:
+        return None
+    from .podcast_content import ordered_podcasts
+
+    live = catalogue.podcasts()
+    if records is not live and ordered_podcasts(live) is not records:
+        return None
+    try:
+        return _published_guest_episodes(editorial_stamp, people_stamp)
+    except Exception:
+        return None
+
+
 #: Profile hosts the page draws a brand mark for; any other link is a website.
 _LINK_ICONS: tuple[tuple[str, str], ...] = (
     ("linkedin.com", "linkedin"),
@@ -709,9 +769,26 @@ def guest_cards(
     episode being read (``current_slug``) is never one of them.
     """
 
+    index = _guest_episode_index(records)
+    current_public_path = ""
+    if index is not None and current_slug:
+        current_public_path = next(
+            (
+                str(item.get("public_path"))
+                for item in records
+                if isinstance(item, dict) and item.get("slug") == current_slug
+            ),
+            "",
+        )
+
     def others(guest: Guest) -> tuple[GuestEpisode, ...]:
         if not guest.key:
             return ()
+        if index is not None:
+            held = index.get(guest.key, ())
+            if not current_slug:
+                return held
+            return tuple(item for item in held if item.public_path != current_public_path)
         found = [
             record
             for record in records

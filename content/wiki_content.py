@@ -851,6 +851,69 @@ def related_episode_matches(
     The current episode is never its own match.
     """
 
+    slug = episode.get("slug", "") if isinstance(episode, dict) else ""
+    if isinstance(slug, str) and slug:
+        try:
+            wiki_stamp = catalogue.synced_stamp(catalogue.WIKI_SOURCE_SLUG)
+            editorial_stamp = catalogue.synced_stamp(catalogue.EDITORIAL_SOURCE_SLUG)
+            people_stamp = catalogue.synced_stamp(catalogue.PEOPLE_SOURCE_SLUG)
+        except Exception:
+            wiki_stamp = editorial_stamp = people_stamp = (0, "")
+        else:
+            if wiki_stamp[0] and editorial_stamp[0]:
+                graph = catalogue.wiki_graph()
+                podcasts = catalogue.podcasts()
+                if isinstance(podcasts, tuple):
+                    held_graph = catalogue._synced_records(
+                        wiki_stamp, catalogue.WIKI_SOURCE_SLUG, "wiki_graph"
+                    )
+                    if (
+                        held_graph
+                        and held_graph[0] is graph
+                        and catalogue._synced_editorial("podcast", editorial_stamp, people_stamp)
+                        is podcasts
+                        and {item.get("slug") for item in podcasts if isinstance(item, dict)}
+                        >= {slug}
+                    ):
+                        return _cached_related_matches(
+                            wiki_stamp, editorial_stamp, people_stamp, slug, limit
+                        )
+    return _related_episode_matches(episode, limit=limit)
+
+
+@lru_cache(maxsize=512)
+def _cached_related_matches(
+    wiki_stamp: tuple[int, str],
+    editorial_stamp: tuple[int, str],
+    people_stamp: tuple[int, str],
+    slug: str,
+    limit: int,
+) -> tuple[RelatedEpisodeMatch, ...]:
+    """The related-episode ranking for one slug, keyed by the stamps it reads.
+
+    The ranking scans every published episode's shared concepts per request;
+    the inputs move only when the wiki graph or the episode catalogue does, so
+    a stamp-keyed entry returns the identical ranking with no re-scan on warm
+    hits.
+    """
+
+    del wiki_stamp, editorial_stamp, people_stamp
+    podcasts = catalogue.podcasts()
+    record = next(
+        (item for item in podcasts if isinstance(item, dict) and item.get("slug") == slug),
+        None,
+    )
+    if record is None:
+        return ()
+    return _related_episode_matches(record, limit=limit)
+
+
+def _related_episode_matches(
+    episode: dict[str, Any],
+    *,
+    limit: int = RELATED_EPISODE_LIMIT,
+) -> tuple[RelatedEpisodeMatch, ...]:
+
     nodes, concepts = _current_episode_concepts()
     own = concepts.get(episode.get("slug", ""))
     if not own:

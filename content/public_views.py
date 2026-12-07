@@ -82,6 +82,7 @@ from .person_content import person_view
 from .person_social import person_card_role, render_person_social_card, social_public_path
 from .podcast_content import (
     PlatformLink,
+    detail_episode,
     episode_view,
     link_topics,
     podcast_platform_links,
@@ -1840,10 +1841,8 @@ def _render_podcast_detail(request: HttpRequest, episode: dict) -> HttpResponse:
         **({"datePublished": episode["published"]} if episode["published"] else {}),
         **({"image": og_image_url} if og_image_url else {}),
     }
-    episode_page = episode_view(
+    episode_page = detail_episode(
         episode,
-        people_by_slug=catalogue.chip_people_by_slug(),
-        resource_podcast_records=podcasts,
     )
     topic_further = wiki_content.episode_topic_further(
         connections.topics, pages=wiki_reader.wiki_pages()

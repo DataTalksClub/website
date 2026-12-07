@@ -1008,6 +1008,88 @@ def episode_view(
     )
 
 
+@lru_cache(maxsize=512)
+def _cached_detail_episode(
+    editorial_stamp: tuple[int, str],
+    people_stamp: tuple[int, str],
+    slug: str,
+) -> Episode | None:
+    """One episode page's parsed ``Episode``, keyed by the stamps it depends on.
+
+    The detail template renders the full transcript (entries, chapter markers,
+    durations) and the guest/show-note composition.  Parsing that per request
+    is the dominant warm-hit CPU on episode pages (the transcript scan is
+    quadratic in chapter markers), while the inputs -- the synced editorial and
+    people rows -- move only when their stamps do.  The cached value is the
+    exact ``episode_view`` result, so pages render identical bytes with no
+    database read and no re-parse on warm hits.
+    """
+
+    if not editorial_stamp[0] or not slug:
+        return None
+    record = catalogue._synced_editorial_detail("podcast", editorial_stamp, people_stamp, slug=slug)
+    if record is None:
+        return None
+    return episode_view(
+        record,
+        people_by_slug=catalogue.chip_people_by_slug(),
+        resource_podcast_records=catalogue.podcasts(),
+    )
+
+
+def detail_episode(record: dict[str, Any]) -> Episode:
+    """Return one episode record as its detail page renders it, cached when live.
+
+    Falls back to a direct ``episode_view`` for records that are not the synced
+    row the stamps name (synthetic test records, unpublished previews), so the
+    composition rule never changes: the cache only skips recomputation of the
+    identical value.
+    """
+
+    slug = record.get("slug") if isinstance(record, dict) else ""
+    if not isinstance(slug, str) or not slug:
+        return episode_view(
+            record,
+            people_by_slug=catalogue.chip_people_by_slug(),
+            resource_podcast_records=catalogue.podcasts(),
+        )
+    try:
+        editorial_stamp = catalogue.synced_stamp(catalogue.EDITORIAL_SOURCE_SLUG)
+        people_stamp = catalogue.synced_stamp(catalogue.PEOPLE_SOURCE_SLUG)
+    except Exception:
+        return episode_view(
+            record,
+            people_by_slug=catalogue.chip_people_by_slug(),
+            resource_podcast_records=catalogue.podcasts(),
+        )
+    if not editorial_stamp[0]:
+        return episode_view(
+            record,
+            people_by_slug=catalogue.chip_people_by_slug(),
+            resource_podcast_records=catalogue.podcasts(),
+        )
+    try:
+        live = catalogue._synced_editorial_detail(
+            "podcast", editorial_stamp, people_stamp, slug=slug
+        )
+    except Exception:
+        live = None
+    if live is not record:
+        return episode_view(
+            record,
+            people_by_slug=catalogue.chip_people_by_slug(),
+            resource_podcast_records=catalogue.podcasts(),
+        )
+    cached = _cached_detail_episode(editorial_stamp, people_stamp, slug)
+    if cached is None:
+        return episode_view(
+            record,
+            people_by_slug=catalogue.chip_people_by_slug(),
+            resource_podcast_records=catalogue.podcasts(),
+        )
+    return cached
+
+
 def transcript_text(episode: Episode) -> str:
     """The episode transcript as a plain-text download, one spoken line per line.
 
