@@ -20,6 +20,7 @@ from content.faq_data import (
     rendered_faq_sections,
 )
 from content.models import SyncedDocument
+from core.ttl_cache import clear_all_ttl_caches, invalidate_ttl_caches_for_model
 
 
 def _stored_questions() -> dict[str, tuple[str, str]]:
@@ -430,6 +431,11 @@ class FaqRoutesTests(TestCase):
 
 
 class FaqPreRenderCacheTests(TestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        clear_all_ttl_caches()
+        self.addCleanup(clear_all_ttl_caches)
+
     def test_course_page_reuses_prerendered_html_without_reparsing_markdown(self) -> None:
         slug = "data-engineering-zoomcamp"
         path = f"/faq/{slug}.html"
@@ -473,12 +479,16 @@ class FaqPreRenderCacheTests(TestCase):
         updated_record["sections"][0]["questions"][0]["body"] = (
             "Updated synced FAQ marker with **bold** detail."
         )
-        # Advance updated_at explicitly so the sync stamp always moves even
-        # within the same clock tick.
+        # Save through the ORM (firing post_save) and advance updated_at
+        # explicitly so the sync stamp always moves even within the same clock
+        # tick, then clear the per-process TTL stamp guard for the direct
+        # .update() bump.
+        row.record = updated_record
+        row.save(update_fields=["record", "updated_at"])
         SyncedDocument.objects.filter(pk=row.pk).update(
-            record=updated_record,
             updated_at=row.updated_at + timedelta(seconds=5),
         )
+        invalidate_ttl_caches_for_model(SyncedDocument)
 
         after_sections = rendered_faq_sections(slug)
         after_preview = rendered_faq_preview_questions(slug, 2)
