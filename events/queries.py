@@ -37,6 +37,7 @@ from django.db.models import (
 )
 
 from content.models import EventSource
+from core.ttl_cache import MonotonicTTLCache
 from event_registrants.models import EventOperatorConfig
 from event_registrants.models import EventRegistration as ProviderRegistration
 
@@ -280,6 +281,22 @@ def _event_stamp() -> tuple[int, str]:
     )
 
 
+_PUBLISHED_RECORDS_STAMP_CACHE: MonotonicTTLCache[str, tuple[tuple[int, str], ...]] = (
+    MonotonicTTLCache(
+        invalidated_by_apps=frozenset(
+            {
+                "cb_events",
+                "events",
+                "event_registrants",
+                "content",
+                "cb_content_sync",
+                "courses",
+            }
+        ),
+    )
+)
+
+
 def _published_records_stamp() -> tuple[tuple[int, str], ...]:
     """The exact cache key for :func:`published_event_records`.
 
@@ -320,9 +337,13 @@ def _published_records_stamp() -> tuple[tuple[int, str], ...]:
             synced_stamp(PEOPLE_SOURCE_SLUG),
         )
 
-    # The aggregates run once per request; the stamp-keyed ``lru_cache``
-    # on the records stays the cross-request authority.
-    return memoized("events.queries.published_records_stamp", read)
+    # The aggregates run at most once per request and are guarded across requests
+    # by a short monotonic TTL with write invalidation; the stamp-keyed
+    # ``lru_cache`` on the records stays the authority.
+    return memoized(
+        "events.queries.published_records_stamp",
+        lambda: _PUBLISHED_RECORDS_STAMP_CACHE.get_or_compute("published", read),
+    )
 
 
 #: Positions of the two registration tables in :func:`_published_records_stamp`.

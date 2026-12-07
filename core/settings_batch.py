@@ -363,8 +363,11 @@ def _apply_settings_batch(
         # cache.  Other processes pick the write up from the table's stamp; this
         # one would otherwise keep serving the old value for the stamp TTL.
         from core.runtime_config import reset_runtime_settings_cache
+        from core.site_settings import reset_public_announcement_cache
 
+        reset_public_announcement_cache()
         transaction.on_commit(reset_runtime_settings_cache, using=using)
+        transaction.on_commit(reset_public_announcement_cache, using=using)
     return {"items": [item for item in result_items]}
 
 

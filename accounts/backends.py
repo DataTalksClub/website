@@ -27,16 +27,20 @@ class DurableAccountBackend(AuthenticationBackend):
     def _eligible(self):
         # A missing identity row (bulk-created accounts) reads as the old
         # column default: state ``legacy``, which may hold or acquire access.
-        return User.objects.filter(
-            is_active=True,
-        ).filter(
-            Q(
-                identity__identity_state__in=(
-                    IdentityState.States.LEGACY,
-                    IdentityState.States.ACTIVE,
-                )
+        return (
+            User.objects.select_related("identity")
+            .filter(
+                is_active=True,
             )
-            | Q(identity__isnull=True)
+            .filter(
+                Q(
+                    identity__identity_state__in=(
+                        IdentityState.States.LEGACY,
+                        IdentityState.States.ACTIVE,
+                    )
+                )
+                | Q(identity__isnull=True)
+            )
         )
 
     #: One matching account authenticates; two is enough to see the address

@@ -225,7 +225,10 @@ class RegistrationCountPageTests(TestCase):
 
         def measure() -> int:
             # Cold: the records are rebuilt, so the row fetch is measured too.
+            from core.ttl_cache import clear_all_ttl_caches
+
             _cached_published_records.cache_clear()
+            clear_all_ttl_caches()
             with CaptureQueriesContext(connection) as captured:
                 response = self.client.get("/events")
             self.assertEqual(response.status_code, 200)

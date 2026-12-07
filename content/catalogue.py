@@ -36,6 +36,8 @@ from uuid import UUID
 
 from django.db.models import Count, Max
 
+from core.ttl_cache import MonotonicTTLCache
+
 from . import wiki_reader
 from .models import ContentDocument, ContentSource, SyncedDocument
 from .podcast_routes import podcast_canonical_path
@@ -209,15 +211,29 @@ def records(kind: str) -> tuple[Record, ...]:
     return _synced_editorial(kind, synced_stamp(source_slug), synced_stamp(PEOPLE_SOURCE_SLUG))
 
 
-def _request_synced_stamps() -> dict[str, tuple[int, str]]:
-    rows = (
-        SyncedDocument.objects.filter(source__is_enabled=True)
-        .values("source__slug")
-        .annotate(total=Count("id"), latest=Max("updated_at"))
+_SYNCED_STAMPS_CACHE: MonotonicTTLCache[str, dict[str, tuple[int, str]] | tuple[int, str]] = (
+    MonotonicTTLCache(
+        invalidated_by_apps=frozenset({"content", "cb_content_sync"}),
     )
-    return {
-        str(row["source__slug"]): (int(row["total"] or 0), str(row["latest"] or "")) for row in rows
-    }
+)
+_EVENT_CREDIT_STAMP_CACHE: MonotonicTTLCache[str, tuple[int, str, int, str]] = MonotonicTTLCache(
+    invalidated_by_apps=frozenset({"cb_events", "events"}),
+)
+
+
+def _request_synced_stamps() -> dict[str, tuple[int, str]]:
+    def read() -> dict[str, tuple[int, str]]:
+        rows = (
+            SyncedDocument.objects.filter(source__is_enabled=True)
+            .values("source__slug")
+            .annotate(total=Count("id"), latest=Max("updated_at"))
+        )
+        return {
+            str(row["source__slug"]): (int(row["total"] or 0), str(row["latest"] or ""))
+            for row in rows
+        }
+
+    return _SYNCED_STAMPS_CACHE.get_or_compute("all", read)  # type: ignore[return-value]
 
 
 def synced_stamp(source_slug: str) -> tuple[int, str]:
@@ -244,10 +260,13 @@ def synced_stamp(source_slug: str) -> tuple[int, str]:
             source_slug, (0, "")
         )
 
-    stamp = SyncedDocument.objects.filter(
-        source__slug=source_slug, source__is_enabled=True
-    ).aggregate(total=Count("id"), latest=Max("updated_at"))
-    return (int(stamp["total"] or 0), str(stamp["latest"] or ""))
+    def read_single() -> tuple[int, str]:
+        stamp = SyncedDocument.objects.filter(
+            source__slug=source_slug, source__is_enabled=True
+        ).aggregate(total=Count("id"), latest=Max("updated_at"))
+        return (int(stamp["total"] or 0), str(stamp["latest"] or ""))
+
+    return _SYNCED_STAMPS_CACHE.get_or_compute(("single", source_slug), read_single)  # type: ignore[arg-type, return-value]
 
 
 @lru_cache(maxsize=16)
@@ -483,7 +502,10 @@ def _event_credit_stamp() -> tuple[int, str, int, str]:
             str(events["latest"] or ""),
         )
 
-    return memoized("content.catalogue.event_credit_stamp", read)
+    return memoized(
+        "content.catalogue.event_credit_stamp",
+        lambda: _EVENT_CREDIT_STAMP_CACHE.get_or_compute("event_credit", read),
+    )
 
 
 def people() -> tuple[Record, ...]:

@@ -55,3 +55,16 @@ class DatabaseTimeoutDefaultsTests(SimpleTestCase):
             database,
             {"ENGINE": "django.db.backends.sqlite3", "NAME": Path(".tmp/local.sqlite3")},
         )
+
+    def test_deployed_postgresql_uses_persistent_connections_without_per_request_health_check(
+        self,
+    ) -> None:
+        for environment in (RuntimeEnvironment.DEVELOPMENT, RuntimeEnvironment.PRODUCTION):
+            with self.subTest(environment=environment):
+                database = self.database(environment)
+                self.assertEqual(database["CONN_MAX_AGE"], 600)
+                self.assertFalse(database["CONN_HEALTH_CHECKS"])
+                self.assertEqual(database["OPTIONS"]["keepalives"], 1)
+                self.assertEqual(database["OPTIONS"]["keepalives_idle"], 30)
+                self.assertEqual(database["OPTIONS"]["keepalives_interval"], 10)
+                self.assertEqual(database["OPTIONS"]["keepalives_count"], 3)

@@ -202,7 +202,8 @@ def parse_database_url(
     *,
     environment: RuntimeEnvironment,
     allow_sqlite: bool = False,
-    conn_max_age: int = 60,
+    conn_max_age: int = 600,
+    conn_health_checks: bool = False,
 ) -> dict[str, Any]:
     """Parse a database URL and require PostgreSQL for deployed environments.
 
@@ -216,7 +217,11 @@ def parse_database_url(
     try:
         database = cast(
             dict[str, Any],
-            dj_database_url.parse(text, conn_max_age=conn_max_age, conn_health_checks=True),
+            dj_database_url.parse(
+                text,
+                conn_max_age=conn_max_age,
+                conn_health_checks=conn_health_checks,
+            ),
         )
     except Exception:  # dj-database-url may wrap backend-specific parser errors.
         _fail(name, "invalid-database-url")
@@ -243,7 +248,8 @@ def database_configuration(
     database_url: object,
     sqlite_fallback: str | Path | None = None,
     name: str = "DATABASE_URL",
-    conn_max_age: int = 60,
+    conn_max_age: int = 600,
+    conn_health_checks: bool = False,
 ) -> dict[str, Any]:
     """Build a database setting while keeping SQLite an explicit local/test choice."""
 
@@ -254,6 +260,7 @@ def database_configuration(
             environment=environment,
             allow_sqlite=environment in {RuntimeEnvironment.LOCAL, RuntimeEnvironment.TEST},
             conn_max_age=conn_max_age,
+            conn_health_checks=conn_health_checks,
         )
         if database.get("ENGINE") == "django.db.backends.postgresql" and environment in {
             RuntimeEnvironment.DEVELOPMENT,
@@ -263,6 +270,10 @@ def database_configuration(
             if not isinstance(options, dict):
                 _fail(name, "invalid-database-options")
             options.setdefault("connect_timeout", 5)
+            options.setdefault("keepalives", 1)
+            options.setdefault("keepalives_idle", 30)
+            options.setdefault("keepalives_interval", 10)
+            options.setdefault("keepalives_count", 3)
             options.setdefault(
                 "options",
                 "-c statement_timeout=30000 "

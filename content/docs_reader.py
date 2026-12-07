@@ -36,6 +36,8 @@ from community_base.knowledge_base.models import SECTION_DOCS, KnowledgeBasePage
 from django.core.exceptions import ImproperlyConfigured
 from django.db.models import Count, Max
 
+from core.ttl_cache import MonotonicTTLCache
+
 from .docs_rendering import DOCS_ROOT_PATH
 
 DOCS_ASSET_ROOT = Path(__file__).with_name("docs_assets")
@@ -124,6 +126,11 @@ def _page_record(page: KnowledgeBasePage, by_pk: Mapping[int, KnowledgeBasePage]
     }
 
 
+_DOCS_STAMP_CACHE: MonotonicTTLCache[str, tuple[int, str]] = MonotonicTTLCache(
+    invalidated_by_apps=frozenset({"cb_knowledge_base", "cb_content_sync"}),
+)
+
+
 def docs_sync_stamp() -> tuple[int, str]:
     """A cheap stamp that moves whenever the published documentation could have.
 
@@ -133,8 +140,8 @@ def docs_sync_stamp() -> tuple[int, str]:
     can never enter a cache below disguised as an empty corpus.
 
     Within one request the aggregate runs once, memoized through the
-    per-request memo (``core.request_cache``); outside a request every call
-    reads live.
+    per-request memo (``core.request_cache``), and across requests the stamp
+    is guarded by a short monotonic TTL with write invalidation.
     """
 
     from core.request_cache import memoized
@@ -143,7 +150,10 @@ def docs_sync_stamp() -> tuple[int, str]:
         stamp = _published_pages().aggregate(total=Count("id"), latest=Max("updated_at"))
         return (int(stamp["total"] or 0), str(stamp["latest"] or ""))
 
-    return memoized("content.docs_reader.docs_sync_stamp", read)
+    return memoized(
+        "content.docs_reader.docs_sync_stamp",
+        lambda: _DOCS_STAMP_CACHE.get_or_compute("docs", read),
+    )
 
 
 def _published_pages():

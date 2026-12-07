@@ -33,13 +33,31 @@ class CoreConfig(AppConfig):
         of whichever adapter happened to be imported first.
         """
 
+        from django.db import transaction
         from django.db.models.signals import post_delete, post_save
 
         from core import operational_settings, site_settings  # noqa: F401
         from core.page_cache import _handle_model_write
         from core.relay_diagnostics import install_relay_diagnostics
+        from core.ttl_cache import invalidate_ttl_caches_for_model
 
         install_relay_diagnostics()
+
+        def _handle_ttl_cache_write(sender: type, using: str = "default", **kwargs: object) -> None:
+            del kwargs
+            invalidate_ttl_caches_for_model(sender)
+            transaction.on_commit(lambda: invalidate_ttl_caches_for_model(sender), using=using)
+
+        post_save.connect(
+            _handle_ttl_cache_write,
+            dispatch_uid="core.ttl_cache.invalidate_on_write",
+            weak=False,
+        )
+        post_delete.connect(
+            _handle_ttl_cache_write,
+            dispatch_uid="core.ttl_cache.invalidate_on_delete",
+            weak=False,
+        )
 
         # The anonymous page cache keys carry no content stamp (a hit costs
         # only its two cache-table reads), so any database write must orphan

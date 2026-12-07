@@ -26,6 +26,8 @@ from community_base.knowledge_base import hierarchy
 from community_base.knowledge_base.models import SECTION_WIKI, KnowledgeBasePage
 from django.db.models import Count, Max
 
+from core.ttl_cache import MonotonicTTLCache
+
 #: The sync source whose pages publish the wiki. A disabled source publishes
 #: nothing, the way a disabled source empties every other synced collection.
 WIKI_SOURCE_SLUG = "dtc-podwiki"
@@ -34,6 +36,11 @@ WIKI_SOURCE_SLUG = "dtc-podwiki"
 #: these as mappings because that is what a wiki record is: blocks, tags and
 #: relations rather than a shape worth naming a dataclass over.
 Record = dict[str, Any]
+
+
+_WIKI_STAMP_CACHE: MonotonicTTLCache[str, tuple[int, str]] = MonotonicTTLCache(
+    invalidated_by_apps=frozenset({"cb_knowledge_base", "cb_content_sync"}),
+)
 
 
 def wiki_sync_stamp() -> tuple[int, str]:
@@ -45,8 +52,8 @@ def wiki_sync_stamp() -> tuple[int, str]:
     cache below disguised as an empty catalogue.
 
     Within one request the aggregate runs once, memoized through the
-    per-request memo (``core.request_cache``); outside a request every call
-    reads live.
+    per-request memo (``core.request_cache``), and across requests the stamp
+    is guarded by a short monotonic TTL with write invalidation.
     """
 
     from core.request_cache import memoized
@@ -55,7 +62,10 @@ def wiki_sync_stamp() -> tuple[int, str]:
         stamp = _published_pages().aggregate(total=Count("id"), latest=Max("updated_at"))
         return (int(stamp["total"] or 0), str(stamp["latest"] or ""))
 
-    return memoized("content.wiki_reader.wiki_sync_stamp", read)
+    return memoized(
+        "content.wiki_reader.wiki_sync_stamp",
+        lambda: _WIKI_STAMP_CACHE.get_or_compute("wiki", read),
+    )
 
 
 def _published_pages():

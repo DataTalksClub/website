@@ -31,6 +31,7 @@ from core.settings_batch import (
     scope_settings_factory,
     update_settings,
 )
+from core.ttl_cache import MonotonicTTLCache
 
 ANNOUNCEMENT_ENABLED_KEY = "site.announcement.enabled"
 ANNOUNCEMENT_MESSAGE_KEY = "site.announcement.message"
@@ -159,9 +160,18 @@ def update_site_settings(
     )
 
 
-def public_announcement(*, using: str = "default") -> JsonObject | None:
-    """Return the uncached public banner model, or fail closed to no banner."""
+_ANNOUNCEMENT_CACHE: MonotonicTTLCache[str, JsonObject | None] = MonotonicTTLCache(
+    invalidated_by_labels=frozenset({"core.operationalsetting", "cb_config.setting"}),
+)
 
+
+def reset_public_announcement_cache() -> None:
+    """Drop the process-local public announcement cache."""
+
+    _ANNOUNCEMENT_CACHE.clear()
+
+
+def _load_public_announcement(*, using: str) -> JsonObject | None:
     settings = query_site_settings(using=using).get("settings")
     if not isinstance(settings, list):
         raise InvalidOperationalSetting("site setting query result is invalid")
@@ -180,6 +190,15 @@ def public_announcement(*, using: str = "default") -> JsonObject | None:
     if enabled is not True or not isinstance(message, str) or not message:
         return None
     return {"message": message}
+
+
+def public_announcement(*, using: str = "default") -> JsonObject | None:
+    """Return the cached public banner model, or fail closed to no banner."""
+
+    return _ANNOUNCEMENT_CACHE.get_or_compute(
+        using,
+        lambda: _load_public_announcement(using=using),
+    )
 
 
 def _settings_factory() -> JsonObject:

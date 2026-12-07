@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from community_base.kernel.services import ServiceContext, validate_actor_ref
-from django.db import DatabaseError, IntegrityError
+from django.db import DatabaseError, IntegrityError, transaction
 from django.db.models import Prefetch
 from django.urls import NoReverseMatch, reverse
 
@@ -35,6 +35,7 @@ from core.models import (
     SiteNavigationEntry,
     SiteNavigationMenu,
 )
+from core.ttl_cache import MonotonicTTLCache
 
 logger = logging.getLogger(__name__)
 
@@ -465,15 +466,33 @@ def query_site_navigation(
     return _validate_stored_menu(serialize_navigation_menu(menu))
 
 
+_NAVIGATION_CACHE: MonotonicTTLCache[str, tuple[JsonObject, ...]] = MonotonicTTLCache(
+    invalidated_by_labels=frozenset({"core.sitenavigationmenu", "core.sitenavigationentry"}),
+)
+
+
+def reset_public_navigation_cache() -> None:
+    """Drop the process-local public navigation cache."""
+
+    _NAVIGATION_CACHE.clear()
+
+
+def _load_public_primary_navigation(*, using: str) -> tuple[JsonObject, ...]:
+    resolved = query_site_navigation(using=using)
+    entries = resolved.get("entries")
+    if not isinstance(entries, list):
+        raise InvalidSiteNavigation("navigation query result is invalid")
+    return _public_entries(entries)
+
+
 def public_primary_navigation(*, using: str = "default") -> tuple[JsonObject, ...]:
     """Return visible public masthead entries, or fail closed to the code-owned default."""
 
     try:
-        resolved = query_site_navigation(using=using)
-        entries = resolved.get("entries")
-        if not isinstance(entries, list):
-            raise InvalidSiteNavigation("navigation query result is invalid")
-        public_entries = _public_entries(entries)
+        public_entries = _NAVIGATION_CACHE.get_or_compute(
+            using,
+            lambda: _load_public_primary_navigation(using=using),
+        )
     except (DatabaseError, InvalidSiteNavigation) as error:
         logger.warning(
             "Public site navigation is unavailable (%s).",
@@ -691,6 +710,8 @@ def _apply_navigation(
         },
         using=using,
     )
+    reset_public_navigation_cache()
+    transaction.on_commit(reset_public_navigation_cache, using=using)
     return {
         "source": menu.source,
         "revision": menu.revision,
