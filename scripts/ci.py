@@ -466,6 +466,10 @@ PRODUCTION_IMPORT_PYTHON: Final = (
     "courses/services/cmp_registration_referral_import.py",
     "courses/tests/test_cmp_registration_referral_import.py",
     "scripts/prod/import_cmp_registration_referrals.py",
+    # Historical Mailchimp course registrations onto CourseRegistration.
+    "courses/services/historical_registration_import.py",
+    "courses/tests/test_historical_registration_import.py",
+    "scripts/prod/import_historical_course_registrations.py",
 )
 TYPECHECK_PATHS: Final = (
     "slack_access",
