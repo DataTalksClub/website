@@ -164,6 +164,9 @@ class PeerReviewBadgeTests(TestCase):
     def test_course_page_query_count_constant_across_projects(self):
         """Rendering the course page must not count reviews per project."""
         self.create_submission(self.user, self.enrollment)
+        # Warm first-request caches (e.g. site/header lookups) before measuring
+        # whether adding projects introduces per-project queries.
+        self._course_page_query_count()
         baseline = self._course_page_query_count()
 
         for index in range(4):
