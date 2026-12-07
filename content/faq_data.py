@@ -361,6 +361,15 @@ FAQ_COURSE_SLUG_BY_FAMILY_SLUG = {
     "ml-zoomcamp": "machine-learning-zoomcamp",
     "sma-zoomcamp": "stock-markets-analytics-zoomcamp",
 }
+FAMILY_SLUG_BY_FAQ_COURSE_SLUG = {
+    faq_slug: family_slug for family_slug, faq_slug in FAQ_COURSE_SLUG_BY_FAMILY_SLUG.items()
+}
+
+
+def family_slug_for_faq_course(faq_course_slug: str) -> str:
+    """Return the course family slug corresponding to one FAQ course slug."""
+
+    return FAMILY_SLUG_BY_FAQ_COURSE_SLUG.get(faq_course_slug, faq_course_slug)
 
 
 def faq_course_for_family_slug(family_slug: str) -> dict[str, Any] | None:

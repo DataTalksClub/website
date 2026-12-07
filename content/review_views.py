@@ -47,6 +47,7 @@ from .faq_data import (
     faq_asset_path,
     faq_courses,
     faq_questions,
+    family_slug_for_faq_course,
     render_faq_answer,
 )
 from .faq_data import (
@@ -301,6 +302,14 @@ def faq_course(request: HttpRequest, course_slug: str) -> HttpResponse:
     if course is None:
         raise Http404("FAQ course is unavailable.")
     sections = _faq_sections(course)
+    from courses.models import Course
+
+    family_slug = family_slug_for_faq_course(course["slug"])
+    course_family_url = (
+        reverse("course_family", kwargs={"course_slug": family_slug})
+        if Course.objects.filter(slug=family_slug, visible=True).exists()
+        else ""
+    )
     return _render(
         request,
         "review/faq_detail.html",
@@ -309,6 +318,7 @@ def faq_course(request: HttpRequest, course_slug: str) -> HttpResponse:
         description=f"Answers to common questions about {course['name']}.",
         context={
             "faq_course": course,
+            "course_family_url": course_family_url,
             "faq_sections": sections,
             "faq_questions": tuple(
                 question for section in sections for question in section["questions"]
