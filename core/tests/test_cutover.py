@@ -322,6 +322,64 @@ class ApexCutoverTests(TestCase):
         self.assertEqual(dev_redirect.status_code, 301)
         self.assertEqual(dev_redirect["X-Robots-Tag"], "noindex, nofollow")
 
+    @override_settings(
+        CMP_BASE_URL="https://courses.datatalks.club",
+        ACCOUNT_CANONICAL_ORIGIN="https://datatalks.club",
+    )
+    def test_17_courses_host_cohort_roots_redirect_to_family_pages_without_noindex(self):
+        courses = {
+            "de-zoomcamp": ("2024", "2025", "2026"),
+            "ml-zoomcamp": ("2024", "2025", "2026"),
+            "mlops-zoomcamp": ("2024", "2025"),
+            "llm-zoomcamp": ("2024", "2025", "2026"),
+            "ai-dev-tools-zoomcamp": ("2025", "2026"),
+            "sma-zoomcamp": ("2024", "2025", "2026"),
+            "production-ai-agents-generative-media": ("2026",),
+        }
+        for family_slug, years in courses.items():
+            family = Course.objects.create(
+                slug=family_slug, title=family_slug, visible=True
+            )
+            for year in years:
+                cohort_slug = f"{family_slug}-{year}"
+                Cohort.objects.create(
+                    course=family,
+                    slug=cohort_slug,
+                    identifier=year,
+                    year=int(year),
+                    title=cohort_slug,
+                    visible=True,
+                )
+
+        cases = (
+            ("/de-zoomcamp-2026/", "https://datatalks.club/courses/de-zoomcamp"),
+            ("/de-zoomcamp-2025/", "https://datatalks.club/courses/de-zoomcamp"),
+            ("/de-zoomcamp-2024/", "https://datatalks.club/courses/de-zoomcamp"),
+            ("/ml-zoomcamp-2026/", "https://datatalks.club/courses/ml-zoomcamp"),
+            ("/ml-zoomcamp-2025/", "https://datatalks.club/courses/ml-zoomcamp"),
+            ("/ml-zoomcamp-2024/", "https://datatalks.club/courses/ml-zoomcamp"),
+            ("/mlops-zoomcamp-2025/", "https://datatalks.club/courses/mlops-zoomcamp"),
+            ("/mlops-zoomcamp-2024/", "https://datatalks.club/courses/mlops-zoomcamp"),
+            ("/llm-zoomcamp-2026/", "https://datatalks.club/courses/llm-zoomcamp"),
+            ("/llm-zoomcamp-2025/", "https://datatalks.club/courses/llm-zoomcamp"),
+            ("/llm-zoomcamp-2024/", "https://datatalks.club/courses/llm-zoomcamp"),
+            ("/ai-dev-tools-2026/", "https://datatalks.club/courses/ai-dev-tools-zoomcamp"),
+            ("/ai-dev-tools-2025/", "https://datatalks.club/courses/ai-dev-tools-zoomcamp"),
+            ("/sma-zoomcamp-2026/", "https://datatalks.club/courses/sma-zoomcamp"),
+            ("/sma-zoomcamp-2025/", "https://datatalks.club/courses/sma-zoomcamp"),
+            ("/sma-zoomcamp-2024/", "https://datatalks.club/courses/sma-zoomcamp"),
+            (
+                "/production-ai-agents-generative-media/",
+                "https://datatalks.club/courses/production-ai-agents-generative-media",
+            ),
+        )
+        for path, expected_location in cases:
+            with self.subTest(path=path):
+                response = self.get(path, "courses.datatalks.club")
+                self.assertEqual(response.status_code, 301)
+                self.assertEqual(response["Location"], expected_location)
+                self.assertNotIn("X-Robots-Tag", response)
+
     def test_404_and_cohort_pages_keep_noindex_on_apex(self):
         course = Course.objects.create(slug="ml-zoomcamp", title="ML Zoomcamp", visible=True)
         Cohort.objects.create(

@@ -87,12 +87,16 @@ def legacy_course_redirect(request: HttpRequest, course_slug: str) -> HttpRespon
     ``website/urls.py`` one path segment down.
     """
 
-    cohort = Cohort.objects.filter(slug=course_slug).first()
+    cohort = Cohort.objects.filter(slug=course_slug).select_related("course").first()
     if cohort is None and course_slug in LEGACY_COHORT_SLUG_ALIASES:
-        cohort = Cohort.objects.filter(slug=LEGACY_COHORT_SLUG_ALIASES[course_slug]).first()
+        cohort = (
+            Cohort.objects.filter(slug=LEGACY_COHORT_SLUG_ALIASES[course_slug])
+            .select_related("course")
+            .first()
+        )
     if cohort is not None:
         return _permanent_redirect(
-            request, reverse("cohort", kwargs=canonical_cohort_url_kwargs(cohort))
+            request, reverse("course_family", kwargs={"course_slug": cohort.course.slug})
         )
 
     canonical_family = LEGACY_COURSE_SLUG_ALIASES.get(course_slug, course_slug)

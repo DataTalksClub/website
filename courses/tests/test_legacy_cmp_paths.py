@@ -111,7 +111,7 @@ class LegacyCmpPathTests(TestCase):
                 "/slash-camp-2026/leaderboard?x=1": (
                     "https://datatalks.club/courses/slash-camp-2026/leaderboard?x=1"
                 ),
-                "/slash-camp-2026/": "https://datatalks.club/courses/slash-camp/2026",
+                "/slash-camp-2026/": "https://datatalks.club/courses/slash-camp",
                 "/register/de-zoomcamp/": "https://datatalks.club/courses/register/de-zoomcamp/",
             }.items():
                 with self.subTest(path=path):
@@ -239,8 +239,8 @@ class LegacyCmpAliasParityTests(TestCase):
     def test_ai_dev_tools_old_cohort_prefixes_resolve_to_canonical_destinations(self) -> None:
         cases = {
             "/ai-dev-tools/": "/courses/ai-dev-tools-zoomcamp",
-            "/ai-dev-tools-2025/": "/courses/ai-dev-tools-zoomcamp/2025",
-            "/ai-dev-tools-2026/": "/courses/ai-dev-tools-zoomcamp/2026",
+            "/ai-dev-tools-2025/": "/courses/ai-dev-tools-zoomcamp",
+            "/ai-dev-tools-2026/": "/courses/ai-dev-tools-zoomcamp",
             "/ai-dev-tools-2026/calendar.ics": "/courses/ai-dev-tools-zoomcamp/2026/calendar.ics",
             "/ai-dev-tools-2026/dashboard": "/courses/ai-dev-tools-zoomcamp/2026/dashboard",
             "/ai-dev-tools-2026/leaderboard": "/courses/ai-dev-tools-zoomcamp/2026/leaderboard",
@@ -267,7 +267,7 @@ class LegacyCmpAliasParityTests(TestCase):
     def test_generative_media_unsuffixed_cohort_aliases_resolve(self) -> None:
         cases = {
             "/production-ai-agents-generative-media/": (
-                "/courses/production-ai-agents-generative-media/2026"
+                "/courses/production-ai-agents-generative-media"
             ),
             "/production-ai-agents-generative-media/calendar.ics": (
                 "/courses/production-ai-agents-generative-media/2026/calendar.ics"
