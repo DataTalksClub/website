@@ -190,9 +190,11 @@ def cache_generation() -> str | None:
         if existing:
             return existing
         seeded = uuid.uuid4().hex
-        backend.add(_GENERATION_KEY, seeded, _GENERATION_TTL_SECONDS)
+        added = backend.add(_GENERATION_KEY, seeded, _GENERATION_TTL_SECONDS)
         stored = backend.get(_GENERATION_KEY)
-        return stored or seeded
+        if stored:
+            return stored
+        return seeded if added else None
     except Exception:  # A cache backend outage renders normally.
         return None
 

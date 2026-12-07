@@ -12,6 +12,7 @@ from core.bootstrap import (
     parse_list,
     parse_secret,
 )
+from core.cache_backends import cache_configuration
 from core.runtime_identity import read_runtime_identity
 from website.loginas_policy import can_login_as
 
@@ -524,20 +525,18 @@ APEX_CUTOVER_ENABLED = False
 # live; production opts in explicitly.  Credentialed responses are never
 # stored or served regardless of this flag.
 ANONYMOUS_PAGE_CACHE_ENABLED = False
-# The stored pages and their invalidation generation live in a shared
-# database-backed cache so a gunicorn worker recycle (max_requests) or a
-# container restart cannot drop them: prod gunicorn recycles workers on a
-# schedule, and a process-local cache turns every recycle into a cold render
-# of each first-requested page (measured 0.9-2.9 s).  The table is created by
-# a core migration (0011) and must match CACHES["anonymous_pages"]["LOCATION"].
-CACHES = {
-    "default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"},
-    "anonymous_pages": {
-        "BACKEND": "django.core.cache.backends.db.DatabaseCache",
-        "LOCATION": "django_anonymous_page_cache",
-        "OPTIONS": {"max_entries": 10000, "CULL_FREQUENCY": 3},
-    },
-}
+# When CACHE_REDIS_URL is configured (e.g. production Coolify containers sharing
+# the local website-redis service), both ``default`` and ``anonymous_pages`` use
+# the fail-open Redis backend. When unset (local dev, tests), ``default`` stays
+# LocMemCache and ``anonymous_pages`` stays DatabaseCache on the table created
+# by core migration 0011.
+CACHE_REDIS_URL = os.getenv("CACHE_REDIS_URL", "").strip()
+ANONYMOUS_PAGE_CACHE_REDIS_URL = os.getenv("ANONYMOUS_PAGE_CACHE_REDIS_URL", "").strip()
+CACHES = cache_configuration(
+    default_redis_url=CACHE_REDIS_URL,
+    anonymous_pages_redis_url=ANONYMOUS_PAGE_CACHE_REDIS_URL,
+    environment=ENVIRONMENT,
+)
 REQUIRED_BOOTSTRAP_SETTINGS = ("SECRET_KEY", "ALLOWED_HOSTS", "DATABASES")
 
 SECURE_CONTENT_TYPE_NOSNIFF = True

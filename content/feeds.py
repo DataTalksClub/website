@@ -32,7 +32,8 @@ def site_feed(request: HttpRequest) -> HttpResponse:
         feed_guid=f"{origin}/feed.xml",
         author_name="DataTalks.Club",
     )
-    for article in catalogue.articles()[:10]:
+    for summary in catalogue.articles()[:10]:
+        article = catalogue.article(str(summary["slug"])) or summary
         link = f"{origin}{article_public_path(article)}"
         published = datetime.fromisoformat(article["published"][:10]).replace(tzinfo=UTC)
         feed.add_item(

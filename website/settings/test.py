@@ -84,6 +84,12 @@ MEDIA_ROOT = BASE_DIR / ".tmp" / "test-media"
 # A test that needs another backend opts in with ``override_settings``.
 for _name in [name for name in os.environ if name.startswith("PUBLIC_MEDIA_")]:  # noqa: F405
     del os.environ[_name]  # noqa: F405
+# Tests never connect to an external Redis instance from the host shell; a test
+# that exercises the Redis backend opts in with ``override_settings``.
+CACHE_REDIS_URL = ""
+ANONYMOUS_PAGE_CACHE_REDIS_URL = ""
+CACHES = cache_configuration(environment="test")  # noqa: F405
+
 PUBLIC_MEDIA_STORE_BACKEND = "memory"
 PUBLIC_MEDIA_LOCAL_ROOT = BASE_DIR / ".local-media" / "public"  # noqa: F405
 PUBLIC_MEDIA_S3_BUCKET = ""

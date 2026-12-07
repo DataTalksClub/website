@@ -77,6 +77,12 @@ def _citations_index(records: tuple[dict[str, Any], ...]) -> dict[str, tuple[str
         path = record.get("public_path")
         if not path:
             continue
+        if "cited_paths" in record and "blocks" not in record:
+            cited_paths = record.get("cited_paths") or ()
+            for cited in cited_paths:
+                if isinstance(cited, str) and cited:
+                    index.setdefault(cited.rstrip("/"), []).append(str(path))
+            continue
         text = json.dumps(record.get("blocks") or (), ensure_ascii=False)
         for cited in dict.fromkeys(_CITED_PATH.findall(text)):
             index.setdefault(cited.rstrip("/"), []).append(str(path))

@@ -1866,6 +1866,8 @@ def podcast_detail(request: HttpRequest, season: str, episode: str, slug: str) -
     record = _podcast_by_number(season, episode)
     if request.path_info != record["public_path"]:
         return permanent_public_redirect(request, target=record["public_path"])
+    if "transcript" not in record and record.get("has_transcript"):
+        record = catalogue.podcast(str(record["slug"])) or record
     return _render_podcast_detail(request, record)
 
 
@@ -1885,6 +1887,8 @@ def podcast_transcript(
     page_path = f"{record['public_path']}/transcript"
     if request.path_info != page_path:
         return permanent_public_redirect(request, target=page_path)
+    if "transcript" not in record and record.get("has_transcript"):
+        record = catalogue.podcast(str(record["slug"])) or record
     episode_page = episode_view(record, people_by_slug=catalogue.people_by_slug())
     if not episode_page.transcript:
         raise Http404
@@ -1950,6 +1954,8 @@ def podcast_transcript_text(
     download_path = f"{record['public_path']}/transcript.txt"
     if request.path_info != download_path:
         return permanent_public_redirect(request, target=download_path)
+    if "transcript" not in record and record.get("has_transcript"):
+        record = catalogue.podcast(str(record["slug"])) or record
     view = episode_view(record)
     if not view.transcript:
         raise Http404

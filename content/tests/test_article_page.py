@@ -57,11 +57,17 @@ def _article(slug: str) -> dict[str, Any]:
     return record
 
 
+def _full_articles() -> tuple[dict, ...]:
+    """Every published article loaded with its full body blocks."""
+
+    return tuple(_article(record["slug"]) for record in catalogue.articles())
+
+
 def _richest_article() -> dict:
     """The article that exercises the most block kinds, then the most blocks."""
 
     return max(
-        catalogue.articles(),
+        _full_articles(),
         key=lambda record: (
             len({block["kind"] for block in record["blocks"]}),
             len(record["blocks"]),
@@ -103,7 +109,7 @@ class ArticleCompositionTests(TestCase):
         """Every block becomes exactly one drawn thing, in the order it was written."""
 
         kinds: set[str] = set()
-        for record in catalogue.articles():
+        for record in _full_articles():
             with self.subTest(slug=record["slug"]):
                 kinds.update(block["kind"] for block in record["blocks"])
                 drawn: list[str] = []
@@ -127,7 +133,7 @@ class ArticleCompositionTests(TestCase):
         """The kinds the flattening used to destroy arrive whole, with their fields."""
 
         found: dict[str, int] = {}
-        for record in catalogue.articles():
+        for record in _full_articles():
             for section in prose_sections(record["blocks"]):
                 found[section.kind] = found.get(section.kind, 0) + 1
                 if section.kind == "chart_group":
@@ -155,7 +161,7 @@ class ArticleCompositionTests(TestCase):
     def test_a_table_frame_is_named_once_inside_its_own_article(self) -> None:
         """A scroll frame is a named region, and two of them may not share a name."""
 
-        for record in catalogue.articles():
+        for record in _full_articles():
             labels = [
                 section.label
                 for section in prose_sections(record["blocks"])
@@ -200,7 +206,7 @@ class ArticleCompositionTests(TestCase):
         self.assertEqual(strip_leaked_target_attributes(leaked), leaked)
 
     def test_headings_keep_their_anchors_and_stay_inside_the_heading_range(self) -> None:
-        for record in catalogue.articles():
+        for record in _full_articles():
             headings = [block for block in record["blocks"] if block["kind"] == "heading"]
             composed = [
                 section for section in prose_sections(record["blocks"]) if section.kind == "heading"

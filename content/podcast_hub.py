@@ -83,6 +83,9 @@ def guest_role(summary: str) -> str:
 
 
 def transcript_minutes(record: dict[str, Any]) -> int | None:
+    if "transcript_minutes" in record and "transcript" not in record:
+        value = record["transcript_minutes"]
+        return value if isinstance(value, int) and not isinstance(value, bool) else None
     seconds = [
         entry["sec"]
         for entry in record.get("transcript") or ()

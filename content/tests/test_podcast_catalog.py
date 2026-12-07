@@ -1690,7 +1690,7 @@ class PodcastSeasonNavigationTests(TestCase):
         self.assertNotContains(transcript, episode["transcript_provenance"]["source_url"])
 
     def test_episode_without_a_transcript_renders_without_the_section(self) -> None:
-        silent = next(item for item in catalogue.podcasts() if not item.get("transcript"))
+        silent = next(item for item in catalogue.podcasts() if not item.get("has_transcript"))
         response = self.client.get(silent["public_path"])
 
         self.assertEqual(response.status_code, 200)

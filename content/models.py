@@ -11,6 +11,7 @@ from django.db import models
 from django.db.models import Q
 from django.db.models.functions import Lower
 
+from content.catalogue_metadata import build_catalogue_metadata
 from content.migration_validators import (
     validate_exact_public_path,
     validate_storage_key_shape,
@@ -760,6 +761,7 @@ class SyncedDocument(models.Model):
     source_path = models.CharField(max_length=1024)
     checksum = models.CharField(max_length=64, validators=[sha256_validator])
     record = models.JSONField(default=dict, blank=True)
+    catalogue_metadata = models.JSONField(default=dict, blank=True)
     is_published = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -803,10 +805,24 @@ class SyncedDocument(models.Model):
                 fields=("source", "updated_at", "id"),
                 name="synced_doc_source_updated_idx",
             ),
+            models.Index(
+                fields=("source", "content_kind", "slug"),
+                name="synced_document_src_kind_slug",
+            ),
         ]
 
     def __str__(self) -> str:
         return f"{self.content_kind}:{self.stable_key}@{self.source_id}"
+
+    def save(self, *args: Any, **kwargs: Any) -> None:
+        self.catalogue_metadata = build_catalogue_metadata(self.content_kind, self.record)
+        update_fields = kwargs.get("update_fields")
+        if update_fields is not None:
+            updated = set(update_fields)
+            if "record" in updated or "content_kind" in updated:
+                updated.add("catalogue_metadata")
+                kwargs["update_fields"] = list(updated)
+        super().save(*args, **kwargs)
 
 
 class EventSource(models.Model):

@@ -60,15 +60,19 @@ class PersonMarkerCleanupTests(TestCase):
         self._sync_person(source, "clean-person", "Clean Person", _CLEAN_TEXT)
         self._sync_person(source, "legacy-person", "Legacy Person", _LEGACY_TOKEN)
 
-        by_slug = {record["slug"]: record for record in catalogue.people()}
+        clean = catalogue.person("clean-person")
+        legacy = catalogue.person("legacy-person")
+        self.assertIsNotNone(clean)
+        self.assertIsNotNone(legacy)
+        assert clean is not None and legacy is not None
 
         self.assertEqual(
-            by_slug["clean-person"]["blocks"][0]["text"],
+            clean["blocks"][0]["text"],
             _CLEAN_TEXT,
         )
         self.assertNotIn(
             'target="blank"',
-            by_slug["legacy-person"]["blocks"][0]["text"],
+            legacy["blocks"][0]["text"],
         )
         # The stored row is left untouched: the cleanup is a copy the read
         # model holds, not an edit to what the database published.

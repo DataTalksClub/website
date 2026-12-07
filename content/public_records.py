@@ -134,7 +134,13 @@ def book_record(record: Mapping[str, Any], people_by_slug: Mapping[str, Mapping[
         "/" + cover.lstrip("/") if isinstance(cover, str) and cover and "://" not in cover else ""
     )
     derived["lead"] = book_lead(record.get("summary"))
-    derived["answered_count"] = answered_question_count(record.get("archive"))
+    if "archive" in record:
+        derived["answered_count"] = answered_question_count(record.get("archive"))
+    else:
+        raw_count = record.get("answered_count")
+        derived["answered_count"] = (
+            raw_count if isinstance(raw_count, int) and not isinstance(raw_count, bool) else 0
+        )
     return derived
 
 

@@ -464,6 +464,7 @@ def load_synced_editorial() -> int:
     source form, which is what the read model derives from.
     """
 
+    from content.catalogue_metadata import build_catalogue_metadata
     from content.models import SyncedDocument
 
     catalogue = _synthetic_catalogue()
@@ -493,6 +494,7 @@ def load_synced_editorial() -> int:
                     source_path=str(provenance.get("source_path") or held["slug"]),
                     checksum=str(provenance.get("checksum") or "0" * 64),
                     record=held,
+                    catalogue_metadata=build_catalogue_metadata(kind, held),
                 )
             )
     for record in catalogue["people"]:
@@ -516,6 +518,7 @@ def load_synced_editorial() -> int:
                 source_path=str(provenance.get("source_path") or held["slug"]),
                 checksum=str(provenance.get("checksum") or "0" * 64),
                 record=held,
+                catalogue_metadata=build_catalogue_metadata("people", held),
             )
         )
     SyncedDocument.objects.bulk_create(rows)

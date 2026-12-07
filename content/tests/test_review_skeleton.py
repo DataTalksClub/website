@@ -92,8 +92,11 @@ class PublishedCatalogueTests(TestCase):
                     self.assertEqual(record["provenance"]["repository"], "DataTalksClub/content")
                     self.assertEqual(record["provenance"]["revision"], preferred_revision)
                     self.assertTrue(record["provenance"]["source_path"].startswith(prefix))
-        for podcast in catalogue.podcasts():
-            if podcast["transcript"]:
+        for summary in catalogue.podcasts():
+            if summary.get("has_transcript"):
+                podcast = catalogue.podcast(summary["slug"])
+                self.assertIsNotNone(podcast)
+                assert podcast is not None
                 self.assertEqual(
                     podcast["transcript_provenance"]["repository"],
                     "DataTalksClub/content",

@@ -236,7 +236,7 @@ HISTORICAL_WORKFLOW_SHA256 = "d6730d36c41866adcfd933ef733132e26ea67d292ddd0334ca
 # The newsletter reconcile and sync-health modules join strict mypy
 # (configuration only, no dependency change).
 # Intake beb93767 adds the resvg-py 0.3.2 runtime dependency (in-app social cards).
-STUDIO_COURSES_PYPROJECT_SHA256 = "5dd3a0d854517029ca98dcf9cdeb21dec60d3258c1dd6c610a598de2ab6e521b"
+STUDIO_COURSES_PYPROJECT_SHA256 = "ebeac7524c4ed5468ca5d73cb5a3d2d680b0b302efd13f9fe472f82a9d2976b7"
 # Issue #456's cb v0.5.28 pin bump moved the lock one advisory step
 # (urllib3 2.7.0 -> 2.8.0). Issue #462's v0.5.29 pin bump changes only the
 # community-base entry (tag and commit 22d5fcd0); the reviewed remediation
@@ -263,7 +263,7 @@ STUDIO_COURSES_PYPROJECT_SHA256 = "5dd3a0d854517029ca98dcf9cdeb21dec60d3258c1dd6
 # Intake beb93767 adds resvg-py 0.3.2 (in-app social cards, no transitive
 # dependency) to the lock; nothing else in it moves.
 SECURITY_REMEDIATED_UV_LOCK_SHA256 = (
-    "b83ecbf2c38472c559dbfe408082c36bde9fb1d97ab66ec372ff20b537270f55"
+    "eca248b8be53cd9dc6ef53f22f99ec6e61a5c356e224219b47aa216e815817e1"
 )
 SECRET_PREFIX = (
     f"arn:aws:secretsmanager:{SELECTED_TARGET.aws_region}:{SELECTED_TARGET.aws_account_id}"

@@ -34,11 +34,12 @@ from functools import lru_cache
 from typing import Any
 from uuid import UUID
 
-from django.db.models import Count, Max
+from django.db.models import Count, Max, Q
 
 from core.ttl_cache import MonotonicTTLCache
 
 from . import wiki_reader
+from .catalogue_metadata import METADATA_SPLIT_KINDS
 from .models import ContentDocument, ContentSource, SyncedDocument
 from .podcast_routes import podcast_canonical_path
 from .public_graph import validate_wiki_graph
@@ -288,12 +289,13 @@ def _synced_records(stamp: tuple[int, str], source_slug: str, kind: str) -> tupl
 
     if not stamp[0]:
         return ()
+    value_field = "catalogue_metadata" if kind in METADATA_SPLIT_KINDS else "record"
     rows = SyncedDocument.objects.filter(
         source__slug=source_slug,
         content_kind=kind,
         is_published=True,
-    ).values_list("record", flat=True)
-    held = [record for record in rows if isinstance(record, dict)]
+    ).values_list(value_field, flat=True)
+    held = [record for record in rows if isinstance(record, dict) and record]
     if kind in EDITORIAL_SYNCED_KINDS:
         held.sort(
             key=lambda record: (
@@ -302,12 +304,7 @@ def _synced_records(stamp: tuple[int, str], source_slug: str, kind: str) -> tupl
             ),
             reverse=True,
         )
-        # The bodies carry one known legacy token that pages must never render;
-        # the cleanup is a narrow, idempotent per-block repair, applied to the
-        # copy the read model holds (ARC-03).
-        if kind == "article":
-            held = [_cleaned_body(record) for record in held]
-        elif kind == "podcast":
+        if kind == "podcast":
             held = [_podcast_with_canonical_path(record) for record in held]
     elif kind == PEOPLE_KIND:
         held = [_cleaned_body(record) for record in held]
@@ -321,6 +318,98 @@ def _synced_records(stamp: tuple[int, str], source_slug: str, kind: str) -> tupl
         for record in held:
             validate_wiki_graph(record)
     return tuple(held)
+
+
+@lru_cache(maxsize=128)
+def _synced_full_record_by_slug(
+    stamp: tuple[int, str], source_slug: str, kind: str, slug: str
+) -> Record | None:
+    """Load one full ``SyncedDocument.record`` by slug on demand.
+
+    Detail pages call this instead of pulling every body/transcript/archive
+    blob into worker memory during catalogue list loads.
+    """
+
+    if not stamp[0] or not slug:
+        return None
+    raw = (
+        SyncedDocument.objects.filter(
+            source__slug=source_slug,
+            content_kind=kind,
+            is_published=True,
+            slug=slug,
+        )
+        .values_list("record", flat=True)
+        .first()
+    )
+    if not isinstance(raw, dict):
+        return None
+    if kind in {"article", PEOPLE_KIND}:
+        return _cleaned_body(raw)
+    if kind == "podcast":
+        return _podcast_with_canonical_path(raw)
+    return dict(raw)
+
+
+@lru_cache(maxsize=128)
+def _synced_full_record_by_path(
+    stamp: tuple[int, str], source_slug: str, kind: str, public_path: str
+) -> Record | None:
+    """Load one full ``SyncedDocument.record`` by canonical ``public_path``."""
+
+    if not stamp[0] or not public_path:
+        return None
+    raw = (
+        SyncedDocument.objects.filter(
+            source__slug=source_slug,
+            content_kind=kind,
+            is_published=True,
+            public_path=public_path,
+        )
+        .values_list("record", flat=True)
+        .first()
+    )
+    if not isinstance(raw, dict):
+        return None
+    if kind in {"article", PEOPLE_KIND}:
+        return _cleaned_body(raw)
+    if kind == "podcast":
+        return _podcast_with_canonical_path(raw)
+    return dict(raw)
+
+
+@lru_cache(maxsize=128)
+def _synced_editorial_detail(
+    kind: str,
+    content_stamp: tuple[int, str],
+    people_stamp: tuple[int, str],
+    *,
+    slug: str = "",
+    public_path: str = "",
+) -> Record | None:
+    """One full editorial record with derived image and byline credits."""
+
+    if not content_stamp[0]:
+        return None
+    raw = (
+        _synced_full_record_by_path(content_stamp, EDITORIAL_SOURCE_SLUG, kind, public_path)
+        if public_path
+        else _synced_full_record_by_slug(content_stamp, EDITORIAL_SOURCE_SLUG, kind, slug)
+    )
+    if raw is None:
+        return None
+    from . import public_records
+
+    people_by_slug = {
+        person["slug"]: person
+        for person in _synced_records(people_stamp, PEOPLE_SOURCE_SLUG, PEOPLE_KIND)
+    }
+    derive = {
+        "article": public_records.article_record,
+        "book": public_records.book_record,
+        "podcast": public_records.podcast_record,
+    }[kind]
+    return derive(raw, people_by_slug)
 
 
 def _podcast_with_canonical_path(record: Record) -> Record:
@@ -459,9 +548,14 @@ def home_article() -> Record | None:
 
 
 def article(slug: str) -> Record | None:
-    """One article, or ``None`` when the catalogue does not publish it."""
+    """One article (with full body blocks), or ``None`` when unpublished."""
 
-    return _by_slug(articles(), slug)
+    return _synced_editorial_detail(
+        "article",
+        synced_stamp(EDITORIAL_SOURCE_SLUG),
+        synced_stamp(PEOPLE_SOURCE_SLUG),
+        slug=slug,
+    )
 
 
 def _event_credit_stamp() -> tuple[int, str, int, str]:
@@ -562,7 +656,7 @@ def _published_event_records() -> tuple[Record, ...]:
 def person(slug: str) -> Record | None:
     """One profile, or ``None`` when the catalogue does not publish it."""
 
-    return _by_slug(people(), slug)
+    return people_by_slug().get(slug)
 
 
 def people_by_slug() -> dict[str, Record]:
@@ -627,9 +721,14 @@ def podcasts() -> tuple[Record, ...]:
 
 
 def podcast(slug: str) -> Record | None:
-    """One episode, or ``None`` when the catalogue does not publish it."""
+    """One episode (with full transcript), or ``None`` when unpublished."""
 
-    return _by_slug(podcasts(), slug)
+    return _synced_editorial_detail(
+        "podcast",
+        synced_stamp(EDITORIAL_SOURCE_SLUG),
+        synced_stamp(PEOPLE_SOURCE_SLUG),
+        slug=slug,
+    )
 
 
 def podcast_platforms() -> tuple[Record, ...]:
@@ -681,19 +780,29 @@ def books() -> tuple[Record, ...]:
 
 
 def book(slug: str) -> Record | None:
-    """One book, or ``None`` when the catalogue does not publish it."""
+    """One book (with full Q&A archive), or ``None`` when unpublished."""
 
-    return _by_slug(books(), slug)
+    return _synced_editorial_detail(
+        "book",
+        synced_stamp(EDITORIAL_SOURCE_SLUG),
+        synced_stamp(PEOPLE_SOURCE_SLUG),
+        slug=slug,
+    )
 
 
 def book_at(public_path: str) -> Record | None:
-    """The book published at ``public_path``, or ``None``.
+    """The book published at ``public_path`` (with full Q&A archive), or ``None``.
 
     A book's source slug carries its week's date and its public path does not
     (``content.book_routes``), so the page resolves by the address it answers at.
     """
 
-    return next((record for record in books() if record.get("public_path") == public_path), None)
+    return _synced_editorial_detail(
+        "book",
+        synced_stamp(EDITORIAL_SOURCE_SLUG),
+        synced_stamp(PEOPLE_SOURCE_SLUG),
+        public_path=public_path,
+    )
 
 
 def wiki_graph() -> Record:
@@ -752,25 +861,78 @@ def courses() -> tuple[Record, ...]:
     return records(COURSE_KIND)
 
 
+@lru_cache(maxsize=4)
+def _synced_collection_counts(
+    editorial_stamp: tuple[int, str],
+    people_stamp: tuple[int, str],
+    course_stamps: tuple[tuple[int, str], ...],
+) -> dict[str, int]:
+    """Count published synced collections directly in SQL without loading JSONB bodies."""
+
+    del editorial_stamp, people_stamp, course_stamps
+    counts = {
+        "articles": 0,
+        "podcasts": 0,
+        "books": 0,
+        "people": 0,
+        "courses": 0,
+        "media": 0,
+        "transcripts": 0,
+    }
+    course_slugs = frozenset(COURSE_SOURCE_SLUGS)
+    rows = (
+        SyncedDocument.objects.filter(source__is_enabled=True, is_published=True)
+        .values("source__slug", "content_kind")
+        .annotate(
+            total=Count("id"),
+            transcripts=Count(
+                "id",
+                filter=Q(content_kind="podcast", catalogue_metadata__has_transcript=True),
+            ),
+        )
+    )
+    for row in rows:
+        slug = str(row["source__slug"])
+        kind = str(row["content_kind"])
+        total = int(row["total"] or 0)
+        if slug == EDITORIAL_SOURCE_SLUG:
+            if kind == "article":
+                counts["articles"] += total
+            elif kind == "podcast":
+                counts["podcasts"] += total
+                counts["transcripts"] += int(row["transcripts"] or 0)
+            elif kind == "book":
+                counts["books"] += total
+            elif kind == MEDIA_KIND:
+                counts["media"] += total
+        elif slug == PEOPLE_SOURCE_SLUG:
+            if kind == PEOPLE_KIND:
+                counts["people"] += total
+            elif kind == MEDIA_KIND:
+                counts["media"] += total
+        elif slug in course_slugs and kind == COURSE_KIND:
+            counts["courses"] += total
+    return counts
+
+
 def collection_counts() -> dict[str, int]:
     """How many records each collection actually publishes.
 
-    The homepage states these totals. They are counted from the rows the
-    catalogue itself serves -- the same records a hub page lists -- rather
-    than read from a release's own claim about itself, so a total cannot
-    disagree with the collection it states. A database publishing nothing
-    reports a zero for every collection rather than a missing key.
+    The homepage states these totals. They are counted from the published rows
+    in SQL -- without deserializing full JSONB bodies or transcripts -- so a
+    cold homepage render never pulls ~2,240 blobs into worker RAM. A database
+    publishing nothing reports a zero for every collection rather than a
+    missing key.
     """
 
+    synced = _synced_collection_counts(
+        synced_stamp(EDITORIAL_SOURCE_SLUG),
+        synced_stamp(PEOPLE_SOURCE_SLUG),
+        tuple(synced_stamp(slug) for slug in COURSE_SOURCE_SLUGS),
+    )
     held = {
-        "articles": len(articles()),
-        "podcasts": len(podcasts()),
-        "books": len(books()),
-        "people": len(people()),
-        "wiki": len(wiki_reader.wiki_pages()),
-        "courses": len(courses()),
-        "media": len(media()),
-        "transcripts": sum(1 for record in podcasts() if record.get("transcript")),
+        **synced,
+        "wiki": wiki_reader.wiki_sync_stamp()[0],
     }
     return {key: held[key] for key in COUNT_KEYS}
 

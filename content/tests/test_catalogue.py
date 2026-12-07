@@ -44,8 +44,13 @@ class CatalogueReadTests(TestCase):
 
     def test_a_book_resolves_by_slug_and_an_unknown_slug_is_simply_absent(self) -> None:
         first = catalogue.books()[0]
-
-        self.assertEqual(catalogue.book(first["slug"]), first)
+        resolved = catalogue.book(first["slug"])
+        self.assertIsNotNone(resolved)
+        assert resolved is not None
+        self.assertEqual(resolved["slug"], first["slug"])
+        self.assertEqual(resolved["public_path"], first["public_path"])
+        self.assertEqual(resolved["answered_count"], first["answered_count"])
+        self.assertIn("archive", resolved)
         self.assertIsNone(catalogue.book("no-such-book"))
 
     def test_the_homepage_counts_are_the_collections_the_catalogue_serves(self) -> None:
@@ -62,7 +67,7 @@ class CatalogueReadTests(TestCase):
                 "courses": len(catalogue.courses()),
                 "media": len(catalogue.media()),
                 "transcripts": sum(
-                    1 for record in catalogue.podcasts() if record.get("transcript")
+                    1 for record in catalogue.podcasts() if record.get("has_transcript")
                 ),
             },
         )
