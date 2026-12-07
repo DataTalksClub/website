@@ -40,7 +40,7 @@ WEBP_QUALITY = 82
 VARIANT_CACHE_CONTROL = "max-age=31536000, immutable"
 URL_PREFIX = "/images/_w/"
 #: Encoded variants kept per process (a 1600w screenshot is ~100 KB).
-CACHE_ENTRIES = 48
+CACHE_ENTRIES = 16
 
 _cache: OrderedDict[tuple[str, int], bytes] = OrderedDict()
 _cache_lock = threading.Lock()

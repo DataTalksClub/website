@@ -69,6 +69,7 @@ def course_family_view(request: HttpRequest, course_slug: str) -> HttpResponse:
     except Http404:
         # A small fixture/management shim for old edition-slug requests. Public
         # links are generated from the family/identifier route below.
+        request.cache_view_override = "courses.views.course.course_view"  # type: ignore[attr-defined]
         return course_view(request, course_slug)
     if INVITE_QUERY_PARAM in request.GET:
         # A personal invite link (courses/services/invite_links.py).  The query

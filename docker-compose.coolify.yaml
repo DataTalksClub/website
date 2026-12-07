@@ -25,7 +25,7 @@ services:
         - /app/.venv/bin/python
         - -S
         - -c
-        - "import urllib.request; r=urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=5); assert r.status == 200"
+        - "import urllib.request; r=urllib.request.urlopen('http://127.0.0.1:8001/health/ready', timeout=5); assert r.status == 200"
       interval: 30s
       timeout: 10s
       retries: 5

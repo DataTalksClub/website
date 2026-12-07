@@ -24,6 +24,7 @@ COPY --chown=dtc:dtc . .
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
+    MALLOC_ARENA_MAX=2 \
     DJANGO_SETTINGS_MODULE=website.settings.production \
     WEB_CONCURRENCY=2 \
     WEB_THREADS=4

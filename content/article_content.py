@@ -102,7 +102,7 @@ _BLOCK_ELEMENT = re.compile(
 )
 
 
-@lru_cache(maxsize=8192)
+@lru_cache(maxsize=1024)
 def render_body_markdown(markdown: str) -> tuple[str, bool]:
     """Return one source segment as sanitized markup, and whether it is a block.
 
