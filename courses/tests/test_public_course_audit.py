@@ -57,8 +57,8 @@ class PublicCourseAuditTests(RegistrationCampaignBase):
         family_url = reverse("course_family", args=[self.course.course.slug])
         for alias, destination in (
             (f"/courses/{self.course.course.slug}/", family_url),
-            (f"/courses/{self.course.slug}/", self.course_url()),
-            (f"/{self.course.slug}/", self.course_url()),
+            (f"/courses/{self.course.slug}/", family_url),
+            (f"/{self.course.slug}/", family_url),
             ("/courses/", reverse("course_list")),
         ):
             with self.subTest(alias=alias):
