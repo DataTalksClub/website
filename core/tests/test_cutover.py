@@ -246,6 +246,16 @@ class ApexCutoverTests(TestCase):
             self.assertEqual("stale-while-revalidate=300" in cache_control, expected)
             self.assertEqual("stale-if-error=86400" in cache_control, expected)
 
+    def test_immutable_image_keeps_its_long_edge_ttl(self):
+        """A digest-named image (social card) is cached a year at the edge too."""
+        request = RequestFactory().get(
+            "/social/home/0123456789abcdef0123.png", HTTP_HOST="datatalks.club", secure=True
+        )
+        response = HttpResponse(b"", content_type="image/png")
+        response["Cache-Control"] = "public, max-age=31536000, immutable"
+        result = ApexCutoverMiddleware(Mock(return_value=response))(request)
+        self.assertEqual(result["Cache-Control"], "public, max-age=31536000, immutable")
+
     @override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
     def test_cached_public_page_is_indexable_on_apex_only(self):
         """A page-cache hit skips URL resolution; the apex exception must still apply."""

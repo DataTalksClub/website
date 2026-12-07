@@ -111,7 +111,10 @@ def _enable_public_edge_cache(request, response, view):
         or _is_private_surface(request)
         or response.has_header("WWW-Authenticate")
         or response.has_header("Pragma")
-        or directives.intersection({"no-cache", "s-maxage"})
+        # ``immutable`` names content-addressed bytes (a digest URL such as a
+        # social card): the year-long ``max-age`` is also the edge TTL, so a
+        # 60-second ``s-maxage`` must not shorten it.
+        or directives.intersection({"no-cache", "s-maxage", "immutable"})
         or not cache_vary_fields(response.get("Vary", "")) <= PUBLIC_CACHE_VARY_FIELDS
     ):
         return
