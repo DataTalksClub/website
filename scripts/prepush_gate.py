@@ -150,10 +150,29 @@ def quality_contract_error() -> str | None:
     return None
 
 
-def main(argv: Sequence[str] | None = None, stdin: Iterable[str] | None = None) -> int:
-    pushed = pushes_to_main(sys.stdin if stdin is None else stdin)
-    if not pushed:
-        return 0
+USAGE = """usage: prepush_gate.py [--help]
+
+Git pre-push hook logic (invoked by scripts/githooks/pre-push with the hook's
+remote args and the ref-update lines on stdin), and a manual mode for agents.
+
+  uv run python scripts/prepush_gate.py          gate HEAD as a push to main
+  uv run python scripts/prepush_gate.py --help   print this usage and exit 0
+
+Manual mode (no hook args) never reads stdin, so it never blocks on a tty and
+an empty or unparseable hook stdin can never count as a silent pass: it gates
+the current HEAD with the same HEAD/clean-tree check and the same fast CI
+checks, and prints what it checked. Hook mode (any hook arg, as passed by git)
+reads the ref lines from stdin and behaves exactly as before.
+"""
+
+
+def _gate(pushed: Sequence[str], *, manual: bool) -> int:
+    if manual:
+        print(
+            "pre-push gate: manual run (no hook args): gating HEAD "
+            f"{pushed[0][:12] if pushed else '?'} as a push to main",
+            file=sys.stderr,
+        )
     problem = verify_pushed_tree(pushed)
     if problem is not None:
         print(f"pre-push gate BLOCKED the push to main: {problem}", file=sys.stderr)
@@ -170,6 +189,32 @@ def main(argv: Sequence[str] | None = None, stdin: Iterable[str] | None = None) 
         return 1
     print("pre-push gate: all fast CI checks passed", file=sys.stderr)
     return 0
+
+
+def main(argv: Sequence[str] | None = None, stdin: Iterable[str] | None = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    if "-h" in args or "--help" in args:
+        print(USAGE, end="")
+        return 0
+    if stdin is not None:
+        # Explicit stdin (unit tests / programmatic hook simulation):
+        # behave exactly as the historic hook.
+        pushed = pushes_to_main(stdin)
+        if not pushed:
+            return 0
+        return _gate(pushed, manual=False)
+    if args:
+        # Real git pre-push hook: git feeds the ref-update lines on stdin
+        # (a pipe with EOF, so this read does not block on a tty).
+        pushed = pushes_to_main(sys.stdin)
+        if not pushed:
+            return 0
+        return _gate(pushed, manual=False)
+    # Manual run by hand (no hook args): never touch sys.stdin, so a tty can
+    # never block and an empty/unparseable hook stdin can never silently pass.
+    # Gate the current HEAD as a push to main instead.
+    head = _git("rev-parse", "HEAD")
+    return _gate([head], manual=True)
 
 
 if __name__ == "__main__":

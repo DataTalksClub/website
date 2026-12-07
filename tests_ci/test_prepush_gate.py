@@ -89,6 +89,100 @@ def test_main_blocks_on_a_failed_check_and_passes_when_green(monkeypatch: Any) -
     assert prepush_gate.main(stdin=push) == 1
 
 
+def test_help_prints_usage_and_exits_zero_without_touching_stdin(
+    monkeypatch: Any, capsys: Any
+) -> None:
+    class BlockingStdin:
+        def __iter__(self) -> Any:
+            raise AssertionError("manual --help must not read stdin")
+
+    monkeypatch.setattr("sys.stdin", BlockingStdin())
+    assert prepush_gate.main(argv=["--help"], stdin=None) == 0
+    out = capsys.readouterr().out
+    assert "usage" in out.lower() and "prepush_gate" in out
+    assert prepush_gate.main(argv=["-h"], stdin=None) == 0
+
+
+def test_manual_mode_gates_head_instead_of_silently_passing_on_empty_stdin(
+    monkeypatch: Any, capsys: Any
+) -> None:
+    import io
+
+    seen: dict[str, Any] = {}
+
+    def fake_git(*arguments: str) -> str:
+        if arguments[0] == "rev-parse":
+            return SHA
+        return ""
+
+    def fake_verify(shas: Any) -> None:
+        seen["shas"] = list(shas)
+        return None
+
+    monkeypatch.setattr(prepush_gate, "_git", fake_git)
+    monkeypatch.setattr(prepush_gate, "verify_pushed_tree", fake_verify)
+    monkeypatch.setattr(prepush_gate, "run_checks", lambda _items: [])
+    monkeypatch.setattr(prepush_gate, "quality_contract_error", lambda: None)
+    # Empty piped stdin (e.g. </dev/null): must NOT return 0 without checking.
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    assert prepush_gate.main(argv=[], stdin=None) == 0
+    assert seen["shas"] == [SHA]
+    assert "manual run" in capsys.readouterr().err.lower()
+
+
+def test_manual_mode_never_reads_a_tty_stdin(monkeypatch: Any) -> None:
+    class TtyStdin:
+        def isatty(self) -> bool:
+            return True
+
+        def __iter__(self) -> Any:
+            raise AssertionError("manual mode must not block reading a tty stdin")
+
+        def read(self, *args: Any, **kwargs: Any) -> str:
+            raise AssertionError("manual mode must not block reading a tty stdin")
+
+        def readline(self, *args: Any, **kwargs: Any) -> str:
+            raise AssertionError("manual mode must not block reading a tty stdin")
+
+    seen: dict[str, Any] = {}
+
+    def fake_git(*arguments: str) -> str:
+        if arguments[0] == "rev-parse":
+            return SHA
+        return ""
+
+    monkeypatch.setattr("sys.stdin", TtyStdin())
+    monkeypatch.setattr(prepush_gate, "_git", fake_git)
+
+    def fake_verify(shas: Any) -> None:
+        seen["shas"] = list(shas)
+        return None
+
+    monkeypatch.setattr(prepush_gate, "verify_pushed_tree", fake_verify)
+    monkeypatch.setattr(prepush_gate, "run_checks", lambda _items: [])
+    monkeypatch.setattr(prepush_gate, "quality_contract_error", lambda: None)
+    assert prepush_gate.main(argv=[], stdin=None) == 0
+    assert seen["shas"] == [SHA]
+
+
+def test_hook_mode_with_args_reads_stdin_and_behaves_as_before(monkeypatch: Any) -> None:
+    import io
+
+    main_line = f"refs/heads/topic {SHA} refs/heads/main {'b' * 40}\n"
+    other_line = f"refs/heads/topic {SHA} refs/heads/topic {'b' * 40}\n"
+    monkeypatch.setattr(prepush_gate, "verify_pushed_tree", lambda _shas: None)
+    monkeypatch.setattr(prepush_gate, "quality_contract_error", lambda: None)
+    monkeypatch.setattr(prepush_gate, "run_checks", lambda _items: [])
+    monkeypatch.setattr("sys.stdin", io.StringIO(main_line))
+    assert prepush_gate.main(argv=["origin", "git@github.com:x/y.git"], stdin=None) == 0
+    # Non-main pushes still pass through the hook without running checks.
+    calls: list[Any] = []
+    monkeypatch.setattr("sys.stdin", io.StringIO(other_line))
+    monkeypatch.setattr(prepush_gate, "run_checks", lambda items: calls.append(items) or [])
+    assert prepush_gate.main(argv=["origin", "git@github.com:x/y.git"], stdin=None) == 0
+    assert calls == []
+
+
 def test_the_real_quality_contract_loads() -> None:
     assert prepush_gate.quality_contract_error() is None
 

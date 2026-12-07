@@ -18,6 +18,10 @@ here.
   out the commit you push and keep the tracked tree clean. The gate does not
   run the test suites — run the relevant `scripts/ci.py test*` task (and
   Playwright for UI changes) before pushing. Logic: `scripts/prepush_gate.py`.
+  Run the gate by hand with `timeout 600 uv run python scripts/prepush_gate.py`
+  (no hook args: it gates HEAD as a push to main and never reads stdin, so it
+  never blocks on a tty and an empty stdin never silently passes); `--help`
+  prints usage.
 - Screenshots, downloads, previews and scratch data go in the project-local
   `.tmp/`.
 - For illustration generation, use the `imagegen` skill and its built-in tool.
