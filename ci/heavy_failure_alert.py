@@ -85,9 +85,17 @@ def send_via_relay(
             status = getattr(resp, "status", 202)
             body = json.loads(resp.read().decode("utf-8") or "{}")
     except urllib.error.HTTPError as exc:
-        return EmailResult(False, "relay", f"http_{exc.code}")
+        body_snippet = ""
+        try:
+            raw = exc.read()
+            if raw:
+                body_snippet = raw.decode("utf-8", errors="replace").strip()[:200]
+        except Exception:
+            pass
+        detail = f"http_{exc.code}" + (f":{body_snippet}" if body_snippet else "")
+        return EmailResult(False, "relay", detail)
     except (OSError, ValueError) as exc:
-        return EmailResult(False, "relay", type(exc).__name__)
+        return EmailResult(False, "relay", f"{type(exc).__name__}:{str(exc)[:200]}")
     if status not in (200, 202):
         return EmailResult(False, "relay", f"unexpected_status_{status}")
     msg_id = str((body.get("message") or {}).get("id", "accepted"))
@@ -149,6 +157,7 @@ def deliver_ops_email(
         else os.environ.get("RELAY_BASE_URL", DEFAULT_RELAY_BASE_URL)
     )
     resolved_key = api_key if api_key is not None else os.environ.get("RELAY_OPS_ALERT_API_KEY", "")
+    relay_detail = "missing_relay_ops_alert_api_key"
     if resolved_key.strip():
         res = send_via_relay(
             alert_kind=alert_kind,
@@ -161,6 +170,7 @@ def deliver_ops_email(
         )
         if res.delivered:
             return res
+        relay_detail = res.detail
     ssh_host = (
         msmtp_ssh_host
         if msmtp_ssh_host is not None
@@ -178,7 +188,7 @@ def deliver_ops_email(
     return EmailResult(
         False,
         "none",
-        f"relay_and_msmtp_unavailable ({msmtp_res.detail})",
+        f"relay_and_msmtp_unavailable (relay={relay_detail}, msmtp={msmtp_res.detail})",
     )
 
 

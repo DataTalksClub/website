@@ -88,6 +88,35 @@ def test_deliver_ops_email_falls_back_to_msmtp_when_relay_key_absent() -> None:
     assert calls and "contabo-a" in calls[0]
 
 
+def test_deliver_ops_email_surfaces_relay_http_error_detail() -> None:
+    import urllib.error
+
+    def fake_urlopen(_req: Any, timeout: int = 20) -> Any:
+        raise urllib.error.HTTPError(
+            "https://relay.datatalks.club/api/transactional/send",
+            403,
+            "Forbidden",
+            {},  # type: ignore[arg-type]
+            io.BytesIO(b'{"error":"invalid_scope"}'),
+        )
+
+    def fake_runner(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(cmd, 1, "", "")
+
+    res = deliver_ops_email(
+        alert_kind="prod_deploy_lag",
+        subject="[DTC website] test",
+        summary="summary",
+        idempotency_key="lag:2",
+        api_key="bad-key",
+        urlopen=fake_urlopen,
+        runner=fake_runner,
+    )
+    assert res.delivered is False
+    assert 'relay=http_403:{"error":"invalid_scope"}' in res.detail
+    assert "msmtp=exit_1" in res.detail
+
+
 def test_sync_tracking_issue_deduplicates_open_issue_and_closes_on_recovery() -> None:
     gh_calls: list[list[str]] = []
     open_issues: list[dict[str, Any]] = []

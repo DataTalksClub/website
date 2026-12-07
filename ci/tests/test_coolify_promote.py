@@ -11,10 +11,12 @@ import pytest
 from deploy.coolify_promote import (
     IMAGE_REPO,
     PROD_APP_UUIDS,
+    REQUIRED_CORE_GATE_JOB_NAMES,
     STAGING_UUID,
     CertifiedRelease,
     check_prod_lag,
     deploy_dev,
+    fetch_certified_releases,
     promote_prod,
     select_release_for_promotion,
 )
@@ -236,3 +238,83 @@ def test_check_prod_lag_alerts_only_when_unpinned_and_older_than_threshold() -> 
     )
     assert pinned["lagging"] is False
     assert pinned["reason"] == "pinned"
+
+
+def test_fetch_certified_releases_accepts_green_main_without_artifact() -> None:
+    import json
+    import subprocess
+
+    runs_payload = {
+        "workflow_runs": [
+            # 1) Core gate failed -> MUST be rejected even if image was pushed.
+            {
+                "id": 3003,
+                "head_sha": "c" * 40,
+                "conclusion": "failure",
+                "updated_at": "2026-12-07T16:10:00Z",
+            },
+            # 2) Dev deploy failed, but all 5 required core gates passed -> MUST be accepted.
+            {
+                "id": 3002,
+                "head_sha": SHA_B,
+                "conclusion": "failure",
+                "updated_at": "2026-12-07T16:00:00Z",
+            },
+            # 3) Previous workflow success without artifact (like 4404bdfc) -> MUST be accepted.
+            {
+                "id": 3001,
+                "head_sha": SHA_A,
+                "conclusion": "success",
+                "updated_at": "2026-12-07T15:38:00Z",
+            },
+        ]
+    }
+
+    def fake_gh(args: list[str]) -> str:
+        if args[0] == "run" and args[1] == "download":
+            raise subprocess.CalledProcessError(1, args, stderr="artifact not found")
+        path = args[1]
+        if "/actions/workflows/" in path:
+            return json.dumps(runs_payload)
+        if path.endswith("/runs/3003/jobs?per_page=100"):
+            jobs = [
+                {"id": 91, "name": "Build & Deploy Dev (<=1m)", "conclusion": "success"},
+                *[
+                    {"id": 100 + i, "name": name, "conclusion": "failure" if i == 0 else "success"}
+                    for i, name in enumerate(REQUIRED_CORE_GATE_JOB_NAMES)
+                ],
+            ]
+            return json.dumps({"jobs": jobs})
+        if path.endswith("/runs/3002/jobs?per_page=100"):
+            jobs = [
+                {"id": 92, "name": "Build & Deploy Dev (<=1m)", "conclusion": "failure"},
+                *[
+                    {"id": 200 + i, "name": name, "conclusion": "success"}
+                    for i, name in enumerate(REQUIRED_CORE_GATE_JOB_NAMES)
+                ],
+            ]
+            return json.dumps({"jobs": jobs})
+        if path.endswith("/runs/3001/jobs?per_page=100"):
+            return json.dumps(
+                {
+                    "jobs": [
+                        {"id": 93, "name": "deploy", "conclusion": "success"},
+                        {"id": 94, "name": "ci-verdict", "conclusion": "success"},
+                    ]
+                }
+            )
+        if path.endswith("/jobs/91/logs"):
+            return f"Built & pushed {IMAGE_REPO}:20261207-161000-ccccccc ({DIGEST_B})"
+        if path.endswith("/jobs/92/logs"):
+            return f"Built & pushed {IMAGE_REPO}:{VER_B} ({DIGEST_B})"
+        if path.endswith("/jobs/93/logs"):
+            return f"  IMAGE_TAG: {VER_A}\n  IMAGE_DIGEST: {DIGEST_A}\n"
+        raise AssertionError(f"Unexpected gh call: {args}")
+
+    found = fetch_certified_releases("DataTalksClub/website", gh_runner=fake_gh)
+    assert [(r.version, r.source_sha, r.image_digest, r.dev_run_id) for r in found] == [
+        (VER_B, SHA_B, DIGEST_B, "3002"),
+        (VER_A, SHA_A, DIGEST_A, "3001"),
+    ]
+    assert select_release_for_promotion(found).version == VER_B
+    assert select_release_for_promotion(found, target_version=VER_A).version == VER_A

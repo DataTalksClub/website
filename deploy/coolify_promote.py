@@ -417,6 +417,107 @@ def deploy_dev(
     }
 
 
+REQUIRED_CORE_GATE_JOB_NAMES = (
+    "Core Static & Contract Checks",
+    "Core Backend & Integration (shard 1/2)",
+    "Core Backend & Integration (shard 2/2)",
+    "Core PostgreSQL 16 Gate",
+    "Core Playwright User Journeys",
+)
+_BUILT_PUSHED_RE = re.compile(
+    r"Built & pushed [^\s:]+:(\d{8}-\d{6}-[0-9a-f]{7}) \((sha256:[0-9a-f]{64})\)"
+)
+_IMAGE_TAG_LINE_RE = re.compile(r"\bIMAGE_TAG:\s*(\d{8}-\d{6}-[0-9a-f]{7})\b")
+_IMAGE_DIGEST_LINE_RE = re.compile(r"\bIMAGE_DIGEST:\s*(sha256:[0-9a-f]{64})\b")
+
+
+def _extract_release_from_job_log(
+    log_text: str,
+    *,
+    head_sha: str,
+    run_id: str,
+    certified_at: str,
+) -> CertifiedRelease | None:
+    """Parse (version, image_digest) from a build/deploy job log when artifact is absent."""
+    version = ""
+    digest = ""
+    m = _BUILT_PUSHED_RE.search(log_text)
+    if m:
+        version, digest = m.group(1), m.group(2)
+    else:
+        tag_m = _IMAGE_TAG_LINE_RE.search(log_text)
+        dig_m = _IMAGE_DIGEST_LINE_RE.search(log_text)
+        if tag_m and dig_m:
+            version, digest = tag_m.group(1), dig_m.group(1)
+    if not version or not digest or not version.endswith(f"-{head_sha[:7]}"):
+        return None
+    rel = CertifiedRelease(
+        version=version,
+        source_sha=head_sha,
+        image_digest=digest,
+        image=f"{IMAGE_REPO}@{digest}",
+        dev_run_id=run_id,
+        certified_at=certified_at,
+    )
+    try:
+        rel.validate()
+    except ValueError:
+        return None
+    return rel
+
+
+def _synthesize_green_release_from_run(
+    *,
+    repository: str,
+    run: dict[str, Any],
+    gh_runner: Callable[[list[str]], str],
+) -> CertifiedRelease | None:
+    """Derive a CertifiedRelease from a green main run when certified-release artifact is absent."""
+    run_id = str(run.get("id") or "")
+    head_sha = str(run.get("head_sha") or "")
+    conclusion = str(run.get("conclusion") or "")
+    if not run_id or not SHA_RE.fullmatch(head_sha) or conclusion not in ("success", "failure"):
+        return None
+
+    try:
+        jobs_raw = gh_runner(["api", f"repos/{repository}/actions/runs/{run_id}/jobs?per_page=100"])
+    except (subprocess.CalledProcessError, RuntimeError):
+        return None
+    jobs = json.loads(jobs_raw or "{}").get("jobs") or []
+    if not jobs:
+        return None
+
+    by_name = {str(j.get("name") or ""): j for j in jobs}
+    if conclusion == "failure":
+        # Only count a failed workflow run if every required core gate passed
+        # (i.e. failure was only in dev-deploy / certify infra).
+        if not all(
+            (job := by_name.get(gate_name)) is not None and job.get("conclusion") == "success"
+            for gate_name in REQUIRED_CORE_GATE_JOB_NAMES
+        ):
+            return None
+
+    certified_at = str(
+        run.get("updated_at")
+        or run.get("created_at")
+        or datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    )
+    for candidate_name in ("Build & Deploy Dev (<=1m)", "deploy", "build-and-push"):
+        job = by_name.get(candidate_name)
+        if not job or not job.get("id"):
+            continue
+        try:
+            log_text = gh_runner(["api", f"repos/{repository}/actions/jobs/{job['id']}/logs"])
+        except (subprocess.CalledProcessError, RuntimeError):
+            continue
+        rel = _extract_release_from_job_log(
+            log_text, head_sha=head_sha, run_id=run_id, certified_at=certified_at
+        )
+        if rel is not None:
+            return rel
+    return None
+
+
 def fetch_certified_releases(
     repository: str,
     *,
@@ -425,7 +526,7 @@ def fetch_certified_releases(
     max_results: int | None = None,
     gh_runner: Callable[[list[str]], str] | None = None,
 ) -> list[CertifiedRelease]:
-    """Download ``certified-release`` records from recent successful main runs."""
+    """Download ``certified-release`` records from recent green main runs."""
 
     def _gh(args: list[str]) -> str:
         if gh_runner is not None:
@@ -441,48 +542,60 @@ def fetch_certified_releases(
     raw = _gh(
         [
             "api",
-            f"repos/{repository}/actions/workflows/{workflow_file}/runs?branch=main&status=success&per_page={limit}",
+            f"repos/{repository}/actions/workflows/{workflow_file}/runs?branch=main&status=completed&per_page={limit}",
         ]
     )
     runs = json.loads(raw or "{}").get("workflow_runs") or []
     certified: list[CertifiedRelease] = []
     for run in runs:
-        if run.get("conclusion") != "success":
+        conclusion = str(run.get("conclusion") or "")
+        if conclusion not in ("success", "failure"):
             continue
         run_id = str(run.get("id") or "")
         head_sha = str(run.get("head_sha") or "")
         if not run_id:
             continue
-        with tempfile.TemporaryDirectory() as tmp:
-            try:
-                _gh(
-                    [
-                        "run",
-                        "download",
-                        run_id,
-                        "--repo",
-                        repository,
-                        "-n",
-                        CERTIFIED_ARTIFACT_NAME,
-                        "-D",
-                        tmp,
-                    ]
-                )
-            except (subprocess.CalledProcessError, RuntimeError):
-                continue
-            record_file = Path(tmp) / "certified-release.json"
-            if not record_file.is_file():
-                continue
-            try:
-                rel = CertifiedRelease.from_dict(
-                    json.loads(record_file.read_text(encoding="utf-8"))
-                )
-            except (ValueError, KeyError):
-                continue
-            if rel.source_sha == head_sha and rel.dev_run_id == run_id:
-                certified.append(rel)
-                if max_results is not None and len(certified) >= max_results:
-                    break
+        if conclusion == "success":
+            with tempfile.TemporaryDirectory() as tmp:
+                try:
+                    _gh(
+                        [
+                            "run",
+                            "download",
+                            run_id,
+                            "--repo",
+                            repository,
+                            "-n",
+                            CERTIFIED_ARTIFACT_NAME,
+                            "-D",
+                            tmp,
+                        ]
+                    )
+                except (subprocess.CalledProcessError, RuntimeError):
+                    pass
+                else:
+                    record_file = Path(tmp) / "certified-release.json"
+                    if record_file.is_file():
+                        try:
+                            rel = CertifiedRelease.from_dict(
+                                json.loads(record_file.read_text(encoding="utf-8"))
+                            )
+                        except (ValueError, KeyError):
+                            pass
+                        else:
+                            if rel.source_sha == head_sha and rel.dev_run_id == run_id:
+                                certified.append(rel)
+                                if max_results is not None and len(certified) >= max_results:
+                                    break
+                                continue
+
+        synthesized = _synthesize_green_release_from_run(
+            repository=repository, run=run, gh_runner=_gh
+        )
+        if synthesized is not None:
+            certified.append(synthesized)
+            if max_results is not None and len(certified) >= max_results:
+                break
     return certified
 
 
