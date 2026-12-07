@@ -2,19 +2,29 @@ from __future__ import annotations
 
 import hashlib
 import json
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
 from django.test import Client
 from django.urls import reverse
+from django.utils import timezone
 from playwright.sync_api import Page, expect
 
 from accounts.models import User
 from courses.models import (
     Cohort,
+    CohortSharedModule,
     Course,
     CourseRegistration,
+    CurriculumFormat,
+    Homework,
+    HomeworkState,
+    Project,
+    ProjectState,
     RegistrationCampaign,
+    SharedCurriculum,
+    SharedModule,
 )
 from playwright_tests.accessibility_support import target_size_issues
 from playwright_tests.course_catalog_contract import assert_copied_course_catalog_link
@@ -729,3 +739,99 @@ def test_database_backed_empty_catalog_keeps_the_design_system_empty_composition
     SCREENSHOTS.mkdir(parents=True, exist_ok=True)
     page.screenshot(path=SCREENSHOTS / f"course-catalog-hidden-{suffix}.png", full_page=True)
     _capture_design_dark_mode(page, SCREENSHOTS / f"course-catalog-hidden-dark-{suffix}.png")
+
+
+@pytest.mark.parametrize(("viewport", "suffix"), VIEWPORTS)
+@pytest.mark.core
+def test_shared_module_cohort_displays_projects_section_desktop_and_mobile(
+    page: Page,
+    live_server,
+    viewport: dict[str, int],
+    suffix: str,
+) -> None:
+    now = timezone.now()
+    family = Course.objects.create(
+        slug="ml-zoomcamp-pw",
+        title="Machine Learning Zoomcamp",
+    )
+    cohort = Cohort.objects.create(
+        course=family,
+        slug="ml-zoomcamp-pw-2026",
+        year=2026,
+        title="Machine Learning Zoomcamp 2026",
+        description="Build machine learning projects.",
+        curriculum_format=CurriculumFormat.SHARED,
+    )
+    hw = Homework.objects.create(
+        course=cohort,
+        slug="homework-1",
+        title="Homework 1",
+        description="First homework.",
+        due_date=now + timedelta(days=3),
+        state=HomeworkState.OPEN.value,
+    )
+    curriculum = SharedCurriculum.objects.create(course=family)
+    shared_module = SharedModule.objects.create(
+        curriculum=curriculum,
+        position=10,
+        slug="intro",
+        title="Introduction to Machine Learning",
+    )
+    CohortSharedModule.objects.create(
+        cohort=cohort,
+        shared_module=shared_module,
+        position=10,
+        terminal_homework=hw,
+    )
+    Project.objects.create(
+        course=cohort,
+        slug="midterm",
+        title="Midterm Project",
+        state=ProjectState.PEER_REVIEWING.value,
+        submission_due_date=now - timedelta(days=5),
+        peer_review_due_date=now + timedelta(days=4),
+    )
+    Project.objects.create(
+        course=cohort,
+        slug="capstone1",
+        title="Capstone 1",
+        state=ProjectState.CLOSED.value,
+        submission_due_date=now + timedelta(days=28),
+        peer_review_due_date=now + timedelta(days=35),
+    )
+    Project.objects.create(
+        course=cohort,
+        slug="capstone2",
+        title="Capstone 2",
+        state=ProjectState.COLLECTING_SUBMISSIONS.value,
+        submission_due_date=now + timedelta(days=42),
+        peer_review_due_date=now + timedelta(days=49),
+    )
+
+    page.set_viewport_size(viewport)
+    cohort_path = reverse("cohort", args=[family.slug, cohort.identifier])
+    response = page.goto(f"{live_server.url}{cohort_path}", wait_until="networkidle")
+
+    assert response is not None and response.status == 200
+    expect(page.locator("#curriculum-flow-heading")).to_be_visible()
+    projects_section = page.locator('section[aria-labelledby="projects-heading"]')
+    expect(projects_section).to_be_visible()
+    expect(page.locator("#projects-heading")).to_have_text("Projects")
+
+    midterm_link = projects_section.get_by_role("link", name="Midterm Project")
+    expect(midterm_link).to_be_visible()
+    expect(midterm_link).to_have_attribute(
+        "href",
+        reverse("cohort_projects_eval", args=[family.slug, cohort.identifier, "midterm"]),
+    )
+    expect(projects_section.get_by_text("Capstone 1", exact=True)).to_be_visible()
+    capstone2_link = projects_section.get_by_role("link", name="Capstone 2")
+    expect(capstone2_link).to_be_visible()
+    expect(capstone2_link).to_have_attribute(
+        "href",
+        reverse("cohort_project", args=[family.slug, cohort.identifier, "capstone2"]),
+    )
+    _assert_no_horizontal_overflow(page)
+    out_dir = Path(".tmp/screenshots/mlz-projects-section")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    page.screenshot(path=out_dir / f"shared-cohort-projects-{suffix}.png", full_page=True)

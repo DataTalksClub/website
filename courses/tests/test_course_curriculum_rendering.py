@@ -6,14 +6,18 @@ from django.utils import timezone
 
 from courses.models import (
     Cohort,
+    CohortSharedModule,
     Course,
     CurriculumFlowItem,
     CurriculumFormat,
+    Enrollment,
     Homework,
     HomeworkState,
     Module,
     Project,
     ProjectState,
+    SharedCurriculum,
+    SharedModule,
     Unit,
     User,
 )
@@ -165,7 +169,7 @@ class CoursePageCurriculumRenderingTests(TestCase):
 
         response = self.course_response(cohort)
         page = response.content.decode("utf-8")
-        main = page[page.index("<main"): page.index("</main>")]
+        main = page[page.index("<main") : page.index("</main>")]
         flow = response.context["curriculum_flow"]
 
         self.assertTrue(response.context["is_module_curriculum"])
@@ -253,7 +257,7 @@ class CoursePageCurriculumRenderingTests(TestCase):
         self.assertNotContains(response, 'class="status-pill')
         self.assertContains(response, homework_a.due_date.strftime("%Y-%m-%d"))
         self.assertContains(response, project_x.submission_due_date.strftime("%Y-%m-%d"))
-        self.assertContains(response, 'data-deadline=')
+        self.assertContains(response, "data-deadline=")
         self.assertNotIn("<details", main)
 
     def make_unpublished_module_cohort(self):
@@ -336,3 +340,195 @@ class CoursePageCurriculumRenderingTests(TestCase):
         self.assertNotContains(response, 'id="projects-heading"')
         self.assertNotContains(response, "Legacy Homework")
         self.assertNotContains(response, "Legacy Project")
+
+    def make_shared_cohort_with_projects(self, slug="shared-projects", *, visible=True):
+        cohort = self.make_cohort(slug, CurriculumFormat.SHARED)
+        if not visible:
+            cohort.visible = False
+            cohort.save(update_fields=["visible"])
+        homework = self.make_homework(cohort, "hw-1", "Homework 1", 3)
+        curriculum = SharedCurriculum.objects.create(course=cohort.course)
+        shared_module = SharedModule.objects.create(
+            curriculum=curriculum,
+            position=10,
+            slug="intro",
+            title="Introduction",
+        )
+        CohortSharedModule.objects.create(
+            cohort=cohort,
+            shared_module=shared_module,
+            position=10,
+            terminal_homework=homework,
+        )
+        midterm = self.make_project(
+            cohort,
+            "midterm",
+            "Midterm Project",
+            ProjectState.PEER_REVIEWING.value,
+            5,
+        )
+        capstone1 = self.make_project(
+            cohort,
+            "capstone1",
+            "Capstone 1",
+            ProjectState.CLOSED.value,
+            15,
+        )
+        capstone2 = self.make_project(
+            cohort,
+            "capstone2",
+            "Capstone 2",
+            ProjectState.COLLECTING_SUBMISSIONS.value,
+            25,
+        )
+        completed = self.make_project(
+            cohort,
+            "completed-project",
+            "Completed Project",
+            ProjectState.COMPLETED.value,
+            35,
+        )
+        return cohort, (midterm, capstone1, capstone2, completed)
+
+    def test_shared_cohort_renders_projects_section_after_course_modules(self):
+        cohort, (midterm, capstone1, capstone2, completed) = self.make_shared_cohort_with_projects()
+
+        response = self.course_response(cohort)
+        page = response.content.decode("utf-8")
+        main = page[page.index("<main") : page.index("</main>")]
+
+        self.assertTrue(response.context["is_module_curriculum"])
+        self.assertContains(response, 'id="curriculum-flow-heading"')
+        self.assertContains(response, 'id="projects-heading"')
+        self.assertLess(
+            main.index('id="curriculum-flow-heading"'),
+            main.index('id="projects-heading"'),
+        )
+        self.assertContains(response, "Midterm Project")
+        self.assertContains(response, "Capstone 1")
+        self.assertContains(response, "Capstone 2")
+        self.assertContains(response, "Completed Project")
+        self.assertContains(
+            response,
+            reverse(
+                "cohort_projects_eval",
+                kwargs={
+                    "course_slug": cohort.course.slug,
+                    "cohort_identifier": cohort.identifier,
+                    "project_slug": midterm.slug,
+                },
+            ),
+        )
+        self.assertContains(
+            response,
+            reverse(
+                "cohort_project",
+                kwargs={
+                    "course_slug": cohort.course.slug,
+                    "cohort_identifier": cohort.identifier,
+                    "project_slug": capstone2.slug,
+                },
+            ),
+        )
+        self.assertContains(
+            response,
+            reverse(
+                "cohort_project_results",
+                kwargs={
+                    "course_slug": cohort.course.slug,
+                    "cohort_identifier": cohort.identifier,
+                    "project_slug": completed.slug,
+                },
+            ),
+        )
+        # Closed project is listed with its deadline, without a submission link.
+        self.assertContains(response, '<span class="course-row-title">Capstone 1</span>')
+        self.assertContains(response, capstone1.submission_due_date.strftime("%Y-%m-%d"))
+        # "See all submitted projects" is rendered once (inside Projects), not duplicated.
+        self.assertEqual(main.count("See all submitted projects"), 1)
+        # Anonymous guests see deadlines and links, never personal status pills.
+        self.assertNotContains(response, 'class="status-pill')
+
+    def test_shared_cohort_authenticated_learner_sees_project_states_and_progress(self):
+        cohort, _ = self.make_shared_cohort_with_projects("shared-auth")
+        user = User.objects.create_user(
+            username="shared-learner@example.invalid",
+            email="shared-learner@example.invalid",
+            password="example-password",
+        )
+        Enrollment.objects.create(student=user, course=cohort)
+        self.client.login(
+            username="shared-learner@example.invalid",
+            password="example-password",
+        )
+
+        response = self.course_response(cohort)
+
+        self.assertContains(response, 'id="projects-heading"')
+        self.assertContains(response, 'class="status-pill')
+        self.assertContains(response, "Open")
+        self.assertContains(response, "Closed")
+        # Progress counts the 1 listed module homework + 4 listed projects = 5.
+        self.assertEqual(response.context["submission_progress"].total, 5)
+
+    def test_unpublished_shared_cohort_hides_projects_from_guests_and_shows_to_learners(self):
+        cohort, _ = self.make_shared_cohort_with_projects(
+            "shared-unpublished",
+            visible=False,
+        )
+
+        guest_response = self.course_response(cohort)
+        self.assertContains(guest_response, "Introduction</a>")
+        self.assertNotContains(guest_response, 'id="projects-heading"')
+        self.assertNotContains(guest_response, "Midterm Project")
+
+        User.objects.create_user(
+            username="unpublished-shared@example.invalid",
+            email="unpublished-shared@example.invalid",
+            password="example-password",
+        )
+        self.client.login(
+            username="unpublished-shared@example.invalid",
+            password="example-password",
+        )
+        learner_response = self.course_response(cohort)
+        self.assertContains(learner_response, 'id="projects-heading"')
+        self.assertContains(learner_response, "Midterm Project")
+
+    def test_modules_cohort_renders_unplaced_projects_in_projects_section(self):
+        cohort = self.make_cohort("modules-unplaced", CurriculumFormat.MODULES)
+        homework = self.make_homework(cohort, "hw-1", "Homework 1", 3)
+        placed = self.make_project(
+            cohort,
+            "placed-project",
+            "Placed Project",
+            ProjectState.COLLECTING_SUBMISSIONS.value,
+            5,
+        )
+        unplaced = self.make_project(
+            cohort,
+            "unplaced-project",
+            "Unplaced Project",
+            ProjectState.PEER_REVIEWING.value,
+            10,
+        )
+        module = Module.objects.create(
+            cohort=cohort,
+            position=10,
+            slug="module-1",
+            title="Module 1",
+            terminal_homework=homework,
+        )
+        CurriculumFlowItem.objects.create(cohort=cohort, position=10, module=module)
+        CurriculumFlowItem.objects.create(cohort=cohort, position=20, project=placed)
+
+        response = self.course_response(cohort)
+        page = response.content.decode("utf-8")
+        main = page[page.index("<main") : page.index("</main>")]
+
+        self.assertContains(response, 'id="projects-heading"')
+        self.assertEqual(main.count("Placed Project"), 1)
+        self.assertEqual(main.count("Unplaced Project"), 1)
+        self.assertLess(main.index("Placed Project"), main.index('id="projects-heading"'))
+        self.assertLess(main.index('id="projects-heading"'), main.index("Unplaced Project"))
+        self.assertEqual([p.pk for p in response.context["section_projects"]], [unplaced.pk])

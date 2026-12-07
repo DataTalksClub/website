@@ -656,7 +656,7 @@
                     {% endif %}
                   {% endfor %}
                 </ol>
-                {% if has_completed_projects %}
+                {% if has_completed_projects and assignments_visible and not section_projects %}
                   <p class="course-more">
                     {% cohort_projects_url course as project_submissions_url %}
                     <a class="band-link" href="{{ project_submissions_url }}">
@@ -732,11 +732,17 @@
               </div>
             </section>
           {% endif %}
-          {% if projects and assignments_visible %}
+          {% if not homeworks and not projects %}
+            <div class="panel panel-lavender panel-outlined course-empty" role="alert">
+              <p>There are no homeworks or projects available for this course yet. Come back later.</p>
+            </div>
+          {% endif %}
+          {% endif %}
+          {% if section_projects and assignments_visible %}
             <section aria-labelledby="projects-heading">
               <div
                 class="band-head
-                  {% if homeworks %}
+                  {% if is_module_curriculum or homeworks %}
                     band-head-secondary
                   {% endif %}"
               >
@@ -757,7 +763,7 @@
                     <span class="mono-label course-row-state">Status</span>
                   {% endif %}
                 </div>
-                {% for project in projects %}
+                {% for project in section_projects %}
                   <div class="list-row">
                     <div>
                       {% if project.state == 'CS' %}
@@ -818,12 +824,6 @@
                 </p>
               {% endif %}
             </section>
-          {% endif %}
-          {% if not homeworks and not projects %}
-            <div class="panel panel-lavender panel-outlined course-empty" role="alert">
-              <p>There are no homeworks or projects available for this course yet. Come back later.</p>
-            </div>
-          {% endif %}
           {% endif %}
           {% comment %}
             No sample certificate here: the preview motivates joining, so it
