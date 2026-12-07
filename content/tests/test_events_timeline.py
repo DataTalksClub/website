@@ -946,3 +946,12 @@ class StoredBannerPictureTests(StableEventClockTestCase):
         body = response.content.decode()
         self.assertContains(response, 'data-testid="event-art"')
         self.assertIn(f'<img class="event-banner" src="{event["banner_url"]}"', body)
+
+    def test_a_banner_is_an_image_so_the_date_stays_as_text(self) -> None:
+        event = event_groups().upcoming[0]
+        body = self.client.get(event["public_path"]).content.decode()
+        self.assertIn('<li class="event-fact event-when">', body)
+        self.assertRegex(
+            body, rf'<time class="event-fact-text" datetime="{re.escape(event["starts_at"])}">'
+        )
+        self.assertIn(event["display_clock_range"], body)

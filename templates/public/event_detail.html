@@ -666,9 +666,9 @@
               already carries the speakers, kind and date); one without it draws
               the art in HTML.
 
-              The art already says the kind, the day and the time, so the facts
-              under it do not repeat the dateline; an event with no art keeps
-              it.  The art's date is one <time> whose text names the zone, as
+              The HTML art already says the kind, the day and the time, so the
+              facts under it do not repeat the dateline; an event with no art,
+              or a stored picture (an image, not text), keeps it.  The art's date is one <time> whose text names the zone, as
               playwright_tests/accessibility_support.py time_issues requires.
             {% endcomment %}
             <div class="event-side">
@@ -681,9 +681,9 @@
                   {% endif %}
                 </div>
               {% endif %}
-              {% if not event.art_kind or event.online_on_zoom and event_state == "upcoming" or event.links or event.registration_count or qna_url %}
+              {% if not event.art_kind or event.banner_url or event.online_on_zoom and event_state == "upcoming" or event.links or event.registration_count or qna_url %}
                 <ul class="event-facts">
-                  {% if not event.art_kind %}
+                  {% if not event.art_kind or event.banner_url %}
                     <li class="event-fact event-when">
                       <span class="event-tile event-tile-date" aria-hidden="true">
                         <span class="event-tile-month">{{ event.display_month }}</span>
