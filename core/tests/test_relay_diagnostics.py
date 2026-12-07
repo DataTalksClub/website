@@ -98,3 +98,48 @@ class RelayDiagnosticsTests(TestCase):
         record = captured.records[0]
         self.assertEqual(getattr(record, "relay_error_code", None), "relay_unavailable")
         self.assertFalse(hasattr(record, "http_status"))
+
+    @override_settings(COMMUNITY_BASE=TEST_RELAY_SETTINGS)
+    def test_durable_job_submit_failed_redacts_list_pii_and_tokens_in_validation_fields(
+        self,
+    ) -> None:
+        intent = JobIntent.objects.create(
+            handler="accounts.newsletter_sync",
+            payload={"email": "another-student@example.com"},
+            payload_hash="e" * 64,
+            key_hash="f" * 64,
+            available_at=timezone.now(),
+        )
+
+        mock_response = Mock()
+        mock_response.status_code = 400
+        mock_response.json.return_value = {
+            "error": {
+                "code": "validation_error",
+                "fields": {
+                    "url": "origin_not_configured",
+                    "recipients": ["first@example.com", "second@example.com"],
+                    "auth": "Bearer supersecretbearertoken",
+                },
+            }
+        }
+
+        formatter = SafeJsonFormatter()
+        with (
+            patch(
+                "community_base.jobs.relay.RequestsTransport.request",
+                return_value=mock_response,
+            ),
+            self.assertLogs(dispatch_module.logger, level=logging.WARNING) as captured,
+        ):
+            ok = dispatch_module._best_effort_submit(intent.id)
+
+        self.assertFalse(ok)
+        rendered = formatter.format(captured.records[0])
+        parsed = json.loads(rendered)
+        self.assertEqual(parsed["relay_error_code"], "validation_error")
+        self.assertEqual(parsed["http_status"], 400)
+        self.assertEqual(parsed["validation_fields"]["url"], "origin_not_configured")
+        self.assertNotIn("first@example.com", rendered)
+        self.assertNotIn("second@example.com", rendered)
+        self.assertNotIn("supersecretbearertoken", rendered)
