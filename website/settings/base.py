@@ -533,7 +533,7 @@ CACHES = {
     "anonymous_pages": {
         "BACKEND": "django.core.cache.backends.db.DatabaseCache",
         "LOCATION": "django_anonymous_page_cache",
-        "OPTIONS": {"max_entries": 2000, "CULL_FREQUENCY": 3},
+        "OPTIONS": {"max_entries": 10000, "CULL_FREQUENCY": 3},
     },
 }
 REQUIRED_BOOTSTRAP_SETTINGS = ("SECRET_KEY", "ALLOWED_HOSTS", "DATABASES")

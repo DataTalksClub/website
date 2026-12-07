@@ -361,3 +361,15 @@ class AnonymousPageCacheTests(TestCase):
             fresh = self.client.get("/sponsors")
         self.assertEqual(fresh.status_code, 200)
         self.assertNotIn("X-Page-Cache", fresh.headers)
+
+    def test_control_keys_sort_after_page_keys_for_database_cache_cull(self) -> None:
+        from django.test import RequestFactory
+
+        from core.page_cache import _COUNTS_CHANGED_KEY, _GENERATION_KEY, lookup_key
+
+        request = RequestFactory().get("/")
+        page_key = lookup_key(request)
+        self.assertIsNotNone(page_key)
+        assert page_key is not None
+        self.assertLess(page_key, _GENERATION_KEY)
+        self.assertLess(page_key, _COUNTS_CHANGED_KEY)

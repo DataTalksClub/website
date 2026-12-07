@@ -106,7 +106,12 @@ PAGE_CACHE_KEY_VERSION = 3
 PAGE_CACHE_MAX_BODY_BYTES = 2 * 1024 * 1024
 
 _CACHE_KEY_PREFIX = "anon-page"
-_GENERATION_KEY = f"{_CACHE_KEY_PREFIX}:generation"
+# Control keys MUST sort alphabetically after every page entry key
+# (``anon-page:v<N>:...``): Django's ``DatabaseCache._cull()`` evicts the
+# lowest ``1/CULL_FREQUENCY`` of rows ordered by ``cache_key``, so a
+# generation key sorting before ``v`` is the very first row deleted on any
+# cull — instantly orphaning every remaining cached page.
+_GENERATION_KEY = f"{_CACHE_KEY_PREFIX}:zzz-generation"
 
 #: The cache table this module uses; the name is duplicated by the migration
 #: that creates it (core.migrations.0011) and pinned together by a test.
@@ -384,7 +389,7 @@ COUNT_FREE_VIEWS = frozenset(
     }
 )
 
-_COUNTS_CHANGED_KEY = f"{_CACHE_KEY_PREFIX}:counts-changed-at"
+_COUNTS_CHANGED_KEY = f"{_CACHE_KEY_PREFIX}:zzz-counts-changed-at"
 
 
 def _write_kind(sender: Any) -> str:
