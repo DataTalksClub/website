@@ -33,7 +33,6 @@ class CoreConfig(AppConfig):
         of whichever adapter happened to be imported first.
         """
 
-        from django.db import transaction
         from django.db.models.signals import post_delete, post_save
 
         from core import operational_settings, site_settings  # noqa: F401
@@ -43,10 +42,9 @@ class CoreConfig(AppConfig):
 
         install_relay_diagnostics()
 
-        def _handle_ttl_cache_write(sender: type, using: str = "default", **kwargs: object) -> None:
+        def _handle_ttl_cache_write(sender: type, **kwargs: object) -> None:
             del kwargs
-            if invalidate_ttl_caches_for_model(sender):
-                transaction.on_commit(lambda: invalidate_ttl_caches_for_model(sender), using=using)
+            invalidate_ttl_caches_for_model(sender)
 
         post_save.connect(
             _handle_ttl_cache_write,
