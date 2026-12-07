@@ -28,9 +28,8 @@ from courses.services.course_context import (
     remember_cohort,
     resolve_delivery_context,
 )
-from courses.models.project import Project, ProjectState
-from courses.services.attempt_flow import attempt_rows, learner_attempts
-from courses.templatetags.attempt_rail import ATTEMPT_STATUS_PILLS
+from courses.services.attempt_flow import LearnerAttempts, attempt_rows
+from courses.templatetags.attempt_rail import ATTEMPT_STATUS_PILLS, cohort_attempts_for_request
 from courses.services.course_rail import course_rail, lessons_of, rail_placement
 from courses.services.module_syllabus import module_syllabus
 from courses.services.registration_campaigns import family_registration
@@ -156,10 +155,30 @@ def _append_context(path: str, context_q: str) -> str:
     return f"{path}{context_q}" if context_q else path
 
 
+def _resolve_rail_placement(course: Course, module: SharedModule, panel: dict[str, object]):
+    """Resolve the module's rail placement without re-querying CohortSharedModule."""
+    delivery_cohort = panel["delivery_cohort"]
+    if (
+        delivery_cohort is not None
+        and getattr(delivery_cohort, "curriculum_format", None) == "shared"
+    ):
+        if not delivery_cohort.visible:
+            return None
+        for placement in panel["delivery_placements"]:
+            if placement.shared_module_id == module.pk:
+                placement.cohort = delivery_cohort
+                return placement
+        return None
+    return rail_placement(course, module, delivery_cohort)
+
+
 def shared_module_view(
     request: HttpRequest,
     course_slug: str,
     module_slug: str,
+    *,
+    course: Course | None = None,
+    module: SharedModule | None = None,
 ) -> HttpResponse:
     """One shared module of the course's one current curriculum.
 
@@ -169,16 +188,18 @@ def shared_module_view(
     is a real 404.
     """
 
-    course = _course_or_404(course_slug)
-    module = (
-        SharedModule.objects.filter(
-            curriculum__course=course,
-            slug=module_slug,
-            published=True,
+    if course is None:
+        course = _course_or_404(course_slug)
+    if module is None:
+        module = (
+            SharedModule.objects.filter(
+                curriculum__course=course,
+                slug=module_slug,
+                published=True,
+            )
+            .select_related("curriculum", "curriculum__course")
+            .first()
         )
-        .select_related("curriculum", "curriculum__course")
-        .first()
-    )
     if module is None:
         return _legacy_two_segment_fallback(request, course, module_slug)
 
@@ -200,7 +221,7 @@ def shared_module_view(
     next_module = (
         rail.modules[current.number] if current and current.number < len(rail.modules) else None
     )
-    placement = rail_placement(course, module, panel["delivery_cohort"])
+    placement = _resolve_rail_placement(course, module, panel)
     rail_cohort = placement.cohort if placement else None
     homework = placement.terminal_homework if placement else None
     homework_url = (
@@ -209,26 +230,38 @@ def shared_module_view(
         else ""
     )
     homework_state = (
-        learner_homework_state(request.user, homework)
+        learner_homework_state(
+            request.user,
+            homework,
+            course=rail_cohort,
+            enrollment=context.enrollment if rail_cohort == context.cohort else None,
+            enrollment_loaded=(rail_cohort == context.cohort),
+        )
         if homework is not None and request.user.is_authenticated
         else None
     )
     read_count = sum(1 for row in syllabus_lessons if row.is_read)
     project_rows = []
     if rail_cohort is not None:
-        projects = list(
-            Project.objects.filter(course=rail_cohort, shared_module=module)
-            .exclude(state=ProjectState.CLOSED.value)
-            .select_related("course__course", "criteria_set")
-            .order_by("submission_due_date", "pk")
-        )
-        if projects:
-            project_rows = attempt_rows(learner_attempts(request.user, rail_cohort, projects))
+        all_attempts = cohort_attempts_for_request(request, request.user, rail_cohort)
+        module_projects = [
+            project for project in all_attempts.projects if project.shared_module_id == module.pk
+        ]
+        if module_projects:
+            module_attempts = LearnerAttempts(
+                projects=module_projects,
+                submissions=all_attempts.submissions,
+                assigned=all_attempts.assigned,
+                phases=all_attempts.phases,
+            )
+            project_rows = attempt_rows(module_attempts)
             for row in project_rows:
                 row["pill"] = ATTEMPT_STATUS_PILLS.get(row["status_key"], "")
     canonical_path = reverse(
         "shared_module", kwargs={"course_slug": course.slug, "module_slug": module.slug}
     )
+    canonical_url = f"https://datatalks.club{canonical_path}"
+    request._resolved_canonical_url = canonical_url  # type: ignore[attr-defined]
     return render(
         request,
         "courses/shared_module.html",
@@ -255,7 +288,7 @@ def shared_module_view(
                 homework=homework,
                 homework_url=homework_url,
             ),
-            "canonical_url": f"https://datatalks.club{canonical_path}",
+            "canonical_url": canonical_url,
             **panel,
         },
     )
@@ -267,16 +300,17 @@ def shared_lesson_view(
     module_slug: str,
     lesson_slug: str,
 ) -> HttpResponse:
-    course = _course_or_404(course_slug)
     lesson = get_object_or_404(
         SharedLesson.objects.filter(
-            module__curriculum__course=course,
+            module__curriculum__course__slug=course_slug,
+            module__curriculum__course__visible=True,
             module__slug=module_slug,
             published=True,
         ).select_related("module", "module__curriculum", "module__curriculum__course"),
         slug=lesson_slug,
     )
     module = lesson.module
+    course = module.curriculum.course
     context = _apply_context(request, course)
     siblings = list(
         SharedLesson.objects.filter(module=module, published=True).order_by("position", "id")
@@ -303,7 +337,8 @@ def shared_lesson_view(
     placement = placement_by_module.get(module.pk)
     # The rail shows the reader's own cohort's homework, or the newest
     # cohort's when no delivery is resolved, exactly as the module page does.
-    shown = rail_placement(course, module, panel["delivery_cohort"])
+    shown = _resolve_rail_placement(course, module, panel)
+    rail_cohort = shown.cohort if shown else None
     rail_homework = shown.terminal_homework if shown else None
     module_path = reverse(
         "shared_module",
@@ -317,6 +352,8 @@ def shared_lesson_view(
             "lesson_slug": lesson.slug,
         },
     )
+    canonical_url = f"https://datatalks.club{canonical_path}"
+    request._resolved_canonical_url = canonical_url  # type: ignore[attr-defined]
     return render(
         request,
         "courses/shared_lesson.html",
@@ -337,14 +374,20 @@ def shared_lesson_view(
             ),
             "module_url": _append_context(module_path, panel["context_q"]),
             "terminal_homework": placement.terminal_homework if placement else None,
-            "rail_cohort": shown.cohort if shown else None,
+            "rail_cohort": rail_cohort,
             "rail_homework": rail_homework,
             "rail_homework_state": (
-                learner_homework_state(request.user, rail_homework)
+                learner_homework_state(
+                    request.user,
+                    rail_homework,
+                    course=rail_cohort,
+                    enrollment=context.enrollment if rail_cohort == context.cohort else None,
+                    enrollment_loaded=(rail_cohort == context.cohort),
+                )
                 if rail_homework is not None and request.user.is_authenticated
                 else None
             ),
-            "canonical_url": f"https://datatalks.club{canonical_path}",
+            "canonical_url": canonical_url,
             **panel,
         },
     )
@@ -362,18 +405,31 @@ def dispatch_two_segment_path(request: HttpRequest, course_slug: str, segment: s
     edition-slug shim calls in with no real cohort/module segment to check).
     """
 
+    module = (
+        SharedModule.objects.filter(
+            curriculum__course__slug=course_slug, slug=segment, published=True
+        )
+        .select_related("curriculum", "curriculum__course")
+        .first()
+    )
+    if module is not None:
+        course = module.curriculum.course
+        if not course.visible:
+            raise Http404(f"No visible course named {course_slug!r}.")
+        # The registry classifies the page rendered, not this dispatcher: a
+        # clean anonymous module is public; cohort pages stay private.
+        request.cache_view_override = "courses.views.shared_course.shared_module_view"  # type: ignore[attr-defined]
+        return shared_module_view(
+            request,
+            course_slug,
+            segment,
+            course=course,
+            module=module,
+        )
     course = Course.objects.filter(slug=course_slug).first()
     if course is None:
         return None
     if SharedCurriculum.objects.filter(course=course).exists():
-        module = SharedModule.objects.filter(
-            curriculum__course=course, slug=segment, published=True
-        ).first()
-        if module is not None:
-            # The registry classifies the page rendered, not this dispatcher: a
-            # clean anonymous module is public; cohort pages stay private.
-            request.cache_view_override = "courses.views.shared_course.shared_module_view"  # type: ignore[attr-defined]
-            return shared_module_view(request, course_slug, segment)
         cohort = Cohort.objects.filter(course=course, identifier=segment).first()
         if cohort is not None:
             from .course import _render_cohort_page

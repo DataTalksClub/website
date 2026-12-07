@@ -10,6 +10,7 @@ class CoursesConfig(AppConfig):
             announcement_jobs,
             application_digest_jobs,
             genmedia_approval,
+            leaderboard,
             registration_jobs,
             scoring_jobs,
         )

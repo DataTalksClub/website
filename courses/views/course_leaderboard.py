@@ -21,6 +21,7 @@ logger = logging.getLogger(__name__)
 
 def leaderboard_view(request, course_slug: str, cohort_identifier: str | int | None = None):
     course = get_cohort_or_404(course_slug, cohort_identifier)
+    request._resolved_cohort = course  # type: ignore[attr-defined]
     page_number = request.GET.get("page")
     context = leaderboard_context(course, request.user, page_number)
 
@@ -39,6 +40,7 @@ def leaderboard_score_breakdown_view(
         enrollment_id,
         cohort_identifier,
     )
+    request._resolved_cohort = enrollment.course  # type: ignore[attr-defined]
     context = leaderboard_score_breakdown_context(enrollment, request.user)
 
     response = render(
@@ -90,14 +92,19 @@ def leaderboard_enrollment(
     enrollment_id: int,
     cohort_identifier: str | int | None = None,
 ):
-    course = get_cohort_or_404(course_slug, cohort_identifier)
-    enrollments = Enrollment.objects.select_related("course", "student")
-    enrollment = get_object_or_404(
+    enrollments = Enrollment.objects.select_related("course__course", "student")
+    if cohort_identifier is None:
+        return get_object_or_404(
+            enrollments,
+            id=enrollment_id,
+            course__slug=course_slug,
+        )
+    return get_object_or_404(
         enrollments,
         id=enrollment_id,
-        course=course,
+        course__course__slug=course_slug,
+        course__identifier=str(cohort_identifier),
     )
-    return enrollment
 
 
 @login_required
@@ -112,6 +119,7 @@ def leaderboard_complaint_view(
         enrollment_id,
         cohort_identifier,
     )
+    request._resolved_cohort = enrollment.course  # type: ignore[attr-defined]
 
     if request.method == "POST":
         form = LeaderboardComplaintForm(request.POST)

@@ -99,29 +99,33 @@ def site_context(request: HttpRequest) -> dict[str, Any]:
     primary_navigation_groups, primary_navigation_loose = group_primary_navigation(
         primary_navigation, primary_navigation_current
     )
-    canonical_url = EXPLICIT_PUBLIC_CANONICALS.get(request.path)
+    canonical_url = getattr(
+        request, "_resolved_canonical_url", None
+    ) or EXPLICIT_PUBLIC_CANONICALS.get(request.path)
     if (
         canonical_url is None
         and resolver_match is not None
         and not resolver_match.namespace
         and resolver_match.url_name in PUBLIC_COURSE_COHORT_ROUTE_NAMES
     ):
-        course_slug = resolver_match.kwargs.get("course_slug")
-        cohort_identifier = resolver_match.kwargs.get("cohort_identifier")
-        if course_slug:
-            if cohort_identifier is None:
-                cohort = Cohort.objects.filter(slug=course_slug).first()
-            else:
-                cohort = (
-                    Cohort.objects.filter(
-                        course__slug=course_slug,
-                        identifier=cohort_identifier,
+        cohort = getattr(request, "_resolved_cohort", None)
+        if cohort is None:
+            course_slug = resolver_match.kwargs.get("course_slug")
+            cohort_identifier = resolver_match.kwargs.get("cohort_identifier")
+            if course_slug:
+                if cohort_identifier is None:
+                    cohort = Cohort.objects.filter(slug=course_slug).first()
+                else:
+                    cohort = (
+                        Cohort.objects.filter(
+                            course__slug=course_slug,
+                            identifier=cohort_identifier,
+                        )
+                        .select_related("course")
+                        .first()
                     )
-                    .select_related("course")
-                    .first()
-                )
-            if cohort is not None:
-                canonical_url = f"https://datatalks.club{cohort.canonical_url_path}"
+        if cohort is not None:
+            canonical_url = f"https://datatalks.club{cohort.canonical_url_path}"
     if (
         canonical_url is None
         and resolver_match is not None

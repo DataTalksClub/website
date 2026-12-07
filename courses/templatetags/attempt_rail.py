@@ -3,8 +3,13 @@
 from django import template
 
 from courses import coursework_badges
-from courses.models.project import Project, ProjectState
-from courses.services.attempt_flow import attempt_rows, attempt_steps, learner_attempts
+from courses.services.attempt_flow import (
+    LearnerAttempts,
+    attempt_rows,
+    attempt_steps,
+    cohort_projects,
+    learner_attempts,
+)
 
 register = template.Library()
 
@@ -20,6 +25,35 @@ ATTEMPT_STATUS_PILLS = {
     "not_submitted": coursework_badges.PAST,
     "closed": coursework_badges.PAST,
 }
+
+
+def cohort_attempts_for_request(request, user, cohort) -> LearnerAttempts:
+    """Load non-closed projects and learner attempts once per (request, cohort, user)."""
+    user_id = getattr(user, "pk", None) if getattr(user, "is_authenticated", False) else None
+    key = (cohort.pk, user_id)
+    cache_map = getattr(request, "_rail_cohort_attempts", None) if request is not None else None
+    if cache_map is not None and key in cache_map:
+        return cache_map[key]
+    attempts = learner_attempts(user, cohort, cohort_projects(cohort))
+    if request is not None:
+        if cache_map is None:
+            cache_map = {}
+            request._rail_cohort_attempts = cache_map  # type: ignore[attr-defined]
+        cache_map[key] = attempts
+    return attempts
+
+
+def _filter_attempts(attempts: LearnerAttempts, module, *, unplaced: bool) -> LearnerAttempts:
+    if unplaced:
+        projects = [p for p in attempts.projects if p.shared_module_id is None]
+    else:
+        projects = [p for p in attempts.projects if p.shared_module_id == module.pk]
+    return LearnerAttempts(
+        projects=projects,
+        submissions=attempts.submissions,
+        assigned=attempts.assigned,
+        phases=attempts.phases,
+    )
 
 
 @register.inclusion_tag("courses/_rail_attempts.html", takes_context=True)
@@ -38,16 +72,10 @@ def rail_attempts(context, module, cohort, unplaced=False):
     current_review_id = context.get("current_review_id")
     if cohort is None or (module is None and not unplaced):
         return {"rows": []}
-    placed = {"shared_module__isnull": True} if unplaced else {"shared_module": module}
-    projects = (
-        Project.objects.filter(course=cohort, **placed)
-        .exclude(state=ProjectState.CLOSED.value)
-        .select_related("course__course", "criteria_set")
-        .order_by("submission_due_date", "pk")
-    )
     request = context.get("request")
     user = getattr(request, "user", None)
-    attempts = learner_attempts(user, cohort, projects)
+    all_attempts = cohort_attempts_for_request(request, user, cohort)
+    attempts = _filter_attempts(all_attempts, module, unplaced=unplaced)
     rows = []
     for row in attempt_rows(attempts):
         project = row["project"]

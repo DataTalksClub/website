@@ -133,6 +133,7 @@ def homework_view(
     course = detail_objects.course
     homework = detail_objects.homework
     questions = detail_objects.questions
+    request._resolved_cohort = course  # type: ignore[attr-defined]
     user = request.user
 
     if request.method == "POST":
@@ -154,12 +155,22 @@ def homework_view(
     is_step_post = request.method == "POST" and "assignment_key" in request.POST
     # `?homework_view=classic` keeps the one-page form reachable for the
     # paths that still post it.
-    use_stepper = (
-        request.method == "GET"
-        and questions
-        and request.GET.get("homework_view") != "classic"
-        and stepper_shows_homework(user, homework)
-    ) or is_step_post
+    submission = None
+    submission_loaded = False
+    if request.method == "GET" and questions and request.GET.get("homework_view") != "classic":
+        if homework.state == HomeworkState.OPEN.value:
+            use_stepper = True
+        else:
+            submission = Submission.objects.filter(homework=homework, student=user).first()
+            submission_loaded = True
+            use_stepper = submission is not None or (
+                homework.state == HomeworkState.CLOSED.value
+                and HomeworkDraft.objects.filter(
+                    user=user, assignment_key=assignment_key(homework)
+                ).exists()
+            )
+    else:
+        use_stepper = is_step_post
     if use_stepper and not registration_wall_blocks_user(course, user):
         try:
             assignment = build_assignment(
@@ -167,8 +178,10 @@ def homework_view(
                 course=course,
                 homework=homework,
                 questions=questions,
+                submission=submission,
+                submission_loaded=submission_loaded,
             )
-            adapter = DtcHomeworkStepsAdapter(course, homework, questions)
+            adapter = DtcHomeworkStepsAdapter(course, homework, questions, wall_checked_clear=True)
             query_params = step_context_query_params(request, course)
             step_url_builder = lambda step: homework_step_url(course, homework, step)
             if (

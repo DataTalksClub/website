@@ -256,10 +256,24 @@ def build_state_assignment(*, course, homework, questions, submission, answers, 
     )
 
 
-def build_assignment(*, request, course, homework, questions):
+def build_assignment(
+    *,
+    request,
+    course,
+    homework,
+    questions,
+    submission=None,
+    submission_loaded: bool = False,
+):
     """Bind one server-resolved cohort assignment and its current options."""
-    submission = Submission.objects.filter(homework=homework, student=request.user).first()
+    if not submission_loaded:
+        submission = Submission.objects.filter(homework=homework, student=request.user).first()
     enrollment = Enrollment.objects.filter(student=request.user, course=course).first()
+    answers = (
+        list(Answer.objects.filter(submission=submission, question__homework=homework))
+        if submission
+        else []
+    )
     context = homework_detail_build_context_authenticated(
         type(
             "ContextData",
@@ -271,7 +285,8 @@ def build_assignment(*, request, course, homework, questions):
                 "submission": submission,
                 "enrollment": enrollment,
             },
-        )()
+        )(),
+        answers=answers,
     )
     context["stepper_integer_keys"] = [
         question_key(question)
@@ -290,11 +305,6 @@ def build_assignment(*, request, course, homework, questions):
     )
     lip_cap = learning_in_public_cap(homework, context["disable_learning_in_public"])
     context["learning_in_public_cap"] = lip_cap
-    answers = (
-        list(Answer.objects.filter(submission=submission, question__homework=homework))
-        if submission
-        else []
-    )
     state_assignment = build_state_assignment(
         course=course,
         homework=homework,
@@ -320,18 +330,32 @@ def build_assignment(*, request, course, homework, questions):
 
 
 class DtcHomeworkStepsAdapter:
-    def __init__(self, course, homework, questions):
+    def __init__(self, course, homework, questions, *, wall_checked_clear: bool = False):
         self.course = course
         self.homework = homework
         self.questions = questions
+        self.wall_checked_clear = wall_checked_clear
 
     def eligibility(self, request, assignment):
-        current = type(self.homework).objects.get(pk=self.homework.pk)
-        is_open = current.state == HomeworkState.OPEN.value
-        if registration_wall_blocks_user(current.course, request.user):
-            return Eligibility(
-                read=True, write=False, submit=False, reason="Registration approval is required."
+        if request.method == "GET":
+            current = self.homework
+            course = self.course
+        else:
+            current = (
+                type(self.homework)
+                .objects.select_related("course__course")
+                .get(pk=self.homework.pk)
             )
+            course = current.course
+        is_open = current.state == HomeworkState.OPEN.value
+        if not (request.method == "GET" and self.wall_checked_clear):
+            if registration_wall_blocks_user(course, request.user):
+                return Eligibility(
+                    read=True,
+                    write=False,
+                    submit=False,
+                    reason="Registration approval is required.",
+                )
         if current.state == HomeworkState.SCORED.value:
             reason = "This homework has been scored."
         elif not is_open:
@@ -341,7 +365,9 @@ class DtcHomeworkStepsAdapter:
         return Eligibility(read=True, write=is_open, submit=is_open, reason=reason)
 
     def submit(self, request, assignment, answers, final_fields):
-        current_homework = type(self.homework).objects.get(pk=self.homework.pk)
+        current_homework = (
+            type(self.homework).objects.select_related("course__course").get(pk=self.homework.pk)
+        )
         require_registration_approval(current_homework.course, request.user)
         if current_homework.state != HomeworkState.OPEN.value:
             raise ValidationError("This homework is not open for submissions.")

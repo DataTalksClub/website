@@ -65,9 +65,13 @@ def get_cohort_or_404(
     """
 
     if cohort_identifier is None:
-        return get_object_or_404(Cohort, slug=course_slug, **filters)
+        return get_object_or_404(
+            Cohort.objects.select_related("course"),
+            slug=course_slug,
+            **filters,
+        )
     return get_object_or_404(
-        Cohort,
+        Cohort.objects.select_related("course"),
         course__slug=course_slug,
         identifier=str(cohort_identifier),
         **filters,

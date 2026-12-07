@@ -38,7 +38,14 @@ def homework_state_pill(state) -> str:
     return HOMEWORK_STATE_PILLS.get(getattr(state, "value", ""), coursework_badges.PAST)
 
 
-def learner_homework_states(user, course, homeworks) -> dict:
+def learner_homework_states(
+    user,
+    course,
+    homeworks,
+    *,
+    enrollment=None,
+    enrollment_loaded: bool = False,
+) -> dict:
     """``{homework.pk: LearnerHomeworkState}`` for one learner in one cohort."""
 
     homeworks = [homework for homework in homeworks if homework.course_id == course.pk]
@@ -51,9 +58,11 @@ def learner_homework_states(user, course, homeworks) -> dict:
     for row in Submission.objects.filter(student=user, homework__in=homeworks).order_by("id"):
         submissions.setdefault(row.homework_id, row)
     answers_by_submission = defaultdict(list)
-    for answer in Answer.objects.filter(submission__in=list(submissions.values())):
-        answers_by_submission[answer.submission_id].append(answer)
-    enrollment = Enrollment.objects.filter(student=user, course=course).first()
+    if submissions:
+        for answer in Answer.objects.filter(submission__in=list(submissions.values())):
+            answers_by_submission[answer.submission_id].append(answer)
+    if not enrollment_loaded:
+        enrollment = Enrollment.objects.filter(student=user, course=course).first()
     disable_lip = learning_in_public_disabled(enrollment)
     drafts = {
         draft.assignment_key: draft
@@ -84,7 +93,21 @@ def learner_homework_states(user, course, homeworks) -> dict:
     return states
 
 
-def learner_homework_state(user, homework):
+def learner_homework_state(
+    user,
+    homework,
+    *,
+    course=None,
+    enrollment=None,
+    enrollment_loaded: bool = False,
+):
     """One learner's state for one homework, or None for an anonymous reader."""
 
-    return learner_homework_states(user, homework.course, [homework]).get(homework.pk)
+    target_course = course if course is not None else homework.course
+    return learner_homework_states(
+        user,
+        target_course,
+        [homework],
+        enrollment=enrollment,
+        enrollment_loaded=enrollment_loaded,
+    ).get(homework.pk)

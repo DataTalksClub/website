@@ -115,7 +115,11 @@ def homework_shared_module_placement(homework: Homework) -> CohortSharedModule |
 
     return (
         CohortSharedModule.objects.filter(terminal_homework=homework)
-        .select_related("shared_module")
+        .select_related(
+            "shared_module",
+            "shared_module__curriculum",
+            "shared_module__curriculum__course",
+        )
         .first()
     )
 
@@ -184,16 +188,18 @@ def homework_detail_build_context_not_authenticated(
 
 def submission_answer_map(
     submission: Submission | None,
+    answers: list[Answer] | None = None,
 ) -> dict[int, Answer]:
     if not submission:
         return {}
 
-    answers = Answer.objects.filter(
-        submission=submission
-    ).select_related("question")
+    if answers is None:
+        answers = list(
+            Answer.objects.filter(submission=submission).select_related("question")
+        )
     answer_map = {}
     for answer in answers:
-        answer_map[answer.question.id] = answer
+        answer_map[answer.question_id] = answer
     return answer_map
 
 
@@ -201,8 +207,10 @@ def question_answers_for_submission(
     homework: Homework,
     questions: list[Question],
     submission: Submission | None,
+    *,
+    answers: list[Answer] | None = None,
 ) -> list[tuple[Question, dict]]:
-    question_answers_map = submission_answer_map(submission)
+    question_answers_map = submission_answer_map(submission, answers=answers)
     question_answers = []
 
     for question in questions:
@@ -218,11 +226,16 @@ def question_answers_for_submission(
     return question_answers
 
 
-def homework_detail_build_context_authenticated(data) -> dict:
+def homework_detail_build_context_authenticated(
+    data,
+    *,
+    answers: list[Answer] | None = None,
+) -> dict:
     question_answers = question_answers_for_submission(
         data.homework,
         data.questions,
         data.submission,
+        answers=answers,
     )
     disable_learning_in_public = learning_in_public_disabled(
         data.enrollment
@@ -251,12 +264,13 @@ def homework_detail_objects(
 ):
     course = get_cohort_or_404(course_slug, cohort_identifier)
     homework = get_object_or_404(
-        Homework,
+        Homework.objects.select_related("terminal_module"),
         course=course,
         slug=homework_slug,
     )
-    questions = Question.objects.filter(homework=homework).order_by(
-        "id"
+    homework.course = course
+    questions = list(
+        Question.objects.filter(homework=homework).order_by("id")
     )
     return HomeworkDetailObjects(
         course=course,

@@ -82,3 +82,47 @@ def update_leaderboard(course):
     _invalidate_leaderboard_caches(course)
     duration = time() - started_at
     logger.info(f"Updated leaderboard in {duration:.2f} seconds")
+
+
+def _register_breakdown_cache_signals() -> None:
+    from django.db.models.signals import post_delete, post_save
+
+    from courses.models.homework import Homework
+    from courses.models.learner_profile import LearnerProfile
+    from courses.models.project import Project
+    from courses.views.course_leaderboard_breakdown import (
+        invalidate_enrollment_breakdown_cache,
+        invalidate_learner_profile_breakdown_cache,
+    )
+    from courses.views.course_leaderboard_data import invalidate_leaderboard_cache
+
+    def _on_submission_change(sender, instance, **kwargs):
+        invalidate_enrollment_breakdown_cache(instance.enrollment_id)
+
+    def _on_enrollment_change(sender, instance, **kwargs):
+        invalidate_enrollment_breakdown_cache(instance.pk)
+
+    def _on_course_item_change(sender, instance, **kwargs):
+        if instance.course_id:
+            invalidate_leaderboard_cache(instance.course_id)
+
+    def _on_profile_change(sender, instance, **kwargs):
+        invalidate_learner_profile_breakdown_cache(instance.user_id)
+
+    for model, handler, uid_prefix in (
+        (Submission, _on_submission_change, "leaderboard_breakdown_sub"),
+        (ProjectSubmission, _on_submission_change, "leaderboard_breakdown_projsub"),
+        (Enrollment, _on_enrollment_change, "leaderboard_breakdown_enr"),
+        (Homework, _on_course_item_change, "leaderboard_breakdown_hw"),
+        (Project, _on_course_item_change, "leaderboard_breakdown_proj"),
+        (LearnerProfile, _on_profile_change, "leaderboard_breakdown_prof"),
+    ):
+        post_save.connect(
+            handler, sender=model, weak=False, dispatch_uid=f"{uid_prefix}_save"
+        )
+        post_delete.connect(
+            handler, sender=model, weak=False, dispatch_uid=f"{uid_prefix}_delete"
+        )
+
+
+_register_breakdown_cache_signals()
