@@ -140,6 +140,20 @@ class MissingPageTests(TestCase):
                 self.assertEqual(response.json(), {"error": "Not found."})
                 self.assertIn("no-store", response["Cache-Control"])
 
+    def test_fast_404_is_byte_identical_to_full_context_404(self) -> None:
+        from django.contrib.auth.models import AnonymousUser
+        from django.shortcuts import render
+        from django.test import RequestFactory
+
+        from core.views import page_not_found
+
+        req = RequestFactory().get("/definitely-missing-404-parity")
+        req.user = AnonymousUser()
+        req.session = {}  # type: ignore[assignment]
+        full_response = render(req, "404.html", status=404)
+        fast_response = page_not_found(req)
+        self.assertEqual(fast_response.content, full_response.content)
+
     def test_legacy_unmatched_paths_301_to_canonical_destinations(self) -> None:
         expected = {
             "/academy": "/academy/",

@@ -20,6 +20,8 @@ from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_safe
 
+from accounts.account_entry import AccountEntry
+from accounts.navigation import login_url_for_path, safe_next_path
 from content import catalogue
 from content.article_faq import render_article_faq_answer
 from content.docs_reader import DOCS_ROOT_PATH, docs_page
@@ -29,6 +31,7 @@ from content.podcast_content import ordered_podcasts
 from content.podcast_hub import hub_episode
 from content.tour_content import homepage_tour_page, tour_page
 from core.cache_policy import PUBLIC_SHORT_CACHE_CONTROL
+from core.configuration import InvalidOperationalSetting
 from core.home_content import (
     article_dateline,
     course_band,
@@ -39,6 +42,7 @@ from core.home_content import (
 )
 from core.navigation import group_primary_navigation, public_primary_navigation
 from core.newsletter import subscribe_to_newsletter
+from core.site_settings import public_announcement
 from core.sponsors import public_home_sponsors, public_sponsors, public_supporter_history
 from courses.services.member_home import build_member_home_context
 from courses.services.testimonials import homepage_testimonials, tour_testimonials
@@ -571,6 +575,10 @@ def page_not_found(request: HttpRequest, exception: Exception | None = None) -> 
         primary_navigation = public_primary_navigation()
     except DatabaseError:
         primary_navigation = ()
+    try:
+        site_announcement = public_announcement()
+    except (DatabaseError, InvalidOperationalSetting):
+        site_announcement = None
     primary_navigation_groups, primary_navigation_loose = group_primary_navigation(
         primary_navigation, ""
     )
@@ -587,6 +595,9 @@ def page_not_found(request: HttpRequest, exception: Exception | None = None) -> 
         "primary_navigation": primary_navigation,
         "primary_navigation_groups": primary_navigation_groups,
         "primary_navigation_loose": primary_navigation_loose,
+        "site_announcement": site_announcement,
+        "account_login_url": login_url_for_path(safe_next_path(request)),
+        "account_entry": AccountEntry(request),
     }
     body = render_to_string("404.html", context)
     response = HttpResponse(body, status=404, content_type="text/html; charset=utf-8")

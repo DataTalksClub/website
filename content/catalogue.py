@@ -659,20 +659,25 @@ def person(slug: str) -> Record | None:
     return people_by_slug().get(slug)
 
 
+_people_by_slug_cache: tuple[tuple[Record, ...], dict[str, Record]] | None = None
+_people_by_path_cache: tuple[tuple[Record, ...], dict[str, Record]] | None = None
+
+
 def people_by_slug() -> dict[str, Record]:
     """Profiles indexed by the source key a credit names them with.
 
-    A credit is resolved once per name drawn on a page, so both indexes are
-    built once per request via ``core.request_cache`` rather than rebuilt on
-    every ``person_chip`` template filter call.
+    Cached across requests on the ``people()`` tuple identity so repeated
+    lookups across requests do not rebuild the full dict.
     """
 
-    from core.request_cache import memoized
-
-    return memoized(
-        "content.catalogue.people_by_slug",
-        lambda: {person["slug"]: person for person in people() if "slug" in person},
-    )
+    global _people_by_slug_cache
+    records = people()
+    cached = _people_by_slug_cache
+    if cached is not None and cached[0] is records:
+        return cached[1]
+    index = {person["slug"]: person for person in records if "slug" in person}
+    _people_by_slug_cache = (records, index)
+    return index
 
 
 def person_paths_by_slug() -> dict[str, str]:
@@ -829,12 +834,14 @@ def people_by_path() -> dict[str, Record]:
     source key, so its profile link is the second way home.
     """
 
-    from core.request_cache import memoized
-
-    return memoized(
-        "content.catalogue.people_by_path",
-        lambda: {person["public_path"]: person for person in people() if "public_path" in person},
-    )
+    global _people_by_path_cache
+    records = people()
+    cached = _people_by_path_cache
+    if cached is not None and cached[0] is records:
+        return cached[1]
+    index = {person["public_path"]: person for person in records if "public_path" in person}
+    _people_by_path_cache = (records, index)
+    return index
 
 
 def podcasts() -> tuple[Record, ...]:

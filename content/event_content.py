@@ -79,21 +79,47 @@ class EventDateGroup:
     year: str = ""
 
 
+_event_groups_cache: (
+    tuple[tuple[dict[str, Any], ...], date, datetime | None, EventGroups] | None
+) = None
+_event_groups_by_path_cache: tuple[EventGroups, dict[str, dict[str, Any]]] | None = None
+
+
+def _cached_grouped_now() -> EventGroups:
+    global _event_groups_cache
+    records = published_event_records()
+    current = timezone.now()
+    if timezone.is_naive(current):
+        current = timezone.make_aware(current)
+    local_day = current.astimezone(SITE_TIMEZONE).date()
+    cached = _event_groups_cache
+    if (
+        cached is not None
+        and cached[0] is records
+        and cached[1] == local_day
+        and (cached[2] is None or current < cached[2])
+    ):
+        return cached[3]
+    groups = _grouped(current, records=records)
+    next_start = groups.upcoming[0]["starts_at_value"] if groups.upcoming else None
+    _event_groups_cache = (records, local_day, next_start, groups)
+    return groups
+
+
 def event_groups(now: datetime | None = None) -> EventGroups:
     """Split the published events into what is coming and what has happened.
 
-    With no explicit ``now`` the grouping is memoized for the request: the
-    homepage, the hubs, the detail pages and the member home all group the
-    same published set, and regrouping it per caller only re-spent the same
-    read.  The frozen clock also keeps one request's surfaces consistent with
-    each other.  An explicit ``now`` (tests pinning the boundary) always
-    groups live.
+    With no explicit ``now`` the grouping is cached across requests on the
+    ``published_event_records()`` tuple identity, the Europe/Berlin calendar
+    date, and the next upcoming event start boundary (plus memoized within the
+    request so one request's surfaces share a frozen clock).  An explicit
+    ``now`` (tests pinning the boundary) always groups live.
     """
 
     if now is None:
         from core.request_cache import memoized
 
-        return memoized("content.event_content.event_groups", lambda: _grouped(None))
+        return memoized("content.event_content.event_groups", _cached_grouped_now)
     return _grouped(now)
 
 
@@ -145,14 +171,16 @@ def _soonest_first(events: list[dict[str, Any]]) -> None:
     events.sort(key=lambda item: item["starts_at_value"])
 
 
-def _grouped(now: datetime | None) -> EventGroups:
+def _grouped(
+    now: datetime | None, *, records: tuple[dict[str, Any], ...] | None = None
+) -> EventGroups:
 
     current = now or timezone.now()
     if timezone.is_naive(current):
         current = timezone.make_aware(current)
     upcoming: list[dict[str, Any]] = []
     recent: list[dict[str, Any]] = []
-    for raw in published_event_records():
+    for raw in published_event_records() if records is None else records:
         event = _decorated(raw, current)
         (recent if event["has_started"] else upcoming).append(event)
 
@@ -195,27 +223,27 @@ def event_groups_by_path() -> dict[str, dict[str, Any]]:
     wiki topic reading) resolve event paths in memory with zero extra queries.
     """
 
-    from core.request_cache import memoized
-
-    def build() -> dict[str, dict[str, Any]]:
-        groups = event_groups()
-        index: dict[str, dict[str, Any]] = {}
-        for event in (*groups.upcoming, *groups.recent):
-            public_path = event.get("public_path")
-            if isinstance(public_path, str) and public_path:
-                index[public_path] = event
-                parts = public_path.split("/")
-                if len(parts) >= 3 and parts[1] == "events" and parts[2]:
-                    index.setdefault(f"id:{parts[2]}", event)
-            identity_id = event.get("identity_id")
-            slug = event.get("slug")
-            if identity_id:
-                index.setdefault(f"id:{identity_id}", event)
-                if slug:
-                    index[f"/events/{identity_id}/{slug}"] = event
-        return index
-
-    return memoized("content.event_content.event_groups_by_path", build)
+    global _event_groups_by_path_cache
+    groups = event_groups()
+    cached = _event_groups_by_path_cache
+    if cached is not None and cached[0] is groups:
+        return cached[1]
+    index: dict[str, dict[str, Any]] = {}
+    for event in (*groups.upcoming, *groups.recent):
+        public_path = event.get("public_path")
+        if isinstance(public_path, str) and public_path:
+            index[public_path] = event
+            parts = public_path.split("/")
+            if len(parts) >= 3 and parts[1] == "events" and parts[2]:
+                index.setdefault(f"id:{parts[2]}", event)
+        identity_id = event.get("identity_id")
+        slug = event.get("slug")
+        if identity_id:
+            index.setdefault(f"id:{identity_id}", event)
+            if slug:
+                index[f"/events/{identity_id}/{slug}"] = event
+    _event_groups_by_path_cache = (groups, index)
+    return index
 
 
 def resolve_event_by_path(

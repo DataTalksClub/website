@@ -1,3 +1,4 @@
+{% load podcast %}
 {% comment %}
   Episodes as the /podcast timeline: the rail carries each episode's date and
   "S22 · Episode 4", the shared episode card (`_podcast_episode_card.html`)
@@ -28,7 +29,7 @@
         </p>
         <span class="event-day-dot" aria-hidden="true"></span>
         <div class="event-day-cards">
-          {% include "public/_podcast_episode_card.html" with item=item on_rail=True only %}
+          {% podcast_episode_card item on_rail=True %}
         </div>
       </section>
     {% endwith %}
