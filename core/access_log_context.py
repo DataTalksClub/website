@@ -17,6 +17,20 @@ header, cookie value or user id reaches the log.
 
 Requests answered before this middleware runs (static files, health probes,
 apex redirects) log ``-`` for both.
+
+Two further labels serve the response-time report (t4291u), which splits real
+latency into logged-in vs anonymous:
+
+``route``:
+    the URL *template* (``/courses/<slug:slug>/``), never the concrete path, so
+    per-request values (slugs, tokens) cannot reach the label and cardinality
+    stays bounded.  ``unmatched`` for a 404 with no route.  Static files are
+    answered by WhiteNoise before Django; the logger labels them
+    ``/static/*`` (``core.gunicorn_logging``).
+``authenticated``:
+    ``true`` when the request resolved to an authenticated user, else ``false``.
+    For requests that never reach this middleware (static files) the logger
+    falls back to the presence of a session cookie, as no user is resolved.
 """
 
 from __future__ import annotations
@@ -25,9 +39,27 @@ from typing import Any
 
 from django.conf import settings
 from django.http import HttpRequest, HttpResponse
+from django.urls import Resolver404, resolve
 
 AUTH_ENVIRON_KEY = "dtc.auth"
 PAGE_CACHE_ENVIRON_KEY = "dtc.pcache"
+ROUTE_ENVIRON_KEY = "dtc.route"
+AUTHENTICATED_ENVIRON_KEY = "dtc.authenticated"
+UNMATCHED_ROUTE = "unmatched"
+
+
+def route_template(request: HttpRequest) -> str:
+    """The matched URL pattern, with a leading slash; no concrete values."""
+
+    match = getattr(request, "resolver_match", None)
+    if match is None:
+        # A page-cache hit answers before URL resolution; resolve for the label.
+        try:
+            match = resolve(request.path_info)
+        except Resolver404:
+            return UNMATCHED_ROUTE
+    route = getattr(match, "route", "") or ""
+    return "/" + route.lstrip("/") if route else UNMATCHED_ROUTE
 
 
 def viewer_class(request: HttpRequest) -> str:
@@ -51,7 +83,13 @@ class AccessLogContextMiddleware:
     def __call__(self, request: HttpRequest) -> HttpResponse:
         response = self.get_response(request)
         try:
-            request.META[AUTH_ENVIRON_KEY] = viewer_class(request)
+            viewer = viewer_class(request)
         except Exception:  # Logging context must never fail a response.
-            request.META[AUTH_ENVIRON_KEY] = "unknown"
+            viewer = "unknown"
+        request.META[AUTH_ENVIRON_KEY] = viewer
+        request.META[AUTHENTICATED_ENVIRON_KEY] = "true" if viewer == "user" else "false"
+        try:
+            request.META[ROUTE_ENVIRON_KEY] = route_template(request)
+        except Exception:
+            request.META[ROUTE_ENVIRON_KEY] = UNMATCHED_ROUTE
         return response

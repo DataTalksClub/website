@@ -4,7 +4,7 @@
 # Source: gunicorn access log of the Coolify "website-production-rolling-web"
 # containers, shipped by Vector into VictoriaLogs on contabo-a (127.0.0.1:9428,
 # ~2 weeks retention).  Static files (/static/*) are excluded.  Lines written
-# since 7 Dec 2026 carry auth=user|session|anon|- and pcache=hit|miss|bypass|-
+# since 7 Dec 2026 carry auth=user|session|anon|-, authenticated=true|false, route, duration_ms and pcache=hit|miss|bypass|-
 # (core/access_log_context.py); older lines have neither.
 #
 # Usage, from any box with SSH to contabo-a:
@@ -27,10 +27,12 @@ case "$MODE" in
 | stats by (_time:1h) count() requests, quantile(0.5, ms) p50_ms, quantile(0.95, ms) p95_ms, quantile(0.99, ms) p99_ms
 | sort by (_time)" ;;
   auth)
+    # authenticated=true|false exists on lines written since the t4291u deploy;
+    # older lines (auth= only) fall into authenticated="" .
     Q="_time:${WINDOW:-24h} $BASE
-| extract 'auth=<auth> pcache=<pcache>'
-| stats by (_time:1h, auth) count() requests, quantile(0.5, ms) p50_ms, quantile(0.95, ms) p95_ms, quantile(0.99, ms) p99_ms
-| sort by (_time, auth)" ;;
+| extract 'authenticated=<authenticated>'
+| stats by (_time:1h, authenticated) count() requests, quantile(0.5, ms) p50_ms, quantile(0.95, ms) p95_ms, quantile(0.99, ms) p99_ms
+| sort by (_time, authenticated)" ;;
   paths)
     Q="_time:${WINDOW:-1h} $BASE
 | stats by (method, path) count() requests, sum(ms) total_ms, quantile(0.5, ms) p50_ms, quantile(0.95, ms) p95_ms
