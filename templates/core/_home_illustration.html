@@ -15,6 +15,13 @@ on the page rather than appearing as a light-mode cutout or a dark rectangle.
 
 Decorative only — the surrounding copy carries the meaning — so every image has an
 empty alt attribute.
+
+Loading: the files are 220-600 KB each and every slot has two of them, so eager
+loading cost ~2.8 MB on a first visit.  Only the hero's light image (the default
+theme's largest above-the-fold paint) loads eagerly; every other image is lazy.
+A lazy image hidden with display:none (the inactive theme) is never fetched, and
+a lazy image in or near the viewport is fetched as soon as layout places it, so
+nothing on screen changes.
 {% endcomment %}
 {% if variant == "hero" %}
   {% static "core/illustrations/home-hero.webp" as doodle_src %}
@@ -35,13 +42,13 @@ empty alt attribute.
     src="{{ doodle_src }}"
     alt=""
     decoding="async"
-    loading="eager"
+    loading="{% if variant == "hero" %}eager{% else %}lazy{% endif %}"
   >
   <img
     class="doodle doodle-dark doodle-{{ variant }}"
     src="{{ doodle_dark_src }}"
     alt=""
     decoding="async"
-    loading="eager"
+    loading="lazy"
   >
 </span>

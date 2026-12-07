@@ -250,6 +250,60 @@ class AnonymousPageCacheTests(TestCase):
         after = self.client.get("/sponsors")
         self.assertEqual(after.headers.get("X-Page-Cache"), "HIT")
 
+    def test_every_cache_exclusion_label_names_a_real_app_or_model(self) -> None:
+        # A label that matches nothing is silently ignored and lets write
+        # churn back in (7 Dec 2026: "community_base.jobintent" instead of
+        # "cb_jobs.jobintent" orphaned every stored page every few seconds).
+        from django.apps import apps
+
+        from core.page_cache import (
+            _COUNT_ONLY_CACHE_MODELS,
+            _NON_PUBLIC_CACHE_APPS,
+            _NON_PUBLIC_CACHE_MODELS,
+        )
+
+        app_labels = {config.label for config in apps.get_app_configs()}
+        model_labels = {model._meta.label_lower for model in apps.get_models()}
+        self.assertEqual(set(_NON_PUBLIC_CACHE_APPS) - app_labels, set())
+        self.assertEqual(set(_NON_PUBLIC_CACHE_MODELS) - model_labels, set())
+        self.assertEqual(set(_COUNT_ONLY_CACHE_MODELS) - model_labels, set())
+
+    def test_background_job_writes_do_not_invalidate_anonymous_page_cache(self) -> None:
+        from django.apps import apps
+
+        from core.page_cache import _handle_model_write
+
+        self._miss_then_hit("/sponsors")
+        generation_before = cache_generation()
+        with self.captureOnCommitCallbacks(execute=True):
+            for label in ("cb_jobs.jobintent", "cb_mail.emaildelivery"):
+                _handle_model_write(sender=apps.get_model(label))
+        self.assertEqual(cache_generation(), generation_before)
+        self.assertEqual(self.client.get("/sponsors").headers.get("X-Page-Cache"), "HIT")
+
+    def test_count_only_writes_refresh_pages_after_the_freshness_floor(self) -> None:
+        from unittest import mock
+
+        from django.apps import apps
+
+        from core import page_cache
+
+        self._miss_then_hit("/sponsors")
+        generation_before = cache_generation()
+        with self.captureOnCommitCallbacks(execute=True):
+            page_cache._handle_model_write(sender=apps.get_model("events.eventregistration"))
+        # A count write never bumps the generation, so a burst of registrations
+        # cannot orphan every stored page at once ...
+        self.assertEqual(cache_generation(), generation_before)
+        # ... a page younger than the floor keeps serving ...
+        self.assertEqual(self.client.get("/sponsors").headers.get("X-Page-Cache"), "HIT")
+        # ... and once it is older than the floor, the next read re-renders.
+        later = page_cache.time.time() + page_cache.COUNT_FRESHNESS_SECONDS + 1
+        with mock.patch.object(page_cache.time, "time", return_value=later):
+            refreshed = self.client.get("/sponsors")
+            self.assertNotIn("X-Page-Cache", refreshed.headers)
+            self.assertEqual(self.client.get("/sponsors").headers.get("X-Page-Cache"), "HIT")
+
     def test_a_new_release_never_serves_the_previous_release_pages(self) -> None:
         # A deploy writes nothing to the database, so the generation never
         # bumps; the release identity in the key is what keeps the new code

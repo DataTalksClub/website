@@ -217,6 +217,9 @@ MIDDLEWARE = [
     "core.middleware.ReadinessProbeCommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    # Labels the viewer class (user/session/anon) for the access log; outside
+    # the page cache so cached hits are labelled too.
+    "core.access_log_context.AccessLogContextMiddleware",
     # Anonymous-only full-page cache for public GETs.  It sits inside the
     # authentication middleware (so request.user is resolved and credentialed
     # requests bypass) and inside ResponsePolicyMiddleware (so the outer

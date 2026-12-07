@@ -32,8 +32,9 @@ The backend is deliberately the shared database cache
 gunicorn recycles workers (``max_requests``), and a process-local cache
 turned every recycle into a fresh cold render of whichever page each new
 worker was first asked for — measured at 0.9-2.9 s per render and the
-dominant part of real-traffic p95.  A hit now costs two indexed reads of the
-cache table (generation token, then the page entry) and no template render;
+dominant part of real-traffic p95.  A hit now costs one indexed read of the cache
+table (page entry, generation token and count mark in one query) and no
+template render;
 the read path fails open to a normal render on any backend error.
 
 The invalidation receiver is intentionally global (``post_save`` /
@@ -66,6 +67,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import time
 import uuid
 from typing import Any
 
@@ -219,6 +221,12 @@ def invalidate_anonymous_page_cache() -> None:
 #: state and never change the bytes of an anonymous public page. Skipping them
 #: stops login/signup/registration bursts (e.g. newsletter click spikes) from
 #: churning the anonymous page cache on every write.
+#:
+#: Every entry must be a real installed app label (``AppConfig.label``, not the
+#: Python package path): community-base apps register as ``cb_jobs``,
+#: ``cb_mail`` and so on.  A misspelled label is silently ignored and lets the
+#: churn back in, so ``core.tests.test_anonymous_page_cache`` pins every entry
+#: against the app registry.
 _NON_PUBLIC_CACHE_APPS = frozenset(
     {
         "sessions",
@@ -232,37 +240,82 @@ _NON_PUBLIC_CACHE_APPS = frozenset(
         "event_qna",
         "slack_access",
         "surveys",
+        # Durable job intents: every queued, leased, retried and finished job
+        # writes here (measured ~13 writes/min on prod on 7 Dec 2026, enough
+        # on its own to orphan every stored page every few seconds).
+        "cb_jobs",
+        # Mail delivery bookkeeping (deliveries, unsubscribes, callbacks).
+        "cb_mail",
+        "cb_device_login",
+        "cb_api",
     }
 )
 
 #: Specific per-user / operational models inside mixed apps whose writes never
-#: alter anonymous public pages.
+#: alter anonymous public pages (``label_lower``; pinned against the registry
+#: by the same test as the app list).
 _NON_PUBLIC_CACHE_MODELS = frozenset(
     {
+        "core.auditevent",
         "courses.enrollment",
         "courses.submission",
         "courses.projectsubmission",
-        "courses.review",
         "courses.unitreadstate",
-        "courses.registration",
-        "courses.registrationconfirmation",
+        "courses.sharedlessonreadstate",
+        "courses.pendingcourseregistration",
+        "courses.cmphistoryimportprogress",
         "courses.wrappedshare",
         "courses.leaderboardcomplaint",
-        "community_base.maildelivery",
-        "community_base.jobintent",
-        "community_base.auditlog",
-        "community_base.devicelogin",
+        "cb_curriculum.unitprogress",
+        "events.eventintegrationattempt",
     }
 )
 
+#: Models whose writes only move a public *count* (registered learners on the
+#: course list and course pages, registered attendees on the home page and the
+#: events timeline).  They must still reach anonymous readers, but bumping the
+#: generation on each of them turns a registration spike -- exactly when the
+#: site is busiest -- into a cold render of every page.  Instead such a write
+#: records when counts last changed, and a stored page older than that is
+#: re-rendered once it is at least ``COUNT_FRESHNESS_SECONDS`` old.  The edge
+#: already serves these pages for up to 60 seconds, so a count can lag by at
+#: most that same order of time; content, course, event and settings writes
+#: still invalidate immediately.
+_COUNT_ONLY_CACHE_MODELS = frozenset(
+    {
+        "courses.courseregistration",
+        "cb_coursework.courseregistration",
+        "events.eventregistration",
+        "events.seriesregistration",
+    }
+)
 
-def _model_affects_public_pages(sender: Any) -> bool:
+#: Minimum age before a page that predates a count-only write is re-rendered.
+COUNT_FRESHNESS_SECONDS = 30
+
+_COUNTS_CHANGED_KEY = f"{_CACHE_KEY_PREFIX}:counts-changed-at"
+
+
+def _write_kind(sender: Any) -> str:
+    """``"private"``, ``"count"`` or ``"content"`` for a model write."""
+
     meta = getattr(sender, "_meta", None)
     if meta is None:
-        return True
-    if meta.app_label in _NON_PUBLIC_CACHE_APPS:
-        return False
-    return meta.label_lower not in _NON_PUBLIC_CACHE_MODELS
+        return "content"
+    if meta.app_label in _NON_PUBLIC_CACHE_APPS or meta.label_lower in _NON_PUBLIC_CACHE_MODELS:
+        return "private"
+    if meta.label_lower in _COUNT_ONLY_CACHE_MODELS:
+        return "count"
+    return "content"
+
+
+def mark_public_counts_changed() -> None:
+    """Record that a public count moved; see ``_COUNT_ONLY_CACHE_MODELS``."""
+
+    try:
+        _backend().set(_COUNTS_CHANGED_KEY, time.time(), _GENERATION_TTL_SECONDS)
+    except Exception:  # A cache backend outage must never fail the writer.
+        logger.warning("anonymous page cache count mark failed", exc_info=True)
 
 
 def _handle_model_write(sender: Any = None, **kwargs: Any) -> None:
@@ -276,11 +329,15 @@ def _handle_model_write(sender: Any = None, **kwargs: Any) -> None:
     """
 
     del kwargs
-    if not _enabled() or not _model_affects_public_pages(sender):
+    if not _enabled():
+        return
+    kind = _write_kind(sender)
+    if kind == "private":
         return
     from django.db import transaction
 
-    transaction.get_connection().on_commit(invalidate_anonymous_page_cache)
+    callback = mark_public_counts_changed if kind == "count" else invalidate_anonymous_page_cache
+    transaction.get_connection().on_commit(callback)
 
 
 def _resolved_view_path(request: HttpRequest) -> str | None:
@@ -410,6 +467,7 @@ def store_response(key: str, response: HttpResponse) -> None:
         return
     entry = {
         "generation": generation,
+        "stored_at": time.time(),
         "status": response.status_code,
         "body": bytes(response.content),
         "content_type": response.get("Content-Type", "text/html; charset=utf-8"),
@@ -426,15 +484,20 @@ def cached_response(key: str) -> HttpResponse | None:
     """Rebuild a stored anonymous page, or ``None`` on a miss or outage."""
 
     try:
-        entry = _backend().get(key)
+        # One round trip for the entry, the generation and the count mark.
+        found = _backend().get_many([key, _GENERATION_KEY, _COUNTS_CHANGED_KEY])
     except Exception:  # A cache backend outage renders normally.
         logger.warning("anonymous page cache lookup failed", exc_info=True)
         return None
+    entry = found.get(key)
     if not isinstance(entry, dict):
         return None
     # An entry written before the latest generation bump (a committed write
     # anywhere) is stale by construction and must re-render.
-    if entry.get("generation") != cache_generation():
+    generation = found.get(_GENERATION_KEY) or cache_generation()
+    if entry.get("generation") != generation:
+        return None
+    if _counts_are_stale(entry, found.get(_COUNTS_CHANGED_KEY)):
         return None
     try:
         body = entry["body"]
@@ -455,6 +518,17 @@ def cached_response(key: str) -> HttpResponse | None:
     return response
 
 
+def _counts_are_stale(entry: dict[str, Any], counts_changed_at: Any) -> bool:
+    """Whether a count moved after this page was stored and the page is old enough."""
+
+    if not isinstance(counts_changed_at, (int, float)):
+        return False
+    stored_at = entry.get("stored_at")
+    if not isinstance(stored_at, (int, float)):
+        return True
+    return stored_at < counts_changed_at and time.time() - stored_at >= COUNT_FRESHNESS_SECONDS
+
+
 class AnonymousPageCacheMiddleware:
     """Serve and store anonymous public pages around the view.
 
@@ -471,12 +545,17 @@ class AnonymousPageCacheMiddleware:
         self.get_response = get_response
 
     def __call__(self, request: HttpRequest) -> HttpResponse:
+        from core.access_log_context import PAGE_CACHE_ENVIRON_KEY
+
         key = lookup_key(request)
         if key is None:
+            request.META[PAGE_CACHE_ENVIRON_KEY] = "bypass"
             return self.get_response(request)
         hit = cached_response(key)
         if hit is not None:
+            request.META[PAGE_CACHE_ENVIRON_KEY] = "hit"
             return hit
+        request.META[PAGE_CACHE_ENVIRON_KEY] = "miss"
         response = self.get_response(request)
         # The request was anonymous at lookup and Django does not
         # authenticate mid-view for these routes; re-checking here would only

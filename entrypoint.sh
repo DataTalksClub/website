@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-GUNICORN_ACCESS_LOG_FORMAT='%(t)s "%(m)s %(U)s %(H)s" %(s)s %(b)s %(D)s request_id="%({x-request-id}o)s" correlation_id="%({x-correlation-id}o)s"'
+GUNICORN_ACCESS_LOG_FORMAT='%(t)s "%(m)s %(U)s %(H)s" %(s)s %(b)s %(D)s request_id="%({x-request-id}o)s" correlation_id="%({x-correlation-id}o)s" auth=%({dtc.auth}e)s pcache=%({dtc.pcache}e)s'
 # The format above already excludes the query string, the client address and every
 # header. Relay's recipient links put an opaque per-recipient token in the path
 # instead, so the logger class redacts that one segment before it is written.

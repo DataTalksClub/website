@@ -7,7 +7,8 @@ from pathlib import Path
 
 GUNICORN_ACCESS_LOG_FORMAT = (
     '%(t)s "%(m)s %(U)s %(H)s" %(s)s %(b)s %(D)s '
-    'request_id="%({x-request-id}o)s" correlation_id="%({x-correlation-id}o)s"'
+    'request_id="%({x-request-id}o)s" correlation_id="%({x-correlation-id}o)s" '
+    "auth=%({dtc.auth}e)s pcache=%({dtc.pcache}e)s"
 )
 # The format keeps the request path, and Relay's recipient links carry an opaque
 # per-recipient token in the path.  The logger class below redacts that segment,

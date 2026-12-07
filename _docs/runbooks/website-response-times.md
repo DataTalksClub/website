@@ -1,0 +1,36 @@
+# Website response times (real traffic)
+
+Where the production latency record lives and how to query it.
+
+## Source
+
+- Gunicorn access log of the Coolify `website-production-rolling-web` containers
+  (both replicas), shipped by Vector into **VictoriaLogs on contabo-a**,
+  `http://127.0.0.1:9428` (~2 weeks of retention, oldest line 23 Nov 2026).
+- Line format (`entrypoint.sh`, pinned by `core/source_policy.py`):
+
+  ```
+  [time] "GET /path HTTP/1.1" status bytes duration_us request_id="…" correlation_id="…" auth=user pcache=hit
+  ```
+
+  - `duration_us`: gunicorn request time in microseconds (origin time, not CloudFront).
+  - `auth` (since 7 Dec 2026, `core/access_log_context.py`): `user` = authenticated,
+    `session` = session/CSRF cookie but no user, `anon` = neither, `-` = answered
+    before Django's middleware (static files, apex redirects).
+  - `pcache`: anonymous page cache outcome, `hit` / `miss` / `bypass`, or `-`.
+- No cookie value, header or user id is logged.
+- Traefik access lines (`message:traefik_access`, `duration_ns`, `request_path`) sit
+  in the same store under `container_name:coolify-proxy`. They have no auth flag.
+
+## Queries
+
+`scripts/ops/response_times.sh` holds the LogsQL. Run it from any box with SSH to
+contabo-a (measure from Hetzner, not the Grok box):
+
+```sh
+ssh contabo-a 'bash -s' < scripts/ops/response_times.sh hourly 24h   # p50/p95/p99 + count per hour
+ssh contabo-a 'bash -s' < scripts/ops/response_times.sh auth 24h     # same, split by auth
+ssh contabo-a 'bash -s' < scripts/ops/response_times.sh paths 1h     # 25 paths with most server time
+```
+
+An hourly report can call the `hourly` and `auth` modes with window `1h`.
