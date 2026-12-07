@@ -405,7 +405,7 @@ class EpisodeGraphPageTests(TestCase):
         self.assertEqual(response.context["episode_graph"].unique_neighbors, len(neighbours))
         self.assertNotContains(response, "All related connections")
         self.assertNotContains(response, "· weight")
-        self.assertEqual(response.headers["Cache-Control"], "max-age=0, must-revalidate")
+        self.assertEqual(response.headers["Cache-Control"], "max-age=0")
         self.assertContains(
             response,
             '<link rel="canonical" href="https://datatalks.club' + episode["public_path"] + '">',

@@ -473,7 +473,7 @@ class PodcastEpisodeParityTests(TestCase):
         response = self.client.get(record["public_path"])
         body = response.content.decode()
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.headers["Cache-Control"], "max-age=0, must-revalidate")
+        self.assertEqual(response.headers["Cache-Control"], "max-age=0")
         for heading_id in (
             "overview-heading",
             "timestamps-heading",
@@ -1705,7 +1705,7 @@ class PodcastSeasonNavigationTests(TestCase):
         body = response.content.decode()
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response["Cache-Control"], "max-age=0, must-revalidate")
+        self.assertEqual(response["Cache-Control"], "max-age=0")
         self.assertContains(response, f'<link rel="canonical" href="https://datatalks.club{path}">')
         self.assertNotContains(response, "noindex")
         self.assertContains(response, '<h1 id="transcript-heading">Transcript</h1>')

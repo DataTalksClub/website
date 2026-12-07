@@ -1833,9 +1833,7 @@ def _render_podcast_detail(request: HttpRequest, episode: dict) -> HttpResponse:
         },
     )
     response["Cache-Control"] = (
-        "no-store, max-age=0"
-        if request.META.get("QUERY_STRING", "")
-        else "max-age=0, must-revalidate"
+        "no-store, max-age=0" if request.META.get("QUERY_STRING", "") else "max-age=0"
     )
     return response
 
@@ -1932,9 +1930,7 @@ def podcast_transcript(
         },
     )
     response["Cache-Control"] = (
-        "no-store, max-age=0"
-        if request.META.get("QUERY_STRING", "")
-        else "max-age=0, must-revalidate"
+        "no-store, max-age=0" if request.META.get("QUERY_STRING", "") else "max-age=0"
     )
     return response
 

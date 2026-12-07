@@ -295,6 +295,43 @@ class ApexCutoverTests(TestCase):
         result = ApexCutoverMiddleware(Mock(return_value=response))(request)
         self.assertEqual(result["Cache-Control"], "public, max-age=31536000, immutable")
 
+    def test_podcast_episode_and_transcript_omit_must_revalidate_and_stay_private_when_logged_in(
+        self,
+    ):
+        episode_path = "/podcast/s24/e06-how-to-build-ai-that-actually-ships-in-production"
+        user_model = get_user_model()
+        user, _ = user_model.objects.get_or_create(username="podcast-viewer")
+        authed_client = Client()
+        authed_client.force_login(user)
+
+        for path in (episode_path, f"{episode_path}/transcript"):
+            with self.subTest(path=path):
+                anon = Client().get(path, HTTP_HOST="datatalks.club", secure=True)
+                self.assertEqual(anon.status_code, 200)
+                directives = [d.strip() for d in anon["Cache-Control"].split(",")]
+                self.assertNotIn("must-revalidate", directives)
+                for directive in (
+                    "max-age=0",
+                    "public",
+                    "s-maxage=600",
+                    "stale-while-revalidate=300",
+                    "stale-if-error=86400",
+                ):
+                    self.assertIn(directive, directives)
+
+                session_req = Client().get(
+                    path,
+                    HTTP_HOST="datatalks.club",
+                    secure=True,
+                    HTTP_COOKIE="sessionid=opaque",
+                )
+                self.assertEqual(session_req.status_code, 200)
+                self.assertEqual(session_req["Cache-Control"], "private, no-store, max-age=0")
+
+                authed = authed_client.get(path, HTTP_HOST="datatalks.club", secure=True)
+                self.assertEqual(authed.status_code, 200)
+                self.assertEqual(authed["Cache-Control"], "private, no-store, max-age=0")
+
     @override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
     def test_cached_public_page_is_indexable_on_apex_only(self):
         """A page-cache hit skips URL resolution; the apex exception must still apply."""
