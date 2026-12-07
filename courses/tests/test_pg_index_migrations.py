@@ -3,16 +3,36 @@
 from __future__ import annotations
 
 import importlib
+import re
+import uuid
+from collections import Counter
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+from community_base.events.models import Event
 from django.contrib.auth import get_user_model
 from django.db import NotSupportedError, connection, migrations, models
 from django.test import SimpleTestCase, TestCase
 from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 
 from core.migration_operations import AddIndexConcurrently
 from courses.models import Cohort, Course, Enrollment
+
+_SQL_TABLE_RE = re.compile(r'(?:FROM|JOIN)\s+"?([a-zA-Z0-9_]+)"?', re.IGNORECASE)
+
+
+def _table_read_counts(captured: CaptureQueriesContext) -> dict[str, int]:
+    counts: Counter[str] = Counter()
+    for query in captured:
+        for table in set(_SQL_TABLE_RE.findall(query["sql"])):
+            counts[table] += 1
+    return dict(counts)
+
+
+def _total_sql_ms(captured: CaptureQueriesContext) -> float:
+    return sum(float(query["time"]) * 1000.0 for query in captured)
 
 
 class AddIndexConcurrentlyOperationTests(SimpleTestCase):
@@ -70,6 +90,11 @@ class PerformanceIndexesPresentTests(TestCase):
 
 
 class CourseAndLeaderboardQueryBudgetTests(TestCase):
+    course: Course
+    cohort: Cohort
+    enrollments: list[Enrollment]
+    event: Event
+
     @classmethod
     def setUpTestData(cls) -> None:
         user_model = get_user_model()
@@ -102,6 +127,45 @@ class CourseAndLeaderboardQueryBudgetTests(TestCase):
                     position_on_leaderboard=idx + 1,
                 )
             )
+        cls.event = Event.objects.create(
+            content_id=uuid.uuid4(),
+            public_id=900123,
+            title="Budget Verification Webinar",
+            slug="budget-verification-webinar",
+            status="upcoming",
+            start_datetime=timezone.now() + timedelta(days=7),
+            kind="standard",
+            tags=["dtc-type:webinar"],
+        )
+
+    def _assert_no_table_read_more_than_twice(
+        self, path: str, captured: CaptureQueriesContext
+    ) -> None:
+        over_limit = {t: n for t, n in _table_read_counts(captured).items() if n > 2}
+        self.assertEqual(
+            over_limit,
+            {},
+            f"{path} read table(s) more than twice warm: {over_limit}",
+        )
+
+    def test_home_warm_query_budget(self) -> None:
+        path = "/"
+        first = self.client.get(path)
+        self.assertEqual(first.status_code, 200)
+        with CaptureQueriesContext(connection) as captured:
+            response = self.client.get(path)
+        self.assertEqual(response.status_code, 200)
+        self.assertLessEqual(
+            len(captured),
+            15,
+            f"{path} spent {len(captured)} queries warm (budget <= 15)",
+        )
+        self.assertLess(
+            _total_sql_ms(captured),
+            150.0,
+            f"{path} spent {_total_sql_ms(captured):.1f} ms SQL warm (budget < 150 ms)",
+        )
+        self._assert_no_table_read_more_than_twice(path, captured)
 
     def test_course_detail_warm_query_budget(self) -> None:
         path = f"/courses/{self.course.slug}"
@@ -110,14 +174,31 @@ class CourseAndLeaderboardQueryBudgetTests(TestCase):
         with CaptureQueriesContext(connection) as captured:
             response = self.client.get(path)
         self.assertEqual(response.status_code, 200)
-        # Current main spends 23 queries on a single-cohort course family page;
-        # pin that ceiling here so regressions fail immediately while sibling
-        # course-view deduplication (f0d886b1 / A-06) tightens it further.
         self.assertLessEqual(
             len(captured),
-            24,
-            f"{path} spent {len(captured)} queries warm (budget 24)",
+            15,
+            f"{path} spent {len(captured)} queries warm (budget <= 15; AC2 target <= 20)",
         )
+        self.assertLess(
+            _total_sql_ms(captured),
+            200.0,
+            f"{path} spent {_total_sql_ms(captured):.1f} ms SQL warm (budget < 200 ms)",
+        )
+        self._assert_no_table_read_more_than_twice(path, captured)
+
+    def test_event_detail_warm_query_budget(self) -> None:
+        path = f"/events/{self.event.public_id}/{self.event.slug}"
+        first = self.client.get(path)
+        self.assertEqual(first.status_code, 200)
+        with CaptureQueriesContext(connection) as captured:
+            response = self.client.get(path)
+        self.assertEqual(response.status_code, 200)
+        self.assertLessEqual(
+            len(captured),
+            15,
+            f"{path} spent {len(captured)} queries warm (budget <= 15)",
+        )
+        self._assert_no_table_read_more_than_twice(path, captured)
 
     def test_leaderboard_and_breakdown_warm_query_budgets(self) -> None:
         lb_path = f"/courses/{self.course.slug}/{self.cohort.year}/leaderboard"
@@ -128,9 +209,10 @@ class CourseAndLeaderboardQueryBudgetTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertLessEqual(
             len(captured),
-            12,
-            f"{lb_path} spent {len(captured)} queries warm (budget 12)",
+            10,
+            f"{lb_path} spent {len(captured)} queries warm (budget <= 10)",
         )
+        self._assert_no_table_read_more_than_twice(lb_path, captured)
 
         breakdown_path = (
             f"/courses/{self.course.slug}/{self.cohort.year}/leaderboard/{self.enrollments[0].pk}/"
@@ -142,6 +224,7 @@ class CourseAndLeaderboardQueryBudgetTests(TestCase):
         self.assertEqual(response_bd.status_code, 200)
         self.assertLessEqual(
             len(captured_bd),
-            15,
-            f"{breakdown_path} spent {len(captured_bd)} queries warm (budget 15)",
+            12,
+            f"{breakdown_path} spent {len(captured_bd)} queries warm (budget <= 12)",
         )
+        self._assert_no_table_read_more_than_twice(breakdown_path, captured_bd)

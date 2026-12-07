@@ -574,26 +574,26 @@ def current_slug(event_id: uuid.UUID | str) -> str:
     return resolve_uuid(event_id).slug
 
 
-def canonical_detail_path(event_id: uuid.UUID | str) -> str:
-    event = resolve_uuid(event_id)
+def canonical_detail_path(event_id: Event | uuid.UUID | str) -> str:
+    event = event_id if isinstance(event_id, Event) else resolve_uuid(event_id)
     if event.public_id is None:
         raise EventIdentityNotFound("event_public_id_unavailable")
     return f"/events/{event.public_id}/{event.slug}"
 
 
-def canonical_detail_url(event_id: uuid.UUID | str) -> str:
+def canonical_detail_url(event_id: Event | uuid.UUID | str) -> str:
     from core.runtime_config import get_str_setting
 
     return f"{get_str_setting('site.origin.canonical')}{canonical_detail_path(event_id)}"
 
 
-def canonical_registration_path(event_id: uuid.UUID | str) -> str:
+def canonical_registration_path(event_id: Event | uuid.UUID | str) -> str:
     return f"{canonical_detail_path(event_id)}/register"
 
 
-def redirect_for_supplied_slug(event_id: uuid.UUID | str, supplied_slug: str) -> str | None:
-    event = resolve_uuid(event_id)
-    return None if supplied_slug == event.slug else canonical_detail_path(event.content_id)
+def redirect_for_supplied_slug(event_id: Event | uuid.UUID | str, supplied_slug: str) -> str | None:
+    event = event_id if isinstance(event_id, Event) else resolve_uuid(event_id)
+    return None if supplied_slug == event.slug else canonical_detail_path(event)
 
 
 def serialize_event_identity(event: Event) -> dict[str, Any]:

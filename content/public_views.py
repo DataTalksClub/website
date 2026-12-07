@@ -614,7 +614,7 @@ def _render_events(
 def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse:
     try:
         identity = resolve_public_id(event_id)
-        redirect_path = redirect_for_supplied_slug(identity.content_id, slug)
+        redirect_path = redirect_for_supplied_slug(identity, slug)
     except EventIdentityNotFound as exc:
         merged_path = merged_canonical_path(event_id)
         if merged_path is None:
@@ -639,7 +639,8 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
     # it (before the speaker biographies are joined in below), the same input
     # ``/events/<id>/social`` draws from, so the two name the same digest.
     social_card = social_subjects.event_card_from_record(event)
-    event["public_path"] = canonical_detail_path(identity.content_id)
+    canonical_path = canonical_detail_path(identity)
+    event["public_path"] = canonical_path
     event["banner_url"] = event_banner_url(event)
     # The credit says who spoke; the biography belongs to that person's own
     # profile and is joined in here, so the page never carries a copy that can
@@ -662,7 +663,7 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
     episode = event_episodes().get(str(identity.content_id)) if event_state == "past" else None
     entity = {
         "@type": "Event",
-        "url": _canonical(canonical_detail_path(identity.content_id)),
+        "url": _canonical(canonical_path),
         "name": event["title"],
         "startDate": event["starts_at"],
         "eventAttendanceMode": "https://schema.org/OnlineEventAttendanceMode",

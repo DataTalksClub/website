@@ -120,6 +120,7 @@ module = [
     "courses.services.registration_contacts",
     "courses.services.cross_sell",
     "courses.services.viewer_state",
+    "courses.tests.test_pg_index_migrations",
     "courses.tests.test_query_budgets",
     "courses.admin.certificate",
     "courses.certificate_capabilities",

@@ -20,6 +20,9 @@ resolved from it dynamically and skipped when their collection is empty.
 
 from __future__ import annotations
 
+import re
+from collections import Counter
+
 from django.contrib.auth import get_user_model
 from django.db import connection
 from django.test import TestCase
@@ -33,7 +36,7 @@ from events.queries import published_event_records
 #: bounded navigational reads; a new per-item query (an N+1) blows past
 #: these by the size of the collection, not by one.
 WARM_BUDGETS = {
-    "/": 20,
+    "/": 15,
     "/blog": 12,
     "/podcast": 12,
     "/books": 12,
@@ -50,8 +53,11 @@ WARM_BUDGETS = {
     "book": 12,
     "person": 12,
     "wiki_page": 8,
-    "event": 22,
+    "event": 15,
 }
+
+_TABLE_RE = re.compile(r'(?:FROM|JOIN)\s+"?([a-zA-Z0-9_]+)"?', re.IGNORECASE)
+_NO_DOUBLE_READ_KEYS = frozenset({"/", "event"})
 
 #: Cold (first render after the process caches are dropped) query budgets.
 #: The first render rebuilds every collection from its rows, so these are
@@ -157,12 +163,22 @@ class PublicPageQueryBudgetTests(TestCase):
                 with CaptureQueriesContext(connection) as captured:
                     response = self.client.get(path)
                 self.assertEqual(response.status_code, 200, path)
-                self.assertLessEqual(len(captured), WARM_BUDGETS[key])
                 self.assertLessEqual(
                     len(captured),
                     WARM_BUDGETS[key],
                     f"{path} spent {len(captured)} queries warm (budget {WARM_BUDGETS[key]})",
                 )
+                if key in _NO_DOUBLE_READ_KEYS:
+                    table_reads: Counter[str] = Counter()
+                    for query in captured:
+                        for table in set(_TABLE_RE.findall(query["sql"])):
+                            table_reads[table] += 1
+                    over_limit = {t: n for t, n in table_reads.items() if n > 2}
+                    self.assertEqual(
+                        over_limit,
+                        {},
+                        f"{path} read table(s) more than twice warm: {over_limit}",
+                    )
 
     def test_a_write_between_requests_is_visible_on_the_next_request(self) -> None:
         """The per-request memo resets: a sync-time write is never stale.
