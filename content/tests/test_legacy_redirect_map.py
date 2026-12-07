@@ -341,9 +341,7 @@ class Phase1DeadUrlRedirectsTests(TestCase):
         self.assertEqual(len(PHASE1_301_REDIRECTS), 54)
         for source_path, expected_target in PHASE1_301_REDIRECTS:
             with self.subTest(source_path=source_path):
-                response = self.client.get(
-                    source_path, HTTP_HOST="datatalks.club", secure=True
-                )
+                response = self.client.get(source_path, HTTP_HOST="datatalks.club", secure=True)
                 self.assertEqual(response.status_code, 301)
                 self.assertEqual(response["Location"], expected_target)
                 self.assertNotIn("X-Robots-Tag", response)

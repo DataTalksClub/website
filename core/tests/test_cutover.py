@@ -337,9 +337,7 @@ class ApexCutoverTests(TestCase):
             "production-ai-agents-generative-media": ("2026",),
         }
         for family_slug, years in courses.items():
-            family = Course.objects.create(
-                slug=family_slug, title=family_slug, visible=True
-            )
+            family = Course.objects.create(slug=family_slug, title=family_slug, visible=True)
             for year in years:
                 cohort_slug = f"{family_slug}-{year}"
                 Cohort.objects.create(

@@ -83,7 +83,8 @@ class CourseFamilySeoTests(TestCase):
 
         self.assertContains(
             response,
-            "<title>\n  Practical Course 2026: Free Course, Syllabus, Dates and Registration — DataTalks.Club\n</title>",
+            "<title>\n  Practical Course 2026: Free Course, Syllabus, Dates and "
+            "Registration — DataTalks.Club\n</title>",
             html=True,
         )
         self.assertContains(response, 'id="family-heading">Practical Course 2026</h1>')

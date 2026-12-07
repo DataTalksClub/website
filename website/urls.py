@@ -8,8 +8,8 @@ from accounts.views.continuity import explicit_reauthentication
 from accounts.views.impersonation import admin_impersonation_exit
 from cadmin.legacy_urls import legacy_course_list_redirect
 from content import public_views, review_views
-from content.phase1_301_redirects import PHASE1_301_REDIRECTS
 from content.feeds import site_feed
+from content.phase1_301_redirects import PHASE1_301_REDIRECTS
 from content_sync import ci_trigger as content_sync_ci_trigger
 from core import views as core_views
 from courses import urls as course_urls
