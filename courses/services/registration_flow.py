@@ -488,13 +488,18 @@ def _apply_newsletter(user, payload: dict, now) -> bool:
     return True
 
 
-def complete_pending_registration(pending: PendingCourseRegistration, now=None) -> Completion:
+def complete_pending_registration(
+    pending: PendingCourseRegistration, now=None, *, send_registered: bool = True
+) -> Completion:
     """Turn a confirmed pending registration into an account and a registration.
 
     Idempotent: a second click returns what the first one made.  An address
     that already has an account gets the registration on that account, but
     is never signed in by this link (the event quick-account rule): the
     caller signs in only a ``created_account``.
+
+    ``send_registered=False`` skips the "you're registered" mail; the recovery
+    command (``recover_failed_registrations``) sends its own apology instead.
     """
 
     now = now or timezone.now()
@@ -525,7 +530,8 @@ def complete_pending_registration(pending: PendingCourseRegistration, now=None) 
             registration.email_confirmed = True
             registration.email_confirmation_confirmed_at = now
             registration.save()
-            transaction.on_commit(partial(send_registered_mail, registration))
+            if send_registered:
+                transaction.on_commit(partial(send_registered_mail, registration))
             transaction.on_commit(partial(queue_registration_contacts, registration.pk))
         pending.completed_at = now
         pending.registration = registration

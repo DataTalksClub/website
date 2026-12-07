@@ -46,6 +46,7 @@ EXPECTED_KEYS = frozenset(
         "course-registered",
         "course-registration-confirmation",
         "course-registration-pending",
+        "course-registration-recovered",
         "deadline-reminder",
         "enrollment-confirmation",
         "event-registration-confirmed",
