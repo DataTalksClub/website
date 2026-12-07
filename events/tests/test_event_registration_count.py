@@ -361,3 +361,20 @@ class EventQueryOptimizationTests(TestCase):
         _native(self.event_with_banner, "another@example.test")
         after_second_reg = published_event_records_by_path([path])
         self.assertEqual(after_second_reg[path]["registration_count"], 2)
+
+    def test_by_path_cache_does_not_collide_on_generator_inputs(self) -> None:
+        path_a = f"/events/{self.event_with_banner.public_id}/{self.event_with_banner.slug}"
+        path_b = f"/events/{self.event_without_banner.public_id}/{self.event_without_banner.slug}"
+
+        first = published_event_records_by_path(p for p in (path_a,))
+        self.assertIn(path_a, first)
+        self.assertNotIn(path_b, first)
+
+        second = published_event_records_by_path(p for p in (path_b,))
+        self.assertIn(path_b, second)
+        self.assertNotIn(path_a, second)
+
+        with CaptureQueriesContext(connection) as warm_captured:
+            cached_a = published_event_records_by_path(p for p in (path_a,))
+        self.assertEqual(len(warm_captured.captured_queries), 0)
+        self.assertEqual(cached_a, first)

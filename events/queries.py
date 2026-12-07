@@ -454,7 +454,9 @@ _cached_published_records = _PublishedRecords()
 _SHORT_CACHE_TTL_SECONDS = 30.0
 _short_cache_lock = threading.Lock()
 _upcoming_cache: dict[datetime, tuple[float, tuple[dict[str, Any], ...]]] = {}
-_by_path_cache: dict[tuple[str, ...], tuple[float, dict[str, dict[str, Any]]]] = {}
+_by_path_cache: dict[
+    tuple[frozenset[int], frozenset[uuid.UUID]], tuple[float, dict[str, dict[str, Any]]]
+] = {}
 
 
 def invalidate_event_record_caches(*_args: Any, **_kwargs: Any) -> None:
@@ -565,7 +567,7 @@ def published_event_records_by_path(paths: Iterable[str]) -> dict[str, dict[str,
     if not public_ids and not identity_ids:
         return {}
 
-    cache_key = tuple(sorted(set(paths)))
+    cache_key = (frozenset(public_ids), frozenset(identity_ids))
     monotonic_now = time.monotonic()
     with _short_cache_lock:
         cached = _by_path_cache.get(cache_key)
