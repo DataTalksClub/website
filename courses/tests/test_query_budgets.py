@@ -9,6 +9,7 @@ the stamp cache, and pins leaderboard student-page crawler controls.
 from __future__ import annotations
 
 from datetime import date, timedelta
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.db import connection
@@ -265,3 +266,41 @@ class WarmRenderQueryBudgetTests(TestCase):
         leaderboard_response = self.client.get(leaderboard_url)
         self.assertEqual(leaderboard_response.status_code, 200)
         self.assertContains(leaderboard_response, 'rel="nofollow"')
+
+    def test_course_family_does_not_load_full_people_catalogue_or_events(self) -> None:
+        self.family.instructors = [{"name": "Ada Lovelace", "url": ""}]
+        self.family.save(update_fields=["instructors"])
+        url = reverse("course_family", args=[self.family.slug])
+
+        with (
+            patch(
+                "content.catalogue.people_by_slug",
+                side_effect=AssertionError("people_by_slug must not be called"),
+            ),
+            patch(
+                "content.catalogue.people_by_path",
+                side_effect=AssertionError("people_by_path must not be called"),
+            ),
+            patch(
+                "content.catalogue._people",
+                side_effect=AssertionError("_people must not be called"),
+            ),
+        ):
+            with CaptureQueriesContext(connection) as cold_queries:
+                cold = self.client.get(url)
+            self.assertEqual(cold.status_code, 200)
+            self.assertFalse(
+                any("events_event" in q["sql"] for q in cold_queries),
+                "Cold /courses/<slug> must not query events_event",
+            )
+
+            with CaptureQueriesContext(connection) as warm_queries:
+                warm = self.client.get(url)
+            self.assertEqual(warm.status_code, 200)
+            self.assertLessEqual(
+                len(warm_queries),
+                12,
+                f"Warm anon {url} with instructors ran {len(warm_queries)} queries (budget <= 12): "
+                + "; ".join(q["sql"][:120] for q in warm_queries),
+            )
+            self.assertIn('<meta property="og:image"', warm.content.decode())

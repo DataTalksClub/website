@@ -134,7 +134,12 @@ def _photo(image_path: str, media_available: bool) -> tuple[str, Callable[[], by
     return checksum, load
 
 
-def people(credits: Iterable[Any]) -> tuple[CardPerson, ...]:
+def people(
+    credits: Iterable[Any],
+    *,
+    people_by_slug: dict[str, dict[str, Any]] | None = None,
+    people_by_path: dict[str, dict[str, Any]] | None = None,
+) -> tuple[CardPerson, ...]:
     """Card faces for credits ``person_chip`` resolves (speakers, guests, instructors)."""
 
     from django.core.exceptions import ImproperlyConfigured
@@ -144,7 +149,7 @@ def people(credits: Iterable[Any]) -> tuple[CardPerson, ...]:
     faces = []
     for credit in credits:
         try:
-            chip = person_chip(credit)
+            chip = person_chip(credit, people_by_slug=people_by_slug, people_by_path=people_by_path)
         except ImproperlyConfigured:
             # A credit the page's chip rules reject (an off-site link, say)
             # still has a name to draw; a preview image never fails a page.
@@ -216,31 +221,27 @@ def _course_illustration(slug: str) -> str:
     return _DEFAULT_COURSE_ILLUSTRATION
 
 
-def _people_by_name() -> dict[str, dict[str, Any]]:
-    from content import catalogue
-
-    by_name: dict[str, dict[str, Any]] = {}
-    for person in catalogue.people_by_slug().values():
-        title = str(person.get("title") or "").strip().lower()
-        if title and title not in by_name:
-            by_name[title] = person
-    return by_name
-
-
 def course_card_from_course(course: Any, *, today: dt.date | None = None) -> SocialCard:
     """The card of a course family: its illustration, title, instructors and next cohort."""
 
     from courses.models import Cohort
 
     today = today or timezone.localdate()
-    by_name = _people_by_name()
+    raw_instructors = [
+        item
+        for item in (course.instructors or ())
+        if isinstance(item, dict) and str(item.get("name", "")).strip()
+    ]
+    if raw_instructors:
+        from content import catalogue
+
+        by_slug, by_path, by_name = catalogue.raw_people_indexes()
+    else:
+        by_slug, by_path, by_name = {}, {}, {}
+
     instructors = []
-    for item in course.instructors or ():
-        if not isinstance(item, dict):
-            continue
+    for item in raw_instructors:
         name = str(item.get("name", "")).strip()
-        if not name:
-            continue
         url = str(item.get("url") or "")
         matched = by_name.get(name.lower()) if not url.startswith("/") else None
         instructors.append(
@@ -271,7 +272,7 @@ def course_card_from_course(course: Any, *, today: dt.date | None = None) -> Soc
             .first()
         )
     date_line = f"Next cohort starts {upcoming.day} {upcoming:%b %Y}" if upcoming else ""
-    faces = people(instructors)
+    faces = people(instructors, people_by_slug=by_slug, people_by_path=by_path)
     return SocialCard(
         kind="course",
         chip="Free course",

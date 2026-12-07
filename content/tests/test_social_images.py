@@ -346,6 +346,52 @@ class CourseSocialImageTests(TestCase):
         Course.objects.filter(pk=self.family.pk).update(visible=False)
         self.assertEqual(self.client.get("/courses/practical-course/social").status_code, 404)
 
+    def test_course_card_resolves_instructor_avatar_without_full_people_catalogue(self) -> None:
+        from content.person_chip import person_chip
+
+        load_reviewed_reference_data()
+        person = next(
+            p
+            for p in catalogue.people()
+            if p.get("image_path")
+            and p.get("media_available")
+            and catalogue.media_at(p["image_path"]) is not None
+        )
+        self.family.instructors = [{"name": person["title"], "url": ""}]
+        self.family.save(update_fields=["instructors"])
+        expected_chip = person_chip(
+            {
+                "name": person["title"],
+                "key": person["slug"],
+                "public_path": person["public_path"],
+            }
+        )
+        expected_ref, _ = subjects._photo(expected_chip.image_path, expected_chip.media_available)
+        self.assertTrue(expected_ref)
+
+        catalogue._raw_people_lookup.cache_clear()
+        with (
+            patch(
+                "content.catalogue.people_by_slug",
+                side_effect=AssertionError("people_by_slug must not be called"),
+            ),
+            patch(
+                "content.catalogue.people_by_path",
+                side_effect=AssertionError("people_by_path must not be called"),
+            ),
+            patch(
+                "content.catalogue._people",
+                side_effect=AssertionError("_people must not be called"),
+            ),
+        ):
+            card = subjects.course_card_from_course(self.family)
+            og = subjects.og_image_url("course", self.family.slug, card)
+
+        self.assertEqual(len(card.people), 1)
+        self.assertEqual(card.people[0].name, person["title"])
+        self.assertEqual(card.people[0].photo_ref, expected_ref)
+        self.assertTrue(og.endswith(f"/courses/{self.family.slug}/social/{card.digest()}.png"))
+
 
 class RegenerateTests(_ReferenceData):
     def test_the_command_regenerates_one_subject(self) -> None:

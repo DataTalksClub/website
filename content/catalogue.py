@@ -694,6 +694,66 @@ def person_paths_by_slug() -> dict[str, str]:
     }
 
 
+@lru_cache(maxsize=2)
+def _raw_people_lookup(
+    people_stamp: tuple[int, str],
+) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
+    """Raw synced people metadata indexed by slug, public_path, and lowercased title.
+
+    Reads only ``SyncedDocument`` rows of ``content_kind="people"`` (never
+    articles, books, podcasts, or events) and projects only the lightweight
+    identity/avatar fields needed for social cards and credits.
+    """
+
+    if not people_stamp[0]:
+        return ({}, {}, {})
+    rows = SyncedDocument.objects.filter(
+        source__slug=PEOPLE_SOURCE_SLUG,
+        content_kind=PEOPLE_KIND,
+        is_published=True,
+    ).values_list(
+        "record__slug",
+        "record__title",
+        "record__public_path",
+        "record__image_source",
+    )
+    entries: list[dict[str, Any]] = []
+    for slug, title, public_path, image_source in rows:
+        image_path = (
+            "/" + image_source.lstrip("/") if isinstance(image_source, str) and image_source else ""
+        )
+        entries.append(
+            {
+                "slug": str(slug or ""),
+                "title": str(title or ""),
+                "public_path": str(public_path or ""),
+                "image_path": image_path,
+                "media_available": bool(image_path),
+            }
+        )
+    entries.sort(key=lambda entry: (entry["title"].casefold(), entry["slug"]))
+    by_slug: dict[str, dict[str, Any]] = {}
+    by_path: dict[str, dict[str, Any]] = {}
+    by_name: dict[str, dict[str, Any]] = {}
+    for entry in entries:
+        if entry["slug"]:
+            by_slug[entry["slug"]] = entry
+        if entry["public_path"]:
+            by_path[entry["public_path"]] = entry
+        lower_title = entry["title"].strip().lower()
+        if lower_title and lower_title not in by_name:
+            by_name[lower_title] = entry
+    return (by_slug, by_path, by_name)
+
+
+def raw_people_indexes() -> tuple[
+    dict[str, dict[str, Any]], dict[str, dict[str, Any]], dict[str, dict[str, Any]]
+]:
+    """Return ``(by_slug, by_path, by_name)`` from raw people rows without event queries."""
+
+    return _raw_people_lookup(synced_stamp(PEOPLE_SOURCE_SLUG))
+
+
 def people_by_path() -> dict[str, Record]:
     """Profiles indexed by their own canonical address.
 
