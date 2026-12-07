@@ -159,6 +159,20 @@ class Course(SourceProvenanceModel):
             "new-to-data, developer, models, finance."
         ),
     )
+    seo_title = models.CharField(
+        max_length=200,
+        blank=True,
+        default="",
+        db_default="",
+        help_text="Optional custom <title> (including brand suffix) for the course family page.",
+    )
+    seo_heading = models.CharField(
+        max_length=200,
+        blank=True,
+        default="",
+        db_default="",
+        help_text="Optional custom <h1> heading for the course family page.",
+    )
     github_repo_url = models.URLField(
         blank=True,
         validators=[URLValidator()],

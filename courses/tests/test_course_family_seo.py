@@ -71,3 +71,19 @@ class CourseFamilySeoTests(TestCase):
         response = self.client.get(reverse("course_family", args=[empty_family.slug]))
 
         self.assertNotContains(response, 'name="description" content="">')
+
+    def test_family_page_uses_custom_seo_title_and_heading_when_set(self):
+        self.family.seo_title = (
+            "Practical Course 2026: Free Course, Syllabus, Dates and Registration — DataTalks.Club"
+        )
+        self.family.seo_heading = "Practical Course 2026"
+        self.family.save(update_fields=["seo_title", "seo_heading"])
+
+        response = self.client.get(self.url)
+
+        self.assertContains(
+            response,
+            "<title>\n  Practical Course 2026: Free Course, Syllabus, Dates and Registration — DataTalks.Club\n</title>",
+            html=True,
+        )
+        self.assertContains(response, 'id="family-heading">Practical Course 2026</h1>')

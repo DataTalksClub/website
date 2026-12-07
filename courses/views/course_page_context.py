@@ -960,15 +960,21 @@ def course_family_page_context(family: Course, user) -> dict:
             )
         ]
     family_tools = tuple(tool.strip() for tool in (family.catalog_tools or ()) if str(tool).strip())
+    family_seo_title = (
+        family.seo_title.strip()
+        or f"{family.title}: cohorts, syllabus and registration — DataTalks.Club"
+    )
+    family_heading = family.seo_heading.strip() or family.title
     return {
         "course_family": family,
+        "family_seo_title": family_seo_title,
         "is_authenticated": is_authenticated,
         "family_action": family_action,
         "family_state_line": state_line,
         # One hero for this page and the registration page
         # (courses/_course_hero.html, design review D6.1).
         "family_hero": CourseHero(
-            title=family.title,
+            title=family_heading,
             heading_id="family-heading",
             lede=family_lede(family),
             illustration_slug=family.slug,
