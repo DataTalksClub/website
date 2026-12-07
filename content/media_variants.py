@@ -42,9 +42,11 @@ WEBP_QUALITY = 82
 VARIANT_CACHE_CONTROL = "public, max-age=31536000, immutable"
 URL_PREFIX = "/images/_w/"
 #: Encoded variants kept per process (avatars + thumbnails + prose figures).
-CACHE_ENTRIES = 256
+CACHE_ENTRIES = 2048
+CACHE_MAX_BYTES = 32 * 1024 * 1024
 
 _cache: OrderedDict[tuple[str, int], bytes] = OrderedDict()
+_cache_bytes = 0
 _cache_lock = threading.Lock()
 
 
@@ -123,6 +125,7 @@ def is_current(record: dict[str, Any], digest: str) -> bool:
 def render_variant(record: dict[str, Any], width: int) -> bytes:
     """The WebP bytes of ``record`` scaled to ``width`` pixels wide."""
 
+    global _cache_bytes
     key = (record_checksum(record), width)
     with _cache_lock:
         if key in _cache:
@@ -130,9 +133,14 @@ def render_variant(record: dict[str, Any], width: int) -> bytes:
             return _cache[key]
     encoded = _encode(read_media_object(media_store(), record), width)
     with _cache_lock:
+        previous = _cache.pop(key, None)
+        if previous is not None:
+            _cache_bytes -= len(previous)
         _cache[key] = encoded
-        while len(_cache) > CACHE_ENTRIES:
-            _cache.popitem(last=False)
+        _cache_bytes += len(encoded)
+        while len(_cache) > CACHE_ENTRIES or (_cache_bytes > CACHE_MAX_BYTES and len(_cache) > 1):
+            _, evicted = _cache.popitem(last=False)
+            _cache_bytes -= len(evicted)
     return encoded
 
 

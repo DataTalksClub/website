@@ -1596,6 +1596,10 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"error": str(error)}, indent=2))
         return 1
     print(json.dumps(report, indent=2, sort_keys=True))
+    if not args.dry_run and not args.report_duplicate_identities:
+        from content.jobs import enqueue_social_images_regeneration
+
+        enqueue_social_images_regeneration("events_import")
     return 0
 
 

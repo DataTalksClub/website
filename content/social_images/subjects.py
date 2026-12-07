@@ -424,15 +424,27 @@ def all_subjects() -> Iterable[tuple[str, str]]:
     from content import catalogue
     from content.event_content import event_groups
     from courses.models import Course
+    from events.queries import published_event_records
 
     for key in PAGES:
         yield "page", key
     for key in SERIES_CARDS:
         yield "series", key
+    seen_events: set[str] = set()
     grouped = event_groups()
     for item in (*grouped.upcoming, *grouped.recent):
-        if item.get("public_id"):
-            yield "event", str(item["public_id"])
+        public_id = item.get("public_id")
+        if public_id:
+            key = str(public_id)
+            seen_events.add(key)
+            yield "event", key
+    for item in published_event_records():
+        public_id = item.get("public_id")
+        if public_id:
+            key = str(public_id)
+            if key not in seen_events:
+                seen_events.add(key)
+                yield "event", key
     for record in catalogue.podcasts():
         if record.get("slug"):
             yield "podcast", str(record["slug"])

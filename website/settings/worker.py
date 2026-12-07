@@ -18,7 +18,7 @@ WORKER_LOCAL_SCHEDULES = tuple(
     name.strip()
     for name in os.getenv(
         "WORKER_LOCAL_SCHEDULES",
-        "accounts.newsletter-reconcile,accounts.newsletter-sync-health",
+        "accounts.newsletter-reconcile,accounts.newsletter-sync-health,content.social-images-regenerate",
     ).split(",")
     if name.strip()
 )

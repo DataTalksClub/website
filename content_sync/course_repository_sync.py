@@ -68,7 +68,7 @@ def import_course_repository_commit(_context: JobContext, payload: JobPayload) -
         raise PermanentJobError("course_repository_source_disabled")
 
     try:
-        ingest_course_repository(source=source, commit_sha=commit_sha)
+        result = ingest_course_repository(source=source, commit_sha=commit_sha)
     except CourseRepositoryIngestError as error:
         # ``last_error_code`` on the durable job is a bounded identifier, so the
         # part that actually explains the failure -- which file, how many bytes,
@@ -86,6 +86,13 @@ def import_course_repository_commit(_context: JobContext, payload: JobPayload) -
         if error.retryable:
             raise RetryableJobError(error.code) from error
         raise PermanentJobError(error.code) from error
+    if not result.replayed:
+        from content.jobs import enqueue_social_images_regeneration
+
+        enqueue_social_images_regeneration(
+            "course_repository_sync",
+            key=f"social-images-course:{source.stable_id}:{commit_sha[:12]}",
+        )
 
 
 __all__ = (

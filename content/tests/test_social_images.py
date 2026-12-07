@@ -538,3 +538,117 @@ class SeriesAndArticleRouteTests(_ReferenceData):
         image = self.client.get(redirect["Location"])
         self.assertEqual(image.status_code, 200)
         self.assertEqual(_size(image.content), (1200, 630))
+
+
+class WorkerRegenerationAndFallbackTests(_ReferenceData):
+    def test_regenerate_missing_stores_only_missing_cards_and_serves_without_resvg(self) -> None:
+        from content.social_images.store import regenerate_missing
+
+        with patch(
+            "content.social_images.store.all_subjects",
+            return_value=[("page", "home"), ("page", "events")],
+        ):
+            first = regenerate_missing()
+            self.assertEqual(first, {"rendered": 2, "skipped": 0})
+            with patch("content.social_images.store.render_png") as draw:
+                second = regenerate_missing()
+                draw.assert_not_called()
+            self.assertEqual(second, {"rendered": 0, "skipped": 2})
+
+        card = subjects.page_card("home")
+        assert card is not None
+        expected_png = render.render_png(card).png
+        with patch("content.social_images.store.render_png") as draw:
+            response = self.client.get(f"/social/home/{card.digest()}.png")
+            draw.assert_not_called()
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("render;dur=0", response["Server-Timing"])
+        self.assertEqual(response.content, expected_png)
+
+    def test_fallback_renders_and_stores_when_missing(self) -> None:
+        card = subjects.page_card("home")
+        assert card is not None
+        SocialImage.objects.all().delete()
+        response = self.client.get(f"/social/home/{card.digest()}.png")
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(SocialImage.objects.filter(digest=card.digest()).exists())
+        with patch("content.social_images.store.render_png") as draw:
+            second = self.client.get(f"/social/home/{card.digest()}.png")
+            draw.assert_not_called()
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(second.content, response.content)
+
+    def test_ci_sync_success_enqueues_worker_job_without_relay_submit(self) -> None:
+        from community_base.content_sync.models import ContentSource as EngineContentSource
+        from community_base.content_sync.models import SyncLog, SyncStatus
+        from community_base.jobs.models import JobIntent
+        from django.utils import timezone
+
+        from content.jobs import SOCIAL_IMAGES_REGENERATE_HANDLER
+        from content_sync import ci_trigger
+
+        source, _ = EngineContentSource.objects.get_or_create(
+            slug="social-sync-test",
+            defaults={"repo_name": "DataTalksClub/test"},
+        )
+        log = SyncLog.objects.create(
+            source=source,
+            status=SyncStatus.SUCCESS,
+            finished_at=timezone.now(),
+        )
+        with (
+            patch.object(ci_trigger, "reap_interrupted_sync", return_value=0),
+            patch.object(ci_trigger, "sync_content_source", return_value=log),
+            patch.object(ci_trigger.connections, "close_all"),
+        ):
+            ci_trigger.run_sync(source.pk, force=False)
+        intent = JobIntent.objects.get(handler=SOCIAL_IMAGES_REGENERATE_HANDLER)
+        self.assertEqual(intent.status, JobIntent.Status.PENDING)
+        self.assertGreater(intent.available_at, log.finished_at)
+
+    def test_worker_job_handler_runs_regenerate_missing(self) -> None:
+        from content.jobs import regenerate_social_images_job
+
+        with patch("content.social_images.store.regenerate_missing") as regen:
+            regenerate_social_images_job(None, {"reason": "content_sync"})
+        regen.assert_called_once()
+
+    def test_podcast_course_event_blog_social_routes_serve_pregenerated_without_resvg(self) -> None:
+        from content.social_images.store import regenerate_missing
+
+        family = Course.objects.create(
+            slug="social-course",
+            title="Social Course",
+            outcome="Learn fast.",
+            instructors=[{"name": "Ada Lovelace", "url": ""}],
+        )
+        make_cohort(family, 2026, project_count=1)
+        podcast_record = next(item for item in catalogue.podcasts() if item.get("slug"))
+        test_subjects = [
+            ("podcast", str(podcast_record["slug"])),
+            ("course", "social-course"),
+            ("event", "9"),
+        ]
+        article_record = next(
+            (
+                item
+                for item in catalogue.articles()
+                if item.get("slug") and subjects.article_uses_in_app_social_card(item)
+            ),
+            None,
+        )
+        if article_record is not None:
+            test_subjects.append(("article", str(article_record["slug"])))
+
+        with patch("content.social_images.store.all_subjects", return_value=test_subjects):
+            result = regenerate_missing()
+            self.assertEqual(result["rendered"], len(test_subjects))
+
+        with patch("content.social_images.store.render_png") as draw:
+            for kind, key in test_subjects:
+                redirect = self.client.get(subjects.base_path(kind, key))
+                self.assertEqual(redirect.status_code, 302)
+                image = self.client.get(redirect["Location"])
+                self.assertEqual(image.status_code, 200)
+                self.assertIn("render;dur=0", image["Server-Timing"])
+            draw.assert_not_called()

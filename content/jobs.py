@@ -8,11 +8,16 @@ remains the hand-off seam for the cache-provider rollout.
 from __future__ import annotations
 
 import uuid
+from datetime import timedelta
 
-from community_base.jobs.registry import JobContext, JobPayload, register_handler
+from community_base.jobs.dispatch import DispatchConflict, dispatch_after_commit
+from community_base.jobs.registry import JobContext, JobPayload, register_handler, schedule
 from community_base.jobs.runner import PermanentJobError
+from django.db import transaction
+from django.utils import timezone
 
 CONTENT_RELEASE_INVALIDATION_VERSION = 1
+SOCIAL_IMAGES_REGENERATE_HANDLER = "content.social_images.regenerate"
 _TRANSITIONS = frozenset({"activation", "rollback"})
 
 
@@ -75,3 +80,46 @@ def invalidate_release_paths(context: JobContext, payload: JobPayload) -> None:
         or any(not _is_invalidation_prefix(prefix) for prefix in prefixes)
     ):
         raise PermanentJobError("invalid_release_invalidation_payload")
+
+
+def enqueue_social_images_regeneration(reason: str, *, key: str | None = None) -> bool:
+    """Queue a worker-only social card regeneration job after the current commit.
+
+    Sets ``available_at`` two seconds in the future so ``dispatch_after_commit``
+    records the ``JobIntent`` without submitting it to Relay (which would run on
+    Gunicorn via ``internal/jobs/run``); ``website-production-worker`` picks it up
+    on its next poll.
+    """
+
+    dedup_key = key or f"social-images:{reason}:{uuid.uuid4().hex[:12]}"
+    available_at = timezone.now() + timedelta(seconds=2)
+    try:
+        with transaction.atomic():
+            _, created = dispatch_after_commit(
+                SOCIAL_IMAGES_REGENERATE_HANDLER,
+                dedup_key,
+                {"reason": reason},
+                available_at=available_at,
+            )
+    except DispatchConflict:
+        return False
+    return created
+
+
+@register_handler(SOCIAL_IMAGES_REGENERATE_HANDLER)
+def regenerate_social_images_job(context: JobContext, payload: JobPayload) -> None:
+    """Pre-generate any missing or outdated social card PNGs in the worker."""
+
+    del context, payload
+    from content.social_images.store import regenerate_missing
+    from core.worker_healthcheck import touch_worker_heartbeat
+
+    regenerate_missing(heartbeat=touch_worker_heartbeat)
+
+
+schedule(
+    SOCIAL_IMAGES_REGENERATE_HANDLER,
+    cron="*/15 * * * *",
+    payload={"reason": "schedule"},
+    name="content.social-images-regenerate",
+)

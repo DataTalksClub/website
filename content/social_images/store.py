@@ -10,13 +10,14 @@ picture is drawn once per content change rather than once per process.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from django.db import IntegrityError, transaction
 
 from .cards import HEIGHT, TEMPLATE_VERSION, WIDTH, SocialCard
 from .render import render_png
-from .subjects import card_for
+from .subjects import all_subjects, card_for
 
 logger = logging.getLogger(__name__)
 
@@ -83,3 +84,35 @@ def regenerate(kind: str, key: str) -> StoredImage | None:
     if card is None:
         return None
     return _store(kind, key, card, card.digest())
+
+
+def regenerate_missing(*, heartbeat: Callable[[], None] | None = None) -> dict[str, int]:
+    """Ensure every published subject has its current digest stored in ``SocialImage``.
+
+    Already-stored digests are skipped in one bulk set lookup so worker runs
+    after content sync or event import only rasterize new or changed cards.
+    """
+
+    from content.models import SocialImage
+
+    existing_digests = set(SocialImage.objects.values_list("digest", flat=True))
+    rendered = 0
+    skipped = 0
+    for index, (kind, key) in enumerate(all_subjects(), start=1):
+        if heartbeat is not None and index % 10 == 0:
+            heartbeat()
+        card = card_for(kind, key)
+        if card is None:
+            continue
+        digest = card.digest()
+        if digest in existing_digests:
+            skipped += 1
+            continue
+        _store(kind, key, card, digest)
+        existing_digests.add(digest)
+        rendered += 1
+    logger.info(
+        "social images worker sync complete",
+        extra={"rendered": rendered, "skipped": skipped},
+    )
+    return {"rendered": rendered, "skipped": skipped}
