@@ -641,3 +641,35 @@ class HomeworkStudioCoursesInlineAnswersTests(HomeworkStudioCoursesViewTestBase)
         self.assertRedirects(response, self.studio_courses_course_url())
         self.homework.refresh_from_db()
         self.assertEqual(self.homework.state, HomeworkState.OPEN.value)
+
+    def test_studio_courses_homework_open_and_close_require_post_and_staff(self):
+        self.homework.state = HomeworkState.CLOSED.value
+        self.homework.save(update_fields=["state"])
+        self.login_admin()
+
+        open_url = self.homework_action_url("studio_courses_homework_open")
+        close_url = self.homework_action_url("studio_courses_homework_close")
+
+        get_open = self.client.get(open_url)
+        self.assertRedirects(get_open, self.studio_courses_course_url())
+        self.homework.refresh_from_db()
+        self.assertEqual(self.homework.state, HomeworkState.CLOSED.value)
+
+        self.homework.state = HomeworkState.OPEN.value
+        self.homework.save(update_fields=["state"])
+        get_close = self.client.get(close_url)
+        self.assertRedirects(get_close, self.studio_courses_course_url())
+        self.homework.refresh_from_db()
+        self.assertEqual(self.homework.state, HomeworkState.OPEN.value)
+
+        self.client.logout()
+        non_staff = User.objects.create_user(
+            username="learner-open-close",
+            email="learner-open-close@test.com",
+            password="password123",
+        )
+        self.client.force_login(non_staff)
+        post_close = self.client.post(close_url)
+        self.assertIn(post_close.status_code, (302, 403))
+        self.homework.refresh_from_db()
+        self.assertEqual(self.homework.state, HomeworkState.OPEN.value)

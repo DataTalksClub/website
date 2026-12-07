@@ -1,8 +1,7 @@
 """Tidy a course's dated schedule into the rows a reader needs (t4315u).
 
-Owner feedback on the course page's "Dates" list: "Напиши названия, убери
-ненужное, объедини проект и ревью" -- name the modules, drop what is not
-needed, merge the project and its review.  Every schedule row, whether it
+Owner feedback on the course page's "Dates" list: name the modules, drop what
+is not needed, merge the project and its review.  Every schedule row, whether it
 comes from a campaign's Markdown copy or from the cohort records, goes
 through :func:`tidy_schedule_rows`:
 
