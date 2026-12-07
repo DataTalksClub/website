@@ -368,7 +368,7 @@ def deploy_dev(
                     "value": val,
                     "is_literal": True,
                     "is_runtime": True,
-                    "is_buildtime": False,
+                    "is_buildtime": key in ("VERSION", "SOURCE_SHA", "IMAGE_DIGEST"),
                 }
                 for key, val in (
                     ("VERSION", version),

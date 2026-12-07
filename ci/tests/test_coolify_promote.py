@@ -130,6 +130,14 @@ def test_deploy_dev_updates_staging_without_force_no_cache_and_verifies_digest()
         if m == "PATCH" and p == f"/api/v1/applications/{STAGING_UUID}"
     ]
     assert stg_patches == [{"git_commit_sha": SHA_B}]
+    env_patches = [
+        payload
+        for m, p, payload in fake.calls
+        if m == "PATCH" and p == f"/api/v1/applications/{STAGING_UUID}/envs/bulk"
+    ]
+    by_key = {item["key"]: item for item in env_patches[0]["data"]}
+    assert by_key["VERSION"]["is_buildtime"] is True
+    assert by_key["IMAGE_DIGEST"]["is_buildtime"] is True
 
 
 def test_promote_prod_promotes_exact_same_digest_via_dockerimage_and_honors_pin() -> None:
