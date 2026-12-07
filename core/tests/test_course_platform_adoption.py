@@ -42,6 +42,8 @@ EXPECTED_COMMANDS = {
     "import_mail_category_optouts": "courses",
     "learner_duplicate_preflight": "courses",
     "migrate_shared_curriculum": "courses",
+    "newsletter_reconcile": "accounts",
+    "newsletter_sync_health": "accounts",
     "preview_peer_review_email": "courses",
     "seed_local_courses": "courses",
     "seed_local_project_review": "courses",

@@ -13,8 +13,8 @@ and verifies all copied destination checksums.
 | Accounts | `accounts.urls` | 15 |
 | Compatibility API | `api.urls` | 28 |
 | Studio Courses | `studio_courses.urls` | 24 |
-| Public courses | `courses.urls` | 65 |
-| **Total** |  | **132** |
+| Public courses | `courses.urls` | 66 |
+| **Total** |  | **133** |
 
 The compatibility API and Studio Courses rows below retain the complete adopted
 behavior. Issues #115 and #116 change the management mount, names, and package
@@ -117,8 +117,8 @@ Mounted from `courses.urls`.
 | Route | Name | Callback |
 | --- | --- | --- |
 | `/<slug:course_slug>/calendar.ics` | `course_calendar` | `courses.views.course_calendar.course_calendar_view` |
-| `/<slug:course_slug>/projects/all` | `family_projects` | `courses.views.site_project_gallery.family_projects_redirect` |
-| `/<slug:course_slug>/projects` | `projects` | `courses.views.site_project_gallery.cohort_projects_redirect` |
+| `/<slug:course_slug>/projects/all` | `family_projects_all` | `courses.views.site_project_gallery.family_projects_all_redirect` |
+| `/<slug:course_slug>/projects` | `family_projects` | `courses.views.site_project_gallery.family_projects_view` |
 | `/<slug:course_slug>/leaderboard` | `leaderboard` | `courses.views.course_leaderboard.leaderboard_view` |
 | `/<slug:course_slug>/leaderboard/<int:enrollment_id>/` | `leaderboard_score_breakdown` | `courses.views.course_leaderboard.leaderboard_score_breakdown_view` |
 | `/<slug:course_slug>/leaderboard/<int:enrollment_id>/report` | `leaderboard_complaint` | `courses.views.course_leaderboard.leaderboard_complaint_view` |
@@ -143,7 +143,7 @@ Mounted from `courses.urls`.
 | `/<slug:course_slug>/<slug:cohort_identifier>/homework/<slug:homework_slug>` | `cohort_homework` | `courses.views.homework.homework_view` |
 | `/<slug:course_slug>/<slug:cohort_identifier>/leaderboard` | `cohort_leaderboard` | `courses.views.course_leaderboard.leaderboard_view` |
 | `/<slug:course_slug>/<slug:cohort_identifier>/dashboard` | `cohort_dashboard` | `courses.views.dashboard.dashboard_view` |
-| `/<slug:course_slug>/<slug:cohort_identifier>/projects` | `cohort_projects` | `courses.views.site_project_gallery.cohort_projects_redirect` |
+| `/<slug:course_slug>/<slug:cohort_identifier>/projects` | `cohort_projects` | `courses.views.site_project_gallery.cohort_projects_view` |
 | `/<slug:course_slug>/<slug:cohort_identifier>/enrollment` | `cohort_enrollment` | `courses.views.course_enrollment.enrollment_view` |
 | `/<slug:course_slug>/<slug:cohort_identifier>/modules/<slug:module_slug>` | `cohort_module` | `courses.views.module.module_view` |
 | `/<slug:course_slug>/<slug:cohort_identifier>/modules/<slug:module_slug>/<slug:unit_slug>` | `cohort_unit` | `courses.views.unit.unit_view` |
@@ -172,8 +172,9 @@ Mounted from `courses.urls`.
 | `/register/confirm/<str:token>/` | `registration_confirm` | `courses.views.registration_confirmation.registration_confirm_view` |
 | `/register/resend-confirmation/` | `registration_confirmation_resend` | `courses.views.registration_confirmation.registration_confirmation_resend_view` |
 | `/register/fix-email/` | `registration_confirmation_fix_email` | `courses.views.registration_confirmation.registration_confirmation_fix_email_view` |
+| `/register/finish/<str:token>/` | `registration_pending_confirm` | `courses.views.registration.registration_pending_confirm_view` |
+| `/register/<slug:campaign_slug>/providers/` | `registration_providers_fragment` | `courses.views.registration.registration_providers_fragment_view` |
 | `/register/<slug:campaign_slug>/` | `registration_campaign` | `courses.views.registration.registration_campaign_view` |
-| `/register/<slug:campaign_slug>/also/` | `registration_cross_sell` | `courses.views.registration.registration_cross_sell_view` |
 | `/wrapped/<int:year>/` | `wrapped` | `courses.views.wrapped.wrapped_view` |
 | `/wrapped/<int:year>/<int:student_id>/` | `user_wrapped` | `courses.views.wrapped.user_wrapped_view` |
 | `/wrapped/<int:year>/share/create/` | `wrapped_share_create` | `courses.views.wrapped.wrapped_share_create_view` |
@@ -195,6 +196,8 @@ Mounted from `courses.urls`.
 | `import_mail_category_optouts` | `courses` | Apply Datamailer category opt-outs to the local user fields from a preferences JSON export. |
 | `learner_duplicate_preflight` | `courses` | Read-only preflight for the learner logical identities: reports duplicate groups and inconsistent references by record/user ID. Never prints learner payload. |
 | `migrate_shared_curriculum` | `courses` | Backfill the one current shared curriculum graph from cohort-owned rows. |
+| `newsletter_reconcile` | `accounts` | Compare every confirmed, ticked newsletter consent with Relay dtc/dtc-newsletter. --report-only counts gaps without pushing; --apply pushes them (Relay opt-outs are never overridden). Without either flag NEWSLETTER_RECONCILE_APPLY decides. Prints counts only. |
+| `newsletter_sync_health` | `accounts` | Check the newsletter sync (stuck push jobs, unsynced opted-in addresses, reconciliation freshness) and alert the ops mailbox. --test-alert sends one marked test alert to the ops mailbox only. |
 | `preview_peer_review_email` | `courses` | Preview the peer-review-assignment email for a project. |
 | `seed_local_courses` | `courses` | Seed the local development database with the pinned public course catalog so / and /courses show the same real courses. |
 | `seed_local_project_review` | `courses` | Seed a synthetic DE Zoomcamp Project 1 scenario and assign peer reviews in local/test SQLite only. |
