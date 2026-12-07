@@ -52,11 +52,13 @@ class RegistrationApplicationGateTests(RegistrationCampaignBase):
         response = self.client.get(self.campaign_url())
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Limited seats")
-        self.assertContains(response, "medium–advanced level")
-        self.assertContains(response, "acceptance is not")
-        # The notice is an operational message: shown even with campaign copy.
-        self.assertContains(response, "Prerequisites: Python")
+        # Approved copy (t4334u/t4336u): exactly two paragraphs, no heading.
+        self.assertContains(response, "Applications are open until Thu 26 Nov 2026.")
+        self.assertContains(response, "The course is medium to advanced.")
+        self.assertContains(response, "capstone project due")
+        self.assertContains(response, "Fri 15 Jan 2027.")
+        self.assertNotContains(response, "Limited seats")
+        self.assertNotContains(response, "acceptance is not")
 
     def test_notice_already_in_the_copy_is_not_printed_twice(self):
         self.campaign.marketing_markdown = (
@@ -66,7 +68,7 @@ class RegistrationApplicationGateTests(RegistrationCampaignBase):
 
         response = self.client.get(self.campaign_url())
 
-        self.assertContains(response, "Limited seats")
+        self.assertContains(response, "Applications are open until Thu 26 Nov 2026.")
         self.assertContains(response, "Prerequisites: Python", count=1)
 
     def test_approval_campaign_requires_role_and_experience(self):
@@ -280,7 +282,7 @@ class ApplicationCampaignOpenCourseBoxTests(RegistrationCampaignBase):
         self.assertFalse(self.context_for(pending)["course_is_open"])
 
         response = self.client.get(self.campaign_url())
-        self.assertContains(response, "Limited seats")
+        self.assertContains(response, "Applications are open until Thu 26 Nov 2026.")
         self.assertNotContains(response, "The course is already open.")
         self.assertNotContains(response, "You can start now")
 

@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any
 
-from django.utils.html import format_html, linebreaks
+from django.utils.html import linebreaks
 from django.utils.safestring import mark_safe
 
 from courses.course_schedule_rows import merged_project_value, tidy_schedule_rows
@@ -701,43 +701,32 @@ def family_course_sections(
 ) -> CourseSections:
     """The family page's intro, dates and program, in the campaign section shape.
 
-    Design review D6.2: one section shape for both sources.  The campaign's copy
-    supplies what it has -- its intro, a dated schedule, a program of titled
-    rows -- and the family and cohort records fill in what it lacks: the
-    family overview as the intro, the cohort's start, deadlines and end as the
-    dates, one program step per module (the project last, with its brief).
+    Design review D6.2: one section shape for both sources.  The campaign's
+    copy supplies only its intro; the dates and the program always come from
+    the family and cohort records -- the cohort's start, deadlines and end as
+    the dates, one program step per module.  Projects are not program steps:
+    they have their own landing block (``family_projects`` in the page
+    context), so ``syllabus_rows`` with ``is_project`` never render here.
     Every other campaign section (who it is for, instructors, ...) is the
     family page's own chapter, so it is not repeated here.  Anything empty is
     left out.
     """
 
     intro_html = ""
-    campaign_schedule = campaign_features = None
     if campaign_marketing is not None:
         intro_html = campaign_marketing.intro_html
-        for section in campaign_marketing.sections:
-            if section.kind == "schedule" and campaign_schedule is None:
-                campaign_schedule = section
-            elif section.kind == "features" and campaign_features is None:
-                campaign_features = section
     if not str(intro_html).strip() and overview.strip():
         # linebreaks escapes the text itself (autoescape=True), so its result
         # is safe to mark as such.
         intro_html = mark_safe(linebreaks(overview.strip(), autoescape=True))  # noqa: S308
 
+    # ONE timeline from existing records (t4333u/t4337u/t4338u): the cohort's
+    # start, the homework and project-attempt deadlines, and the cohort's end.
+    # The campaign's Dates/Program copy is never preferred -- it was the new
+    # duplicate (registration_marketing 167c3a27, adopted by the family page in
+    # 7c111f80) and it made the page say two things at once.  Its intro stays.
     sections: list[CourseSection] = []
-    if campaign_schedule is not None:
-        sections.append(
-            CourseSection(
-                heading=campaign_schedule.heading,
-                slug=campaign_schedule.slug,
-                kind="schedule",
-                rows=tuple(
-                    CourseSectionRow(row.label, row.value) for row in campaign_schedule.rows
-                ),
-            )
-        )
-    elif schedule_cohort is not None and schedule_cohort.start_date:
+    if schedule_cohort is not None and schedule_cohort.start_date:
         # An item is (label, date) or, for a project, (label, submission
         # date, peer-review date): one row per attempt (t4315u).
         dated = [("Course starts", schedule_cohort.start_date, None)]
@@ -775,34 +764,13 @@ def family_course_sections(
         )
 
     tools_line = ", ".join(tools)
-    if campaign_features is not None:
-        sections.append(
-            CourseSection(
-                heading=campaign_features.heading,
-                slug=campaign_features.slug,
-                kind="features",
-                rows=tuple(
-                    CourseSectionRow(row.label, row.value) for row in campaign_features.rows
-                ),
-                subline=tools_line,
-            )
-        )
-    elif syllabus_rows:
+    module_rows = tuple(row for row in syllabus_rows if not row.is_project)
+    if module_rows:
         program = []
-        for row in syllabus_rows:
-            # A public overview: no links into a cohort's LMS pages.
-            label = row.title
-            if row.brief_url:
-                value = format_html(
-                    '{} <a class="band-link" href="{}" target="_blank" '
-                    'rel="noopener noreferrer">Read the project brief →'
-                    '<span class="sr-only"> (opens in a new tab)</span></a>',
-                    row.summary,
-                    row.brief_url,
-                )
-            else:
-                value = row.summary
-            program.append(CourseSectionRow(label, value))
+        for row in module_rows:
+            # A public overview: no links into a cohort's LMS pages, and no
+            # project brief -- projects have their own block (t4339u).
+            program.append(CourseSectionRow(row.title, row.summary))
         sections.append(
             CourseSection(
                 heading="Program",

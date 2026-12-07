@@ -16,8 +16,40 @@ from django.utils import timezone
 
 from courses.course_page_content import FamilySyllabusRow, family_course_sections
 from courses.models import Course, RegistrationCampaign, SharedCurriculum, SharedModule
+from courses.views.course_page_context import _family_instructor_chips
 from courses.views.registration_marketing import registration_marketing
 from test_support.course_catalog import make_cohort
+
+
+class FamilyInstructorChipsTests(SimpleTestCase):
+    def test_portraits_come_from_published_people_matched_by_name(self):
+        from unittest import mock
+
+        family = SimpleNamespace(
+            instructors=[
+                {"name": "Ada Lovelace", "url": "https://example.com/ada"},
+                {"name": "No Profile", "url": ""},
+            ]
+        )
+        by_name = {
+            "ada lovelace": {
+                "slug": "ada-lovelace",
+                "title": "Ada Lovelace",
+                "public_path": "/people/ada-lovelace/",
+                "image_path": "/images/people/ada.jpg",
+                "media_available": True,
+            }
+        }
+        with mock.patch("content.catalogue.raw_people_indexes", return_value=({}, {}, by_name)):
+            chips = _family_instructor_chips(family)
+
+        self.assertEqual(len(chips), 2)
+        self.assertEqual(chips[0].name, "Ada Lovelace")
+        self.assertEqual(chips[0].public_path, "https://example.com/ada")
+        self.assertEqual(chips[0].image_path, "/images/people/ada.jpg")
+        self.assertTrue(chips[0].media_available)
+        self.assertEqual(chips[1].name, "No Profile")
+        self.assertFalse(chips[1].media_available)
 
 
 class FamilyCourseSectionsTests(SimpleTestCase):
@@ -57,10 +89,10 @@ class FamilyCourseSectionsTests(SimpleTestCase):
         )
         self.assertEqual((program.heading, program.kind), ("Program", "features"))
         self.assertEqual(program.subline, "Docker, dbt")
-        self.assertEqual(program.rows[0].label, "Docker")
-        self.assertIn('href="https://example.com/brief.md"', str(program.rows[1].value))
+        # Projects are not program steps: they have their own block (t4339u).
+        self.assertEqual([row.label for row in program.rows], ["Docker"])
 
-    def test_campaign_copy_wins_for_what_it_has(self):
+    def test_campaign_copy_supplies_only_the_intro(self):
         marketing = registration_marketing(
             "Intro from the campaign.\n\n## Dates\n\n"
             "- Course starts: Mon 16 Nov\n- Course ends: Sun 20 Dec\n"
@@ -78,9 +110,11 @@ class FamilyCourseSectionsTests(SimpleTestCase):
 
         self.assertIn("Intro from the campaign.", str(built.intro_html))
         self.assertNotIn("Family overview", str(built.intro_html))
-        # The campaign's schedule, not one built from the cohort; its "who
-        # this is for" prose is the family page's own chapter, never repeated.
-        self.assertEqual([section.heading for section in built.sections], ["Dates"])
+        # ONE timeline from records (t4333u): the campaign's Dates copy is
+        # never preferred -- only the cohort's own start/end renders, under
+        # its own heading. Its "who this is for" prose is the family page's
+        # own chapter, never repeated.
+        self.assertEqual([section.heading for section in built.sections], ["Dates (2026 cohort)"])
 
     def test_nothing_to_say_is_nothing_drawn(self):
         self.assertFalse(family_course_sections())

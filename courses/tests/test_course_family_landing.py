@@ -629,11 +629,12 @@ class CourseFamilyOutcomeStatsTests(TestCase):
 
 
 class CourseFamilySyllabusMergeTests(TestCase):
-    """The syllabus's real projects, wired end to end into one numbered list
-    at their real chronological slot (issue: "for ml zoomcamp we have
-    midterm project in the middle of the syllabus let's include it
-    chronographically"), instead of appended after every module in a
-    separate boxed "Project submissions" card.
+    """Projects have their own block (t4339u), not program steps.
+
+    The syllabus rows still interleave projects at their chronological slot
+    for the Dates merge, but the Program lists modules only; each project
+    renders in the ``family-project`` block with its attempts, deadlines and
+    project-page link.
     """
 
     def syllabus_section(self, response) -> str:
@@ -684,41 +685,32 @@ class CourseFamilySyllabusMergeTests(TestCase):
             ],
         )
         self.assertEqual([row.is_project for row in rows], [False, False, True, False, False, True])
-        # The document order matches: the midterm's markup sits before
-        # "Homework 3" and after "Homework 2".
-        self.assertLess(
-            section.index("Homework 2"),
-            section.index("Midterm project"),
-        )
-        self.assertLess(
-            section.index("Midterm project"),
-            section.index("Homework 3"),
-        )
-        # The syllabus overview keeps the chronological order without leaking
-        # cohort LMS links or attempt deadlines onto the public landing.
-        self.assertNotIn("submit by", section)
-        self.assertNotIn(
-            reverse(
-                "cohort_project",
-                kwargs={
-                    "course_slug": family.slug,
-                    "cohort_identifier": cohort.identifier,
-                    "project_slug": midterm.slug,
-                },
-            ),
-            section,
-        )
-        self.assertNotIn(
-            reverse(
-                "cohort_project",
-                kwargs={
-                    "course_slug": family.slug,
-                    "cohort_identifier": cohort.identifier,
-                    "project_slug": capstone.slug,
-                },
-            ),
-            section,
-        )
+        # Program lists modules only -- projects have their own block (t4339u).
+        self.assertNotIn("Midterm project", section)
+        self.assertNotIn("Capstone project", section)
+        self.assertIn("Homework 2", section)
+        self.assertIn("Homework 3", section)
+        # The project block carries each project with its attempt deadlines
+        # and a link to the project page.
+        body = response.content.decode()
+        self.assertIn('id="project-heading"', body)
+        projects = response.context["family_projects"]
+        self.assertEqual([row.title for row in projects], ["Midterm project", "Capstone project"])
+        for project, slug in zip(projects, (midterm.slug, capstone.slug), strict=True):
+            self.assertTrue(project.is_project)
+            self.assertEqual(len(project.attempts), 1)
+            self.assertIn(
+                reverse(
+                    "cohort_project",
+                    kwargs={
+                        "course_slug": family.slug,
+                        "cohort_identifier": cohort.identifier,
+                        "project_slug": slug,
+                    },
+                ),
+                body,
+            )
+        self.assertIn("submit by", body)
 
 
 class CourseFamilyProjectGalleryTests(TestCase):
@@ -765,7 +757,7 @@ class CourseFamilyProjectGalleryTests(TestCase):
         # The chapter is the same frame as every other: no drawing of its own.
         self.assertNotIn("course-projects-built", section)
 
-    def test_a_brief_the_syllabus_already_links_draws_no_chapter_of_its_own(self):
+    def test_a_brief_lives_in_the_project_block_not_the_proof_section(self):
         project = self.cohort.project_set.first()
         assert project is not None
         project.instructions_url = "https://github.com/example/course/blob/main/project.md"
@@ -773,10 +765,12 @@ class CourseFamilyProjectGalleryTests(TestCase):
 
         response = self.client.get(self.url)
 
-        # The syllabus project row already offers the brief; a chapter
-        # holding nothing but the same link again is not drawn.
+        # The project block carries the brief; the learner-work proof chapter
+        # stays hidden when there is nothing built to show (t4339u).
         self.assertTrue(any(row.brief_url for row in response.context["family_syllabus_rows"]))
+        self.assertTrue(response.context["family_projects"])
         self.assertNotContains(response, 'id="built-heading"')
+        self.assertContains(response, 'id="project-heading"')
         self.assertContains(response, "Read the project brief", count=1)
 
     def test_built_section_without_a_summary_states_the_real_count_only(self):

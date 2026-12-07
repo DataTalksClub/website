@@ -124,18 +124,21 @@ def test_course_value_precedes_route_choice_and_anchors_work(
         # Each stage carries its numbered disc beside its heading, so the
         # three stages read as a sequence.
         expect(page.locator(".journey-grid .stage-card-step .step-number")).to_have_count(3)
-        # Four modules and the project, one numbered-steps list under the
-        # Program heading; clean public overview without cohort LMS links or
-        # attempt deadlines; a summary that is only a link is not drawn as a
-        # summary.
+        # Four modules, one numbered-steps list under the Program heading;
+        # clean public overview without cohort LMS links; a summary that is
+        # only a link is not drawn as a summary. The project is not a program
+        # step: it has its own block with attempt deadlines and links (t4339u).
         program = page.locator("section[aria-labelledby=course-program]")
-        expect(program.locator(".steps-title")).to_have_count(5)
+        expect(program.locator(".steps-title")).to_have_count(4)
         expect(program.locator(".steps-title a")).to_have_count(0)
         expect(program.locator(".steps-body")).to_have_count(3)
-        expect(program.locator(".steps-item").last.locator(".steps-title")).to_contain_text(
+        expect(program.locator(".steps-item").last.locator(".steps-title")).not_to_contain_text(
             "Project"
         )
         expect(program.locator(".family-attempt-dates")).to_have_count(0)
+        project_block = page.locator("section[aria-labelledby=project-heading]")
+        expect(project_block).to_have_count(1)
+        expect(project_block.locator(".family-attempt-dates")).to_have_count(1)
         audience = page.locator(".family-audience").bounding_box()
         value = page.locator(".family-transformation").bounding_box()
         routes = page.locator(".family-register").bounding_box()

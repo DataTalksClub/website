@@ -285,6 +285,23 @@
         gap: var(--space-2) var(--space-4);
       }
 
+      /* --- project: its own block, not a program step (t4339u) -------------- */
+
+      .family-project-card + .family-project-card {
+        margin-top: var(--space-4);
+      }
+
+      .family-project-card h3 {
+        margin: 0;
+      }
+
+      .family-project-card .band-more {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-3);
+        margin-top: var(--space-3);
+      }
+
       /* --- what people built ---------------------------------------------- */
 
       /* The live numbers open the chapter, above the projects. */
@@ -381,9 +398,9 @@
 
       /* --- narrow: reshape, not reflow ----------------------------------- */
 
-      /* Phone only (below 36rem): full-width actions, and the journey read as
-         a numbered list with thumbnail drawings so the three stages are not
-         three screens.  From 36rem the journey is a row of three cards. */
+      /* Phone only (below 36rem): each journey stage is one card with its
+         illustration and text together (t4340u) -- tighter than desktop,
+         with the shared numbering untouched (step 3 stays green). */
       @media (max-width: 35.99rem) {
         .family-card-actions .cta,
         .family-proof .cta {
@@ -391,14 +408,42 @@
           width: 100%;
         }
 
-        .journey-grid .doodle {
-          justify-self: start;
-          max-width: 10rem;
+        .journey-grid {
+          display: grid;
+          gap: var(--space-3);
+        }
+
+        .journey-grid .stage-card:not(.stage-card-rail) {
+          background: var(--card);
+          border: var(--border);
+          border-radius: var(--radius-card);
+          box-shadow: none;
+          display: block;
+          padding: var(--space-4);
+        }
+
+        .journey-grid .stage-card:not(.stage-card-rail) .doodle {
+          grid-column: auto;
+          margin-bottom: var(--space-2);
+        }
+
+        .journey-grid .stage-card:not(.stage-card-rail) .stage-card-step {
+          display: flex;
+          margin-top: 0;
+        }
+
+        .journey-grid .stage-card:not(.stage-card-rail) h3 {
+          grid-column: auto;
+        }
+
+        .journey-grid .stage-card:not(.stage-card-rail) > p {
+          grid-column: auto;
+          margin-top: var(--space-1);
         }
 
         .journey-grid > .stage-card:last-child {
-          border-bottom: 0;
-          padding-bottom: 0;
+          border-bottom: var(--border);
+          padding-bottom: var(--space-4);
         }
       }
 
@@ -461,14 +506,64 @@
       {% comment %}
         The intro, dates and program: the registration page's own section
         partial over the one section shape (courses/_course_sections.html),
-        from the campaign copy where it has them and the family and cohort
-        records otherwise.  The docs link closes them.
+        from the campaign intro and the family and cohort records. Dates and
+        program are always the one timeline from cohort start/end, modules,
+        homework and project attempts (t4333u) -- never campaign Dates/Program
+        copy. Projects are not program steps; they have their own block below
+        (t4339u). The docs link closes them.
       {% endcomment %}
       {% include "courses/_course_sections.html" with marketing=family_marketing course_title=course_family.title %}
       {% if family_docs_path %}
         <p class="band-more">
           <a class="band-link" href="{{ family_docs_path }}">Read the course docs →</a>
         </p>
+      {% endif %}
+
+      {% if family_projects %}
+        <section class="family-chapter family-project" aria-labelledby="project-heading">
+          <div class="band-head">
+            <div>
+              <h2 id="project-heading">{% if family_projects|length > 1 %}Projects{% else %}Project{% endif %}</h2>
+            </div>
+          </div>
+          {% for project in family_projects %}
+            <article class="card family-project-card">
+              <h3>{{ project.title }}</h3>
+              {% if project.summary %}
+                <p>{{ project.summary }}</p>
+              {% endif %}
+              <ul class="family-attempts">
+                {% for attempt in project.attempts %}
+                  <li class="family-attempt">
+                    {% if attempt.url %}
+                      <a class="family-attempt-title" href="{{ attempt.url }}">{{ attempt.title }}</a>
+                    {% else %}
+                      <span class="family-attempt-title">{{ attempt.title }}</span>
+                    {% endif %}
+                    <span class="family-attempt-dates">
+                      {% if attempt.submission_due %}
+                        <span class="family-attempt-date">submit by {{ attempt.submission_due|date:"D j M Y" }}</span>
+                      {% endif %}
+                      {% if attempt.peer_review_due %}
+                        <span class="family-attempt-date">peer review by {{ attempt.peer_review_due|date:"D j M Y" }}</span>
+                      {% endif %}
+                    </span>
+                  </li>
+                {% endfor %}
+              </ul>
+              <p class="band-more">
+                {% if project.url %}
+                  <a class="band-link" href="{{ project.url }}">Open the project page →</a>
+                {% elif project.attempts.0.url %}
+                  <a class="band-link" href="{{ project.attempts.0.url }}">Open the project page →</a>
+                {% endif %}
+                {% if project.brief_url %}
+                  <a class="band-link" href="{{ project.brief_url }}" target="_blank" rel="noopener noreferrer">Read the project brief →<span class="sr-only"> (opens in a new tab)</span></a>
+                {% endif %}
+              </p>
+            </article>
+          {% endfor %}
+        </section>
       {% endif %}
 
       {% if family_starting_point or family_prerequisites %}
@@ -532,7 +627,7 @@
         </section>
       {% endif %}
 
-      {% if family_outcome_stats or has_learner_projects or family_project_summary or family_project_brief and not syllabus_has_brief %}
+      {% if family_outcome_stats or has_learner_projects or family_project_summary %}
         <section class="family-chapter family-proof-section" aria-labelledby="built-heading">
           <div class="band-head">
             <div>
@@ -558,11 +653,6 @@
                   <span>{{ stat.label }}</span>
                 </div>
               {% endfor %}
-            </div>
-          {% endif %}
-          {% if family_project_brief and not syllabus_has_brief %}
-            <div class="family-proof">
-              {% include "core/_button.html" with href=family_project_brief.project.instructions_url label="Read the project brief" variant="secondary" target="_blank" rel="noopener noreferrer" %}
             </div>
           {% endif %}
           {% if family_gallery_submissions %}

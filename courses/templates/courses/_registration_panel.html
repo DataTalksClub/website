@@ -20,17 +20,16 @@
 </div>
 {% if registration_requires_approval and registration_state != "done" %}
   <div class="callout callout-info registration-application" role="note">
-    <p class="registration-state-title" id="registration-application-heading">
-      Limited seats · medium–advanced level
+    <p class="registration-note">
+      Applications are open until Thu 26 Nov 2026. We review each one and
+      accept engineers who already know Python, Docker, HTTP APIs and the
+      command line. The course is medium to advanced.
     </p>
     <p class="registration-note">
-      Registration is an application: submitting it does not reserve a seat.
-      Every application is reviewed, and targeted applicants are approved after
-      registration — acceptance is not automatic.
+      It's free. Four modules over five weeks, about 8–10 hours a week. Live
+      Q&amp;A on Tue 10 Nov, first module on Mon 16 Nov, capstone project due
+      Fri 15 Jan 2027.
     </p>
-    {% if campaign.application_notice and not application_notice_in_copy %}
-      <p class="registration-note">{{ campaign.application_notice|linebreaksbr }}</p>
-    {% endif %}
   </div>
 {% endif %}
 <article class="card registration-panel" data-registration-state="{{ registration_state }}">

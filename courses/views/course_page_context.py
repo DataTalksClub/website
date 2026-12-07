@@ -1,5 +1,6 @@
 import re
 from dataclasses import dataclass
+from typing import Any
 from urllib.parse import urlsplit
 
 from django.db import connection
@@ -439,6 +440,46 @@ def visible_course_editions(course: Cohort) -> list[Cohort]:
             visible=True,
         ).order_by("-year", "-id")
     )
+
+
+def _family_instructor_chips(family: Any) -> tuple[PersonChip, ...]:
+    """The family's instructors with their real profile portraits (t4341u).
+
+    ``Course.instructors`` carries ``{"name", "url"}`` from the course
+    repository; the portrait belongs to the person, so it is joined here at
+    render time from the published people records (matched by name), exactly
+    as social cards already do -- never copied into the course row.  The link
+    stays the instructor's own URL, which may leave the site.  An instructor
+    with no published profile keeps their name and link and draws the
+    initials disc until their profile lands; missing profiles are a data
+    fix, not a silent drop.
+    """
+
+    try:
+        from content.catalogue import raw_people_indexes
+
+        _, _, by_name = raw_people_indexes()
+    except Exception:
+        by_name = {}
+    chips: list[PersonChip] = []
+    for instructor in family.instructors or ():
+        if not isinstance(instructor, dict):
+            continue
+        name = str(instructor.get("name", "")).strip()
+        if not name:
+            continue
+        url = str(instructor.get("url", "") or "").strip()
+        person = by_name.get(name.casefold(), {}) if isinstance(by_name, dict) else {}
+        image_path = str(person.get("image_path") or "")
+        chips.append(
+            PersonChip(
+                name=name,
+                public_path=url,
+                image_path=image_path,
+                media_available=bool(person.get("media_available")) and bool(image_path),
+            )
+        )
+    return tuple(chips)
 
 
 def family_lede(family: Course) -> str:
@@ -1101,16 +1142,7 @@ def course_family_page_context(family: Course, user) -> dict:
             syllabus_rows=syllabus_rows,
             tools=family_tools,
         ),
-        "family_instructors": tuple(
-            PersonChip(
-                name=str(instructor.get("name", "")).strip(),
-                public_path=str(instructor.get("url", "") or "").strip(),
-                image_path="",
-                media_available=False,
-            )
-            for instructor in (family.instructors or ())
-            if isinstance(instructor, dict) and str(instructor.get("name", "")).strip()
-        ),
+        "family_instructors": _family_instructor_chips(family),
         "family_next_cohort": hero_next_cohort,
         "family_offered_cohort": offered_cohort,
         "family_register_label": f"Register for {cohort_words(offered_cohort)}",
@@ -1148,6 +1180,7 @@ def course_family_page_context(family: Course, user) -> dict:
         "family_overview": overview,
         "front_cohort": front_cohort,
         "family_syllabus_rows": syllabus_rows,
+        "family_projects": tuple(row for row in syllabus_rows if row.is_project),
         "family_outcome_stats": outcome_stats,
         "has_learner_projects": has_learner_projects,
         "family_gallery_submissions": gallery_submissions,
