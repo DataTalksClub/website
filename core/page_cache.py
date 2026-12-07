@@ -328,6 +328,7 @@ _NON_PUBLIC_CACHE_MODELS = frozenset(
         "courses.cmphistoryclaim",
         "courses.cmphistoryimportbinding",
         "courses.homeworkstatistics",
+        "courses.invitecode",
         "courses.learnerprofile",
         "courses.projectevaluationscore",
         "courses.projectstatistics",
