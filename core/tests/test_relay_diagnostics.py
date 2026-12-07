@@ -2,21 +2,29 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 from unittest.mock import Mock, patch
 
 from community_base.jobs import dispatch as dispatch_module
+from community_base.jobs.backends import relay as relay_backend
 from community_base.jobs.models import JobIntent
-from django.test import TestCase, override_settings
+from django.test import TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 
 from core.safe_logging import SafeJsonFormatter
 
 TEST_RELAY_SETTINGS = {
     "JOBS_BACKEND": "relay",
+    "RELAY_SUBMIT_ASYNC": False,
     "RELAY_BASE_URL": "https://relay.example.invalid",
     "RELAY_API_KEY": "relay_pub123_supersecretapikeyvalue",
     "SITE_KEY": "dtc",
     "SITE_URL": "https://datatalks.club",
+}
+
+TEST_ASYNC_RELAY_SETTINGS = {
+    **TEST_RELAY_SETTINGS,
+    "RELAY_SUBMIT_ASYNC": True,
 }
 
 
@@ -143,3 +151,96 @@ class RelayDiagnosticsTests(TestCase):
         self.assertNotIn("first@example.com", rendered)
         self.assertNotIn("second@example.com", rendered)
         self.assertNotIn("supersecretbearertoken", rendered)
+
+
+class RelayDiagnosticsAsyncTests(TransactionTestCase):
+    def tearDown(self) -> None:
+        relay_backend.reset_async_submitter(wait=True)
+        super().tearDown()
+
+    @override_settings(COMMUNITY_BASE=TEST_ASYNC_RELAY_SETTINGS)
+    def test_best_effort_submit_uses_async_executor_off_request_thread(self) -> None:
+        intent = JobIntent.objects.create(
+            handler="accounts.newsletter_sync",
+            payload={"email": "student-pii@example.com"},
+            payload_hash="1" * 64,
+            key_hash="2" * 64,
+            available_at=timezone.now(),
+        )
+        caller_thread_id = threading.get_ident()
+        worker_threads: list[tuple[int, str]] = []
+        started = threading.Event()
+        release = threading.Event()
+
+        def fake_request(*_args, **_kwargs):
+            worker_threads.append((threading.get_ident(), threading.current_thread().name))
+            started.set()
+            release.wait(timeout=5.0)
+            response = Mock()
+            response.status_code = 202
+            response.json.return_value = {"id": "relay-task-async-1", "status": "queued"}
+            return response
+
+        with patch("community_base.jobs.relay.RequestsTransport.request", side_effect=fake_request):
+            ok = dispatch_module._best_effort_submit(intent.id)
+            self.assertTrue(ok)
+            self.assertTrue(started.wait(timeout=5.0))
+            release.set()
+            relay_backend.wait_for_async_submits(timeout=5.0)
+
+        self.assertEqual(len(worker_threads), 1)
+        self.assertNotEqual(worker_threads[0][0], caller_thread_id)
+        self.assertTrue(worker_threads[0][1].startswith("cb-relay-submit"))
+        intent.refresh_from_db()
+        self.assertEqual(intent.status, JobIntent.Status.SUBMITTED)
+        self.assertEqual(intent.external_id, "relay-task-async-1")
+
+    @override_settings(COMMUNITY_BASE=TEST_ASYNC_RELAY_SETTINGS)
+    def test_async_submit_failure_logs_structured_details_and_persists_last_error(self) -> None:
+        intent = JobIntent.objects.create(
+            handler="accounts.newsletter_sync",
+            payload={"email": "student-pii@example.com"},
+            payload_hash="3" * 64,
+            key_hash="4" * 64,
+            available_at=timezone.now(),
+        )
+        mock_response = Mock()
+        mock_response.status_code = 429
+        mock_response.json.return_value = {
+            "error": {
+                "code": "validation_error",
+                "fields": {
+                    "type": "concurrency_limit_exceeded",
+                    "recipient": "student-pii@example.com",
+                },
+            }
+        }
+
+        formatter = SafeJsonFormatter()
+        with (
+            patch(
+                "community_base.jobs.relay.RequestsTransport.request",
+                return_value=mock_response,
+            ),
+            self.assertLogs(dispatch_module.logger, level=logging.WARNING) as captured,
+        ):
+            ok = dispatch_module._best_effort_submit(intent.id)
+            self.assertTrue(ok)
+            relay_backend.wait_for_async_submits(timeout=5.0)
+
+        self.assertEqual(len(captured.records), 1)
+        record = captured.records[0]
+        self.assertEqual(record.getMessage(), "durable_job_submit_failed")
+        self.assertEqual(getattr(record, "relay_error_code", None), "validation_error")
+        self.assertEqual(getattr(record, "http_status", None), 429)
+        self.assertEqual(
+            getattr(record, "validation_fields", {})["type"],
+            "concurrency_limit_exceeded",
+        )
+        rendered = formatter.format(record)
+        self.assertNotIn("student-pii@example.com", rendered)
+        self.assertNotIn("supersecretapikeyvalue", rendered)
+
+        intent.refresh_from_db()
+        self.assertEqual(intent.status, JobIntent.Status.PENDING)
+        self.assertEqual(intent.last_error, "validation_error")

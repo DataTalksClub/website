@@ -52,10 +52,13 @@ def queue_registration_contacts(registration_id: int, *, stage: str = "") -> Non
                 {"registration_id": registration_id},
                 max_attempts=MAX_ATTEMPTS,
             )
-            if created and get("JOBS_BACKEND") == "relay":
-                # The package deliberately swallows scheduler submission errors
-                # and leaves a pending intent for its sweeper. Observe that
-                # outcome after its callback so registration failures alert too.
+            if created and get("JOBS_BACKEND") == "relay" and not get("RELAY_SUBMIT_ASYNC"):
+                # In synchronous submit mode, the package swallows scheduler
+                # submission errors and leaves a pending intent for its sweeper.
+                # Observe that outcome after its callback so registration
+                # failures alert too. In async mode, the intent stays PENDING
+                # until the background thread finishes, and failures are logged
+                # and stamped by core.relay_diagnostics.
                 transaction.on_commit(partial(_check_submission, intent.pk, registration_id))
     except Exception:
         report_contacts_failure(registration_id)

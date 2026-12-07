@@ -204,9 +204,11 @@ def queue_contacts_job(
             intent, created = dispatch_after_commit(
                 handler, key, payload, max_attempts=MAX_ATTEMPTS
             )
-            if created and get("JOBS_BACKEND") == "relay":
-                # The package swallows scheduler submission errors and leaves a
-                # pending intent for its sweeper; surface that outcome too.
+            if created and get("JOBS_BACKEND") == "relay" and not get("RELAY_SUBMIT_ASYNC"):
+                # In synchronous submit mode, the package swallows scheduler
+                # submission errors and leaves a pending intent for its sweeper;
+                # surface that outcome too. In async mode, failures are logged
+                # and stamped by core.relay_diagnostics off the request thread.
                 transaction.on_commit(partial(_check_submission, intent.pk, identifiers))
     except Exception:
         report_failure(identifiers)

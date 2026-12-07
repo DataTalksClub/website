@@ -149,7 +149,9 @@ class RegistrationContactsTests(RegistrationCampaignBase):
 
     @patch("courses.services.registration_contacts.notify_operator_alert")
     @patch("community_base.jobs.backends.relay.configured_client")
-    @override_settings(COMMUNITY_BASE={**RELAY_SETTINGS, "JOBS_BACKEND": "relay"})
+    @override_settings(
+        COMMUNITY_BASE={**RELAY_SETTINGS, "JOBS_BACKEND": "relay", "RELAY_SUBMIT_ASYNC": False}
+    )
     def test_scheduler_submission_failure_is_logged_and_alerted(self, scheduler, alert):
         scheduler.return_value.submit_webhook.side_effect = RuntimeError("private scheduler data")
         with self.assertLogs("courses.services.registration_contacts", level="ERROR") as logs:

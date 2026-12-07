@@ -111,7 +111,9 @@ def install_relay_diagnostics() -> None:
 
     from community_base.jobs import dispatch as dispatch_module
     from community_base.jobs.backends import get_backend
+    from community_base.jobs.backends import relay as relay_backend
     from community_base.kernel import relay as kernel_relay
+    from django.db import close_old_connections
 
     orig_request = kernel_relay.RelayClientBase._request
 
@@ -154,7 +156,10 @@ def install_relay_diagnostics() -> None:
 
     def _best_effort_submit_with_details(intent_id) -> bool:
         try:
-            get_backend().submit(intent_id)
+            backend = get_backend()
+            if getattr(backend, "SUPPORTS_ASYNC_SUBMIT", False) is True:
+                return bool(backend.submit_async(intent_id))
+            backend.submit(intent_id)
         except Exception as exc:
             dispatch_module.logger.warning(
                 "durable_job_submit_failed",
@@ -164,6 +169,26 @@ def install_relay_diagnostics() -> None:
             return False
         return True
 
+    def _run_async_submit_with_details(intent_id, semaphore) -> bool:
+        try:
+            close_old_connections()
+            relay_backend.submit(intent_id)
+            return True
+        except Exception as exc:
+            dispatch_module.logger.warning(
+                "durable_job_submit_failed",
+                extra=build_submit_failure_extra(intent_id, exc),
+            )
+            _persist_submit_failure(intent_id, exc)
+            return False
+        finally:
+            try:
+                close_old_connections()
+            finally:
+                semaphore.release()
+
     kernel_relay.RelayClientBase._request = _request_with_error_details  # type: ignore[method-assign]
     dispatch_module._best_effort_submit = _best_effort_submit_with_details
+    if hasattr(relay_backend, "_run_async_submit"):
+        relay_backend._run_async_submit = _run_async_submit_with_details
     _INSTALLED = True
