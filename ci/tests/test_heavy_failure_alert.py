@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import subprocess
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -12,7 +13,10 @@ import pytest
 from ci.heavy_failure_alert import (
     DEFAULT_ISSUE_TITLE,
     OPS_ALERT_RECIPIENT,
+    EmailResult,
+    build_idempotency_key,
     deliver_ops_email,
+    main,
     send_via_relay,
     sync_tracking_issue,
     validate_ops_recipient,
@@ -164,3 +168,115 @@ def test_sync_tracking_issue_deduplicates_open_issue_and_closes_on_recovery() ->
     close_call = gh_calls[-1]
     assert close_call[:3] == ["issue", "close", "612"]
     assert "c" * 40 in io.StringIO(" ".join(close_call)).getvalue()
+
+
+def test_sync_tracking_issue_skips_github_mutations_for_drill_runs() -> None:
+    gh_calls: list[list[str]] = []
+
+    def fail_if_called(args: list[str]) -> str:
+        gh_calls.append(args)
+        raise AssertionError(f"gh must not be called for drill runs: {args}")
+
+    assert (
+        sync_tracking_issue(
+            repository="DataTalksClub/website",
+            failed=True,
+            sha="a" * 40,
+            run_url="https://github.com/DataTalksClub/website/actions/runs/99",
+            failed_jobs=["failure-drill"],
+            drill=True,
+            gh_runner=fail_if_called,
+        )
+        == "skipped:drill"
+    )
+    assert (
+        sync_tracking_issue(
+            repository="DataTalksClub/website",
+            failed=False,
+            sha="a" * 40,
+            run_url="https://github.com/DataTalksClub/website/actions/runs/99",
+            failed_jobs=[],
+            drill=True,
+            gh_runner=fail_if_called,
+        )
+        == "skipped:drill"
+    )
+    assert gh_calls == []
+
+
+def test_build_idempotency_key_is_deterministic_per_run_and_bucketed_locally() -> None:
+    # Retrying the same workflow run produces the exact same Relay idempotency key.
+    k1 = build_idempotency_key(
+        kind_prefix="scheduled_heavy_drill",
+        run_id="47865830641",
+        sha="ed2a50496fc0b6d0c3b9ff52f774d6f17c381f3e",
+    )
+    k2 = build_idempotency_key(
+        kind_prefix="scheduled_heavy_drill",
+        run_id="47865830641",
+        sha="ed2a50496fc0b6d0c3b9ff52f774d6f17c381f3e",
+    )
+    assert k1 == k2 == "ci-heavy:scheduled_heavy_drill:47865830641"
+
+    # Local CLI invocations without a run_id share a 5-minute hysteresis bucket.
+    t0 = datetime(2026, 12, 7, 18, 0, 10, tzinfo=UTC)
+    t1 = datetime(2026, 12, 7, 18, 4, 50, tzinfo=UTC)
+    assert build_idempotency_key(
+        kind_prefix="scheduled_heavy_drill", run_id="0", sha="abcdef1234567890", now=t0
+    ) == build_idempotency_key(
+        kind_prefix="scheduled_heavy_drill", run_id="0", sha="abcdef1234567890", now=t1
+    )
+
+    assert (
+        build_idempotency_key(
+            kind_prefix="scheduled_heavy_drill",
+            run_id="123",
+            sha="abcdef1234567890",
+            explicit_key="custom-key",
+        )
+        == "custom-key"
+    )
+
+
+def test_main_drill_routes_to_ops_only_and_skips_issue(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    captured: dict[str, Any] = {}
+
+    def fake_deliver(**kwargs: Any) -> EmailResult:
+        captured.update(kwargs)
+        return EmailResult(True, "relay", "message_id=424242")
+
+    def fail_issue(**_kwargs: Any) -> str:
+        raise AssertionError("sync_tracking_issue must not run for --drill")
+
+    monkeypatch.setattr("ci.heavy_failure_alert.deliver_ops_email", fake_deliver)
+    monkeypatch.setattr("ci.heavy_failure_alert.sync_tracking_issue", fail_issue)
+
+    rc = main(
+        [
+            "--repository",
+            "DataTalksClub/website",
+            "--sha",
+            "a" * 40,
+            "--run-id",
+            "987654321",
+            "--status",
+            "failure",
+            "--drill",
+            "--require-email",
+            "--failed-job",
+            "failure-drill",
+        ]
+    )
+    assert rc == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["status"] == "alerted"
+    assert out["recipient"] == OPS_ALERT_RECIPIENT
+    assert out["drill"] is True
+    assert out["alert_kind"] == "scheduled_heavy_drill"
+    assert out["issue"] == "skipped:drill"
+    assert out["detail"] == "message_id=424242"
+    assert out["idempotency_key"] == "ci-heavy:scheduled_heavy_drill:987654321"
+    assert captured["alert_kind"] == "scheduled_heavy_drill"
+    assert captured["idempotency_key"] == "ci-heavy:scheduled_heavy_drill:987654321"

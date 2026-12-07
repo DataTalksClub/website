@@ -203,7 +203,13 @@ def sync_tracking_issue(
     drill: bool = False,
     gh_runner: Callable[[list[str]], str] | None = None,
 ) -> str:
-    """Create/comment on the single deduplicated open issue on failure, or close on recovery."""
+    """Create/comment on the single deduplicated open issue on failure, or close on recovery.
+
+    Drill runs never mutate GitHub issues so repo-watcher notifications never
+    reach personal inboxes and drills never leave stale open tracking issues.
+    """
+    if drill:
+        return "skipped:drill"
 
     def _gh(args: list[str]) -> str:
         if gh_runner is not None:
@@ -298,6 +304,25 @@ def sync_tracking_issue(
     return f"closed:{existing_number}"
 
 
+def build_idempotency_key(
+    *,
+    kind_prefix: str,
+    run_id: str,
+    sha: str,
+    explicit_key: str = "",
+    now: datetime | None = None,
+) -> str:
+    """Build a deterministic Relay idempotency key to prevent duplicate floods on retries."""
+    if explicit_key.strip():
+        return explicit_key.strip()[:200]
+    cleaned_run_id = run_id.strip()
+    if cleaned_run_id and cleaned_run_id != "0":
+        return f"ci-heavy:{kind_prefix}:{cleaned_run_id}"[:200]
+    ts = now or datetime.now(UTC)
+    bucket = int(ts.timestamp()) // 300
+    return f"ci-heavy:{kind_prefix}:{sha[:12]}:{bucket}"[:200]
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -316,14 +341,22 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=DEFAULT_ISSUE_TITLE,
         help="Title of the deduplicated GitHub tracking issue.",
     )
+    parser.add_argument(
+        "--idempotency-key",
+        default="",
+        help="Optional explicit idempotency key (defaults to deterministic per-run key).",
+    )
     parser.add_argument("--skip-issue", action="store_true")
     parser.add_argument("--require-email", action="store_true")
     args = parser.parse_args(argv)
 
     run_url = args.run_url or f"https://github.com/{args.repository}/actions/runs/{args.run_id}"
     failed = args.status == "failure"
-    issue_action = "skipped"
-    if not args.skip_issue:
+    if args.drill:
+        issue_action = "skipped:drill"
+    elif args.skip_issue:
+        issue_action = "skipped"
+    else:
         issue_action = sync_tracking_issue(
             repository=args.repository,
             failed=failed,
@@ -335,12 +368,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
 
     if not failed:
-        print(json.dumps({"status": "recovered", "issue": issue_action}))
+        print(json.dumps({"status": "recovered", "drill": args.drill, "issue": issue_action}))
         return 0
 
     kind_prefix = "scheduled_heavy_drill" if args.drill else "scheduled_heavy_failure"
     jobs_csv = ", ".join(args.failed_job) if args.failed_job else "heavy-suite"
-    timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    idempotency_key = build_idempotency_key(
+        kind_prefix=kind_prefix,
+        run_id=args.run_id,
+        sha=args.sha,
+        explicit_key=args.idempotency_key,
+    )
     summary = (
         f"Workflow: Scheduled Heavy Regression ({'DRILL' if args.drill else 'FAILURE'})\n"
         f"Repository: {args.repository}\n"
@@ -354,12 +392,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         alert_kind=kind_prefix,
         subject=subject,
         summary=summary,
-        idempotency_key=f"ci-heavy:{kind_prefix}:{args.run_id}:{timestamp}",
+        idempotency_key=idempotency_key,
     )
     print(
         json.dumps(
             {
                 "status": "alerted" if email_res.delivered else "email_failed",
+                "recipient": OPS_ALERT_RECIPIENT,
+                "drill": args.drill,
+                "alert_kind": kind_prefix,
+                "idempotency_key": idempotency_key,
                 "transport": email_res.transport,
                 "detail": email_res.detail,
                 "issue": issue_action,

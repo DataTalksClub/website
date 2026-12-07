@@ -113,6 +113,40 @@ def test_zero_dropped_coverage_between_core_gate_and_scheduled_heavy_suite() -> 
     assert "notify" in jobs
 
 
+def test_scheduled_heavy_drill_stays_green_and_routes_to_ops_only() -> None:
+    """Deliberate failure drills must never fail the workflow run (which emails personal Gmail)."""
+
+    heavy = _load_yaml(ROOT / ".github/workflows/scheduled-heavy.yml")
+    assert "[DRILL" in str(heavy.get("run-name", ""))
+
+    jobs = heavy["jobs"]
+    drill_job = jobs["failure-drill"]
+    assert "drill_failed" in (drill_job.get("outputs") or {})
+    simulate_steps = [
+        step
+        for step in drill_job["steps"]
+        if isinstance(step, dict) and step.get("id") == "simulate"
+    ]
+    assert len(simulate_steps) == 1
+    assert simulate_steps[0].get("continue-on-error") in (True, "true")
+
+    # Change gate skips prod-lag check on drills and ignores [DRILL runs when finding prev_sha.
+    gate_steps = jobs["change-gate"]["steps"]
+    lag_steps = [
+        step for step in gate_steps if isinstance(step, dict) and "check-lag" in step.get("run", "")
+    ]
+    assert len(lag_steps) == 1
+    assert "deliberate_failure_drill != true" in str(lag_steps[0].get("if", ""))
+    gate_runs = "\n".join(step.get("run", "") for step in gate_steps if isinstance(step, dict))
+    assert "[DRILL" in gate_runs
+
+    # Notify reads drill_failed output and passes --drill to ci.heavy_failure_alert.
+    notify_steps = jobs["notify"]["steps"]
+    notify_runs = "\n".join(step.get("run", "") for step in notify_steps if isinstance(step, dict))
+    assert "DRILL_FAILED" in notify_runs
+    assert "--drill" in notify_runs
+
+
 def _is_package_reachable_by_django_discover(rel_posix: str) -> bool:
     """True when unittest/DiscoverRunner walks down to ``rel_posix`` and finds TestCase classes."""
 

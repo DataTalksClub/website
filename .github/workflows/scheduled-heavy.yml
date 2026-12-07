@@ -1,4 +1,6 @@
 name: Scheduled Heavy Regression
+run-name: >-
+  ${{ inputs.deliberate_failure_drill == true && 'Scheduled Heavy Regression [DRILL - ops only]' || 'Scheduled Heavy Regression' }}
 
 # Runs every 3 hours (skip-if-unchanged) and on manual dispatch (e.g. fast-lane
 # post-hotfix verification on an exact SHA, or deliberate alert verification drill).
@@ -26,14 +28,14 @@ on:
         default: false
         type: boolean
       deliberate_failure_drill:
-        description: Trigger a controlled failure drill to verify immediate dev@dtcdev.click email + tracking issue
+        description: Trigger a controlled ops-only failure drill (emails dev@dtcdev.click; workflow stays green so personal inboxes are never notified)
         required: false
         default: false
         type: boolean
 
 concurrency:
   group: website-scheduled-heavy-${{ github.event_name }}-${{ inputs.target_sha || inputs.deliberate_failure_drill || 'default' }}
-  cancel-in-progress: ${{ github.event_name == 'schedule' }}
+  cancel-in-progress: ${{ github.event_name == 'schedule' || inputs.deliberate_failure_drill == true }}
 
 permissions:
   contents: read
@@ -87,6 +89,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
       - name: Check production lag against newest certified green release
+        if: inputs.deliberate_failure_drill != true
         env:
           GH_TOKEN: ${{ github.token }}
           PROD_PIN_VERSION: ${{ vars.PROD_PIN_VERSION }}
@@ -111,9 +114,9 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --workflow scheduled-heavy.yml \
             --status success \
-            --limit 1 \
-            --json headSha \
-            --jq '.[0].headSha // ""')"
+            --limit 20 \
+            --json headSha,displayTitle \
+            --jq '[.[] | select((.displayTitle // "") | contains("[DRILL") | not)][0].headSha // ""')"
           echo "prev_sha=${prev_sha}" >> "$GITHUB_OUTPUT"
           if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" || "$FORCE_RUN" == "true" || "$DRILL" == "true" ]]; then
             echo "skip=false" >> "$GITHUB_OUTPUT"
@@ -127,16 +130,29 @@ jobs:
           fi
 
   failure-drill:
-    name: Deliberate Failure Alert Drill
+    name: Deliberate Failure Alert Drill (Ops Only)
     needs: change-gate
     if: inputs.deliberate_failure_drill == true
     runs-on: ubuntu-24.04
     timeout-minutes: 3
+    outputs:
+      drill_failed: ${{ steps.drill-result.outputs.drill_failed }}
     steps:
-      - name: Deliberately fail to verify immediate dev@ email delivery
+      - name: Simulate heavy-suite failure without failing workflow run
+        id: simulate
+        continue-on-error: true
         run: |
-          echo "::error::Deliberate heavy-suite failure drill (AC4) to verify dev@dtcdev.click email + deduplicated issue."
+          echo "::notice::Deliberate heavy-suite failure drill: simulating failure (routed to dev@dtcdev.click only; workflow stays green so GitHub does not email personal inboxes)."
           exit 1
+      - name: Record simulated drill failure for ops notification
+        id: drill-result
+        if: always()
+        run: |
+          if [[ "${{ steps.simulate.outcome }}" == "failure" ]]; then
+            echo "drill_failed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "drill_failed=false" >> "$GITHUB_OUTPUT"
+          fi
 
   quality-and-contracts:
     name: Quality, Seals & Adoption Contracts
@@ -409,6 +425,7 @@ jobs:
           DRILL: ${{ inputs.deliberate_failure_drill }}
           RES_GATE: ${{ needs.change-gate.result }}
           RES_DRILL: ${{ needs.failure-drill.result }}
+          DRILL_FAILED: ${{ needs.failure-drill.outputs.drill_failed }}
           RES_QUALITY: ${{ needs.quality-and-contracts.result }}
           RES_DJANGO: ${{ needs.django-full.result }}
           RES_PW: ${{ needs.playwright-full.result }}
@@ -418,7 +435,7 @@ jobs:
           set -euo pipefail
           failed=()
           [[ "$RES_GATE" != "success" ]] && failed+=(--failed-job "change-gate")
-          [[ "$RES_DRILL" == "failure" || "$RES_DRILL" == "cancelled" ]] && failed+=(--failed-job "failure-drill")
+          [[ "$RES_DRILL" == "failure" || "$RES_DRILL" == "cancelled" || "$DRILL_FAILED" == "true" ]] && failed+=(--failed-job "failure-drill")
           [[ "$RES_QUALITY" == "failure" || "$RES_QUALITY" == "cancelled" ]] && failed+=(--failed-job "quality-and-contracts")
           [[ "$RES_DJANGO" == "failure" || "$RES_DJANGO" == "cancelled" ]] && failed+=(--failed-job "django-full")
           [[ "$RES_PW" == "failure" || "$RES_PW" == "cancelled" ]] && failed+=(--failed-job "playwright-full")
@@ -429,18 +446,31 @@ jobs:
           [[ "$DRILL" == "true" ]] && drill_flag+=(--drill)
 
           if (( ${#failed[@]} > 0 )); then
-            python3 -m ci.heavy_failure_alert \
+            result="$(python3 -m ci.heavy_failure_alert \
               --repository "$GITHUB_REPOSITORY" \
               --sha "$CHECKOUT_SHA" \
               --run-id "$GITHUB_RUN_ID" \
               --status failure \
               --require-email \
               "${drill_flag[@]}" \
-              "${failed[@]}"
+              "${failed[@]}")"
+            echo "$result"
+            if [[ "$DRILL" == "true" ]]; then
+              {
+                echo "### Heavy Regression Failure Drill (Ops Only)"
+                echo "- **Recipient:** \`$(jq -r '.recipient // "dev@dtcdev.click"' <<< "$result")\`"
+                echo "- **Transport:** \`$(jq -r '.transport // "unknown"' <<< "$result")\`"
+                echo "- **Delivery:** \`$(jq -r '.detail // ""' <<< "$result")\`"
+                echo "- **Idempotency key:** \`$(jq -r '.idempotency_key // ""' <<< "$result")\`"
+                echo "- **GitHub tracking issue:** \`$(jq -r '.issue // "skipped:drill"' <<< "$result")\`"
+                echo "- **Personal inbox notification:** suppressed (workflow run completes green; no GitHub issue created)"
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
           else
             python3 -m ci.heavy_failure_alert \
               --repository "$GITHUB_REPOSITORY" \
               --sha "$CHECKOUT_SHA" \
               --run-id "$GITHUB_RUN_ID" \
-              --status success
+              --status success \
+              "${drill_flag[@]}"
           fi
