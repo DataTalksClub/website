@@ -64,6 +64,15 @@ class EventRegistrantIdentity(models.Model):
 
     class Meta:
         ordering = ("id",)
+        indexes = [
+            # Unconditional index so event-registration deduplication joins and
+            # parameterized email lookups use an index scan instead of scanning
+            # all ~43k identities.
+            models.Index(
+                fields=("normalized_email",),
+                name="event_reg_ident_norm_email_idx",
+            ),
+        ]
         constraints = [
             models.UniqueConstraint(
                 fields=("normalized_email",),
@@ -144,7 +153,7 @@ class EventRegistration(models.Model):
                 fields=("event", "identity"),
                 condition=Q(provider="luma", status="approved")
                 | Q(provider="eventbrite", status="attending"),
-                name="event_reg_attending_evt_ident_idx",
+                name="evt_reg_attending_evt_id_idx",
             ),
         ]
 

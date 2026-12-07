@@ -948,6 +948,12 @@ class CourseRegistration(models.Model):
             # account (a registration can predate the account); the unique pair
             # above leads with the campaign, so it cannot serve that lookup.
             models.Index(fields=["email_normalized"], name="courses_reg_email_norm_idx"),
+            # Public campaign/cohort registration counts and recent-registration
+            # listings filter by (campaign, course) and order by -created_at.
+            models.Index(
+                fields=["campaign", "course", "-created_at"],
+                name="courses_reg_camp_course_dt_idx",
+            ),
         ]
 
     def save(self, *args, **kwargs):
@@ -971,6 +977,17 @@ class CourseRegistration(models.Model):
 class Enrollment(models.Model):
     class Meta:
         unique_together = ["student", "course"]
+        indexes = [
+            # Course pages count issued certificates per cohort family; a partial
+            # index over non-empty certificate_url turns that into an index-only
+            # scan over the ~10% of rows that have a certificate.
+            models.Index(
+                fields=["course"],
+                condition=models.Q(certificate_url__isnull=False)
+                & ~models.Q(certificate_url=""),
+                name="courses_enr_cert_course_idx",
+            ),
+        ]
 
     student = models.ForeignKey(User, on_delete=models.CASCADE)
     course = models.ForeignKey(Cohort, on_delete=models.CASCADE)

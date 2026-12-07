@@ -152,6 +152,10 @@ BACKEND_PATTERN_EXCEPTIONS: dict[Path, frozenset[str]] = {
     # half is skipped off PostgreSQL, and the postgres-confirm-regression CI
     # job runs it.
     Path("events/tests/test_event_completeness.py"): frozenset({"connection.vendor"}),
+    # Zero-downtime production index builds use CREATE INDEX CONCURRENTLY on
+    # PostgreSQL and standard CREATE INDEX on SQLite; the index definitions and
+    # model state stay identical and portable across both engines.
+    Path("core/migration_operations.py"): frozenset({"connection.vendor"}),
 }
 DATABASE_REFERENCE = re.compile(
     r"\b(?:postgres(?:ql)?|psycopg|database_url)\b",

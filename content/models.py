@@ -796,6 +796,13 @@ class SyncedDocument(models.Model):
                 fields=("source", "content_kind", "is_published"),
                 name="synced_document_src_kind_pub",
             ),
+            # Per-source sync stamps aggregate COUNT(id) and MAX(updated_at) by
+            # source; indexing (source, updated_at, id) lets Postgres answer
+            # that stamp with an index-only scan without reading JSONB heap pages.
+            models.Index(
+                fields=("source", "updated_at", "id"),
+                name="synced_doc_source_updated_idx",
+            ),
         ]
 
     def __str__(self) -> str:
