@@ -25,11 +25,11 @@ def compose_social_card(source: bytes) -> bytes:
     """Return a 1200 x 630 PNG showing ``source`` whole over its own blurred backdrop."""
 
     try:
-        picture = Image.open(io.BytesIO(source))
-        picture.load()
+        opened = Image.open(io.BytesIO(source))
+        opened.load()
     except (OSError, ValueError) as exc:  # Pillow raises OSError for bad data
         raise SocialCardError("not a readable image") from exc
-    picture = picture.convert("RGB")
+    picture = opened.convert("RGB")
 
     scale_cover = max(WIDTH / picture.width, HEIGHT / picture.height)
     cover = picture.resize(
