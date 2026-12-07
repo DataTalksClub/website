@@ -31,7 +31,6 @@ import argparse
 import hashlib
 import shutil
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 
@@ -39,18 +38,13 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 TAILWIND_VERSION = "3.4.17"
 CONFIG = REPO_ROOT / "assets/tailwind/tailwind.course-platform.config.js"
 INPUT = REPO_ROOT / "assets/tailwind/course-platform-tailwind.css"
-OUTPUT = (
-    REPO_ROOT
-    / "core/static/core/vendor/course-platform-tailwind/course-platform-tailwind.css"
-)
-HEADER = """/* Course-platform utilities, pre-built with Tailwind CSS %s.
+OUTPUT = REPO_ROOT / "core/static/core/vendor/course-platform-tailwind/course-platform-tailwind.css"
+HEADER = f"""/* Course-platform utilities, pre-built with Tailwind CSS {TAILWIND_VERSION}.
  * Inputs: assets/tailwind/course-platform-tailwind.css and
  * assets/tailwind/tailwind.course-platform.config.js (the adopted shell's
  * inline config, compiled ahead of time). Rebuild with
  * `make course-platform-css`; do not edit by hand. */
-""" % (
-    TAILWIND_VERSION,
-)
+"""
 
 
 def _npx() -> str:
@@ -65,9 +59,7 @@ def build(destination: Path) -> None:
         if not path.is_file():
             raise SystemExit(f"missing Tailwind build input: {path}")
     destination.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(
-        suffix=".css", delete=False
-    ) as handle:
+    with tempfile.NamedTemporaryFile(suffix=".css", delete=False) as handle:
         tmp_output = Path(handle.name)
     try:
         subprocess.run(

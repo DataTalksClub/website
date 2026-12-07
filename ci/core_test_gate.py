@@ -95,6 +95,10 @@ CORE_PYTEST_CONTRACT_MODULES: Final[tuple[str, ...]] = (
     "ci/tests/test_coolify_promote.py",
     "tests_ci/test_prepush_gate.py",
     "tests_ci/test_core_gate_coverage.py",
+    "ci/tests/test_adoption_gate_coverage.py",
+    "tests_ci/test_makefile.py",
+    "tests_ci/test_top_level_directory_guard.py",
+    "tests_ci/test_ownership.py",
 )
 
 #: Pytest marker selecting the minimal gating Playwright user journeys (AC6).

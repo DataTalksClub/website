@@ -406,6 +406,11 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/models/invite.py",
     "courses/services/invite_links.py",
     "courses/tests/test_invite_links.py",
+    # Transactional mail health, homework answer batching, Tailwind & illustration builders.
+    "accounts/tests/test_transactional_mail_health.py",
+    "courses/tests/test_homework_answer_batching.py",
+    "scripts/build_course_platform_tailwind.py",
+    "scripts/build_illustration_delivery.py",
 )
 PRODUCTION_IMPORT_PYTHON: Final = (
     "scripts/prod",

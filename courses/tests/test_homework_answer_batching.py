@@ -1,6 +1,6 @@
 """Tests for batched Answer upserts in save_homework_answers."""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from unittest import mock
 
 from django.db import IntegrityError, connection
@@ -105,7 +105,7 @@ class HomeworkAnswerBatchingTests(HomeworkDetailViewTestBase):
             },
         )
 
-        self.homework.due_date = timezone.now() - timezone.timedelta(hours=1)
+        self.homework.due_date = timezone.now() - timedelta(hours=1)
         self.homework.save(update_fields=["due_date"])
         score_homework_submissions(self.homework.id)
 
@@ -113,9 +113,7 @@ class HomeworkAnswerBatchingTests(HomeworkDetailViewTestBase):
         self.assertGreater(submission.questions_score, 0)
         self.assertEqual(
             submission.total_score,
-            submission.questions_score
-            + submission.faq_score
-            + submission.learning_in_public_score,
+            submission.questions_score + submission.faq_score + submission.learning_in_public_score,
         )
 
     def test_answer_unique_constraint_rejects_duplicate_submission_question(self):

@@ -473,6 +473,11 @@ module = [
     "courses.services.cmp_registration_referral_import",
     "courses.tests.test_cmp_registration_referral_import",
     "scripts.prod.import_cmp_registration_referrals",
+    # Transactional mail health, homework answer batching, Tailwind & illustration builders.
+    "accounts.tests.test_transactional_mail_health",
+    "courses.tests.test_homework_answer_batching",
+    "scripts.build_course_platform_tailwind",
+    "scripts.build_illustration_delivery",
 ]
 ignore_errors = false
 
