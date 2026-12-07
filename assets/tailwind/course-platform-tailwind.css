@@ -1,0 +1,11 @@
+/* Pre-built course-platform utilities (Tailwind CSS 3.4.x).
+ *
+ * Build input for `scripts/build_course_platform_tailwind.py`. The committed
+ * built file is `core/static/core/vendor/course-platform-tailwind/
+ * course-platform-tailwind.css`; this file only holds the @tailwind
+ * directives so the output is exactly the utilities the adopted shell uses,
+ * nothing else.
+ */
+@tailwind base;
+@tailwind components;
+@tailwind utilities;

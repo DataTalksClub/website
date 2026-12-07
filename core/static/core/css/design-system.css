@@ -34,7 +34,7 @@
   font-style: normal;
   font-weight: 300 700;
   font-display: swap;
-  src: url("/static/core/fonts/quicksand-latin-var.woff2") format("woff2");
+  src: url("../fonts/quicksand-latin-var.woff2") format("woff2");
 }
 
 /* Until Quicksand arrives the text is set in this metric-matched stand-in,

@@ -26,6 +26,11 @@ VENDOR_ROOT = ROOT / "core/static/core/vendor"
 TAILWIND_COMMIT = "4f9f603e12b51cc53b8a09c7739b8f88c8eb87eb"
 FONTAWESOME_COMMIT = "57005cea6da7d1c67f3466974aecd25485f60452"
 TAILWIND_REPOSITORY = "https://github.com/tailwindlabs/tailwindcss.git"
+#: The pinned npm tarball the pre-built course-platform stylesheet is compiled
+#: with (scripts/build_course_platform_tailwind.py). The compiled CSS is a
+#: build output, not a verbatim upstream copy, so it carries a `built:`
+#: transformation and points at the toolchain artifact instead of a file.
+TAILWIND_BUILD_ARTIFACT_URL = "https://registry.npmjs.org/tailwindcss/-/tailwindcss-3.4.17.tgz"
 FONTAWESOME_REPOSITORY = "https://github.com/FortAwesome/Font-Awesome.git"
 ASSET_FIELDS = {
     "accepted_fixture_path",
@@ -42,10 +47,10 @@ ASSET_FIELDS = {
 FONT_FAMILIES = ("fa-brands-400", "fa-regular-400", "fa-solid-900")
 FONT_EXTENSIONS = ("eot", "svg", "ttf", "woff", "woff2")
 FONTAWESOME_ROOT = "core/static/core/vendor/fontawesome-free-5.15.1"
-TAILWIND_ROOT = "core/static/core/vendor/tailwindcss-3.4.17"
+TAILWIND_ROOT = "core/static/core/vendor/course-platform-tailwind"
 EXPECTED_TARGETS = {
     f"{TAILWIND_ROOT}/LICENSE",
-    f"{TAILWIND_ROOT}/tailwindcss-3.4.17.js",
+    f"{TAILWIND_ROOT}/course-platform-tailwind.css",
     f"{FONTAWESOME_ROOT}/LICENSE.txt",
     f"{FONTAWESOME_ROOT}/css/all.min.css",
     *(
@@ -186,21 +191,54 @@ def verify(
         repository, commit = _expected_source(asset)
         if asset["source_repository"] != repository or asset["source_commit"] != commit:
             raise VendorAssetProvenanceError("vendor source repository or commit differs")
-        if (
-            not SHA256_RE.fullmatch(str(asset["source_sha256"]))
-            or asset["source_sha256"] != asset["target_sha256"]
-            or asset["transformation"] != "none"
-            or not isinstance(asset["license"], str)
-            or not asset["license"]
-        ):
+        transformation = asset["transformation"]
+        if transformation == "none":
+            if (
+                not SHA256_RE.fullmatch(str(asset["source_sha256"]))
+                or asset["source_sha256"] != asset["target_sha256"]
+                or not isinstance(asset["license"], str)
+                or not asset["license"]
+            ):
+                raise VendorAssetProvenanceError(
+                    "vendor digests, license, or transformation are invalid"
+                )
+            _validate_artifact_url(asset)
+            _validate_fixture(root, asset)
+        elif isinstance(transformation, str) and transformation.startswith("built:"):
+            # A compiled build output, not a verbatim upstream copy: the
+            # recorded source is the build input in this repo, the recorded
+            # target is the committed output, and the artifact URL names the
+            # pinned toolchain. Freshness (input/config/toolchain produce
+            # exactly this output) is enforced by
+            # `scripts/build_course_platform_tailwind.py --check` in CI.
+            if asset["artifact_url"] != TAILWIND_BUILD_ARTIFACT_URL:
+                raise VendorAssetProvenanceError("built asset toolchain is not pinned")
+            if asset["accepted_fixture_path"] is not None:
+                raise VendorAssetProvenanceError("built asset takes no accepted fixture")
+            if not SHA256_RE.fullmatch(
+                str(asset["source_sha256"])
+            ) or not SHA256_RE.fullmatch(str(asset["target_sha256"])):
+                raise VendorAssetProvenanceError(
+                    "vendor digests, license, or transformation are invalid"
+                )
+            source_file = root / _safe_relative(asset["source_path"], field="source_path")
+            if (
+                source_file.is_symlink()
+                or not source_file.is_file()
+                or digest(source_file) != asset["source_sha256"]
+            ):
+                raise VendorAssetProvenanceError("built asset input differs from provenance")
+        else:
             raise VendorAssetProvenanceError(
                 "vendor digests, license, or transformation are invalid"
             )
-        _validate_artifact_url(asset)
         target = root / target_relative
         if target.is_symlink() or not target.is_file() or digest(target) != asset["target_sha256"]:
             raise VendorAssetProvenanceError("vendor target bytes differ from provenance")
-        _validate_fixture(root, asset)
+        if not isinstance(asset["license"], str) or not asset["license"]:
+            raise VendorAssetProvenanceError(
+                "vendor digests, license, or transformation are invalid"
+            )
 
     if targets != EXPECTED_TARGETS:
         raise VendorAssetProvenanceError("vendor target inventory differs")
@@ -233,6 +271,20 @@ def verify(
     }
     if resolved != expected_fonts:
         raise VendorAssetProvenanceError("vendor CSS does not reference every recorded font")
+
+    # The pre-built Tailwind sheet replaces the runtime Play CDN compiler: it
+    # must be a self-contained utility sheet that makes no external request.
+    built_relative = f"{TAILWIND_ROOT}/course-platform-tailwind.css"
+    built = (root / built_relative).read_text(encoding="utf-8")
+    if (
+        len(built) < 1024
+        or "url(" in built.lower()
+        or "http" in built.lower()
+        or "tailwindcss-3.4.17.js" in built
+        or ".shadow-subtle" not in built
+        or ".font-sans" not in built
+    ):
+        raise VendorAssetProvenanceError("built Tailwind CSS is not self-contained")
     return len(assets), len(references), len(resolved)
 
 

@@ -7,7 +7,7 @@
       "source_path": "LICENSE",
       "artifact_url": "https://raw.githubusercontent.com/tailwindlabs/tailwindcss/4f9f603e12b51cc53b8a09c7739b8f88c8eb87eb/LICENSE",
       "source_sha256": "60e0b68c0f35c078eef3a5d29419d0b03ff84ec1df9c3f9d6e39a519a5ae7985",
-      "target_path": "core/static/core/vendor/tailwindcss-3.4.17/LICENSE",
+      "target_path": "core/static/core/vendor/course-platform-tailwind/LICENSE",
       "target_sha256": "60e0b68c0f35c078eef3a5d29419d0b03ff84ec1df9c3f9d6e39a519a5ae7985",
       "license": "MIT",
       "transformation": "none",
@@ -16,14 +16,14 @@
     {
       "source_repository": "https://github.com/tailwindlabs/tailwindcss.git",
       "source_commit": "4f9f603e12b51cc53b8a09c7739b8f88c8eb87eb",
-      "source_path": "src/index.js",
-      "artifact_url": "https://cdn.tailwindcss.com/3.4.17",
-      "source_sha256": "176e894661aa9cdc9a5cba6c720044cbbf7b8bd80d1c9a142a7c24b1b6c50d15",
-      "target_path": "core/static/core/vendor/tailwindcss-3.4.17/tailwindcss-3.4.17.js",
-      "target_sha256": "176e894661aa9cdc9a5cba6c720044cbbf7b8bd80d1c9a142a7c24b1b6c50d15",
+      "source_path": "assets/tailwind/course-platform-tailwind.css",
+      "artifact_url": "https://registry.npmjs.org/tailwindcss/-/tailwindcss-3.4.17.tgz",
+      "source_sha256": "fec1da919e8c4c230882ff304c1d84b8ee2cb7e62f7f1871b44eb0673677ad03",
+      "target_path": "core/static/core/vendor/course-platform-tailwind/course-platform-tailwind.css",
+      "target_sha256": "cef0ea435f72927a6785cb17bde005c6bcf4a6fd643db911ac363a4ab611ded8",
       "license": "MIT",
-      "transformation": "none",
-      "accepted_fixture_path": "test_support/fixtures/public/tailwindcss-3.4.17.js"
+      "transformation": "built:tailwindcss@3.4.17:scripts/build_course_platform_tailwind.py",
+      "accepted_fixture_path": null
     },
     {
       "source_repository": "https://github.com/FortAwesome/Font-Awesome.git",
