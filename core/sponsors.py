@@ -663,6 +663,16 @@ def resolve_public_sponsors(
     queryset = (
         SponsorPlacementAssignment.objects.using(using)
         .select_related("sponsor")
+        .prefetch_related(
+            Prefetch(
+                "sponsor__assignments",
+                queryset=SponsorPlacementAssignment.objects.using(using).order_by(
+                    "placement_key",
+                    "position",
+                    "id",
+                ),
+            )
+        )
         .filter(
             placement_key=placement,
             enabled=True,

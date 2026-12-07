@@ -30,15 +30,11 @@ from community_base.events.models import EventRegistration as NativeRegistration
 from django.db.models import (
     Count,
     Exists,
-    IntegerField,
     Max,
     OuterRef,
     Prefetch,
     Q,
-    Subquery,
-    Value,
 )
-from django.db.models.functions import Coalesce
 
 from content.models import EventSource
 from event_registrants.models import EventOperatorConfig
@@ -62,7 +58,7 @@ def _operator_config(event: Event) -> EventOperatorConfig | None:
         return None
 
 
-def _record(event: Event) -> dict[str, Any]:
+def _record(event: Event, *, registration_count: int = 0) -> dict[str, Any]:
     event_type, season, episode = decode_event_tags(event.tags)
     public_path = f"/events/{event.public_id}/{event.slug}" if event.public_id is not None else ""
     config = _operator_config(event)
@@ -86,7 +82,7 @@ def _record(event: Event) -> dict[str, Any]:
         "episode": episode,
         "description_html": event.description_html,
         "description_text": event.description,
-        "registration_count": event.registration_count,
+        "registration_count": registration_count,
         # Where it happens: a Zoom event with a meeting configured.  The join
         # URL itself never enters this record -- the event page hands it only
         # to a viewer holding a confirmed seat.
@@ -163,36 +159,31 @@ ELIGIBLE_PROVIDER_STATUSES = Q(provider="luma", status="approved") | Q(
 COUNTED_NATIVE_STATUSES = ("confirmed", "attended", "no_show")
 
 
-def _registration_count() -> Any:
-    """The distinct people registered for the outer ``Event``, as one expression.
+def _registration_counts_by_event_id(event_ids: Iterable[Any]) -> dict[Any, int]:
+    """The distinct people registered per event, using two flat grouped queries.
 
-    Two correlated subqueries, so the listing stays one query however many
-    events it holds:
+    Replaces per-row correlated ``Subquery`` annotations on ``Event`` that
+    repeatedly scanned hundreds of thousands of buffers across the archive:
 
-    * eligible provider rows (``event_registrants.EventRegistration``), the
-      Luma/Eventbrite import facts;
-    * native rows (``community_base.events.EventRegistration``) written by the
-      site's own register form, with a counted status (confirmed, attended,
-      no-show) -- minus any native row whose person already has an eligible
-      provider row for the same event, so someone registered on Luma and on
-      the site counts once.  The person
-      is matched by email on the provider identity (the registrant-only
-      ``normalized_email``, or the linked account's identity email) or by the
-      native row's account being the identity's account.
+    * eligible provider rows (``event_registrants.EventRegistration``), grouped
+      by ``event_id`` in one query;
+    * native rows (``community_base.events.EventRegistration``) with a counted
+      status (confirmed, attended, no-show), excluding any native row whose
+      person already has an eligible provider row for the same event, grouped
+      by ``event_id`` in one query.
     """
 
+    ids = list(event_ids)
+    if not ids:
+        return {}
     provider_rows = ProviderRegistration.objects.filter(ELIGIBLE_PROVIDER_STATUSES)
-    provider_count = (
-        provider_rows.filter(event_id=OuterRef("pk"))
+    counts: dict[Any, int] = {
+        row["event_id"]: int(row["total"])
+        for row in provider_rows.filter(event_id__in=ids)
         .order_by()
         .values("event_id")
         .annotate(total=Count("id"))
-        .values("total")
-    )
-
-    # One ``Exists`` per way a provider identity can name the person, rather
-    # than one ``OR`` across the joins, so each probe stays a plain indexed
-    # lookup of the event's provider rows.
+    }
     same_event = provider_rows.filter(event_id=OuterRef("event_id"))
     on_provider = (
         Exists(same_event.filter(identity__normalized_email=OuterRef("normalized_email")))
@@ -203,25 +194,32 @@ def _registration_count() -> Any:
         )
         | Exists(same_event.filter(identity__account_id=OuterRef("user_id")))
     )
-    native_count = (
+    for row in (
         NativeRegistration.objects.filter(
-            event_id=OuterRef("pk"), status__in=COUNTED_NATIVE_STATUSES
+            event_id__in=ids,
+            status__in=COUNTED_NATIVE_STATUSES,
         )
         .exclude(on_provider)
         .order_by()
         .values("event_id")
         .annotate(total=Count("id"))
-        .values("total")
-    )
-    return Coalesce(Subquery(provider_count, output_field=IntegerField()), Value(0)) + Coalesce(
-        Subquery(native_count, output_field=IntegerField()), Value(0)
-    )
+    ):
+        event_id = row["event_id"]
+        counts[event_id] = counts.get(event_id, 0) + int(row["total"])
+    return counts
+
+
+def _records_for_events(events: Iterable[Event]) -> tuple[dict[str, Any], ...]:
+    event_list = list(events)
+    if not event_list:
+        return ()
+    counts = _registration_counts_by_event_id([event.pk for event in event_list])
+    return tuple(_record(event, registration_count=counts.get(event.pk, 0)) for event in event_list)
 
 
 def _published() -> Any:
     return (
         Event.objects.filter(status__in=PUBLISHED_STATUSES)
-        .annotate(registration_count=_registration_count())
         .select_related("source_identity", "operator_config", "cohort_link__cohort__course")
         .prefetch_related(
             Prefetch(
@@ -341,7 +339,7 @@ def _cached_published_records(
     """
 
     del stamp
-    return tuple(_record(event) for event in _published().order_by("-start_datetime", "pk"))
+    return _records_for_events(_published().order_by("-start_datetime", "pk"))
 
 
 def upcoming_event_records(now: datetime) -> tuple[dict[str, Any], ...]:
@@ -357,9 +355,8 @@ def upcoming_event_records(now: datetime) -> tuple[dict[str, Any], ...]:
     upcoming) in the same record shape, soonest first.
     """
 
-    return tuple(
-        _record(event)
-        for event in _published().filter(start_datetime__gte=now).order_by("start_datetime", "pk")
+    return _records_for_events(
+        _published().filter(start_datetime__gte=now).order_by("start_datetime", "pk")
     )
 
 
@@ -380,7 +377,9 @@ def published_event_record(event_id: uuid.UUID | str) -> dict[str, Any] | None:
             None,
         )
     event = _published().filter(content_id=event_id).first()
-    return None if event is None else _record(event)
+    if event is None:
+        return None
+    return _records_for_events((event,))[0]
 
 
 def event_public_record(event: Event) -> dict[str, Any]:
@@ -429,8 +428,9 @@ def published_event_records_by_path(paths: Iterable[str]) -> dict[str, dict[str,
         return {}
 
     resolved: dict[str, dict[str, Any]] = {}
-    for event in _published().filter(Q(public_id__in=public_ids) | Q(content_id__in=identity_ids)):
-        record = _record(event)
+    for record in _records_for_events(
+        _published().filter(Q(public_id__in=public_ids) | Q(content_id__in=identity_ids))
+    ):
         resolved[record["public_path"]] = record
         resolved[f"/events/{record['identity_id']}/{record['slug']}"] = record
     return resolved

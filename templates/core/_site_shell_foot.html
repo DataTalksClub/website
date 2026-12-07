@@ -80,27 +80,27 @@
   Same timezone contract as the shared shell: the browser_timezone cookie for every
   visitor, and one passive preference POST for a signed-in account without one.
 {% endcomment %}
-<script src="{% static 'timezone_preference.js' %}"></script>
+<script src="{% static 'timezone_preference.js' %}" defer></script>
 {% comment %}
   Long-form prose stays readable without JavaScript.  When JavaScript is
   available, this small enhancement adds one accessible Copy action to each
   code sample and reports its result through a polite live region.
 {% endcomment %}
-<script src="{% static 'core/code_blocks.js' %}"></script>
+<script src="{% static 'core/code_blocks.js' %}" defer></script>
 {% comment %}
   The account menu is a native <details> disclosure, so it opens without JavaScript
   but only closes by re-activating its summary.  This script gives it the two closes
   a disclosure menu is expected to have — Escape, and a click outside it — and
   returns focus to the summary when Escape closed a menu that held it.
 {% endcomment %}
-<script src="{% static 'user_menu.js' %}"></script>
-<script src="{% static 'core/media_fallback.js' %}"></script>
-<script src="{% static 'core/site_navigation.js' %}"></script>
-<script src="{% static 'core/accessibility.js' %}"></script>
-<script src="{% static 'core/analytics_preferences.js' %}"></script>
+<script src="{% static 'user_menu.js' %}" defer></script>
+<script src="{% static 'core/media_fallback.js' %}" defer></script>
+<script src="{% static 'core/site_navigation.js' %}" defer></script>
+<script src="{% static 'core/accessibility.js' %}" defer></script>
+<script src="{% static 'core/analytics_preferences.js' %}" defer></script>
 {% if request.user.is_authenticated %}
   {# The account menu's Dark mode row. After the shared set, which the shell tests pin. #}
-  <script src="{% static 'core/account_theme_toggle.js' %}"></script>
+  <script src="{% static 'core/account_theme_toggle.js' %}" defer></script>
 {% endif %}
 {% if unit %}
   {% include "courses/_mermaid.html" %}

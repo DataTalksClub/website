@@ -355,6 +355,8 @@ def _resolved_view_path(request: HttpRequest) -> str | None:
         match = resolve(request.path_info)
     except Resolver404:
         return None
+    if getattr(request, "resolver_match", None) is None:
+        request.resolver_match = match
     func = match.func
     view_class = getattr(func, "view_class", None)
     if view_class is not None:

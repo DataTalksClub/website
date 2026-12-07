@@ -20,7 +20,6 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import mistune
-from django.db.models import Count, Max
 
 from .models import SyncedDocument
 from .services import sanitize_rendered_html
@@ -225,16 +224,14 @@ def _resolve_faq_question_link(
 def faq_sync_stamp() -> tuple[int, str]:
     """A cheap stamp that moves whenever the synced FAQ rows could have.
 
-    One aggregate, with the same contract as ``content.catalogue.active_release_id``:
-    an absent source or an empty one is a genuinely empty FAQ and reads as a zero
-    count; a database failure raises, so an outage can never enter a cache below
-    disguised as content.
+    Delegates to :func:`content.catalogue.synced_stamp` so requests that read
+    the FAQ multiple times share the single per-request grouped stamp query
+    instead of repeating ``COUNT``/``MAX`` aggregates on ``SyncedDocument``.
     """
 
-    stamp = SyncedDocument.objects.filter(
-        source__slug=FAQ_ENGINE_SOURCE_SLUG, source__is_enabled=True
-    ).aggregate(total=Count("id"), latest=Max("updated_at"))
-    return (int(stamp["total"] or 0), str(stamp["latest"] or ""))
+    from content.catalogue import synced_stamp
+
+    return synced_stamp(FAQ_ENGINE_SOURCE_SLUG)
 
 
 @lru_cache(maxsize=2)
