@@ -75,6 +75,8 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "accounts/services/newsletter_reconcile.py",
     "accounts/services/newsletter_sync_health.py",
     "accounts/tests/test_newsletter_reconcile.py",
+    "accounts/management/commands/newsletter_reconcile.py",
+    "accounts/management/commands/newsletter_sync_health.py",
     "courses/tests/test_registration_contacts.py",
     "courses/services/cross_sell.py",
     "courses/tests/test_cross_sell.py",

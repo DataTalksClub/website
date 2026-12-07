@@ -15,14 +15,22 @@ class Command(BaseCommand):
     )
 
     def add_arguments(self, parser):
-        parser.add_argument("--test-alert", action="store_true", help="Send a marked test alert to ops.")
+        parser.add_argument(
+            "--test-alert", action="store_true", help="Send a marked test alert to ops."
+        )
 
     def handle(self, *args, **options):
         if options["test_alert"]:
             delivery = send_test_alert()
             domain = ops_recipient().rsplit("@", 1)[1]
             self.stdout.write(
-                json.dumps({"test_alert": "queued", "delivery_id": str(delivery.pk), "ops_domain": domain})
+                json.dumps(
+                    {
+                        "test_alert": "queued",
+                        "delivery_id": str(getattr(delivery, "pk", "")),
+                        "ops_domain": domain,
+                    }
+                )
             )
             return
         self.stdout.write(json.dumps({"problems": check_and_alert()}, sort_keys=True))

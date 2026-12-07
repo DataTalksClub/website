@@ -76,7 +76,7 @@ def _site_opt_outs(user_ids) -> dict[int, datetime]:
         newsletter_subscribed=False,
         newsletter_preference_changed_at__isnull=False,
     ).values_list("pk", "newsletter_preference_changed_at")
-    return dict(rows)
+    return {pk: changed_at for pk, changed_at in rows if changed_at is not None}
 
 
 def opted_in_consents(counts: Counter) -> dict[str, Consent]:
@@ -161,7 +161,7 @@ def relay_list_state() -> dict[str, str]:
             raise RuntimeError(f"relay_export_http_{response.status_code}")
         response.encoding = "utf-8"
         state: dict[str, str] = {}
-        for row in csv.DictReader(response.iter_lines(decode_unicode=True)):
+        for row in csv.DictReader(str(line) for line in response.iter_lines(decode_unicode=True)):
             email = (row.get("email") or "").strip().lower()
             if not email:
                 continue
