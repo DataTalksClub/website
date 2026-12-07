@@ -7,10 +7,16 @@ from io import StringIO
 from types import SimpleNamespace
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase, override_settings
+from django.test import RequestFactory, TestCase, override_settings
 from gunicorn.config import Config  # type: ignore[import-untyped]
 
-from core.access_log_context import AUTH_ENVIRON_KEY, PAGE_CACHE_ENVIRON_KEY
+from core.access_log_context import (
+    AUTH_ENVIRON_KEY,
+    PAGE_CACHE_ENVIRON_KEY,
+    ROUTE_ENVIRON_KEY,
+    UNMATCHED_ROUTE,
+    route_template,
+)
 from core.gunicorn_logging import RecipientTokenSafeLogger
 from core.page_cache import reset_page_cache_state
 from core.source_policy import GUNICORN_ACCESS_LOG_FORMAT
@@ -130,11 +136,23 @@ class ResponseTimeFieldsTests(TestCase):
         line = self._line_for(self.client.get("/sponsors"), status="500 Internal Server Error")
         self.assertIn("status=500 duration_ms=1234 ", line)
 
+    def test_homepage_route_is_labelled_root_not_unmatched(self) -> None:
+        response = self.client.get("/")
+        self.assertEqual(response.wsgi_request.META[ROUTE_ENVIRON_KEY], "/")
+        line = self._line_for(response)
+        self.assertIn('route="/"', line)
+        # Also verify the page-cache-hit path where resolver_match is absent.
+        cached_request = RequestFactory().get("/")
+        self.assertEqual(route_template(cached_request), "/")
+
     def test_route_is_a_template_not_the_concrete_path(self) -> None:
         response = self.client.get("/definitely-not-a-route-12345")
+        self.assertEqual(response.wsgi_request.META[ROUTE_ENVIRON_KEY], UNMATCHED_ROUTE)
         line = self._line_for(response, status="404 Not Found")
         self.assertIn('route="unmatched"', line)
         self.assertNotIn('12345"', line.split("route=")[1])
+        unresolved_request = RequestFactory().get("/definitely-not-a-route-12345")
+        self.assertEqual(route_template(unresolved_request), UNMATCHED_ROUTE)
 
     def test_static_line_is_labelled_without_django(self) -> None:
         anon = _render({}, path="/static/app.css")

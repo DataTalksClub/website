@@ -58,8 +58,10 @@ def route_template(request: HttpRequest) -> str:
             match = resolve(request.path_info)
         except Resolver404:
             return UNMATCHED_ROUTE
-    route = getattr(match, "route", "") or ""
-    return "/" + route.lstrip("/") if route else UNMATCHED_ROUTE
+    route = getattr(match, "route", None)
+    if not isinstance(route, str):
+        return UNMATCHED_ROUTE
+    return "/" + route.lstrip("/")
 
 
 def viewer_class(request: HttpRequest) -> str:

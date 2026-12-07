@@ -15,6 +15,7 @@ from community_base.jobs.models import JobIntent
 from django.core.management import call_command, get_commands, load_command_class
 from django.core.management.base import CommandError
 from django.db import transaction
+from django.template.loader import get_template
 from django.test import SimpleTestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 
@@ -25,7 +26,8 @@ from core.worker_healthcheck import heartbeat_is_fresh, touch_worker_heartbeat
 
 
 class WorkerSettingsTests(SimpleTestCase):
-    def test_gunicorn_warmup_failure_is_visible_without_exception_text(self):
+    @staticmethod
+    def _load_gunicorn_config():
         root = Path(__file__).resolve().parents[2]
         spec = importlib.util.spec_from_file_location(
             "website_gunicorn_config",
@@ -35,6 +37,43 @@ class WorkerSettingsTests(SimpleTestCase):
         assert spec.loader is not None
         config = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(config)
+        return config
+
+    def test_gunicorn_warmup_templates_cover_high_traffic_pages_and_resolve(self):
+        config = self._load_gunicorn_config()
+        expected = {
+            "courses/course_family.html",
+            "courses/course.html",
+            "courses/shared_module.html",
+            "courses/shared_lesson.html",
+            "review/faq_detail.html",
+            "public/podcast_transcript.html",
+        }
+        self.assertTrue(expected.issubset(set(config.WARMUP_TEMPLATES)))
+        for template_name in config.WARMUP_TEMPLATES:
+            with self.subTest(template=template_name):
+                self.assertIsNotNone(get_template(template_name))
+
+    def test_gunicorn_warmup_loads_faq_catalogue(self):
+        config = self._load_gunicorn_config()
+        with (
+            patch("django.urls.get_resolver"),
+            patch("accounts.services.timezones.build_timezone_options"),
+            patch("django.template.loader.get_template"),
+            patch("content.catalogue.collection_counts"),
+            patch("content.catalogue.wiki_graph"),
+            patch("content.podcast_content.ordered_podcasts", return_value=[]),
+            patch("content.event_content.event_groups"),
+            patch("content.faq_data.faq_courses") as warm_faq,
+            patch("content.docs_reader.docs_page"),
+            patch("content.tour_content.tour_page"),
+        ):
+            config.post_worker_init(None)
+
+        warm_faq.assert_called_once_with()
+
+    def test_gunicorn_warmup_failure_is_visible_without_exception_text(self):
+        config = self._load_gunicorn_config()
 
         with (
             patch("logging.getLogger") as get_logger,

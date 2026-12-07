@@ -104,8 +104,13 @@ WARMUP_TEMPLATES = (
     "accounts/account_settings.html",
     "account/welcome.html",
     "courses/course_list.html",
+    "courses/course_family.html",
+    "courses/course.html",
+    "courses/shared_module.html",
+    "courses/shared_lesson.html",
     "public/podcast_hub.html",
     "public/podcast_detail.html",
+    "public/podcast_transcript.html",
     "public/collection_hub.html",
     "public/article_detail.html",
     "public/events.html",
@@ -114,6 +119,7 @@ WARMUP_TEMPLATES = (
     "public/person_detail.html",
     "public/wiki_hub.html",
     "public/wiki_detail.html",
+    "review/faq_detail.html",
 )
 
 
@@ -127,6 +133,7 @@ def _warm_worker() -> None:
             catalogue,
             docs_reader,
             event_content,
+            faq_data,
             podcast_content,
             tour_content,
             wiki_content,
@@ -146,6 +153,7 @@ def _warm_worker() -> None:
             if podcasts:
                 wiki_content.episode_graph(podcasts[0])
             event_content.event_groups()
+            faq_data.faq_courses()
             docs_reader.docs_page(docs_reader.DOCS_ROOT_PATH)
             tour_content.tour_page()
         finally:
@@ -163,10 +171,10 @@ def post_worker_init(worker) -> None:
 
     Every fresh or recycled worker otherwise compiles the large design-system
     templates and populates ``content.catalogue``, ``content.event_content``,
-    ``content.wiki_reader``, ``content.docs_reader``, and timezone options on
-    its first live request.  A failure is reported without logging exception
-    text, then worker boot continues so an empty or migrating database does
-    not prevent the app from starting.
+    ``content.faq_data``, ``content.wiki_reader``, ``content.docs_reader``, and
+    timezone options on its first live request.  A failure is reported without
+    logging exception text, then worker boot continues so an empty or migrating
+    database does not prevent the app from starting.
     """
 
     async_warmup = worker is not None and os.getenv(
