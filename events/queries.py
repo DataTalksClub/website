@@ -436,6 +436,16 @@ class _PublishedRecords:
     table -- an empty event catalogue, not a failure -- and caches as such.
     """
 
+    def __init__(self) -> None:
+        self._merged: (
+            tuple[
+                tuple[tuple[Any, dict[str, Any]], ...],
+                dict[Any, int],
+                tuple[dict[str, Any], ...],
+            ]
+            | None
+        ) = None
+
     def __call__(self, stamp: tuple[tuple[int, str], ...]) -> tuple[dict[str, Any], ...]:
         base_stamp = tuple(
             part for index, part in enumerate(stamp) if index not in _REGISTRATION_STAMP_POSITIONS
@@ -445,9 +455,15 @@ class _PublishedRecords:
         if not base:
             return ()
         counts = _cached_registration_counts(base_stamp, registration_stamp)
-        return tuple({**record, "registration_count": counts.get(pk, 0)} for pk, record in base)
+        cached = self._merged
+        if cached is not None and cached[0] is base and cached[1] is counts:
+            return cached[2]
+        merged = tuple({**record, "registration_count": counts.get(pk, 0)} for pk, record in base)
+        self._merged = (base, counts, merged)
+        return merged
 
     def cache_clear(self) -> None:
+        self._merged = None
         _cached_base_records.cache_clear()
         _cached_registration_counts.cache_clear()
         invalidate_event_record_caches()
