@@ -325,21 +325,65 @@ def _published_records_stamp() -> tuple[tuple[int, str], ...]:
     return memoized("events.queries.published_records_stamp", read)
 
 
-@lru_cache(maxsize=8)
-def _cached_published_records(
-    stamp: tuple[tuple[int, str], ...],
-) -> tuple[dict[str, Any], ...]:
-    """The published event records for exactly one stamp, newest first.
+#: Positions of the two registration tables in :func:`_published_records_stamp`.
+_REGISTRATION_STAMP_POSITIONS = (3, 4)
 
-    The query is bound to the stamp the cache key names, so a warmed answer
-    cannot outlive the rows it was read from: any write to any table the
-    records derive from moves the stamp, and the next read rebuilds the entry
-    instead of serving stale pages.  A zero-count stamp is an empty table --
-    an empty event catalogue, not a failure -- and caches as such.
+
+@lru_cache(maxsize=8)
+def _cached_base_records(
+    stamp: tuple[tuple[int, str], ...],
+) -> tuple[tuple[Any, dict[str, Any]], ...]:
+    """Every published event as ``(pk, record)`` with a zero registration count.
+
+    Bound to the stamp of the tables the records derive from *except* the
+    registration tables: a registration anywhere used to move the whole stamp
+    and rebuild every record (hosts, sponsors, cohort links, one prefetch each)
+    in every worker just to refresh a number.  The counts are layered on in
+    :func:`_cached_published_records`.
     """
 
     del stamp
-    return _records_for_events(_published().order_by("-start_datetime", "pk"))
+    events = list(_published().order_by("-start_datetime", "pk"))
+    return tuple((event.pk, _record(event)) for event in events)
+
+
+@lru_cache(maxsize=8)
+def _cached_registration_counts(
+    base_stamp: tuple[tuple[int, str], ...],
+    registration_stamp: tuple[tuple[int, str], ...],
+) -> dict[Any, int]:
+    """The registration count per event pk, for exactly one pair of stamps."""
+
+    del registration_stamp
+    return _registration_counts_by_event_id([pk for pk, _ in _cached_base_records(base_stamp)])
+
+
+class _PublishedRecords:
+    """The published event records for exactly one stamp, newest first.
+
+    A write to any table the records derive from moves the stamp and the next
+    read rebuilds only the part that changed: event-side writes rebuild the
+    records, a registration only recounts.  A zero-count stamp is an empty
+    table -- an empty event catalogue, not a failure -- and caches as such.
+    """
+
+    def __call__(self, stamp: tuple[tuple[int, str], ...]) -> tuple[dict[str, Any], ...]:
+        base_stamp = tuple(
+            part for index, part in enumerate(stamp) if index not in _REGISTRATION_STAMP_POSITIONS
+        )
+        registration_stamp = tuple(stamp[index] for index in _REGISTRATION_STAMP_POSITIONS)
+        base = _cached_base_records(base_stamp)
+        if not base:
+            return ()
+        counts = _cached_registration_counts(base_stamp, registration_stamp)
+        return tuple({**record, "registration_count": counts.get(pk, 0)} for pk, record in base)
+
+    def cache_clear(self) -> None:
+        _cached_base_records.cache_clear()
+        _cached_registration_counts.cache_clear()
+
+
+_cached_published_records = _PublishedRecords()
 
 
 def upcoming_event_records(now: datetime) -> tuple[dict[str, Any], ...]:

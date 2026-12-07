@@ -288,7 +288,7 @@ class AnonymousPageCacheTests(TestCase):
 
         from core import page_cache
 
-        self._miss_then_hit("/sponsors")
+        self._miss_then_hit("/events")
         generation_before = cache_generation()
         with self.captureOnCommitCallbacks(execute=True):
             page_cache._handle_model_write(sender=apps.get_model("events.eventregistration"))
@@ -296,13 +296,45 @@ class AnonymousPageCacheTests(TestCase):
         # cannot orphan every stored page at once ...
         self.assertEqual(cache_generation(), generation_before)
         # ... a page younger than the floor keeps serving ...
-        self.assertEqual(self.client.get("/sponsors").headers.get("X-Page-Cache"), "HIT")
+        self.assertEqual(self.client.get("/events").headers.get("X-Page-Cache"), "HIT")
         # ... and once it is older than the floor, the next read re-renders.
         later = page_cache.time.time() + page_cache.COUNT_FRESHNESS_SECONDS + 1
         with mock.patch.object(page_cache.time, "time", return_value=later):
-            refreshed = self.client.get("/sponsors")
+            refreshed = self.client.get("/events")
             self.assertNotIn("X-Page-Cache", refreshed.headers)
+            self.assertEqual(self.client.get("/events").headers.get("X-Page-Cache"), "HIT")
+
+    def test_count_free_views_ignore_count_only_writes(self) -> None:
+        from unittest import mock
+
+        from django.apps import apps
+
+        from core import page_cache
+
+        self._miss_then_hit("/sponsors")
+        with self.captureOnCommitCallbacks(execute=True):
+            page_cache._handle_model_write(sender=apps.get_model("events.eventregistration"))
+        later = page_cache.time.time() + page_cache.COUNT_FRESHNESS_SECONDS + 1
+        with mock.patch.object(page_cache.time, "time", return_value=later):
             self.assertEqual(self.client.get("/sponsors").headers.get("X-Page-Cache"), "HIT")
+
+    def test_learner_answers_and_operational_records_do_not_invalidate(self) -> None:
+        from django.apps import apps
+
+        from core.page_cache import _handle_model_write
+
+        self._miss_then_hit("/sponsors")
+        generation_before = cache_generation()
+        with self.captureOnCommitCallbacks(execute=True):
+            for label in ("courses.answer", "core.idempotencyrecord", "courses.peerreview"):
+                _handle_model_write(sender=apps.get_model(label))
+        self.assertEqual(cache_generation(), generation_before)
+        self.assertEqual(self.client.get("/sponsors").headers.get("X-Page-Cache"), "HIT")
+
+    def test_count_free_views_are_cacheable_views(self) -> None:
+        from core.page_cache import CACHEABLE_VIEWS, COUNT_FREE_VIEWS
+
+        self.assertEqual(set(COUNT_FREE_VIEWS) - set(CACHEABLE_VIEWS), set())
 
     def test_a_new_release_never_serves_the_previous_release_pages(self) -> None:
         # A deploy writes nothing to the database, so the generation never

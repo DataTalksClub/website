@@ -135,6 +135,7 @@ CACHEABLE_VIEWS = frozenset(
         "content.public_views.book_detail",
         "content.public_views.person_detail",
         "content.public_views.podcast_detail",
+        "content.public_views.podcast_transcript",
         "content.public_views.wiki_hub",
         "content.public_views.wiki_detail",
         "content.public_views.wiki_search",
@@ -272,6 +273,25 @@ _NON_PUBLIC_CACHE_MODELS = frozenset(
         # A lazily rendered social card: pages name its URL from their own
         # content, so storing the picture never changes a page's bytes.
         "content.socialimage",
+        # Learner work and operational bookkeeping that no cacheable public view
+        # reads (real traffic on 7 Dec 2026 wrote homework answers, reviews and
+        # idempotency/rate records several times a minute, each one orphaning
+        # every stored page).  Pinned against the registry by the same test.
+        "courses.answer",
+        "cb_coursework.answer",
+        "courses.criteriaresponse",
+        "cb_coursework.criteriaresponse",
+        "courses.peerreview",
+        "cb_coursework.peerreview",
+        "cb_homework_steps.homeworkdraft",
+        "courses.announcementdelivery",
+        "core.idempotencyrecord",
+        "core.operation",
+        "core.staffsession",
+        "events.eventreminder",
+        "management_auth.apirateadmission",
+        "management_auth.apiratesubject",
+        "management_auth.managementidempotencyrecord",
     }
 )
 
@@ -296,6 +316,25 @@ _COUNT_ONLY_CACHE_MODELS = frozenset(
 
 #: Minimum age before a page that predates a count-only write is re-rendered.
 COUNT_FRESHNESS_SECONDS = 30
+
+#: Cacheable views whose bytes never contain a registration count, so a count
+#: write cannot make them stale.  Anything not listed here (home, events,
+#: course pages, person and topic pages that embed the event timeline) keeps
+#: the count-freshness rule; an unreviewed view is count-sensitive by default.
+COUNT_FREE_VIEWS = frozenset(
+    {
+        "content.public_views.article_detail",
+        "content.public_views.book_detail",
+        "content.public_views.podcast_detail",
+        "content.public_views.podcast_transcript",
+        "content.review_views.docs_home",
+        "content.review_views.docs_page",
+        "content.review_views.faq_home",
+        "content.review_views.faq_course",
+        "content.review_views.slack",
+        "core.views.sponsors",
+    }
+)
 
 _COUNTS_CHANGED_KEY = f"{_CACHE_KEY_PREFIX}:counts-changed-at"
 
@@ -486,8 +525,12 @@ def store_response(key: str, response: HttpResponse) -> None:
         logger.warning("anonymous page cache store failed", exc_info=True)
 
 
-def cached_response(key: str) -> HttpResponse | None:
-    """Rebuild a stored anonymous page, or ``None`` on a miss or outage."""
+def cached_response(key: str, *, count_sensitive: bool = True) -> HttpResponse | None:
+    """Rebuild a stored anonymous page, or ``None`` on a miss or outage.
+
+    ``count_sensitive`` is false for a view that renders no registration count
+    (see ``COUNT_FREE_VIEWS``): a count write then never re-renders it.
+    """
 
     try:
         # One round trip for the entry, the generation and the count mark.
@@ -503,7 +546,7 @@ def cached_response(key: str) -> HttpResponse | None:
     generation = found.get(_GENERATION_KEY) or cache_generation()
     if entry.get("generation") != generation:
         return None
-    if _counts_are_stale(entry, found.get(_COUNTS_CHANGED_KEY)):
+    if count_sensitive and _counts_are_stale(entry, found.get(_COUNTS_CHANGED_KEY)):
         return None
     try:
         body = entry["body"]
@@ -557,7 +600,9 @@ class AnonymousPageCacheMiddleware:
         if key is None:
             request.META[PAGE_CACHE_ENVIRON_KEY] = "bypass"
             return self.get_response(request)
-        hit = cached_response(key)
+        hit = cached_response(
+            key, count_sensitive=_resolved_view_path(request) not in COUNT_FREE_VIEWS
+        )
         if hit is not None:
             request.META[PAGE_CACHE_ENVIRON_KEY] = "hit"
             return hit
