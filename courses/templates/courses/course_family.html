@@ -2,7 +2,7 @@
 {% load breadcrumbs faq seo project_gallery %}
 
 {% block document_title %}
-  {{ course_family.title }}: cohorts, syllabus and registration — DataTalks.Club
+  {{ family_seo_title }}
 {% endblock %}
 
 {% block metadata %}
@@ -11,12 +11,12 @@
     <meta name="description" content="{{ family_description }}">
     <meta property="og:type" content="website">
     <meta property="og:site_name" content="DataTalks.Club">
-    <meta property="og:title" content="{{ course_family.title }}: cohorts, syllabus and registration — DataTalks.Club">
+    <meta property="og:title" content="{{ family_seo_title }}">
     <meta property="og:description" content="{{ family_description }}">
     <meta property="og:url" content="{{ canonical_url }}">
     <meta name="twitter:card" content="summary">
     <meta name="twitter:site" content="@DataTalksClub">
-    <meta name="twitter:title" content="{{ course_family.title }}: cohorts, syllabus and registration — DataTalks.Club">
+    <meta name="twitter:title" content="{{ family_seo_title }}">
     <meta name="twitter:description" content="{{ family_description }}">
   {% endwith %}
 {% endblock %}
