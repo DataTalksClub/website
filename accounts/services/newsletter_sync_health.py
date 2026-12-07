@@ -211,10 +211,11 @@ def transactional_problems(now=None, *, lookback: timedelta | None = None) -> di
 
     # Jobs linked to ops-alert deliveries are the alert channel itself, not
     # the transactional signal: exclude them so a dead Relay does not make
-    # the alerter page itself in a loop.
-    ops_delivery_job_ids = EmailDelivery.objects.filter(purpose=PURPOSE_OPS_ALERT).values_list(
-        "job_id", flat=True
-    )
+    # the alerter page itself in a loop.  Drop NULL job ids first: a single
+    # NULL in a NOT IN subquery would suppress every row.
+    ops_delivery_job_ids = EmailDelivery.objects.filter(
+        purpose=PURPOSE_OPS_ALERT, job_id__isnull=False
+    ).values_list("job_id", flat=True)
     failed_jobs = (
         JobIntent.objects.filter(
             handler__in=TRANSACTIONAL_JOB_HANDLERS,

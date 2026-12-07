@@ -171,6 +171,35 @@ class TransactionalMailHealthTests(TestCase):
                     health.send_transactional_test_alert()
         self.assertFalse(self.ops_alerts().exists())
 
+    def test_null_job_ops_alert_does_not_suppress_job_signal(self):
+        # A NULL in the ops-delivery job id subquery must not wipe the whole
+        # NOT IN filter: a jobless ops-alert row coexists with a real signal.
+        EmailDelivery.objects.create(
+            idempotency_key=f"ops-null-{uuid.uuid4().hex}",
+            purpose=health.PURPOSE_OPS_ALERT,
+            category="",
+            template_key=health.PURPOSE_OPS_ALERT,
+            template_version=1,
+            recipient_email=OPS,
+            context_hash="h",
+            context_data={
+                "alert_kind": health.TRANSACTIONAL_RECOVERY_KIND,
+                "alert_summary": "- recovered: 1",
+            },
+            state=EmailDelivery.State.DEAD,
+            reason_code="relay_http_error",
+            job=None,
+        )
+        make_failed_job("relay_mail_rejected", handler="cb_mail.deliver")
+        problems = health.check_and_alert_transactional()
+        self.assertEqual(problems.get("failed_jobs"), 1)
+        firing = sum(
+            1
+            for c in self.ops_alerts().values_list("context_data", flat=True)
+            if isinstance(c, dict) and c.get("alert_kind") == health.TRANSACTIONAL_ALERT_KIND
+        )
+        self.assertEqual(firing, 1)
+
     def test_stale_dead_rows_age_out_and_recover(self):
         old = timezone.now() - timedelta(minutes=61)
         delivery = make_dead_delivery("relay_http_error")
