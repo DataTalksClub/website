@@ -398,6 +398,7 @@ module = [
     "courses.models.application_digest",
     "courses.management.commands.send_application_digest",
     "courses.tests.test_application_digest",
+    "courses.tests.test_application_status_visibility",
     "courses.scoring_jobs",
     "courses.tests.test_scoring_async",
     "courses.genmedia_policy",

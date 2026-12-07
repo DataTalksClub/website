@@ -122,7 +122,9 @@ class FamilyLandingApplicationStatusTests(ApplicationStatusFixture):
         # the campaign in its registration_url.
         self.campaign.current_course = None
         self.campaign.save(update_fields=["current_course"])
-        self.cohort.registration_url = f"https://courses.datatalks.club/register/{self.campaign.slug}/"
+        self.cohort.registration_url = (
+            f"https://courses.datatalks.club/register/{self.campaign.slug}/"
+        )
         self.cohort.save(update_fields=["registration_url"])
         self.apply(PENDING, course=None)
         self.client.force_login(self.user)

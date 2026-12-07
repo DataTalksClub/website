@@ -333,6 +333,9 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/models/application_digest.py",
     "courses/management/commands/send_application_digest.py",
     "courses/tests/test_application_digest.py",
+    # Application status visibility (intake 73dffed9): view tests for the
+    # pending/approved/rejected/enrolled states; new integration code.
+    "courses/tests/test_application_status_visibility.py",
     # Async scoring (intake 66c82804): scoring/notify handlers moved off the
     # request path onto jobs_worker; new integration code.
     "courses/scoring_jobs.py",
