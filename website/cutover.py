@@ -79,6 +79,7 @@ def _public_success(request, response, view=None):
         and response.status_code == 200
         and not response.cookies
         and not response.has_header("Set-Cookie")
+        and not request.META.get("CSRF_COOKIE_USED")
         and not cache_control_directives(response.get("Cache-Control", "")).intersection(
             {"private", "no-store"}
         )
@@ -139,6 +140,19 @@ def _enable_public_edge_cache(request, response, view):
     public_html = cache_class in _PUBLIC_HTML_CLASSES and content_type == "text/html"
     public_image = cache_class == STABLE_RELEASE_ASSET and content_type.startswith("image/")
     if public_html and cache_class in _EDGE_TTL_BY_CLASS:
+        if "must-revalidate" in directives:
+            # Edge-cached public HTML uses s-maxage + stale-while-revalidate;
+            # keeping must-revalidate with max-age=0 forces CloudFront to
+            # revalidate with the origin on every request.
+            kept = [
+                d.strip()
+                for d in response.get("Cache-Control", "").split(",")
+                if d.strip() and d.strip().partition("=")[0].strip().casefold() != "must-revalidate"
+            ]
+            if kept:
+                response["Cache-Control"] = ", ".join(kept)
+            else:
+                del response["Cache-Control"]
         if "max-age" not in directives:
             patch_cache_control(response, max_age=0)
         patch_cache_control(

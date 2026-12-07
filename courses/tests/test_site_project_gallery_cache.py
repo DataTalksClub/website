@@ -141,10 +141,17 @@ class SiteGalleryAnonymousPageCacheTests(GalleryDatasetTestBase):
 )
 class SiteGalleryEdgeCacheTests(GalleryDatasetTestBase):
     def test_query_free_gallery_opts_in_to_the_short_edge_ttl(self):
-        response = self.client.get(reverse("all_projects"), HTTP_HOST="datatalks.club", secure=True)
-        self.assertEqual(response.status_code, 200)
-        for directive in ("public", "max-age=0", "s-maxage=300"):
-            self.assertIn(directive, _directives(response))
+        for url in (
+            reverse("all_projects"),
+            reverse("family_projects", args=["de-zoomcamp"]),
+        ):
+            with self.subTest(url=url):
+                response = self.client.get(url, HTTP_HOST="datatalks.club", secure=True)
+                self.assertEqual(response.status_code, 200)
+                directives = _directives(response)
+                self.assertNotIn("must-revalidate", directives)
+                for directive in ("public", "max-age=0", "s-maxage=300"):
+                    self.assertIn(directive, directives)
 
     def test_paginated_and_filtered_gallery_get_no_edge_ttl(self):
         for query in ("?page=2", "?sort=votes"):

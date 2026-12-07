@@ -145,7 +145,6 @@ class DevelopmentResponsePolicyTests(TestCase):
         for headers in (
             {"authorization": "Bearer opaque-input"},
             {"cookie": "sessionid=opaque-session"},
-            {"cookie": "csrftoken=opaque-csrf"},
             {"cookie": "opaque_credential=opaque-value"},
             {"x-csrftoken": "opaque-csrf-header"},
             {"x-preview-token": "opaque-preview"},
@@ -263,11 +262,6 @@ class DevelopmentRobotsAndSitemapTests(TestCase):
                 "session-cookie",
                 self.client.get("/robots.txt", HTTP_COOKIE="sessionid=opaque-session"),
                 self.client.head("/robots.txt", HTTP_COOKIE="sessionid=opaque-session"),
-            ),
-            (
-                "csrf-cookie",
-                self.client.get("/robots.txt", HTTP_COOKIE="csrftoken=opaque-csrf"),
-                self.client.head("/robots.txt", HTTP_COOKIE="csrftoken=opaque-csrf"),
             ),
             (
                 "csrf-token-header",

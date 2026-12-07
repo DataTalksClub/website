@@ -123,7 +123,9 @@ _ANONYMOUS_COOKIE_NAMES = frozenset({"browser_timezone", "dtc_analytics_consent"
 
 
 def _is_anonymous_cookie(name: str) -> bool:
-    if name in _ANONYMOUS_COOKIE_NAMES:
+    if name in _ANONYMOUS_COOKIE_NAMES or name == getattr(
+        settings, "CSRF_COOKIE_NAME", "csrftoken"
+    ):
         return True
     lowered = name.casefold()
     return any(
@@ -329,12 +331,12 @@ def _is_credential_bearing_request(request: HttpRequest) -> bool:
     if any(request.headers.get(name) for name in _CREDENTIAL_HEADER_NAMES):
         return True
     session_cookie_name = getattr(settings, "SESSION_COOKIE_NAME", "sessionid")
-    csrf_cookie_name = getattr(settings, "CSRF_COOKIE_NAME", "csrftoken")
-    if session_cookie_name in request.COOKIES or csrf_cookie_name in request.COOKIES:
+    if session_cookie_name in request.COOKIES:
         return True
-    # Only documented non-credential preferences and analytics cookies are
-    # anonymous-safe.  Any other cookie is unknown credential-like state and
-    # must not share a response.
+    # Only documented non-credential preferences, analytics cookies, and
+    # csrftoken (which carries no user identity and is never read by public
+    # cacheable views) are anonymous-safe.  Any other cookie is unknown
+    # credential-like state and must not share a response.
     return any(not _is_anonymous_cookie(name) for name in request.COOKIES)
 
 
@@ -448,6 +450,8 @@ def response_may_stay_shareable(request: HttpRequest, response: HttpResponse) ->
     if status in _ERROR_CACHE_VETO_STATUSES or status >= 500:
         return False
     if response.cookies or response.has_header("Set-Cookie"):
+        return False
+    if request.META.get("CSRF_COOKIE_USED"):
         return False
     vary_tokens = {token.strip() for token in response.headers.get("Vary", "").split(",")}
     if "*" in vary_tokens:

@@ -684,5 +684,6 @@ class AnonymousPageCacheMiddleware:
         # authenticate mid-view for these routes; re-checking here would only
         # re-read the same request state, while the outer policy middleware
         # still forces private on anything credentialed on the way out.
-        store_response(key, response)
+        if not request.META.get("CSRF_COOKIE_USED"):
+            store_response(key, response)
         return response

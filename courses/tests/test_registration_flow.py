@@ -102,7 +102,7 @@ class NewVisitorTests(RegistrationFlowBase):
         self.assertIn('id="registration-form-heading"', page)
         self.assertIn('data-registration-state="new_visitor"', page)
         # The cached anonymous page carries no CSRF token.
-        self.assertNotIn("csrfmiddlewaretoken", page)
+        self.assertNotIn('<input type="hidden" name="csrfmiddlewaretoken"', page)
 
         with self.captureOnCommitCallbacks(execute=True):
             response = client.post(self.action, self.new_visitor_payload())
@@ -415,7 +415,7 @@ class OAuthFirstRegistrationTests(RegistrationFlowBase):
         self.assertIn("data-registration-email-fold", page)
         self.assertNotIn("data-registration-email-fold\n    open", page)
         self.assertIn("Or register with email", page)
-        self.assertNotIn("csrfmiddlewaretoken", page)
+        self.assertNotIn('<input type="hidden" name="csrfmiddlewaretoken"', page)
         # Social providers appear before the collapsed email form.
         self.assertLess(
             page.index("data-registration-providers="),

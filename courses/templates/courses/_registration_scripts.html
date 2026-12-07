@@ -154,13 +154,42 @@
       });
     </script>
     <script>
-      /* The provider buttons need a CSRF token, which the cached course page
-         must not carry: swap in the uncached fragment.  Without JavaScript
-         the link to the sign-in page stays. */
+      /* The provider buttons need a CSRF token, which neither the cached course
+         page nor the providers fragment carries: fetch the token lazily only
+         when the visitor clicks a provider button.  Without JavaScript the
+         link to the sign-in page stays. */
       document.querySelectorAll("[data-registration-providers]").forEach(function (slot) {
+        var csrfUrl = slot.getAttribute("data-registration-csrf-url");
+        var loginUrl = slot.getAttribute("data-registration-login-url");
         fetch(slot.getAttribute("data-registration-providers"), { credentials: "same-origin" })
           .then(function (response) { return response.ok ? response.text() : ""; })
           .then(function (html) { if (html.trim()) slot.innerHTML = html; })
           .catch(function () {});
+
+        slot.addEventListener("submit", function (event) {
+          var form = event.target && event.target.closest ? event.target.closest("form.provider-choice-form") : null;
+          if (!form || !csrfUrl) return;
+          if (form.querySelector('input[name="csrfmiddlewaretoken"]')) return;
+          event.preventDefault();
+          var submitButton = form.querySelector('button[type="submit"]');
+          if (submitButton) submitButton.disabled = true;
+          fetch(csrfUrl, { credentials: "same-origin" })
+            .then(function (response) { return response.ok ? response.json() : null; })
+            .then(function (payload) {
+              if (payload && payload.csrfToken) {
+                var input = document.createElement("input");
+                input.type = "hidden";
+                input.name = "csrfmiddlewaretoken";
+                input.value = payload.csrfToken;
+                form.appendChild(input);
+                form.submit();
+                return;
+              }
+              if (loginUrl) window.location.href = loginUrl;
+            })
+            .catch(function () {
+              if (loginUrl) window.location.href = loginUrl;
+            });
+        });
       });
     </script>

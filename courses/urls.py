@@ -196,6 +196,11 @@ urlpatterns = [
         name="registration_pending_confirm",
     ),
     path(
+        "register/csrf/",
+        registration.registration_csrf_token_view,
+        name="registration_csrf_token",
+    ),
+    path(
         "register/<slug:campaign_slug>/providers/",
         registration.registration_providers_fragment_view,
         name="registration_providers_fragment",

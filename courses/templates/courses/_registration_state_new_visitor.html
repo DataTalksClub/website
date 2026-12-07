@@ -14,7 +14,11 @@
   <p class="registration-note">
     Sign in with Google, GitHub or Slack to prefill your registration.
   </p>
-  <div data-registration-providers="{% url 'registration_providers_fragment' campaign.slug %}">
+  <div
+    data-registration-providers="{% url 'registration_providers_fragment' campaign.slug %}"
+    data-registration-csrf-url="{% url 'registration_csrf_token' %}"
+    data-registration-login-url="{{ registration_login_url }}"
+  >
     <div class="registration-provider-choices">
       <a class="cta cta-secondary interactive-lift provider-choice" href="{{ registration_login_url }}">
         Continue with Google, GitHub or Slack

@@ -19,11 +19,13 @@ explicit button, so a mail scanner that follows the link registers nobody.
 from __future__ import annotations
 
 from django.contrib.auth import login
-from django.http import HttpRequest, HttpResponse, HttpResponsePermanentRedirect
+from django.http import HttpRequest, HttpResponse, HttpResponsePermanentRedirect, JsonResponse
+from django.middleware.csrf import get_token
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.http import require_GET
 
 from core.countries import ordered_countries
 from courses.course_page_content import registration_course_hero
@@ -57,6 +59,7 @@ _save_registration_if_valid = flow.save_registration_form
 __all__ = [
     "campaign_course_is_open",
     "registration_campaign_view",
+    "registration_csrf_token_view",
     "registration_is_gated",
     "registration_page_path",
     "registration_pending_confirm_view",
@@ -192,13 +195,13 @@ def registration_campaign_view(request: HttpRequest, campaign_slug: str) -> Http
 
 
 def registration_providers_fragment_view(request: HttpRequest, campaign_slug: str) -> HttpResponse:
-    """The new visitor's Google/GitHub/Slack buttons, as an uncached fragment.
+    """The new visitor's Google/GitHub/Slack buttons, without a CSRF cookie.
 
     allauth starts a provider sign-in with a CSRF-protected POST, so the
-    buttons carry a token.  The course page itself must stay in the anonymous
-    page cache (``core.page_cache`` never stores a response that sets the
-    CSRF cookie), so the page holds a plain link to the sign-in page and a
-    small script swaps in this fragment.
+    buttons omit ``csrfmiddlewaretoken`` here and the page script fetches a
+    token from ``registration_csrf_token_view`` only when the visitor clicks a
+    provider button.  That keeps clean anonymous browsers free of a
+    ``csrftoken`` cookie on every course-page load.
     """
 
     from accounts.views.login import get_available_providers
@@ -214,6 +217,15 @@ def registration_providers_fragment_view(request: HttpRequest, campaign_slug: st
         "courses/_registration_providers.html",
         {"registration_providers": providers},
     )
+    response["Cache-Control"] = "private, no-store"
+    return response
+
+
+@require_GET
+def registration_csrf_token_view(request: HttpRequest) -> HttpResponse:
+    """Mint a CSRF token lazily when a visitor submits a provider sign-in."""
+
+    response = JsonResponse({"csrfToken": get_token(request)})
     response["Cache-Control"] = "private, no-store"
     return response
 

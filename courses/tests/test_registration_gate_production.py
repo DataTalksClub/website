@@ -36,14 +36,30 @@ class ProductionRegistrationGateTests(RegistrationCampaignBase):
             response,
             reverse("registration_providers_fragment", args=[self.campaign.slug]),
         )
-        self.assertNotContains(response, "csrfmiddlewaretoken")
+        self.assertNotContains(response, '<input type="hidden" name="csrfmiddlewaretoken"')
+        self.assertNotIn("csrftoken", response.cookies)
 
         fragment = self.client.get(
             reverse("registration_providers_fragment", args=[self.campaign.slug])
         )
         self.assertContains(fragment, "Continue with Google")
-        self.assertContains(fragment, "csrfmiddlewaretoken")
+        self.assertNotContains(fragment, '<input type="hidden" name="csrfmiddlewaretoken"')
+        self.assertNotIn("csrftoken", fragment.cookies)
         self.assertIn("no-store", fragment["Cache-Control"])
+
+        csrf_client = self.client_class(enforce_csrf_checks=True)
+        csrf_response = csrf_client.get(reverse("registration_csrf_token"))
+        self.assertEqual(csrf_response.status_code, 200)
+        self.assertIn("no-store", csrf_response["Cache-Control"])
+        self.assertIn("csrftoken", csrf_response.cookies)
+        token = csrf_response.json()["csrfToken"]
+        self.assertTrue(token)
+
+        oauth_post = csrf_client.post(
+            f"/accounts/google/login/?next={campaign_url}%23register",
+            data={"csrfmiddlewaretoken": token},
+        )
+        self.assertEqual(oauth_post.status_code, 302)
 
     def test_signup_page_names_only_the_configured_providers(self):
         configure_site_providers(("github", "GitHub"))

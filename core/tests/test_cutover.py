@@ -151,7 +151,6 @@ class ApexCutoverTests(TestCase):
             {"Authorization": "Bearer opaque"},
             {"X-Preview-Token": "opaque"},
             {"Cookie": "sessionid=opaque"},
-            {"Cookie": "csrftoken=opaque"},
             {"Cookie": "unknown=opaque"},
         ):
             with self.subTest(header=header):
@@ -162,6 +161,15 @@ class ApexCutoverTests(TestCase):
                 self.assertNotIn("s-maxage", response["Cache-Control"])
                 self.assertNotIn("stale-while-revalidate", response["Cache-Control"])
                 self.assertNotIn("stale-if-error", response["Cache-Control"])
+
+        csrf_only = Client().get(
+            "/courses",
+            HTTP_HOST="datatalks.club",
+            secure=True,
+            headers={"Cookie": "csrftoken=" + ("a" * 32)},
+        )
+        self.assertNotIn("no-store", csrf_only["Cache-Control"])
+        self.assertIn("s-maxage=300", csrf_only["Cache-Control"])
 
         user = get_user_model().objects.create_user(username="member", password=None)
         self.client.force_login(user)

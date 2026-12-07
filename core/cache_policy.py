@@ -390,6 +390,7 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "courses.views.project_submissions.project_submissions": PRIVATE_DYNAMIC,
     "courses.views.site_project_gallery.project_gallery_view": PRIVATE_DYNAMIC,
     "courses.views.registration.registration_campaign_view": PRIVATE_DYNAMIC,
+    "courses.views.registration.registration_csrf_token_view": PRIVATE_DYNAMIC,
     "courses.views.registration.registration_pending_confirm_view": PRIVATE_DYNAMIC,
     "courses.views.registration.registration_providers_fragment_view": PRIVATE_DYNAMIC,
     "courses.views.registration_confirmation.registration_confirm_view": (PRIVATE_DYNAMIC),
