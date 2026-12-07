@@ -28,8 +28,11 @@ from event_registrants.models import EventRegistration as ProviderRegistration
 from events.queries import (
     _cached_published_records,
     _published_records_stamp,
+    _registration_counts_by_event_id,
     published_event_record,
     published_event_records,
+    published_event_records_by_path,
+    upcoming_event_records,
 )
 from test_support.event_pictures import TEST_EVENT_PICTURE
 
@@ -222,6 +225,9 @@ class RegistrationCountPageTests(TestCase):
 
     def test_listing_query_count_does_not_grow_with_registrations(self) -> None:
         events = [self.event, *(_event(index) for index in range(1, 6))]
+        # Seed one native + provider pair so baseline exercises the full count path.
+        _provider(self.event, "seed@example.test")
+        _native(self.event, "seed@example.test")
 
         def measure() -> int:
             # Cold: the records are rebuilt, so the row fetch is measured too.
@@ -245,3 +251,111 @@ class RegistrationCountPageTests(TestCase):
 
         self.assertEqual(loaded, baseline)
         self.assertLessEqual(loaded, 20)
+
+
+class EventQueryOptimizationTests(TestCase):
+    """AC1/AC2: defer banner_image BYTEA, flat count queries, and short-TTL caches."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        _cached_published_records.cache_clear()
+        self.addCleanup(_cached_published_records.cache_clear)
+        self.event_with_banner = _event(10)
+        self.event_without_banner = Event.objects.create(
+            content_id=uuid.uuid4(),
+            public_id=PUBLIC_ID_BASE + 11,
+            title="Event without banner",
+            slug="event-without-banner",
+            status="upcoming",
+            start_datetime=STARTS_AT + timedelta(hours=11),
+            kind="standard",
+            tags=["dtc-type:webinar"],
+        )
+
+    def _assert_banner_image_deferred(self, queries: list[dict[str, str]]) -> None:
+        event_selects = [
+            q["sql"]
+            for q in queries
+            if "FROM" in q["sql"] and '"event_registrants_eventoperatorconfig"' in q["sql"]
+        ]
+        self.assertTrue(event_selects, "expected at least one EventOperatorConfig join query")
+        for sql in event_selects:
+            select_clause = sql.split("FROM", 1)[0]
+            # banner_image may appear inside CASE WHEN ... AS "has_uploaded_banner",
+            # but must never be selected as a standalone column.
+            self.assertNotIn(
+                '"event_registrants_eventoperatorconfig"."banner_image",', select_clause
+            )
+            self.assertNotIn(
+                '"event_registrants_eventoperatorconfig"."banner_image" FROM', select_clause
+            )
+            self.assertIn('"has_uploaded_banner"', select_clause)
+
+    def test_published_upcoming_and_by_path_defer_banner_image_and_annotate_flag(self) -> None:
+        with CaptureQueriesContext(connection) as captured:
+            all_records = published_event_records()
+        self._assert_banner_image_deferred(captured.captured_queries)
+        by_id = {r["identity_id"]: r for r in all_records}
+        self.assertTrue(by_id[str(self.event_with_banner.content_id)]["has_uploaded_banner"])
+        self.assertFalse(by_id[str(self.event_without_banner.content_id)]["has_uploaded_banner"])
+
+        with CaptureQueriesContext(connection) as upcoming_captured:
+            upcoming = upcoming_event_records(STABLE_EVENT_NOW)
+        self._assert_banner_image_deferred(upcoming_captured.captured_queries)
+        upcoming_ids = {r["identity_id"] for r in upcoming}
+        self.assertIn(str(self.event_with_banner.content_id), upcoming_ids)
+        self.assertIn(str(self.event_without_banner.content_id), upcoming_ids)
+
+        path = f"/events/{self.event_with_banner.public_id}/{self.event_with_banner.slug}"
+        with CaptureQueriesContext(connection) as by_path_captured:
+            by_path = published_event_records_by_path([path])
+        self._assert_banner_image_deferred(by_path_captured.captured_queries)
+        self.assertTrue(by_path[path]["has_uploaded_banner"])
+
+    def test_registration_counts_use_no_correlated_exists_subqueries(self) -> None:
+        _provider(self.event_with_banner, "both@example.test")
+        _native(self.event_with_banner, "both@example.test")
+        _native(self.event_with_banner, "site-only@example.test")
+
+        with CaptureQueriesContext(connection) as captured:
+            counts = _registration_counts_by_event_id(
+                [self.event_with_banner.pk, self.event_without_banner.pk]
+            )
+
+        self.assertEqual(counts[self.event_with_banner.pk], 2)
+        self.assertEqual(counts.get(self.event_without_banner.pk, 0), 0)
+        for query in captured.captured_queries:
+            self.assertNotIn("EXISTS", query["sql"].upper())
+
+    def test_upcoming_and_by_path_caches_hit_within_ttl_and_invalidate_on_writes(self) -> None:
+        # Warm upcoming_event_records
+        first = upcoming_event_records(STABLE_EVENT_NOW)
+        first_ids = {r["identity_id"] for r in first}
+        self.assertIn(str(self.event_with_banner.content_id), first_ids)
+        self.assertIn(str(self.event_without_banner.content_id), first_ids)
+
+        # Second call within TTL hits the cache with 0 SQL queries
+        with CaptureQueriesContext(connection) as warm_captured:
+            second = upcoming_event_records(STABLE_EVENT_NOW)
+        self.assertEqual(len(warm_captured.captured_queries), 0)
+        self.assertEqual(second, first)
+
+        # Writing a native registration invalidates immediately
+        _native(self.event_with_banner, "fresh@example.test")
+        after_reg = upcoming_event_records(STABLE_EVENT_NOW)
+        by_id = {r["identity_id"]: r for r in after_reg}
+        self.assertEqual(by_id[str(self.event_with_banner.content_id)]["registration_count"], 1)
+
+        # Warm published_event_records_by_path
+        path = f"/events/{self.event_with_banner.public_id}/{self.event_with_banner.slug}"
+        first_by_path = published_event_records_by_path([path])
+        with CaptureQueriesContext(connection) as warm_path_captured:
+            second_by_path = published_event_records_by_path([path])
+        self.assertEqual(len(warm_path_captured.captured_queries), 0)
+        self.assertEqual(second_by_path, first_by_path)
+        self.assertEqual(second_by_path[path]["registration_count"], 1)
+
+        # Writing a new event registration invalidates by_path cache immediately
+        _native(self.event_with_banner, "another@example.test")
+        after_second_reg = published_event_records_by_path([path])
+        self.assertEqual(after_second_reg[path]["registration_count"], 2)

@@ -140,6 +140,12 @@ class EventRegistration(models.Model):
         ordering = ("event_id", "provider", "id")
         indexes = [
             models.Index(fields=("identity",), name="event_registrants_reg_identity"),
+            models.Index(
+                fields=("event", "identity"),
+                condition=Q(provider="luma", status="approved")
+                | Q(provider="eventbrite", status="attending"),
+                name="event_reg_attending_evt_ident_idx",
+            ),
         ]
 
     def __str__(self) -> str:

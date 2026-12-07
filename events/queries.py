@@ -18,6 +18,8 @@ events, which is a normal state and not a failure.
 
 from __future__ import annotations
 
+import threading
+import time
 import uuid
 from collections.abc import Iterable
 from datetime import datetime
@@ -28,12 +30,14 @@ from urllib.parse import urlsplit
 from community_base.events.models import Event, EventHost, Host
 from community_base.events.models import EventRegistration as NativeRegistration
 from django.db.models import (
+    BooleanField,
+    Case,
     Count,
-    Exists,
     Max,
-    OuterRef,
     Prefetch,
     Q,
+    Value,
+    When,
 )
 
 from content.models import EventSource
@@ -63,6 +67,10 @@ def _record(event: Event, *, registration_count: int = 0) -> dict[str, Any]:
     event_type, season, episode = decode_event_tags(event.tags)
     public_path = f"/events/{event.public_id}/{event.slug}" if event.public_id is not None else ""
     config = _operator_config(event)
+    if "has_uploaded_banner" in event.__dict__:
+        has_uploaded_banner = bool(event.has_uploaded_banner)
+    else:
+        has_uploaded_banner = bool(config is not None and config.banner_image)
     return {
         "identity_id": str(event.content_id),
         "public_id": event.public_id,
@@ -88,7 +96,7 @@ def _record(event: Event, *, registration_count: int = 0) -> dict[str, Any]:
         # URL itself never enters this record -- the event page hands it only
         # to a viewer holding a confirmed seat.
         "online_on_zoom": event.platform == "zoom" and bool(event.zoom_join_url),
-        "has_uploaded_banner": bool(config is not None and config.banner_image),
+        "has_uploaded_banner": has_uploaded_banner,
         "collect_company": bool(config is not None and config.collect_company),
         "sponsor_sharing_enabled": bool(config is not None and config.sponsor_sharing_enabled),
         "sponsor_name": config.sponsor_name if config is not None else "",
@@ -161,17 +169,18 @@ COUNTED_NATIVE_STATUSES = ("confirmed", "attended", "no_show")
 
 
 def _registration_counts_by_event_id(event_ids: Iterable[Any]) -> dict[Any, int]:
-    """The distinct people registered per event, using two flat grouped queries.
+    """The distinct people registered per event, using flat indexed queries.
 
-    Replaces per-row correlated ``Subquery`` annotations on ``Event`` that
-    repeatedly scanned hundreds of thousands of buffers across the archive:
+    Replaces correlated ``Exists`` subqueries that triggered PostgreSQL LLVM JIT
+    and full sequential scans across the registrant tables:
 
     * eligible provider rows (``event_registrants.EventRegistration``), grouped
       by ``event_id`` in one query;
     * native rows (``community_base.events.EventRegistration``) with a counted
-      status (confirmed, attended, no-show), excluding any native row whose
-      person already has an eligible provider row for the same event, grouped
-      by ``event_id`` in one query.
+      status (confirmed, attended, no-show), fetched as lightweight keys;
+    * one targeted provider-overlap lookup scoped to the events and
+      emails/accounts that actually appear in those native rows, deduplicating
+      in Python.
     """
 
     ids = list(event_ids)
@@ -185,28 +194,51 @@ def _registration_counts_by_event_id(event_ids: Iterable[Any]) -> dict[Any, int]
         .values("event_id")
         .annotate(total=Count("id"))
     }
-    same_event = provider_rows.filter(event_id=OuterRef("event_id"))
-    on_provider = (
-        Exists(same_event.filter(identity__normalized_email=OuterRef("normalized_email")))
-        | Exists(
-            same_event.filter(
-                identity__account__identity__normalized_email=OuterRef("normalized_email")
-            )
-        )
-        | Exists(same_event.filter(identity__account_id=OuterRef("user_id")))
-    )
-    for row in (
+    native_rows = list(
         NativeRegistration.objects.filter(
             event_id__in=ids,
             status__in=COUNTED_NATIVE_STATUSES,
-        )
-        .exclude(on_provider)
-        .order_by()
-        .values("event_id")
-        .annotate(total=Count("id"))
-    ):
-        event_id = row["event_id"]
-        counts[event_id] = counts.get(event_id, 0) + int(row["total"])
+        ).values_list("event_id", "normalized_email", "user_id")
+    )
+    if not native_rows:
+        return counts
+
+    native_event_ids = {event_id for event_id, _, _ in native_rows}
+    emails = {email for _, email, _ in native_rows if email}
+    user_ids = {uid for _, _, uid in native_rows if uid is not None}
+
+    provider_emails: set[tuple[Any, str]] = set()
+    provider_users: set[tuple[Any, Any]] = set()
+    if emails or user_ids:
+        match_q = Q()
+        if emails:
+            match_q |= Q(identity__normalized_email__in=emails)
+            match_q |= Q(identity__account__identity__normalized_email__in=emails)
+        if user_ids:
+            match_q |= Q(identity__account_id__in=user_ids)
+        for event_id, id_email, acct_email, acct_id in (
+            provider_rows.filter(event_id__in=native_event_ids)
+            .filter(match_q)
+            .values_list(
+                "event_id",
+                "identity__normalized_email",
+                "identity__account__identity__normalized_email",
+                "identity__account_id",
+            )
+        ):
+            if id_email:
+                provider_emails.add((event_id, id_email))
+            if acct_email:
+                provider_emails.add((event_id, acct_email))
+            if acct_id is not None:
+                provider_users.add((event_id, acct_id))
+
+    for event_id, norm_email, user_id in native_rows:
+        if (norm_email and (event_id, norm_email) in provider_emails) or (
+            user_id is not None and (event_id, user_id) in provider_users
+        ):
+            continue
+        counts[event_id] = counts.get(event_id, 0) + 1
     return counts
 
 
@@ -222,6 +254,18 @@ def _published() -> Any:
     return (
         Event.objects.filter(status__in=PUBLISHED_STATUSES)
         .select_related("source_identity", "operator_config", "cohort_link__cohort__course")
+        .defer("operator_config__banner_image")
+        .annotate(
+            has_uploaded_banner=Case(
+                When(
+                    Q(operator_config__banner_image__isnull=False)
+                    & ~Q(operator_config__banner_image=b""),
+                    then=Value(True),
+                ),
+                default=Value(False),
+                output_field=BooleanField(),
+            )
+        )
         .prefetch_related(
             Prefetch(
                 "event_host_links",
@@ -402,9 +446,23 @@ class _PublishedRecords:
     def cache_clear(self) -> None:
         _cached_base_records.cache_clear()
         _cached_registration_counts.cache_clear()
+        invalidate_event_record_caches()
 
 
 _cached_published_records = _PublishedRecords()
+
+_SHORT_CACHE_TTL_SECONDS = 30.0
+_short_cache_lock = threading.Lock()
+_upcoming_cache: dict[datetime, tuple[float, tuple[dict[str, Any], ...]]] = {}
+_by_path_cache: dict[tuple[str, ...], tuple[float, dict[str, dict[str, Any]]]] = {}
+
+
+def invalidate_event_record_caches(*_args: Any, **_kwargs: Any) -> None:
+    """Clear the short-TTL caches for upcoming and path-indexed event records."""
+
+    with _short_cache_lock:
+        _upcoming_cache.clear()
+        _by_path_cache.clear()
 
 
 def upcoming_event_records(now: datetime) -> tuple[dict[str, Any], ...]:
@@ -417,12 +475,27 @@ def upcoming_event_records(now: datetime) -> tuple[dict[str, Any], ...]:
     the next signed-in request rebuilt hundreds of past records to show three
     future ones.  This reads the few rows at or after ``now`` (the
     ``events.lifecycle.has_started`` boundary: the exact start still counts as
-    upcoming) in the same record shape, soonest first.
+    upcoming) in the same record shape, soonest first, cached with a short TTL
+    and invalidated on event/registration writes.
     """
 
-    return _records_for_events(
-        _published().filter(start_datetime__gte=now).order_by("start_datetime", "pk")
-    )
+    bucket = now.replace(second=0, microsecond=0)
+    monotonic_now = time.monotonic()
+    with _short_cache_lock:
+        cached = _upcoming_cache.get(bucket)
+        if cached is not None and monotonic_now < cached[0]:
+            records = cached[1]
+        else:
+            records = None
+    if records is None:
+        records = _records_for_events(
+            _published().filter(start_datetime__gte=bucket).order_by("start_datetime", "pk")
+        )
+        with _short_cache_lock:
+            if len(_upcoming_cache) >= 16:
+                _upcoming_cache.clear()
+            _upcoming_cache[bucket] = (time.monotonic() + _SHORT_CACHE_TTL_SECONDS, records)
+    return tuple(record for record in records if datetime.fromisoformat(record["starts_at"]) >= now)
 
 
 def published_event_record(event_id: uuid.UUID | str) -> dict[str, Any] | None:
@@ -492,10 +565,21 @@ def published_event_records_by_path(paths: Iterable[str]) -> dict[str, dict[str,
     if not public_ids and not identity_ids:
         return {}
 
+    cache_key = tuple(sorted(set(paths)))
+    monotonic_now = time.monotonic()
+    with _short_cache_lock:
+        cached = _by_path_cache.get(cache_key)
+        if cached is not None and monotonic_now < cached[0]:
+            return dict(cached[1])
+
     resolved: dict[str, dict[str, Any]] = {}
     for record in _records_for_events(
         _published().filter(Q(public_id__in=public_ids) | Q(content_id__in=identity_ids))
     ):
         resolved[record["public_path"]] = record
         resolved[f"/events/{record['identity_id']}/{record['slug']}"] = record
-    return resolved
+    with _short_cache_lock:
+        if len(_by_path_cache) >= 64:
+            _by_path_cache.clear()
+        _by_path_cache[cache_key] = (time.monotonic() + _SHORT_CACHE_TTL_SECONDS, resolved)
+    return dict(resolved)

@@ -13,11 +13,21 @@ from __future__ import annotations
 
 from typing import Any
 
-from community_base.events.models import Event
-from django.db.models.signals import pre_save
+from community_base.events.models import Event, EventHost, Host
+from community_base.events.models import EventRegistration as NativeRegistration
+from django.db.models.signals import post_delete, post_save, pre_save
 from django.dispatch import receiver
 
+from content.models import EventSource
+from core.models import Sponsor
+from event_registrants.models import (
+    EventCohort,
+    EventOperatorConfig,
+    EventSponsor,
+)
+from event_registrants.models import EventRegistration as ProviderRegistration
 from events.pictures import EventPictureRequired
+from events.queries import invalidate_event_record_caches
 
 
 @receiver(pre_save, sender=Event, dispatch_uid="event_registrants.event_requires_picture")
@@ -40,3 +50,27 @@ def event_requires_picture(
     )
     if not has_picture:
         raise EventPictureRequired()
+
+
+for _model in (
+    Event,
+    EventHost,
+    Host,
+    NativeRegistration,
+    EventSource,
+    Sponsor,
+    EventOperatorConfig,
+    EventSponsor,
+    EventCohort,
+    ProviderRegistration,
+):
+    post_save.connect(
+        invalidate_event_record_caches,
+        sender=_model,
+        dispatch_uid=f"event_registrants.invalidate_event_caches.save.{_model._meta.label_lower}",
+    )
+    post_delete.connect(
+        invalidate_event_record_caches,
+        sender=_model,
+        dispatch_uid=f"event_registrants.invalidate_event_caches.delete.{_model._meta.label_lower}",
+    )
