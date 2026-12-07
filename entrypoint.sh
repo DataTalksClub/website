@@ -26,7 +26,7 @@ case "${1:-web}" in
         echo "Relay mail-template import failed; web startup continues; retry manage.py import_mail_templates after Relay recovers." >&2
       fi
     fi
-    exec gunicorn website.wsgi:application --config gunicorn.conf.py --bind 0.0.0.0:8000 --workers "${WEB_CONCURRENCY:-2}" --threads "${WEB_THREADS:-4}" --worker-class gthread --timeout 90 --access-logfile - --access-logformat "$GUNICORN_ACCESS_LOG_FORMAT" --logger-class "$GUNICORN_LOGGER_CLASS" --error-logfile -
+    exec gunicorn website.wsgi:application --config gunicorn.conf.py --bind 0.0.0.0:8000 --workers "${WEB_CONCURRENCY:-4}" --threads "${WEB_THREADS:-2}" --worker-class gthread --timeout 90 --access-logfile - --access-logformat "$GUNICORN_ACCESS_LOG_FORMAT" --logger-class "$GUNICORN_LOGGER_CLASS" --error-logfile -
     ;;
   worker)
     # The service selects its backend through DJANGO_SETTINGS_MODULE.

@@ -207,8 +207,8 @@ class DeploymentTarget:
     worker_desired_count: int
     resource_project_tag: str
     resource_environment_tag: str
-    web_concurrency: str = "2"
-    web_threads: str = "4"
+    web_concurrency: str = "4"
+    web_threads: str = "2"
     #: A retired target keeps its reviewed values so recorded evidence still
     #: resolves, but can never be selected for a deployment.
     retired: bool = False

@@ -41,8 +41,8 @@ ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
     MALLOC_ARENA_MAX=2 \
     DJANGO_SETTINGS_MODULE=website.settings.production \
-    WEB_CONCURRENCY=2 \
-    WEB_THREADS=4
+    WEB_CONCURRENCY=4 \
+    WEB_THREADS=2
 RUN python -m compileall -q -j 0 /app -x '/app/\.venv' \
     && DTC_ENVIRONMENT=local DJANGO_SETTINGS_MODULE=website.settings.collectstatic python manage.py collectstatic --noinput
 USER 10001:10001

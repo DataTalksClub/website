@@ -103,8 +103,8 @@ class ServingConfigTests(SimpleTestCase):
         root = Path(__file__).resolve().parents[2]
         entrypoint = (root / "entrypoint.sh").read_text()
         self.assertIn("--worker-class gthread", entrypoint)
-        self.assertIn('"${WEB_CONCURRENCY:-2}"', entrypoint)
-        self.assertIn('"${WEB_THREADS:-4}"', entrypoint)
+        self.assertIn('"${WEB_CONCURRENCY:-4}"', entrypoint)
+        self.assertIn('"${WEB_THREADS:-2}"', entrypoint)
         conf = (root / "gunicorn.conf.py").read_text()
         self.assertIn('worker_class = "gthread"', conf)
         self.assertIn("WEB_CONCURRENCY", conf)
