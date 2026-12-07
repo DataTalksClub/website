@@ -153,7 +153,12 @@ def _absolute(path: str) -> str:
     return f"{origin}{path}"
 
 
-def invite_link_for_family(user, family: Course) -> InviteLink | None:
+def invite_link_for_family(
+    user,
+    family: Course,
+    *,
+    cohorts: list[Cohort] | None = None,
+) -> InviteLink | None:
     """The member's personal invite link for ``family``, or ``None``.
 
     ``None`` unless the member is signed in, the family is taking registrations
@@ -162,7 +167,10 @@ def invite_link_for_family(user, family: Course) -> InviteLink | None:
     so the link is offered exactly when it can attribute.
     """
 
-    return invite_links_for_families(user, [family]).get(family.pk)
+    cohorts_by_family = {family.pk: cohorts} if cohorts is not None else None
+    return invite_links_for_families(user, [family], cohorts_by_family=cohorts_by_family).get(
+        family.pk
+    )
 
 
 def _can_invite(registration: CourseRegistration, campaign: RegistrationCampaign) -> bool:
@@ -175,7 +183,12 @@ def _can_invite(registration: CourseRegistration, campaign: RegistrationCampaign
     return registration.status != CourseRegistration.Status.REJECTED
 
 
-def invite_links_for_families(user, families: Iterable[Course]) -> dict[UUID, InviteLink]:
+def invite_links_for_families(
+    user,
+    families: Iterable[Course],
+    *,
+    cohorts_by_family: dict[UUID, list[Cohort]] | None = None,
+) -> dict[UUID, InviteLink]:
     """:func:`invite_link_for_family` for many families in a fixed number of queries.
 
     Keyed by family id; a family with no link is absent.  The member home asks
@@ -185,9 +198,12 @@ def invite_links_for_families(user, families: Iterable[Course]) -> dict[UUID, In
     families = list({family.pk: family for family in families}.values())
     if not families or not getattr(user, "is_authenticated", False):
         return {}
-    editions_by_family: dict[UUID, list[Cohort]] = {family.pk: [] for family in families}
-    for cohort in Cohort.objects.filter(course__in=families, visible=True):
-        editions_by_family[cohort.course_id].append(cohort)
+    if cohorts_by_family is not None and all(family.pk in cohorts_by_family for family in families):
+        editions_by_family = {family.pk: cohorts_by_family[family.pk] for family in families}
+    else:
+        editions_by_family = {family.pk: [] for family in families}
+        for cohort in Cohort.objects.filter(course__in=families, visible=True):
+            editions_by_family[cohort.course_id].append(cohort)
     all_editions = [cohort for editions in editions_by_family.values() for cohort in editions]
     campaigns = active_campaigns_for_cohorts(all_editions)
     campaign_by_family = {}
@@ -200,15 +216,25 @@ def invite_links_for_families(user, families: Iterable[Course]) -> dict[UUID, In
     if not campaign_by_family:
         return {}
 
-    email = (user.email or "").strip().lower()
-    matches = Q(user=user)
-    if email:
-        matches |= Q(email_normalized=email)
+    from core.request_cache import current_memo
+    from courses.services.viewer_state import viewer_registrations
+
     inviter_by_campaign: dict[int, CourseRegistration] = {}
     campaign_ids = {campaign.pk: campaign for campaign in campaign_by_family.values()}
-    for registration in CourseRegistration.objects.filter(
-        matches, campaign_id__in=campaign_ids
-    ).order_by("pk"):
+    if current_memo() is not None:
+        matching_regs = sorted(
+            (r for r in viewer_registrations(user) if r.campaign_id in campaign_ids),
+            key=lambda r: r.pk,
+        )
+    else:
+        email = (user.email or "").strip().lower()
+        matches = Q(user=user)
+        if email:
+            matches |= Q(email_normalized=email)
+        matching_regs = list(
+            CourseRegistration.objects.filter(matches, campaign_id__in=campaign_ids).order_by("pk")
+        )
+    for registration in matching_regs:
         campaign = campaign_ids[registration.campaign_id]
         if registration.campaign_id not in inviter_by_campaign and _can_invite(
             registration, campaign

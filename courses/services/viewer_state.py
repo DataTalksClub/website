@@ -26,7 +26,7 @@ def viewer_enrollments(user) -> list[Enrollment]:
     def _load() -> list[Enrollment]:
         return list(
             Enrollment.objects.filter(student=user)
-            .select_related("course")
+            .select_related("course", "course__course")
             .order_by("-course__year", "-course__id")
         )
 

@@ -175,6 +175,23 @@ def user_unconfirmed_registrations(user, course=None):
 
     if user is None or not getattr(user, "is_authenticated", False):
         return []
+    from core.request_cache import current_memo
+    from courses.services.viewer_state import viewer_registrations
+
+    if current_memo() is not None:
+        unconfirmed = [
+            reg
+            for reg in viewer_registrations(user)
+            if not reg.email_confirmed
+            and (
+                course is None
+                or reg.course_id == course.pk
+                or (reg.campaign is not None and reg.campaign.current_course_id == course.pk)
+            )
+        ]
+        unconfirmed.sort(key=lambda reg: reg.created_at, reverse=True)
+        return unconfirmed
+
     from django.db.models import Q
 
     from courses.models.cohort import CourseRegistration

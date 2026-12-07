@@ -40,6 +40,7 @@ from courses.models.project import Project, ProjectState, ProjectSubmission
 from courses.services.course_catalog_cards import course_family_cards
 from courses.services.invite_links import invite_links_for_families
 from courses.services.registration_campaigns import next_edition_campaigns_for_cohorts
+from courses.services.viewer_state import viewer_enrollments, viewer_registrations
 from courses.views.course_list import prepare_course_list_courses
 from courses.views.url_utils import canonical_cohort_url_kwargs, cohort_url
 
@@ -124,6 +125,27 @@ def classify_cohort(cohort: Cohort, today) -> str:
 def my_cohorts(user) -> list[Cohort]:
     """The union of enrolled and registered cohorts (§4): neither alone is enough."""
 
+    from core.request_cache import current_memo
+
+    if current_memo() is not None:
+        enrollments_list = viewer_enrollments(user)
+        by_id: dict[int, Cohort] = {e.course_id: e.course for e in enrollments_list}
+        missing_ids = {
+            r.course_id for r in viewer_registrations(user) if r.course_id and r.course_id not in by_id
+        }
+        if missing_ids:
+            for cohort in Cohort.objects.filter(id__in=missing_ids).select_related("course"):
+                by_id[cohort.id] = cohort
+        else:
+            # Ensure ``cohort.course`` is available without lazy queries.
+            missing_family_ids = [c.id for c in by_id.values() if not c.course_id]
+            if missing_family_ids:
+                for cohort in Cohort.objects.filter(id__in=missing_family_ids).select_related(
+                    "course"
+                ):
+                    by_id[cohort.id] = cohort
+        return list(by_id.values())
+
     email_normalized = normalized_user_email(user)
     enrolled_ids = Enrollment.objects.filter(student=user).values("course_id")
     registered_ids = CourseRegistration.objects.filter(
@@ -134,6 +156,60 @@ def my_cohorts(user) -> list[Cohort]:
         .select_related("course")
         .distinct()
     )
+
+
+def resume_targets_for_cohorts(user, cohorts: list[Cohort]) -> dict[int, tuple[str, str]]:
+    """Batch ``resume_target`` across ``cohorts`` in at most two queries."""
+
+    targets: dict[int, tuple[str, str]] = {}
+    module_cohorts = [c for c in cohorts if c.curriculum_format == CurriculumFormat.MODULES]
+    for cohort in cohorts:
+        if cohort.curriculum_format != CurriculumFormat.MODULES:
+            targets[cohort.id] = ("Open course", cohort_url(cohort))
+    if not module_cohorts:
+        return targets
+
+    cohort_by_id = {c.id: c for c in module_cohorts}
+    next_unit_by_cohort: dict[int, Unit] = {}
+    unread_units = (
+        Unit.objects.filter(module__cohort_id__in=cohort_by_id)
+        .select_related("module")
+        .annotate(is_read=Exists(UnitReadState.objects.filter(user=user, unit_id=OuterRef("pk"))))
+        .filter(is_read=False)
+        .order_by("module__cohort_id", "module__position", "position")
+    )
+    for unit in unread_units:
+        cid = unit.module.cohort_id
+        if cid not in next_unit_by_cohort:
+            next_unit_by_cohort[cid] = unit
+
+    read_cohort_ids: set[int] = set()
+    if next_unit_by_cohort:
+        read_cohort_ids = set(
+            UnitReadState.objects.filter(
+                user=user, unit__module__cohort_id__in=next_unit_by_cohort
+            )
+            .values_list("unit__module__cohort_id", flat=True)
+            .distinct()
+        )
+
+    for cid, cohort in cohort_by_id.items():
+        next_unit = next_unit_by_cohort.get(cid)
+        if next_unit is None:
+            targets[cid] = ("Open course", cohort_url(cohort))
+        else:
+            label = "Continue" if cid in read_cohort_ids else "Start course"
+            unit_url = reverse(
+                "cohort_unit",
+                kwargs={
+                    "course_slug": cohort.course.slug,
+                    "cohort_identifier": cohort.identifier,
+                    "module_slug": next_unit.module.slug,
+                    "unit_slug": next_unit.slug,
+                },
+            )
+            targets[cid] = (label, unit_url)
+    return targets
 
 
 def resume_target(user, cohort: Cohort) -> tuple[str, str]:
@@ -297,9 +373,14 @@ def coursework_for_cohorts(user, cohorts: list[Cohort], now) -> dict[int, Cohort
 
 
 def _active_cohort_card(
-    user, cohort: Cohort, has_enrollment: bool, coursework: CohortCoursework
+    user,
+    cohort: Cohort,
+    has_enrollment: bool,
+    coursework: CohortCoursework,
+    *,
+    cta: tuple[str, str] | None = None,
 ) -> CohortCard:
-    cta_label, cta_url = resume_target(user, cohort)
+    cta_label, cta_url = cta if cta is not None else resume_target(user, cohort)
     deadlines = coursework.deadlines
     return CohortCard(
         cohort=cohort,
@@ -443,16 +524,27 @@ def build_member_home_context(request) -> dict:
     dismissals = user.home_dismissals or {}
 
     cohorts = my_cohorts(user)
-    enrollments = {
-        enrollment.course_id: enrollment
-        for enrollment in Enrollment.objects.filter(student=user, course__in=cohorts)
-    }
+    from core.request_cache import current_memo
+
+    if current_memo() is not None:
+        cohort_id_set = {c.id for c in cohorts}
+        enrollments = {
+            enrollment.course_id: enrollment
+            for enrollment in viewer_enrollments(user)
+            if enrollment.course_id in cohort_id_set
+        }
+    else:
+        enrollments = {
+            enrollment.course_id: enrollment
+            for enrollment in Enrollment.objects.filter(student=user, course__in=cohorts)
+        }
 
     states = {cohort.id: classify_cohort(cohort, today) for cohort in cohorts}
     active_cohorts = [cohort for cohort in cohorts if states[cohort.id] == "active"]
     finished_cohorts = [cohort for cohort in cohorts if states[cohort.id] == "finished"]
     coursework = coursework_for_cohorts(user, active_cohorts, now)
     campaigns = next_edition_campaigns_for_cohorts(finished_cohorts)
+    resume_targets = resume_targets_for_cohorts(user, active_cohorts)
 
     active_cards: list[CohortCard] = []
     upcoming_cards: list[CohortCard] = []
@@ -462,7 +554,13 @@ def build_member_home_context(request) -> dict:
         state = states[cohort.id]
         if state == "active":
             active_cards.append(
-                _active_cohort_card(user, cohort, enrollment is not None, coursework[cohort.id])
+                _active_cohort_card(
+                    user,
+                    cohort,
+                    enrollment is not None,
+                    coursework[cohort.id],
+                    cta=resume_targets.get(cohort.id),
+                )
             )
         elif state == "upcoming":
             upcoming_cards.append(_upcoming_cohort_card(enrollment is not None, cohort))
@@ -473,8 +571,14 @@ def build_member_home_context(request) -> dict:
 
     # One quiet invite line per course the member is in now or about to start
     # (courses/services/invite_links.py), read for every listed course at once.
+    cohorts_by_family: dict = {}
+    for cohort in cohorts:
+        if cohort.visible:
+            cohorts_by_family.setdefault(cohort.course_id, []).append(cohort)
     invite_links = invite_links_for_families(
-        user, [card.cohort.course for card in active_cards + upcoming_cards]
+        user,
+        [card.cohort.course for card in active_cards + upcoming_cards],
+        cohorts_by_family=cohorts_by_family if cohorts_by_family else None,
     )
     for card in active_cards + upcoming_cards:
         # A course listed twice (a running and an upcoming edition) gets one line.

@@ -119,17 +119,29 @@ def _authenticated_course_progress(
 
 
 def _course_enrollment_progress(user, course: Cohort) -> dict:
-    try:
-        enrollment = Enrollment.objects.get(
-            student=user,
-            course=course,
-        )
-    except Enrollment.DoesNotExist:
-        return {
-            "has_enrollment": False,
-            "total_score": None,
-            "certificate_url": None,
-        }
+    from core.request_cache import current_memo
+    from courses.services.viewer_state import viewer_enrollments
+
+    if current_memo() is not None:
+        enrollment = next((e for e in viewer_enrollments(user) if e.course_id == course.pk), None)
+        if enrollment is None:
+            return {
+                "has_enrollment": False,
+                "total_score": None,
+                "certificate_url": None,
+            }
+    else:
+        try:
+            enrollment = Enrollment.objects.get(
+                student=user,
+                course=course,
+            )
+        except Enrollment.DoesNotExist:
+            return {
+                "has_enrollment": False,
+                "total_score": None,
+                "certificate_url": None,
+            }
 
     return {
         "has_enrollment": True,
@@ -148,6 +160,14 @@ def _has_course_registration(
     email = user.email or ""
     stripped_email = email.strip()
     email_normalized = stripped_email.lower()
+    from core.request_cache import current_memo
+    from courses.services.viewer_state import viewer_registrations
+
+    if current_memo() is not None:
+        return any(
+            r.campaign_id == registration_campaign.pk and r.email_normalized == email_normalized
+            for r in viewer_registrations(user)
+        )
     return CourseRegistration.objects.filter(
         campaign=registration_campaign,
         email_normalized=email_normalized,
@@ -375,7 +395,11 @@ def course_page_context(data: CoursePageData) -> dict:
     # The learner's personal invite link for this course, rendered by
     # courses/_invite_link.html as a row of the "Get set up" list; None when
     # there is nothing to invite to or the reader has no registration that can invite.
-    context["invite_link"] = invite_link_for_family(data.user, data.course.course)
+    context["invite_link"] = invite_link_for_family(
+        data.user,
+        data.course.course,
+        cohorts=course_editions,
+    )
     context.update(
         cohort_setup_context(
             data.user,
@@ -403,9 +427,9 @@ def course_page_data(
 ) -> CoursePageData:
     course = get_cohort_or_404(course_slug, cohort_identifier)
     now = timezone.now()
-    add_course_homepage_info(course, now)
     homeworks = get_homeworks_for_course(course, user)
     projects = get_projects_for_course(course, user)
+    add_course_homepage_info(course, now, homeworks=homeworks, projects=projects)
     registration_campaign = active_registration_campaign_for_course(course)
     # Only a closed edition offers the next one, so this is never a second Register
     # button beside the first: the template reaches it only when no campaign promotes

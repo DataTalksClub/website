@@ -15,6 +15,8 @@ def add_course_homepage_info(
     now,
     *,
     include_assignments: bool = True,
+    homeworks=None,
+    projects=None,
 ) -> None:
     today = timezone.localdate(now)
 
@@ -28,7 +30,7 @@ def add_course_homepage_info(
         (
             course.home_current_assignment_label,
             course.home_current_assignment,
-        ) = current_assignment_info(course, now)
+        ) = current_assignment_info(course, now, homeworks=homeworks, projects=projects)
     else:
         course.home_current_assignment_label = "Current assignment"
         course.home_current_assignment = None
@@ -71,8 +73,14 @@ def course_duration_label(course: Cohort) -> str:
     return f"{duration_days} days"
 
 
-def current_assignment_info(course: Cohort, now) -> tuple[str, dict | None]:
-    assignments = get_course_assignments(course)
+def current_assignment_info(
+    course: Cohort,
+    now,
+    *,
+    homeworks=None,
+    projects=None,
+) -> tuple[str, dict | None]:
+    assignments = get_course_assignments(course, homeworks=homeworks, projects=projects)
 
     if not assignments:
         return "Current assignment", None
@@ -88,15 +96,17 @@ def current_assignment_info(course: Cohort, now) -> tuple[str, dict | None]:
     return "Last assignment", assignments[-1]
 
 
-def get_course_assignments(course: Cohort) -> list[dict]:
+def get_course_assignments(course: Cohort, *, homeworks=None, projects=None) -> list[dict]:
     assignments = []
 
-    homeworks = course.homework_set.all()
+    if homeworks is None:
+        homeworks = course.homework_set.all()
     for homework in homeworks:
         homework_assignment = homework_assignment_record(homework)
         assignments.append(homework_assignment)
 
-    projects = course.project_set.all()
+    if projects is None:
+        projects = course.project_set.all()
     for project in projects:
         project_assignment = project_assignment_record(project)
         assignments.append(project_assignment)

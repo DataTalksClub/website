@@ -228,3 +228,29 @@ class CourseAndLeaderboardQueryBudgetTests(TestCase):
             f"{breakdown_path} spent {len(captured_bd)} queries warm (budget <= 12)",
         )
         self._assert_no_table_read_more_than_twice(breakdown_path, captured_bd)
+
+    def test_authenticated_home_and_course_warm_query_budgets(self) -> None:
+        student = self.enrollments[0].student
+        self.client.force_login(student)
+        for path, max_q, max_ms in (
+            ("/", 15, 150.0),
+            (f"/courses/{self.course.slug}", 15, 200.0),
+            (f"/courses/{self.course.slug}/{self.cohort.year}", 20, 200.0),
+        ):
+            with self.subTest(path=path):
+                first = self.client.get(path)
+                self.assertEqual(first.status_code, 200)
+                with CaptureQueriesContext(connection) as captured:
+                    response = self.client.get(path)
+                self.assertEqual(response.status_code, 200)
+                self.assertLessEqual(
+                    len(captured),
+                    max_q,
+                    f"auth {path} spent {len(captured)} queries warm (budget <= {max_q})",
+                )
+                sql_ms = _total_sql_ms(captured)
+                self.assertLess(
+                    sql_ms,
+                    max_ms,
+                    f"auth {path} spent {sql_ms:.1f} ms SQL warm (budget < {max_ms} ms)",
+                )

@@ -65,8 +65,30 @@ def campaign_slug_in_registration_url(registration_url: str) -> str:
     return match.group("slug")
 
 
+def _all_active_campaigns() -> list[RegistrationCampaign]:
+    """Every active campaign with its current cohort and family, memoized per request."""
+
+    from core.request_cache import current_memo, memoized
+
+    def _load() -> list[RegistrationCampaign]:
+        return list(
+            RegistrationCampaign.objects.filter(is_active=True)
+            .select_related("current_course", "current_course__course")
+            .order_by("id")
+        )
+
+    if current_memo() is None:
+        return _load()
+    return memoized("courses.all_active_campaigns", _load)
+
+
 def active_campaign_for_cohort(cohort: Cohort) -> RegistrationCampaign | None:
     """Return the active campaign promoting this exact edition, if there is one."""
+
+    from core.request_cache import current_memo
+
+    if current_memo() is not None:
+        return next((c for c in _all_active_campaigns() if c.current_course_id == cohort.pk), None)
 
     return (
         RegistrationCampaign.objects.filter(current_course=cohort, is_active=True)
@@ -86,7 +108,12 @@ def next_edition_campaign_for_cohort(cohort: Cohort) -> RegistrationCampaign | N
     slug = campaign_slug_in_registration_url(cohort.registration_url)
     if not slug:
         return None
-    campaign = RegistrationCampaign.objects.filter(slug=slug, is_active=True).first()
+    from core.request_cache import current_memo
+
+    if current_memo() is not None:
+        campaign = next((c for c in _all_active_campaigns() if c.slug == slug), None)
+    else:
+        campaign = RegistrationCampaign.objects.filter(slug=slug, is_active=True).first()
     if campaign is None or campaign.current_course_id == cohort.id:
         return None
     return campaign
@@ -109,11 +136,19 @@ def next_edition_campaigns_for_cohorts(
             slugs_by_cohort[cohort.id] = (cohort, slug)
     if not slugs_by_cohort:
         return {}
+    from core.request_cache import current_memo
+
+    wanted_slugs = {slug for _, slug in slugs_by_cohort.values()}
     campaigns: dict[str, RegistrationCampaign] = {}
-    for campaign in RegistrationCampaign.objects.filter(
-        slug__in={slug for _, slug in slugs_by_cohort.values()}, is_active=True
-    ).order_by("id"):
-        campaigns.setdefault(campaign.slug, campaign)
+    if current_memo() is not None:
+        for campaign in _all_active_campaigns():
+            if campaign.slug in wanted_slugs:
+                campaigns.setdefault(campaign.slug, campaign)
+    else:
+        for campaign in RegistrationCampaign.objects.filter(
+            slug__in=wanted_slugs, is_active=True
+        ).order_by("id"):
+            campaigns.setdefault(campaign.slug, campaign)
     result: dict[int, RegistrationCampaign] = {}
     for cohort_id, (cohort, slug) in slugs_by_cohort.items():
         campaign = campaigns.get(slug)
@@ -157,6 +192,14 @@ def active_campaigns_for_cohorts(cohorts: Iterable[Cohort]) -> list[Registration
             slugs.add(slug)
     if not cohort_ids:
         return []
+    from core.request_cache import current_memo
+
+    if current_memo() is not None:
+        return [
+            c
+            for c in _all_active_campaigns()
+            if c.current_course_id in cohort_ids or c.slug in slugs
+        ]
     return list(
         RegistrationCampaign.objects.filter(
             Q(current_course_id__in=cohort_ids) | Q(slug__in=slugs),
