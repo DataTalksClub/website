@@ -27,15 +27,16 @@ deliberate:
 * every entry also carries a TTL, which is only the backstop for a backend
   that missed the generation bump.
 
-The backend is deliberately the shared database cache
-(``CACHES["anonymous_pages"]``), not process-local memory: production
-gunicorn recycles workers (``max_requests``), and a process-local cache
-turned every recycle into a fresh cold render of whichever page each new
-worker was first asked for — measured at 0.9-2.9 s per render and the
-dominant part of real-traffic p95.  A hit now costs one indexed read of the cache
-table (page entry, generation token and count mark in one query) and no
-template render;
-the read path fails open to a normal render on any backend error.
+The backend is a shared cross-worker cache (``CACHES["anonymous_pages"]`` —
+fail-open Redis when ``CACHE_REDIS_URL`` is configured in production, falling
+back to the shared database cache for local development and tests), not
+process-local memory: production gunicorn recycles workers (``max_requests``),
+and a process-local cache turned every recycle into a fresh cold render of
+whichever page each new worker was first asked for — measured at 0.9-2.9 s per
+render and the dominant part of real-traffic p95.  A hit now costs one shared
+cache lookup (page entry, generation token and count mark in one ``get_many``)
+and no template render; the read path fails open to a normal render on any
+backend error.
 
 The invalidation receiver is intentionally global (``post_save`` /
 ``post_delete`` with no sender): a curated model list would silently go stale

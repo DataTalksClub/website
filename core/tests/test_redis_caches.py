@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 from unittest.mock import patch
 
+from django.core.cache.backends.redis import RedisCache
 from django.core.exceptions import ImproperlyConfigured
 from django.http import HttpResponse
 from django.test import SimpleTestCase, TestCase, override_settings
@@ -109,6 +110,10 @@ class FailOpenRedisCacheTests(SimpleTestCase):
             self.assertEqual(backend.incr("k"), 0)
         with patch.object(backend._cache, "clear", side_effect=error):
             backend.clear()
+        with patch.object(RedisCache, "close", side_effect=error):
+            backend.close()
+        with patch.object(backend._cache, "get", side_effect=OSError("network unreachable")):
+            self.assertEqual(backend.get("k", default="fallback"), "fallback")
 
 
 class PageCacheRedisFailOpenTests(TestCase):

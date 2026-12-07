@@ -10,6 +10,7 @@ from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 
 from content import catalogue
+from content.catalogue_metadata import METADATA_SPLIT_KINDS
 from content.models import SyncedDocument
 
 
@@ -185,3 +186,34 @@ class SyncedDocumentMetadataSplitTests(TestCase):
         assert person is not None
         self.assertEqual(len(person["blocks"]), 1)
         self.assertTrue(person["relationships"])
+
+    def test_cold_home_blog_and_podcast_renders_skip_full_record_column(self) -> None:
+        for path, expected_text in (
+            ("/", "Data Guide"),
+            ("/blog", "Data Guide"),
+            ("/podcast", "Podcast"),
+        ):
+            with self.subTest(path=path):
+                for fn in (
+                    catalogue._synced_records,
+                    catalogue._synced_editorial,
+                    catalogue._synced_full_record_by_slug,
+                    catalogue._synced_full_record_by_path,
+                    catalogue._synced_editorial_detail,
+                    catalogue._synced_collection_counts,
+                    catalogue._people,
+                ):
+                    fn.cache_clear()
+                with CaptureQueriesContext(connection) as ctx:
+                    response = self.client.get(path)
+                self.assertEqual(response.status_code, 200)
+                self.assertContains(response, expected_text)
+                editorial_queries = [
+                    q["sql"]
+                    for q in ctx
+                    if "content_synceddocument" in q["sql"]
+                    and any(f"'{kind}'" in q["sql"] for kind in METADATA_SPLIT_KINDS)
+                ]
+                self.assertTrue(editorial_queries)
+                for sql in editorial_queries:
+                    self.assertNotIn('"record"', sql)
