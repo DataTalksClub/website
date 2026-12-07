@@ -751,10 +751,13 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
         and (viewer_registered or (email_registration and not email_registration["pending"]))
     ):
         zoom_join_url = identity.zoom_join_url
-    if event_state == "upcoming" and not viewer.is_authenticated:
+    event_registration_count_url = ""
+    if event_state == "upcoming":
         from django.urls import reverse
 
-        event_sign_in_dialog_url = reverse("public-event-sign-in-dialog", args=[event_id])
+        event_registration_count_url = reverse("public-event-registration-count", args=[event_id])
+        if not viewer.is_authenticated:
+            event_sign_in_dialog_url = reverse("public-event-sign-in-dialog", args=[event_id])
     response = _render(
         request,
         "public/event_detail.html",
@@ -771,6 +774,7 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
             "viewer_registered": viewer_registered,
             "zoom_join_url": zoom_join_url,
             "event_sign_in_dialog_url": event_sign_in_dialog_url,
+            "event_registration_count_url": event_registration_count_url,
             "email_registration": email_registration,
             "account_ready": viewer.is_authenticated
             and request.session.get(QUICK_ACCOUNT_READY_SESSION_KEY) == str(identity.pk),
@@ -833,6 +837,27 @@ def event_sign_in_dialog(request: HttpRequest, event_id: str) -> HttpResponse:
         },
     )
     response["Cache-Control"] = "private, no-store, max-age=0"
+    return response
+
+
+def event_registration_count(request: HttpRequest, event_id: str) -> HttpResponse:
+    """Fresh registration count for an event, shareable at the edge for <= 60 s."""
+
+    from django.http import JsonResponse
+
+    from events.queries import published_event_registration_count
+
+    if request.method not in {"GET", "HEAD"}:
+        return HttpResponse(status=405, headers={"Allow": "GET, HEAD"})
+    try:
+        identity = resolve_public_id(event_id)
+        count = published_event_registration_count(identity)
+    except EventIdentityNotFound as exc:
+        raise Http404 from exc
+    response = JsonResponse({"registration_count": count})
+    response["Cache-Control"] = (
+        "public, max-age=0, s-maxage=30, stale-while-revalidate=15, stale-if-error=300"
+    )
     return response
 
 

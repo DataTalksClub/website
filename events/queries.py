@@ -524,6 +524,14 @@ def published_event_record(event_id: uuid.UUID | str) -> dict[str, Any] | None:
     return _records_for_events((event,))[0]
 
 
+def published_event_registration_count(event: Event) -> int:
+    """Return the fresh distinct registration count for a single published Event."""
+
+    if not is_published(event):
+        raise EventIdentityNotFound("event_content_unavailable")
+    return _registration_counts_by_event_id((event.pk,)).get(event.pk, 0)
+
+
 def event_public_record(event: Event) -> dict[str, Any]:
     """Return the public record for an Event, read from its own row.
 

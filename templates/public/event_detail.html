@@ -670,8 +670,8 @@
                   {% include "public/_event_art.html" with event=event clock=event.display_clock_range pill=event.kind_label %}
                 </div>
               {% endif %}
-              {% if not event.art_kind or event.online_on_zoom and event_state == "upcoming" or event.links or event.registration_count or qna_url %}
-                <ul class="event-facts">
+              {% if not event.art_kind or event.online_on_zoom and event_state == "upcoming" or event.links or event.registration_count or qna_url or event_registration_count_url %}
+                <ul class="event-facts"{% if event.art_kind and not event.links and not event.registration_count and not qna_url and not event.online_on_zoom %} hidden{% endif %}>
                   {% if not event.art_kind %}
                     <li class="event-fact event-when">
                       <span class="event-tile event-tile-date" aria-hidden="true">
@@ -741,15 +741,15 @@
                       </span>
                     </li>
                   {% endfor %}
-                  {% if event.registration_count %}
-                    <li class="event-fact event-registered">
+                  {% if event.registration_count or event_registration_count_url %}
+                    <li class="event-fact event-registered"{% if not event.registration_count %} hidden{% endif %}{% if event_registration_count_url %} data-registration-count-url="{{ event_registration_count_url }}"{% endif %}>
                       <span class="event-tile" aria-hidden="true">
                         <svg viewBox="0 0 24 24" focusable="false">
                           <path d="M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm0-2a2 2 0 1 1 0-4 2 2 0 0 1 0 4Zm7.5 2a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Zm0-2a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3ZM2 20c0-3.3 3.1-6 7-6s7 2.7 7 6h-2c0-2.1-2.2-4-5-4s-5 1.9-5 4Zm15.2-5.9c2.7.4 4.8 2.6 4.8 5.9h-2c0-2.2-1.3-3.6-3.2-3.9Z" fill="currentColor"></path>
                         </svg>
                       </span>
                       <span class="event-fact-text">
-                        <strong>{{ event.registration_count }} registered</strong>
+                        <strong data-registration-count-text>{% if event.registration_count %}{{ event.registration_count }} registered{% endif %}</strong>
                       </span>
                     </li>
                   {% endif %}
@@ -1485,6 +1485,37 @@
         </div>
       </section>
     </main>
+    {% if event_registration_count_url %}
+      <script>
+        (function () {
+          var item = document.querySelector("[data-registration-count-url]");
+          if (!item || typeof window.fetch !== "function") return;
+          var text = item.querySelector("[data-registration-count-text]");
+          if (!text) return;
+          var list = item.closest("ul.event-facts");
+          window
+            .fetch(item.dataset.registrationCountUrl, {
+              credentials: "omit",
+              headers: { Accept: "application/json" }
+            })
+            .then(function (response) {
+              return response.ok ? response.json() : null;
+            })
+            .then(function (data) {
+              if (!data || typeof data.registration_count !== "number") return;
+              if (data.registration_count > 0) {
+                text.textContent = data.registration_count + " registered";
+                item.hidden = false;
+                if (list) list.hidden = false;
+              } else {
+                item.hidden = true;
+                text.textContent = "";
+              }
+            })
+            .catch(function () {});
+        })();
+      </script>
+    {% endif %}
     {% include "core/_site_shell_foot.html" %}
   </body>
 </html>

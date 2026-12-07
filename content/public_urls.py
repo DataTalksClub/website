@@ -298,6 +298,11 @@ urlpatterns = [
         name="public-event-sign-in-dialog",
     ),
     re_path(
+        r"^events/(?P<event_id>[1-9][0-9]*)/registration-count$",
+        public_views.event_registration_count,
+        name="public-event-registration-count",
+    ),
+    re_path(
         r"^events/(?P<event_id>[1-9][0-9]*)/(?P<slug>[-a-zA-Z0-9_]+)/register$",
         public_views.event_register,
         name="public-event-register",
