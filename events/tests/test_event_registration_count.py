@@ -240,6 +240,8 @@ class RegistrationCountPageTests(TestCase):
             self.assertEqual(response.status_code, 200)
             return len(captured.captured_queries)
 
+        # Warm one-time process caches (e.g. runtime_config, base records) before baseline.
+        self.client.get("/events")
         baseline = measure()
         for index, event in enumerate(events):
             for person in range(4):
