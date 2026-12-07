@@ -15,6 +15,7 @@ Everything here is pure: the same blocks always draw the same bytes
 from __future__ import annotations
 
 import io
+import threading
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -45,6 +46,10 @@ from . import pdf_markdown
 rl_config.invariant = 1  # type: ignore[attr-defined]
 
 FONTS = Path(__file__).resolve().parent / "fonts"
+
+#: reportlab's registered TTFont instances share mutable subset state across
+#: calls, so concurrent document.build() calls race in ttfonts.makeSubset.
+_RENDER_LOCK = threading.Lock()
 
 #: The site's palette (core/static/core/css/design-system.css), by its own names.
 INK = colors.HexColor("#1e2136")
@@ -250,7 +255,8 @@ def render(
     document.addPageTemplates(
         [PageTemplate(id="page", frames=[frame], onPage=lambda canvas, _doc: folio.draw(canvas))]
     )
-    document.build(list(blocks), canvasmaker=NumberedCanvas)
+    with _RENDER_LOCK:
+        document.build(list(blocks), canvasmaker=NumberedCanvas)
     return buffer.getvalue()
 
 

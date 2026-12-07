@@ -165,9 +165,8 @@ class ApexCutoverMiddleware:
         response = self.get_response(request)
         if not getattr(settings, "APEX_CUTOVER_ENABLED", False):
             return response
-        if (
-            host in {"datatalks.club", "courses.datatalks.club"}
-            and 300 <= response.status_code < 400
+        if host in {"datatalks.club", "courses.datatalks.club"} and (
+            300 <= response.status_code < 400 or 500 <= response.status_code < 600
         ):
             if response.has_header("X-Robots-Tag"):
                 del response["X-Robots-Tag"]

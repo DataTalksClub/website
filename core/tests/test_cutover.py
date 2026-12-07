@@ -252,3 +252,25 @@ class ApexCutoverTests(TestCase):
         cohort_page = self.get("/courses/ml-zoomcamp/2026", "datatalks.club")
         self.assertEqual(cohort_page.status_code, 200)
         self.assertEqual(cohort_page["X-Robots-Tag"], "noindex, nofollow")
+
+    def test_5xx_responses_omit_x_robots_tag_on_production_hosts(self):
+        for status in (500, 502, 503, 504):
+            for host in ("datatalks.club", "courses.datatalks.club"):
+                with self.subTest(host=host, status=status):
+                    request = RequestFactory().get(
+                        "/academy/ai-engineering/overview.pdf", HTTP_HOST=host, secure=True
+                    )
+                    downstream = HttpResponse("Server Error", status=status)
+                    downstream["X-Robots-Tag"] = "noindex, nofollow"
+                    result = ApexCutoverMiddleware(Mock(return_value=downstream))(request)
+                    self.assertEqual(result.status_code, status)
+                    self.assertNotIn("X-Robots-Tag", result)
+
+        dev_request = RequestFactory().get(
+            "/academy/ai-engineering/overview.pdf", HTTP_HOST="dev.datatalks.club", secure=True
+        )
+        dev_downstream = HttpResponse("Server Error", status=500)
+        dev_downstream["X-Robots-Tag"] = "noindex, nofollow"
+        dev_result = ApexCutoverMiddleware(Mock(return_value=dev_downstream))(dev_request)
+        self.assertEqual(dev_result.status_code, 500)
+        self.assertEqual(dev_result["X-Robots-Tag"], "noindex, nofollow")

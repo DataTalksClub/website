@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import io
 import re
+from concurrent.futures import ThreadPoolExecutor
 from html import unescape
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -19,7 +20,7 @@ from unittest import mock
 
 from community_base.content_sync.checkout import ImmutableCheckout
 from community_base.content_sync.parsers import get_parser
-from django.test import SimpleTestCase, TestCase
+from django.test import Client, SimpleTestCase, TestCase, override_settings
 from django.utils.html import strip_tags
 from reportlab.platypus import Paragraph, Table
 
@@ -330,6 +331,48 @@ class OverviewPdfViewTests(TestCase):
         for path in OVERVIEW_PDFS:
             with self.subTest(path=path):
                 self.assertEqual(self.client.get(path).status_code, 404)
+
+    def test_concurrent_overview_pdf_renders_do_not_race_on_fonts(self) -> None:
+        pages, shared = discover(fixture.academy_tree())
+        jobs = [
+            (pages[program], lang)
+            for _ in range(4)
+            for program in PROGRAMS
+            for lang in ("en", "de")
+        ]
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            pdfs = list(pool.map(lambda job: documents.overview(job[0], shared, job[1]), jobs))
+        self.assertEqual(len(pdfs), len(jobs))
+        for body in pdfs:
+            self.assertTrue(body.startswith(b"%PDF"))
+
+    @override_settings(
+        ALLOWED_HOSTS=["datatalks.club"],
+        NOINDEX=True,
+        APEX_CUTOVER_ENABLED=True,
+    )
+    def test_apex_overview_pdfs_and_500_omit_noindex(self) -> None:
+        from academy import views as academy_views
+
+        for path in OVERVIEW_PDFS:
+            with self.subTest(path=path):
+                response = self.client.get(path, HTTP_HOST="datatalks.club", secure=True)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(
+                    response["Link"], f'<https://datatalks.club{path}>; rel="canonical"'
+                )
+                self.assertNotIn("X-Robots-Tag", response)
+
+        academy_views._overview_cache.clear()
+        client = Client(raise_request_exception=False)
+        with mock.patch.object(documents, "overview", side_effect=RuntimeError("boom")):
+            error = client.get(
+                "/academy/ai-engineering/overview.pdf",
+                HTTP_HOST="datatalks.club",
+                secure=True,
+            )
+        self.assertEqual(error.status_code, 500)
+        self.assertNotIn("X-Robots-Tag", error)
 
 
 class DownloadLinkTests(TestCase):
