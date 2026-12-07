@@ -1,7 +1,7 @@
 """Complete registrations whose confirm-link POST failed, then tell each person once.
 
 Background: from 2026-12-06 01:00 to 2026-12-07 ~11:50 Berlin, POST
-/courses/register/finish/<token>/ raised NotSupportedError (select_for_update on
+/courses/register/finish/<token>/ raised NotSupportedError (a row-locking query on
 a nullable outer join), so people who clicked "Confirm" were not registered.
 The fix is live; this command finishes their registrations through the same
 idempotent ``complete_pending_registration`` path and sends one apology mail
