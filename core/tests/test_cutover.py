@@ -418,3 +418,30 @@ class ApexCutoverTests(TestCase):
         dev_result = ApexCutoverMiddleware(Mock(return_value=dev_downstream))(dev_request)
         self.assertEqual(dev_result.status_code, 500)
         self.assertEqual(dev_result["X-Robots-Tag"], "noindex, nofollow")
+
+    @override_settings(
+        ALLOWED_HOSTS=[
+            "datatalks.club",
+            "www.datatalks.club",
+            "courses.datatalks.club",
+            "dev.datatalks.club",
+            "dev.courses.datatalks.club",
+        ]
+    )
+    def test_d7_login_and_staging_hosts_send_noindex_header(self):
+        course = Course.objects.create(slug="de-zoomcamp", title="DE Zoomcamp", visible=True)
+        Cohort.objects.create(
+            course=course, slug="de-zoomcamp-2026", title="DE Zoomcamp 2026", visible=True
+        )
+        cases = (
+            ("datatalks.club", "/accounts/login/"),
+            ("courses.datatalks.club", "/accounts/login/"),
+            ("dev.datatalks.club", "/"),
+            ("dev.datatalks.club", "/courses"),
+            ("dev.courses.datatalks.club", "/register/de-zoomcamp/"),
+            ("dev.courses.datatalks.club", "/de-zoomcamp-2026/"),
+        )
+        for host, path in cases:
+            with self.subTest(host=host, path=path):
+                response = self.get(path, host)
+                self.assertEqual(response["X-Robots-Tag"], "noindex, nofollow")
