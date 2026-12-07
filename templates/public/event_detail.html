@@ -1058,7 +1058,6 @@
                           class="cmp-form event-register-form event-register-email"
                           data-register-gate
                         >
-                          {% csrf_token %}
                           <div class="cmp-form-fields">
                             <div class="field">
                               <label class="field-label" for="id_reg_email">Email</label>
@@ -1242,6 +1241,120 @@
                         if (first) first.focus();
                       }
 
+                      function bindDialogContent() {
+                        if (!dialog) return;
+                        dialog.querySelectorAll("[data-auth-switch]").forEach(function (link) {
+                          var target = link.dataset.authSwitch;
+                          if (!dialog.querySelector("[data-auth-view='" + target + "']")) return;
+                          link.addEventListener("click", function (event) {
+                            event.preventDefault();
+                            showView(target);
+                          });
+                        });
+
+                        dialog.querySelectorAll(".provider-choice-form").forEach(function (form) {
+                          form.addEventListener("submit", function () {
+                            showError("");
+                            var width = 520, height = 680;
+                            var left = window.screenX + Math.max(0, (window.outerWidth - width) / 2);
+                            var top = window.screenY + Math.max(0, (window.outerHeight - height) / 3);
+                            var popup = window.open("", POPUP, "popup,width=" + width + ",height=" + height + ",left=" + left + ",top=" + top);
+                            if (popup) {
+                              form.target = POPUP;
+                              waiting = true;
+                            } else {
+                              form.removeAttribute("target");
+                              form.action = form.dataset.pageAction;
+                            }
+                          });
+                        });
+
+                        var passwordForm = dialog.querySelector(".auth-form");
+                        if (passwordForm) {
+                          var submitLabel = passwordForm.querySelector("button[type=submit]").textContent;
+                          passwordForm.addEventListener("submit", function (event) {
+                            event.preventDefault();
+                            showError("");
+                            var submit = passwordForm.querySelector("button[type=submit]");
+                            submit.disabled = true;
+                            fetch(passwordForm.action, {
+                              method: "POST",
+                              body: new FormData(passwordForm),
+                              credentials: "same-origin"
+                            })
+                              .then(function (response) {
+                                /* allauth redirects on success (to this event) and on
+                                   an unverified address (to its "check your email"
+                                   page); a failed attempt re-renders the form. */
+                                if (response.redirected) {
+                                  waiting = true;
+                                  return refreshCard(false).then(function (signedIn) {
+                                    /* Redirected without a session: the address is not
+                                       verified yet, and allauth has just mailed the link. */
+                                    if (!signedIn) {
+                                      waiting = false;
+                                      showError("Confirm your email address first: we have sent you a link. Then log in here.");
+                                    }
+                                  });
+                                }
+                                return response.text().then(function (html) {
+                                  var doc = new DOMParser().parseFromString(html, "text/html");
+                                  var notice = doc.querySelector("#login-error p");
+                                  showError(notice ? notice.textContent.trim() : "Sign-in was not successful. Check your details and try again.");
+                                  var token = doc.querySelector("input[name=csrfmiddlewaretoken]");
+                                  if (token) passwordForm.querySelector("input[name=csrfmiddlewaretoken]").value = token.value;
+                                });
+                              })
+                              .catch(function () {
+                                showError("Could not reach the server. Try again.");
+                              })
+                              .then(function () {
+                                /* The shared busy label (accessibility.js) expects a
+                                   navigation; this form stays, so undo it. */
+                                submit.disabled = false;
+                                submit.textContent = submitLabel;
+                                submit.removeAttribute("aria-disabled");
+                                submit.removeAttribute("aria-busy");
+                              });
+                          });
+                        }
+                      }
+
+                      function ensureDialogLoaded(titleText) {
+                        if (!dialog || !dialog.dataset.authDialogUrl || dialog.dataset.loaded === "true") {
+                          return Promise.resolve();
+                        }
+                        if (dialogLoading) return dialogLoading;
+                        dialogLoading = fetch(dialog.dataset.authDialogUrl, {
+                          credentials: "same-origin",
+                          cache: "no-store"
+                        })
+                          .then(function (response) {
+                            if (!response.ok) throw new Error("dialog load failed");
+                            return response.text();
+                          })
+                          .then(function (html) {
+                            var doc = new DOMParser().parseFromString(html, "text/html");
+                            dialog.querySelectorAll("[data-auth-view]").forEach(function (node) { node.remove(); });
+                            Array.from(doc.body.children).forEach(function (node) { dialog.appendChild(node); });
+                            var title = dialog.querySelector("[data-auth-title]");
+                            if (title && titleText) title.textContent = titleText;
+                            dialog.dataset.loaded = "true";
+                            bindDialogContent();
+                            showView("signin");
+                          })
+                          .catch(function () {
+                            var loading = dialog.querySelector("[data-auth-loading]");
+                            if (loading) loading.hidden = true;
+                            showError("Could not load sign-in options. Try again or use the full login page.");
+                          })
+                          .finally(function () {
+                            dialogLoading = null;
+                          });
+                        return dialogLoading;
+                      }
+
+                      var dialogLoading = null;
                       if (dialog && typeof dialog.showModal === "function") {
                         card.querySelectorAll(".event-register-login-toggle").forEach(function (toggle) {
                           toggle.addEventListener("click", function (event) {
@@ -1252,6 +1365,7 @@
                             if (title && toggle.dataset.dialogTitle) title.textContent = toggle.dataset.dialogTitle;
                             dialog.showModal();
                             showView("signin");
+                            ensureDialogLoaded(toggle.dataset.dialogTitle);
                           });
                         });
                         dialog.querySelector("[data-auth-close]").addEventListener("click", function () {
@@ -1265,81 +1379,7 @@
                           waiting = false;
                           if (opener && document.contains(opener)) opener.focus();
                         });
-                        dialog.querySelectorAll("[data-auth-switch]").forEach(function (link) {
-                          var target = link.dataset.authSwitch;
-                          if (!dialog.querySelector("[data-auth-view='" + target + "']")) return;
-                          link.addEventListener("click", function (event) {
-                            event.preventDefault();
-                            showView(target);
-                          });
-                        });
-                      }
-
-                      card.querySelectorAll(".auth-dialog .provider-choice-form").forEach(function (form) {
-                        form.addEventListener("submit", function () {
-                          showError("");
-                          var width = 520, height = 680;
-                          var left = window.screenX + Math.max(0, (window.outerWidth - width) / 2);
-                          var top = window.screenY + Math.max(0, (window.outerHeight - height) / 3);
-                          var popup = window.open("", POPUP, "popup,width=" + width + ",height=" + height + ",left=" + left + ",top=" + top);
-                          if (popup) {
-                            form.target = POPUP;
-                            waiting = true;
-                          } else {
-                            form.removeAttribute("target");
-                            form.action = form.dataset.pageAction;
-                          }
-                        });
-                      });
-
-                      var passwordForm = card.querySelector(".auth-dialog .auth-form");
-                      if (passwordForm) {
-                        var submitLabel = passwordForm.querySelector("button[type=submit]").textContent;
-                        passwordForm.addEventListener("submit", function (event) {
-                          event.preventDefault();
-                          showError("");
-                          var submit = passwordForm.querySelector("button[type=submit]");
-                          submit.disabled = true;
-                          fetch(passwordForm.action, {
-                            method: "POST",
-                            body: new FormData(passwordForm),
-                            credentials: "same-origin"
-                          })
-                            .then(function (response) {
-                              /* allauth redirects on success (to this event) and on
-                                 an unverified address (to its "check your email"
-                                 page); a failed attempt re-renders the form. */
-                              if (response.redirected) {
-                                waiting = true;
-                                return refreshCard(false).then(function (signedIn) {
-                                  /* Redirected without a session: the address is not
-                                     verified yet, and allauth has just mailed the link. */
-                                  if (!signedIn) {
-                                    waiting = false;
-                                    showError("Confirm your email address first: we have sent you a link. Then log in here.");
-                                  }
-                                });
-                              }
-                              return response.text().then(function (html) {
-                                var doc = new DOMParser().parseFromString(html, "text/html");
-                                var notice = doc.querySelector("#login-error p");
-                                showError(notice ? notice.textContent.trim() : "Sign-in was not successful. Check your details and try again.");
-                                var token = doc.querySelector("input[name=csrfmiddlewaretoken]");
-                                if (token) passwordForm.querySelector("input[name=csrfmiddlewaretoken]").value = token.value;
-                              });
-                            })
-                            .catch(function () {
-                              showError("Could not reach the server. Try again.");
-                            })
-                            .then(function () {
-                              /* The shared busy label (accessibility.js) expects a
-                                 navigation; this form stays, so undo it. */
-                              submit.disabled = false;
-                              submit.textContent = submitLabel;
-                              submit.removeAttribute("aria-disabled");
-                              submit.removeAttribute("aria-busy");
-                            });
-                        });
+                        bindDialogContent();
                       }
 
                       /* One click: an account for the address just confirmed. */

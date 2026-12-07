@@ -68,7 +68,7 @@ class EventRegisterFormTests(TestCase):
         self.assertIn(f'action="{PUBLIC_PATH}/register"', form)
         self.assertIn('class="cmp-form event-register-form event-register-email"', form)
         self.assertIn("data-register-gate", form)
-        self.assertIn('name="csrfmiddlewaretoken"', form)
+        self.assertNotIn('name="csrfmiddlewaretoken"', form)
         self.assertEqual(form.count('class="field"'), 2)
         self.assertIn('<label class="field-label" for="id_reg_email">Email</label>', form)
         self.assertIn('<label class="field-label" for="id_reg_name">Name (optional)</label>', form)

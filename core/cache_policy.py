@@ -211,6 +211,7 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     # -- Public: anonymous-stable catalogue/detail surfaces (cohort-specific
     # paths stay private: shared lessons are canonical at the cohort-free
     # path and `?cohort=` context is a private variant).
+    "courses.views.course.course_view": PUBLIC_CATALOG_DETAIL,
     "courses.views.course_list.course_list": PUBLIC_CATALOG_DETAIL,
     # `/courses/projects` and its `?page=N` pages: identical for every
     # anonymous reader (staff-only review notes need a session, which
@@ -357,7 +358,6 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "core.views.liveness": PRIVATE_DYNAMIC,
     "core.views.readiness": PRIVATE_DYNAMIC,
     "courses.admin.course.genmedia_approval_preview": PRIVATE_DYNAMIC,
-    "courses.views.course.course_view": PRIVATE_DYNAMIC,
     "courses.views.course_calendar.course_calendar_view": PRIVATE_DYNAMIC,
     "courses.views.course_enrollment.enrollment_view": PRIVATE_DYNAMIC,
     "courses.views.course_enrollment.update_enrollment_toggle": PRIVATE_DYNAMIC,
@@ -427,6 +427,7 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "content.public_views.event_register_resend": PRIVATE_DYNAMIC,
     "content.public_views.event_quick_account": PRIVATE_DYNAMIC,
     "content.public_views.event_registration_verify": PRIVATE_DYNAMIC,
+    "content.public_views.event_sign_in_dialog": PRIVATE_DYNAMIC,
     "event_qna.views.qna_questions": PRIVATE_DYNAMIC,
     "event_qna.views.qna_vote": PRIVATE_DYNAMIC,
     "loginas.views.user_login": PRIVATE_DYNAMIC,

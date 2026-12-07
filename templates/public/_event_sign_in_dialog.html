@@ -13,14 +13,12 @@
   account" swaps the dialog to the sign-up form, which posts normally and
   comes back here once the address is confirmed.
 {% endcomment %}
-{% url 'account_reset_password' as dialog_reset_url %}
-{% url 'account_signup' as dialog_signup_url %}
-{% url 'login' as dialog_login_url %}
 <dialog
   id="event-sign-in"
   class="auth-dialog"
   aria-labelledby="event-sign-in-title"
   data-auth-dialog
+  {% if event_sign_in_dialog_url %}data-auth-dialog-url="{{ event_sign_in_dialog_url }}"{% endif %}
 >
   <div class="auth-dialog-bar">
     <button type="button" class="auth-dialog-close interactive-lift" data-auth-close aria-label="Close">
@@ -33,19 +31,6 @@
       <p class="auth-lede">You come back to this event, ready to register.</p>
     </div>
     <p class="a11y-error auth-dialog-error" role="alert" hidden></p>
-    {% if dialog_signup_form %}
-      {% include "account/_sign_in_body.html" with providers=inline_login_providers password_login_available=True password_reset_url=dialog_reset_url account_signup_url=dialog_signup_url safe_next=event.public_path login_error="" form=None %}
-    {% else %}
-      {% include "account/_sign_in_body.html" with providers=inline_login_providers password_login_available=True password_reset_url=dialog_reset_url account_signup_url=account_entry.signup_url safe_next=event.public_path login_error="" form=None %}
-    {% endif %}
+    <p class="auth-lede" data-auth-loading>Loading sign-in options…</p>
   </div>
-  {% if dialog_signup_form %}
-    <div class="auth-panel auth-dialog-view" data-auth-view="signup" hidden>
-      <div class="auth-head">
-        <h2 id="event-sign-up-title" class="auth-title">Create your account</h2>
-        <p class="auth-lede">One account for every event and free course.</p>
-      </div>
-      {% include "account/_sign_up_body.html" with providers=inline_login_providers form=dialog_signup_form login_url=dialog_login_url safe_next=event.public_path redirect_field="" %}
-    </div>
-  {% endif %}
 </dialog>

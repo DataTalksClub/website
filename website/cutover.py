@@ -35,7 +35,21 @@ from core.middleware import (
 )
 
 _PUBLIC_HTML_CLASSES = frozenset({EDITORIAL_DETAIL, PUBLIC_HUB_FEED, PUBLIC_CATALOG_DETAIL})
-_EDGE_TTL_SECONDS = 60
+# Per-class edge TTLs (spec 02):
+# - EDITORIAL_DETAIL (600 s): articles, podcasts, books, wiki, docs, FAQ, and
+#   course family pages change only on content sync or editorial edits; 10 min
+#   cuts origin refreshes 10x vs 60 s while bounding staleness.
+# - PUBLIC_HUB_FEED (300 s): home, hubs, feeds, and event pages update more
+#   often when events are published or edited; 5 min cuts origin hits 5x while
+#   keeping newly published events visible quickly.
+# - PUBLIC_CATALOG_DETAIL (300 s): course list, cohort overview, shared modules
+#   and lessons, and galleries change infrequently for anonymous readers
+#   (logged-in learners bypass the edge).
+_EDGE_TTL_BY_CLASS: dict[str, int] = {
+    EDITORIAL_DETAIL: 600,
+    PUBLIC_HUB_FEED: 300,
+    PUBLIC_CATALOG_DETAIL: 300,
+}
 _STALE_WHILE_REVALIDATE_SECONDS = 300
 _STALE_IF_ERROR_SECONDS = 86400
 _IMAGE_EDGE_TTL_SECONDS = 86400
@@ -124,13 +138,13 @@ def _enable_public_edge_cache(request, response, view):
     content_type = response.get("Content-Type", "").partition(";")[0].strip().lower()
     public_html = cache_class in _PUBLIC_HTML_CLASSES and content_type == "text/html"
     public_image = cache_class == STABLE_RELEASE_ASSET and content_type.startswith("image/")
-    if public_html:
+    if public_html and cache_class in _EDGE_TTL_BY_CLASS:
         if "max-age" not in directives:
             patch_cache_control(response, max_age=0)
         patch_cache_control(
             response,
             public=True,
-            s_maxage=_EDGE_TTL_SECONDS,
+            s_maxage=_EDGE_TTL_BY_CLASS[cache_class],
             stale_while_revalidate=_STALE_WHILE_REVALIDATE_SECONDS,
             stale_if_error=_STALE_IF_ERROR_SECONDS,
         )

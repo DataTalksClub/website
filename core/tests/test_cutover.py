@@ -91,7 +91,7 @@ class ApexCutoverTests(TestCase):
         expected_directives = (
             "public",
             "max-age=0",
-            "s-maxage=60",
+            "s-maxage=300",
             "stale-while-revalidate=300",
             "stale-if-error=86400",
         )
@@ -136,7 +136,7 @@ class ApexCutoverTests(TestCase):
                 }:
                     self.assertIn("no-store", response.get("Cache-Control", ""))
                 cache_control = response.get("Cache-Control", "")
-                self.assertNotIn("s-maxage=60", cache_control)
+                self.assertNotIn("s-maxage", cache_control)
                 self.assertNotIn("stale-while-revalidate", cache_control)
                 self.assertNotIn("stale-if-error", cache_control)
 
@@ -209,7 +209,7 @@ class ApexCutoverTests(TestCase):
         apply_private_no_store(private_response)
         self.assertEqual(private_response["Cache-Control"], "private, no-store, max-age=0")
 
-    def test_course_family_opts_into_shared_cache_while_legacy_cohort_fallback_stays_private(self):
+    def test_course_family_and_cohort_opt_into_shared_cache_while_logged_in_stays_private(self):
         request = RequestFactory().get(
             "/courses/data-engineering-zoomcamp", HTTP_HOST="datatalks.club", secure=True
         )
@@ -218,23 +218,38 @@ class ApexCutoverTests(TestCase):
         for directive in (
             "public",
             "max-age=0",
-            "s-maxage=60",
+            "s-maxage=600",
             "stale-while-revalidate=300",
             "stale-if-error=86400",
         ):
             self.assertIn(directive, response["Cache-Control"].split(", "))
 
-        # Legacy edition-slug fallback sets cache_view_override to course_view (private).
+        # Legacy edition-slug fallback sets cache_view_override to course_view (shareable for anon).
         course = Course.objects.create(slug="de-zoomcamp", title="DE Zoomcamp", visible=True)
         Cohort.objects.create(
             course=course, slug="de-zoomcamp-2026", title="DE Zoomcamp 2026", visible=True
         )
         legacy = self.get("/courses/de-zoomcamp-2026")
         self.assertEqual(legacy.status_code, 200)
-        self.assertIn("no-store", legacy["Cache-Control"])
-        self.assertNotIn("s-maxage", legacy["Cache-Control"])
-        self.assertNotIn("stale-while-revalidate", legacy["Cache-Control"])
-        self.assertNotIn("stale-if-error", legacy["Cache-Control"])
+        for directive in (
+            "public",
+            "max-age=0",
+            "s-maxage=300",
+            "stale-while-revalidate=300",
+            "stale-if-error=86400",
+        ):
+            self.assertIn(directive, legacy["Cache-Control"].split(", "))
+        self.assertFalse(legacy.cookies)
+
+        # Authenticated/session requests stay private and uncached.
+        session_req = self.client.get(
+            "/courses/de-zoomcamp-2026",
+            HTTP_HOST="datatalks.club",
+            secure=True,
+            HTTP_COOKIE="sessionid=opaque",
+        )
+        self.assertIn("private", session_req["Cache-Control"])
+        self.assertIn("no-store", session_req["Cache-Control"])
 
     def test_only_image_content_on_stable_image_view_opts_in(self):
         request = RequestFactory().get("/images/test.webp", HTTP_HOST="datatalks.club", secure=True)
@@ -289,7 +304,7 @@ class ApexCutoverTests(TestCase):
         self.addCleanup(page_cache.reset_page_cache_state)
         cold = self.get("/")
         self.assertEqual(cold.status_code, 200)
-        self.assertIn("s-maxage=60", cold["Cache-Control"])
+        self.assertIn("s-maxage=300", cold["Cache-Control"])
         self.assertIn("stale-while-revalidate=300", cold["Cache-Control"])
         self.assertIn("stale-if-error=86400", cold["Cache-Control"])
         self.assertNotIn("X-Page-Cache", cold)
@@ -427,7 +442,9 @@ class ApexCutoverTests(TestCase):
 
         cohort_page = self.get("/courses/ml-zoomcamp/2026", "datatalks.club")
         self.assertEqual(cohort_page.status_code, 200)
-        self.assertEqual(cohort_page["X-Robots-Tag"], "noindex, nofollow")
+        self.assertNotIn("X-Robots-Tag", cohort_page)
+        self.assertIn("s-maxage=300", cohort_page["Cache-Control"])
+        self.assertFalse(cohort_page.cookies)
 
     def test_5xx_responses_omit_x_robots_tag_on_production_hosts(self):
         for status in (500, 502, 503, 504):
@@ -477,3 +494,93 @@ class ApexCutoverTests(TestCase):
             with self.subTest(host=host, path=path):
                 response = self.get(path, host)
                 self.assertEqual(response["X-Robots-Tag"], "noindex, nofollow")
+
+    def test_event_detail_is_edge_cacheable_with_lazy_csrf_and_registration_still_works(self):
+        from datetime import timedelta
+
+        from django.contrib.auth import get_user_model
+        from django.test import Client
+        from django.utils import timezone
+
+        from events.identity import create_event_identity
+        from test_support.event_pictures import TEST_EVENT_DESCRIPTION, TEST_EVENT_PICTURE
+
+        now = timezone.now()
+        event = create_event_identity(
+            picture=TEST_EVENT_PICTURE,
+            description=TEST_EVENT_DESCRIPTION,
+            event_type="webinar",
+            speakers=[("synthetic-speaker", "Synthetic Speaker")],
+            title="Edge Cache Event",
+            starts_at=now + timedelta(days=5),
+            ends_at=now + timedelta(days=5, hours=1),
+            status="upcoming",
+        )
+        event_path = f"/events/{event.public_id}/{event.slug}"
+
+        # Clean anonymous GET: edge-cacheable, no no-store, no csrftoken cookie.
+        anon = self.get(event_path)
+        self.assertEqual(anon.status_code, 200)
+        self.assertFalse(anon.cookies)
+        self.assertNotIn("Set-Cookie", anon.headers)
+        directives = anon["Cache-Control"].split(", ")
+        for expected in (
+            "public",
+            "max-age=0",
+            "s-maxage=300",
+            "stale-while-revalidate=300",
+            "stale-if-error=86400",
+        ):
+            self.assertIn(expected, directives)
+        self.assertNotIn("no-store", directives)
+        self.assertNotIn("private", directives)
+        self.assertIn(f"/events/{event.public_id}/sign-in-dialog", anon.content.decode("utf-8"))
+
+        # Lazy sign-in dialog endpoint is private/no-store and sets csrftoken.
+        dialog = self.get(f"/events/{event.public_id}/sign-in-dialog")
+        self.assertEqual(dialog.status_code, 200)
+        self.assertIn("no-store", dialog["Cache-Control"])
+        self.assertIn("private", dialog["Cache-Control"])
+        self.assertIn("csrftoken", dialog.cookies)
+        self.assertIn('name="csrfmiddlewaretoken"', dialog.content.decode("utf-8"))
+
+        # Anonymous registration POST succeeds without a CSRF token.
+        csrf_client = Client(enforce_csrf_checks=True)
+        anon_post = csrf_client.post(
+            f"{event_path}/register",
+            data={"email": "anon-event@example.com", "newsletter_consent": "on"},
+            HTTP_HOST="datatalks.club",
+            secure=True,
+        )
+        self.assertEqual(anon_post.status_code, 302)
+
+        # Authenticated GET stays private/no-store; authenticated POST still requires CSRF.
+        user = get_user_model().objects.create_user(
+            username="event-member", email="event-member@example.com", password="pass"
+        )
+        csrf_client.force_login(user)
+        authed_get = csrf_client.get(event_path, HTTP_HOST="datatalks.club", secure=True)
+        self.assertEqual(authed_get.status_code, 200)
+        self.assertIn("private", authed_get["Cache-Control"])
+        self.assertIn("no-store", authed_get["Cache-Control"])
+
+        authed_no_csrf = csrf_client.post(
+            f"{event_path}/register",
+            data={"newsletter_consent": "on"},
+            HTTP_HOST="datatalks.club",
+            HTTP_REFERER=f"https://datatalks.club{event_path}",
+            secure=True,
+        )
+        self.assertEqual(authed_no_csrf.status_code, 403)
+
+        authed_with_csrf = csrf_client.post(
+            f"{event_path}/register",
+            data={
+                "newsletter_consent": "on",
+                "csrfmiddlewaretoken": authed_get.cookies["csrftoken"].value,
+            },
+            HTTP_HOST="datatalks.club",
+            HTTP_REFERER=f"https://datatalks.club{event_path}",
+            secure=True,
+        )
+        self.assertEqual(authed_with_csrf.status_code, 302)

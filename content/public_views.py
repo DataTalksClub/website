@@ -710,11 +710,10 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
             event=identity,
             status=EventRegistration.Status.CONFIRMED,
         ).exists()
-    # A signed-out visitor logs in inside the card: each provider's sign-in
-    # runs in a pop-up that lands on `login_popup_done`, and without a pop-up
-    # (blocked, or no JavaScript) the same form returns to this page.
-    inline_login_providers: list[dict[str, str]] = []
-    dialog_signup_form = None
+    # A signed-out visitor logs in inside the card: the dialog body (and its
+    # CSRF token) is fetched lazily when the visitor opens the dialog so the
+    # event page itself stays free of session/CSRF cookies at the edge.
+    event_sign_in_dialog_url = ""
     # The email form's outcome for this browser: "pending" until the emailed
     # link is followed, then "confirmed".
     email_registration = None
@@ -755,32 +754,7 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
     if event_state == "upcoming" and not viewer.is_authenticated:
         from django.urls import reverse
 
-        from accounts.views.login import get_available_providers
-
-        popup_next = reverse("login_popup_done")
-        page_urls = {
-            provider["id"]: provider["login_url"]
-            for provider in get_available_providers(event["public_path"])
-        }
-        # The sign-in dialog draws the login page's own card body: each
-        # provider posts to its pop-up URL (`login_url`), and falls back to
-        # the full-page flow back to this event (`page_url`).
-        inline_login_providers = [
-            {
-                "id": provider["id"],
-                "name": provider["name"],
-                "login_url": provider["login_url"],
-                "page_url": page_urls[provider["id"]],
-            }
-            for provider in get_available_providers(popup_next)
-        ]
-        # The dialog's "Create an account" switch shows the sign-up page's own
-        # form, unbound, when plain sign-up is open.
-        from accounts.account_entry import signup_is_open
-        from accounts.forms import SiteSignupForm
-
-        if signup_is_open(request):
-            dialog_signup_form = SiteSignupForm()
+        event_sign_in_dialog_url = reverse("public-event-sign-in-dialog", args=[event_id])
     response = _render(
         request,
         "public/event_detail.html",
@@ -796,8 +770,7 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
             "episode": episode,
             "viewer_registered": viewer_registered,
             "zoom_join_url": zoom_join_url,
-            "inline_login_providers": inline_login_providers,
-            "dialog_signup_form": dialog_signup_form,
+            "event_sign_in_dialog_url": event_sign_in_dialog_url,
             "email_registration": email_registration,
             "account_ready": viewer.is_authenticated
             and request.session.get(QUICK_ACCOUNT_READY_SESSION_KEY) == str(identity.pk),
@@ -817,10 +790,49 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
             ),
         },
     )
-    # An upcoming event's page takes registrations, so its count must move on
-    # the next view whatever it is now (a zero must not sit at the edge either).
-    if event_state == "upcoming" or event["registration_count"]:
-        response["Cache-Control"] = "no-store, max-age=0, s-maxage=0"
+    return response
+
+
+def event_sign_in_dialog(request: HttpRequest, event_id: str) -> HttpResponse:
+    """Uncached lazy-loaded sign-in/sign-up dialog body with a fresh CSRF token."""
+
+    from django.shortcuts import render
+    from django.urls import reverse
+
+    from accounts.account_entry import signup_is_open
+    from accounts.forms import SiteSignupForm
+    from accounts.views.login import get_available_providers
+
+    try:
+        identity = resolve_public_id(event_id)
+    except EventIdentityNotFound as exc:
+        raise Http404 from exc
+    event_public_path = canonical_detail_path(identity.content_id)
+    popup_next = reverse("login_popup_done")
+    page_urls = {
+        provider["id"]: provider["login_url"]
+        for provider in get_available_providers(event_public_path)
+    }
+    inline_login_providers = [
+        {
+            "id": provider["id"],
+            "name": provider["name"],
+            "login_url": provider["login_url"],
+            "page_url": page_urls[provider["id"]],
+        }
+        for provider in get_available_providers(popup_next)
+    ]
+    dialog_signup_form = SiteSignupForm() if signup_is_open(request) else None
+    response = render(
+        request,
+        "public/_event_sign_in_dialog_body.html",
+        {
+            "event_public_path": event_public_path,
+            "inline_login_providers": inline_login_providers,
+            "dialog_signup_form": dialog_signup_form,
+        },
+    )
+    response["Cache-Control"] = "private, no-store, max-age=0"
     return response
 
 
@@ -907,10 +919,12 @@ def _event_asks_newsletter(viewer) -> bool:
     return registration_asks_newsletter(viewer)
 
 
+@csrf_exempt
 def event_register(request: HttpRequest, event_id: str, slug: str) -> HttpResponse:
     from community_base.events.models import EventRegistration
     from django.core.exceptions import ValidationError
     from django.core.validators import validate_email
+    from django.middleware.csrf import CsrfViewMiddleware
     from django.shortcuts import redirect
     from django.utils import timezone
 
@@ -924,6 +938,12 @@ def event_register(request: HttpRequest, event_id: str, slug: str) -> HttpRespon
             if merged_path is None:
                 raise Http404 from exc
             return redirect(merged_path)
+    if request.user.is_authenticated:
+        csrf_failure = CsrfViewMiddleware(lambda _req: HttpResponse()).process_view(
+            request, lambda *_args, **_kwargs: HttpResponse(), (), {}
+        )
+        if csrf_failure is not None:
+            return csrf_failure
     try:
         identity = resolve_public_id(event_id)
     except EventIdentityNotFound as exc:

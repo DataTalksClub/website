@@ -143,7 +143,7 @@ class SiteGalleryEdgeCacheTests(GalleryDatasetTestBase):
     def test_query_free_gallery_opts_in_to_the_short_edge_ttl(self):
         response = self.client.get(reverse("all_projects"), HTTP_HOST="datatalks.club", secure=True)
         self.assertEqual(response.status_code, 200)
-        for directive in ("public", "max-age=0", "s-maxage=60"):
+        for directive in ("public", "max-age=0", "s-maxage=300"):
             self.assertIn(directive, _directives(response))
 
     def test_paginated_and_filtered_gallery_get_no_edge_ttl(self):
@@ -152,4 +152,4 @@ class SiteGalleryEdgeCacheTests(GalleryDatasetTestBase):
                 response = self.client.get(
                     reverse("all_projects") + query, HTTP_HOST="datatalks.club", secure=True
                 )
-                self.assertNotIn("s-maxage=60", _directives(response))
+                self.assertNotIn("s-maxage=300", _directives(response))

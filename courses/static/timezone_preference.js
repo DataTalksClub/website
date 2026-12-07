@@ -53,7 +53,6 @@
   function init() {
     var body = document.body;
     if (!body || body.dataset.authenticated !== 'true') {
-      saveBrowserTimezoneCookie(detectBrowserTimezone());
       return;
     }
 

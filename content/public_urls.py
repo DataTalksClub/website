@@ -293,6 +293,11 @@ urlpatterns = [
         name="public-event-register-resend",
     ),
     re_path(
+        r"^events/(?P<event_id>[1-9][0-9]*)/sign-in-dialog$",
+        public_views.event_sign_in_dialog,
+        name="public-event-sign-in-dialog",
+    ),
+    re_path(
         r"^events/(?P<event_id>[1-9][0-9]*)/(?P<slug>[-a-zA-Z0-9_]+)/register$",
         public_views.event_register,
         name="public-event-register",
