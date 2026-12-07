@@ -233,7 +233,9 @@ HISTORICAL_WORKFLOW_SHA256 = "d6730d36c41866adcfd933ef733132e26ea67d292ddd0334ca
 # (configuration only, no dependency change).
 # The course hub Academy next-step test joins strict mypy (configuration only,
 # no dependency change).
-STUDIO_COURSES_PYPROJECT_SHA256 = "9705691712620b1c344089ee2bb3bac045a52a78e5ffe3932d74924f22715b0a"
+# The newsletter reconcile and sync-health modules join strict mypy
+# (configuration only, no dependency change).
+STUDIO_COURSES_PYPROJECT_SHA256 = "dc4825e461fbd696bd36fd5413ec5a43160e302c906be8ec69b7220f85651a0e"
 # Issue #456's cb v0.5.28 pin bump moved the lock one advisory step
 # (urllib3 2.7.0 -> 2.8.0). Issue #462's v0.5.29 pin bump changes only the
 # community-base entry (tag and commit 22d5fcd0); the reviewed remediation
