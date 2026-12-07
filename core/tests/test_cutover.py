@@ -5,7 +5,8 @@ from django.http import HttpResponse
 from django.test import Client, RequestFactory, TestCase, override_settings
 from django.urls import resolve
 
-from courses.models import Cohort, Course
+from core.middleware import apply_private_no_store
+from courses.models import Cohort, Course, RegistrationCampaign
 from website.cutover import ApexCutoverMiddleware, _public_success
 
 
@@ -87,12 +88,31 @@ class ApexCutoverTests(TestCase):
         self.assertFalse(_public_success(request, response))
 
     def test_only_secure_apex_public_pages_opt_in_to_shared_cache(self):
-        for method in (self.client.get, self.client.head):
-            response = method("/courses", HTTP_HOST="datatalks.club", secure=True)
-            self.assertEqual(response.status_code, 200)
-            for directive in ("public", "max-age=0", "s-maxage=60"):
-                self.assertIn(directive, response["Cache-Control"].split(", "))
-            self.assertIn("Authorization", response["Vary"])
+        expected_directives = (
+            "public",
+            "max-age=0",
+            "s-maxage=60",
+            "stale-while-revalidate=300",
+            "stale-if-error=86400",
+        )
+        for path in ("/", "/blog", "/courses", "/events", "/podcast", "/wiki"):
+            for method in (self.client.get, self.client.head):
+                with self.subTest(path=path, method=method.__name__):
+                    response = method(path, HTTP_HOST="datatalks.club", secure=True)
+                    self.assertEqual(response.status_code, 200)
+                    directives = response["Cache-Control"].split(", ")
+                    for directive in expected_directives:
+                        self.assertIn(directive, directives)
+                    self.assertIn("Authorization", response["Vary"])
+
+        cohort = Cohort.objects.create(
+            slug="test-zoomcamp-2026", title="Test Zoomcamp 2026", visible=True
+        )
+        RegistrationCampaign.objects.create(
+            slug="test-campaign",
+            title="Test Campaign",
+            current_course=cohort,
+        )
 
         for path, host in (
             ("/courses", "www.datatalks.club"),
@@ -101,10 +121,30 @@ class ApexCutoverTests(TestCase):
             ("/courses?unknown=1", "datatalks.club"),
             ("/events?filter=past", "datatalks.club"),
             ("/accounts/login/", "datatalks.club"),
+            ("/admin/login/", "datatalks.club"),
+            ("/studio/", "datatalks.club"),
+            ("/courses/register/test-campaign/", "datatalks.club"),
+            ("/courses/register/test-campaign/providers/", "datatalks.club"),
             ("/missing", "datatalks.club"),
         ):
             with self.subTest(path=path, host=host):
-                self.assertNotIn("s-maxage=60", self.get(path, host).get("Cache-Control", ""))
+                response = self.get(path, host)
+                if path in {
+                    "/accounts/login/",
+                    "/courses/register/test-campaign/",
+                    "/courses/register/test-campaign/providers/",
+                }:
+                    self.assertIn("no-store", response.get("Cache-Control", ""))
+                cache_control = response.get("Cache-Control", "")
+                self.assertNotIn("s-maxage=60", cache_control)
+                self.assertNotIn("stale-while-revalidate", cache_control)
+                self.assertNotIn("stale-if-error", cache_control)
+
+        post_response = self.client.post("/courses", HTTP_HOST="datatalks.club", secure=True)
+        post_cc = post_response.get("Cache-Control", "")
+        self.assertNotIn("s-maxage", post_cc)
+        self.assertNotIn("stale-while-revalidate", post_cc)
+        self.assertNotIn("stale-if-error", post_cc)
 
     def test_authenticated_and_credential_bearing_requests_are_private(self):
         for header in (
@@ -120,12 +160,16 @@ class ApexCutoverTests(TestCase):
                 )
                 self.assertIn("no-store", response["Cache-Control"])
                 self.assertNotIn("s-maxage", response["Cache-Control"])
+                self.assertNotIn("stale-while-revalidate", response["Cache-Control"])
+                self.assertNotIn("stale-if-error", response["Cache-Control"])
 
         user = get_user_model().objects.create_user(username="member", password=None)
         self.client.force_login(user)
         response = self.get("/courses")
         self.assertIn("no-store", response["Cache-Control"])
         self.assertNotIn("s-maxage", response["Cache-Control"])
+        self.assertNotIn("stale-while-revalidate", response["Cache-Control"])
+        self.assertNotIn("stale-if-error", response["Cache-Control"])
 
     def test_vetoes_on_final_response_are_respected(self):
         request = RequestFactory().get("/courses", HTTP_HOST="datatalks.club", secure=True)
@@ -143,11 +187,27 @@ class ApexCutoverTests(TestCase):
                 response = HttpResponse("", headers=headers)
                 result = ApexCutoverMiddleware(Mock(return_value=response))(request)
                 self.assertEqual(result.get("Cache-Control"), headers.get("Cache-Control"))
+                self.assertNotIn("stale-while-revalidate", result.get("Cache-Control", ""))
+                self.assertNotIn("stale-if-error", result.get("Cache-Control", ""))
 
-        response = HttpResponse("")
-        response.set_cookie("opaque", "value")
-        result = ApexCutoverMiddleware(Mock(return_value=response))(request)
-        self.assertNotIn("Cache-Control", result)
+        for cookie_name in ("opaque", "csrftoken"):
+            with self.subTest(cookie_name=cookie_name):
+                response = HttpResponse("")
+                response.set_cookie(cookie_name, "value")
+                result = ApexCutoverMiddleware(Mock(return_value=response))(request)
+                self.assertNotIn("Cache-Control", result)
+
+        private_response = HttpResponse(
+            "",
+            headers={
+                "Cache-Control": (
+                    "max-age=0, public, s-maxage=60, "
+                    "stale-while-revalidate=300, stale-if-error=86400"
+                )
+            },
+        )
+        apply_private_no_store(private_response)
+        self.assertEqual(private_response["Cache-Control"], "private, no-store, max-age=0")
 
     def test_course_family_opts_into_shared_cache_while_legacy_cohort_fallback_stays_private(self):
         request = RequestFactory().get(
@@ -155,7 +215,13 @@ class ApexCutoverTests(TestCase):
         )
         self.assertEqual(resolve(request.path_info).url_name, "course_family")
         response = ApexCutoverMiddleware(Mock(return_value=HttpResponse("")))(request)
-        for directive in ("public", "max-age=0", "s-maxage=60"):
+        for directive in (
+            "public",
+            "max-age=0",
+            "s-maxage=60",
+            "stale-while-revalidate=300",
+            "stale-if-error=86400",
+        ):
             self.assertIn(directive, response["Cache-Control"].split(", "))
 
         # Legacy edition-slug fallback sets cache_view_override to course_view (private).
@@ -167,13 +233,18 @@ class ApexCutoverTests(TestCase):
         self.assertEqual(legacy.status_code, 200)
         self.assertIn("no-store", legacy["Cache-Control"])
         self.assertNotIn("s-maxage", legacy["Cache-Control"])
+        self.assertNotIn("stale-while-revalidate", legacy["Cache-Control"])
+        self.assertNotIn("stale-if-error", legacy["Cache-Control"])
 
     def test_only_image_content_on_stable_image_view_opts_in(self):
         request = RequestFactory().get("/images/test.webp", HTTP_HOST="datatalks.club", secure=True)
         for content_type, expected in (("image/webp", True), ("text/html", False)):
             response = HttpResponse(b"", content_type=content_type)
             result = ApexCutoverMiddleware(Mock(return_value=response))(request)
-            self.assertEqual("s-maxage=60" in result.get("Cache-Control", ""), expected)
+            cache_control = result.get("Cache-Control", "")
+            self.assertEqual("s-maxage=60" in cache_control, expected)
+            self.assertEqual("stale-while-revalidate=300" in cache_control, expected)
+            self.assertEqual("stale-if-error=86400" in cache_control, expected)
 
     @override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
     def test_cached_public_page_is_indexable_on_apex_only(self):
@@ -185,6 +256,8 @@ class ApexCutoverTests(TestCase):
         cold = self.get("/")
         self.assertEqual(cold.status_code, 200)
         self.assertIn("s-maxage=60", cold["Cache-Control"])
+        self.assertIn("stale-while-revalidate=300", cold["Cache-Control"])
+        self.assertIn("stale-if-error=86400", cold["Cache-Control"])
         self.assertNotIn("X-Page-Cache", cold)
         real = page_cache.cached_response
         hits = []
@@ -203,6 +276,8 @@ class ApexCutoverTests(TestCase):
         self.assertEqual(apex["Cache-Control"], cold["Cache-Control"])
         self.assertEqual(dev["X-Robots-Tag"], "noindex, nofollow")
         self.assertNotIn("s-maxage", dev.get("Cache-Control", ""))
+        self.assertNotIn("stale-while-revalidate", dev.get("Cache-Control", ""))
+        self.assertNotIn("stale-if-error", dev.get("Cache-Control", ""))
 
     def test_3xx_redirects_omit_x_robots_tag_on_production_hosts(self):
         course = Course.objects.create(slug="ml-zoomcamp", title="ML Zoomcamp", visible=True)

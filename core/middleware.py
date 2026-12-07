@@ -358,7 +358,15 @@ def apply_private_no_store(response: HttpResponse) -> None:
     for raw_directive in response.headers.get("Cache-Control", "").split(","):
         directive = raw_directive.strip()
         name = directive.partition("=")[0].strip().casefold()
-        if not directive or name in {"public", "private", "no-store", "max-age", "s-maxage"}:
+        if not directive or name in {
+            "public",
+            "private",
+            "no-store",
+            "max-age",
+            "s-maxage",
+            "stale-while-revalidate",
+            "stale-if-error",
+        }:
             continue
         retained.append(directive)
     retained.extend(("private", "no-store", "max-age=0"))
