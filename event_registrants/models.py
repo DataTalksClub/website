@@ -303,7 +303,6 @@ class EventOperatorConfig(models.Model):
     sponsor_sharing_enabled = models.BooleanField(default=False)
     collect_company = models.BooleanField(default=False)
     sponsor_name = models.CharField(max_length=200, blank=True, default="")
-    banner_image = models.BinaryField(null=True, blank=True)
     banner_object_key = models.CharField(max_length=512, blank=True, default="", db_index=True)
     banner_sha256 = models.CharField(max_length=64, blank=True, default="")
     banner_size_bytes = models.PositiveIntegerField(null=True, blank=True)
@@ -411,7 +410,7 @@ class EventBannerUploadChunk(models.Model):
 
     Allows ``dtc events upload-banner`` and ``dtc events create`` to send 1000x1000
     banners in small chunks (<8 KB per request) across multi-worker Gunicorn processes behind
-    edge WAF body-size limits, then assemble into ``EventOperatorConfig.banner_image``.
+    edge WAF body-size limits, then store in S3 (``EventOperatorConfig.banner_object_key``).
     """
 
     upload_id = models.UUIDField(db_index=True)

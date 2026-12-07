@@ -259,7 +259,6 @@ def _published() -> Any:
     return (
         Event.objects.filter(status__in=PUBLISHED_STATUSES)
         .select_related("source_identity", "operator_config", "cohort_link__cohort__course")
-        .defer("operator_config__banner_image")
         .annotate(
             has_uploaded_banner=Case(
                 When(

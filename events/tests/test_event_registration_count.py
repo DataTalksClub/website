@@ -260,7 +260,7 @@ class RegistrationCountPageTests(TestCase):
 
 
 class EventQueryOptimizationTests(TestCase):
-    """AC1/AC2: defer banner_image BYTEA, flat count queries, and short-TTL caches."""
+    """AC1/AC2: annotate has_uploaded_banner, flat count queries, and short-TTL caches."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -278,7 +278,7 @@ class EventQueryOptimizationTests(TestCase):
             tags=["dtc-type:webinar"],
         )
 
-    def _assert_banner_image_deferred(self, queries: list[dict[str, str]]) -> None:
+    def _assert_banner_flag_annotated(self, queries: list[dict[str, str]]) -> None:
         event_selects = [
             q["sql"]
             for q in queries
@@ -287,27 +287,20 @@ class EventQueryOptimizationTests(TestCase):
         self.assertTrue(event_selects, "expected at least one EventOperatorConfig join query")
         for sql in event_selects:
             select_clause = sql.split("FROM", 1)[0]
-            # banner_image may appear inside CASE WHEN ... AS "has_uploaded_banner",
-            # but must never be selected as a standalone column.
-            self.assertNotIn(
-                '"event_registrants_eventoperatorconfig"."banner_image",', select_clause
-            )
-            self.assertNotIn(
-                '"event_registrants_eventoperatorconfig"."banner_image" FROM', select_clause
-            )
             self.assertIn('"has_uploaded_banner"', select_clause)
+            self.assertIn('"banner_object_key"', select_clause)
 
-    def test_published_upcoming_and_by_path_defer_banner_image_and_annotate_flag(self) -> None:
+    def test_published_upcoming_and_by_path_annotate_banner_flag(self) -> None:
         with CaptureQueriesContext(connection) as captured:
             all_records = published_event_records()
-        self._assert_banner_image_deferred(captured.captured_queries)
+        self._assert_banner_flag_annotated(captured.captured_queries)
         by_id = {r["identity_id"]: r for r in all_records}
         self.assertTrue(by_id[str(self.event_with_banner.content_id)]["has_uploaded_banner"])
         self.assertFalse(by_id[str(self.event_without_banner.content_id)]["has_uploaded_banner"])
 
         with CaptureQueriesContext(connection) as upcoming_captured:
             upcoming = upcoming_event_records(STABLE_EVENT_NOW)
-        self._assert_banner_image_deferred(upcoming_captured.captured_queries)
+        self._assert_banner_flag_annotated(upcoming_captured.captured_queries)
         upcoming_ids = {r["identity_id"] for r in upcoming}
         self.assertIn(str(self.event_with_banner.content_id), upcoming_ids)
         self.assertIn(str(self.event_without_banner.content_id), upcoming_ids)
@@ -315,7 +308,7 @@ class EventQueryOptimizationTests(TestCase):
         path = f"/events/{self.event_with_banner.public_id}/{self.event_with_banner.slug}"
         with CaptureQueriesContext(connection) as by_path_captured:
             by_path = published_event_records_by_path([path])
-        self._assert_banner_image_deferred(by_path_captured.captured_queries)
+        self._assert_banner_flag_annotated(by_path_captured.captured_queries)
         self.assertTrue(by_path[path]["has_uploaded_banner"])
 
     def test_registration_counts_use_no_correlated_exists_subqueries(self) -> None:

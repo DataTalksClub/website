@@ -115,7 +115,7 @@ def incomplete_published_events() -> list[dict[str, Any]]:
 #
 # The owner's rule is wider than type and speakers: an event must also carry a
 # non-empty description and a picture (the banner in
-# ``event_registrants.EventOperatorConfig.banner_image``).
+# ``event_registrants.EventOperatorConfig.banner_object_key``).
 #
 # * ``create_event_identity`` refuses to create an event without a description
 #   or a picture and writes the picture in the same transaction (``events.pictures``);

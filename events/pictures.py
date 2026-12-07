@@ -2,7 +2,7 @@
 
 The owner's rule: it must not be possible to have an event without a picture.
 The picture is the 1000x1000 banner stored in
-``event_registrants.EventOperatorConfig.banner_image``.  It is enforced where
+``event_registrants.EventOperatorConfig.banner_object_key`` (stored in S3).  It is enforced where
 events are written:
 
 * :func:`events.identity.create_event_identity` -- the only creation path --
@@ -99,12 +99,6 @@ class EventPicture:
                 f"event picture is a {sniffed} image but was labelled {declared}"
             )
         return cls(data=raw, content_type=sniffed)
-
-
-def has_picture_bytes(value: bytes | bytearray | memoryview | None) -> bool:
-    """Whether a stored ``banner_image`` value holds any bytes."""
-
-    return value is not None and len(value) > 0
 
 
 def has_picture_key(value: str | None) -> bool:
