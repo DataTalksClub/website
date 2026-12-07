@@ -33,6 +33,14 @@ DATABASES = {
         environment=RuntimeEnvironment.PRODUCTION,  # noqa: F405
     )
 }
+_read_database_url = os.getenv("READ_DATABASE_URL", "").strip()  # noqa: F405
+if _read_database_url:
+    DATABASES["replica"] = database_configuration(  # noqa: F405
+        environment=RuntimeEnvironment.PRODUCTION,  # noqa: F405
+        database_url=_read_database_url,
+        name="READ_DATABASE_URL",
+    )
+    DATABASE_ROUTERS = ["core.db_router.PrimaryReplicaRouter"]
 
 SESSION_COOKIE_SECURE = True
 CSRF_COOKIE_SECURE = True
