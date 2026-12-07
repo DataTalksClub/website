@@ -83,10 +83,8 @@ class CourseListViewTestBase(TestCase):
             title=data.title,
             slug=data.slug,
             state=data.state,
-            submission_due_date=timezone.now()
-            + timezone.timedelta(days=data.submission_days),
-            peer_review_due_date=timezone.now()
-            + timezone.timedelta(days=14),
+            submission_due_date=timezone.now() + timezone.timedelta(days=data.submission_days),
+            peer_review_due_date=timezone.now() + timezone.timedelta(days=14),
         )
 
     def create_projects(self):
@@ -138,12 +136,8 @@ class CourseListViewTestBase(TestCase):
         self.course.description = "Edition description should not be shown."
         self.course.course.outcome = "Database-provided course summary."
         self.course.course.save(update_fields=["outcome"])
-        self.course.registration_url = (
-            "https://courses.datatalks.club/test-course/register"
-        )
-        self.course.github_repo_url = (
-            "https://github.com/DataTalksClub/test-course"
-        )
+        self.course.registration_url = "https://courses.datatalks.club/test-course/register"
+        self.course.github_repo_url = "https://github.com/DataTalksClub/test-course"
         self.course.save()
 
     def active_course_from_response(self, response):
@@ -161,7 +155,7 @@ class CourseListViewTestBase(TestCase):
             "course_family",
             kwargs={"course_slug": course.course.slug},
         )
-        link_position = content.index(f'href="{family_url}"')
+        link_position = content.index(f'class="course-link" href="{family_url}"')
         card_start = content.rfind("<article", 0, link_position)
         card_end = content.index("</article>", link_position)
         return content[card_start:card_end]
@@ -201,14 +195,10 @@ class CourseListViewTestBase(TestCase):
 
     def visible_course_slugs(self, response):
         active_courses = response.context["active_courses"]
-        open_registration_courses = response.context[
-            "open_registration_courses"
-        ]
+        open_registration_courses = response.context["open_registration_courses"]
         finished_courses = response.context["finished_courses"]
         all_courses = (
-            list(active_courses)
-            + list(open_registration_courses)
-            + list(finished_courses)
+            list(active_courses) + list(open_registration_courses) + list(finished_courses)
         )
         course_slugs = []
         for course in all_courses:
@@ -226,7 +216,7 @@ class CourseListViewTestBase(TestCase):
             "course_family",
             kwargs={"course_slug": course.course.slug},
         )
-        course_link_position = content.index(f'href="{family_url}"')
+        course_link_position = content.index(f'class="course-link" href="{family_url}"')
         card_start = content.rfind("<article", 0, course_link_position)
         card_end = content.index("</article>", course_link_position)
         course_card = content[card_start:card_end]
