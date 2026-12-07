@@ -481,6 +481,7 @@ addopts = "--strict-markers -p no:cacheprovider -p test_support.root_pytest_guar
 markers = [
     "accessibility: deterministic WCAG A/AA route and state coverage",
     "core: bounded release-critical local Playwright coverage",
+    "core_gate: minimal gating Playwright user journeys for every push",
     "full: additional deterministic local Playwright coverage",
     "remote_readonly: explicit deployed read-only coverage",
     "remote_mutation: explicit isolated-development synthetic mutation",

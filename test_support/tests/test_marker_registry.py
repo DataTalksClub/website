@@ -34,6 +34,7 @@ COPIED_SCENARIO_MARKERS = frozenset(
 EXISTING_ROOT_MARKERS = {
     "accessibility": "deterministic WCAG A/AA route and state coverage",
     "core": "bounded release-critical local Playwright coverage",
+    "core_gate": "minimal gating Playwright user journeys for every push",
     "full": "additional deterministic local Playwright coverage",
     "live_email": "explicit controlled-recipient live email smoke",
     "live_provider": "explicit provider/webhook integration smoke",

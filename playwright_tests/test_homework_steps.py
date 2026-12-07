@@ -17,6 +17,7 @@ from courses.views.homework_steps import assignment_key
 pytestmark = [pytest.mark.core, pytest.mark.django_db(transaction=True)]
 
 
+@pytest.mark.core_gate
 def test_homework_steps_save_resume_and_submit_at_desktop_and_mobile(page: Page, live_server):
     cohort = Cohort.objects.create(slug="stepper-course", title="Stepper Course")
     homework = Homework.objects.create(
