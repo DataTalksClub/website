@@ -134,8 +134,10 @@ class MediaResponseContractTests(TestCase):
                     response.headers["Content-Disposition"],
                     f'inline; filename="{filename}"',
                 )
-                # This issue adds no caching contract to a successful media response.
-                self.assertNotIn("Cache-Control", response.headers)
+                self.assertEqual(
+                    response.headers["Cache-Control"],
+                    "public, max-age=3600, s-maxage=3600",
+                )
                 self.assertEqual(_body(response), payload)
 
     def test_the_spaced_filename_still_resolves_with_verified_bytes(self) -> None:

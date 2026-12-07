@@ -1,4 +1,4 @@
-{% load breadcrumbs seo accessibility people public design_system %}
+{% load breadcrumbs seo accessibility people public design_system responsive_images %}
 <!DOCTYPE html>
 <html lang="en" class="no-js">
   <head>
@@ -340,7 +340,8 @@
                 and was removed from the body for that reason.
               {% endcomment %}
               {% if record.cover_path and record.cover_path != record.image_path %}
-                <img class="book-cover" src="{{ record.cover_path }}" alt="Cover of {{ record.title }}" width="150" height="200" loading="eager" decoding="async">
+                {% small_image record.cover_path 150 "150px" as cover %}
+                <img class="book-cover" src="{{ cover.src }}"{% if cover.srcset %} srcset="{{ cover.srcset }}" sizes="{{ cover.sizes }}"{% endif %} alt="Cover of {{ record.title }}" width="150" height="200" loading="eager" decoding="async">
               {% endif %}
               <div class="book-head-text">
                 <h1 id="book-heading">{{ record.title }}</h1>

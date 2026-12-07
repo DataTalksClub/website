@@ -1,3 +1,4 @@
+{% load responsive_images %}
 {% comment %}
   One credited person: a small portrait and their name, linked to their profile.
 
@@ -35,9 +36,11 @@
 {% endcomment %}
 <span class="person-chip">
   {% if person.media_available %}
+    {% small_image person.image_path 96 "72px" as portrait %}
     <img
       class="person-chip-portrait"
-      src="{{ person.image_path }}"
+      src="{{ portrait.src }}"
+      {% if portrait.srcset %}srcset="{{ portrait.srcset }}" sizes="{{ portrait.sizes }}"{% endif %}
       alt=""
       data-initials="{{ person.initials }}"
       width="96"

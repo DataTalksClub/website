@@ -16,12 +16,14 @@ upsert for both trees, including the upload of each object to the public media
 store before its record is written.
 """
 
+import io
 import re
 from pathlib import PurePosixPath
 from typing import Any
 
 from community_base.content_sync.orchestration import UpsertResult
 from community_base.content_sync.parsers import SourceItem, register_parser
+from PIL import Image, UnidentifiedImageError
 
 from content import projection_helpers as builder
 from content.media_store import MediaStoreError, ensure_media_object, media_store
@@ -128,6 +130,12 @@ def media_item(
             checksum=builder._sha256_bytes(payload),
         ),
     }
+    if suffix in {".jpg", ".jpeg", ".png", ".gif"}:
+        try:
+            with Image.open(io.BytesIO(payload)) as img:
+                record["width"], record["height"] = img.size
+        except (UnidentifiedImageError, OSError):
+            pass
     return SourceItem(
         key=relative,
         path=relative,

@@ -1,4 +1,4 @@
-{% load breadcrumbs seo static design_system %}
+{% load breadcrumbs seo static design_system responsive_images %}
 <!DOCTYPE html>
 <html lang="en" class="no-js">
   <head>
@@ -187,9 +187,11 @@
               from assistive technology, rather than inventing a face or initials.
             {% endcomment %}
             {% if person.image_path %}
+              {% small_image person.image_path 128 "(max-width: 47.99rem) 88px, 128px" as portrait %}
               <img
                 class="person-portrait"
-                src="{{ person.image_path }}"
+                src="{{ portrait.src }}"
+                {% if portrait.srcset %}srcset="{{ portrait.srcset }}" sizes="{{ portrait.sizes }}"{% endif %}
                 alt="Portrait of {{ person.name }}"
                 width="128"
                 height="128"

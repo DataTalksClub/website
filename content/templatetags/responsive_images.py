@@ -31,3 +31,8 @@ def responsive_image(src: str, width: int, height: int) -> dict[str, str]:
         return {"srcset": "", "sizes": ""}
     drawn = min(READING_WIDTH_PX, round(FIGURE_MAX_HEIGHT_PX * width / height))
     return {"srcset": srcset, "sizes": f"min({PHONE_COLUMN}, {drawn}px)"}
+
+
+@register.simple_tag
+def small_image(src: str, display_width: int, sizes: str = "") -> dict[str, str]:
+    return media_variants.small_image(src, display_width, sizes=sizes)

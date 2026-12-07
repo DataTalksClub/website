@@ -2517,6 +2517,9 @@ def wiki_asset(request: HttpRequest, asset: str) -> FileResponse:
     return FileResponse(path.open("rb"), content_type="image/png")
 
 
+PUBLIC_MEDIA_CACHE_CONTROL = "public, max-age=3600, s-maxage=3600"
+
+
 @require_safe
 def media(request: HttpRequest, media_path: str) -> HttpResponseBase:
     """Serve one recorded public image through the configured media store.
@@ -2538,11 +2541,13 @@ def media(request: HttpRequest, media_path: str) -> HttpResponseBase:
     except MediaStoreError as error:
         _record_media_failure(request, store=store, record=record, error=error)
         return _media_unavailable()
-    return FileResponse(
+    response = FileResponse(
         BytesIO(payload),
         content_type=record["content_type"],
         filename=record_filename(record),
     )
+    response["Cache-Control"] = PUBLIC_MEDIA_CACHE_CONTROL
+    return response
 
 
 @require_safe

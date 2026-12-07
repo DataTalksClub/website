@@ -64,6 +64,49 @@ class SrcsetTests(SimpleTestCase):
         self.assertTrue(rendered.startswith("min(calc(100vw - 2rem), 584px)|"))
         self.assertNotEqual(rendered.split("|")[1], "0")
 
+    def test_small_image_uses_digest_keyed_variants_with_srcset(self) -> None:
+        avatar = "/images/authors/alexeygrigorev.jpg"
+        avatar_record = {
+            "public_path": avatar,
+            "content_type": "image/jpeg",
+            "width": 800,
+            "height": 800,
+            "provenance": {"checksum": CHECKSUM},
+        }
+        with patch(
+            "content.media_variants.catalogue.media_at",
+            lambda p: avatar_record if p == avatar else None,
+        ):
+            result = media_variants.small_image(avatar, 96, sizes="72px")
+        self.assertEqual(
+            result["src"],
+            f"/images/_w/96/{CHECKSUM[:12]}/authors/alexeygrigorev.jpg.webp",
+        )
+        self.assertEqual(
+            result["srcset"],
+            ", ".join(
+                f"/images/_w/{w}/{CHECKSUM[:12]}/authors/alexeygrigorev.jpg.webp {w}w"
+                for w in (96, 192, 256)
+            ),
+        )
+        self.assertEqual(result["sizes"], "72px")
+
+    def test_small_image_falls_back_when_original_is_smaller_than_variants(self) -> None:
+        tiny = "/images/authors/tiny.jpg"
+        tiny_record = {
+            "public_path": tiny,
+            "content_type": "image/jpeg",
+            "width": 64,
+            "height": 64,
+            "provenance": {"checksum": CHECKSUM},
+        }
+        with patch(
+            "content.media_variants.catalogue.media_at",
+            lambda p: tiny_record if p == tiny else None,
+        ):
+            result = media_variants.small_image(tiny, 96)
+        self.assertEqual(result, {"src": tiny, "srcset": "", "sizes": ""})
+
 
 class RenderVariantTests(SimpleTestCase):
     def setUp(self) -> None:
@@ -105,9 +148,7 @@ class VariantViewTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response["Content-Type"], "image/webp")
-        self.assertIn("public", response["Cache-Control"])
-        self.assertIn("max-age=31536000", response["Cache-Control"])
-        self.assertIn("immutable", response["Cache-Control"])
+        self.assertEqual(response["Cache-Control"], "public, max-age=31536000, immutable")
         self.assertEqual(Image.open(io.BytesIO(response.content)).size, (800, 450))
 
     def test_unknown_widths_and_paths_are_not_found(self) -> None:

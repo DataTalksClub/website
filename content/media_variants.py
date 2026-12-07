@@ -30,17 +30,19 @@ from PIL import Image
 from content import catalogue
 from content.media_store import media_store, read_media_object, record_checksum
 
-#: The widths a variant may have, in pixels.  800 covers a phone column at 2x
-#: and the article's capped figure at 1x; 1200/1600 cover high-density desktops.
-VARIANT_WIDTHS = (480, 800, 1200, 1600)
+#: The widths a variant may have, in pixels.  96/192/256 cover avatars and
+#: card thumbnails at 1x/2x/3x; 480/800/1200/1600 cover prose figures.
+SMALL_VARIANT_WIDTHS = (96, 192, 256)
+PROSE_VARIANT_WIDTHS = (480, 800, 1200, 1600)
+VARIANT_WIDTHS = SMALL_VARIANT_WIDTHS + PROSE_VARIANT_WIDTHS
 VARIANT_CONTENT_TYPES = frozenset({"image/png", "image/jpeg"})
 DIGEST_LENGTH = 12
 WEBP_QUALITY = 82
 #: Variants are content-addressed, so the browser and edge may keep them for a year.
 VARIANT_CACHE_CONTROL = "public, max-age=31536000, immutable"
 URL_PREFIX = "/images/_w/"
-#: Encoded variants kept per process (a 1600w screenshot is ~100 KB).
-CACHE_ENTRIES = 128
+#: Encoded variants kept per process (avatars + thumbnails + prose figures).
+CACHE_ENTRIES = 256
 
 _cache: OrderedDict[tuple[str, int], bytes] = OrderedDict()
 _cache_lock = threading.Lock()
@@ -76,13 +78,42 @@ def srcset(public_path: str, natural_width: int) -> str:
 
     if not public_path.startswith("/images/") or natural_width <= 0:
         return ""
-    widths = [width for width in VARIANT_WIDTHS if width < natural_width]
+    widths = [width for width in PROSE_VARIANT_WIDTHS if width < natural_width]
     if not widths:
         return ""
     record = variant_record(public_path)
     if record is None:
         return ""
     return ", ".join(f"{variant_url(public_path, record, width)} {width}w" for width in widths)
+
+
+def small_image(public_path: str, display_width: int, sizes: str = "") -> dict[str, str]:
+    """Return digest-keyed ``src``, ``srcset``, and ``sizes`` for a small raster image.
+
+    Falls back to ``public_path`` with an empty ``srcset`` when the path is not
+    a published PNG/JPEG or the original is already smaller than the smallest
+    variant.
+    """
+
+    fallback = {"src": public_path, "srcset": "", "sizes": ""}
+    if not public_path.startswith("/images/") or display_width <= 0:
+        return fallback
+    record = variant_record(public_path)
+    if record is None:
+        return fallback
+    raw_width = record.get("width")
+    if isinstance(raw_width, int) and raw_width > 0:
+        widths = [w for w in VARIANT_WIDTHS if w < raw_width and w <= max(256, display_width * 2)]
+        if not widths:
+            return fallback
+    else:
+        widths = [w for w in SMALL_VARIANT_WIDTHS if w <= max(192, display_width * 2)]
+    src_width = next((w for w in widths if w >= display_width), widths[-1])
+    return {
+        "src": variant_url(public_path, record, src_width),
+        "srcset": ", ".join(f"{variant_url(public_path, record, w)} {w}w" for w in widths),
+        "sizes": sizes or f"{display_width}px",
+    }
 
 
 def is_current(record: dict[str, Any], digest: str) -> bool:
@@ -111,9 +142,12 @@ def _encode(payload: bytes, width: int) -> bytes:
         mode = "RGBA" if "A" in source.getbands() or "transparency" in source.info else "RGB"
         image = source.convert(mode)
     if width >= image.width:
-        raise VariantTooWide(width)
-    height = max(1, round(image.height * width / image.width))
-    resized = image.resize((width, height), Image.Resampling.LANCZOS)
+        if width not in SMALL_VARIANT_WIDTHS:
+            raise VariantTooWide(width)
+        resized = image
+    else:
+        height = max(1, round(image.height * width / image.width))
+        resized = image.resize((width, height), Image.Resampling.LANCZOS)
     out = io.BytesIO()
     resized.save(out, "WEBP", quality=WEBP_QUALITY, method=4)
     return out.getvalue()

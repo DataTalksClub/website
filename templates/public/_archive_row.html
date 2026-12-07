@@ -1,4 +1,4 @@
-{% load people accessibility %}
+{% load people accessibility responsive_images %}
 {% comment %}
   One row of an archive: a date on the left, and the thing itself as a card.
 
@@ -151,12 +151,13 @@
         {% endif %}
       </div>
       {% if row_image %}
+        {% small_image row_image 120 "120px" as thumb %}
         {% if row_image_fit == "square" %}
-          <img class="event-item-thumb archive-thumb" src="{{ row_image }}" alt="" width="120" height="120" loading="lazy" decoding="async">
+          <img class="event-item-thumb archive-thumb" src="{{ thumb.src }}"{% if thumb.srcset %} srcset="{{ thumb.srcset }}" sizes="{{ thumb.sizes }}"{% endif %} alt="" width="120" height="120" loading="lazy" decoding="async">
         {% elif row_image_fit == "contain" %}
-          <img class="event-item-thumb archive-thumb is-portrait" src="{{ row_image }}" alt="" width="120" height="80" loading="lazy" decoding="async">
+          <img class="event-item-thumb archive-thumb is-portrait" src="{{ thumb.src }}"{% if thumb.srcset %} srcset="{{ thumb.srcset }}" sizes="{{ thumb.sizes }}"{% endif %} alt="" width="120" height="80" loading="lazy" decoding="async">
         {% else %}
-          <img class="event-item-thumb archive-thumb is-wide" src="{{ row_image }}" alt="" width="120" height="80" loading="lazy" decoding="async">
+          <img class="event-item-thumb archive-thumb is-wide" src="{{ thumb.src }}"{% if thumb.srcset %} srcset="{{ thumb.srcset }}" sizes="{{ thumb.sizes }}"{% endif %} alt="" width="120" height="80" loading="lazy" decoding="async">
         {% endif %}
       {% endif %}
     </div>
