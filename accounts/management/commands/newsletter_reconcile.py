@@ -19,7 +19,10 @@ class Command(BaseCommand):
         mode.add_argument("--apply", action="store_true", help="Push the gaps.")
         mode.add_argument("--report-only", action="store_true", help="Count only; push nothing.")
         parser.add_argument(
-            "--time-budget", type=int, default=3000, help="Seconds before remaining gaps are deferred."
+            "--time-budget",
+            type=int,
+            default=3000,
+            help="Seconds before remaining gaps are deferred.",
         )
 
     def handle(self, *args, **options):
@@ -27,7 +30,12 @@ class Command(BaseCommand):
         run = reconcile(apply=apply, time_budget=options["time_budget"])
         self.stdout.write(
             json.dumps(
-                {"run_id": run.pk, "applied": run.applied, "status": run.status, "counts": run.counts},
+                {
+                    "run_id": run.pk,
+                    "applied": run.applied,
+                    "status": run.status,
+                    "counts": run.counts,
+                },
                 sort_keys=True,
             )
         )
