@@ -464,6 +464,9 @@ def _mapping() -> dict[
             "catalog_tools": _STAYS,
             "catalog_project": _STAYS,
             "catalog_fits": _STAYS,
+            # SEO overrides for course family pages stay on the site side.
+            "seo_title": _STAYS,
+            "seo_heading": _STAYS,
         },
         frozenset(
             {
