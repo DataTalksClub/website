@@ -37,6 +37,7 @@ from courses.models.cohort import Cohort, CourseRegistration, CurriculumFormat, 
 from courses.models.curriculum import Unit, UnitReadState
 from courses.models.homework import Homework, HomeworkState, Submission
 from courses.models.project import Project, ProjectState, ProjectSubmission
+from courses.registration_wall import application_status
 from courses.services.course_catalog_cards import course_family_cards
 from courses.services.invite_links import invite_links_for_families
 from courses.services.registration_campaigns import next_edition_campaigns_for_cohorts
@@ -112,6 +113,82 @@ class DiscoverCard:
     url: str
 
 
+@dataclass
+class CourseApplication:
+    """An application the member is waiting on or was refused, listed apart from courses."""
+
+    title: str
+    cohort_label: str
+    status: str
+    status_label: str
+    url: str
+    family_id: int | None = None
+
+
+APPLICATION_STATUS_LABELS = {
+    CourseRegistration.Status.PENDING: "Under review",
+    CourseRegistration.Status.REJECTED: "Not accepted",
+}
+
+
+def is_open_application(registration: CourseRegistration) -> bool:
+    """A registration that is an application not (yet) approved.
+
+    Only an offer that asks for approval makes ``status`` an application state
+    (``courses.registration_wall.application_status``); such a row is not a
+    course the member is in, so it never becomes a course card.
+    """
+
+    return application_status(registration) in APPLICATION_STATUS_LABELS
+
+
+def course_applications(user, enrolled_cohort_ids: set[int]) -> list[CourseApplication]:
+    """The member's open applications, newest first, for the "Your courses" block.
+
+    An unconfirmed row waits in the confirm-your-email block instead.  A stale
+    row is dropped: one for a finished cohort, or an unbound one whose campaign
+    has closed.  An enrollment in the row's cohort makes it a course, not an
+    application.
+    """
+
+    applications: list[CourseApplication] = []
+    for row in viewer_registrations(user):
+        if not row.email_confirmed or not is_open_application(row):
+            continue
+        cohort = row.course
+        if cohort is not None:
+            if cohort.finished or cohort.pk in enrolled_cohort_ids:
+                continue
+            family = cohort.course
+            family_id = cohort.course_id
+            title = family.title if family is not None else cohort.title
+            cohort_label = f"{cohort.identifier} cohort"
+            url = (
+                reverse("course_family", args=[family.slug])
+                if family is not None and family.visible
+                else cohort_url(cohort)
+            )
+        else:
+            if not row.campaign.is_active:
+                continue
+            title = row.campaign.title
+            current = row.campaign.current_course
+            family_id = current.course_id if current is not None else None
+            cohort_label = row.campaign.edition_label or "Next cohort"
+            url = reverse("registration_campaign", args=[row.campaign.slug])
+        applications.append(
+            CourseApplication(
+                title=title,
+                cohort_label=cohort_label,
+                status=row.status,
+                status_label=APPLICATION_STATUS_LABELS[row.status],
+                url=url,
+                family_id=family_id,
+            )
+        )
+    return applications
+
+
 def classify_cohort(cohort: Cohort, today) -> str:
     """The derived state a cohort is in, per §4: no state column exists."""
 
@@ -131,7 +208,9 @@ def my_cohorts(user) -> list[Cohort]:
         enrollments_list = viewer_enrollments(user)
         by_id: dict[int, Cohort] = {e.course_id: e.course for e in enrollments_list}
         missing_ids = {
-            r.course_id for r in viewer_registrations(user) if r.course_id and r.course_id not in by_id
+            r.course_id
+            for r in viewer_registrations(user)
+            if r.course_id and r.course_id not in by_id and not is_open_application(r)
         }
         if missing_ids:
             for cohort in Cohort.objects.filter(id__in=missing_ids).select_related("course"):
@@ -148,9 +227,15 @@ def my_cohorts(user) -> list[Cohort]:
 
     email_normalized = normalized_user_email(user)
     enrolled_ids = Enrollment.objects.filter(student=user).values("course_id")
-    registered_ids = CourseRegistration.objects.filter(
-        Q(user=user) | Q(email_normalized=email_normalized)
-    ).values("course_id")
+    # An application not (yet) approved is not a course (``is_open_application``).
+    registered_ids = (
+        CourseRegistration.objects.filter(Q(user=user) | Q(email_normalized=email_normalized))
+        .exclude(
+            Q(status__in=list(APPLICATION_STATUS_LABELS))
+            & (Q(campaign__requires_approval=True) | Q(course__requires_registration_approval=True))
+        )
+        .values("course_id")
+    )
     return list(
         Cohort.objects.filter(Q(id__in=enrolled_ids) | Q(id__in=registered_ids))
         .select_related("course")
@@ -597,16 +682,20 @@ def build_member_home_context(request) -> dict:
         due_soon.sort(key=lambda item: item.due)
         due_soon = due_soon[:DUE_SOON_CAP]
 
-    if cohorts:
-        state = "state_2" if active_cards or upcoming_cards else "state_3"
+    applications = course_applications(user, set(enrollments))
+    if cohorts or applications:
+        state = "state_2" if active_cards or upcoming_cards or applications else "state_3"
     else:
         state = "state_1"
 
     family_ids = {cohort.course_id for cohort in cohorts}
+    # A course the member has applied to is not one to discover again.
+    family_ids |= {a.family_id for a in applications if a.family_id is not None}
     discover_limit = DISCOVER_CAP_STATE_1 if state == "state_1" else DISCOVER_CAP_OTHER_STATES
     discover = discover_cards(user, family_ids, discover_limit)
 
-    checklist = checklist_items(user, dismissals, has_cohorts=bool(cohorts))
+    # An application counts as having picked a course for the checklist.
+    checklist = checklist_items(user, dismissals, has_cohorts=bool(cohorts or applications))
     checklist_complete = all(item.complete for item in checklist)
     checklist_dismissed = bool(dismissals.get(CHECKLIST_DISMISSED))
 
@@ -625,6 +714,7 @@ def build_member_home_context(request) -> dict:
         "upcoming_cards": upcoming_cards,
         "finished_cards": finished_cards,
         "your_courses_cards": active_cards + upcoming_cards,
+        "course_applications": applications,
         "due_soon": due_soon,
         "show_due_soon": len(active_cards) >= 2,
         "discover_cards": discover,

@@ -5,6 +5,9 @@ cohort that is *coming* drives the button, never a cohort that is over:
 
 1. A reader already registered for the cohort on offer sees that state and a
    secondary way into the materials instead of a second registration button.
+   Behind an approval gate (the campaign's or the cohort's) that state is the
+   application's own -- under review, not accepted, accepted but not enrolled
+   yet -- or the enrollment, never a bare "registered".
 2. A reader enrolled in a cohort that is running now continues in it.
 3. An open registration -- the upcoming cohort's own, or the family's campaign
    when that cohort is unpublished -- registers for it.  The button names the
@@ -27,6 +30,7 @@ from django.urls import reverse
 from courses.models.cohort import Cohort, DeliveryMode
 
 REGISTERED = "registered"
+APPLICATION = "application"
 CONTINUE = "continue"
 APPROVAL = "approval"
 REGISTER = "register"
@@ -47,8 +51,8 @@ class FamilyPrimaryAction:
     """What the family hero's primary slot shows.
 
     ``label``/``href`` are the button; ``status`` is a sentence drawn instead of a
-    button (the registered state).  ``APPROVAL`` carries neither: its panel reads
-    the reader's own application status.
+    button (the registered state, or an application's state).  ``APPROVAL``
+    carries neither: its panel reads the reader's own application status.
     """
 
     kind: str
@@ -112,6 +116,8 @@ def family_primary_action(
     offered_cohort: Cohort | None,
     registered_for_offer: bool,
     running_cohort: Cohort | None,
+    application_status: str | None = None,
+    enrolled_in_offer: bool = False,
     registration_wall_blocked: bool,
     enroll_cohort: Cohort | None,
     self_paced_cohort: Cohort | None,
@@ -125,7 +131,10 @@ def family_primary_action(
     registrations for.  ``None`` with a campaign means the cohort is not
     published (or not announced): the campaign still registers, as "the next
     cohort".  ``registered_for_offer`` is true when the reader already holds a
-    registration or an enrollment for that offer.
+    registration or an enrollment for that offer.  ``application_status`` is that
+    registration's status when the offer asks for approval (``None`` otherwise),
+    and ``enrolled_in_offer`` whether the reader holds an enrollment in the
+    offered cohort: the two are separate records and are never equated.
     """
 
     continue_action = (
@@ -143,11 +152,35 @@ def family_primary_action(
     if continue_action is not None and offered_cohort is not None:
         if running_cohort is not None and offered_cohort.pk == running_cohort.pk:
             return continue_action
-    # Behind an approval wall a registration is an application: until it is
+    # Behind an approval gate a registration is an application: until it is
     # approved the reader sees its status (or the way to apply), never
     # "registered".
+    if application_status == "pending":
+        return FamilyPrimaryAction(
+            kind=APPLICATION,
+            status=f"Your application for {cohort_words(offered_cohort)} is under review",
+            cohort=offered_cohort,
+        )
+    if application_status == "rejected":
+        return FamilyPrimaryAction(
+            kind=APPLICATION,
+            status=f"Your application for {cohort_words(offered_cohort)} was not accepted",
+            cohort=offered_cohort,
+        )
     if registration_wall_blocked:
         return FamilyPrimaryAction(kind=APPROVAL, cohort=offered_cohort)
+    if application_status == "approved" and enrolled_in_offer:
+        return FamilyPrimaryAction(
+            kind=REGISTERED,
+            status=f"You're enrolled in {cohort_words(offered_cohort)}",
+            cohort=offered_cohort,
+        )
+    if application_status == "approved":
+        return FamilyPrimaryAction(
+            kind=REGISTERED,
+            status=f"Application accepted for {cohort_words(offered_cohort)} · not enrolled yet",
+            cohort=offered_cohort,
+        )
     if registered_for_offer:
         return FamilyPrimaryAction(
             kind=REGISTERED,

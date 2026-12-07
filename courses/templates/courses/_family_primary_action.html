@@ -7,9 +7,11 @@
   reader sees that state with the materials one secondary click away; enrolled
   in a running cohort, they continue; otherwise they register (or apply, behind
   an approval wall).  Any sign-up action keeps a start-now route beside it.
+  An application (kind "application": under review or not accepted) is a
+  status sentence like the registered one, never a button or "registered".
 {% endcomment %}
 {% with action=family_action %}
-  {% if action.kind == "registered" %}
+  {% if action.kind == "registered" or action.kind == "application" %}
     <p class="family-action-status" role="status">
       <span class="status-dot" aria-hidden="true"></span>
       {{ action.status }}

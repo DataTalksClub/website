@@ -41,7 +41,7 @@ from courses.models.homework import Homework, HomeworkState
 from courses.models.project import Project, ProjectState, ProjectSubmission
 from courses.models.shared_curriculum import CohortSharedModule, SharedModule
 from courses.models.testimonial import TestimonialPlacement
-from courses.registration_wall import registration_wall_context
+from courses.registration_wall import application_status, registration_wall_context
 from courses.services.curriculum_flow import build_curriculum_flow
 from courses.services.invite_links import invite_link_for_family
 from courses.services.registration_campaigns import (
@@ -324,6 +324,30 @@ def listed_modules(
     return tuple(module for module in modules if any(module.item is item for item in items))
 
 
+def _cohort_application_status(
+    user,
+    course: Cohort,
+    registration_campaign: RegistrationCampaign | None,
+    wall_context: dict,
+) -> str | None:
+    """The reader's application status for this cohort, when it asks for approval.
+
+    The cohort wall's row decides where the cohort gates participation;
+    otherwise the reader's row in the campaign promoting this cohort, counted
+    only when that campaign asks for approval.  Display only.
+    """
+
+    if wall_context["registration_wall"] and wall_context["registration_wall_status"]:
+        return wall_context["registration_wall_status"]
+    if registration_campaign is None or not getattr(user, "is_authenticated", False):
+        return None
+    row = next(
+        (r for r in viewer_registrations(user) if r.campaign_id == registration_campaign.pk),
+        None,
+    )
+    return application_status(row, campaign=registration_campaign, cohort=course)
+
+
 def course_page_context(data: CoursePageData) -> dict:
     has_completed_course_projects = has_completed_projects(data.projects)
     modules = course_modules(data.homeworks, data.projects)
@@ -392,6 +416,9 @@ def course_page_context(data: CoursePageData) -> dict:
     ]
     context.update(user_context)
     context.update(wall_context)
+    context["application_status"] = _cohort_application_status(
+        data.user, data.course, data.registration_campaign, wall_context
+    )
     # The learner's personal invite link for this course, rendered by
     # courses/_invite_link.html as a row of the "Get set up" list; None when
     # there is nothing to invite to or the reader has no registration that can invite.
@@ -639,33 +666,28 @@ def _running_enrollment_cohort(user, family: Course, today) -> Cohort | None:
     )
 
 
-def _registered_for_family_offer(
+def _family_offer_registration(
     user,
     *,
     campaign: RegistrationCampaign | None,
     offered_cohort: Cohort | None,
     cohorts: list[Cohort],
     today,
-) -> bool:
-    """Whether the reader already holds the registration the family offers.
+) -> CourseRegistration | None:
+    """The reader's registration in the family's campaign for the cohort on offer.
 
-    An enrollment in the offered cohort counts, and so does a registration in the
-    family's campaign for it: one bound to the offered cohort or to the cohort the
-    campaign promotes (which may be unpublished), or an unbound waiting-list
-    registration.  A campaign outlives its editions and keeps one row per address,
-    so an unbound row only counts when it was made after the family's latest
-    cohort started -- a registration from before that was for that cohort.
+    One bound to the offered cohort or to the cohort the campaign promotes (which
+    may be unpublished), or an unbound waiting-list registration.  A campaign
+    outlives its editions and keeps one row per address, so an unbound row only
+    counts when it was made after the family's latest cohort started -- a
+    registration from before that was for that cohort.
     """
 
-    if offered_cohort is not None and any(
-        enrollment.course_id == offered_cohort.pk for enrollment in viewer_enrollments(user)
-    ):
-        return True
     if campaign is None:
-        return False
+        return None
     campaign_rows = [row for row in viewer_registrations(user) if row.campaign_id == campaign.pk]
     if not campaign_rows:
-        return False
+        return None
     bound_ids = {
         cohort_id
         for cohort_id in (
@@ -674,8 +696,10 @@ def _registered_for_family_offer(
         )
         if cohort_id is not None
     }
-    if bound_ids and any(row.course_id in bound_ids for row in campaign_rows):
-        return True
+    if bound_ids:
+        for row in campaign_rows:
+            if row.course_id in bound_ids:
+                return row
     latest_start = max(
         (
             cohort.start_date
@@ -688,8 +712,14 @@ def _registered_for_family_offer(
         if row.course_id is not None:
             continue
         if latest_start is None or timezone.localdate(row.created_at) >= latest_start:
-            return True
-    return False
+            return row
+    return None
+
+
+def _enrolled_in(user, cohort: Cohort | None) -> bool:
+    return cohort is not None and any(
+        enrollment.course_id == cohort.pk for enrollment in viewer_enrollments(user)
+    )
 
 
 def repository_name(label: str) -> str:
@@ -1029,20 +1059,38 @@ def course_family_page_context(family: Course, user) -> dict:
     # unannounced cohort -- the campaign still registers, as "the next cohort".
     offered_cohort = registration_cohort or next_cohort
     wall = registration_wall_context(registration_cohort, user)
+    offer_registration = (
+        _family_offer_registration(
+            user,
+            campaign=registration.campaign,
+            offered_cohort=offered_cohort,
+            cohorts=cohorts,
+            today=today,
+        )
+        if is_authenticated
+        else None
+    )
+    enrolled_in_offer = is_authenticated and _enrolled_in(user, offered_cohort)
+    # The application's own state, read from the reader's row whichever record
+    # gates the offer (the campaign or the cohort); the cohort wall's row wins
+    # where the cohort itself gates participation.  Display only: eligibility
+    # stays with the wall.
+    offer_application_status = (
+        wall["registration_wall_status"]
+        if wall["registration_wall"] and wall["registration_wall_status"]
+        else application_status(
+            offer_registration,
+            campaign=registration.campaign,
+            cohort=registration_cohort or offered_cohort,
+        )
+    )
     family_action = family_primary_action(
         family_slug=family.slug,
         registration_campaign=registration.campaign,
         offered_cohort=offered_cohort,
-        registered_for_offer=(
-            is_authenticated
-            and _registered_for_family_offer(
-                user,
-                campaign=registration.campaign,
-                offered_cohort=offered_cohort,
-                cohorts=cohorts,
-                today=today,
-            )
-        ),
+        registered_for_offer=enrolled_in_offer or offer_registration is not None,
+        application_status=offer_application_status,
+        enrolled_in_offer=enrolled_in_offer,
         running_cohort=(
             _running_enrollment_cohort(user, family, today) if is_authenticated else None
         ),

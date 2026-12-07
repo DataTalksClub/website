@@ -44,6 +44,38 @@ def require_registration_approval(cohort, user):
         raise PermissionDenied("Registration approval is required before submitting.")
 
 
+def offer_requires_approval(campaign, cohort) -> bool:
+    """Whether a registration for this offer is an application.
+
+    Either record can gate it: the campaign (``requires_approval``) or the
+    cohort (``requires_registration_approval``).  Only then does a row's
+    ``status`` mean anything to the learner -- an open campaign approves on
+    submit, and imported historical rows keep the column's pending default.
+    """
+
+    return bool(
+        (campaign is not None and getattr(campaign, "requires_approval", False))
+        or (cohort is not None and cohort.requires_registration_approval)
+    )
+
+
+def application_status(registration, *, campaign=None, cohort=None) -> str | None:
+    """The learner-facing application status of ``registration``, or ``None``.
+
+    ``None`` for a missing row and for a row on an offer that does not ask
+    for approval (that is a plain registration).  Display only: participation
+    stays decided by :func:`registration_wall_blocks_user`.
+    """
+
+    if registration is None:
+        return None
+    campaign = campaign if campaign is not None else registration.campaign
+    cohort = cohort if cohort is not None else registration.course
+    if not offer_requires_approval(campaign, cohort):
+        return None
+    return registration.status
+
+
 def registration_wall_context(cohort, user):
     return {
         "registration_wall": bool(cohort and cohort.requires_registration_approval),

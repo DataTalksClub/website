@@ -860,6 +860,11 @@
                     </p>
                   {% elif registration_wall_blocked %}
                     {% include "courses/_registration_approval.html" with registration_campaign=family_registration.campaign %}
+                  {% elif family_action.kind == "application" %}
+                    <p class="family-action-status" role="status">
+                      <span class="status-dot" aria-hidden="true"></span>
+                      {{ family_action.status }}
+                    </p>
                   {% else %}
                     {% include "core/_button.html" with href=family_registration_href label=family_register_label variant="primary" %}
                   {% endif %}

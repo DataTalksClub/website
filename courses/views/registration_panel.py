@@ -40,6 +40,7 @@ from django.urls import reverse
 from core.countries import ordered_countries
 from courses.models.cohort import CourseRegistration, RegistrationCampaign
 from courses.models.pending_registration import PendingCourseRegistration
+from courses.registration_wall import offer_requires_approval
 from courses.services import cross_sell
 from courses.services import registration_flow as flow
 from courses.services.invite_links import attribute_invite_referrer
@@ -189,23 +190,24 @@ def _course_title(campaign) -> str:
     return campaign.title
 
 
+def _registration_is_application(campaign, registration) -> bool:
+    """A done registration is an application when its campaign or cohort asks for approval."""
+
+    return offer_requires_approval(campaign, registration.course or campaign.current_course)
+
+
 def _done_heading(campaign, registration, flash) -> str:
     title = _course_title(campaign)
+    application = _registration_is_application(campaign, registration)
     if not registration.email_confirmed:
         return "Check your inbox to finish registering"
     if registration.status == CourseRegistration.Status.REJECTED:
         return "Application not accepted"
-    if (
-        campaign_requires_approval(campaign)
-        and registration.status == CourseRegistration.Status.PENDING
-    ):
+    if application and registration.status == CourseRegistration.Status.PENDING:
         if flash == FLASH_CONFIRMED:
             return f"Thanks, your application for {title} is in"
         return "Application received"
-    if (
-        campaign_requires_approval(campaign)
-        and registration.status == CourseRegistration.Status.APPROVED
-    ):
+    if application and registration.status == CourseRegistration.Status.APPROVED:
         # CMP e4c81a2: an accepted application says so, not just "registered".
         return "Your application is accepted"
     if flash == FLASH_CONFIRMED:
@@ -346,7 +348,10 @@ def registration_panel_context(request, campaign, *, page_path: str) -> dict:
         "registration_state": panel.state,
         "registration_heading": panel.heading,
         "registration_state_sentence": _state_sentence(campaign, signup_count),
-        "registration_requires_approval": campaign_requires_approval(campaign),
+        # A done registration reads as an application whichever record gates
+        # it; the form states keep the campaign's own setting.
+        "registration_requires_approval": campaign_requires_approval(campaign)
+        or (registration is not None and _registration_is_application(campaign, registration)),
         "registration_page_path": page_path,
         "registration_action": reverse("registration_campaign", args=[campaign.slug]),
         "registration_form": form,

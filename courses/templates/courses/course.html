@@ -877,9 +877,24 @@
                   {% include "core/_button.html" with href=primary_action.href label=primary_action.label variant="primary" compact=True %}
                 </div>
               {% elif has_registration and not has_enrollment %}
+                {% comment %}
+                  Behind an approval gate the registration is an application, and
+                  its status is not an enrollment: the panel names which one it is.
+                {% endcomment %}
                 <div class="panel panel-mint panel-outlined course-register-panel">
-                  <h3>You are registered</h3>
-                  <p>Watch your inbox for the schedule, and start on the modules whenever you like.</p>
+                  {% if application_status == "approved" %}
+                    <h3>Your application is accepted</h3>
+                    <p>You're not enrolled yet: your first homework or project submission enrolls you in this cohort.</p>
+                  {% elif application_status == "pending" %}
+                    <h3>Application pending review</h3>
+                    <p>Your application is under review. You can read the course materials while you wait.</p>
+                  {% elif application_status == "rejected" %}
+                    <h3>Application not accepted</h3>
+                    <p>You can still read the course materials.</p>
+                  {% else %}
+                    <h3>You are registered</h3>
+                    <p>Watch your inbox for the schedule, and start on the modules whenever you like.</p>
+                  {% endif %}
                 </div>
               {% endif %}
               {% comment %}

@@ -12,14 +12,21 @@
   these rows keep in view at the right edge.  A course the member can invite
   to adds one more quiet line, a "Copy your invite link" control raised above
   the row's overlay (courses/services/invite_links.py).
+
+  Applications (courses/services/member_home.py course_applications): an
+  application under review or not accepted is not a course the member is in,
+  so it is never a course row; it follows them as its own "Applications"
+  group, each row naming its state in a status pill and linking to the
+  course page that explains it.  An approved application is a course row.
 {% endcomment %}
-{% if your_courses_cards %}
+{% if your_courses_cards or course_applications %}
   <section class="member-home-section" aria-labelledby="your-courses-heading">
     <div class="band-head">
       <div>
         <h2 id="your-courses-heading">Your courses</h2>
       </div>
     </div>
+    {% if your_courses_cards %}
     <div class="row-list your-course-list">
       {% for card in your_courses_cards %}
         <article class="list-row your-course-row interactive-card interactive-lift stretched-card-link">
@@ -61,6 +68,29 @@
         </article>
       {% endfor %}
     </div>
+    {% endif %}
+    {% if course_applications %}
+      <h3 class="your-application-heading" id="your-applications-heading">Applications</h3>
+      <div class="row-list your-application-list" aria-labelledby="your-applications-heading">
+        {% for application in course_applications %}
+          <article class="list-row your-application-row interactive-card interactive-lift stretched-card-link" data-course-application="{{ application.status }}">
+            <div class="your-course-body">
+              <h4>
+                <a class="course-link" href="{{ application.url }}">{{ application.title }}</a>
+              </h4>
+              <p class="mono-note">
+                <span class="status-pill{% if application.status == "pending" %} status-pill-wait{% endif %}">{{ application.status_label }}</span>
+                {% if application.status == "pending" %}
+                  {{ application.cohort_label }} · Not enrolled yet. We'll email you the decision.
+                {% else %}
+                  {{ application.cohort_label }} · The course materials stay open to read.
+                {% endif %}
+              </p>
+            </div>
+          </article>
+        {% endfor %}
+      </div>
+    {% endif %}
   </section>
   <script src="{% static 'courses/invite_link.js' %}" defer></script>
 {% endif %}
