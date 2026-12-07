@@ -36,6 +36,8 @@ from core.middleware import (
 
 _PUBLIC_HTML_CLASSES = frozenset({EDITORIAL_DETAIL, PUBLIC_HUB_FEED, PUBLIC_CATALOG_DETAIL})
 _EDGE_TTL_SECONDS = 60
+_STALE_WHILE_REVALIDATE_SECONDS = 300
+_STALE_IF_ERROR_SECONDS = 86400
 
 
 def _matched_view(request):
@@ -120,7 +122,13 @@ def _enable_public_edge_cache(request, response, view):
     if public_html or public_image:
         if "max-age" not in directives:
             patch_cache_control(response, max_age=0)
-        patch_cache_control(response, public=True, s_maxage=_EDGE_TTL_SECONDS)
+        patch_cache_control(
+            response,
+            public=True,
+            s_maxage=_EDGE_TTL_SECONDS,
+            stale_while_revalidate=_STALE_WHILE_REVALIDATE_SECONDS,
+            stale_if_error=_STALE_IF_ERROR_SECONDS,
+        )
         # Standard downstream caches also need to separate authenticated
         # viewers. CloudFront does so before lookup in its viewer policy.
         patch_vary_headers(response, ("Cookie", "Authorization"))
