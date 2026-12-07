@@ -163,16 +163,21 @@ class DataOpsCardCreateTests(TestCase):
         b = self._post(self.service, self._body())
         self.assertEqual((a.status_code, b.status_code), (201, 201))
         self.assertNotEqual(a.json()["event"]["id"], b.json()["event"]["id"])
-        missing = self._post(
+        # No uploaded picture is needed: the event's picture is its HTML/CSS event-art.
+        without = self._post(
             self.service, {k: v for k, v in self._body().items() if k != "picture"}
         )
-        self.assertEqual(missing.status_code, 400)
+        self.assertEqual(without.status_code, 201, without.content)
+        self.assertEqual(without.json()["event"]["banner_url"], "")
 
-    def test_new_card_still_requires_picture(self) -> None:
+    def test_new_card_needs_no_picture_and_replays(self) -> None:
         body = self._body(dataops_card_id=str(uuid.uuid4()))
         del body["picture"]
-        self.assertEqual(self._post(self.service, body).status_code, 400)
-        self.assertEqual(self._count(), self.base)
+        first = self._post(self.service, body)
+        self.assertEqual(first.status_code, 201, first.content)
+        again = self._post(self.service, body)
+        self.assertEqual(again.json()["event"]["id"], first.json()["event"]["id"])
+        self.assertEqual(self._count(), (self.base[0] + 1, self.base[1] + 1))
 
     def test_invalid_ids_rejected(self) -> None:
         for bad in [

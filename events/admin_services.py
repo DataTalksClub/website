@@ -70,7 +70,7 @@ from .pictures import (
     EventPictureInvalid,
     EventPictureRequired,
 )
-from .publication import PICTURE, EventNotPublishable, completeness_gaps, require_publishable
+from .publication import EventNotPublishable, completeness_gaps, require_publishable
 from .sponsors import UnknownEventSponsor, set_event_sponsors, sponsor_entries
 
 DEFAULT_REMINDER_INTERVALS: tuple[str, ...] = ("24h", "20m")
@@ -617,7 +617,7 @@ def create_event(
     key = (payload or {}).get("_dataops_card_key")
     if not isinstance(key, DataOpsCardKey):
         return _create_event(payload, context=context)
-    # Replay returns the current event before any other requirement (picture).
+    # Replay returns the current event before any other requirement.
     replay = _existing_card_event(key)
     if replay is not None:
         return replay
@@ -726,9 +726,10 @@ def _create_event(
             "description is required: every event needs a description.",
             code="event_description_required",
         )
-    # ... and a picture, written in the same transaction as the event
-    # (events.pictures): inline base64, or an upload staged in chunks first.
-    picture = _picture_from_payload(data.get("picture"))
+    # An uploaded banner is optional (the event's picture is its HTML/CSS
+    # event-art); when sent it is written in the same transaction as the
+    # event (events.pictures): inline base64, or an upload staged in chunks.
+    picture = _picture_from_payload(data["picture"]) if data.get("picture") is not None else None
 
     reminders_enabled, reminder_intervals = _normalize_reminder_intervals(
         data.get("reminder_intervals")
@@ -797,12 +798,8 @@ def update_event(
     event = _resolve_event(target)
     if data.get("publish") is False and is_published(event):
         return _unpublish_event(event, data, context=context)
-    # An edit may carry the picture (as create does).  That is how a legacy
-    # event missing both its description and its picture becomes complete:
-    # neither can be saved alone, so both are committed in this transaction.
-    picture = _picture_from_payload(data["picture"]) if "picture" in data else None
-    if picture is None:
-        _require_picture_config(event)
+    # An edit may carry an uploaded banner (as create does); it is optional.
+    picture = _picture_from_payload(data["picture"]) if data.get("picture") is not None else None
     before = _audit_snapshot(event)
 
     event_type, season, episode = decode_event_tags(event.tags)
@@ -904,7 +901,7 @@ def update_event(
         _apply_sponsors(event, data["sponsors"])
     _apply_cohort(event, data)
 
-    config = _require_picture_config(event)
+    config = _operator_config(event)
     if "reminder_intervals" in data:
         enabled, intervals = _normalize_reminder_intervals(data["reminder_intervals"])
         config.reminders_enabled = enabled
@@ -938,8 +935,8 @@ def _unpublish_event(
     """Take a published event off the public site: ``publish: false`` archives it.
 
     Works on a past event and on one that is missing its description, type or
-    picture (legacy rows): an archived event is exempt from the completeness
-    rule, so the takedown never needs a picture first.  Nothing is mailed --
+    speakers (legacy rows): an archived event is exempt from the completeness
+    rule, so the takedown never needs them first.  Nothing is mailed --
     unlike :func:`cancel_event_action`, registrants are not notified.
     """
 
@@ -1039,7 +1036,7 @@ def _validated_picture(raw_bytes: bytes, content_type: str) -> EventPicture:
         return EventPicture.from_bytes(raw_bytes, content_type)
     except EventPictureRequired as exc:
         raise EventAdminError(
-            "A picture is required: an event cannot be left without one.",
+            "The picture upload is empty: send a PNG, JPEG or WebP image.",
             code=PICTURE_REQUIRED,
         ) from exc
     except EventPictureInvalid as exc:
@@ -1047,17 +1044,17 @@ def _validated_picture(raw_bytes: bytes, content_type: str) -> EventPicture:
 
 
 def _save_event_banner_bytes(event: Event, raw_bytes: bytes, content_type: str) -> dict[str, Any]:
-    """Replace the event's picture.  It can be replaced, never cleared."""
+    """Upload or replace the event's optional banner."""
 
     picture = _validated_picture(raw_bytes, content_type)
     # The database refuses to commit an event missing a type, speaker or
-    # description (the picture is what this call adds); say so up front rather
-    # than failing the commit with an opaque database_integrity_error.
-    other_gaps = [gap for gap in completeness_gaps(event) if gap != PICTURE]
-    if other_gaps and event.status != ARCHIVED:
+    # description; say so up front rather than failing the commit with an
+    # opaque database_integrity_error.
+    gaps = list(completeness_gaps(event))
+    if gaps and event.status != ARCHIVED:
         raise EventAdminError(
-            "This event cannot be saved with a picture yet: it is also missing "
-            f"{', '.join(other_gaps)}. Send them with the picture in one edit "
+            "This event cannot be saved with a picture yet: it is missing "
+            f"{', '.join(gaps)}. Send them with the picture in one edit "
             "(dtc events update --picture FILE ...), or unpublish it "
             "(dtc events update --no-publish).",
             status=409,
@@ -1080,7 +1077,7 @@ def _store_event_picture(event: Event, picture: EventPicture) -> EventOperatorCo
     object_key, sha256_hex, size_bytes = store_event_banner_object(event, picture)
     config = _get_config(event)
     if config is None:
-        # An event written before the picture rule: this write gives it one.
+        # An event written without an operator config row: this write adds one.
         config = EventOperatorConfig(event=event)
     config.banner_object_key = object_key
     config.banner_sha256 = sha256_hex
@@ -1261,13 +1258,18 @@ def stage_event_picture_chunk(
 
 
 def _picture_from_payload(raw: Any) -> EventPicture:
-    """A create or update picture: ``{"image_base64", "content_type"}`` or ``{"upload_id"}``."""
+    """A create or update picture: ``{"image_base64", "content_type"}`` or ``{"upload_id"}``.
+
+    The picture is optional; a caller that sends the ``picture`` key must send
+    an image in it.
+    """
 
     if not isinstance(raw, Mapping) or not raw:
         raise EventAdminError(
-            "picture is required: every event needs a picture. Send "
-            '"picture": {"image_base64": ..., "content_type": ...} or the upload_id '
-            "of a picture staged in chunks.",
+            "picture, when sent, must be "
+            '{"image_base64": ..., "content_type": ...} or the upload_id '
+            "of a picture staged in chunks. Omit it to create the event without "
+            "an uploaded banner (its picture is drawn from its type, speakers and date).",
             code=PICTURE_REQUIRED,
         )
     if raw.get("upload_id") is not None:
@@ -1303,17 +1305,16 @@ def _consume_staged_picture(raw: Any) -> None:
         _chunks_for(None, uuid.UUID(str(raw["upload_id"]))).delete()
 
 
-def _require_picture_config(event: Event) -> EventOperatorConfig:
-    """The event's picture row; an event without a picture cannot be edited until it has one."""
+def _operator_config(event: Event) -> EventOperatorConfig:
+    """The event's operator config row, created with defaults when it is missing.
+
+    An uploaded banner is optional, so a row without one -- or no row at all --
+    does not block any edit.
+    """
 
     config = _get_config(event)
-    if config is None or not config.banner_object_key:
-        raise EventAdminError(
-            "This event has no picture. Upload one first "
-            "(dtc events upload-banner, or POST .../banner); no other edit is accepted until then.",
-            status=409,
-            code=PICTURE_REQUIRED,
-        )
+    if config is None:
+        config, _created = EventOperatorConfig.objects.get_or_create(event=event)
     return config
 
 
@@ -1339,7 +1340,7 @@ def upload_event_banner(
     encoded = data.get("image_base64")
     if not isinstance(encoded, str) or not encoded.strip():
         raise EventAdminError(
-            "image_base64 is required: a picture can be replaced, never cleared.",
+            "image_base64 is required: send the banner image to upload.",
             code=PICTURE_REQUIRED,
         )
     try:
@@ -1512,7 +1513,7 @@ def manage_event_reminders(
     if target is None:
         raise EventAdminError("event_id is required.")
     event = _resolve_event(target)
-    config = _require_picture_config(event)
+    config = _operator_config(event)
     if "reminder_intervals" in data:
         enabled, intervals = _normalize_reminder_intervals(data["reminder_intervals"])
         config.reminders_enabled = enabled

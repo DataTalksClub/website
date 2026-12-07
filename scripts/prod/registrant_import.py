@@ -206,8 +206,9 @@ def create_provider_event_identity(
 ) -> Event:
     """Mint an Event identity for one provider event, using the shared allocator.
 
-    The event is created with its ``description`` and ``picture``
-    (:class:`events.pictures.EventPicture`); without either nothing is written.
+    The event is created with its ``description`` (without one nothing is
+    written) and, when given, its optional uploaded ``picture``
+    (:class:`events.pictures.EventPicture`).
 
     A provider export names no type and no speakers, and no event may exist
     without them, so the caller supplies both from a reviewed source

@@ -189,6 +189,12 @@ class CreationServiceTests(TestCase):
         event = self._create()
         self.assertEqual(publication_gaps(event), ())
 
+    def test_no_uploaded_picture_is_needed(self) -> None:
+        # The event's picture is its HTML/CSS event-art (events.publication).
+        event = self._create(picture=None)
+        self.assertEqual(publication_gaps(event), ())
+        self.assertEqual(event.operator_config.banner_object_key, "")
+
     def test_no_type_or_no_speaker_writes_nothing(self) -> None:
         from events.identity import EventIdentityError
 
@@ -198,7 +204,6 @@ class CreationServiceTests(TestCase):
             ({"event_type": "  "}, "event_type_required"),
             ({"speakers": []}, "event_speakers_required"),
             ({"speakers": [("", "Nobody")]}, "event_speaker_key_blank"),
-            ({"picture": None}, "event_picture_required"),
             ({"description": "  "}, "event_description_required"),
         ):
             with self.subTest(code=code), self.assertRaises(EventIdentityError) as caught:

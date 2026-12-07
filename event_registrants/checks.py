@@ -1,11 +1,12 @@
 """Warn on every ``migrate``, test run and ``check --database`` while any event is incomplete.
 
-An event must have a type, a speaker, a description and a picture
-(:mod:`events.publication`).  Tagged ``database``: it runs wherever Django checks
-against the data -- ``migrate`` and the test runner do.  A warning, not an
-error, because ``migrate`` aborts on an error and production still holds
-incomplete events awaiting a backfill; ``manage.py check --database default
---fail-level WARNING`` turns it into a failing exit status.
+An event must have a type, a speaker and a description (:mod:`events.publication`;
+its picture is the HTML/CSS event-art, so no uploaded banner is required).
+Tagged ``database``: it runs wherever Django checks against the data --
+``migrate`` and the test runner do.  A warning, not an error, because
+``migrate`` aborts on an error and production still holds incomplete events
+awaiting a backfill; ``manage.py check --database default --fail-level
+WARNING`` turns it into a failing exit status.
 """
 
 from __future__ import annotations
@@ -33,8 +34,8 @@ def check_every_event_is_complete(app_configs: Any = None, **kwargs: Any) -> lis
     public_ids = ", ".join(str(row["public_id"] or f"id {row['id']}") for row in summary["events"])
     return [
         Warning(
-            f"{summary['incomplete']} event(s) lack a type, a speaker, a description or a "
-            f"picture ({missing}).",
+            f"{summary['incomplete']} event(s) lack a type, a speaker or a description "
+            f"({missing}).",
             hint=f"First public ids: {public_ids}. Fix them through the reviewed ingest or "
             "Studio; see events/publication.py.",
             id="dtc_events.W001",

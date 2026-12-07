@@ -110,72 +110,55 @@ def incomplete_published_events() -> list[dict[str, Any]]:
 
 
 # --------------------------------------------------------------------------
-# The full completeness rule: type, speakers, description and picture
+# The full completeness rule: type, speakers and description
 # --------------------------------------------------------------------------
 #
 # The owner's rule is wider than type and speakers: an event must also carry a
-# non-empty description and a picture (the banner in
-# ``event_registrants.EventOperatorConfig.banner_object_key``).
+# non-empty description.
 #
-# * ``create_event_identity`` refuses to create an event without a description
-#   or a picture and writes the picture in the same transaction (``events.pictures``);
-# * ``EventOperatorConfig`` refuses to clear or delete a picture, and an
-#   existing event without one cannot be saved (``event_registrants.signals``);
+# An event does *not* need a stored picture.  Its picture is the HTML/CSS
+# event-art (``templates/public/_event_art.html``), drawn on every request from
+# the event's type, speakers and date -- which this rule already requires -- so
+# every event that satisfies it has its picture.  An uploaded banner
+# (``event_registrants.EventOperatorConfig.banner_object_key``) stays optional:
+# it may be uploaded and replaced, but it is never displayed and never counted.
+#
+# * ``create_event_identity`` refuses to create an event without a type, a
+#   speaker or a description;
 # * ``event_registrants`` migration 0005 installs PostgreSQL constraint
-#   triggers (``DEFERRABLE INITIALLY DEFERRED``) that reject committing an event
-#   missing any of the four, and 0007 enables them;
+#   triggers (``DEFERRABLE INITIALLY DEFERRED``) that reject committing an
+#   event missing any part, 0007 enables them, and 0016 takes the picture out
+#   of them (``dtc_event_complete_picture`` is dropped);
 # * :func:`incomplete_events` reports every event, in any status, still missing
-#   any of the four (rows written before the rule) -- the ``dtc_events.W001``
-#   system check and ``/health/ready`` read it.
+#   any part (rows written before the rule) -- the ``dtc_events.W001`` system
+#   check and ``/health/ready`` read it.
 #
-# Keep the trigger SQL in migration 0005 and the Python rule below in step:
-# ``events/tests/test_event_completeness.py`` checks both.
+# Keep the trigger SQL (latest: migration 0016) and the Python rule below in
+# step: ``events/tests/test_event_completeness.py`` checks both.
 
 DESCRIPTION: str = "description"
-PICTURE: str = "picture"
-REQUIRED_PARTS: tuple[str, ...] = (TYPE, SPEAKERS, DESCRIPTION, PICTURE)
+REQUIRED_PARTS: tuple[str, ...] = (TYPE, SPEAKERS, DESCRIPTION)
 
 
 def completeness_gaps(event: Any) -> tuple[str, ...]:
-    """Which of type, speakers, description and picture the event is missing."""
+    """Which of type, speakers and description the event is missing."""
 
     if event.status == "archived":
         return ()
     gaps = list(publication_gaps(event))
     if not (event.description or "").strip():
         gaps.append(DESCRIPTION)
-    if not _has_picture(event):
-        gaps.append(PICTURE)
     return tuple(part for part in REQUIRED_PARTS if part in gaps)
 
 
-def _has_picture(event: Any) -> bool:
-    if event.pk is None:
-        return False
-    from event_registrants.models import EventOperatorConfig
-
-    return (
-        EventOperatorConfig.objects.filter(event_id=event.pk, banner_object_key__isnull=False)
-        .exclude(banner_object_key="")
-        .exists()
-    )
-
-
 def incomplete_events() -> list[dict[str, Any]]:
-    """Every event, in any status, missing a type, speaker, description or picture.
+    """Every event, in any status, missing a type, a speaker or a description.
 
     Identified by row id, public id, title and status only.
     """
 
     from community_base.events.models import Event
 
-    from event_registrants.models import EventOperatorConfig
-
-    with_picture = set(
-        EventOperatorConfig.objects.filter(banner_object_key__isnull=False)
-        .exclude(banner_object_key="")
-        .values_list("event_id", flat=True)
-    )
     with_speakers = set(
         Event.objects.filter(event_host_links__isnull=False).values_list("pk", flat=True)
     )
@@ -194,8 +177,6 @@ def incomplete_events() -> list[dict[str, Any]]:
             gaps.append(SPEAKERS)
         if not (row["description"] or "").strip():
             gaps.append(DESCRIPTION)
-        if row["pk"] not in with_picture:
-            gaps.append(PICTURE)
         if gaps:
             incomplete.append(
                 {

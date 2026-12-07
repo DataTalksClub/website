@@ -9,7 +9,6 @@ identity row that label names both before and after the swap.
 from __future__ import annotations
 
 import uuid
-from typing import Any
 
 from django.conf import settings
 from django.db import models
@@ -286,11 +285,13 @@ class EventRegistrantImportProgress(models.Model):
 
 
 class EventOperatorConfig(models.Model):
-    """Site-side operator configuration and uploaded banner for an ``events.Event``.
+    """Site-side operator configuration and optional uploaded banner for an ``events.Event``.
 
     Extends ``community_base.events.Event`` without modifying the shared package
     schema: per-event reminder intervals, sponsor-sharing / company-collection
-    flags, and operator-uploaded 1000x1000 banner bytes.
+    flags, and an optional operator-uploaded 1000x1000 banner (stored in S3).
+    The banner is not part of the completeness rule: the event's picture is the
+    HTML/CSS event-art (``events.publication``), so a row may have no banner.
     """
 
     event = models.OneToOneField(
@@ -321,30 +322,6 @@ class EventOperatorConfig(models.Model):
 
     def __str__(self) -> str:
         return f"event-operator-config:{self.event_id}"
-
-    def save(self, *args: Any, **kwargs: Any) -> None:
-        """Refuse a row without picture bytes: a picture is replaced, never cleared.
-
-        The row is created together with the event
-        (:func:`events.identity.create_event_identity`), so a row without a
-        picture would be an event without one (``events.pictures``).
-        """
-
-        from events.pictures import EventPictureRequired, has_picture_key
-
-        update_fields = kwargs.get("update_fields")
-        if (update_fields is None or "banner_object_key" in update_fields) and not has_picture_key(
-            self.banner_object_key
-        ):
-            raise EventPictureRequired()
-        super().save(*args, **kwargs)
-
-    def delete(self, *args: Any, **kwargs: Any) -> tuple[int, dict[str, int]]:
-        """Refuse: the row holds the event's picture.  Deleting the event cascades."""
-
-        from events.pictures import EventPictureRequired
-
-        raise EventPictureRequired()
 
 
 class EventSponsor(models.Model):

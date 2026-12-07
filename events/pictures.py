@@ -1,21 +1,17 @@
-"""The event picture: every event has one from the moment it exists.
+"""The optional uploaded event banner.
 
-The owner's rule: it must not be possible to have an event without a picture.
-The picture is the 1000x1000 banner stored in
-``event_registrants.EventOperatorConfig.banner_object_key`` (stored in S3).  It is enforced where
-events are written:
+An event's picture is the HTML/CSS event-art (``templates/public/_event_art.html``),
+drawn on every request from its type, speakers and date; that is what every
+event page and card shows, and it is why ``events.publication`` does not count
+a stored banner as part of a complete event.
 
-* :func:`events.identity.create_event_identity` -- the only creation path --
-  takes an :class:`EventPicture` and writes it in the same transaction as the
-  event row, or refuses (``event_picture_required``);
-* ``EventOperatorConfig.save()`` refuses an empty picture and
-  ``EventOperatorConfig.delete()`` refuses to drop one, so a picture can be
-  replaced but never cleared;
-* a ``pre_save`` receiver on ``Event`` refuses to save an existing event that
-  has no picture (``event_registrants.signals``) -- the model-level rule that
-  holds on SQLite too;
-* on PostgreSQL the deferred constraint triggers from ``event_registrants``
-  migration 0005, enabled by 0006, refuse the commit.
+An operator may still upload a 1000x1000 banner, stored in S3 and recorded in
+``event_registrants.EventOperatorConfig.banner_object_key``: with the create
+call (:func:`events.identity.create_event_identity` takes an optional
+:class:`EventPicture`), with an edit, or through the banner upload endpoint.
+Uploaded bytes are validated here; an empty upload is refused
+(``event_picture_required`` -- an upload must carry an image), an unknown or
+oversized one too (``event_picture_invalid``).
 
 This module is pure Python (no model imports) so the model layer can use it.
 """
@@ -39,7 +35,7 @@ PICTURE_INVALID = "event_picture_invalid"
 
 
 class EventPictureRequired(ValueError):
-    """A write would leave an event without a picture."""
+    """A picture upload carried no image bytes."""
 
     code = PICTURE_REQUIRED
 

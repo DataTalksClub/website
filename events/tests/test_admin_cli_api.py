@@ -428,7 +428,7 @@ class EventAdminAPITests(TestCase):
         self.assertEqual(single.status_code, 200, single.content)
         self.assertEqual(single.json()["size_bytes"], len(single_bytes))
 
-    def test_create_requires_a_picture_and_accepts_one_staged_in_chunks(self) -> None:
+    def test_create_needs_no_picture_and_accepts_one_staged_in_chunks(self) -> None:
         import uuid
 
         self.client.post(
@@ -446,14 +446,15 @@ class EventAdminAPITests(TestCase):
             "start_datetime": start.isoformat(),
             "publish": True,
         }
-        refused = self.client.post(
+        # The event's picture is its HTML/CSS event-art: no uploaded banner needed.
+        without = self.client.post(
             "/api/v1/admin/events",
-            data=json.dumps(body),
+            data=json.dumps({**body, "title": "Picture Rule Event Without Banner"}),
             content_type="application/json",
             headers=self.auth_headers,
         )
-        self.assertEqual(refused.status_code, 400, refused.content)
-        self.assertEqual(refused.json()["error"]["code"], "event_picture_required")
+        self.assertEqual(without.status_code, 201, without.content)
+        self.assertEqual(without.json()["event"]["banner_url"], "")
 
         # 140 KB in 35 chunks: more than the write rate limit and the 64 KB JSON cap.
         payload_bytes = TINY_PNG + (b"\x01\x02\x03\x04" * 35_000)
@@ -577,7 +578,7 @@ class EventAdminAPITests(TestCase):
         self.assertIn("RuntimeError", resp3.json()["error"]["message"])
         self.assertIn("allocator boom", resp3.json()["error"]["message"])
 
-    def test_legacy_event_missing_description_and_picture_repairs_via_combined_patch(self) -> None:
+    def test_legacy_event_missing_description_and_picture_repairs_without_a_picture(self) -> None:
         from community_base.events.models import Event
 
         from event_registrants.models import EventOperatorConfig
@@ -604,16 +605,6 @@ class EventAdminAPITests(TestCase):
         EventOperatorConfig.objects.filter(event=event).delete()
         event.refresh_from_db()
 
-        # Description-only PATCH is refused with event_picture_required.
-        desc_only = self.client.patch(
-            f"/api/v1/admin/events/{event.content_id}",
-            data=json.dumps({"description": "Full event description."}),
-            content_type="application/json",
-            headers=self.auth_headers,
-        )
-        self.assertEqual(desc_only.status_code, 409, desc_only.content)
-        self.assertEqual(desc_only.json()["error"]["code"], "event_picture_required")
-
         # Banner-only upload is refused with event_incomplete (missing description).
         banner_only = self.client.post(
             f"/api/v1/admin/events/{event.content_id}/banner",
@@ -629,6 +620,21 @@ class EventAdminAPITests(TestCase):
         self.assertEqual(banner_only.status_code, 409, banner_only.content)
         self.assertEqual(banner_only.json()["error"]["code"], "event_incomplete")
 
+        # A description-only PATCH completes it: no uploaded picture is required.
+        desc_only = self.client.patch(
+            f"/api/v1/admin/events/{event.content_id}",
+            data=json.dumps({"description": "Full event description."}),
+            content_type="application/json",
+            headers=self.auth_headers,
+        )
+        self.assertEqual(desc_only.status_code, 200, desc_only.content)
+        self.assertEqual(desc_only.json()["event"]["banner_url"], "")
+        event.refresh_from_db()
+        from events.publication import completeness_gaps
+
+        self.assertEqual(completeness_gaps(event), ())
+
+        # Uploading a picture stays optional and supported:
         # Stage picture chunks, then send combined PATCH with description + picture.upload_id.
         upload_id = str(uuid.uuid4())
         staged = self.client.post(

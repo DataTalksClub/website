@@ -201,7 +201,7 @@ def _create_event_identity_atomic(
     fields: dict[str, Any] | None = None,
     provision_qna: bool = True,
     description: str,
-    picture: EventPicture,
+    picture: EventPicture | None,
     operator_config: Mapping[str, Any] | None = None,
 ) -> Event:
     start = starts_at if starts_at is not None else DEFAULT_STARTS_AT
@@ -247,12 +247,12 @@ def _create_event_identity_atomic(
         attributes["description"] = description
         event = Event(**attributes)
         # The row must exist before either allocator service will take it: both
-        # lock and reload by primary key.  Its picture and speakers are written
-        # in this same transaction, so no committed state ever holds an event
-        # without them.  The picture goes first: every later save of the row
-        # requires it (``event_registrants.signals``).
+        # lock and reload by primary key.  Its operator config (with the
+        # optional uploaded banner) and its speakers are written in this same
+        # transaction, so no committed state ever holds an event without
+        # speakers.
         event.save()
-        _attach_picture(event, picture, operator_config)
+        _attach_operator_config(event, picture, operator_config)
         _attach_speakers(event, speakers)
         if public_id is None:
             allocated = allocate_public_id(event)
@@ -309,16 +309,18 @@ def create_event_identity(
 ) -> Event:
     """Create one event -- the only way an ``Event`` row comes into existence.
 
-    Every event has a type, at least one speaker, a description and a picture
-    from the moment it exists: ``event_type`` must be non-empty, ``speakers``
-    must name at least one person, ``description`` (or ``fields["description"]``)
-    must be non-blank and ``picture`` must be an :class:`events.pictures.EventPicture`,
-    or nothing is written (``EventIdentityError`` with ``event_type_required``,
-    ``event_speakers_required``, ``event_description_required`` or
-    ``event_picture_required``).  The row, its picture
-    (``event_registrants.EventOperatorConfig``, with any other
-    ``operator_config`` columns) and its ``EventHost`` links are written in one
-    transaction.  A speaker is either a
+    Every event has a type, at least one speaker and a description from the
+    moment it exists: ``event_type`` must be non-empty, ``speakers`` must name
+    at least one person and ``description`` (or ``fields["description"]``) must
+    be non-blank, or nothing is written (``EventIdentityError`` with
+    ``event_type_required``, ``event_speakers_required`` or
+    ``event_description_required``).  Its picture is the HTML/CSS event-art
+    drawn from those parts (``templates/public/_event_art.html``), so
+    ``picture`` -- an :class:`events.pictures.EventPicture` to store as the
+    uploaded banner -- is optional.  The row, its
+    ``event_registrants.EventOperatorConfig`` (the banner when given, with any
+    other ``operator_config`` columns) and its ``EventHost`` links are written
+    in one transaction.  A speaker is either a
     ``Host`` row or a ``(key, name)`` pair resolved to the host with that slug,
     minted on first use.  ``scripts/tests/test_event_creation_paths.py`` fails
     on any other code that constructs an ``Event``.
@@ -340,8 +342,8 @@ def create_event_identity(
         description = str((fields or {}).get("description") or "")
     if not description.strip():
         raise EventIdentityError("event_description_required")
-    if not isinstance(picture, EventPicture) or not picture.data:
-        raise EventIdentityError("event_picture_required")
+    if picture is not None and (not isinstance(picture, EventPicture) or not picture.data):
+        raise EventIdentityError("event_picture_invalid")
     if source_key is not None and (not source_repository or source_revision is None):
         raise EventIdentityError("source_identity_incomplete")
     for attempt in range(_PUBLIC_ID_ALLOCATION_ATTEMPTS):
@@ -376,24 +378,26 @@ def create_event_identity(
     raise AssertionError("public ID allocation retry loop exhausted without returning")
 
 
-def _attach_picture(
-    event: Event, picture: EventPicture, operator_config: Mapping[str, Any] | None
+def _attach_operator_config(
+    event: Event, picture: EventPicture | None, operator_config: Mapping[str, Any] | None
 ) -> None:
-    """Write the event's picture object to the media store and record its key."""
+    """Write the event's operator config, with its uploaded banner when one is given."""
 
     from event_registrants.models import EventOperatorConfig
-    from events.pictures import store_event_banner_object
 
-    object_key, sha256_hex, size_bytes = store_event_banner_object(event, picture)
-    EventOperatorConfig.objects.create(
-        event=event,
-        banner_object_key=object_key,
-        banner_sha256=sha256_hex,
-        banner_size_bytes=size_bytes,
-        banner_content_type=picture.content_type,
-        banner_updated_at=timezone.now(),
-        **dict(operator_config or {}),
-    )
+    banner: dict[str, Any] = {}
+    if picture is not None:
+        from events.pictures import store_event_banner_object
+
+        object_key, sha256_hex, size_bytes = store_event_banner_object(event, picture)
+        banner = {
+            "banner_object_key": object_key,
+            "banner_sha256": sha256_hex,
+            "banner_size_bytes": size_bytes,
+            "banner_content_type": picture.content_type,
+            "banner_updated_at": timezone.now(),
+        }
+    EventOperatorConfig.objects.create(event=event, **banner, **dict(operator_config or {}))
 
 
 def require_event_type(event_type: str | None) -> str:

@@ -148,7 +148,7 @@ def _touch(event: Event) -> None:
     The event row itself is not written: the public records' cache stamp
     reads the ``EventCohort`` rows directly (``events.queries``), and an
     untouched event row never trips the completeness triggers on a legacy
-    event that is still missing a description or picture.
+    event that is still missing a description.
     """
 
     event._state.fields_cache.pop("cohort_link", None)

@@ -309,9 +309,9 @@ def _plan(
 
     # Operator config (reminders, sponsor flags, uploaded banner).
     operator_config = "none"
-    # Every event now has a picture (events.pictures), so both normally hold a
-    # config: the kept event keeps its own, and only a kept event written
-    # before the picture rule takes the duplicate's picture.
+    # Every event is created with a config row, so both normally hold one: the
+    # kept event keeps its own, and only a kept event without an uploaded
+    # banner takes the duplicate's (optional) banner.
     duplicate_config = EventOperatorConfig.objects.filter(event=duplicate).first()
     keep_config = EventOperatorConfig.objects.filter(event=keep).first()
     if duplicate_config is not None:

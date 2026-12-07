@@ -375,12 +375,13 @@ def discover_new_provider_events(
 ) -> dict[str, Any]:
     """Create identities for provider events this database has never tracked.
 
-    An event is also created with its description and picture
-    (:mod:`events.pictures`).  The picture is looked up in ``pictures``
+    An event is also created with its description; a provider export carries
+    no reviewed description, so ``metadata`` must supply one.  An event missing
+    it is reported under ``pending_events`` and nothing is created.  An
+    uploaded picture is optional (the event's picture is its HTML/CSS
+    event-art): one found in ``pictures``
     (:class:`scripts.prod.event_pictures.EventPictureDirectory`) by the
-    provider's event id; a provider export carries no reviewed description, so
-    ``metadata`` must supply one too.  An event missing either is reported
-    under ``pending_events`` and nothing is created.
+    provider's event id is stored as its banner.
 
     No event may exist without a type and a speaker
     (:func:`events.identity.create_event_identity`), and a provider export names
@@ -528,15 +529,14 @@ def discover_new_provider_events(
             entry["existing_event_dates_with_this_title"] = list(match.other_dates_with_this_title)
         described = metadata.lookup(item) if metadata is not None else None
         picture = picture_source.lookup(item.external_event_identifier)
-        if described is not None and (picture is None or not described.description.strip()):
+        if described is not None and not described.description.strip():
             pending.append(
                 {
                     **entry,
                     "external_event_identifier": item.external_event_identifier,
                     "reason": (
-                        "New, but it has no picture in the event-pictures directory "
-                        "or no reviewed description, and no event may exist without "
-                        "them. Nothing was created."
+                        "New, but it has no reviewed description, and no event may "
+                        "exist without one. Nothing was created."
                     ),
                 }
             )
@@ -868,12 +868,13 @@ def _luma_url_key(value: Any) -> str | None:
 #
 # * A matched event is never rewritten from the file.  It is rescheduled when
 #   the file moved it to another day, and its *empty* description, recording,
-#   type and speakers and its missing picture are filled; everything a person
-#   has since edited wins.
-# * An entry matching nothing is created -- with its type, speakers,
-#   description and picture, or not at all (``events.identity``).  The file
-#   rarely carries a description, so ``--event-descriptions`` supplies
-#   ``<source key>.md``; ``--event-pictures`` supplies ``<source key>.png``.
+#   type and speakers and its missing optional banner are filled; everything a
+#   person has since edited wins.
+# * An entry matching nothing is created -- with its type, speakers and
+#   description, or not at all (``events.identity``).  The file rarely
+#   carries a description, so ``--event-descriptions`` supplies
+#   ``<source key>.md``; ``--event-pictures`` optionally supplies a banner as
+#   ``<source key>.png`` (the event's picture is its HTML/CSS event-art).
 # * People register only on this site: the entry's ``link`` (Luma, Eventbrite,
 #   the retired Academy sessions page) is never written anywhere.
 
@@ -1100,9 +1101,11 @@ def _apply_legacy_event_changes(event: Any, changes: dict[str, Any], context: An
 
     fields = {name: value for name, value in changes.items() if name != "picture"}
     picture = changes.get("picture")
+    # The fill-only fields first: the optional banner upload is refused while
+    # the event still lacks a type, a speaker or a description.
+    if fields:
+        update_event(fields, event_id=str(event.content_id), context=context)
     if picture is not None:
-        # First: an event written before every event had a picture accepts no
-        # other edit until it has one.
         upload_event_banner(
             {
                 "image_base64": base64.b64encode(picture.data).decode("ascii"),
@@ -1110,8 +1113,6 @@ def _apply_legacy_event_changes(event: Any, changes: dict[str, Any], context: An
             },
             event_id=str(event.content_id),
         )
-    if fields:
-        update_event(fields, event_id=str(event.content_id), context=context)
 
 
 def _create_legacy_event(
@@ -1243,7 +1244,6 @@ def import_legacy_events_yaml(
                             ("type", entry.event_type),
                             ("speakers", entry.speakers),
                             ("description", description),
-                            ("picture", picture),
                         )
                         if not present
                     ]

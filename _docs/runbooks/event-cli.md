@@ -140,9 +140,13 @@ command and verify the image on the public page.
 
 For an existing event whose image needs an explicit replacement, the CLI
 supports `dtc events upload-banner <event> --file <file>` (1000x1000 PNG, JPEG,
-or WebP, up to 5 MB). Some historical events lack a picture or a description.
-When both are missing, supply them together in one `dtc events update` call
-using `--description-file` and `--picture`.
+or WebP, up to 5 MB). The stored picture is optional: an event is complete with
+a type, at least one speaker and a description (`events/publication.py`), because
+its on-site picture is the HTML/CSS event-art below. Since `event_registrants`
+migration 0016 neither the API, Studio, the model layer nor the PostgreSQL
+completeness triggers refuse an event without a stored picture, and
+`/health/ready` (`event_completeness`) and `dtc_events.W001` never report a
+missing one. Do not backfill uploaded pictures to "complete" events.
 
 **On the site the stored picture is not shown.** Every event card (the `/events`
 timeline, the event page, the homepage band) and every podcast episode card draws

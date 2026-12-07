@@ -231,11 +231,12 @@ def import_identity_manifest(
     applies next).  A manifest entry the database lacks and the content does
     not describe with a type and a speaker refuses the whole import.
 
-    A new row is also created with its description (the content record's) and
-    its picture, looked up in ``pictures``
-    (:class:`scripts.prod.event_pictures.EventPictureDirectory`) by the
-    event's UUID or public id; a missing one refuses the whole import
-    (``event_description_required`` / ``event_picture_required``).
+    A new row is also created with its description (the content record's); a
+    missing one refuses the whole import (``event_description_required``).  An
+    uploaded picture is optional (the event's picture is its HTML/CSS
+    event-art): one found in ``pictures``
+    (:class:`scripts.prod.event_pictures.EventPictureDirectory`) by the event's
+    UUID or public id is stored as its banner, and none is fine.
     """
 
     from scripts.prod.event_pictures import EventPictureDirectory
@@ -293,10 +294,7 @@ def import_identity_manifest(
                 raise EventIdentityError("event_type_or_speakers_missing")
             if not (record.description_text or "").strip():
                 raise EventIdentityError("event_description_required")
-            picture = picture_source.lookup(item.id, item.public_id)
-            if picture is None:
-                raise EventIdentityError("event_picture_required")
-            new_pictures[item.id] = picture
+            new_pictures[item.id] = picture_source.lookup(item.id, item.public_id)
             created += 1
         elif (
             by_id.title != item.title

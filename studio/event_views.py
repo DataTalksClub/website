@@ -42,7 +42,7 @@ def _run(
     except EventAdminError as exc:
         return JsonResponse({"error": {"code": exc.code, "message": str(exc)}}, status=exc.status)
     except EventPictureRequired as exc:
-        message = "An event cannot be left without a picture; upload one first."
+        message = "The picture upload is empty: send a PNG, JPEG or WebP image."
         return JsonResponse({"error": {"code": exc.code, "message": message}}, status=409)
     return JsonResponse(result, status=status)
 
@@ -54,10 +54,10 @@ def event_list(request: Any) -> JsonResponse:
 
 @capability_required("events.manage.create")
 def event_create(request: Any) -> JsonResponse:
-    """Create an event.  The picture is required.
+    """Create an event.  The uploaded picture (banner) is optional.
 
-    A JSON body carries ``"picture": {"image_base64", "content_type"}``; a
-    multipart form carries the required ``picture`` file field (and
+    A JSON body may carry ``"picture": {"image_base64", "content_type"}``; a
+    multipart form may carry a ``picture`` file field (and
     ``speakers`` as repeated fields or one comma-separated value).
     """
     payload = _payload(request)

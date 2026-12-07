@@ -43,7 +43,7 @@ def _invoke(
         raise APIError(exc.status, exc.code, str(exc)) from exc
     except EventPictureRequired as exc:
         raise APIError(
-            409, exc.code, "An event cannot be left without a picture; upload one first."
+            409, exc.code, "The picture upload is empty: send a PNG, JPEG or WebP image."
         ) from exc
     return JsonResponse(result, status=status)
 
