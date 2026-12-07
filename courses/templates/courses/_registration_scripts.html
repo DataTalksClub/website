@@ -111,13 +111,29 @@
           }
           return control.validationMessage || "Please check this value.";
         }
+        /* Where the message goes: under the field, exactly where the server
+           puts its error.  A checkbox's message goes after its whole
+           .checkbox-row (a 1.5rem + text grid), never inside it, or it lands
+           in the 24px box column as a column of letters. */
         function anchorFor(control) {
-          return control.closest(".checkbox-row") || control.closest("[data-registration-field]") || control.parentElement;
+          var row = control.closest(".checkbox-row");
+          if (row) return row.parentElement;
+          return control.closest("[data-registration-field]") || control.parentElement;
+        }
+        function errorIdFor(control) {
+          return (control.id || control.name) + "-client-error";
         }
         function clearError(control) {
           var anchor = anchorFor(control);
-          var stale = anchor.querySelector("[data-client-error]");
-          if (stale) stale.remove();
+          var errorId = errorIdFor(control);
+          anchor.querySelectorAll("[data-client-error]").forEach(function (stale) {
+            if (stale.id === errorId) stale.remove();
+          });
+          var describedBy = (control.getAttribute("aria-describedby") || "").split(" ").filter(function (id) {
+            return id && id !== errorId;
+          });
+          if (describedBy.length) control.setAttribute("aria-describedby", describedBy.join(" "));
+          else control.removeAttribute("aria-describedby");
           if (control.getAttribute("data-client-invalid")) {
             control.removeAttribute("aria-invalid");
             control.removeAttribute("data-client-invalid");
@@ -127,9 +143,16 @@
           clearError(control);
           var message = document.createElement("p");
           message.className = "a11y-error";
+          message.id = errorIdFor(control);
           message.setAttribute("data-client-error", "");
-          message.textContent = messageFor(control);
+          var prefix = document.createElement("span");
+          prefix.className = "sr-only";
+          prefix.textContent = "Error: ";
+          message.appendChild(prefix);
+          message.appendChild(document.createTextNode(messageFor(control)));
           anchorFor(control).appendChild(message);
+          var describedBy = control.getAttribute("aria-describedby");
+          control.setAttribute("aria-describedby", describedBy ? describedBy + " " + message.id : message.id);
           control.setAttribute("aria-invalid", "true");
           control.setAttribute("data-client-invalid", "true");
         }
@@ -140,6 +163,8 @@
             return !control.disabled && control.type !== "hidden" && !control.checkValidity();
           });
           if (!invalid.length) return;
+          /* Stopped here: the shared busy label (core/accessibility.js)
+             sees defaultPrevented and leaves the button as it is. */
           event.preventDefault();
           invalid.forEach(showError);
           invalid[0].focus();

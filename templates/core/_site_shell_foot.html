@@ -59,11 +59,21 @@
     }
 
     /* Signed out only: the browser's stored choice, re-applied after the
-       pre-paint bootstrap so an explicit "light" also survives a reload. */
+       pre-paint bootstrap so an explicit "light" also survives a reload.
+       With no stored choice the OS preference (prefers-color-scheme) decides,
+       as the pre-paint bootstrap did, and follows the OS while the visitor
+       has not picked a theme themselves. */
     try {
       var stored = localStorage.getItem('darkMode');
       if (stored !== null) {
         apply(stored === 'true');
+      } else if (window.matchMedia) {
+        var osDark = window.matchMedia('(prefers-color-scheme: dark)');
+        apply(osDark.matches);
+        var followOs = function (event) {
+          if (localStorage.getItem('darkMode') === null) apply(event.matches);
+        };
+        if (osDark.addEventListener) osDark.addEventListener('change', followOs);
       }
     } catch (e) {}
 

@@ -101,6 +101,9 @@ class DesignSystemTagTests(SimpleTestCase):
     def test_signed_out_pages_mark_a_dark_theme_before_the_body_exists(self) -> None:
         html = self.render("")
         self.assertIn("classList.add('dark-mode-boot')", html)
+        # No stored choice: the OS preference decides (designer review 620a9e02).
+        self.assertIn("d===null&&matchMedia('(prefers-color-scheme: dark)').matches", html)
+        self.assertNotIn("}}", html)
         self.assertLess(html.index("dark-mode-boot"), html.index('rel="stylesheet"'))
 
         class Member:

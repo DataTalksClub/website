@@ -9,7 +9,9 @@ Every page writes ``{% design_system_css %}`` (plus the feature sheets it uses,
    cascade between sheets never depends on how a template lists them.
 
 For a signed-out visitor it first writes a one-line script that marks the root
-element `dark-mode-boot` when their stored theme is dark: the page background
+element `dark-mode-boot` when their stored theme is dark, or when they have
+stored no theme and the OS asks for dark (``prefers-color-scheme``; an explicit
+stored choice always wins, designer review 620a9e02): the page background
 is the body's, and the body's own dark-mode class is only set once the parser
 reaches the shell's bootstrap script, so on a slow connection the first frame
 painted the light page.  The marked root paints the dark page colour from the
@@ -70,7 +72,8 @@ def stylesheet_paths(features: tuple[str, ...] = ()) -> list[str]:
 #: ``if`` takes no braces, so the page never carries a ``}}`` that the template
 #: leak checks would read as unrendered syntax.
 DARK_BOOT_SCRIPT = mark_safe(
-    "<script>try{if(localStorage.getItem('darkMode')==='true')"
+    "<script>try{var d=localStorage.getItem('darkMode');"
+    "if(d==='true'||d===null&&matchMedia('(prefers-color-scheme: dark)').matches)"
     "document.documentElement.classList.add('dark-mode-boot')}catch(e){}</script>"
 )
 

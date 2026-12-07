@@ -221,6 +221,9 @@
   --lavender-deep: #dfe2f7;
   --sand: #f3f0e8;
   --olive: #6b6034;
+  /* Field validation: dakit's danger status text (semantic danger.text),
+     used only for an error that also carries its words.  5.4:1 on --card. */
+  --danger-text: #cf222e;
   --green-ship: #1f6b2c;
   --bubble: #b9bff0;
   --on-bubble: #1e2136;
@@ -327,6 +330,9 @@ body.dark-mode {
   --lavender-deep: #333a54;
   --sand: #33302b;
   --olive: #e2d3a6;
+  /* dakit dark danger (danger.hover): danger.text #f85149 only reaches
+     3.9:1 on this theme's --card, this one 6.8:1. */
+  --danger-text: #ffa198;
   --green-ship: #96d9a2;
   --bubble: #3c4463;
   --on-bubble: #f4f1ea;
@@ -4714,10 +4720,10 @@ select.form-control.is-invalid {
    does not load — so the treatment lives here, once, rather than being
    re-invented by every page that owns a form.
 
-   The system has no danger colour and does not need one: an error is
-   carried by its words on the attention surface.  --olive on --sand
-   clears 4.5:1 in both themes, so colour is reinforcement and never the
-   message. */
+   An error is carried by its words ("Error:" plus the message); colour
+   only reinforces it.  The summary sits on the attention surface (--olive
+   on --sand clears 4.5:1 in both themes); a field's own error uses the
+   dakit danger status text, --danger-text, so it never reads as a hint. */
 .a11y-error-summary {
   background: var(--sand);
   border: var(--border-soft);
@@ -4756,7 +4762,7 @@ select.form-control.is-invalid {
 }
 
 .a11y-error {
-  color: var(--olive);
+  color: var(--danger-text);
   display: block;
   font-size: 0.85rem;
   font-weight: 700;

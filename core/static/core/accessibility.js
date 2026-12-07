@@ -26,11 +26,16 @@
     }
   }
 
-  document.querySelectorAll("[data-busy-label]").forEach(function (control) {
-    const form = control.closest("form");
-    if (!form) return;
-
-    form.addEventListener("submit", function () {
+  // The busy label marks a submit that is actually going ahead.  It listens
+  // on the document, so it runs after every listener on the form itself
+  // (e.g. the registration form's client validation), and skips a submit one
+  // of them cancelled: a stopped form keeps its button as it was rather than
+  // sticking on "Sending…" with nothing sent.
+  document.addEventListener("submit", function (event) {
+    if (event.defaultPrevented) return;
+    const form = event.target;
+    if (!(form instanceof HTMLFormElement)) return;
+    form.querySelectorAll("[data-busy-label]").forEach(function (control) {
       control.setAttribute("aria-disabled", "true");
       control.setAttribute("aria-busy", "true");
       const busyLabel = control.getAttribute("data-busy-label");

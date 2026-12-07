@@ -61,8 +61,13 @@
           is complete when you click it. By registering you get a free DataTalks.Club account.
         </p>
         <div class="registration-actions">
+          {% comment %}
+            Neutral, not green: the social buttons above are this view's
+            primary path, and the email route stays subordinate to them
+            (designer review 620a9e02, finding 4).
+          {% endcomment %}
           <button
-            class="cta cta-primary registration-submit-button interactive-lift"
+            class="cta cta-secondary registration-submit-button interactive-lift"
             type="submit"
             data-busy-label="Sending…"
             data-registration-submit
@@ -106,6 +111,6 @@
     </div>
   </form>
 {% endif %}
-<p class="registration-fineprint">
+<p class="registration-fineprint registration-signin">
   Already have an account? <a href="{{ registration_login_url }}">Sign in</a>
 </p>

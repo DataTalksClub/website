@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -115,6 +116,8 @@ def test_oauth_first_layout_and_prefilled_member_flow(
     expect(panel).to_be_visible()
     expect(panel.locator("[data-registration-identity]")).to_contain_text(oauth_user.email)
     expect(panel.locator('input[name="name"]')).to_have_value("Jane OAuth")
+    # Required marks on screen come with their legend (designer review 620a9e02).
+    expect(panel.locator("[data-registration-required-note]")).to_be_visible()
 
     # Fill remaining fields once and submit.
     panel.locator('input[name="country"]').fill("Germany")
@@ -197,3 +200,60 @@ def test_secondary_email_only_path_end_to_end(page: Page, live_server) -> None:
         )
         assert registration.user_id is not None
         assert registration.email_confirmed is True
+
+
+@pytest.mark.parametrize("width,height", [(1440, 900), (360, 800)])
+def test_client_validation_message_spans_text_column_and_keeps_submit_label(
+    page: Page, live_server, width: int, height: int
+) -> None:
+    """Designer review 620a9e02, finding 1: an empty submit puts the consent
+    message under the checkbox row (not in its 24px box column) and leaves the
+    submit button's label alone, since nothing was sent."""
+    family, _cohort, _campaign = _setup_course_and_providers()
+    course_url = f"{live_server.url}{reverse('course_family', args=[family.slug])}#register"
+
+    page.set_viewport_size({"width": width, "height": height})
+    page.emulate_media(reduced_motion="reduce")
+    page.goto(course_url)
+    email_fold = page.locator("#register [data-registration-email-fold]")
+    email_fold.locator("summary").click()
+    submit = email_fold.locator("[data-registration-submit]")
+    label_before = (submit.text_content() or "").strip()
+    submit.click()
+
+    checkbox = email_fold.locator('input[name="accepted_newsletter"]')
+    describedby = checkbox.get_attribute("aria-describedby") or ""
+    error = email_fold.locator(f"#{describedby.split()[-1]}")
+    expect(error).to_contain_text("Please tick this box to continue.")
+    assert error.evaluate("el => el.closest('.checkbox-row') === null")
+    label_box = email_fold.locator("label.checkbox-label").last.bounding_box()
+    error_box = error.bounding_box()
+    assert label_box is not None and error_box is not None
+    assert error_box["width"] >= label_box["width"] * 0.9, error_box
+    assert error_box["height"] < 40, error_box
+
+    # Field errors carry the danger status colour, not the hint colour.
+    hint_color = email_fold.locator(".a11y-help").first.evaluate("el => getComputedStyle(el).color")
+    error_color = error.evaluate("el => getComputedStyle(el).color")
+    assert hint_color != error_color
+
+    # Client validation stopped the submit: no busy label, no aria-busy.
+    expect(submit).to_have_text(label_before)
+    assert submit.get_attribute("aria-busy") is None
+    assert not CourseRegistration.objects.exists()
+
+
+def test_signed_out_visitor_follows_os_dark_preference(page: Page, live_server) -> None:
+    """Designer review 620a9e02, finding 3: with no stored theme the OS
+    preference decides on the first load; an explicit stored choice wins."""
+    family, _cohort, _campaign = _setup_course_and_providers()
+    course_url = f"{live_server.url}{reverse('course_family', args=[family.slug])}"
+
+    page.emulate_media(color_scheme="dark")
+    page.goto(course_url)
+    expect(page.locator("body")).to_have_class(re.compile(r"\bdark-mode\b"))
+    expect(page.locator("#dark-mode-toggle")).to_have_attribute("aria-pressed", "true")
+
+    page.evaluate("localStorage.setItem('darkMode', 'false')")
+    page.reload()
+    expect(page.locator("body")).not_to_have_class(re.compile(r"\bdark-mode\b"))

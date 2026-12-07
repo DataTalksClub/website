@@ -26,10 +26,13 @@
   (function () {
     try {
       var body = document.body;
+      // A stored choice wins; with none, the OS preference decides.
+      var stored = localStorage.getItem('darkMode');
       if (
         body
         && body.getAttribute('data-authenticated') !== 'true'
-        && localStorage.getItem('darkMode') === 'true'
+        && (stored === 'true'
+          || (stored === null && window.matchMedia('(prefers-color-scheme: dark)').matches))
       ) {
         body.classList.add('dark', 'dark-mode');
         body.setAttribute('data-dark-mode', 'true');

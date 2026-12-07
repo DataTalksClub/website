@@ -186,6 +186,7 @@ page-local colour holds 4.5:1 in both themes.
 | `--sand` | `#f3f0e8` | `#2a2740` | waitlist/past pills, readonly fields |
 | `--olive` | `#6b6034` | `#cbb98a` | text on `--sand` |
 | `--green-ship` | `#1f6b2c` | `#93c7a5` | "you'll ship" lines, mint-pill text |
+| `--danger-text` | `#cf222e` | `#ffa198` | a form field's own error text (`.a11y-error`); dakit danger status, ≥ 5.3:1 on `--card` in both themes |
 | `--bubble` | `#b9bff0` | same | brand bubble: play discs, number discs, CTA shadow |
 | `--on-bubble` | `#1e2136` | same | glyphs and digits on `--bubble` |
 | `--clay` | `#e0847a` | same | YouTube platform dot |
@@ -219,9 +220,17 @@ episode has no event record, so it passes `kind`, `pill` and `people` instead.
 No card reads a stored picture; the PNG (`content.speaker_pictures`) is only for
 off-site surfaces such as `og:image`.
 
-The system has **no danger colour** and does not need one: an error reads as
-`--olive` on the page ground and inside the `--sand` error summary (≈5.5:1 in both
-themes). Colour is reinforcement; the words are the message.
+Errors are carried by their words; colour is reinforcement. The error summary
+reads as `--olive` inside its `--sand` surface (≈5.5:1 in both themes). A field's
+own error (`.a11y-error`) uses `--danger-text`, the dakit danger status text, so it
+never reads like the neutral hint (`.a11y-help`, `--body-text`) beside it
+(designer review 620a9e02). `--danger-text` is for validation text only, never
+decoration or borders.
+
+Theme: a signed-out visitor's stored choice (`localStorage['darkMode']`) wins.
+With no stored choice the OS `prefers-color-scheme` decides from the first frame
+(the head boot mark, the body bootstrap and the toggle all read the same rule).
+A signed-in member's theme is their account setting, rendered server-side.
 
 ## Typefaces and type scale
 

@@ -35,6 +35,12 @@ document.addEventListener('DOMContentLoaded', function() {
       return isDarkMode;
     }
 
+    // No stored choice: the OS preference decides, as the pre-paint bootstrap did.
+    if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+      applyDarkMode(true);
+      return true;
+    }
+
     return serverDarkMode;
   }
 
