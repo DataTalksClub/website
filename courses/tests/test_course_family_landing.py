@@ -156,15 +156,17 @@ class CourseFamilyLandingTests(TestCase):
         response = self.client.get(reverse("course_family", args=[self.family.slug]))
         section = self.journey_section(response)
 
-        self.assertContains(response, "course-journey-start.")
-        self.assertContains(response, "course-journey-start-dark.")
+        self.assertContains(response, "course-journey-start-768w.")
+        self.assertContains(response, "course-journey-start-dark-768w.")
         # The family's own scene is the hero's, drawn once: stage 2 used to
         # repeat it a few hundred pixels below, which read as a template
         # accident rather than a story.
-        self.assertContains(response, "course-de-zoomcamp.", count=1)
-        self.assertNotIn("course-de-zoomcamp.", section)
-        self.assertIn("home-step-2.", section)
-        self.assertIn("home-step-3.", section)
+        self.assertContains(
+            response, 'src="/static/core/illustrations/delivery/course-de-zoomcamp-768w.', count=1
+        )
+        self.assertNotIn("course-de-zoomcamp-", section)
+        self.assertIn("home-step-2-768w.", section)
+        self.assertIn("home-step-3-768w.", section)
         self.assertContains(response, 'class="course-hero-art"')
 
     def test_journey_cards_carry_no_proof_block(self):
@@ -761,7 +763,7 @@ class CourseFamilyProjectGalleryTests(TestCase):
         self.assertIn("Learners ship an end-to-end &lt;b&gt;pipeline&lt;/b&gt;.", section)
         self.assertIn("1 project submitted by learners so far", section)
         # The chapter is the same frame as every other: no drawing of its own.
-        self.assertNotIn("course-projects-built.", section)
+        self.assertNotIn("course-projects-built", section)
 
     def test_a_brief_the_syllabus_already_links_draws_no_chapter_of_its_own(self):
         project = self.cohort.project_set.first()
