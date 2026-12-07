@@ -127,6 +127,8 @@ module = [
     "courses.tests.test_certificate_template_admin",
     "courses.tests.test_certificates",
     "courses.tests.test_cross_sell",
+    "courses.management.commands.recover_failed_registrations",
+    "courses.tests.test_recover_failed_registrations",
     "courses.validators.github_repository",
     "courses.management.commands.flag_invalid_project_repositories",
     "courses.tests.test_project_repository_flags",
