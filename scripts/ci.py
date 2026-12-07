@@ -79,7 +79,9 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "accounts/management/commands/newsletter_sync_health.py",
     "courses/tests/test_registration_contacts.py",
     "courses/services/cross_sell.py",
+    "courses/services/viewer_state.py",
     "courses/tests/test_cross_sell.py",
+    "courses/tests/test_query_budgets.py",
     "courses/management/commands/recover_failed_registrations.py",
     "courses/tests/test_recover_failed_registrations.py",
     # CMP catch-up ports (031b292/db90301, bfe9924).

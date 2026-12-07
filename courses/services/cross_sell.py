@@ -27,6 +27,7 @@ from django.db.models import Q
 from django.urls import reverse
 from django.utils import timezone
 
+from core.ttl_cache import MonotonicTTLCache
 from course_management.mail_payloads import normalized_email, normalized_user_email
 from course_management.observability import record_event
 from courses.models.cohort import CourseRegistration, Enrollment, RegistrationCampaign
@@ -95,8 +96,17 @@ def _sort_key(campaign: RegistrationCampaign):
 def _taken_campaign_ids(user, email: str) -> tuple[set[int], set[int]]:
     """Campaigns already registered for, and cohorts already enrolled in."""
 
-    identity = Q(pk__in=[])
     email_normalized = normalized_email(email)
+    if user is not None and user.is_authenticated:
+        from courses.services.viewer_state import viewer_enrollments, viewer_registrations
+
+        user_email = normalized_user_email(user)
+        if not email_normalized or email_normalized == user_email:
+            registered = {reg.campaign_id for reg in viewer_registrations(user)}
+            enrolled = {enr.course_id for enr in viewer_enrollments(user)}
+            return registered, enrolled
+
+    identity = Q(pk__in=[])
     if email_normalized:
         identity |= Q(email_normalized=email_normalized)
     if user is not None and user.is_authenticated:
@@ -131,6 +141,47 @@ def _eligible(campaign, source_campaign, registered, enrolled, excluded) -> bool
     return True
 
 
+_CROSS_SELL_CANDIDATES_CACHE: MonotonicTTLCache[tuple[str, ...], list[RegistrationCampaign]] = (
+    MonotonicTTLCache(
+        ttl_seconds=60.0,
+        invalidated_by_labels=frozenset(
+            {"courses.registrationcampaign", "courses.cohort", "courses.course"}
+        ),
+    )
+)
+_CROSS_SELL_CURATED_CACHE: MonotonicTTLCache[tuple[int, tuple[str, ...]], set[int]] = (
+    MonotonicTTLCache(
+        ttl_seconds=60.0,
+        invalidated_by_labels=frozenset({"courses.registrationcampaign"}),
+    )
+)
+
+
+def _savepoint_scope() -> tuple[str, ...]:
+    from django.db import connection
+
+    savepoints = getattr(connection, "savepoint_ids", None)
+    return tuple(savepoints) if savepoints else ()
+
+
+def _active_campaign_candidates() -> list[RegistrationCampaign]:
+    return _CROSS_SELL_CANDIDATES_CACHE.get_or_compute(
+        _savepoint_scope(),
+        lambda: list(
+            RegistrationCampaign.objects.filter(is_active=True)
+            .select_related("current_course", "current_course__course")
+            .order_by("slug")
+        ),
+    )
+
+
+def _curated_campaign_ids(source_campaign: RegistrationCampaign) -> set[int]:
+    return _CROSS_SELL_CURATED_CACHE.get_or_compute(
+        (source_campaign.pk, _savepoint_scope()),
+        lambda: set(source_campaign.suggested_campaigns.values_list("pk", flat=True)),
+    )
+
+
 def suggestions(source_campaign, user=None, email: str = "", limit: int | None = None):
     """Up to ``limit`` :class:`Suggestion` rows for a registration page."""
 
@@ -139,12 +190,8 @@ def suggestions(source_campaign, user=None, email: str = "", limit: int | None =
         return []
     registered, enrolled = _taken_campaign_ids(user, email)
     excluded = excluded_slugs()
-    candidates = list(
-        RegistrationCampaign.objects.filter(is_active=True)
-        .select_related("current_course", "current_course__course")
-        .order_by("slug")
-    )
-    curated_ids = set(source_campaign.suggested_campaigns.values_list("pk", flat=True))
+    candidates = _active_campaign_candidates()
+    curated_ids = _curated_campaign_ids(source_campaign)
     eligible = [
         campaign
         for campaign in candidates

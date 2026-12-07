@@ -6,7 +6,6 @@ from django.shortcuts import render
 from django.urls import reverse
 
 from content.social_images.subjects import course_card_from_course, og_image_url
-
 from courses.services.invite_links import (
     INVITE_QUERY_PARAM,
     family_campaign,
@@ -73,6 +72,7 @@ def course_family_view(request: HttpRequest, course_slug: str) -> HttpResponse:
         # links are generated from the family/identifier route below.
         request.cache_view_override = "courses.views.course.course_view"  # type: ignore[attr-defined]
         return course_view(request, course_slug)
+    request._resolved_course_family_slug = family.slug  # type: ignore[attr-defined]
     if INVITE_QUERY_PARAM in request.GET:
         # A personal invite link (courses/services/invite_links.py).  The query
         # keeps this request out of both page caches, so the view always sees it.

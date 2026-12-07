@@ -118,6 +118,8 @@ module = [
     "courses.registration_jobs",
     "courses.services.registration_contacts",
     "courses.services.cross_sell",
+    "courses.services.viewer_state",
+    "courses.tests.test_query_budgets",
     "courses.admin.certificate",
     "courses.certificate_capabilities",
     "courses.certificate_generation_capabilities",

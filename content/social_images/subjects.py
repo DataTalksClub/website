@@ -255,12 +255,21 @@ def course_card_from_course(course: Any, *, today: dt.date | None = None) -> Soc
                 ),
             }
         )
-    upcoming = (
-        Cohort.objects.filter(course=course, visible=True, start_date__gte=today)
-        .order_by("start_date")
-        .values_list("start_date", flat=True)
-        .first()
-    )
+    prefetched = getattr(course, "_prefetched_objects_cache", None) or {}
+    if "cohorts" in prefetched:
+        upcoming_dates = [
+            cohort.start_date
+            for cohort in prefetched["cohorts"]
+            if cohort.visible and cohort.start_date is not None and cohort.start_date >= today
+        ]
+        upcoming = min(upcoming_dates) if upcoming_dates else None
+    else:
+        upcoming = (
+            Cohort.objects.filter(course=course, visible=True, start_date__gte=today)
+            .order_by("start_date")
+            .values_list("start_date", flat=True)
+            .first()
+        )
     date_line = f"Next cohort starts {upcoming.day} {upcoming:%b %Y}" if upcoming else ""
     faces = people(instructors)
     return SocialCard(

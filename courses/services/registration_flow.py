@@ -69,6 +69,16 @@ def normalized(email: str) -> str:
 
 
 def existing_registration(campaign, *, user=None, email: str = "") -> CourseRegistration | None:
+    if user is not None and getattr(user, "is_authenticated", False):
+        user_email = normalized(user.email or "")
+        requested_email = normalized(email)
+        if not requested_email or requested_email == user_email:
+            from courses.services.viewer_state import viewer_registrations
+
+            for registration in viewer_registrations(user):
+                if registration.campaign_id == campaign.pk:
+                    return registration
+            return None
     identity = Q(pk__in=[])
     if user is not None and getattr(user, "is_authenticated", False):
         identity |= Q(user=user)

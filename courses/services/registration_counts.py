@@ -33,14 +33,47 @@ when, or why -- that is out of scope for a number this simple.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 
+from django.db import connection
+from django.db.models import Count, Q
+
+from core.request_cache import memoized
+from core.ttl_cache import MonotonicTTLCache
 from courses.models import Course, CourseRegistration, RegistrationCampaign
+
+_COUNT_TTL_SECONDS = 60.0
+_REG_COUNT_CACHE: MonotonicTTLCache[tuple[object, ...], object] = MonotonicTTLCache(
+    ttl_seconds=_COUNT_TTL_SECONDS,
+    invalidated_by_labels=frozenset(
+        {
+            "courses.courseregistration",
+            "courses.registrationcampaign",
+            "courses.cohort",
+            "courses.course",
+        }
+    ),
+)
+
+
+def _savepoint_scope() -> tuple[str, ...]:
+    savepoints = getattr(connection, "savepoint_ids", None)
+    return tuple(savepoints) if savepoints else ()
 
 
 @dataclass(frozen=True, slots=True)
 class PublicCourseRegistrationCount:
     count: int
+
+
+def _visible_cohort_ids(family: Course, visible_cohort_ids: Iterable[int] | None) -> set[int]:
+    if visible_cohort_ids is not None:
+        return set(visible_cohort_ids)
+    prefetched = getattr(family, "_prefetched_objects_cache", None) or {}
+    if "cohorts" in prefetched:
+        return {cohort.id for cohort in prefetched["cohorts"] if cohort.visible}
+    return set(family.cohorts.filter(visible=True).values_list("id", flat=True))
 
 
 def public_course_registration_count(
@@ -52,23 +85,32 @@ def public_course_registration_count(
     nothing to count once a campaign stops promoting a specific edition.
     """
 
-    cohort = campaign.current_course
-    if cohort is None:
+    cohort_id = campaign.current_course_id
+    if cohort_id is None:
         return None
-    baseline_count = 0
-    native_start_at = None
-    if campaign.registration_baseline_cohort_id == cohort.id:
-        baseline_count = campaign.registration_baseline_count
-        native_start_at = campaign.registration_native_start_at
-    native_rows = CourseRegistration.objects.filter(campaign=campaign, course=cohort)
-    if native_start_at is not None:
-        native_rows = native_rows.filter(created_at__gte=native_start_at)
-    return PublicCourseRegistrationCount(count=baseline_count + native_rows.count())
+
+    def _compute() -> PublicCourseRegistrationCount:
+        baseline_count = 0
+        native_start_at = None
+        if campaign.registration_baseline_cohort_id == cohort_id:
+            baseline_count = campaign.registration_baseline_count
+            native_start_at = campaign.registration_native_start_at
+        native_rows = CourseRegistration.objects.filter(campaign=campaign, course_id=cohort_id)
+        if native_start_at is not None:
+            native_rows = native_rows.filter(created_at__gte=native_start_at)
+        return PublicCourseRegistrationCount(count=baseline_count + native_rows.count())
+
+    memo_key = f"courses.reg_count.current:{campaign.pk}:{cohort_id}"
+    ttl_key = ("current", campaign.pk, cohort_id, _savepoint_scope())
+    result = memoized(memo_key, lambda: _REG_COUNT_CACHE.get_or_compute(ttl_key, _compute))
+    return result  # type: ignore[return-value]
 
 
 def public_family_registration_count(
     campaign: RegistrationCampaign | None,
     family: Course,
+    *,
+    visible_cohort_ids: Iterable[int] | None = None,
 ) -> PublicCourseRegistrationCount | None:
     """Return the campaign's attributable public count for one course family.
 
@@ -86,23 +128,111 @@ def public_family_registration_count(
     if campaign is None:
         return None
 
-    visible_cohort_ids = set(
-        family.cohorts.filter(visible=True).values_list("id", flat=True)
-    )
-    native_rows = CourseRegistration.objects.filter(
-        campaign=campaign,
-        course_id__in=visible_cohort_ids,
-    )
-    baseline = 0
-    baseline_cohort_id = campaign.registration_baseline_cohort_id
-    if baseline_cohort_id in visible_cohort_ids:
-        baseline = campaign.registration_baseline_count
-        if campaign.registration_native_start_at is not None:
-            native_rows = native_rows.exclude(
-                course_id=baseline_cohort_id,
-                created_at__lt=campaign.registration_native_start_at,
+    cohort_ids = _visible_cohort_ids(family, visible_cohort_ids)
+
+    def _compute() -> PublicCourseRegistrationCount | None:
+        if not cohort_ids:
+            return None
+        native_rows = CourseRegistration.objects.filter(
+            campaign=campaign,
+            course_id__in=cohort_ids,
+        )
+        baseline = 0
+        baseline_cohort_id = campaign.registration_baseline_cohort_id
+        if baseline_cohort_id in cohort_ids:
+            baseline = campaign.registration_baseline_count
+            if campaign.registration_native_start_at is not None:
+                native_rows = native_rows.exclude(
+                    course_id=baseline_cohort_id,
+                    created_at__lt=campaign.registration_native_start_at,
+                )
+        native_count = native_rows.count()
+        if not baseline and not native_count:
+            return None
+        return PublicCourseRegistrationCount(count=baseline + native_count)
+
+    memo_key = f"courses.reg_count.family:{campaign.pk}:{family.pk}"
+    ttl_key = ("family", campaign.pk, family.pk, _savepoint_scope())
+    result = memoized(memo_key, lambda: _REG_COUNT_CACHE.get_or_compute(ttl_key, _compute))
+    return result  # type: ignore[return-value]
+
+
+def public_course_and_family_registration_counts(
+    campaign: RegistrationCampaign | None,
+    family: Course,
+    *,
+    visible_cohort_ids: Iterable[int] | None = None,
+) -> tuple[PublicCourseRegistrationCount | None, PublicCourseRegistrationCount | None]:
+    """Compute both current-cohort and family-wide registration counts in 1 query."""
+
+    if campaign is None:
+        return (None, None)
+
+    cohort_ids = _visible_cohort_ids(family, visible_cohort_ids)
+    current_id = campaign.current_course_id
+    memo_key = f"courses.reg_count.both:{campaign.pk}:{family.pk}:{current_id}"
+    ttl_key = ("both", campaign.pk, family.pk, current_id, _savepoint_scope())
+
+    def _compute() -> tuple[
+        PublicCourseRegistrationCount | None, PublicCourseRegistrationCount | None
+    ]:
+        query_ids = set(cohort_ids)
+        if current_id is not None:
+            query_ids.add(current_id)
+
+        baseline_cohort_id = campaign.registration_baseline_cohort_id
+        native_start_at = campaign.registration_native_start_at
+
+        current_baseline = (
+            campaign.registration_baseline_count
+            if current_id is not None and baseline_cohort_id == current_id
+            else 0
+        )
+        family_baseline = (
+            campaign.registration_baseline_count if baseline_cohort_id in cohort_ids else 0
+        )
+
+        if not query_ids:
+            current_res = (
+                PublicCourseRegistrationCount(count=current_baseline)
+                if current_id is not None
+                else None
             )
-    native_count = native_rows.count()
-    if not baseline and not native_count:
-        return None
-    return PublicCourseRegistrationCount(count=baseline + native_count)
+            family_res = (
+                PublicCourseRegistrationCount(count=family_baseline) if family_baseline else None
+            )
+            return (current_res, family_res)
+
+        current_q = Q(course_id=current_id) if current_id is not None else Q(pk__in=[])
+        if current_id is not None and baseline_cohort_id == current_id and native_start_at:
+            current_q &= Q(created_at__gte=native_start_at)
+
+        family_q = Q(course_id__in=cohort_ids) if cohort_ids else Q(pk__in=[])
+        if baseline_cohort_id in cohort_ids and native_start_at is not None:
+            family_q &= ~(Q(course_id=baseline_cohort_id) & Q(created_at__lt=native_start_at))
+
+        agg = CourseRegistration.objects.filter(
+            campaign=campaign,
+            course_id__in=query_ids,
+        ).aggregate(
+            current_native=Count("id", filter=current_q),
+            family_native=Count("id", filter=family_q),
+        )
+        current_res = (
+            PublicCourseRegistrationCount(count=current_baseline + int(agg["current_native"] or 0))
+            if current_id is not None
+            else None
+        )
+        family_total = family_baseline + int(agg["family_native"] or 0)
+        family_res = PublicCourseRegistrationCount(count=family_total) if family_total else None
+        return (current_res, family_res)
+
+    current_res, family_res = memoized(  # type: ignore[misc]
+        memo_key,
+        lambda: _REG_COUNT_CACHE.get_or_compute(ttl_key, _compute),
+    )
+    # Prime the single-count request memo so ``registration_panel_context``
+    # reuses this exact answer without a second query.
+    if current_id is not None:
+        memoized(f"courses.reg_count.current:{campaign.pk}:{current_id}", lambda: current_res)
+    return (current_res, family_res)

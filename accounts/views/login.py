@@ -209,12 +209,11 @@ def get_available_providers(safe_next="/"):
     providers = []
     site_id = settings.SITE_ID
     provider_choices = registry.as_choices()
+    enabled_providers = set(
+        SocialApp.objects.filter(sites__id=site_id).values_list("provider", flat=True)
+    )
     for provider, name in provider_choices:
-        provider_enabled = SocialApp.objects.filter(
-            provider=provider,
-            sites__id__exact=site_id,
-        ).exists()
-        if not provider_enabled:
+        if provider not in enabled_providers:
             continue
 
         provider_record = {

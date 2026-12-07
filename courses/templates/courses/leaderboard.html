@@ -319,7 +319,7 @@
                     {{ enrollment.position_on_leaderboard }}
                   </p>
                   <p class="leaderboard-name">
-                    <a href="{% url 'cohort_leaderboard_score_breakdown' course_slug=course.course.slug cohort_identifier=course.identifier enrollment_id=enrollment.id %}">{{ enrollment.display_name }}</a>
+                    <a href="{% url 'cohort_leaderboard_score_breakdown' course_slug=course.course.slug cohort_identifier=course.identifier enrollment_id=enrollment.id %}" rel="nofollow">{{ enrollment.display_name }}</a>
                     {% if enrollment.id == current_student_enrollment_id %}
                       <span class="status-pill status-pill-open">you</span>
                     {% endif %}

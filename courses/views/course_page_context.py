@@ -2,7 +2,8 @@ import re
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
-from django.db.models import Q
+from django.db import connection
+from django.db.models import Count, Q
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
 from django.utils import timezone
@@ -10,7 +11,7 @@ from django.utils import timezone
 from content.docs_reader import docs_page
 from content.faq_data import faq_course_for_family_slug, rendered_faq_preview_questions
 from content.person_chip import PersonChip
-from course_management.mail_payloads import normalized_user_email
+from core.ttl_cache import MonotonicTTLCache
 from courses.course_page_content import (
     CourseHero,
     course_modules,
@@ -36,7 +37,7 @@ from courses.models.cohort import (
     RegistrationCampaign,
 )
 from courses.models.homework import Homework, HomeworkState
-from courses.models.project import Project, ProjectState
+from courses.models.project import Project, ProjectState, ProjectSubmission
 from courses.models.shared_curriculum import CohortSharedModule, SharedModule
 from courses.models.testimonial import TestimonialPlacement
 from courses.registration_wall import registration_wall_context
@@ -49,14 +50,15 @@ from courses.services.registration_campaigns import (
     next_edition_campaign_for_cohort,
 )
 from courses.services.registration_counts import (
+    public_course_and_family_registration_counts,
     public_course_registration_count,
-    public_family_registration_count,
 )
+from courses.services.viewer_state import viewer_enrollments, viewer_registrations
 from courses.views.cohort_setup import cohort_setup_context
 from courses.views.course_homepage import add_course_homepage_info, get_course_outcome
 from courses.views.course_homeworks import get_homeworks_for_course
 from courses.views.course_primary_action import cohort_primary_action
-from courses.views.course_projects import get_projects_for_course
+from courses.views.course_projects import get_projects_for_course, get_projects_for_courses
 from courses.views.family_primary_action import (
     cohort_is_running,
     cohort_words,
@@ -560,16 +562,13 @@ def faq_question_without_section_label(question: str, section: str) -> str:
 def _running_enrollment_cohort(user, family: Course, today) -> Cohort | None:
     """The reader's newest published cohort of this family that is running now."""
 
-    enrollments = (
-        Enrollment.objects.filter(student=user, course__course=family, course__visible=True)
-        .select_related("course")
-        .order_by("-course__year", "-course__id")
-    )
     return next(
         (
             enrollment.course
-            for enrollment in enrollments
-            if cohort_is_running(enrollment.course, today)
+            for enrollment in viewer_enrollments(user)
+            if enrollment.course.course_id == family.pk
+            and enrollment.course.visible
+            and cohort_is_running(enrollment.course, today)
         ),
         None,
     )
@@ -593,16 +592,15 @@ def _registered_for_family_offer(
     cohort started -- a registration from before that was for that cohort.
     """
 
-    if (
-        offered_cohort is not None
-        and Enrollment.objects.filter(student=user, course=offered_cohort).exists()
+    if offered_cohort is not None and any(
+        enrollment.course_id == offered_cohort.pk for enrollment in viewer_enrollments(user)
     ):
         return True
     if campaign is None:
         return False
-    email = normalized_user_email(user)
-    owner = Q(user=user) | Q(email_normalized=email) if email else Q(user=user)
-    rows = CourseRegistration.objects.filter(owner, campaign=campaign)
+    campaign_rows = [row for row in viewer_registrations(user) if row.campaign_id == campaign.pk]
+    if not campaign_rows:
+        return False
     bound_ids = {
         cohort_id
         for cohort_id in (
@@ -611,9 +609,8 @@ def _registered_for_family_offer(
         )
         if cohort_id is not None
     }
-    if bound_ids and rows.filter(course_id__in=bound_ids).exists():
+    if bound_ids and any(row.course_id in bound_ids for row in campaign_rows):
         return True
-    unbound = rows.filter(course__isnull=True)
     latest_start = max(
         (
             cohort.start_date
@@ -622,9 +619,12 @@ def _registered_for_family_offer(
         ),
         default=None,
     )
-    if latest_start is not None:
-        unbound = unbound.filter(created_at__date__gte=latest_start)
-    return unbound.exists()
+    for row in campaign_rows:
+        if row.course_id is not None:
+            continue
+        if latest_start is None or timezone.localdate(row.created_at) >= latest_start:
+            return True
+    return False
 
 
 def repository_name(label: str) -> str:
@@ -639,25 +639,155 @@ def repository_name(label: str) -> str:
     return name.replace("-", "-\u200b").replace("_", "_\u200b")
 
 
+_GALLERY_PREVIEW_CACHE: MonotonicTTLCache[
+    tuple[int, tuple[str, ...]], tuple[int, list[ProjectSubmission]]
+] = MonotonicTTLCache(
+    ttl_seconds=60.0,
+    invalidated_by_labels=frozenset(
+        {
+            "courses.projectsubmission",
+            "courses.projectrepoenrichment",
+            "courses.project",
+            "courses.cohort",
+            "courses.enrollment",
+        }
+    ),
+)
+_ENROLLMENT_COUNTS_CACHE: MonotonicTTLCache[tuple[int, tuple[str, ...]], tuple[int, int]] = (
+    MonotonicTTLCache(
+        ttl_seconds=60.0,
+        invalidated_by_labels=frozenset({"courses.enrollment", "courses.cohort"}),
+    )
+)
+_FAMILY_STORIES_CACHE: MonotonicTTLCache[tuple[int, tuple[str, ...]], list] = MonotonicTTLCache(
+    ttl_seconds=60.0,
+    invalidated_by_labels=frozenset({"courses.testimonial"}),
+)
+
+
+def _savepoint_scope() -> tuple[str, ...]:
+    savepoints = getattr(connection, "savepoint_ids", None)
+    return tuple(savepoints) if savepoints else ()
+
+
+def _family_gallery_preview(
+    family: Course,
+    cohorts: list[Cohort],
+) -> tuple[int, list[ProjectSubmission]]:
+    """Return ``(submission_count, preview_submissions)`` without sorting the whole gallery.
+
+    The landing page's inline preview shows up to ``FAMILY_GALLERY_PREVIEW_LIMIT``
+    passed submissions with no vote/score/pass badges, so computing correlated
+    vote/review subqueries and sorting thousands of rows in SQL is wasted work.
+    We count with a narrow indexable query and fetch a small newest-first
+    candidate window, decorating and partitioning by repository availability in
+    Python (falling back to the full gallery queryset only if almost every
+    recent candidate is unavailable).
+    """
+
+    cohort_ids = [cohort.pk for cohort in cohorts]
+    if not cohort_ids:
+        return (0, [])
+
+    def _compute() -> tuple[int, list[ProjectSubmission]]:
+        base_qs = ProjectSubmission.objects.filter(
+            project__course_id__in=cohort_ids,
+            volunteer_review_only=False,
+        )
+        submission_count = base_qs.count()
+        if not submission_count:
+            return (0, [])
+
+        candidate_limit = FAMILY_GALLERY_PREVIEW_LIMIT * 6
+        candidates = list(
+            base_qs.filter(passed=True)
+            .select_related("project", "project__course", "enrollment")
+            .order_by(
+                "-project__course__year",
+                "-project__course_id",
+                "project_id",
+                "submitted_at",
+            )[:candidate_limit]
+        )
+        decorate_gallery_rows(candidates, family)
+        available = [
+            sub
+            for sub in candidates
+            if not (sub.repo_enrichment and sub.repo_enrichment.is_unavailable)
+        ]
+        unavailable = [
+            sub for sub in candidates if sub.repo_enrichment and sub.repo_enrichment.is_unavailable
+        ]
+        if len(available) < FAMILY_GALLERY_PREVIEW_LIMIT and len(candidates) == candidate_limit:
+            gallery_submissions = list(
+                family_project_submissions(family).filter(passed=True)[
+                    :FAMILY_GALLERY_PREVIEW_LIMIT
+                ]
+            )
+            decorate_gallery_rows(gallery_submissions, family)
+        else:
+            gallery_submissions = (available + unavailable)[:FAMILY_GALLERY_PREVIEW_LIMIT]
+        for submission in gallery_submissions:
+            # The card names the repository itself -- not the host, the
+            # owner (the byline names the learner) or a /tree/<branch> path.
+            # decorate_gallery_rows already broke the label for the table;
+            # name it from the unbroken path.
+            submission.repository_label = repository_name(
+                submission.repository_label.replace("\u200b", "")
+            )
+        return (submission_count, gallery_submissions)
+
+    return _GALLERY_PREVIEW_CACHE.get_or_compute(
+        (family.pk, _savepoint_scope()),
+        _compute,
+    )
+
+
+def _family_enrollment_counts(family: Course, cohort_ids: list[int]) -> tuple[int, int]:
+    """Return ``(enrolled_count, certificate_count)`` in one aggregate query."""
+
+    if not cohort_ids:
+        return (0, 0)
+
+    def _compute() -> tuple[int, int]:
+        agg = Enrollment.objects.filter(course_id__in=cohort_ids).aggregate(
+            enrolled=Count("id"),
+            certified=Count(
+                "id",
+                filter=Q(certificate_url__isnull=False) & ~Q(certificate_url=""),
+            ),
+        )
+        return (int(agg["enrolled"] or 0), int(agg["certified"] or 0))
+
+    return _ENROLLMENT_COUNTS_CACHE.get_or_compute(
+        (family.pk, _savepoint_scope()),
+        _compute,
+    )
+
+
 def course_family_page_context(family: Course, user) -> dict:
     """Build the family landing context without changing cohort view logic."""
 
     today = timezone.localdate(timezone.now())
+    visible_cohorts = visible_course_editions_for_family(family)
+    projects_by_cohort = get_projects_for_courses(visible_cohorts, user)
     editions = [
         CourseFamilyEdition(
             cohort=cohort,
-            projects=get_projects_for_course(cohort, user),
+            projects=projects_by_cohort.get(cohort.pk, []),
         )
-        for cohort in visible_course_editions_for_family(family)
+        for cohort in visible_cohorts
     ]
-    registration: FamilyRegistration = family_registration(family)
+    registration: FamilyRegistration = family_registration(family, editions=visible_cohorts)
     registration_cohort = registration.cohort
     front_cohort = registration_cohort or (editions[0].cohort if editions else None)
-    registered = registered_learner_count(registration.campaign)
-    family_registered = public_family_registration_count(
+    cohort_ids = [cohort.pk for cohort in visible_cohorts]
+    current_reg_count, family_registered = public_course_and_family_registration_counts(
         registration.campaign,
         family,
+        visible_cohort_ids=cohort_ids,
     )
+    registered = current_reg_count.count if current_reg_count is not None else None
     self_paced_cohort = next(
         (
             edition.cohort
@@ -756,41 +886,8 @@ def course_family_page_context(family: Course, user) -> dict:
             syllabus_rows, unit_due_dates, front_projects, project_urls
         )
     cohorts = [edition.cohort for edition in editions]
-    # The outcome strip's "project submissions" stat and the inline gallery
-    # below both read the same family-wide submissions queryset
-    # (courses/views/project_gallery_groups.py already excludes hidden
-    # cohorts and volunteer-review-only rows), so it is built once here
-    # rather than twice. ``submission_count``/``has_learner_projects`` stay
-    # unfiltered by grading state -- they also feed the outcome-stats strip
-    # and the course-journey stage-3 proof foot, which count every
-    # submission the family has ever collected, not just the passed ones.
-    family_submissions = family_project_submissions(family)
-    submission_count = family_submissions.count()
+    submission_count, gallery_submissions = _family_gallery_preview(family, cohorts)
     has_learner_projects = submission_count > 0
-    gallery_submissions = []
-    if has_learner_projects:
-        # This inline preview shows no vote/score/pass badge any more (owner
-        # feedback), so every row rendered here must actually have passed --
-        # filtered at this section's own level, the same way the family/site
-        # project galleries filter themselves in
-        # courses/views/site_project_gallery.py, rather than in
-        # family_project_submissions() itself, which the stats above still
-        # need unfiltered.
-        gallery_submissions = list(
-            family_submissions.filter(passed=True)[:FAMILY_GALLERY_PREVIEW_LIMIT]
-        )
-        # The same decoration the full gallery applies: the cohort alias, the
-        # repository identity (following a rename) and its enrichment row,
-        # whose short "what it does" line the card shows.
-        decorate_gallery_rows(gallery_submissions, family)
-        for submission in gallery_submissions:
-            # The card names the repository itself -- not the host, the
-            # owner (the byline names the learner) or a /tree/<branch> path.
-            # decorate_gallery_rows already broke the label for the table;
-            # name it from the unbroken path.
-            submission.repository_label = repository_name(
-                submission.repository_label.replace("\u200b", "")
-            )
     # The same family-wide total the outcome strip publishes, written as the
     # journey's stage-3 proof reads it ("1,874 projects"); one count, one
     # queryset, so the two places on the page can never disagree.
@@ -799,16 +896,7 @@ def course_family_page_context(family: Course, user) -> dict:
         if submission_count
         else ""
     )
-    enrolled_count = Enrollment.objects.filter(course__course=family, course__visible=True).count()
-    certificate_count = (
-        Enrollment.objects.filter(
-            course__course=family,
-            course__visible=True,
-            certificate_url__isnull=False,
-        )
-        .exclude(certificate_url="")
-        .count()
-    )
+    enrolled_count, certificate_count = _family_enrollment_counts(family, cohort_ids)
     since_year = min((cohort.year for cohort in cohorts), default=None)
     outcome_stats = family_outcome_stats(
         enrolled_count,
@@ -947,18 +1035,34 @@ def course_family_page_context(family: Course, user) -> dict:
     if schedule_cohort is not None:
         # A homework the course team still marks "[DRAFT]" in its title is a
         # placeholder, not a published deadline.
+        schedule_projects = projects_by_cohort.get(schedule_cohort.pk)
+        if schedule_projects is None:
+            schedule_projects = list(
+                Project.objects.filter(course=schedule_cohort).only(
+                    "title", "submission_due_date", "peer_review_due_date"
+                )
+            )
+        if (
+            not shared_modules
+            and front_cohort is not None
+            and schedule_cohort.pk == front_cohort.pk
+        ):
+            schedule_homeworks = [
+                hw for hw in syllabus_units if "[draft]" not in (hw.title or "").lower()
+            ]
+        else:
+            schedule_homeworks = list(
+                Homework.objects.filter(course=schedule_cohort)
+                .exclude(title__icontains="[draft]")
+                .only("title", "due_date")
+            )
         schedule_items = [
-            (homework.title, homework.due_date)
-            for homework in Homework.objects.filter(course=schedule_cohort)
-            .exclude(title__icontains="[draft]")
-            .only("title", "due_date")
+            (homework.title, homework.due_date) for homework in schedule_homeworks
         ] + [
             # A project's row carries its peer-review deadline too, so the
             # page shows one row per attempt (t4315u).
             (project.title, project.submission_due_date, project.peer_review_due_date)
-            for project in Project.objects.filter(course=schedule_cohort).only(
-                "title", "submission_due_date", "peer_review_due_date"
-            )
+            for project in schedule_projects
         ]
     family_tools = tuple(tool.strip() for tool in (family.catalog_tools or ()) if str(tool).strip())
     family_seo_title = (
@@ -1058,11 +1162,14 @@ def course_family_page_context(family: Course, user) -> dict:
         # and tour stripes under it would make three closing calls in a row.
         "hide_academy_cta": True,
         "hide_tour_cta": True,
-        "family_stories": family_story_rows(
-            family.testimonials.filter(
-                placement=TestimonialPlacement.COURSE,
-                published=True,
-            )[:3]
+        "family_stories": _FAMILY_STORIES_CACHE.get_or_compute(
+            (family.pk, _savepoint_scope()),
+            lambda: family_story_rows(
+                family.testimonials.filter(
+                    placement=TestimonialPlacement.COURSE,
+                    published=True,
+                )[:3]
+            ),
         ),
         "family_project_cards": project_cards,
         "built_cohort": project_cards[0].cohort if project_cards else None,
@@ -1130,4 +1237,11 @@ def family_format_label(
 def visible_course_editions_for_family(family: Course) -> list[Cohort]:
     """Return only public editions for the family landing page."""
 
+    prefetched = getattr(family, "_prefetched_objects_cache", None) or {}
+    if "cohorts" in prefetched:
+        return sorted(
+            (cohort for cohort in prefetched["cohorts"] if cohort.visible),
+            key=lambda cohort: (cohort.year, cohort.id),
+            reverse=True,
+        )
     return list(family.cohorts.filter(visible=True).order_by("-year", "-id"))

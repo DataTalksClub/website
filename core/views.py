@@ -58,6 +58,7 @@ PRODUCTION_ROBOTS_BODY = (
     "Disallow: /scripts/\n"
     "Disallow: /styles/\n"
     "Disallow: /unified/\n"
+    "Disallow: /courses/*/leaderboard/\n"
     "Sitemap: https://datatalks.club/sitemap.xml\n"
     "Sitemap: https://datatalks.club/sitemaps/wiki.xml\n"
 )

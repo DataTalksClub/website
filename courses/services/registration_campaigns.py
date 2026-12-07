@@ -49,7 +49,9 @@ __all__ = [
 
 # CMP's own public registration path.  The host is deliberately unconstrained: what is
 # read is the campaign slug the platform published, not the origin it published it on.
-_CAMPAIGN_PATH = re.compile(r"^https?://[^/]+/register/(?P<slug>[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)/?$")
+_CAMPAIGN_PATH = re.compile(
+    r"^https?://[^/]+/register/(?P<slug>[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)/?$"
+)
 
 
 def campaign_slug_in_registration_url(registration_url: str) -> str:
@@ -159,7 +161,9 @@ def active_campaigns_for_cohorts(cohorts: Iterable[Cohort]) -> list[Registration
         RegistrationCampaign.objects.filter(
             Q(current_course_id__in=cohort_ids) | Q(slug__in=slugs),
             is_active=True,
-        ).order_by("id")
+        )
+        .select_related("current_course", "current_course__course")
+        .order_by("id")
     )
 
 
@@ -333,9 +337,7 @@ def open_new_cohort(
     """
 
     if not isinstance(cohort, Cohort) or cohort.pk is None:
-        raise RegistrationCampaignStateError(
-            "Choose an existing cohort to open registration for."
-        )
+        raise RegistrationCampaignStateError("Choose an existing cohort to open registration for.")
 
     audit_context = _campaign_write_context(context, actor_ref=actor_ref, actor_id=actor_id)
     with transaction.atomic(using=using):

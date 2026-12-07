@@ -8,6 +8,7 @@ from django.core.exceptions import PermissionDenied
 
 from course_management.mail_payloads import normalized_user_email
 from courses.models.cohort import CourseRegistration
+from courses.services.viewer_state import viewer_registrations
 
 
 def registration_wall_status_for_user(cohort, user):
@@ -16,12 +17,10 @@ def registration_wall_status_for_user(cohort, user):
     email = normalized_user_email(user)
     if not email:
         return None
-    return (
-        CourseRegistration.objects.filter(course=cohort, email_normalized=email)
-        .order_by("-updated_at", "-pk")
-        .values_list("status", flat=True)
-        .first()
-    )
+    for registration in viewer_registrations(user):
+        if registration.course_id == cohort.pk and registration.email_normalized == email:
+            return registration.status
+    return None
 
 
 def registration_wall_blocks_user(cohort, user):
@@ -30,13 +29,13 @@ def registration_wall_blocks_user(cohort, user):
     if not user.is_authenticated:
         return True
     email = normalized_user_email(user)
-    return (
-        not email
-        or not CourseRegistration.objects.filter(
-            course=cohort,
-            email_normalized=email,
-            status=CourseRegistration.Status.APPROVED,
-        ).exists()
+    if not email:
+        return True
+    return not any(
+        registration.course_id == cohort.pk
+        and registration.email_normalized == email
+        and registration.status == CourseRegistration.Status.APPROVED
+        for registration in viewer_registrations(user)
     )
 
 

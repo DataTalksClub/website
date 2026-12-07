@@ -129,7 +129,10 @@ def site_context(request: HttpRequest) -> dict[str, Any]:
         and resolver_match.url_name == "course_family"
     ):
         course_slug = resolver_match.kwargs.get("course_slug")
-        if course_slug and Course.objects.filter(slug=course_slug).exists():
+        if course_slug and (
+            getattr(request, "_resolved_course_family_slug", None) == course_slug
+            or Course.objects.filter(slug=course_slug).exists()
+        ):
             canonical_url = f"https://datatalks.club/courses/{course_slug}"
     if (
         canonical_url is None

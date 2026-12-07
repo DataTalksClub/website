@@ -71,6 +71,7 @@ from core.navigation import (
     _require_source as _validate_command_source,
 )
 from core.security import UnsafeInputError, neutralize_csv_formula, validate_url
+from core.ttl_cache import MonotonicTTLCache
 
 logger = logging.getLogger(__name__)
 
@@ -645,6 +646,13 @@ def get_sponsor(
     return _validate_stored_sponsor(serialize_sponsor(sponsor))
 
 
+_PUBLIC_SPONSORS_CACHE: MonotonicTTLCache[
+    tuple[str, str, bool, tuple[str, ...]], tuple[JsonObject, ...]
+] = MonotonicTTLCache(
+    invalidated_by_labels=frozenset({"core.sponsor", "core.sponsorplacementassignment"}),
+)
+
+
 def resolve_public_sponsors(
     placement: str = SPONSOR_PLACEMENT_EVENTS_HUB,
     *,
@@ -660,48 +668,59 @@ def resolve_public_sponsors(
 
     if placement not in SPONSOR_PLACEMENTS:
         raise InvalidSponsor("sponsor placement is invalid")
-    queryset = (
-        SponsorPlacementAssignment.objects.using(using)
-        .select_related("sponsor")
-        .prefetch_related(
-            Prefetch(
-                "sponsor__assignments",
-                queryset=SponsorPlacementAssignment.objects.using(using).order_by(
-                    "placement_key",
-                    "position",
-                    "id",
-                ),
+
+    from django.db import connections
+
+    savepoints = tuple(getattr(connections[using], "savepoint_ids", ()) or ())
+
+    def _load() -> tuple[JsonObject, ...]:
+        queryset = (
+            SponsorPlacementAssignment.objects.using(using)
+            .select_related("sponsor")
+            .prefetch_related(
+                Prefetch(
+                    "sponsor__assignments",
+                    queryset=SponsorPlacementAssignment.objects.using(using).order_by(
+                        "placement_key",
+                        "position",
+                        "id",
+                    ),
+                )
+            )
+            .filter(
+                placement_key=placement,
+                enabled=True,
+                sponsor__lifecycle=Sponsor.Lifecycle.ACTIVE,
             )
         )
-        .filter(
-            placement_key=placement,
-            enabled=True,
-            sponsor__lifecycle=Sponsor.Lifecycle.ACTIVE,
-        )
+        if require_featured_on_home:
+            queryset = queryset.filter(sponsor__featured_on_home=True)
+        rows = list(queryset.order_by("position", "sponsor__key")[:SPONSOR_ACTIVE_PER_PLACEMENT])
+        resolved: list[JsonObject] = []
+        for assignment in rows:
+            stored = _validate_stored_sponsor(serialize_sponsor(assignment.sponsor))
+            if stored["lifecycle"] != Sponsor.Lifecycle.ACTIVE:
+                raise InvalidSponsor("stored sponsor lifecycle is invalid")
+            resolved.append(
+                {
+                    "name": stored["name"],
+                    "url": stored["url"],
+                    "tagline": stored["tagline"],
+                    # Read through the model, not the validated/serialized round
+                    # trip above: description is plain text (nothing to guard),
+                    # and logo_url is already the guarded, never-raising property
+                    # -- resolving it again here would just be a second, unguarded
+                    # path to the same hazard ``Sponsor.logo_url`` exists to close.
+                    "description": assignment.sponsor.description,
+                    "logo_url": assignment.sponsor.logo_url,
+                }
+            )
+        return tuple(resolved)
+
+    return _PUBLIC_SPONSORS_CACHE.get_or_compute(
+        (placement, using, require_featured_on_home, savepoints),
+        _load,
     )
-    if require_featured_on_home:
-        queryset = queryset.filter(sponsor__featured_on_home=True)
-    rows = list(queryset.order_by("position", "sponsor__key")[:SPONSOR_ACTIVE_PER_PLACEMENT])
-    resolved: list[JsonObject] = []
-    for assignment in rows:
-        stored = _validate_stored_sponsor(serialize_sponsor(assignment.sponsor))
-        if stored["lifecycle"] != Sponsor.Lifecycle.ACTIVE:
-            raise InvalidSponsor("stored sponsor lifecycle is invalid")
-        resolved.append(
-            {
-                "name": stored["name"],
-                "url": stored["url"],
-                "tagline": stored["tagline"],
-                # Read through the model, not the validated/serialized round
-                # trip above: description is plain text (nothing to guard),
-                # and logo_url is already the guarded, never-raising property
-                # -- resolving it again here would just be a second, unguarded
-                # path to the same hazard ``Sponsor.logo_url`` exists to close.
-                "description": assignment.sponsor.description,
-                "logo_url": assignment.sponsor.logo_url,
-            }
-        )
-    return tuple(resolved)
 
 
 def public_events_hub_sponsors(*, using: str = "default") -> tuple[JsonObject, ...]:
@@ -1454,6 +1473,8 @@ def _execute_command(
         command=lambda: {"sponsor": command(audit_context)},
         using=using,
     )
+    _PUBLIC_SPONSORS_CACHE.clear()
+    transaction.on_commit(_PUBLIC_SPONSORS_CACHE.clear, using=using)
     return _command_result(result)
 
 

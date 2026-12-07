@@ -1,0 +1,267 @@
+"""Query-budget and crawler-handling regression tests (t4286u / t4317u).
+
+Pins the warm-render SQL round-trip ceilings on the homepage (``/``) and
+course family pages (``/courses/<slug>``), verifies that cohort projects do
+not trigger an N+1 query per cohort, verifies immediate write invalidation of
+the stamp cache, and pins leaderboard student-page crawler controls.
+"""
+
+from __future__ import annotations
+
+from datetime import date, timedelta
+
+from django.contrib.auth import get_user_model
+from django.db import connection
+from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
+from django.urls import reverse
+from django.utils import timezone
+
+from core.models import Sponsor, SponsorPlacementAssignment
+from core.ttl_cache import clear_all_ttl_caches
+from core.views import PRODUCTION_ROBOTS_BODY
+from courses.models import (
+    Cohort,
+    Course,
+    CourseRegistration,
+    DeliveryMode,
+    Enrollment,
+    Homework,
+    Project,
+    ProjectSubmission,
+    RegistrationCampaign,
+)
+
+User = get_user_model()
+
+
+class WarmRenderQueryBudgetTests(TestCase):
+    """Pin warm-render SQL query budgets for ``/`` and ``/courses/<slug>``."""
+
+    def setUp(self) -> None:
+        clear_all_ttl_caches()
+        self.addCleanup(clear_all_ttl_caches)
+
+        self.family = Course.objects.create(
+            slug="budget-zoomcamp",
+            title="Budget Zoomcamp",
+            description="Hands-on engineering course.",
+            visible=True,
+        )
+        today = timezone.localdate()
+        self.cohorts: list[Cohort] = []
+        for idx in range(6):
+            year = today.year - 4 + idx
+            cohort = Cohort.objects.create(
+                course=self.family,
+                slug=f"budget-zoomcamp-{year}",
+                identifier=str(year),
+                year=year,
+                title=f"Budget Zoomcamp {year}",
+                visible=True,
+                delivery_mode=DeliveryMode.LIVE.value,
+                start_date=(
+                    today + timedelta(days=30)
+                    if idx == 5
+                    else today - timedelta(days=365 * (5 - idx))
+                ),
+                finished=idx < 5,
+            )
+            self.cohorts.append(cohort)
+            Project.objects.create(
+                course=cohort,
+                slug=f"capstone-{year}",
+                title=f"Capstone {year}",
+                submission_due_date=timezone.now() + timedelta(days=60),
+                peer_review_due_date=timezone.now() + timedelta(days=67),
+            )
+
+        self.latest_cohort = self.cohorts[-1]
+        Homework.objects.create(
+            course=self.latest_cohort,
+            slug="hw-1",
+            title="Homework 1",
+            due_date=timezone.now() + timedelta(days=14),
+        )
+        self.campaign = RegistrationCampaign.objects.create(
+            slug="budget-zoomcamp",
+            title="Budget Zoomcamp",
+            current_course=self.latest_cohort,
+            is_active=True,
+        )
+
+        self.student = User.objects.create_user(
+            username="budget-student",
+            email="budget-student@example.com",
+            password="test-password-123",
+        )
+        enrollment = Enrollment.objects.create(
+            student=self.student,
+            course=self.cohorts[0],
+            display_name="Budget Learner",
+            certificate_url="https://example.com/cert/1",
+        )
+        past_project = Project.objects.get(course=self.cohorts[0])
+        for i in range(6):
+            ProjectSubmission.objects.create(
+                project=past_project,
+                student=self.student,
+                enrollment=enrollment,
+                github_link=f"https://github.com/example/project-{i}",
+                commit_id=f"abc{i}",
+                passed=True,
+            )
+        CourseRegistration.objects.create(
+            campaign=self.campaign,
+            course=self.latest_cohort,
+            user=self.student,
+            email=self.student.email,
+            email_normalized=self.student.email.lower(),
+        )
+
+        for pos in range(1, 5):
+            sponsor = Sponsor.objects.create(
+                key=f"budget-sponsor-{pos}",
+                name=f"Budget Sponsor {pos}",
+                url=f"https://sponsor{pos}.example.com",
+                tagline="Supporting learners",
+                featured_on_home=True,
+                lifecycle=Sponsor.Lifecycle.ACTIVE,
+                source="studio",
+                revision=1,
+            )
+            SponsorPlacementAssignment.objects.create(
+                sponsor=sponsor,
+                placement_key="public_directory",
+                position=pos,
+                enabled=True,
+            )
+
+    def test_home_warm_render_at_most_15_queries(self) -> None:
+        # Warm the process caches (stamps, catalogue, chrome, sponsors).
+        warm = self.client.get("/")
+        self.assertEqual(warm.status_code, 200)
+
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.get("/")
+        self.assertEqual(response.status_code, 200)
+        self.assertLessEqual(
+            len(queries),
+            15,
+            f"Warm / ran {len(queries)} queries (budget <= 15): "
+            + "; ".join(q["sql"][:120] for q in queries),
+        )
+
+    def test_course_family_warm_render_anon_at_most_12_queries_and_no_cohort_n_plus_1(self) -> None:
+        url = reverse("course_family", args=[self.family.slug])
+        warm = self.client.get(url)
+        self.assertEqual(warm.status_code, 200)
+
+        with CaptureQueriesContext(connection) as queries_6:
+            response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertLessEqual(
+            len(queries_6),
+            12,
+            f"Warm anon {url} ran {len(queries_6)} queries (budget <= 12): "
+            + "; ".join(q["sql"][:120] for q in queries_6),
+        )
+
+        # Adding 4 more cohorts + projects must NOT increase the warm query count.
+        for extra in range(4):
+            year = 2015 + extra
+            cohort = Cohort.objects.create(
+                course=self.family,
+                slug=f"budget-zoomcamp-{year}",
+                identifier=str(year),
+                year=year,
+                title=f"Budget Zoomcamp {year}",
+                visible=True,
+                delivery_mode=DeliveryMode.LIVE.value,
+                start_date=date(year, 1, 15),
+                finished=True,
+            )
+            Project.objects.create(
+                course=cohort,
+                slug=f"capstone-{year}",
+                title=f"Capstone {year}",
+                submission_due_date=timezone.now() - timedelta(days=365),
+                peer_review_due_date=timezone.now() - timedelta(days=358),
+            )
+
+        # Re-warm after the write invalidated stamp caches.
+        self.assertEqual(self.client.get(url).status_code, 200)
+        with CaptureQueriesContext(connection) as queries_10:
+            response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            len(queries_10),
+            len(queries_6),
+            f"Cohort count grew from 6 to 10 and queries grew from "
+            f"{len(queries_6)} to {len(queries_10)}",
+        )
+
+    def test_course_family_warm_render_authenticated_at_most_15_queries(self) -> None:
+        self.client.force_login(self.student)
+        url = reverse("course_family", args=[self.family.slug])
+        warm = self.client.get(url)
+        self.assertEqual(warm.status_code, 200)
+
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertLessEqual(
+            len(queries),
+            15,
+            f"Warm logged-in {url} ran {len(queries)} queries (budget <= 15): "
+            + "; ".join(q["sql"][:120] for q in queries),
+        )
+
+    def test_stamp_cache_invalidates_immediately_on_model_write(self) -> None:
+        from core.sponsors import public_home_sponsors
+
+        before = public_home_sponsors()
+        self.assertEqual(len(before), 4)
+
+        extra = Sponsor.objects.create(
+            key="budget-sponsor-new",
+            name="Budget Sponsor New",
+            url="https://sponsor-new.example.com",
+            tagline="Fresh sponsor",
+            featured_on_home=True,
+            lifecycle=Sponsor.Lifecycle.ACTIVE,
+            source="studio",
+            revision=1,
+        )
+        SponsorPlacementAssignment.objects.create(
+            sponsor=extra,
+            placement_key="public_directory",
+            position=5,
+            enabled=True,
+        )
+
+        after = public_home_sponsors()
+        self.assertEqual(len(after), 5)
+        self.assertIn("Budget Sponsor New", [s["name"] for s in after])
+
+    @override_settings(NOINDEX=False)
+    def test_leaderboard_student_pages_disallowed_in_robots_and_nofollow_in_links(self) -> None:
+        robots = self.client.get("/robots.txt")
+        self.assertEqual(robots.status_code, 200)
+        self.assertIn("Disallow: /courses/*/leaderboard/\n", robots.content.decode())
+        self.assertEqual(robots.content.decode(), PRODUCTION_ROBOTS_BODY)
+
+        family_response = self.client.get(reverse("course_family", args=[self.family.slug]))
+        self.assertEqual(family_response.status_code, 200)
+        self.assertContains(family_response, 'rel="nofollow"')
+
+        leaderboard_url = reverse(
+            "cohort_leaderboard",
+            kwargs={
+                "course_slug": self.family.slug,
+                "cohort_identifier": self.cohorts[0].identifier,
+            },
+        )
+        leaderboard_response = self.client.get(leaderboard_url)
+        self.assertEqual(leaderboard_response.status_code, 200)
+        self.assertContains(leaderboard_response, 'rel="nofollow"')
