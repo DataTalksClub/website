@@ -46,7 +46,7 @@ class SocialImageTagTests(TestCase):
     def test_own_picture_is_kept_and_made_absolute(self) -> None:
         html = str(
             social_image(
-                {"canonical_url": "https://datatalks.club/x"},
+                Context({"canonical_url": "https://datatalks.club/x"}),
                 "/events/7/social.png",
                 alt="A <talk>",
             )
