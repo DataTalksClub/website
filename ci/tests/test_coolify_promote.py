@@ -318,3 +318,35 @@ def test_fetch_certified_releases_accepts_green_main_without_artifact() -> None:
     ]
     assert select_release_for_promotion(found).version == VER_B
     assert select_release_for_promotion(found, target_version=VER_A).version == VER_A
+
+
+def test_wait_for_health_convergence_tolerates_transient_deployment_404() -> None:
+    from deploy.coolify_promote import wait_for_health_convergence
+
+    calls = [0]
+
+    class _FlakyDeploymentCoolify:
+        def request(self, method: str, path: str, payload: Any = None) -> Any:
+            calls[0] += 1
+            if calls[0] == 1:
+                raise RuntimeError(
+                    f"Coolify {method} {path} failed with HTTP 404: Deployment not found."
+                )
+            return {"status": "finished"}
+
+    clock = [0.0]
+    elapsed, payload = wait_for_health_convergence(
+        health_url="https://datatalks.club/health/ready",
+        expected_sha=SHA_B,
+        expected_digest=DIGEST_B,
+        client=_FlakyDeploymentCoolify(),  # type: ignore[arg-type]
+        deployment_uuid="dep-404-then-ok",
+        require_deployments_finished=True,
+        consecutive_matches=1,
+        probe=lambda _u: (200, {"source_sha": SHA_B, "image_digest": DIGEST_B}),
+        sleep=lambda s: clock.__setitem__(0, clock[0] + s),
+        monotonic=lambda: clock[0],
+    )
+    assert calls[0] == 2
+    assert payload["source_sha"] == SHA_B
+    assert elapsed >= 0.0

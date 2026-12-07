@@ -293,7 +293,12 @@ def wait_for_health_convergence(
             for watched in watched_uuids:
                 if watched in finished_uuids:
                     continue
-                dep = client.request("GET", f"/api/v1/deployments/{watched}")
+                try:
+                    dep = client.request("GET", f"/api/v1/deployments/{watched}")
+                except RuntimeError as exc:
+                    if "HTTP 404" in str(exc):
+                        continue
+                    raise
                 dep_status = str(dep.get("status") or "")
                 if dep_status in ("failed", "cancelled", "cancelled-by-user"):
                     raise RuntimeError(
