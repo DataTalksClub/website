@@ -148,56 +148,7 @@
         </div>
       </section>
 
-      <section class="band band-lavender" id="faq-contents" aria-labelledby="faq-contents-heading">
-        <div class="shell faq-shell">
-          <div class="band-head">
-            <div>
-              <h2 id="faq-contents-heading">Contents</h2>
-            </div>
-          </div>
-          {% comment %}
-            The section list is navigation, and it stays an ordered list because
-            the sections are read in order; role="list" keeps those semantics
-            after the design system removes the markers.
-          {% endcomment %}
-          <nav aria-label="FAQ sections">
-            <ol class="row-list faq-contents" role="list">
-              {% for section in faq_sections %}
-                <li class="list-row">
-                  <a class="band-link" href="#section-{{ section.id }}">{{ section.name }}</a>
-                  <span class="mono-note">
-                    {{ section.questions|length }} question{{ section.questions|length|pluralize }}
-                  </span>
-                </li>
-              {% endfor %}
-            </ol>
-          </nav>
-        </div>
-      </section>
-
-      {% for section in faq_sections %}
-        <section
-          class="band band-lavender faq-section"
-          id="section-{{ section.id }}"
-          aria-labelledby="section-{{ section.id }}-heading"
-        >
-          <div class="shell faq-shell">
-            <div class="band-head">
-              <div>
-                <h2 id="section-{{ section.id }}-heading">{{ section.name }}</h2>
-                <p>
-                  {{ section.questions|length }} question{{ section.questions|length|pluralize }}
-                </p>
-              </div>
-            </div>
-            {% include "core/_faq.html" with items=section.questions permalinks=True structured_data=False %}
-            <p class="band-more">
-              <a class="band-link" href="#faq-contents">Back to contents ↑</a>
-            </p>
-          </div>
-        </section>
-      {% endfor %}
-      {% faq_structured_data faq_questions %}
+{{ faq_body_html|safe }}
     </main>
     {% include "core/_site_shell_foot.html" %}
   </body>

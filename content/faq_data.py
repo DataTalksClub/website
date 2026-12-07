@@ -418,6 +418,8 @@ def faq_asset_path(course_slug: str, asset: str) -> Path | None:
 def _convert_plain_urls_to_links(text: str) -> str:
     """Match the legacy generator's plain URL behavior outside code spans and fences."""
 
+    if "http://" not in text and "https://" not in text:
+        return text
     chunks = _FENCED_CODE_SPLIT.split(text)
     result: list[str] = []
     for index, chunk in enumerate(chunks):
@@ -476,6 +478,8 @@ def _faq_image_map(
 ) -> dict[str, tuple[str, str]]:
     """Build a same-question map of image IDs to checked-in, declared assets."""
 
+    if not images:
+        return {}
     image_map: dict[str, tuple[str, str]] = {}
     for image in images:
         if not isinstance(image, Mapping):
@@ -585,6 +589,8 @@ def _replace_image_tokens_outside_code(
 ) -> str:
     """Apply the compatibility rewrite without touching Markdown code spans or fences."""
 
+    if "{IMAGE:" not in answer:
+        return answer
     result: list[str] = []
     unprotected_start = 0
     position = 0

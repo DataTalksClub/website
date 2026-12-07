@@ -5,13 +5,19 @@ import re
 from datetime import timedelta
 from unittest.mock import patch
 
+from django.core.cache import cache
+from django.db import connection
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 from django.utils.html import escape
 
 from content.faq_data import (
     FAQ_CONTENT_KIND,
     FAQ_COURSE_ORDER,
     FAQ_ENGINE_SOURCE_SLUG,
+    _faq_course_markdown,
+    _faq_synced_catalogue,
+    _rendered_faq_sections,
     faq_course_for_family_slug,
     faq_courses,
     faq_questions,
@@ -20,6 +26,7 @@ from content.faq_data import (
     rendered_faq_sections,
 )
 from content.models import SyncedDocument
+from content.review_views import _clear_faq_detail_local_cache
 from core.ttl_cache import clear_all_ttl_caches, invalidate_ttl_caches_for_model
 
 
@@ -434,7 +441,11 @@ class FaqPreRenderCacheTests(TestCase):
     def setUp(self) -> None:
         super().setUp()
         clear_all_ttl_caches()
+        _clear_faq_detail_local_cache()
+        cache.clear()
         self.addCleanup(clear_all_ttl_caches)
+        self.addCleanup(_clear_faq_detail_local_cache)
+        self.addCleanup(cache.clear)
 
     def test_course_page_reuses_prerendered_html_without_reparsing_markdown(self) -> None:
         slug = "data-engineering-zoomcamp"
@@ -460,9 +471,11 @@ class FaqPreRenderCacheTests(TestCase):
         slug = "data-engineering-zoomcamp"
         path = f"/faq/{slug}.html"
 
-        # Warm both full sections and preview caches at the initial stamp.
+        # Warm full sections, preview, and rendered body caches at the initial stamp.
         before_sections = rendered_faq_sections(slug)
         before_preview = rendered_faq_preview_questions(slug, 2)
+        before_response = self.client.get(path)
+        self.assertEqual(before_response.status_code, 200)
         self.assertTrue(before_sections)
         self.assertTrue(before_preview)
         self.assertNotIn(
@@ -510,4 +523,68 @@ class FaqPreRenderCacheTests(TestCase):
         self.assertContains(
             response,
             "Updated synced FAQ marker with <strong>bold</strong> detail.",
+        )
+
+    def test_cold_worker_reuses_shared_cache_body_byte_identically(self) -> None:
+        slug = "data-engineering-zoomcamp"
+        path = f"/faq/{slug}.html"
+
+        first = self.client.get(path)
+        self.assertEqual(first.status_code, 200)
+        self.assertIn(f"https://datatalks.club{path}#", first.content.decode("utf-8"))
+
+        # Simulate a fresh worker after restart: drop all process-local caches
+        # while keeping the shared Django cache (Redis in production) populated.
+        _clear_faq_detail_local_cache()
+        _faq_synced_catalogue.cache_clear()
+        _rendered_faq_sections.cache_clear()
+        _faq_course_markdown.cache_clear()
+
+        with (
+            patch("content.faq_data.render_faq_answer", side_effect=AssertionError("re-parsed")),
+            patch(
+                "content.faq_data._rendered_faq_sections",
+                side_effect=AssertionError("rebuilt sections"),
+            ),
+            patch(
+                "content.faq_data._faq_synced_catalogue",
+                side_effect=AssertionError("loaded full FAQ JSONB"),
+            ),
+            patch(
+                "content.review_views.render_to_string",
+                side_effect=AssertionError("re-rendered body fragment"),
+            ),
+        ):
+            second = self.client.get(path)
+
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(second.content, first.content)
+
+    def test_warm_request_hits_local_cache_within_tight_query_budget(self) -> None:
+        slug = "data-engineering-zoomcamp"
+        path = f"/faq/{slug}.html"
+
+        first = self.client.get(path)
+        self.assertEqual(first.status_code, 200)
+
+        with (
+            patch("content.faq_data.render_faq_answer", side_effect=AssertionError("re-parsed")),
+            patch(
+                "content.review_views.render_to_string",
+                side_effect=AssertionError("re-rendered body fragment"),
+            ),
+            patch(
+                "content.review_views.cache.get",
+                side_effect=AssertionError("hit shared cache on warm worker"),
+            ),
+            CaptureQueriesContext(connection) as queries,
+        ):
+            second = self.client.get(path)
+
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(second.content, first.content)
+        self.assertLessEqual(
+            len(queries),
+            4,
+            f"Warm FAQ render ran {len(queries)} SQL queries: {[q['sql'] for q in queries]}",
         )

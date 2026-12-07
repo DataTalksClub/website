@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import hashlib
 import json
+import threading
 from typing import Any
 
+from django.core.cache import cache
 from django.http import (
     FileResponse,
     Http404,
@@ -13,11 +16,14 @@ from django.http import (
     JsonResponse,
 )
 from django.shortcuts import render
+from django.template.loader import render_to_string
 from django.urls import reverse
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_safe
 
 from core.breadcrumbs import trail
+from core.runtime_config import get_str_setting
+from core.ttl_cache import MonotonicTTLCache
 
 from . import catalogue
 from .article_faq import render_article_faq_answer
@@ -49,6 +55,7 @@ from .faq_data import (
     faq_asset_path,
     faq_courses,
     faq_questions,
+    faq_sync_stamp,
     rendered_faq_sections,
 )
 from .faq_data import (
@@ -285,20 +292,122 @@ def _faq_breadcrumb_data(course: dict[str, Any]) -> str:
     ).replace("<", "\\u003c")
 
 
-@require_safe
-def faq_course(request: HttpRequest, course_slug: str) -> HttpResponse:
+_FAQ_DETAIL_BODY_CACHE_TTL_SECONDS = 60 * 60 * 24
+_FAQ_DETAIL_LOCAL_CACHE_MAX_ENTRIES = 32
+_FAQ_DETAIL_LOCAL_LOCK = threading.Lock()
+_FAQ_DETAIL_LOCAL_CACHE: dict[tuple[tuple[int, str], str, str], dict[str, Any]] = {}
+_FAQ_COURSE_FAMILY_URL_CACHE: MonotonicTTLCache[str, str] = MonotonicTTLCache(
+    ttl_seconds=60.0,
+    invalidated_by_labels=frozenset({"courses.course"}),
+)
+
+
+def _clear_faq_detail_local_cache() -> None:
+    """Clear the per-process FAQ detail body cache (used by tests)."""
+
+    with _FAQ_DETAIL_LOCAL_LOCK:
+        _FAQ_DETAIL_LOCAL_CACHE.clear()
+
+
+def _faq_detail_cache_key(
+    stamp: tuple[int, str],
+    course_slug: str,
+    canonical_origin: str,
+) -> str:
+    digest = hashlib.sha256(f"{stamp[0]}:{stamp[1]}:{canonical_origin}".encode()).hexdigest()[:16]
+    return f"faq:detail-body:v1:{course_slug}:{digest}"
+
+
+def _faq_detail_payload(
+    stamp: tuple[int, str],
+    course_slug: str,
+    canonical_origin: str,
+) -> dict[str, Any] | None:
+    """Return cached course metadata and rendered body fragment for one FAQ course.
+
+    Two tiers avoid re-rendering 400-question templates and re-parsing Markdown
+    across Gunicorn workers:
+    1. Per-process memory cache keyed by ``(stamp, course_slug, canonical_origin)``.
+    2. Shared Django cache (Redis in production) so a cold worker after restart
+       reads the pre-rendered body fragment directly instead of loading all FAQ
+       JSONB rows and re-running Mistune + Bleach + 400 template iterations.
+    """
+
+    local_key = (stamp, course_slug, canonical_origin)
+    with _FAQ_DETAIL_LOCAL_LOCK:
+        local_hit = _FAQ_DETAIL_LOCAL_CACHE.get(local_key)
+    if local_hit is not None:
+        return local_hit
+
+    cache_key = _faq_detail_cache_key(stamp, course_slug, canonical_origin)
+    shared_hit = cache.get(cache_key)
+    if (
+        isinstance(shared_hit, dict)
+        and isinstance(shared_hit.get("body_html"), str)
+        and isinstance(shared_hit.get("course"), dict)
+    ):
+        with _FAQ_DETAIL_LOCAL_LOCK:
+            if len(_FAQ_DETAIL_LOCAL_CACHE) >= _FAQ_DETAIL_LOCAL_CACHE_MAX_ENTRIES:
+                _FAQ_DETAIL_LOCAL_CACHE.clear()
+            _FAQ_DETAIL_LOCAL_CACHE[local_key] = shared_hit
+        return shared_hit
+
     course = faq_course_data(course_slug)
     if course is None:
-        raise Http404("FAQ course is unavailable.")
-    sections = _faq_sections(course)
-    from courses.models import Course
+        return None
 
-    family_slug = family_slug_for_faq_course(course["slug"])
-    course_family_url = (
-        reverse("course_family", kwargs={"course_slug": family_slug})
-        if Course.objects.filter(slug=family_slug, visible=True).exists()
-        else ""
+    sections = _faq_sections(course)
+    questions = tuple(question for section in sections for question in section["questions"])
+    body_html = render_to_string(
+        "review/_faq_detail_body.html",
+        {
+            "faq_sections": sections,
+            "faq_questions": questions,
+            "faq_page_url": f"{canonical_origin}{course['public_path']}",
+        },
     )
+    payload: dict[str, Any] = {
+        "course": {
+            "slug": course["slug"],
+            "public_path": course["public_path"],
+            "name": course["name"],
+            "section_count": course["section_count"],
+            "question_count": course["question_count"],
+        },
+        "body_html": body_html,
+    }
+    cache.set(cache_key, payload, timeout=_FAQ_DETAIL_BODY_CACHE_TTL_SECONDS)
+    with _FAQ_DETAIL_LOCAL_LOCK:
+        if len(_FAQ_DETAIL_LOCAL_CACHE) >= _FAQ_DETAIL_LOCAL_CACHE_MAX_ENTRIES:
+            _FAQ_DETAIL_LOCAL_CACHE.clear()
+        _FAQ_DETAIL_LOCAL_CACHE[local_key] = payload
+    return payload
+
+
+def _faq_course_family_url(faq_course_slug: str) -> str:
+    family_slug = family_slug_for_faq_course(faq_course_slug)
+
+    def _lookup() -> str:
+        from courses.models import Course
+
+        return (
+            reverse("course_family", kwargs={"course_slug": family_slug})
+            if Course.objects.filter(slug=family_slug, visible=True).exists()
+            else ""
+        )
+
+    return _FAQ_COURSE_FAMILY_URL_CACHE.get_or_compute(family_slug, _lookup)
+
+
+@require_safe
+def faq_course(request: HttpRequest, course_slug: str) -> HttpResponse:
+    stamp = faq_sync_stamp()
+    canonical_origin = get_str_setting("site.origin.canonical")
+    payload = _faq_detail_payload(stamp, course_slug, canonical_origin)
+    if payload is None:
+        raise Http404("FAQ course is unavailable.")
+    course = payload["course"]
+    course_family_url = _faq_course_family_url(course["slug"])
     return _render(
         request,
         "review/faq_detail.html",
@@ -308,10 +417,7 @@ def faq_course(request: HttpRequest, course_slug: str) -> HttpResponse:
         context={
             "faq_course": course,
             "course_family_url": course_family_url,
-            "faq_sections": sections,
-            "faq_questions": tuple(
-                question for section in sections for question in section["questions"]
-            ),
+            "faq_body_html": payload["body_html"],
             "primary_navigation_current": "faq",
             "structured_data": _faq_breadcrumb_data(course),
         },

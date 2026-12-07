@@ -154,6 +154,8 @@ def faq_structured_data(context: template.Context, items: Iterable[Any] | None) 
     page_url = ""
     if request is not None:
         page_url = f"{get_str_setting('site.origin.canonical')}{request.path}"
+    elif context.get("faq_page_url"):
+        page_url = str(context["faq_page_url"])
     text = json.dumps(faq_page_node(rows, page_url), ensure_ascii=False)
     text = text.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
     # A page body must never carry a template delimiter ("}}" reads as a leak

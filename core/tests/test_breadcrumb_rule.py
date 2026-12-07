@@ -150,7 +150,7 @@ UP_LINK = re.compile(
 #: Matches that are not up-links, each with the reason it stays.
 ALLOWED_UP_LINKS = {
     # In-page anchor to the FAQ's own table of contents, not a level up.
-    ("templates/review/faq_detail.html", 'href="#faq-contents">Back to contents'),
+    ("templates/review/_faq_detail_body.html", 'href="#faq-contents">Back to contents'),
     # Transactional status pages: the way back to the form to retry or fix the
     # address, reached from an emailed link; there is no hierarchy to trail.
     ("courses/templates/courses/registration_confirm.html", ">Back to registration"),

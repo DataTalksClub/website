@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import threading
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, fields
@@ -193,12 +194,16 @@ _CONTENT_ALLOWED_TAGS = frozenset(
 _CONTENT_ALLOWED_PROTOCOLS = frozenset({"http", "https", "mailto", "tel"})
 
 
+_CLEANER_LOCAL = threading.local()
+
+
 def _new_content_cleaner() -> Cleaner:
     """Build one private parser from the immutable shared sanitizer policy.
 
     Bleach's ``Cleaner`` owns parser/filter state and is not safe to share between concurrent
-    calls.  The policy itself is immutable, so constructing a cleaner per call preserves the
-    exact allowlist while keeping all mutable parser state invocation-local.
+    calls.  The policy itself is immutable, so keeping one cleaner per thread preserves the
+    exact allowlist while avoiding repeated parser construction across multi-hundred-item
+    renders (such as course FAQ pages).
     """
 
     return Cleaner(
@@ -208,6 +213,14 @@ def _new_content_cleaner() -> Cleaner:
         strip=True,
         strip_comments=True,
     )
+
+
+def _thread_local_content_cleaner() -> Cleaner:
+    cleaner = getattr(_CLEANER_LOCAL, "cleaner", None)
+    if cleaner is None:
+        cleaner = _new_content_cleaner()
+        _CLEANER_LOCAL.cleaner = cleaner
+    return cleaner
 
 
 _ALLOWED_PREPARATION_STATES = frozenset(
@@ -235,7 +248,7 @@ def sanitize_rendered_html(content_kind: str, rendered_html: str) -> str:
     """
 
     _validate_version(content_kind, field_name="content_kind")
-    return _new_content_cleaner().clean(rendered_html)
+    return _thread_local_content_cleaner().clean(rendered_html)
 
 
 @dataclass(frozen=True, slots=True)
