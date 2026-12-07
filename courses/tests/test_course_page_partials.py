@@ -56,6 +56,21 @@ class CoursePagePartialSourceTests(SimpleTestCase):
         ):
             self.assertIn(f'{{% include "courses/{state}"', panel)
 
+    def test_registration_panel_grid_items_may_shrink_and_wrap(self):
+        # Restored from d0f47067 (dropped by merge 1898de07): both the panel/about
+        # grid items and the single-column form must shrink and wrap under WCAG
+        # 1.4.12 text spacing on 320px/360px screens.
+        styles = (TEMPLATES / "_registration_styles.html").read_text()
+        self.assertIn(
+            ".registration-panel > *,\n"
+            "      .registration-form,\n"
+            "      .registration-about {\n"
+            "        min-width: 0;",
+            styles,
+        )
+        self.assertIn("grid-template-columns: minmax(0, 1fr);", styles)
+        self.assertIn("overflow-wrap: anywhere;", styles)
+
 
 class RegistrationCourseHeroTests(SimpleTestCase):
     def campaign(self, **fields):

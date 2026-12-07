@@ -249,7 +249,18 @@
         align-self: start;
         font-size: 1rem;
         gap: var(--space-4);
+        min-width: 0;
+        overflow-wrap: anywhere;
         padding: var(--space-5);
+      }
+
+      /* Grid items default to their min-content width; with a reader's wider
+         text spacing (WCAG 1.4.12) a long word would push the card past a
+         phone's edge, so every level of the form may shrink and wrap. */
+      .registration-panel > *,
+      .registration-form,
+      .registration-about {
+        min-width: 0;
       }
 
       .registration-panel h2 {
