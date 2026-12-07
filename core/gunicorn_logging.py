@@ -22,6 +22,7 @@ import re
 from gunicorn.glogging import Logger  # type: ignore[import-untyped]
 
 REDACTED_SEGMENT = "[token]"
+SESSION_COOKIE_PREFIX = "sessionid="
 # Kept in step with community_base/mail/urls.py, the only owner of these three
 # recipient-link routes since D1.2cb. Written as literal route shapes rather
 # than a generic "redact the last segment of every path" rule, so a path is
@@ -77,8 +78,28 @@ class RecipientTokenSafeLogger(Logger):
             return
         super().access(resp, req, environ, request_time)
 
+    @staticmethod
+    def _label_unrouted(values: dict, environ: dict) -> None:  # type: ignore[type-arg]
+        """Route/authenticated labels for requests answered before Django.
+
+        WhiteNoise serves ``/static/`` ahead of the middleware stack, so no
+        route or user was resolved.  Label those requests here; the session
+        cookie's presence (never its value) stands in for authentication.
+        """
+
+        if "{dtc.route}e" not in values:
+            path = environ.get("PATH_INFO") or ""
+            values["{dtc.route}e"] = "/static/*" if path.startswith("/static/") else "-"
+        if "{dtc.authenticated}e" not in values:
+            cookies = environ.get("HTTP_COOKIE") or ""
+            has_session = any(
+                part.strip().startswith(SESSION_COOKIE_PREFIX) for part in cookies.split(";")
+            )
+            values["{dtc.authenticated}e"] = "true" if has_session else "false"
+
     def atoms(self, resp, req, environ, request_time):  # type: ignore[no-untyped-def]
         values = super().atoms(resp, req, environ, request_time)
+        self._label_unrouted(values, environ)
         if not is_token_bearing_path(environ.get("PATH_INFO")):
             return values
         return {

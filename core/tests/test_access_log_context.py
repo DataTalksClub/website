@@ -72,6 +72,73 @@ class AccessLogContextTests(TestCase):
         )
         gunicorn_logger.access(response, request, dict(base), delta)
         lines = stream.getvalue().splitlines()
-        self.assertTrue(lines[0].endswith(" auth=user pcache=hit"), lines[0])
-        self.assertTrue(lines[1].endswith(" auth=- pcache=-"), lines[1])
+        self.assertIn(" auth=user pcache=hit ", lines[0])
+        self.assertIn(" auth=- pcache=- ", lines[1])
         self.assertNotIn("secret-canary", stream.getvalue())
+
+
+def _render(environ_extra: dict[str, str], *, status: str = "200 OK", path: str = "/") -> str:
+    config = Config()
+    config.set("accesslog", "-")
+    config.set("access_log_format", GUNICORN_ACCESS_LOG_FORMAT)
+    gunicorn_logger = RecipientTokenSafeLogger(config)
+    stream = StringIO()
+    access_logger = logging.Logger("t4291u.fields")
+    access_logger.addHandler(logging.StreamHandler(stream))
+    access_logger.propagate = False
+    gunicorn_logger.access_log = access_logger
+    environ = {
+        "REQUEST_METHOD": "GET",
+        "RAW_URI": path,
+        "PATH_INFO": path,
+        "SERVER_PROTOCOL": "HTTP/1.1",
+        **environ_extra,
+    }
+    gunicorn_logger.access(
+        SimpleNamespace(status=status, sent=10, headers=[]),
+        SimpleNamespace(headers=[]),
+        environ,
+        SimpleNamespace(seconds=1, microseconds=234000),
+    )
+    return stream.getvalue().strip()
+
+
+class ResponseTimeFieldsTests(TestCase):
+    """duration_ms, status, route template and authenticated on every line (t4291u)."""
+
+    def _line_for(self, response, **kwargs) -> str:  # type: ignore[no-untyped-def]
+        meta = response.wsgi_request.META
+        extra = {k: v for k, v in meta.items() if k.startswith("dtc.")}
+        return _render(extra, path=response.wsgi_request.path_info, **kwargs)
+
+    def test_anonymous_line(self) -> None:
+        line = self._line_for(self.client.get("/sponsors"))
+        self.assertIn("status=200 duration_ms=1234 ", line)
+        self.assertIn('route="/sponsors', line)
+        self.assertTrue(line.endswith(" authenticated=false"), line)
+
+    def test_logged_in_line(self) -> None:
+        user = get_user_model().objects.create_user(
+            username="fields@example.invalid", email="fields@example.invalid"
+        )
+        self.client.force_login(user)
+        line = self._line_for(self.client.get("/sponsors"))
+        self.assertTrue(line.endswith(" authenticated=true"), line)
+        self.assertNotIn("fields@example.invalid", line)
+
+    def test_server_error_line_keeps_status(self) -> None:
+        line = self._line_for(self.client.get("/sponsors"), status="500 Internal Server Error")
+        self.assertIn("status=500 duration_ms=1234 ", line)
+
+    def test_route_is_a_template_not_the_concrete_path(self) -> None:
+        response = self.client.get("/definitely-not-a-route-12345")
+        line = self._line_for(response, status="404 Not Found")
+        self.assertIn('route="unmatched"', line)
+        self.assertNotIn('12345"', line.split("route=")[1])
+
+    def test_static_line_is_labelled_without_django(self) -> None:
+        anon = _render({}, path="/static/app.css")
+        self.assertIn('route="/static/*" authenticated=false', anon)
+        with_cookie = _render({"HTTP_COOKIE": "sessionid=secret-canary"}, path="/static/app.css")
+        self.assertTrue(with_cookie.endswith("authenticated=true"), with_cookie)
+        self.assertNotIn("secret-canary", with_cookie)

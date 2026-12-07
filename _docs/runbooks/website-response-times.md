@@ -10,13 +10,17 @@ Where the production latency record lives and how to query it.
 - Line format (`entrypoint.sh`, pinned by `core/source_policy.py`):
 
   ```
-  [time] "GET /path HTTP/1.1" status bytes duration_us request_id="…" correlation_id="…" auth=user pcache=hit
+  [time] "GET /path HTTP/1.1" status bytes duration_us request_id="…" correlation_id="…" auth=user pcache=hit status=200 duration_ms=123 route="/courses/<slug:slug>/" authenticated=true
   ```
 
   - `duration_us`: gunicorn request time in microseconds (origin time, not CloudFront).
   - `auth` (since 7 Dec 2026, `core/access_log_context.py`): `user` = authenticated,
     `session` = session/CSRF cookie but no user, `anon` = neither, `-` = answered
     before Django's middleware (static files, apex redirects).
+  - `authenticated` / `route` / `duration_ms` / `status` (since the t4291u deploy):
+    `authenticated=true` iff the request resolved to a logged-in user (static files,
+    which skip Django, use session-cookie presence); `route` is the URL template, never
+    the concrete path; `static` is `/static/*`. The `auth` mode groups on `authenticated`.
   - `pcache`: anonymous page cache outcome, `hit` / `miss` / `bypass`, or `-`.
 - No cookie value, header or user id is logged.
 - Traefik access lines (`message:traefik_access`, `duration_ns`, `request_path`) sit
