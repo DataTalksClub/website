@@ -215,6 +215,36 @@ class NewVisitorTests(RegistrationFlowBase):
         response = self.client.get(reverse("registration_pending_confirm", args=["nope"]))
         self.assertEqual(response.status_code, 404)
 
+    def test_complete_pending_registration_locks_only_pending_row_with_nullable_course(self):
+        """Regression test: select_for_update must not lock nullable campaign__current_course."""
+        from django.db import transaction
+
+        from courses.services.registration_flow import (
+            complete_pending_registration,
+            start_pending_registration,
+        )
+
+        orphan = RegistrationCampaign.objects.create(
+            slug="orphan-null-course", title="Orphan", is_active=True, current_course=None
+        )
+        pending = start_pending_registration(
+            orphan,
+            email="orphan.confirm@example.com",
+            cleaned_data={
+                "name": "Orphan Person",
+                "country": "Germany",
+                "role": CourseRegistration.Role.DATA_ENGINEER,
+                "accepted_newsletter": True,
+            },
+        )
+        with transaction.atomic():
+            first = complete_pending_registration(pending)
+            second = complete_pending_registration(pending)
+        self.assertTrue(first.created_registration)
+        self.assertFalse(second.created_registration)
+        self.assertEqual(first.registration.pk, second.registration.pk)
+        self.assertIsNone(first.registration.course)
+
 
 class MemberTests(RegistrationFlowBase):
     def test_complete_profile_with_a_decision_registers_in_one_click(self):

@@ -500,7 +500,7 @@ def complete_pending_registration(pending: PendingCourseRegistration, now=None) 
     now = now or timezone.now()
     with transaction.atomic():
         pending = (
-            PendingCourseRegistration.objects.select_for_update()
+            PendingCourseRegistration.objects.select_for_update(of=("self",))
             .select_related("campaign", "campaign__current_course")
             .get(pk=pending.pk)
         )
