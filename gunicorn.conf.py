@@ -35,6 +35,25 @@ keepalive = 5
 max_requests = 20000
 max_requests_jitter = 2000
 
+_health_server = None
+
+
+def when_ready(server) -> None:
+    """Start the dedicated health server off the worker request pool."""
+    global _health_server
+    from core.health_server import start_for_gunicorn
+
+    _health_server = start_for_gunicorn(server)
+
+
+def on_exit(server) -> None:  # noqa: ARG001
+    """Stop the dedicated health server on master shutdown."""
+    global _health_server
+    if _health_server is not None:
+        _health_server.stop()
+        _health_server = None
+
+
 WARMUP_TEMPLATES = (
     "core/home.html",
     "core/member_home.html",

@@ -236,6 +236,20 @@ class AnonymousPageCacheTests(TestCase):
         finally:
             SyncedDocument.objects.filter(stable_key="zzz-fast-pages-cache-probe").delete()
 
+    def test_user_and_session_writes_do_not_invalidate_anonymous_page_cache(self) -> None:
+        self._miss_then_hit("/sponsors")
+        generation_before = cache_generation()
+        with self.captureOnCommitCallbacks(execute=True):
+            user = get_user_model().objects.create_user(
+                username="no-churn@example.invalid",
+                email="no-churn@example.invalid",
+            )
+            user.first_name = "Updated"
+            user.save(update_fields=["first_name"])
+        self.assertEqual(cache_generation(), generation_before)
+        after = self.client.get("/sponsors")
+        self.assertEqual(after.headers.get("X-Page-Cache"), "HIT")
+
     def test_a_new_release_never_serves_the_previous_release_pages(self) -> None:
         # A deploy writes nothing to the database, so the generation never
         # bumps; the release identity in the key is what keeps the new code

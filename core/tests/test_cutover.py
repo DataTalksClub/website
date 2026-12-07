@@ -149,13 +149,24 @@ class ApexCutoverTests(TestCase):
         result = ApexCutoverMiddleware(Mock(return_value=response))(request)
         self.assertNotIn("Cache-Control", result)
 
-    def test_mixed_family_and_cohort_route_stays_outside_shared_cache(self):
+    def test_course_family_opts_into_shared_cache_while_legacy_cohort_fallback_stays_private(self):
         request = RequestFactory().get(
             "/courses/data-engineering-zoomcamp", HTTP_HOST="datatalks.club", secure=True
         )
         self.assertEqual(resolve(request.path_info).url_name, "course_family")
         response = ApexCutoverMiddleware(Mock(return_value=HttpResponse("")))(request)
-        self.assertNotIn("Cache-Control", response)
+        for directive in ("public", "max-age=0", "s-maxage=60"):
+            self.assertIn(directive, response["Cache-Control"].split(", "))
+
+        # Legacy edition-slug fallback sets cache_view_override to course_view (private).
+        course = Course.objects.create(slug="de-zoomcamp", title="DE Zoomcamp", visible=True)
+        Cohort.objects.create(
+            course=course, slug="de-zoomcamp-2026", title="DE Zoomcamp 2026", visible=True
+        )
+        legacy = self.get("/courses/de-zoomcamp-2026")
+        self.assertEqual(legacy.status_code, 200)
+        self.assertIn("no-store", legacy["Cache-Control"])
+        self.assertNotIn("s-maxage", legacy["Cache-Control"])
 
     def test_only_image_content_on_stable_image_view_opts_in(self):
         request = RequestFactory().get("/images/test.webp", HTTP_HOST="datatalks.club", secure=True)

@@ -215,20 +215,68 @@ def invalidate_anonymous_page_cache() -> None:
         logger.warning("anonymous page cache invalidation failed", exc_info=True)
 
 
-def _handle_model_write(**kwargs: Any) -> None:
-    """Bump the generation on any database write while the cache is on.
+#: App labels that hold only per-user, session, auth, or private operational
+#: state and never change the bytes of an anonymous public page. Skipping them
+#: stops login/signup/registration bursts (e.g. newsletter click spikes) from
+#: churning the anonymous page cache on every write.
+_NON_PUBLIC_CACHE_APPS = frozenset(
+    {
+        "sessions",
+        "auth",
+        "account",
+        "socialaccount",
+        "accounts",
+        "accounts_ext",
+        "admin",
+        "event_registrants",
+        "event_qna",
+        "slack_access",
+        "surveys",
+    }
+)
+
+#: Specific per-user / operational models inside mixed apps whose writes never
+#: alter anonymous public pages.
+_NON_PUBLIC_CACHE_MODELS = frozenset(
+    {
+        "courses.enrollment",
+        "courses.submission",
+        "courses.projectsubmission",
+        "courses.review",
+        "courses.unitreadstate",
+        "courses.registration",
+        "courses.registrationconfirmation",
+        "courses.wrappedshare",
+        "courses.leaderboardcomplaint",
+        "community_base.maildelivery",
+        "community_base.jobintent",
+        "community_base.auditlog",
+        "community_base.devicelogin",
+    }
+)
+
+
+def _model_affects_public_pages(sender: Any) -> bool:
+    meta = getattr(sender, "_meta", None)
+    if meta is None:
+        return True
+    if meta.app_label in _NON_PUBLIC_CACHE_APPS:
+        return False
+    return meta.label_lower not in _NON_PUBLIC_CACHE_MODELS
+
+
+def _handle_model_write(sender: Any = None, **kwargs: Any) -> None:
+    """Bump the generation on any content-affecting database write while enabled.
 
     Reads never reach this receiver, and serving a public page performs no
-    writes, so bumping on every write cannot churn the cache under anonymous
-    traffic; logins, registrations and syncs are rare by comparison.  The
-    early return keeps the receiver a no-op in tests and in environments
-    where the flag is off, and the bump waits for the surrounding
-    transaction to commit so a rolled-back write leaves the stored pages —
-    which never saw the write's data — alone.
+    writes. Per-user session, auth, signup, and learner-activity models are
+    excluded so login/registration spikes (such as newsletter sends) do not
+    churn the anonymous page cache; all content, course, event, and settings
+    writes still invalidate immediately on commit.
     """
 
     del kwargs
-    if not _enabled():
+    if not _enabled() or not _model_affects_public_pages(sender):
         return
     from django.db import transaction
 

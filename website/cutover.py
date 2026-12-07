@@ -102,10 +102,6 @@ def _enable_public_edge_cache(request, response, view):
     # Positive TTLs start with query-free pages. The edge uses the same
     # boundary; an unkeyed input must never modify the shared response.
     directives = cache_control_directives(response.get("Cache-Control", ""))
-    # The family handler can render a legacy cohort page with localized
-    # deadlines under the same resolved view. Keep it outside this rollout.
-    if view == "courses.views.course.course_family_view":
-        return
     if (
         not request.is_secure()
         or request.META.get("QUERY_STRING")
