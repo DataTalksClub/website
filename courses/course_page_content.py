@@ -11,11 +11,13 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 
 from django.utils.html import format_html, linebreaks
 from django.utils.safestring import mark_safe
+
+from courses.course_schedule_rows import merged_project_value, tidy_schedule_rows
 
 
 @dataclass(frozen=True, slots=True)
@@ -693,7 +695,7 @@ def family_course_sections(
     campaign_marketing=None,
     overview: str = "",
     schedule_cohort=None,
-    schedule_items: list[tuple[str, Any]] | None = None,
+    schedule_items: list[tuple] | None = None,
     syllabus_rows: tuple[FamilySyllabusRow, ...] = (),
     tools: tuple[str, ...] = (),
 ) -> CourseSections:
@@ -736,19 +738,39 @@ def family_course_sections(
             )
         )
     elif schedule_cohort is not None and schedule_cohort.start_date:
-        dated = [("Course starts", schedule_cohort.start_date)]
+        # An item is (label, date) or, for a project, (label, submission
+        # date, peer-review date): one row per attempt (t4315u).
+        dated = [("Course starts", schedule_cohort.start_date, None)]
         dated += sorted(
-            ((label, when) for label, when in (schedule_items or []) if when),
-            key=lambda item: item[1] if isinstance(item[1], date) else item[1].date(),
+            (
+                (item[0], item[1], item[2] if len(item) > 2 else None)
+                for item in (schedule_items or [])
+                if item[1]
+            ),
+            key=lambda item: item[1].date() if isinstance(item[1], datetime) else item[1],
         )
         if schedule_cohort.end_date:
-            dated.append(("Course ends", schedule_cohort.end_date))
+            dated.append(("Course ends", schedule_cohort.end_date, None))
         sections.append(
             CourseSection(
                 heading=f"Dates ({schedule_cohort.identifier} cohort)",
                 slug="course-dates",
                 kind="schedule",
-                rows=tuple(CourseSectionRow(label, _schedule_date(when)) for label, when in dated),
+                rows=tuple(
+                    CourseSectionRow(label, value)
+                    for label, value in tidy_schedule_rows(
+                        (
+                            (
+                                label,
+                                merged_project_value(_schedule_date(when), _schedule_date(review))
+                                if review
+                                else _schedule_date(when),
+                            )
+                            for label, when, review in dated
+                        ),
+                        program_labels=tuple(row.title for row in syllabus_rows),
+                    )
+                ),
             )
         )
 

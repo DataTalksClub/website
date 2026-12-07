@@ -64,7 +64,8 @@ class RegistrationMarketingTests(SimpleTestCase):
             [
                 ("Welcome", "Tue 10 Nov 2026"),
                 ("Course starts", "Mon 17 Nov 2026"),
-                ("Module 1 (two weeks)", "17-30 Nov 2026 (through Sun 30 Nov)"),
+                # The bare module row takes its title from the Program (t4315u).
+                ("Module 1: Make it work", "17-30 Nov 2026 (through Sun 30 Nov)"),
             ],
         )
 

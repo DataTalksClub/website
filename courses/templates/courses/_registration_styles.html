@@ -204,7 +204,8 @@
       }
 
       .registration-schedule-row {
-        --row-cols: minmax(0, 15rem) minmax(0, 1fr);
+        /* Wide enough for a named module ("Module 4: Make it production-ready"). */
+        --row-cols: minmax(0, 18rem) minmax(0, 1fr);
         align-items: baseline;
       }
 
@@ -217,6 +218,10 @@
         color: var(--body-text);
         font-size: 0.88rem;
         margin: 0;
+      }
+
+      .registration-schedule .schedule-clause {
+        white-space: nowrap;
       }
 
       /* Artwork inside the copy (a roadmap, a project diagram) carries its own

@@ -944,7 +944,7 @@ def course_family_page_context(family: Course, user) -> dict:
     # The dates section reads the cohort the reader would join, else the one
     # running now.
     schedule_cohort = hero_next_cohort or running_front_cohort
-    schedule_items: list[tuple[str, object]] = []
+    schedule_items: list[tuple] = []
     if schedule_cohort is not None:
         # A homework the course team still marks "[DRAFT]" in its title is a
         # placeholder, not a published deadline.
@@ -954,9 +954,11 @@ def course_family_page_context(family: Course, user) -> dict:
             .exclude(title__icontains="[draft]")
             .only("title", "due_date")
         ] + [
-            (project.title, project.submission_due_date)
+            # A project's row carries its peer-review deadline too, so the
+            # page shows one row per attempt (t4315u).
+            (project.title, project.submission_due_date, project.peer_review_due_date)
             for project in Project.objects.filter(course=schedule_cohort).only(
-                "title", "submission_due_date"
+                "title", "submission_due_date", "peer_review_due_date"
             )
         ]
     family_tools = tuple(tool.strip() for tool in (family.catalog_tools or ()) if str(tool).strip())

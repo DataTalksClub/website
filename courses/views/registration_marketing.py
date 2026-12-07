@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 
 from django.utils.safestring import SafeString, mark_safe
 
+from courses.course_schedule_rows import tidy_schedule_rows
 from courses.registration import render_markdown
 
 _HEADING = re.compile(r"^(#{1,3})\s+(.+?)\s*#*\s*$")
@@ -158,8 +159,34 @@ def registration_marketing(markdown_text: str, *, title: str) -> RegistrationMar
     )
     return RegistrationMarketing(
         intro_html=mark_safe(intro_html),  # noqa: S308 -- sanitised by render_markdown
-        sections=sections,
+        sections=_tidy_schedules(sections),
     )
+
+
+def _tidy_schedules(sections: tuple[MarketingSection, ...]) -> tuple[MarketingSection, ...]:
+    """Name the modules, drop "Teaching ends", merge each project attempt (t4315u)."""
+
+    program = next((section for section in sections if section.kind == "features"), None)
+    program_labels = tuple(row.label for row in program.rows) if program is not None else ()
+    tidy = []
+    for section in sections:
+        if section.kind == "schedule":
+            section = MarketingSection(
+                heading=section.heading,
+                slug=section.slug,
+                kind=section.kind,
+                rows=tuple(
+                    # Both parts stay safe HTML: the source's own rows, or
+                    # rows re-joined from them by format_html.
+                    MarketingRow(label, value)
+                    for label, value in tidy_schedule_rows(
+                        ((row.label, row.value) for row in section.rows),
+                        program_labels=program_labels,
+                    )
+                ),
+            )
+        tidy.append(section)
+    return tuple(tidy)
 
 
 def _normalised_words(text: str) -> str:
