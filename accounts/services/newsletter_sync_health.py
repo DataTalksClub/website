@@ -44,6 +44,50 @@ PUSH_HANDLERS = (
     RECONCILE_HANDLER,
 )
 
+# -- Transactional mail / durable submit health (7 Dec 2026 Relay recovery) --
+# When production transactional EmailDelivery rows go dead with a Relay
+# transport/rejection code, or durable job submits fail in a burst, the ops
+# mailbox must hear once -- not once per delivery -- plus one recovery when
+# it clears.  This extends the sound newsletter ops-alert channel above
+# (same purpose, same recipient guard, same counts-only summaries) instead
+# of inventing a parallel alerter.
+TRANSACTIONAL_ALERT_KIND = "transactional_mail_dead"
+TRANSACTIONAL_RECOVERY_KIND = "transactional_mail_recovered"
+TRANSACTIONAL_TEST_KIND = "transactional_mail_test"
+# EmailDelivery.reason_code values that mean Relay refused or failed the send
+# (kernel Relay raises relay_http_error for non-retryable HTTP; the deliver
+# backend raises relay_mail_rejected as the durable job code and stores the
+# Relay code on the delivery -- watch both so neither silence recurs).
+TRANSACTIONAL_DEAD_REASONS = frozenset({"relay_http_error", "relay_mail_rejected"})
+# JobIntent.last_error values that mean a durable submit or mail job failed.
+# durable_submit_failed is written best-effort by core.relay_diagnostics when
+# the scheduler submit itself raises; the relay_* codes are the Relay client
+# failures that also surface as durable_job_submit_failed logs.
+TRANSACTIONAL_SUBMIT_ERRORS = frozenset(
+    {
+        "relay_http_error",
+        "relay_mail_rejected",
+        "relay_unavailable",
+        "relay_transport_error",
+        "relay_timeout",
+        "validation_error",
+        "origin_not_configured",
+        "durable_submit_failed",
+    }
+)
+TRANSACTIONAL_LOOKBACK = timedelta(minutes=60)
+# Handlers whose submit/execution failure means transactional mail or contact
+# sync is down.  cb_mail.deliver covers every transactional send; the rest
+# cover the contact pushes that died on 7 Dec 2026 with origin_not_configured.
+TRANSACTIONAL_JOB_HANDLERS = (
+    "cb_mail.deliver",
+    CONSENT_HANDLER,
+    OPT_OUT_HANDLER,
+    "courses.registration_contacts",
+    "event_registrants.newsletter_contacts",
+    RECONCILE_HANDLER,
+)
+
 
 class OpsAlertRecipientError(RuntimeError):
     pass
@@ -136,3 +180,135 @@ def send_test_alert(now=None) -> object:
 
     now = now or timezone.now()
     return send_ops_alert(TEST_KIND, {"test": 1}, period=now.strftime("test-%Y%m%d%H%M%S"))
+
+
+def transactional_problems(now=None, *, lookback: timedelta | None = None) -> dict[str, int]:
+    """Nonzero counts when transactional mail or durable submit is down.
+
+    Counts EmailDelivery rows that went dead with a Relay transport/rejection
+    code, and durable jobs whose submit or execution failed with a Relay code,
+    both inside the lookback window.  Ops-alert mails themselves are excluded
+    so an alert about a broken Relay never re-triggers on its own undelivered
+    alert.  Empty when healthy.
+    """
+
+    from community_base.jobs.models import JobIntent
+    from community_base.mail.models import EmailDelivery
+
+    now = now or timezone.now()
+    window = lookback or TRANSACTIONAL_LOOKBACK
+    cutoff = now - window
+
+    dead_deliveries = (
+        EmailDelivery.objects.filter(
+            state=EmailDelivery.State.DEAD,
+            reason_code__in=sorted(TRANSACTIONAL_DEAD_REASONS),
+            updated_at__gte=cutoff,
+        )
+        .exclude(purpose=PURPOSE_OPS_ALERT)
+        .count()
+    )
+
+    # Jobs linked to ops-alert deliveries are the alert channel itself, not
+    # the transactional signal: exclude them so a dead Relay does not make
+    # the alerter page itself in a loop.
+    ops_delivery_job_ids = EmailDelivery.objects.filter(purpose=PURPOSE_OPS_ALERT).values_list(
+        "job_id", flat=True
+    )
+    failed_jobs = (
+        JobIntent.objects.filter(
+            handler__in=TRANSACTIONAL_JOB_HANDLERS,
+            last_error__in=sorted(TRANSACTIONAL_SUBMIT_ERRORS),
+            updated_at__gte=cutoff,
+        )
+        .exclude(pk__in=ops_delivery_job_ids)
+        .count()
+    )
+    # A submit failure leaves the intent PENDING with no external id and a
+    # persisted last_error (see core.relay_diagnostics): count those too, so
+    # a durable_job_submit_failed spike pages even before any job runs.
+    submit_stuck = (
+        JobIntent.objects.filter(
+            handler__in=TRANSACTIONAL_JOB_HANDLERS,
+            status__in=[JobIntent.Status.PENDING, JobIntent.Status.SUBMITTED],
+            last_error__in=sorted(TRANSACTIONAL_SUBMIT_ERRORS),
+            updated_at__gte=cutoff,
+        )
+        .exclude(pk__in=ops_delivery_job_ids)
+        .count()
+    )
+    # failed_jobs already includes PENDING/SUBMITTED rows above when they
+    # carry a submit error; keep the keys distinct for the ops summary.
+    problems = {
+        "dead_deliveries": dead_deliveries,
+        "failed_jobs": failed_jobs,
+    }
+    # submit_stuck overlaps failed_jobs by construction; report it only when
+    # it adds information beyond the failed-jobs count.
+    extra_stuck = max(0, submit_stuck - failed_jobs)
+    if extra_stuck:
+        problems["submit_stuck"] = extra_stuck
+    return {key: value for key, value in problems.items() if value}
+
+
+def transactional_alert_active(now=None) -> bool:
+    """Whether a transactional burst alert is currently open (no recovery yet)."""
+
+    from community_base.mail.models import EmailDelivery
+
+    del now
+    latest = (
+        EmailDelivery.objects.filter(
+            purpose=PURPOSE_OPS_ALERT,
+        )
+        .order_by("-created_at", "-id")
+        .values_list("context_data", flat=True)[:20]
+    )
+    for context in latest:
+        kind = context.get("alert_kind") if isinstance(context, dict) else None
+        if kind == TRANSACTIONAL_ALERT_KIND:
+            return True
+        if kind == TRANSACTIONAL_RECOVERY_KIND:
+            return False
+    return False
+
+
+def check_and_alert_transactional(now=None) -> dict[str, int]:
+    """Hysteresis alert for transactional dead mail / submit failures.
+
+    One alert for a burst, one recovery when it clears, no flood: while the
+    signal stays bad after the first alert nothing new is queued; when it
+    clears after an alert a single recovery is queued.
+    """
+
+    now = now or timezone.now()
+    problems = transactional_problems(now)
+    active = transactional_alert_active(now)
+    if problems and not active:
+        send_ops_alert(
+            TRANSACTIONAL_ALERT_KIND,
+            problems,
+            period=now.strftime("transactional-%Y%m%d%H%M%S"),
+        )
+    elif not problems and active:
+        send_ops_alert(
+            TRANSACTIONAL_RECOVERY_KIND,
+            {"recovered": 1},
+            period=now.strftime("transactional-recovered-%Y%m%d%H%M%S"),
+        )
+    logger.info(
+        "transactional_mail_health",
+        extra={"problems": len(problems), "active": active, **problems},
+    )
+    return problems
+
+
+def send_transactional_test_alert(now=None) -> object:
+    """A clearly labelled ops-only drill firing for the transactional monitor."""
+
+    now = now or timezone.now()
+    return send_ops_alert(
+        TRANSACTIONAL_TEST_KIND,
+        {"drill": 1},
+        period=now.strftime("transactional-test-%Y%m%d%H%M%S"),
+    )

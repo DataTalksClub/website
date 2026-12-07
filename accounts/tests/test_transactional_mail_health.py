@@ -1,0 +1,181 @@
+"""Hysteresis ops alerts for transactional dead mail / durable submit failures.
+
+Extends the sound newsletter ops-alert channel (same purpose, same recipient
+guard, counts only): one alert for a burst, one recovery when it clears, no
+flood, never to a person's mailbox.  Drills are labelled and ops-only.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import timedelta
+from io import StringIO
+
+from community_base.jobs.models import JobIntent
+from community_base.mail.models import EmailDelivery
+from django.core.management import call_command
+from django.test import TestCase, override_settings
+from django.utils import timezone
+
+from accounts.services import newsletter_sync_health as health
+
+OPS = "ops-bot@ops.example.invalid"
+PERSONAL = "owner@example.invalid"
+
+
+def make_dead_delivery(reason="relay_http_error", purpose="event-registration-verify"):
+    return EmailDelivery.objects.create(
+        idempotency_key=f"dead-{uuid.uuid4().hex}",
+        purpose=purpose,
+        category="",
+        template_key=purpose,
+        template_version=1,
+        recipient_email="learner@example.invalid",
+        context_hash="h",
+        context_data={},
+        state=EmailDelivery.State.DEAD,
+        reason_code=reason,
+    )
+
+
+def make_failed_job(last_error="relay_mail_rejected", handler="cb_mail.deliver"):
+    return JobIntent.objects.create(
+        handler=handler,
+        key_hash=f"k-{uuid.uuid4().hex}",
+        payload={},
+        payload_hash="h",
+        status=JobIntent.Status.DEAD,
+        available_at=timezone.now(),
+        last_error=last_error,
+    )
+
+
+@override_settings(
+    COMMUNITY_BASE={
+        "JOBS_BACKEND": "sync",
+        "MAIL_BACKEND": "memory",
+        "RELAY_BASE_URL": "https://relay.example.invalid",
+        "RELAY_API_KEY": "synthetic-key",
+        "SITE_KEY": "dtc",
+        "SITE_URL": "https://datatalks.club",
+    },
+    OPS_ALERT_EMAIL=OPS,
+    APPLICATION_NOTIFICATION_OPERATORS=[PERSONAL],
+)
+class TransactionalMailHealthTests(TestCase):
+    def ops_alerts(self):
+        return EmailDelivery.objects.filter(purpose=health.PURPOSE_OPS_ALERT).order_by(
+            "created_at", "id"
+        )
+
+    def test_healthy_baseline_does_not_alert(self):
+        self.assertEqual(health.transactional_problems(), {})
+        self.assertFalse(health.transactional_alert_active())
+        self.assertEqual(health.check_and_alert_transactional(), {})
+        self.assertFalse(self.ops_alerts().exists())
+
+    def test_dead_delivery_burst_is_one_alert_plus_one_recovery(self):
+        make_dead_delivery("relay_http_error")
+        make_dead_delivery("relay_mail_rejected")
+
+        problems = health.check_and_alert_transactional()
+        self.assertEqual(problems, {"dead_deliveries": 2})
+        alerts = list(self.ops_alerts())
+        self.assertEqual(len(alerts), 1)
+        self.assertEqual(alerts[0].recipient_email, OPS)
+        self.assertEqual(alerts[0].context_data["alert_kind"], health.TRANSACTIONAL_ALERT_KIND)
+        self.assertTrue(health.transactional_alert_active())
+
+        # Still bad: no flood, still returns problems, still exactly one alert.
+        problems_again = health.check_and_alert_transactional()
+        self.assertEqual(problems_again, {"dead_deliveries": 2})
+        self.assertEqual(self.ops_alerts().count(), 1)
+
+        # Clears: one recovery, then quiet.
+        EmailDelivery.objects.filter(state=EmailDelivery.State.DEAD).delete()
+        self.assertEqual(health.check_and_alert_transactional(), {})
+        all_alerts = list(self.ops_alerts())
+        self.assertEqual(len(all_alerts), 1 + 1)
+        self.assertEqual(
+            all_alerts[-1].context_data["alert_kind"], health.TRANSACTIONAL_RECOVERY_KIND
+        )
+        self.assertEqual(all_alerts[-1].recipient_email, OPS)
+        self.assertFalse(health.transactional_alert_active())
+
+        self.assertEqual(health.check_and_alert_transactional(), {})
+        self.assertEqual(self.ops_alerts().count(), 2)
+
+    def test_submit_failure_spike_alerts_and_recovers(self):
+        job1 = make_failed_job("durable_submit_failed", handler="courses.registration_contacts")
+        job2 = make_failed_job("validation_error", handler="accounts.newsletter_consent_contacts")
+
+        problems = health.check_and_alert_transactional()
+        self.assertEqual(problems.get("failed_jobs"), 2)
+        self.assertEqual(self.ops_alerts().count(), 1)
+        self.assertEqual(
+            self.ops_alerts().first().context_data["alert_kind"],
+            health.TRANSACTIONAL_ALERT_KIND,
+        )
+
+        # No flood while still bad.
+        health.check_and_alert_transactional()
+        self.assertEqual(self.ops_alerts().count(), 1)
+
+        JobIntent.objects.filter(pk__in=[job1.pk, job2.pk]).delete()
+        health.check_and_alert_transactional()
+        self.assertEqual(self.ops_alerts().count(), 2)
+        self.assertEqual(
+            self.ops_alerts().last().context_data["alert_kind"],
+            health.TRANSACTIONAL_RECOVERY_KIND,
+        )
+
+    def test_ops_alert_mails_themselves_do_not_retrigger(self):
+        # An ops-alert delivery that itself went dead must not page ops again.
+        # Seed a closed (recovered) state so the dead ops-alert row below does
+        # not look like an open burst; the check must stay quiet.
+        EmailDelivery.objects.create(
+            idempotency_key=f"ops-{uuid.uuid4().hex}",
+            purpose=health.PURPOSE_OPS_ALERT,
+            category="",
+            template_key=health.PURPOSE_OPS_ALERT,
+            template_version=1,
+            recipient_email=OPS,
+            context_hash="h",
+            context_data={
+                "alert_kind": health.TRANSACTIONAL_RECOVERY_KIND,
+                "alert_summary": "- recovered: 1",
+            },
+            state=EmailDelivery.State.DEAD,
+            reason_code="relay_http_error",
+        )
+        self.assertEqual(health.transactional_problems(), {})
+        self.assertEqual(health.check_and_alert_transactional(), {})
+        # Only the pre-existing dead ops-alert row exists; no new alert queued.
+        self.assertEqual(self.ops_alerts().count(), 1)
+
+    def test_drill_is_labelled_and_ops_only_and_never_personal(self):
+        output = StringIO()
+        call_command("newsletter_sync_health", "--transactional-test-alert", stdout=output)
+        alert = self.ops_alerts().get()
+        self.assertEqual(alert.recipient_email, OPS)
+        self.assertEqual(alert.context_data["alert_kind"], health.TRANSACTIONAL_TEST_KIND)
+        self.assertNotIn(PERSONAL, alert.recipient_email)
+        # No mail anywhere else, in particular never to the personal mailbox.
+        self.assertEqual(EmailDelivery.objects.exclude(recipient_email=OPS).count(), 0)
+        self.assertFalse(EmailDelivery.objects.filter(recipient_email=PERSONAL).exists())
+
+    def test_personal_address_is_refused_as_ops_channel(self):
+        for recipient in (PERSONAL, "", "not-an-address"):
+            with self.subTest(recipient=recipient), override_settings(OPS_ALERT_EMAIL=recipient):
+                with self.assertRaises(health.OpsAlertRecipientError):
+                    health.send_transactional_test_alert()
+        self.assertFalse(self.ops_alerts().exists())
+
+    def test_stale_dead_rows_age_out_and_recover(self):
+        old = timezone.now() - timedelta(minutes=61)
+        delivery = make_dead_delivery("relay_http_error")
+        EmailDelivery.objects.filter(pk=delivery.pk).update(updated_at=old)
+        # Outside the 60-minute lookback: healthy, no alert.
+        self.assertEqual(health.transactional_problems(), {})
+        self.assertEqual(health.check_and_alert_transactional(), {})
+        self.assertFalse(self.ops_alerts().exists())

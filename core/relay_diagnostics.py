@@ -41,6 +41,50 @@ def _extract_relay_error_details(document: Any) -> tuple[str | None, dict[str, A
     return relay_code, fields
 
 
+def _error_code_for_persistence(exc: BaseException) -> str:
+    """A safe JobIntent.last_error code for a submit failure (no PII)."""
+
+    import re as _re
+
+    candidate = getattr(exc, "relay_error_code", None) or getattr(exc, "code", None)
+    if isinstance(candidate, str) and _re.fullmatch(r"[a-z][a-z0-9_.:-]{0,127}", candidate):
+        # Keep only the Relay/durable codes the transactional health check
+        # watches; anything else becomes the generic submit-failed code so the
+        # spike is still queryable without leaking provider text.
+        if candidate in {
+            "relay_http_error",
+            "relay_mail_rejected",
+            "relay_unavailable",
+            "relay_transport_error",
+            "relay_timeout",
+            "validation_error",
+            "origin_not_configured",
+        }:
+            return candidate
+        return "durable_submit_failed"
+    return "durable_submit_failed"
+
+
+def _persist_submit_failure(intent_id: Any, exc: BaseException) -> None:
+    """Best-effort: stamp the intent so durable_job_submit_failed spikes are queryable.
+
+    The scheduler swallows submit errors and leaves a pending intent; without
+    a marker the transactional health check could only see the log.  A
+    last_error code makes the spike visible to the ops alerter.  Never raises.
+    """
+
+    try:
+        from community_base.jobs.models import JobIntent
+        from django.utils import timezone as _timezone
+
+        JobIntent.objects.filter(pk=intent_id).update(
+            last_error=_error_code_for_persistence(exc),
+            updated_at=_timezone.now(),
+        )
+    except Exception:
+        pass
+
+
 def build_submit_failure_extra(intent_id: Any, exc: BaseException) -> dict[str, Any]:
     """Build safe structured log extra for durable_job_submit_failed."""
     extra: dict[str, Any] = {
@@ -116,6 +160,7 @@ def install_relay_diagnostics() -> None:
                 "durable_job_submit_failed",
                 extra=build_submit_failure_extra(intent_id, exc),
             )
+            _persist_submit_failure(intent_id, exc)
             return False
         return True
 

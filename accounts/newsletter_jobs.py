@@ -72,9 +72,13 @@ def dispatch_newsletter_sync_health(context: JobContext, payload: JobPayload) ->
     """Every 15 minutes: alert the ops channel if the newsletter sync stopped."""
 
     del context, payload
-    from accounts.services.newsletter_sync_health import check_and_alert
+    from accounts.services.newsletter_sync_health import (
+        check_and_alert,
+        check_and_alert_transactional,
+    )
 
     check_and_alert()
+    check_and_alert_transactional()
 
 
 # Cron runs in UTC.  The reconciliation runs once a day; the health check
