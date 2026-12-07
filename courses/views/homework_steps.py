@@ -394,6 +394,7 @@ class DtcHomeworkStepsAdapter:
                 post[f"answer_{question.pk}"] = value
         for key, value in final_fields.items():
             post[key] = value
+        submission = Submission.objects.filter(homework=self.homework, student=request.user).first()
         context = assignment.context if isinstance(assignment.context, dict) else {}
         if context.get("learning_in_public_cap"):
             post.setlist(
@@ -402,23 +403,23 @@ class DtcHomeworkStepsAdapter:
             )
         elif self.homework.learning_in_public_cap > 0:
             # A learner without the step keeps the links already on record.
-            submission = Submission.objects.filter(
-                homework=self.homework, student=request.user
-            ).first()
             post.setlist(
                 "learning_in_public_links[]",
                 submission.learning_in_public_links or [] if submission else [],
             )
         synthetic_request = copy(request)
         synthetic_request._post = post
-        submission = Submission.objects.filter(homework=self.homework, student=request.user).first()
         data = HomeworkPostData(
             request=synthetic_request,
             course=self.course,
             homework=current_homework,
             questions=self.questions,
             submission=submission,
-            enrollment=Enrollment.objects.filter(student=request.user, course=self.course).first(),
+            enrollment=(
+                None
+                if submission is not None
+                else Enrollment.objects.filter(student=request.user, course=self.course).first()
+            ),
         )
         response = process_homework_submission(data)
         if response.status_code in (301, 302, 303):

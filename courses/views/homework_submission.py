@@ -67,13 +67,23 @@ def homework_submission_for_user(user, course, homework, submission):
 
 
 def save_homework_answers(submission, questions, answers_dict):
-    for question in questions:
-        answer_text = answers_dict.get(f"answer_{question.id}")
-        Answer.objects.update_or_create(
+    answers = [
+        Answer(
             submission=submission,
             question=question,
-            defaults={"answer_text": answer_text},
+            answer_text=answers_dict.get(f"answer_{question.id}"),
         )
+        for question in questions
+    ]
+    if not answers:
+        return
+
+    Answer.objects.bulk_create(
+        answers,
+        update_conflicts=True,
+        unique_fields=["submission", "question"],
+        update_fields=["answer_text"],
+    )
 
 
 def register_homework_submission_callbacks(data, submission):

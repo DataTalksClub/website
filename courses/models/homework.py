@@ -334,6 +334,14 @@ class Answer(models.Model):
 
     is_correct = models.BooleanField(default=False)
 
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=("submission", "question"),
+                name="courses_answer_submission_question_uq",
+            ),
+        ]
+
     def __str__(self):
         return f"Answer id={self.id} for {self.question}"
 
