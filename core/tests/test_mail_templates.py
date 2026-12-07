@@ -46,6 +46,7 @@ EXPECTED_KEYS = frozenset(
         "course-registered",
         "course-registration-confirmation",
         "course-registration-pending",
+        "course-registration-recovered",
         "deadline-reminder",
         "enrollment-confirmation",
         "event-registration-confirmed",
@@ -108,6 +109,36 @@ class RenderTests(SimpleTestCase):
                 for key, sentinel in context.items():
                     self.assertIn(sentinel, combined, f"{{{{ {key} }}}} never rendered")
                 self.assertIn("DataTalks.Club", rendered.html)
+
+    def test_course_registration_recovered_renders_both_approval_variants(self):
+        base = {
+            "user_name": "Alex",
+            "course_title": "AI Engineering",
+            "course_url": "https://datatalks.club/courses/ai-engineering",
+            "start_date": "2026-12-15",
+        }
+        direct = render_delivery(
+            EmailDelivery(
+                template_key="course-registration-recovered",
+                recipient_email="learner@example.com",
+            ),
+            {**base, "requires_approval": False},
+        )
+        self.assertIn("completed your registration on our side", direct.body_html)
+        self.assertIn("starts 2026-12-15", direct.body_html)
+        self.assertIn("Sorry for the inconvenience.", direct.body_html)
+        self.assertNotIn("We review every application", direct.body_html)
+
+        approval = render_delivery(
+            EmailDelivery(
+                template_key="course-registration-recovered",
+                recipient_email="learner@example.com",
+            ),
+            {**base, "requires_approval": True},
+        )
+        self.assertIn("completed your application on our side", approval.body_html)
+        self.assertIn("We review every application", approval.body_html)
+        self.assertNotIn("starts 2026-12-15", approval.body_html)
 
 
 class ImportMailTemplatesTests(TestCase):

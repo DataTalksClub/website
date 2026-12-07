@@ -47,6 +47,7 @@ PENDING_MAX_SENDS = 5
 PENDING_RESEND_COOLDOWN = timedelta(seconds=60)
 PENDING_PURPOSE = "course-registration-pending"
 REGISTERED_PURPOSE = "course-registered"
+RECOVERED_PURPOSE = "course-registration-recovered"
 COURSE_REGISTRATION_SOURCE = "course registration"
 
 #: The answers a new visitor's form submits that a pending row keeps.
@@ -102,6 +103,42 @@ def record_submitted(registration, request=None, user=None) -> None:
     )
 
 
+def _send_registration_status_mail(
+    registration,
+    *,
+    purpose: str,
+    to_email: str = "",
+    idempotency_key: str = "",
+) -> None:
+    from course_management.mail_payloads import (
+        registration_confirmation_course_context,
+        registration_confirmation_urls,
+        registration_email,
+    )
+    from course_management.package_mail import mail_idempotency_key, send_package_mail
+
+    email = to_email or registration_email(registration)
+    if not email:
+        return
+    campaign = registration.campaign
+    course = registration.course or campaign.current_course
+    urls = registration_confirmation_urls(campaign, course, token="")
+    course_context = registration_confirmation_course_context(course)
+    send_package_mail(
+        purpose=purpose,
+        to=email,
+        context={
+            "course_title": course_context["course_title"] or campaign.title,
+            "course_url": urls["course_url"] or urls["registration_url"],
+            "start_date": course_context["course_start_date"],
+            "requires_approval": campaign_requires_approval(campaign),
+        },
+        idempotency_key=idempotency_key or mail_idempotency_key(purpose, str(registration.pk)),
+        category="email_course_updates",
+        user=None if to_email else registration.user,
+    )
+
+
 def send_registered_mail(registration) -> None:
     """The "you're registered" (or "application received") email.
 
@@ -111,32 +148,22 @@ def send_registered_mail(registration) -> None:
     double-opt-in confirmation email instead.
     """
 
-    from course_management.mail_payloads import (
-        registration_confirmation_course_context,
-        registration_confirmation_urls,
-        registration_email,
-    )
-    from course_management.package_mail import mail_idempotency_key, send_package_mail
+    _send_registration_status_mail(registration, purpose=REGISTERED_PURPOSE)
 
-    email = registration_email(registration)
-    if not email:
-        return
-    campaign = registration.campaign
-    course = registration.course or campaign.current_course
-    urls = registration_confirmation_urls(campaign, course, token="")
-    course_context = registration_confirmation_course_context(course)
-    send_package_mail(
-        purpose=REGISTERED_PURPOSE,
-        to=email,
-        context={
-            "course_title": course_context["course_title"] or campaign.title,
-            "course_url": urls["course_url"] or urls["registration_url"],
-            "start_date": course_context["course_start_date"],
-            "requires_approval": campaign_requires_approval(campaign),
-        },
-        idempotency_key=mail_idempotency_key("course-registered", str(registration.pk)),
-        category="email_course_updates",
-        user=registration.user,
+
+def send_recovered_mail(
+    registration,
+    *,
+    to_email: str = "",
+    idempotency_key: str = "",
+) -> None:
+    """Apology/confirmation email for a registration completed server-side."""
+
+    _send_registration_status_mail(
+        registration,
+        purpose=RECOVERED_PURPOSE,
+        to_email=to_email,
+        idempotency_key=idempotency_key,
     )
 
 
@@ -488,7 +515,12 @@ def _apply_newsletter(user, payload: dict, now) -> bool:
     return True
 
 
-def complete_pending_registration(pending: PendingCourseRegistration, now=None) -> Completion:
+def complete_pending_registration(
+    pending: PendingCourseRegistration,
+    now=None,
+    *,
+    send_registered: bool = True,
+) -> Completion:
     """Turn a confirmed pending registration into an account and a registration.
 
     Idempotent: a second click returns what the first one made.  An address
@@ -525,7 +557,8 @@ def complete_pending_registration(pending: PendingCourseRegistration, now=None) 
             registration.email_confirmed = True
             registration.email_confirmation_confirmed_at = now
             registration.save()
-            transaction.on_commit(partial(send_registered_mail, registration))
+            if send_registered:
+                transaction.on_commit(partial(send_registered_mail, registration))
             transaction.on_commit(partial(queue_registration_contacts, registration.pk))
         pending.completed_at = now
         pending.registration = registration

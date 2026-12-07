@@ -245,6 +245,69 @@ class NewVisitorTests(RegistrationFlowBase):
         self.assertEqual(first.registration.pk, second.registration.pk)
         self.assertIsNone(first.registration.course)
 
+    def test_complete_pending_registration_send_registered_flag(self):
+        from courses.services.registration_flow import (
+            complete_pending_registration,
+            start_pending_registration,
+        )
+
+        silent_pending = start_pending_registration(
+            self.campaign,
+            email="silent.confirm@example.com",
+            cleaned_data={
+                "name": "Silent Person",
+                "country": "Germany",
+                "role": CourseRegistration.Role.DATA_ENGINEER,
+                "accepted_newsletter": True,
+            },
+        )
+        with (
+            patch("courses.services.registration_flow.queue_registration_contacts") as contacts,
+            patch("courses.services.registration_flow.record_submitted") as submitted,
+        ):
+            with self.captureOnCommitCallbacks(execute=True):
+                silent = complete_pending_registration(silent_pending, send_registered=False)
+
+        self.assertTrue(silent.created_account)
+        self.assertTrue(silent.created_registration)
+        self.assertTrue(silent.registration.email_confirmed)
+        contacts.assert_called_once_with(silent.registration.pk)
+        submitted.assert_called_once_with(silent.registration, user=silent.user)
+        self.assertFalse(
+            EmailDelivery.objects.filter(
+                template_key="course-registered",
+                recipient_email="silent.confirm@example.com",
+            ).exists()
+        )
+
+        default_pending = start_pending_registration(
+            self.campaign,
+            email="loud.confirm@example.com",
+            cleaned_data={
+                "name": "Loud Person",
+                "country": "Germany",
+                "role": CourseRegistration.Role.DATA_ENGINEER,
+                "accepted_newsletter": True,
+            },
+        )
+        with (
+            patch("courses.services.registration_flow.queue_registration_contacts") as contacts,
+            patch("courses.services.registration_flow.record_submitted") as submitted,
+        ):
+            with self.captureOnCommitCallbacks(execute=True):
+                default = complete_pending_registration(default_pending)
+
+        self.assertTrue(default.created_account)
+        self.assertTrue(default.created_registration)
+        contacts.assert_called_once_with(default.registration.pk)
+        submitted.assert_called_once_with(default.registration, user=default.user)
+        self.assertTrue(
+            EmailDelivery.objects.filter(
+                template_key="course-registered",
+                recipient_email="loud.confirm@example.com",
+            ).exists()
+        )
+
 
 class MemberTests(RegistrationFlowBase):
     def test_complete_profile_with_a_decision_registers_in_one_click(self):
