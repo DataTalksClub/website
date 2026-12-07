@@ -156,6 +156,13 @@ BACKEND_PATTERN_EXCEPTIONS: dict[Path, frozenset[str]] = {
     # PostgreSQL and standard CREATE INDEX on SQLite; the index definitions and
     # model state stay identical and portable across both engines.
     Path("core/migration_operations.py"): frozenset({"connection.vendor"}),
+    # Zero-downtime concurrent B-tree indexes on accounts_user (UPPER(email),
+    # UPPER(username)) and account_emailaddress (UPPER(email)): PostgreSQL uses
+    # CREATE INDEX CONCURRENTLY (atomic = False) to avoid table write locks on
+    # deploy, while SQLite creates the model indexes normally in tests/local.
+    Path("accounts/migrations/0015_auth_upper_email_username_indexes.py"): frozenset(
+        {"connection.vendor"}
+    ),
 }
 DATABASE_REFERENCE = re.compile(
     r"\b(?:postgres(?:ql)?|psycopg|database_url)\b",

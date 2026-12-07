@@ -22,12 +22,14 @@ from __future__ import annotations
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
-from allauth.socialaccount.adapter import DefaultSocialAccountAdapter
 from allauth.socialaccount.providers.oauth2.client import OAuth2Client
+from django.contrib.sessions.models import Session
 from django.db import connection
-from django.test import Client
+from django.test import Client, TestCase
 from django.test.utils import CaptureQueriesContext
 
+from accounts.auth import ConsolidatingSocialAccountAdapter, _flush_other_user_sessions
+from accounts.models import User, UserSession
 from accounts.tests.test_imported_account_social_matching import (
     SYNTHETIC_ACCESS_TOKEN,
     ImportedAccountSignInTestCase,
@@ -66,7 +68,7 @@ class OAuthCallbackBudgetTests(ImportedAccountSignInTestCase):
 
         with (
             patch.object(
-                DefaultSocialAccountAdapter,
+                ConsolidatingSocialAccountAdapter,
                 "get_requests_session",
                 fake_session,
             ),
@@ -82,3 +84,138 @@ class OAuthCallbackBudgetTests(ImportedAccountSignInTestCase):
         self.assertEqual(response.headers["Location"], "/")
         self.assertEqual(int(client.session["_auth_user_id"]), user.pk)
         self.assertLessEqual(len(captured), CALLBACK_QUERY_BUDGET)
+
+    def test_first_social_link_flushes_without_scanning_django_session(self) -> None:
+        user = self.imported_user(email="github.multi@example.invalid")
+        existing_client = Client()
+        existing_client.force_login(user)
+        existing_key = existing_client.session.session_key
+
+        client = Client()
+        start = client.post("/accounts/github/login/")
+        self.assertEqual(start.status_code, 302)
+        state = parse_qs(urlsplit(start.headers["Location"]).query)["state"][0]
+        routes = self.github_routes(
+            uid="github-uid-multi-email",
+            profile_email="github.multi@example.invalid",
+            emails=(
+                ("alt1@example.invalid", True, False),
+                ("alt2@example.invalid", True, False),
+                ("alt3@example.invalid", True, False),
+                ("github.multi@example.invalid", True, True),
+            ),
+        )
+
+        def fake_session(_self: object) -> _FakeProviderSession:
+            return _FakeProviderSession(routes)
+
+        def fake_access_token(
+            _self: object, code: object, pkce_code_verifier: object = None
+        ) -> dict[str, str]:
+            del code, pkce_code_verifier
+            return {"access_token": SYNTHETIC_ACCESS_TOKEN}
+
+        with (
+            patch.object(
+                ConsolidatingSocialAccountAdapter,
+                "get_requests_session",
+                fake_session,
+            ),
+            patch.object(OAuth2Client, "get_access_token", fake_access_token),
+            CaptureQueriesContext(connection) as captured,
+        ):
+            response = client.get(
+                "/accounts/github/login/callback/",
+                {"code": "synthetic-code", "state": state},
+                follow=False,
+            )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(int(client.session["_auth_user_id"]), user.pk)
+        self.assertFalse(Session.objects.filter(session_key=existing_key).exists())
+        full_session_scans = [
+            q["sql"]
+            for q in captured
+            if "django_session" in q["sql"].lower()
+            and "expire_date" in q["sql"].lower()
+            and "session_key" not in q["sql"].lower().split("where", 1)[-1]
+        ]
+        self.assertEqual(full_session_scans, [])
+
+    def test_provider_requests_session_is_pooled_and_clears_state_on_exit(self) -> None:
+        adapter = ConsolidatingSocialAccountAdapter()
+        with adapter.get_requests_session() as first:
+            first.cookies.set("leaked", "value")
+            first.auth = ("user", "secret")
+        with adapter.get_requests_session() as second:
+            self.assertIs(first, second)
+            self.assertEqual(len(second.cookies), 0)
+            self.assertIsNone(second.auth)
+
+
+class UserSessionTrackingTests(TestCase):
+    def test_login_records_user_session_and_logout_removes_it(self) -> None:
+        user = User.objects.create_user(
+            username="session-track-user",
+            email="session.track@example.invalid",
+            password="synthetic-password",
+        )
+        client = Client()
+        self.assertTrue(client.login(username="session-track-user", password="synthetic-password"))
+        session_key = client.session.session_key
+        self.assertIsNotNone(session_key)
+        self.assertTrue(UserSession.objects.filter(user=user, session_key=session_key).exists())
+
+        client.logout()
+        self.assertFalse(UserSession.objects.filter(session_key=session_key).exists())
+
+    def test_flush_other_user_sessions_never_scans_django_session(self) -> None:
+        target = User.objects.create_user(
+            username="flush-target",
+            email="flush.target@example.invalid",
+            password="synthetic-password",
+        )
+        other = User.objects.create_user(
+            username="flush-other",
+            email="flush.other@example.invalid",
+            password="synthetic-password",
+        )
+
+        stale_client_1 = Client()
+        stale_client_1.force_login(target)
+        stale_key_1 = stale_client_1.session.session_key
+
+        stale_client_2 = Client()
+        stale_client_2.force_login(target)
+        stale_key_2 = stale_client_2.session.session_key
+
+        current_client = Client()
+        current_client.force_login(target)
+        current_key = current_client.session.session_key
+
+        other_client = Client()
+        other_client.force_login(other)
+        other_key = other_client.session.session_key
+
+        class _StubRequest:
+            session = current_client.session
+
+        with CaptureQueriesContext(connection) as captured:
+            _flush_other_user_sessions(_StubRequest(), target)
+
+        unscoped_django_session_selects = [
+            q["sql"]
+            for q in captured
+            if "django_session" in q["sql"].lower()
+            and q["sql"].lstrip().upper().startswith("SELECT")
+            and "session_key" not in q["sql"].lower().split("where", 1)[-1]
+        ]
+        self.assertEqual(unscoped_django_session_selects, [])
+        self.assertFalse(Session.objects.filter(session_key=stale_key_1).exists())
+        self.assertFalse(Session.objects.filter(session_key=stale_key_2).exists())
+        self.assertFalse(UserSession.objects.filter(session_key=stale_key_1).exists())
+        self.assertFalse(UserSession.objects.filter(session_key=stale_key_2).exists())
+        self.assertTrue(Session.objects.filter(session_key=current_key).exists())
+        self.assertTrue(UserSession.objects.filter(session_key=current_key).exists())
+        self.assertTrue(Session.objects.filter(session_key=other_key).exists())
+        self.assertTrue(UserSession.objects.filter(session_key=other_key).exists())

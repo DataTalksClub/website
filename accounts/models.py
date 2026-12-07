@@ -4,6 +4,7 @@ import uuid
 from django.conf import settings
 from django.contrib.auth.models import AbstractUser
 from django.db import models
+from django.db.models.functions import Upper
 from django.utils import timezone
 
 
@@ -19,18 +20,12 @@ class User(AbstractUser):
     email_deadline_reminders = models.BooleanField(
         null=True,
         blank=True,
-        help_text=(
-            "Mail category opt-out for deadline reminders. Unset means "
-            "allowed."
-        ),
+        help_text=("Mail category opt-out for deadline reminders. Unset means allowed."),
     )
     email_course_updates = models.BooleanField(
         null=True,
         blank=True,
-        help_text=(
-            "Mail category opt-out for general course-related emails. "
-            "Unset means allowed."
-        ),
+        help_text=("Mail category opt-out for general course-related emails. Unset means allowed."),
     )
 
     preferred_timezone = models.CharField(
@@ -110,6 +105,10 @@ class User(AbstractUser):
         # The shared physical name (playbook P7). accounts.0009 moves the
         # table, and the two auto-created M2M through tables, onto it.
         db_table = "accounts_user"
+        indexes = [
+            models.Index(Upper("email"), name="accounts_user_email_upper_idx"),
+            models.Index(Upper("username"), name="accounts_user_uname_upper_idx"),
+        ]
 
     @classmethod
     def from_db(cls, db, field_names, values):
@@ -168,6 +167,31 @@ class Token(models.Model):
 
     def __str__(self):
         return self.key
+
+
+class UserSession(models.Model):
+    """Indexed mapping from User to active Django database session keys.
+
+    Lets ``_flush_other_user_sessions`` revoke a user's other sessions in
+    O(sessions for that user) instead of streaming and Python-decoding every
+    active row in ``django_session``.
+    """
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="tracked_sessions",
+    )
+    session_key = models.CharField(max_length=40, unique=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["user", "session_key"], name="accounts_usess_user_key_idx"),
+        ]
+
+    def __str__(self):
+        return f"user-session:{self.user_id}"
 
 
 class CmpLearnerImportBinding(models.Model):

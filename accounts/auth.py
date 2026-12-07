@@ -1,31 +1,36 @@
 from __future__ import annotations
 
+import functools
 import logging
+import threading
 from collections.abc import Iterable
 from functools import wraps
 from typing import Any, NoReturn
 from urllib.parse import urlencode
 
+import requests
 from allauth.account.adapter import DefaultAccountAdapter
 from allauth.account.models import EmailAddress
 from allauth.core.exceptions import ImmediateHttpResponse
+from allauth.socialaccount import app_settings as socialaccount_app_settings
 from allauth.socialaccount.adapter import DefaultSocialAccountAdapter
 from allauth.socialaccount.models import SocialAccount, SocialApp
 from django.conf import settings
-from django.contrib.auth import SESSION_KEY, get_user_model
+from django.contrib.auth import get_user_model
 from django.contrib.sessions.models import Session
 from django.db import IntegrityError, transaction
 from django.db.models import Q
+from django.db.models.functions import Upper
 from django.http import Http404, HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import render
-from django.utils import timezone
+from requests.adapters import HTTPAdapter
 
 from accounts.identity_resolution import (
     identity_state_eligible,
     resolve_durable_user,
 )
 from accounts.identity_values import normalize_account_email, sha256_text
-from accounts.models import Token
+from accounts.models import Token, UserSession
 from accounts_ext.models import (
     AccountIdentityQuarantine,
     IdentityState,
@@ -241,18 +246,33 @@ def _account_email(user: Any) -> str | None:
     return normalized_email_of(user) or normalize_account_email(user.email)
 
 
-def _address_claimed_by_any_account(email: str) -> bool:
-    """Whether any account holds ``email``, verified or not."""
+def _any_address_claimed_by_any_account(emails: tuple[str, ...]) -> bool:
+    """Whether any account holds any address in ``emails``, verified or not."""
 
+    if not emails:
+        return False
     user_model = get_user_model()
+    upper_emails = [email.upper() for email in emails]
     return (
-        user_model.objects.filter(email__iexact=email).exists()
-        or EmailAddress.objects.filter(email__iexact=email).exists()
+        user_model.objects.annotate(email_upper=Upper("email"))
+        .filter(email_upper__in=upper_emails)
+        .exists()
+        or EmailAddress.objects.annotate(email_upper=Upper("email"))
+        .filter(email_upper__in=upper_emails)
+        .exists()
     )
 
 
-def _candidate_users_for_verified_email(email: str) -> tuple[Any, ...]:
-    """Accounts that claim ``email``, however this site came to hold them.
+def _address_claimed_by_any_account(email: str) -> bool:
+    """Whether any account holds ``email``, verified or not."""
+
+    return _any_address_claimed_by_any_account((email,))
+
+
+def _candidate_users_for_verified_emails(
+    emails: tuple[str, ...],
+) -> tuple[dict[int, Any], dict[int, str]]:
+    """Accounts that claim any address in ``emails``, however this site came to hold them.
 
     Two kinds of evidence count, and they are both *claims*, never
     verification — the provider's assertion, checked once in
@@ -271,33 +291,65 @@ def _candidate_users_for_verified_email(email: str) -> tuple[Any, ...]:
     deliberately not read: they are not proof of ownership.
     """
 
-    verified_row_ids = set(
-        EmailAddress.objects.filter(
-            verified=True,
-            email__iexact=email,
-        ).values_list("user_id", flat=True)
+    if not emails:
+        return {}, {}
+
+    email_set = set(emails)
+    upper_emails = [email.upper() for email in emails]
+
+    verified_emails_by_user: dict[int, set[str]] = {}
+    for user_id, raw_email in (
+        EmailAddress.objects.annotate(email_upper=Upper("email"))
+        .filter(verified=True, email_upper__in=upper_emails)
+        .values_list("user_id", "email")
+    ):
+        normalized = normalize_account_email(raw_email)
+        if normalized in email_set:
+            verified_emails_by_user.setdefault(user_id, set()).add(normalized)
+
+    # Split the cross-table OR across ``IdentityState.normalized_email`` and
+    # ``User.email`` into two indexed queries so PostgreSQL uses both B-tree
+    # indexes instead of falling back to a 64k-row Hash Left Join.
+    identity_matched_ids = set(
+        IdentityState.objects.filter(normalized_email__in=emails)
+        .exclude(identity_state=IdentityState.States.ABSORBED)
+        .values_list("user_id", flat=True)
     )
-    account_column_ids = set(
-        User.objects.filter(
-            Q(identity__normalized_email=email) | Q(email__iexact=email),
-        )
+    user_email_matched_ids = set(
+        User.objects.annotate(email_upper=Upper("email"))
+        .filter(email_upper__in=upper_emails)
         .exclude(identity__identity_state=IdentityState.States.ABSORBED)
         .values_list("pk", flat=True)
     )
-    users = User.objects.filter(pk__in=verified_row_ids | account_column_ids).order_by("pk")
-    # `email__iexact` is a superset of the normalized comparison the rest of
-    # this module makes, so account-column hits are re-checked exactly. A
-    # password-bearing account needs its own verified address row before the
-    # provider can attach to it.
-    return tuple(
-        user
-        for user in users
-        if user.pk in verified_row_ids
-        or (
-            _account_email(user) == email
+
+    candidate_pks = set(verified_emails_by_user) | identity_matched_ids | user_email_matched_ids
+    if not candidate_pks:
+        return {}, {}
+
+    users = User.objects.select_related("identity").filter(pk__in=candidate_pks).order_by("pk")
+    candidates_by_id: dict[int, Any] = {}
+    matched_email_by_id: dict[int, str] = {}
+    for user in users:
+        verified_matches = verified_emails_by_user.get(user.pk, set())
+        account_email = _account_email(user)
+        account_match = (
+            account_email
+            if account_email in email_set
             and (not user.has_usable_password() or _is_unclaimed_password_signup(user))
+            else None
         )
-    )
+        matched_for_user = [
+            email for email in emails if email in verified_matches or email == account_match
+        ]
+        if matched_for_user:
+            candidates_by_id[user.pk] = user
+            matched_email_by_id[user.pk] = matched_for_user[0]
+    return candidates_by_id, matched_email_by_id
+
+
+def _candidate_users_for_verified_email(email: str) -> tuple[Any, ...]:
+    candidates_by_id, _ = _candidate_users_for_verified_emails((email,))
+    return tuple(candidates_by_id[pk] for pk in sorted(candidates_by_id))
 
 
 def _is_unclaimed_password_signup(user: Any) -> bool:
@@ -338,15 +390,13 @@ def _flush_other_user_sessions(request: Any, user: Any) -> None:
     if session is None:
         return
     current_session_key = getattr(session, "session_key", None)
-    user_id = str(user.pk)
-    session_keys = []
-    for existing in Session.objects.filter(expire_date__gt=timezone.now()).iterator():
-        if existing.session_key == current_session_key:
-            continue
-        if existing.get_decoded().get(SESSION_KEY) == user_id:
-            session_keys.append(existing.session_key)
-    if session_keys:
-        Session.objects.filter(session_key__in=session_keys).delete()
+    stale_qs = UserSession.objects.filter(user_id=user.pk)
+    if current_session_key:
+        stale_qs = stale_qs.exclude(session_key=current_session_key)
+    stale_keys = list(stale_qs.values_list("session_key", flat=True))
+    if stale_keys:
+        Session.objects.filter(session_key__in=stale_keys).delete()
+        UserSession.objects.filter(session_key__in=stale_keys).delete()
 
 
 def _has_unresolved_email_collision(*, email: str, user_id: int) -> bool:
@@ -638,6 +688,34 @@ class AccountAdapter(DefaultAccountAdapter):
         }
 
 
+_provider_http_local = threading.local()
+
+
+class _PooledProviderSession(requests.Session):
+    """Thread-local HTTPS session that keeps provider TLS pools warm across
+    ``with get_adapter().get_requests_session() as sess:`` blocks while
+    clearing per-call cookies and auth state on exit."""
+
+    def __exit__(self, *args: Any) -> None:
+        self.cookies.clear()
+        self.auth = None
+
+
+def _get_pooled_provider_session() -> _PooledProviderSession:
+    session: _PooledProviderSession | None = getattr(_provider_http_local, "session", None)
+    if session is None:
+        session = _PooledProviderSession()
+        adapter = HTTPAdapter(pool_connections=4, pool_maxsize=8)
+        session.mount("https://", adapter)
+        session.mount("http://", adapter)
+        session.request = functools.partial(  # type: ignore[method-assign]
+            session.request,
+            timeout=socialaccount_app_settings.REQUESTS_TIMEOUT,
+        )
+        _provider_http_local.session = session
+    return session
+
+
 class ConsolidatingSocialAccountAdapter(DefaultSocialAccountAdapter):
     """Social sign-in open; a matching identity resolves before this even runs.
 
@@ -653,6 +731,9 @@ class ConsolidatingSocialAccountAdapter(DefaultSocialAccountAdapter):
     all, i.e. a genuinely new member, which is the case this site wants to
     let through.
     """
+
+    def get_requests_session(self):
+        return _get_pooled_provider_session()
 
     def get_app(self, request, provider, client_id=None):
         try:
@@ -702,17 +783,12 @@ class ConsolidatingSocialAccountAdapter(DefaultSocialAccountAdapter):
                 reason="verified_email_required",
             )
 
-        candidates_by_id: dict[int, Any] = {}
-        matched_email_by_id: dict[int, str] = {}
-        for email in emails:
-            for candidate in _candidate_users_for_verified_email(email):
-                candidates_by_id[candidate.pk] = candidate
-                matched_email_by_id.setdefault(candidate.pk, email)
+        candidates_by_id, matched_email_by_id = _candidate_users_for_verified_emails(emails)
         candidate_ids = tuple(sorted(candidates_by_id))
         if not candidate_ids:
             # An address some account claims without proof (an unverified
             # password account) must not be taken over or duplicated.
-            if any(_address_claimed_by_any_account(email) for email in emails):
+            if _any_address_claimed_by_any_account(emails):
                 _deny_link(
                     request=request,
                     sociallogin=sociallogin,

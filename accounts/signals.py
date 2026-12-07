@@ -7,12 +7,36 @@ from django.contrib.auth.signals import (
 from django.db.models.signals import post_save
 from django.dispatch import receiver
 
-from accounts.models import User
+from accounts.models import User, UserSession
 from course_management.observability import record_event
+
+
+def _record_user_session(request, user) -> None:
+    session = getattr(request, "session", None)
+    if session is None or getattr(user, "pk", None) is None:
+        return
+    session_key = getattr(session, "session_key", None)
+    if not session_key:
+        session.save()
+        session_key = getattr(session, "session_key", None)
+    if not session_key:
+        return
+    UserSession.objects.update_or_create(
+        session_key=session_key,
+        defaults={"user_id": user.pk},
+    )
+
+
+def _remove_user_session(request) -> None:
+    session = getattr(request, "session", None)
+    session_key = getattr(session, "session_key", None) if session is not None else None
+    if session_key:
+        UserSession.objects.filter(session_key=session_key).delete()
 
 
 @receiver(user_logged_in)
 def record_user_logged_in(sender, request, user, **kwargs):
+    _record_user_session(request, user)
     path = getattr(request, "path", "")
     event_name = "auth.login_success"
     if path.startswith("/admin/login/user/"):
@@ -32,6 +56,7 @@ def record_user_logged_in(sender, request, user, **kwargs):
 
 @receiver(user_logged_out)
 def record_user_logged_out(sender, request, user, **kwargs):
+    _remove_user_session(request)
     record_event(
         "auth.logout",
         request=request,
@@ -107,5 +132,3 @@ def verify_address_after_password_reset(sender, request, user, **kwargs):
         if not address.verified:
             address.verified = True
             address.save(update_fields=["verified"])
-
-

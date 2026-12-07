@@ -29,7 +29,6 @@ from urllib.parse import parse_qs, urlsplit
 
 import requests
 from allauth.account.models import EmailAddress
-from allauth.socialaccount.adapter import DefaultSocialAccountAdapter
 from allauth.socialaccount.models import SocialAccount, SocialApp
 from allauth.socialaccount.providers.oauth2.client import OAuth2Client
 from django.conf import settings
@@ -324,7 +323,7 @@ class ImportedAccountSignInTestCase(TestCase):
 
         with (
             patch.object(
-                DefaultSocialAccountAdapter,
+                ConsolidatingSocialAccountAdapter,
                 "get_requests_session",
                 fake_session,
             ),

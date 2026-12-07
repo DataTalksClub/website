@@ -54,6 +54,9 @@ _MANDATORY_RELATIONS = (
     AccountRelationSpec("core.StaffSession", "user", "reparent"),
     AccountRelationSpec("core.Operation", "actor", "provenance_alias"),
     AccountRelationSpec("accounts.Token", "user", "compatibility_alias"),
+    # Ephemeral index of active Django session keys for O(user sessions)
+    # revocation; absorbed accounts' sessions are never transferred to a survivor.
+    AccountRelationSpec("accounts.UserSession", "user", "no_handling_required"),
     AccountRelationSpec("courses.CourseRegistration", "user", "reparent"),
     AccountRelationSpec("courses.Enrollment", "student", "reparent"),
     AccountRelationSpec("courses.Submission", "student", "reparent"),
