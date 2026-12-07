@@ -49,14 +49,15 @@ class SendRegisteredFlagTests(RegistrationFlowBase):
                 template_key="course-registered", recipient_email="b.person@example.com"
             ).exists()
         )
-        self.assertTrue(CourseRegistration.objects.filter(email_normalized="b.person@example.com").exists())
+        self.assertTrue(
+            CourseRegistration.objects.filter(email_normalized="b.person@example.com").exists()
+        )
 
 
 class RecoverCommandTests(RegistrationFlowBase):
     def _tokens_file(self, tokens):
-        handle = tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False)
-        handle.write("\n".join(tokens) + "\n")
-        handle.close()
+        with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as handle:
+            handle.write("\n".join(tokens) + "\n")
         self.addCleanup(os.unlink, handle.name)
         return handle.name
 
@@ -91,7 +92,9 @@ class RecoverCommandTests(RegistrationFlowBase):
         self.assertIn("DRY-RUN", output)
         self.assertIn("eligible=1", output)
         self.assertFalse(CourseRegistration.objects.exists())
-        self.assertFalse(EmailDelivery.objects.filter(template_key="course-registration-recovered").exists())
+        self.assertFalse(
+            EmailDelivery.objects.filter(template_key="course-registration-recovered").exists()
+        )
 
     def test_apply_registers_mails_once_dedupes_and_skips(self):
         t1 = self._issue("one@example.com")
@@ -116,24 +119,32 @@ class RecoverCommandTests(RegistrationFlowBase):
         self.assertFalse(deliveries.filter(recipient_email="done@example.com").exists())
         self.assertFalse(
             EmailDelivery.objects.filter(
-                template_key="course-registered", recipient_email__in=["one@example.com", "two@example.com"]
+                template_key="course-registered",
+                recipient_email__in=["one@example.com", "two@example.com"],
             ).exists(),
             "the normal registered mail must be suppressed",
         )
         before = deliveries.count()
         self._run([t1, t2], "--apply")
         self.assertEqual(
-            EmailDelivery.objects.filter(template_key="course-registration-recovered").count(), before
+            EmailDelivery.objects.filter(template_key="course-registration-recovered").count(),
+            before,
         )
 
     def test_no_mail_flag_and_sample_goes_only_to_given_address(self):
         token = self._issue("three@example.com")
         self._run([token], "--apply", "--no-mail")
-        self.assertTrue(CourseRegistration.objects.filter(email_normalized="three@example.com").exists())
-        self.assertFalse(EmailDelivery.objects.filter(template_key="course-registration-recovered").exists())
+        self.assertTrue(
+            CourseRegistration.objects.filter(email_normalized="three@example.com").exists()
+        )
+        self.assertFalse(
+            EmailDelivery.objects.filter(template_key="course-registration-recovered").exists()
+        )
         out = StringIO()
         with self.captureOnCommitCallbacks(execute=True):
-            call_command("recover_failed_registrations", send_sample_to="dev@example.org", stdout=out)
+            call_command(
+                "recover_failed_registrations", send_sample_to="dev@example.org", stdout=out
+            )
         recipients = list(
             EmailDelivery.objects.filter(template_key="course-registration-recovered").values_list(
                 "recipient_email", flat=True
@@ -146,7 +157,9 @@ class TemplateTests(TestCase):
     def test_template_file_has_both_variants(self):
         from pathlib import Path
 
-        text = (Path(__file__).resolve().parents[2] / "email_templates/course-registration-recovered.md").read_text()
+        text = (
+            Path(__file__).resolve().parents[2] / "email_templates/course-registration-recovered.md"
+        ).read_text()
         self.assertIn("requires_approval", text)
         self.assertIn("Sorry for the inconvenience", text)
         self.assertIn("{{ course_url }}", text)

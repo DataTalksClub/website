@@ -83,7 +83,9 @@ class Command(BaseCommand):
             raise CommandError("--tokens-file or --send-sample-to is required")
         with open(options["tokens_file"], encoding="utf-8") as handle:
             tokens = [line.strip() for line in handle if line.strip()]
-        self._run(tokens, apply=options["apply"], mail=not options["no_mail"], verify=options["verify"])
+        self._run(
+            tokens, apply=options["apply"], mail=not options["no_mail"], verify=options["verify"]
+        )
 
     def _sample(self, address: str) -> None:
         registration = (
@@ -156,4 +158,6 @@ class Command(BaseCommand):
             done = PendingCourseRegistration.objects.filter(
                 pk__in=processed, completed_at__isnull=False, registration__isnull=False
             ).count()
-            self.stdout.write(f"VERIFY processed={len(processed)} completed_with_registration={done}")
+            self.stdout.write(
+                f"VERIFY processed={len(processed)} completed_with_registration={done}"
+            )
