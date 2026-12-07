@@ -24,6 +24,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    # `python scripts/prepush_gate.py` puts scripts/ first on sys.path, where
+    # scripts/ci.py would shadow the ci/ package for `import ci...` below.
+    # The hook runs `python -m scripts.prepush_gate` from the root; putting
+    # the root first makes both invocations resolve the same ci package.
+    sys.path.insert(0, str(PROJECT_ROOT))
 PROTECTED_REF = "refs/heads/main"
 ZERO_SHA = "0" * 40
 
