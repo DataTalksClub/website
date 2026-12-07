@@ -205,21 +205,27 @@ class MediaResponseContractTests(TestCase):
                 head = self.client.head(path)
                 get = self.client.get(path)
                 self.assertEqual(head.status_code, 200)
-                for header in ("Content-Type", "Content-Length", "Content-Disposition"):
+                for header in (
+                    "Content-Type",
+                    "Content-Length",
+                    "Content-Disposition",
+                    "Cache-Control",
+                ):
                     self.assertEqual(head.headers[header], get.headers[header])
 
     def test_unknown_traversal_and_orphan_paths_stay_ordinary_404s(self) -> None:
-        for path in (
-            "/images/does-not-exist.jpg",
-            "/images/../../manage.py",
-            "/images/logo.svg",
-            ORPHAN_PATH,
-        ):
+        expected_bodies = (
+            ("/images/does-not-exist.jpg", "Not found.\n"),
+            ("/images/../../manage.py", "Page not found"),
+            ("/images/logo.svg", "Not found.\n"),
+            (ORPHAN_PATH, "Not found.\n"),
+        )
+        for path, expected_body in expected_bodies:
             with self.subTest(path=path):
                 response = self.client.get(path)
                 self.assertEqual(response.status_code, 404)
                 self.assertNotIn("Location", response.headers)
-                self.assertContains(response, "Page not found", status_code=404)
+                self.assertContains(response, expected_body, status_code=404)
 
     @requires_hydrated_tree
     def test_the_orphan_file_exists_on_disk_yet_is_never_served(self) -> None:
