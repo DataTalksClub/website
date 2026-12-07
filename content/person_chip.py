@@ -85,24 +85,35 @@ def person_chip(
 
     # The composed values a page already holds (a podcast `Guest`, for instance) carry no source
     # key, so the profile path is the second way home: it is the person's own canonical address.
-    if people_by_slug is None:
-        people_by_slug = catalogue.people_by_slug()
-    if people_by_path is None:
-        people_by_path = catalogue.people_by_path()
     key = _field(credit, "key", "slug")
-    person = people_by_slug.get(key) or people_by_path.get(public_path) or {}
-    image_path = str(person.get("image_path") or "")
-    # Imported here: the podcast hub composes chips, so a module-level import
-    # would be circular.  The role is the same one a podcast guest card shows.
-    from .podcast_hub import guest_role
+    use_memo = people_by_slug is None and people_by_path is None
 
-    return PersonChip(
-        name=name,
-        public_path=public_path,
-        image_path=image_path,
-        media_available=bool(person.get("media_available")) and bool(image_path),
-        role=guest_role(str(person.get("summary") or "")),
-    )
+    def resolve() -> PersonChip:
+        slug_index = catalogue.people_by_slug() if people_by_slug is None else people_by_slug
+        path_index = catalogue.people_by_path() if people_by_path is None else people_by_path
+        person = slug_index.get(key) or path_index.get(public_path) or {}
+        image_path = str(person.get("image_path") or "")
+        summary = str(person.get("summary") or "")
+        # Imported here: the podcast hub composes chips, so a module-level import
+        # would be circular.  The role is the same one a podcast guest card shows.
+        role = ""
+        if summary:
+            from .podcast_hub import guest_role
+
+            role = guest_role(summary)
+        return PersonChip(
+            name=name,
+            public_path=public_path,
+            image_path=image_path,
+            media_available=bool(person.get("media_available")) and bool(image_path),
+            role=role,
+        )
+
+    if use_memo:
+        from core.request_cache import memoized
+
+        return memoized(f"content.person_chip:{key}:{public_path}:{name}", resolve)
+    return resolve()
 
 
 def person_chips(

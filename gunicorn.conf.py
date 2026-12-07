@@ -120,6 +120,7 @@ WARMUP_TEMPLATES = (
     "public/wiki_hub.html",
     "public/wiki_detail.html",
     "review/faq_detail.html",
+    "404.html",
 )
 
 
@@ -135,9 +136,13 @@ def _warm_worker() -> None:
             event_content,
             faq_data,
             podcast_content,
+            podcast_hub,
+            topic_reading,
             tour_content,
             wiki_content,
+            wiki_reader,
         )
+        from core.navigation import public_primary_navigation
         from core.request_cache import bind_request_memo, reset_request_memo
 
         get_resolver()._populate()
@@ -147,12 +152,21 @@ def _warm_worker() -> None:
 
         token = bind_request_memo()
         try:
+            public_primary_navigation()
             catalogue.collection_counts()
             catalogue.wiki_graph()
+            catalogue.people()
+            catalogue.articles()
+            catalogue.books()
+            catalogue.media_at("/images/_warmup")
+            wiki_reader.wiki_pages_by_slug()
             podcasts = podcast_content.ordered_podcasts()
             if podcasts:
                 wiki_content.episode_graph(podcasts[0])
+            wiki_content.topic_episode_weights("/wiki/_warmup")
+            topic_reading.articles_citing("/wiki/_warmup")
             event_content.event_groups()
+            podcast_hub.published_hub_episodes_by_slug()
             faq_data.faq_courses()
             docs_reader.docs_page(docs_reader.DOCS_ROOT_PATH)
             tour_content.tour_page()

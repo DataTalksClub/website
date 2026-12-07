@@ -54,7 +54,25 @@ namespaced_course_patterns.append(
 )
 
 urlpatterns = [
+    path(
+        "community/slack",
+        public_views.permanent_public_redirect,
+        {"target": "/community/slack/"},
+        name="community-slack-slash-redirect",
+    ),
     path("community/slack/", include("slack_access.urls")),
+    path(
+        "academy",
+        public_views.permanent_public_redirect,
+        {"target": "/academy/"},
+        name="academy-slash-redirect",
+    ),
+    path(
+        "academy/faq",
+        public_views.permanent_public_redirect,
+        {"target": "/academy/faq/"},
+        name="academy-faq-slash-redirect",
+    ),
     path("academy/", include("academy.urls")),
     *(
         path(
@@ -77,11 +95,35 @@ urlpatterns = [
         {"target": "/courses"},
         name="surveys-2025-2026-ml-mlops-redirect",
     ),
+    path(
+        "surveys/2025-2026/ai-engineering",
+        public_views.permanent_public_redirect,
+        {"target": "/courses"},
+        name="surveys-2025-2026-ai-engineering-redirect",
+    ),
     path("surveys/", include("surveys.urls")),
     path("sitemaps/academy.xml", include("academy.sitemap_urls")),
     path("feed.xml", site_feed, name="site-feed"),
+    path(
+        "feed",
+        public_views.permanent_public_redirect,
+        {"target": "/feed.xml"},
+        name="feed-redirect",
+    ),
+    path(
+        "rss",
+        public_views.permanent_public_redirect,
+        {"target": "/feed.xml"},
+        name="rss-redirect",
+    ),
     path("robots.txt", core_views.robots, name="development-robots"),
     path("sitemap.xml", core_views.sitemap, name="development-sitemap"),
+    path(
+        "sitemap_index.xml",
+        public_views.permanent_public_redirect,
+        {"target": "/sitemap.xml"},
+        name="sitemap-index-redirect",
+    ),
     re_path(
         r"^(?P<key>[A-Za-z0-9-]{8,128})\.txt$",
         core_views.indexnow_key,
@@ -177,6 +219,7 @@ urlpatterns = [
     ),
     path("faq/<slug:course_slug>.html", review_views.faq_course, name="faq-course"),
     path("slack", review_views.slack, name="slack"),
+    path("joinslack", public_views.permanent_public_redirect, {"target": "/slack"}),
     path("slack.html", public_views.permanent_public_redirect, {"target": "/slack"}),
     path("slack.html**", public_views.permanent_public_redirect, {"target": "/slack"}),
     path(
@@ -270,9 +313,44 @@ urlpatterns = [
     ),
     path("cadmin/", include("cadmin.legacy_urls")),
     path(
+        "blog.html",
+        public_views.permanent_public_redirect,
+        {"target": "/blog"},
+    ),
+    path(
         "mlops-zoomcamp.html",
         public_views.permanent_public_redirect,
         {"target": "/courses/mlops-zoomcamp"},
+    ),
+    path(
+        "llm-zoomcamp.html",
+        public_views.permanent_public_redirect,
+        {"target": "/courses/llm-zoomcamp"},
+    ),
+    path(
+        "de-zoomcamp.html",
+        public_views.permanent_public_redirect,
+        {"target": "/courses/de-zoomcamp"},
+    ),
+    path(
+        "ml-zoomcamp.html",
+        public_views.permanent_public_redirect,
+        {"target": "/courses/ml-zoomcamp"},
+    ),
+    *(
+        path(
+            f"register/{campaign_slug}",
+            public_views.permanent_public_redirect,
+            {"target": f"/courses/register/{campaign_slug}/"},
+            name=f"legacy-register-slashless-{campaign_slug}",
+        )
+        for campaign_slug in (
+            "de-zoomcamp",
+            "ml-zoomcamp",
+            "mlops-zoomcamp",
+            "llm-zoomcamp",
+            "ai-dev-tools",
+        )
     ),
     path("courses", course_list.course_list, name="course_list"),
     path(
@@ -354,3 +432,5 @@ urlpatterns = [
     # exact shapes only, each from the adopted course URLconf, so no reserved prefix is captured.
     *course_aliases.legacy_cmp_url_patterns(course_urls.urlpatterns),
 ]
+
+handler404 = "core.views.page_not_found"

@@ -355,6 +355,50 @@ def hub_episode(record: dict[str, Any]) -> HubEpisode:
     )
 
 
+@lru_cache(maxsize=2)
+def _published_hub_episodes_map(
+    editorial_stamp: tuple[int, str],
+    people_stamp: tuple[int, str],
+    wiki_stamp: tuple[int, str],
+    event_stamp: tuple[int, str],
+) -> dict[str, HubEpisode]:
+    """Every published podcast episode composed as a :class:`HubEpisode`, keyed by slug.
+
+    Bound to the four stamps its fields depend on (podcasts, people, wiki graph
+    topics, podcast event dates) so wiki pages and person profiles look up their
+    episode cards in O(1) instead of rebuilding ``episode_view`` and
+    ``episode_topics`` for dozens or hundreds of episodes on every request.
+    """
+
+    del editorial_stamp, people_stamp, wiki_stamp, event_stamp
+    events = event_index()
+    people = catalogue.people_by_slug()
+    return {
+        record["slug"]: _hub_episode(
+            record,
+            episode_view(record, people_by_slug=people, include_transcript=False),
+            events,
+        )
+        for record in ordered_podcasts()
+        if record.get("slug")
+    }
+
+
+def published_hub_episodes_by_slug() -> dict[str, HubEpisode] | None:
+    """Return the stamp-cached ``{slug: HubEpisode}`` map when reading live synced data."""
+
+    editorial_stamp = catalogue.synced_stamp(catalogue.EDITORIAL_SOURCE_SLUG)
+    if not editorial_stamp[0]:
+        return None
+    people_stamp = catalogue.synced_stamp(catalogue.PEOPLE_SOURCE_SLUG)
+    wiki_stamp = catalogue.synced_stamp(catalogue.WIKI_SOURCE_SLUG)
+    event_stamp = _event_index_stamp()
+    podcasts = catalogue.podcasts()
+    if catalogue._synced_editorial("podcast", editorial_stamp, people_stamp) is not podcasts:
+        return None
+    return _published_hub_episodes_map(editorial_stamp, people_stamp, wiki_stamp, event_stamp)
+
+
 def topic_episodes(wiki_path: str) -> tuple[HubEpisode, ...]:
     """Every episode about one wiki page, as hub cards, most relevant first.
 
@@ -369,6 +413,9 @@ def topic_episodes(wiki_path: str) -> tuple[HubEpisode, ...]:
     records = [record for record in ordered_podcasts() if record.get("slug") in weights]
     newest_first = {record["slug"]: index for index, record in enumerate(records)}
     records.sort(key=lambda record: (-weights[record["slug"]], newest_first[record["slug"]]))
+    cached = published_hub_episodes_by_slug()
+    if cached is not None:
+        return tuple(cached[record["slug"]] for record in records if record["slug"] in cached)
     return hub_episodes(records)
 
 
@@ -379,6 +426,12 @@ def hub_episodes(
 ) -> tuple[HubEpisode, ...]:
     """Compose several episodes as hub cards, in the order given."""
 
+    if events is None and records:
+        cached = published_hub_episodes_by_slug()
+        if cached is not None and all(
+            isinstance(record, dict) and record.get("slug") in cached for record in records
+        ):
+            return tuple(cached[record["slug"]] for record in records)
     events = events if events is not None else event_index()
     people = catalogue.people_by_slug()
     return tuple(

@@ -653,6 +653,26 @@ def episode_topics(slug: str, *, limit: int = RELATED_CONCEPT_CHIPS) -> tuple[Sh
     )
 
 
+@lru_cache(maxsize=2)
+def _published_topic_episode_weights(
+    wiki_stamp: tuple[int, str],
+    editorial_stamp: tuple[int, str],
+    people_stamp: tuple[int, str],
+) -> dict[str, dict[str, int]]:
+    """Inverted index mapping each wiki ``public_path`` to ``{episode_slug: weight}``."""
+
+    nodes, concepts = _published_episode_concepts(wiki_stamp, editorial_stamp, people_stamp)
+    by_topic: dict[str, dict[str, int]] = {}
+    for slug, episode_weights in concepts.items():
+        for concept_id, weight in episode_weights.items():
+            wiki_path = nodes[concept_id]["url"]
+            if not wiki_path:
+                continue
+            topic_weights = by_topic.setdefault(wiki_path, {})
+            topic_weights[slug] = topic_weights.get(slug, 0) + weight
+    return by_topic
+
+
 def topic_episode_weights(wiki_path: str) -> dict[str, int]:
     """Every published episode the graph files under one wiki page, and how strongly.
 
@@ -663,6 +683,23 @@ def topic_episode_weights(wiki_path: str) -> dict[str, int]:
     one that is both scores 3.
     """
 
+    graph = catalogue.wiki_graph()
+    podcasts = catalogue.podcasts()
+    wiki_stamp = catalogue.synced_stamp(catalogue.WIKI_SOURCE_SLUG)
+    editorial_stamp = catalogue.synced_stamp(catalogue.EDITORIAL_SOURCE_SLUG)
+    people_stamp = catalogue.synced_stamp(catalogue.PEOPLE_SOURCE_SLUG)
+    if wiki_stamp[0] and isinstance(podcasts, tuple):
+        held_graph = catalogue._synced_records(wiki_stamp, catalogue.WIKI_SOURCE_SLUG, "wiki_graph")
+        if (
+            held_graph
+            and held_graph[0] is graph
+            and catalogue._synced_editorial("podcast", editorial_stamp, people_stamp) is podcasts
+        ):
+            return dict(
+                _published_topic_episode_weights(wiki_stamp, editorial_stamp, people_stamp).get(
+                    wiki_path, {}
+                )
+            )
     nodes, concepts = _current_episode_concepts()
     weights: dict[str, int] = {}
     for slug, episode_weights in concepts.items():
@@ -739,12 +776,20 @@ def wiki_related_cards(
     names the page as the page names itself.
     """
 
-    by_slug = {page["slug"]: page for page in pages}
+    related_slugs = record.get("related") or ()
+    if not related_slugs:
+        return ()
+    from . import wiki_reader
+
+    if pages is wiki_reader.wiki_pages():
+        by_slug = wiki_reader.wiki_pages_by_slug()
+    else:
+        by_slug = {page["slug"]: page for page in pages}
     return tuple(
         WikiTopicCard(
             title=page["title"], summary=str(page.get("summary", "")), url=page["public_path"]
         )
-        for slug in record.get("related") or ()
+        for slug in related_slugs
         if (page := by_slug.get(slug)) is not None
     )
 
@@ -1022,6 +1067,23 @@ class WikiCitations:
     sources: tuple[WikiSource, ...]
 
 
+_podcast_titles_cache: tuple[tuple[dict[str, Any], ...], dict[str, str]] | None = None
+
+
+def _podcast_titles_by_path() -> dict[str, str]:
+    global _podcast_titles_cache
+    podcasts = catalogue.podcasts()
+    if _podcast_titles_cache is not None and _podcast_titles_cache[0] is podcasts:
+        return _podcast_titles_cache[1]
+    titles = {
+        str(record.get("public_path")): str(record.get("title") or "")
+        for record in podcasts
+        if record.get("public_path")
+    }
+    _podcast_titles_cache = (podcasts, titles)
+    return titles
+
+
 def wiki_citations(
     body: list[dict[str, Any]] | tuple[dict[str, Any], ...],
     closing: list[dict[str, Any]] | tuple[dict[str, Any], ...] = (),
@@ -1039,11 +1101,7 @@ def wiki_citations(
 
     from core.templatetags.public import public_text
 
-    titles = {
-        str(record.get("public_path")): str(record.get("title") or "")
-        for record in catalogue.podcasts()
-        if record.get("public_path")
-    }
+    titles = _podcast_titles_by_path()
     sources: dict[str, WikiSource] = {}
     uses: dict[int, int] = {}
 

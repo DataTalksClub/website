@@ -28,7 +28,7 @@ from django.db import connection
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 
-from content import catalogue, podcast_content, wiki_content, wiki_reader
+from content import catalogue, podcast_content, podcast_hub, wiki_content, wiki_reader
 from events.queries import published_event_records
 
 #: Warm (second render, catalogue already held) query budgets per page.
@@ -98,8 +98,11 @@ def _drop_process_caches() -> None:
         catalogue._synced_courses,
         catalogue._media_index,
         podcast_content._ordered_published_podcasts,
+        podcast_hub._published_hub_episodes_map,
         wiki_content._published_episode_graph_index,
+        wiki_content._published_topic_episode_weights,
         wiki_reader._wiki_state,
+        wiki_reader._wiki_by_slug,
     ):
         cached.cache_clear()
 

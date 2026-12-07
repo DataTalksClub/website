@@ -118,25 +118,34 @@ def small_image(public_path: str, display_width: int, sizes: str = "") -> dict[s
     variant.
     """
 
-    fallback = {"src": public_path, "srcset": "", "sizes": ""}
     if not public_path.startswith("/images/") or display_width <= 0:
-        return fallback
-    record = variant_record(public_path)
-    if record is None:
-        return fallback
-    raw_width = record.get("width")
-    if isinstance(raw_width, int) and raw_width > 0:
-        widths = [w for w in VARIANT_WIDTHS if w < raw_width and w <= max(256, display_width * 2)]
-        if not widths:
+        return {"src": public_path, "srcset": "", "sizes": ""}
+    from core.request_cache import memoized
+
+    def compute() -> dict[str, str]:
+        fallback = {"src": public_path, "srcset": "", "sizes": ""}
+        record = variant_record(public_path)
+        if record is None:
             return fallback
-    else:
-        widths = [w for w in SMALL_VARIANT_WIDTHS if w <= max(192, display_width * 2)]
-    src_width = next((w for w in widths if w >= display_width), widths[-1])
-    return {
-        "src": variant_url(public_path, record, src_width),
-        "srcset": ", ".join(f"{variant_url(public_path, record, w)} {w}w" for w in widths),
-        "sizes": sizes or f"{display_width}px",
-    }
+        raw_width = record.get("width")
+        if isinstance(raw_width, int) and raw_width > 0:
+            widths = [
+                w for w in VARIANT_WIDTHS if w < raw_width and w <= max(256, display_width * 2)
+            ]
+            if not widths:
+                return fallback
+        else:
+            widths = [w for w in SMALL_VARIANT_WIDTHS if w <= max(192, display_width * 2)]
+        src_width = next((w for w in widths if w >= display_width), widths[-1])
+        return {
+            "src": variant_url(public_path, record, src_width),
+            "srcset": ", ".join(f"{variant_url(public_path, record, w)} {w}w" for w in widths),
+            "sizes": sizes or f"{display_width}px",
+        }
+
+    return memoized(
+        f"content.media_variants.small_image:{public_path}:{display_width}:{sizes}", compute
+    )
 
 
 def is_current(record: dict[str, Any], digest: str) -> bool:

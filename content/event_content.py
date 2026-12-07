@@ -22,7 +22,6 @@ from django.utils import timezone
 from events.lifecycle import has_started
 from events.queries import (
     published_event_records,
-    published_event_records_by_path,
     upcoming_event_records,
 )
 
@@ -189,24 +188,75 @@ def upcoming_events(limit: int, now: datetime | None = None) -> tuple[dict[str, 
     return tuple(upcoming[:limit])
 
 
+def event_groups_by_path() -> dict[str, dict[str, Any]]:
+    """Published events indexed by canonical path, identity-UUID path, and id token.
+
+    Reads the already-cached ``event_groups()`` so callers (person profiles,
+    wiki topic reading) resolve event paths in memory with zero extra queries.
+    """
+
+    from core.request_cache import memoized
+
+    def build() -> dict[str, dict[str, Any]]:
+        groups = event_groups()
+        index: dict[str, dict[str, Any]] = {}
+        for event in (*groups.upcoming, *groups.recent):
+            public_path = event.get("public_path")
+            if isinstance(public_path, str) and public_path:
+                index[public_path] = event
+                parts = public_path.split("/")
+                if len(parts) >= 3 and parts[1] == "events" and parts[2]:
+                    index.setdefault(f"id:{parts[2]}", event)
+            identity_id = event.get("identity_id")
+            slug = event.get("slug")
+            if identity_id:
+                index.setdefault(f"id:{identity_id}", event)
+                if slug:
+                    index[f"/events/{identity_id}/{slug}"] = event
+        return index
+
+    return memoized("content.event_content.event_groups_by_path", build)
+
+
+def resolve_event_by_path(
+    path: str, by_path: dict[str, dict[str, Any]] | None = None
+) -> dict[str, Any] | None:
+    """Resolve one ``/events/<public_id|identity_uuid>/<slug>`` path in memory."""
+
+    index = by_path if by_path is not None else event_groups_by_path()
+    event = index.get(path)
+    if event is not None:
+        return event
+    parts = path.split("/")
+    if len(parts) >= 3 and parts[1] == "events" and parts[2]:
+        return index.get(f"id:{parts[2]}")
+    return None
+
+
 def event_timeline_groups(paths: Iterable[str]) -> tuple[EventDateGroup, ...]:
     """The published events these public paths address, as timeline day groups.
 
     For a list of chosen events drawn through ``public/_event_timeline.html``
     (a person's events, a topic's events).  Either path form an event answers
-    to is accepted (see ``published_event_records_by_path``); a path this
-    database publishes nothing for is skipped.  The events are the same
-    decorated records /events draws, newest day first, upcoming and past mixed.
+    to is accepted (canonical ``/events/<public_id>/<slug>`` or legacy
+    ``/events/<identity_uuid>/<slug>``); a path this database publishes nothing
+    for is skipped.  The events are the same decorated records /events draws,
+    newest day first, upcoming and past mixed.
     """
 
-    wanted = {record["public_path"] for record in published_event_records_by_path(paths).values()}
-    if not wanted:
+    by_path = event_groups_by_path()
+    chosen_by_path: dict[str, dict[str, Any]] = {}
+    for path in paths:
+        event = resolve_event_by_path(path, by_path)
+        if event is not None:
+            chosen_by_path[event["public_path"]] = event
+    if not chosen_by_path:
         return ()
-    groups = event_groups()
-    chosen = [
-        event for event in (*groups.upcoming, *groups.recent) if event["public_path"] in wanted
-    ]
-    chosen.sort(key=lambda event: event["starts_at_value"], reverse=True)
+    chosen = sorted(
+        chosen_by_path.values(),
+        key=lambda event: event["starts_at_value"],
+        reverse=True,
+    )
     return event_date_groups(chosen, descending=True)
 
 

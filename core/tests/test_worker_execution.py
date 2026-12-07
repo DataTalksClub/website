@@ -48,28 +48,49 @@ class WorkerSettingsTests(SimpleTestCase):
             "courses/shared_lesson.html",
             "review/faq_detail.html",
             "public/podcast_transcript.html",
+            "public/wiki_detail.html",
+            "public/person_detail.html",
+            "404.html",
         }
         self.assertTrue(expected.issubset(set(config.WARMUP_TEMPLATES)))
         for template_name in config.WARMUP_TEMPLATES:
             with self.subTest(template=template_name):
                 self.assertIsNotNone(get_template(template_name))
 
-    def test_gunicorn_warmup_loads_faq_catalogue(self):
+    def test_gunicorn_warmup_loads_faq_wiki_and_people_catalogues(self):
         config = self._load_gunicorn_config()
         with (
             patch("django.urls.get_resolver"),
             patch("accounts.services.timezones.build_timezone_options"),
             patch("django.template.loader.get_template"),
+            patch("core.navigation.public_primary_navigation") as warm_nav,
             patch("content.catalogue.collection_counts"),
             patch("content.catalogue.wiki_graph"),
+            patch("content.catalogue.people") as warm_people,
+            patch("content.catalogue.articles") as warm_articles,
+            patch("content.catalogue.books") as warm_books,
+            patch("content.catalogue.media_at") as warm_media,
+            patch("content.wiki_reader.wiki_pages_by_slug") as warm_wiki,
             patch("content.podcast_content.ordered_podcasts", return_value=[]),
+            patch("content.wiki_content.topic_episode_weights") as warm_topic_weights,
+            patch("content.topic_reading.articles_citing") as warm_citations,
             patch("content.event_content.event_groups"),
+            patch("content.podcast_hub.published_hub_episodes_by_slug") as warm_hub_episodes,
             patch("content.faq_data.faq_courses") as warm_faq,
             patch("content.docs_reader.docs_page"),
             patch("content.tour_content.tour_page"),
         ):
             config.post_worker_init(None)
 
+        warm_nav.assert_called_once_with()
+        warm_people.assert_called_once_with()
+        warm_articles.assert_called_once_with()
+        warm_books.assert_called_once_with()
+        warm_media.assert_called_once_with("/images/_warmup")
+        warm_wiki.assert_called_once_with()
+        warm_topic_weights.assert_called_once_with("/wiki/_warmup")
+        warm_citations.assert_called_once_with("/wiki/_warmup")
+        warm_hub_episodes.assert_called_once_with()
         warm_faq.assert_called_once_with()
 
     def test_gunicorn_warmup_failure_is_visible_without_exception_text(self):

@@ -32,10 +32,14 @@ from django.core.exceptions import ImproperlyConfigured
 from django.utils import timezone
 
 from core.schema_ids import ALEXEY_PATH
-from events.queries import published_event_records_by_path
 
 from . import catalogue
-from .event_content import EventDateGroup, event_timeline_groups
+from .event_content import (
+    EventDateGroup,
+    event_groups_by_path,
+    event_timeline_groups,
+    resolve_event_by_path,
+)
 from .podcast_content import ordered_podcasts
 from .podcast_hub import hub_episodes
 
@@ -406,37 +410,56 @@ def _contribution(
     return _published_contribution(role, label, public_path, record, note=note)
 
 
+_collection_by_path_cache: dict[
+    str, tuple[tuple[dict[str, Any], ...], dict[str, dict[str, Any]]]
+] = {}
+
+
+def _collection_by_path(
+    key: str, loader: Callable[[], tuple[dict[str, Any], ...]]
+) -> dict[str, dict[str, Any]]:
+    records = loader()
+    cached = _collection_by_path_cache.get(key)
+    if cached is not None and cached[0] is records:
+        return cached[1]
+    index = {item["public_path"]: item for item in records if "public_path" in item}
+    _collection_by_path_cache[key] = (records, index)
+    return index
+
+
 def _groups(record: dict[str, Any], *, now: datetime) -> tuple[ContributionGroup, ...]:
-    # Events have their own query service, so their index is built from the
-    # published event records rather than from the catalogue.  Only the events
-    # this profile actually names are read, and they are resolved by either path
-    # form: the catalogue still cross-references an event by its identity uuid,
-    # and looking those up by canonical path alone silently dropped every event a
-    # profile links to.
-    indexes: dict[str, dict[str, Any]] = {
-        "events": published_event_records_by_path(
-            relationship["public_path"]
-            for relationship in record.get("relationships", ())
-            if isinstance(relationship, dict) and isinstance(relationship.get("public_path"), str)
-        )
-    }
-    for key, published, *_ in CONTRIBUTION_GROUPS:
-        if published is not None:
-            indexes[key] = {
-                item["public_path"]: item for item in published() if "public_path" in item
-            }
-    collected: dict[str, list[Contribution]] = {key: [] for key, *_ in CONTRIBUTION_GROUPS}
-    for relationship in record.get("relationships", ()):
+    relationships = record.get("relationships", ())
+    valid_keys = {key for key, *_ in CONTRIBUTION_GROUPS}
+    needed_prefixes: set[str] = set()
+    validated: list[tuple[dict[str, Any], str, str]] = []
+    for relationship in relationships:
         if not isinstance(relationship, dict):
             raise ImproperlyConfigured("Public profile contribution must be a mapping.")
         public_path = relationship.get("public_path")
         if not isinstance(public_path, str) or not public_path.startswith("/"):
             raise ImproperlyConfigured("Public profile contribution link must be a site path.")
         prefix = public_path.split("/")[1]
-        index = indexes.get(prefix)
-        if index is None:
+        if prefix not in valid_keys:
             raise ImproperlyConfigured(f"Public profile links to unknown collection: {prefix}.")
-        linked = index.get(public_path)
+        needed_prefixes.add(prefix)
+        validated.append((relationship, prefix, public_path))
+
+    if not validated:
+        return ()
+
+    indexes: dict[str, dict[str, Any]] = {}
+    if "events" in needed_prefixes:
+        indexes["events"] = event_groups_by_path()
+    for key, published, *_ in CONTRIBUTION_GROUPS:
+        if published is not None and key in needed_prefixes:
+            indexes[key] = _collection_by_path(key, published)
+
+    collected: dict[str, list[Contribution]] = {key: [] for key, *_ in CONTRIBUTION_GROUPS}
+    for relationship, prefix, public_path in validated:
+        if prefix == "events":
+            linked = resolve_event_by_path(public_path, indexes["events"])
+        else:
+            linked = indexes[prefix].get(public_path)
         if linked is None:
             # The profile names work whose record is not published -- an event
             # withdrawn from the calendar, an article retired upstream.  A

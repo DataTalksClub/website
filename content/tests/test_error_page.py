@@ -104,3 +104,61 @@ class MissingPageTests(TestCase):
         # The routes that cannot be reversed drop out of the page instead of raising.
         self.assertNotIn("Return home", body)
         self.assertNotIn("Browse the Wiki", body)
+
+    def test_clean_unmatched_404_is_edge_cacheable_and_runs_no_warm_queries(self) -> None:
+        self.assertEqual(self.response["Cache-Control"], "public, max-age=300")
+        # Second miss with warm primary navigation runs zero DB queries.
+        with self.assertNumQueries(0):
+            second = self.client.get("/another-missing-page")
+        self.assertEqual(second.status_code, 404)
+        self.assertEqual(second["Cache-Control"], "public, max-age=300")
+
+    def test_probe_and_asset_misses_return_plain_text_cacheable_404(self) -> None:
+        for probe_path in (
+            "/.well-known/assetlinks.json",
+            "/.git/HEAD",
+            "/wp-login.php",
+            "/static/core/missing-asset.webp",
+            "/site.webmanifest",
+        ):
+            with self.subTest(path=probe_path):
+                response = self.client.get(probe_path)
+                self.assertEqual(response.status_code, 404)
+                self.assertEqual(response["Content-Type"], "text/plain; charset=utf-8")
+                self.assertEqual(response["Cache-Control"], "public, max-age=300")
+                self.assertEqual(response.content, b"Not found.\n")
+
+    def test_api_misses_return_fast_json_404_with_private_no_store(self) -> None:
+        for api_path in (
+            "/api/v1/users/self",
+            "/api/v1/courses/de-zoomcamp/tabs",
+        ):
+            with self.subTest(path=api_path):
+                response = self.client.get(api_path)
+                self.assertEqual(response.status_code, 404)
+                self.assertEqual(response["Content-Type"], "application/json")
+                self.assertEqual(response.json(), {"error": "Not found."})
+                self.assertIn("no-store", response["Cache-Control"])
+
+    def test_legacy_unmatched_paths_301_to_canonical_destinations(self) -> None:
+        expected = {
+            "/academy": "/academy/",
+            "/academy/faq": "/academy/faq/",
+            "/blog.html": "/blog",
+            "/llm-zoomcamp.html": "/courses/llm-zoomcamp",
+            "/de-zoomcamp.html": "/courses/de-zoomcamp",
+            "/ml-zoomcamp.html": "/courses/ml-zoomcamp",
+            "/rss": "/feed.xml",
+            "/feed": "/feed.xml",
+            "/sitemap_index.xml": "/sitemap.xml",
+            "/joinslack": "/slack",
+            "/community/slack": "/community/slack/",
+            "/surveys/2025-2026/ai-engineering": "/courses",
+            "/register/de-zoomcamp": "/courses/register/de-zoomcamp/",
+        }
+        for source, target in expected.items():
+            with self.subTest(source=source):
+                response = self.client.get(source, follow=False)
+                self.assertEqual(response.status_code, 301)
+                self.assertEqual(response["Location"], target)
+                self.assertEqual(response["Cache-Control"], "public, max-age=300")

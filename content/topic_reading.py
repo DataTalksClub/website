@@ -103,6 +103,35 @@ def articles_citing(path: str) -> tuple[str, ...]:
     return _citations_index(catalogue.articles()).get(path.split("#", 1)[0].rstrip("/"), ())
 
 
+_articles_by_path_cache: tuple[tuple[dict[str, Any], ...], dict[str, dict[str, Any]]] | None = None
+_books_by_path_cache: tuple[tuple[dict[str, Any], ...], dict[str, dict[str, Any]]] | None = None
+
+
+def _articles_by_path() -> dict[str, dict[str, Any]]:
+    global _articles_by_path_cache
+    records = catalogue.articles()
+    if _articles_by_path_cache is not None and _articles_by_path_cache[0] is records:
+        return _articles_by_path_cache[1]
+    index = {record["public_path"]: record for record in records}
+    _articles_by_path_cache = (records, index)
+    return index
+
+
+def _books_by_path() -> dict[str, dict[str, Any]]:
+    global _books_by_path_cache
+    records = catalogue.books()
+    if _books_by_path_cache is not None and _books_by_path_cache[0] is records:
+        return _books_by_path_cache[1]
+    index: dict[str, dict[str, Any]] = {}
+    for record in records:
+        index[record["public_path"]] = record
+        # A body written before books moved to dateless addresses still names
+        # the dated spelling, which is the book's source slug.
+        index.setdefault(f"/books/{record['slug']}.html", record)
+    _books_by_path_cache = (records, index)
+    return index
+
+
 def topic_reading(paths: Iterable[str], *, event_titles: Iterable[str] = ()) -> TopicReading:
     """Sort public paths (and event titles) into the published events, articles
     and books they name."""
@@ -111,13 +140,8 @@ def topic_reading(paths: Iterable[str], *, event_titles: Iterable[str] = ()) -> 
     wanted.extend(path for path in _event_paths_by_title(event_titles) if path not in wanted)
     if not wanted:
         return TopicReading()
-    articles_by_path = {record["public_path"]: record for record in catalogue.articles()}
-    books_by_path: dict[str, dict[str, Any]] = {}
-    for record in catalogue.books():
-        books_by_path[record["public_path"]] = record
-        # A body written before books moved to dateless addresses still names
-        # the dated spelling, which is the book's source slug.
-        books_by_path.setdefault(f"/books/{record['slug']}.html", record)
+    articles_by_path = _articles_by_path()
+    books_by_path = _books_by_path()
     articles = tuple(articles_by_path[path] for path in wanted if path in articles_by_path)
     books = {
         books_by_path[path]["public_path"]: books_by_path[path]

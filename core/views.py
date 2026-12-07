@@ -4,7 +4,7 @@ from datetime import date, timedelta
 from typing import Any
 
 from django.conf import settings
-from django.db import connection
+from django.db import DatabaseError, connection
 from django.db.migrations.executor import MigrationExecutor
 from django.http import (
     Http404,
@@ -15,6 +15,7 @@ from django.http import (
     JsonResponse,
 )
 from django.shortcuts import render
+from django.template.loader import render_to_string
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_safe
@@ -27,6 +28,7 @@ from content.person_chip import PersonChip, person_chip
 from content.podcast_content import ordered_podcasts
 from content.podcast_hub import hub_episode
 from content.tour_content import homepage_tour_page, tour_page
+from core.cache_policy import PUBLIC_SHORT_CACHE_CONTROL
 from core.home_content import (
     article_dateline,
     course_band,
@@ -35,6 +37,7 @@ from core.home_content import (
     spelled_count,
     wiki_topics,
 )
+from core.navigation import group_primary_navigation, public_primary_navigation
 from core.newsletter import subscribe_to_newsletter
 from core.sponsors import public_home_sponsors, public_sponsors, public_supporter_history
 from courses.services.member_home import build_member_home_context
@@ -499,3 +502,93 @@ def newsletter(request: HttpRequest) -> HttpResponse:
     context["newsletter_result"] = result
     context["submitted_email"] = "" if result.ok else email
     return render(request, "core/newsletter.html", context, status=result.http_status)
+
+
+_FAST_404_PLAIN_PREFIXES = (
+    "/.well-known/",
+    "/.git/",
+    "/.env",
+    "/static/",
+    "/wp-admin",
+    "/wp-content",
+    "/wp-includes",
+)
+_FAST_404_PLAIN_EXTENSIONS = (
+    ".php",
+    ".json",
+    ".xml",
+    ".js",
+    ".css",
+    ".map",
+    ".webp",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".gif",
+    ".ico",
+    ".svg",
+    ".woff",
+    ".woff2",
+    ".webmanifest",
+    ".ipynb",
+    ".env",
+    ".save",
+    ".bak",
+    ".sql",
+    ".zip",
+    ".tar",
+    ".gz",
+    ".txt",
+)
+
+
+def page_not_found(request: HttpRequest, exception: Exception | None = None) -> HttpResponse:
+    """Fast, edge-cacheable 404 handler without full request context processors.
+
+    API misses return a tiny JSON 404; non-HTML probes and missing assets return
+    a tiny plain-text 404; browser-shaped paths render ``404.html`` directly with
+    only the cached primary navigation and release metadata, avoiding DB queries,
+    session reads, and auth/account context processors.
+
+    Clean anonymous 404s carry ``PUBLIC_SHORT_CACHE_CONTROL`` so the edge can
+    cache them; ``ResponsePolicyMiddleware`` still overrides credentialed,
+    query-bearing, unsafe-method, or private-prefix requests to ``no-store``.
+    """
+
+    del exception
+    path = request.path_info
+    lowered = path.lower()
+    if lowered == "/api" or lowered.startswith("/api/"):
+        return JsonResponse({"error": "Not found."}, status=404)
+    if lowered.startswith(_FAST_404_PLAIN_PREFIXES) or lowered.endswith(_FAST_404_PLAIN_EXTENSIONS):
+        response = HttpResponse(
+            "Not found.\n", status=404, content_type="text/plain; charset=utf-8"
+        )
+        response["Cache-Control"] = PUBLIC_SHORT_CACHE_CONTROL
+        return response
+
+    try:
+        primary_navigation = public_primary_navigation()
+    except DatabaseError:
+        primary_navigation = ()
+    primary_navigation_groups, primary_navigation_loose = group_primary_navigation(
+        primary_navigation, ""
+    )
+    context: dict[str, Any] = {
+        "brand_name": settings.SITE_NAME,
+        "VERSION": settings.VERSION,
+        "version_source_url": (
+            f"https://github.com/DataTalksClub/website/commit/{settings.SOURCE_SHA}"
+            if settings.SOURCE_SHA
+            else "https://github.com/DataTalksClub/website"
+        ),
+        "app_version": settings.APP_VERSION,
+        "primary_navigation_current": "",
+        "primary_navigation": primary_navigation,
+        "primary_navigation_groups": primary_navigation_groups,
+        "primary_navigation_loose": primary_navigation_loose,
+    }
+    body = render_to_string("404.html", context)
+    response = HttpResponse(body, status=404, content_type="text/html; charset=utf-8")
+    response["Cache-Control"] = PUBLIC_SHORT_CACHE_CONTROL
+    return response
