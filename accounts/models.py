@@ -252,3 +252,32 @@ class MailchimpSubscriptionImportRun(models.Model):
 
     def __str__(self):
         return f"mailchimp-import:{self.id}"
+
+
+class NewsletterReconcileRun(models.Model):
+    """One run of the daily newsletter reconciliation (counts only, no addresses).
+
+    ``accounts.services.newsletter_reconcile`` compares every confirmed,
+    ticked newsletter consent on the site with Relay ``dtc``/``dtc-newsletter``
+    and pushes the gaps; the health check reads the latest row.
+    """
+
+    class Status(models.TextChoices):
+        RUNNING = "running", "Running"
+        FINISHED = "finished", "Finished"
+        FAILED = "failed", "Failed"
+
+    started_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+    applied = models.BooleanField(
+        default=False,
+        help_text="False for a report-only run: gaps were counted, nothing was pushed.",
+    )
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.RUNNING)
+    counts = models.JSONField(default=dict)
+
+    class Meta:
+        ordering = ("-started_at", "-id")
+
+    def __str__(self):
+        return f"newsletter-reconcile:{self.pk}"

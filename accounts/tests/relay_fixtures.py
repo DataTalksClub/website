@@ -18,6 +18,16 @@ NEWSLETTER_KEY = "synthetic-newsletter-key"
 TRANSPORT = "community_base.mail.relay.RequestsTransport.request"
 CONTACTS_URL = "https://relay.example.invalid/api/contacts"
 UNSUBSCRIBE_URL = "https://relay.example.invalid/api/subscriptions/unsubscribe"
+PREFERENCES_URL = "https://relay.example.invalid/api/contacts/preferences"
+# What ``relay_opt_out_reason`` reads before a consent push: no opt-out.
+NO_OPT_OUT = {
+    "global_unsubscribed": False,
+    "suppressed": False,
+    "suppression_reasons": [],
+    "audience_unsubscribed": False,
+    "client_unsubscribed": False,
+    "categories": [],
+}
 
 _CONTACT: dict[str, Any] = {
     "contact_id": 19,
@@ -41,7 +51,9 @@ def relay_reply(method, url, **kwargs):
 
     response = Mock(status_code=200)
     body: dict[str, Any]
-    if url == UNSUBSCRIBE_URL:
+    if url == PREFERENCES_URL:
+        body = NO_OPT_OUT
+    elif url == UNSUBSCRIBE_URL:
         body = {**_CONTACT, "audience": {"status": "unsubscribed"}, "scope": "audience"}
         body.pop("tags")
     else:
@@ -57,6 +69,18 @@ def relay_keys(request_mock):
 
 
 def relay_calls(request_mock):
-    """(url, json payload) for every Relay request made."""
+    """(url, json payload) for every Relay write made.
 
-    return [(call.args[1], call.kwargs.get("json")) for call in request_mock.call_args_list]
+    The opt-out read before each consent push (``PREFERENCES_URL``) is left
+    out; ``relay_reads`` lists it.
+    """
+
+    return [
+        (call.args[1], call.kwargs.get("json"))
+        for call in request_mock.call_args_list
+        if call.args[1] != PREFERENCES_URL
+    ]
+
+
+def relay_reads(request_mock):
+    return [call.args[1] for call in request_mock.call_args_list if call.args[1] == PREFERENCES_URL]

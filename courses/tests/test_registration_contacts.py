@@ -6,11 +6,15 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import requests
+from allauth.account.models import EmailAddress
+from allauth.socialaccount.models import SocialAccount
 from community_base.jobs.models import JobIntent
 from community_base.jobs.runner import run_intent
+from django.conf import settings
 from django.db import transaction
 from django.test import override_settings
 
+from accounts.models import User
 from accounts.services.newsletter_relay import MAX_ATTEMPTS
 from accounts.tests.relay_fixtures import NEWSLETTER_KEY
 from courses.models import CourseRegistration
@@ -31,8 +35,20 @@ CONTACT = {
     "can_send_marketing": True,
     "can_send_transactional": True,
     "tags": ["course-llm-zoomcamp", "course-cohort-llm-zoomcamp-2026"],
+    # GET /api/contacts/preferences fields read before every consent push.
+    "suppression_reasons": [],
+    "audience_unsubscribed": False,
+    "client_unsubscribed": False,
 }
+PUSH_TAGS = [
+    "consent-site",
+    "consent-course-registration",
+    "course-llm-zoomcamp",
+    "course-cohort-llm-zoomcamp-2026",
+]
+PREFERENCES_URL = "https://relay.example.invalid/api/contacts/preferences"
 RELAY_SETTINGS = {
+    **settings.COMMUNITY_BASE,
     "SITE_KEY": "dtc",
     "JOBS_BACKEND": "sync",
     "MAIL_BACKEND": "memory",
@@ -43,7 +59,30 @@ RELAY_SETTINGS = {
 
 @override_settings(COMMUNITY_BASE=RELAY_SETTINGS, RELAY_NEWSLETTER_API_KEY=NEWSLETTER_KEY)
 class RegistrationContactsTests(RegistrationCampaignBase):
+    def member(self):
+        """A signed-in social member: verified address, newsletter not confirmed.
+
+        Exactly the 2026-12-07 gap: the account's ``newsletter_subscribed`` is
+        false (its own confirmation mail is pending), yet the box ticked on
+        the registration is consent and must be pushed (t4284u).
+        """
+
+        user = User.objects.create_user(username="contact", email="Contact@Example.invalid")
+        user.set_unusable_password()
+        user.save()
+        SocialAccount.objects.create(user=user, provider="google", uid="g-contact")
+        EmailAddress.objects.create(user=user, email=user.email, verified=True, primary=True)
+        return user
+
+    def submit_anonymous(self, **changes):
+        payload = self.registration_payload(email="Contact@Example.invalid")
+        payload.update(changes)
+        with self.captureOnCommitCallbacks(execute=True):
+            return self.client.post(self.campaign_url(), payload)
+
     def submit(self, **changes):
+        user = self.member()
+        self.client.force_login(user)
         payload = self.registration_payload(email="Contact@Example.invalid")
         payload.update(changes)
         with self.captureOnCommitCallbacks(execute=True):
@@ -56,12 +95,17 @@ class RegistrationContactsTests(RegistrationCampaignBase):
         request.return_value = Mock(status_code=200)
         request.return_value.json.return_value = CONTACT
         response = self.submit()
-        self.assertEqual(response.status_code, 200)
+        self.assertIn(response.status_code, {200, 302})
         registration = CourseRegistration.objects.get()
         intent = JobIntent.objects.get(handler=HANDLER)
         self.assertEqual(intent.payload, {"registration_id": registration.pk})
         self.assertEqual(intent.status, JobIntent.Status.SUCCEEDED)
         self.assertEqual(intent.max_attempts, MAX_ATTEMPTS)
+        assert registration.user is not None
+        self.assertFalse(registration.user.newsletter_subscribed)
+        self.assertEqual(request.call_count, 2)
+        preferences = request.call_args_list[0]
+        self.assertEqual(preferences.args, ("GET", PREFERENCES_URL))
         args, kwargs = request.call_args
         self.assertEqual(args, ("POST", "https://relay.example.invalid/api/contacts"))
         self.assertEqual(kwargs["headers"]["Authorization"], f"Bearer {NEWSLETTER_KEY}")
@@ -74,13 +118,13 @@ class RegistrationContactsTests(RegistrationCampaignBase):
                 "status": "subscribed",
                 "verified": True,
                 "email_validation": {"status": "externally_validated"},
-                "tags": CONTACT["tags"],
+                "tags": PUSH_TAGS,
             },
         )
         self.assertTrue(registration.accepted_newsletter)
         self.assertFalse(registration.accepted_nebius_sharing)
         self.assertEqual(run_intent(intent.pk), "not_claimed")
-        request.assert_called_once()
+        self.assertEqual(request.call_count, 2)
 
     @patch("courses.services.registration_contacts.notify_operator_alert")
     @patch("community_base.mail.relay.RequestsTransport.request")
@@ -92,7 +136,7 @@ class RegistrationContactsTests(RegistrationCampaignBase):
         with self.assertLogs("courses.services.registration_contacts", level="ERROR") as logs:
             response = self.submit()
         registration = CourseRegistration.objects.get()
-        self.assertEqual(response.status_code, 200)
+        self.assertIn(response.status_code, {200, 302})
         intent = JobIntent.objects.get(handler=HANDLER)
         self.assertEqual(intent.status, JobIntent.Status.FAILED)
         self.assertEqual(intent.last_error, "registration_contacts_failed")
@@ -111,7 +155,7 @@ class RegistrationContactsTests(RegistrationCampaignBase):
         with self.assertLogs("courses.services.registration_contacts", level="ERROR") as logs:
             response = self.submit()
         registration = CourseRegistration.objects.get()
-        self.assertEqual(response.status_code, 200)
+        self.assertIn(response.status_code, {200, 302})
         self.assertEqual(JobIntent.objects.get(handler=HANDLER).status, JobIntent.Status.PENDING)
         alert.assert_called_once_with(
             "registration_contacts_failed", {"registration_id": registration.pk}
@@ -125,7 +169,7 @@ class RegistrationContactsTests(RegistrationCampaignBase):
         alert.side_effect = RuntimeError("private alert details")
         with self.assertLogs("courses.services.registration_contacts", level="ERROR") as logs:
             response = self.submit()
-        self.assertEqual(response.status_code, 200)
+        self.assertIn(response.status_code, {200, 302})
         self.assertEqual(CourseRegistration.objects.count(), 1)
         self.assertIn("registration_contacts_alert_failed", str(logs.output))
         self.assertNotIn("private", str(logs.output))
@@ -135,7 +179,7 @@ class RegistrationContactsTests(RegistrationCampaignBase):
     def test_missing_config_is_not_silent_or_registration_failure(self, alert):
         with self.assertLogs("courses.services.registration_contacts", level="ERROR"):
             response = self.submit()
-        self.assertEqual(response.status_code, 200)
+        self.assertIn(response.status_code, {200, 302})
         self.assertEqual(JobIntent.objects.get(handler=HANDLER).status, JobIntent.Status.FAILED)
         alert.assert_called_once()
 
@@ -145,14 +189,14 @@ class RegistrationContactsTests(RegistrationCampaignBase):
     def test_missing_newsletter_key_never_falls_back_to_the_site_key(self, request, alert):
         with self.assertLogs("courses.services.registration_contacts", level="ERROR"):
             response = self.submit()
-        self.assertEqual(response.status_code, 200)
+        self.assertIn(response.status_code, {200, 302})
         self.assertEqual(JobIntent.objects.get(handler=HANDLER).status, JobIntent.Status.FAILED)
         request.assert_not_called()
         alert.assert_called_once()
 
     @patch("community_base.mail.relay.RequestsTransport.request")
     def test_missing_newsletter_consent_never_saves_or_calls_relay(self, request):
-        response = self.submit(accepted_newsletter="")
+        response = self.submit_anonymous(accepted_newsletter="")
         self.assertEqual(response.status_code, 200)
         self.assertFalse(CourseRegistration.objects.exists())
         self.assertFalse(JobIntent.objects.filter(handler=HANDLER).exists())
@@ -223,3 +267,155 @@ class RegistrationContactsTests(RegistrationCampaignBase):
                     candidate = root / (node.module.replace(".", "/") + ".py")
                     if candidate.is_file():
                         pending.append(candidate)
+
+
+def _relay(preferences=None):
+    """Answer GET preferences with ``preferences`` and POST contacts with CONTACT."""
+
+    def reply(method, url, **kwargs):
+        response = Mock(status_code=200)
+        if method == "GET" and url == PREFERENCES_URL:
+            response.json.return_value = {
+                "global_unsubscribed": False,
+                "suppressed": False,
+                "suppression_reasons": [],
+                "audience_unsubscribed": False,
+                "client_unsubscribed": False,
+                "categories": [],
+                **(preferences or {}),
+            }
+        else:
+            response.json.return_value = CONTACT
+        return response
+
+    return reply
+
+
+def _posts(request):
+    return [call for call in request.call_args_list if call.args[0] == "POST"]
+
+
+@override_settings(COMMUNITY_BASE=RELAY_SETTINGS, RELAY_NEWSLETTER_API_KEY=NEWSLETTER_KEY)
+class TickedRegistrationPushRuleTests(RegistrationCampaignBase):
+    """AC2 (t4284u): a ticked, confirmed registration box is pushed; opt-outs never overridden."""
+
+    def registration(self, *, subscribed=False, confirmed=True, ticked=True, **user_fields):
+        from django.utils import timezone
+
+        user = User.objects.create_user(
+            username="ticked",
+            email="ticked@example.invalid",
+            newsletter_subscribed=subscribed,
+            **user_fields,
+        )
+        return CourseRegistration.objects.create(
+            campaign=self.campaign,
+            course=self.course,
+            user=user,
+            email=user.email,
+            name="Ticked",
+            country="Germany",
+            region="Europe",
+            role=CourseRegistration.Role.DATA_ENGINEER,
+            accepted_newsletter=ticked,
+            email_confirmed=confirmed,
+            email_confirmation_confirmed_at=timezone.now() if confirmed else None,
+        )
+
+    @patch("community_base.mail.relay.RequestsTransport.request", side_effect=_relay())
+    def test_ticked_confirmed_registration_is_pushed_although_account_is_not_subscribed(
+        self, request
+    ):
+        from courses.services.registration_contacts import sync_registration_to_relay
+
+        registration = self.registration(subscribed=False)
+        self.assertEqual(sync_registration_to_relay(registration.pk), "synced")
+        posts = _posts(request)
+        self.assertEqual(len(posts), 1, "a ticked, confirmed registration was not pushed")
+        self.assertEqual(posts[0].kwargs["json"]["status"], "subscribed")
+        self.assertEqual(posts[0].kwargs["json"]["tags"], PUSH_TAGS)
+
+    def test_relay_opt_outs_are_never_overridden(self):
+        from courses.services.registration_contacts import sync_registration_to_relay
+
+        cases = {
+            "global_unsubscribe": {
+                "global_unsubscribed": True,
+                "suppression_reasons": ["global_unsubscribed"],
+            },
+            "audience_unsubscribe": {"audience_unsubscribed": True},
+            "client_unsubscribe": {"client_unsubscribed": True},
+            "hard_bounce": {"suppressed": True, "suppression_reasons": ["hard_bounce"]},
+            "complaint": {"suppressed": True, "suppression_reasons": ["complaint"]},
+        }
+        registration = self.registration()
+        for reason, preferences in cases.items():
+            with self.subTest(reason=reason):
+                with patch(
+                    "community_base.mail.relay.RequestsTransport.request",
+                    side_effect=_relay(preferences),
+                ) as request:
+                    self.assertEqual(sync_registration_to_relay(registration.pk), reason)
+                self.assertEqual(_posts(request), [])
+
+    @patch("community_base.mail.relay.RequestsTransport.request")
+    def test_relay_without_opt_out_flags_is_unknown_not_a_yes(self, request):
+        from community_base.mail.relay_contacts import RelayContactsError
+
+        from courses.services.registration_contacts import sync_registration_to_relay
+
+        request.return_value = Mock(status_code=200)
+        request.return_value.json.return_value = {
+            "global_unsubscribed": False,
+            "suppression_reasons": [],
+        }
+        with self.assertRaises(RelayContactsError):
+            sync_registration_to_relay(self.registration().pk)
+        self.assertEqual(_posts(request), [])
+
+    @patch("community_base.mail.relay.RequestsTransport.request", side_effect=_relay())
+    def test_later_site_opt_out_outranks_the_ticked_box(self, request):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from courses.services.registration_contacts import sync_registration_to_relay
+
+        registration = self.registration()
+        User.objects.filter(pk=registration.user_id).update(
+            newsletter_preference_changed_at=timezone.now() + timedelta(minutes=1)
+        )
+        self.assertEqual(sync_registration_to_relay(registration.pk), "skipped")
+        request.assert_not_called()
+
+    @patch("community_base.mail.relay.RequestsTransport.request", side_effect=_relay())
+    def test_unticked_or_unconfirmed_registration_is_not_pushed(self, request):
+        from courses.services.registration_contacts import sync_registration_to_relay
+
+        self.assertEqual(sync_registration_to_relay(self.registration(ticked=False).pk), "skipped")
+        CourseRegistration.objects.all().delete()
+        User.objects.all().delete()
+        self.assertEqual(
+            sync_registration_to_relay(self.registration(confirmed=False).pk), "skipped"
+        )
+        request.assert_not_called()
+
+    @patch("community_base.mail.relay.RequestsTransport.request", side_effect=_relay())
+    def test_confirmation_click_pushes_the_ticked_box(self, request):
+        from courses.registration_confirmation import (
+            confirm_registration_by_token,
+            issue_confirmation_token,
+        )
+
+        registration = self.registration(confirmed=False)
+        with self.captureOnCommitCallbacks(execute=True):
+            issue_confirmation_token(registration)
+            registration.save()
+        token = CourseRegistration.objects.get(pk=registration.pk).email_confirmation_token
+        with self.captureOnCommitCallbacks(execute=True):
+            _, outcome = confirm_registration_by_token(CourseRegistration, token)
+        self.assertEqual(outcome, "confirmed")
+        intent = JobIntent.objects.get(handler=HANDLER)
+        self.assertEqual(intent.status, JobIntent.Status.SUCCEEDED)
+        # The same click also activates the account's consent, which pushes too.
+        self.assertIn(PUSH_TAGS, [call.kwargs["json"]["tags"] for call in _posts(request)])

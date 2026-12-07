@@ -21,6 +21,7 @@ import logging
 import math
 import secrets
 from datetime import timedelta
+from functools import partial
 
 from django.core import signing
 from django.db import transaction
@@ -154,6 +155,13 @@ def confirm_registration_by_token(model_class, token, now=None):
 
     # The same click confirms the newsletter box ticked on that registration.
     confirm_registration_newsletter(registration, now=now)
+    if registration.accepted_newsletter:
+        from courses.services.registration_contacts import queue_registration_contacts
+
+        # The push queued at submit skipped the unconfirmed address.
+        transaction.on_commit(
+            partial(queue_registration_contacts, registration.pk, stage="confirmed")
+        )
     return registration, "confirmed"
 
 

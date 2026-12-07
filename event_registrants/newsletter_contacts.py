@@ -5,7 +5,8 @@ once the address is confirmed (``email-audience-merge.md`` rule 4): a signed-in
 registration is confirmed at once (the account's own address), an email-form
 registration when its emailed link is clicked.  A registration without consent
 -- the box left unticked, or a signed-in subscriber who was not asked -- is
-never pushed, and never as an unsubscribe (rule 6).
+never pushed, and never as an unsubscribe (rule 6).  A push never overrides an
+opt-out Relay holds (``push_consent_unless_opted_out``).
 """
 
 from __future__ import annotations
@@ -20,7 +21,8 @@ from django.db import transaction
 from accounts.services.newsletter_relay import (
     consent_tags,
     logger,
-    push_consent,
+    opted_out_on_site_since,
+    push_consent_unless_opted_out,
     queue_contacts_job,
     report_failure,
 )
@@ -38,12 +40,13 @@ def _confirmed_with_consent(registration) -> bool:
         and registration.verified_at is not None
         and registration.newsletter_consent is True
     )
-    if confirmed and registration.user_id is not None:
-        # A signed-in seat is confirmed at once, but its ticked box is only an
-        # opt-in until the account's own newsletter confirmation is clicked
-        # (``accounts.services.newsletter_consent``); that click pushes it.
-        return bool(registration.user.newsletter_subscribed)
-    return confirmed
+    if not confirmed:
+        return False
+    # A ticked box on a confirmed seat is consent even when the linked
+    # account's own newsletter confirmation is still pending (owner rule
+    # t4284u, 2026-12-07); only a later site opt-out by the member outranks it.
+    consented_at = registration.newsletter_consented_at or registration.verified_at
+    return not opted_out_on_site_since(registration.user, consented_at)
 
 
 def queue_event_newsletter_consent(registration) -> None:
@@ -69,9 +72,14 @@ def sync_event_newsletter_consent(registration_id: str) -> str:
     registration = EventRegistration.objects.filter(pk=registration_id).first()
     if registration is None or not _confirmed_with_consent(registration):
         return "skipped"
-    push_consent(registration.normalized_email, consent_tags(CONSENT_SOURCE))
-    logger.info("newsletter_consent_synced", extra={"event_registration_id": registration_id})
-    return "synced"
+    outcome = push_consent_unless_opted_out(
+        registration.normalized_email, consent_tags(CONSENT_SOURCE)
+    )
+    logger.info(
+        "newsletter_consent_synced",
+        extra={"event_registration_id": registration_id, "outcome": outcome},
+    )
+    return outcome
 
 
 @register_handler(HANDLER)

@@ -97,6 +97,83 @@ def push_consent(email: str, tags: list[str]) -> None:
     )
 
 
+# Opt-outs a consent push must never override, in report order.  Relay keeps
+# global unsubscribes, bounces, complaints and audience unsubscribes in force
+# at send time anyway, but an upsert *would* flip a ``dtc-newsletter``
+# unsubscribe back to subscribed, so every push reads all five first.
+OPT_OUT_REASONS = (
+    "global_unsubscribe",
+    "audience_unsubscribe",
+    "client_unsubscribe",
+    "hard_bounce",
+    "complaint",
+)
+
+
+def relay_opt_out_reason(email: str) -> str | None:
+    """The opt-out Relay holds for this address in ``dtc``, or ``None``.
+
+    One read of ``GET /api/contacts/preferences`` as ``dtc-newsletter``: it
+    reports suppression and audience/client unsubscribes even for a contact
+    with no ``dtc-newsletter`` subscription yet.  A Relay that does not report
+    the unsubscribe flags is treated as unknown (retryable), never as "no".
+    """
+
+    from community_base.mail.relay_contacts import RelayContactsError
+
+    client = newsletter_contacts_client()
+    document = client._request(
+        "GET",
+        "/api/contacts/preferences",
+        expected={200},
+        params={"email": email.strip().lower(), "audience": RELAY_AUDIENCE, "client": RELAY_CLIENT},
+    )
+    flags = {key: document.get(key) for key in ("audience_unsubscribed", "client_unsubscribed")}
+    reasons = document.get("suppression_reasons")
+    if (
+        any(not isinstance(value, bool) for value in flags.values())
+        or not isinstance(reasons, list)
+        or not isinstance(document.get("global_unsubscribed"), bool)
+    ):
+        raise RelayContactsError("relay_opt_out_state_unknown", retryable=True)
+    if document["global_unsubscribed"] or "global_unsubscribed" in reasons:
+        return "global_unsubscribe"
+    if flags["audience_unsubscribed"]:
+        return "audience_unsubscribe"
+    if flags["client_unsubscribed"]:
+        return "client_unsubscribe"
+    if "hard_bounce" in reasons:
+        return "hard_bounce"
+    if "complaint" in reasons:
+        return "complaint"
+    return None
+
+
+def push_consent_unless_opted_out(email: str, tags: list[str]) -> str:
+    """Push a confirmed consent unless Relay holds any opt-out; return the outcome.
+
+    Returns ``"synced"`` or the opt-out reason (one of ``OPT_OUT_REASONS``).
+    """
+
+    reason = relay_opt_out_reason(email)
+    if reason is not None:
+        return reason
+    push_consent(email, tags)
+    return "synced"
+
+
+def opted_out_on_site_since(user, moment) -> bool:
+    """The member turned the newsletter off on the site after ``moment``.
+
+    A later "no" from the person outranks an earlier ticked box.
+    """
+
+    if user is None or user.newsletter_subscribed or moment is None:
+        return False
+    changed = user.newsletter_preference_changed_at
+    return changed is not None and changed > moment
+
+
 def push_opt_out(email: str) -> None:
     """Unsubscribe one address from the whole ``dtc`` audience."""
 

@@ -9,13 +9,19 @@ from community_base.jobs.models import JobIntent
 from community_base.kernel.conf import get
 from django.db import transaction
 
-from accounts.services.newsletter_relay import MAX_ATTEMPTS, push_consent
+from accounts.services.newsletter_relay import (
+    MAX_ATTEMPTS,
+    consent_tags,
+    opted_out_on_site_since,
+    push_consent_unless_opted_out,
+)
 from core.operator_alerts import notify_operator_alert
 from course_management.mail_payloads import registration_email
 from courses.models.cohort import CourseRegistration
 
 logger = logging.getLogger(__name__)
 HANDLER = "courses.registration_contacts"
+CONSENT_SOURCE = "course registration"
 
 
 def report_contacts_failure(registration_id: int) -> None:
@@ -28,13 +34,21 @@ def report_contacts_failure(registration_id: int) -> None:
         )
 
 
-def queue_registration_contacts(registration_id: int) -> None:
-    """A failed enqueue cannot invalidate an already saved registration."""
+def queue_registration_contacts(registration_id: int, *, stage: str = "") -> None:
+    """A failed enqueue cannot invalidate an already saved registration.
+
+    ``stage`` makes a later decision point its own job: the push queued at
+    submit is skipped while the address is unconfirmed, so the confirmation
+    click queues ``stage="confirmed"`` instead of replaying the first key.
+    """
+    key = f"registration-contacts:{registration_id}"
+    if stage:
+        key = f"{key}:{stage}"
     try:
         with transaction.atomic():
             intent, created = dispatch_after_commit(
                 HANDLER,
-                f"registration-contacts:{registration_id}",
+                key,
                 {"registration_id": registration_id},
                 max_attempts=MAX_ATTEMPTS,
             )
@@ -56,27 +70,44 @@ def _check_submission(intent_id: UUID, registration_id: int) -> None:
     report_contacts_failure(registration_id)
 
 
-def sync_registration_to_relay(registration_id: int) -> None:
+def registration_newsletter_consent(registration) -> bool:
+    """A ticked box on a registration whose address is confirmed is consent.
+
+    Owner rule (Alexey, t4284u, 2026-12-07): everyone who ticked the box agreed
+    to the newsletter, so the push does not wait for the linked account's own
+    newsletter confirmation (``newsletter_subscribed`` may still be false).
+    Only a later site opt-out by the same member outranks it.
+    """
+
+    if not registration.accepted_newsletter or not registration.email_confirmed:
+        return False
+    consented_at = registration.email_confirmation_confirmed_at or registration.created_at
+    return not opted_out_on_site_since(registration.user, consented_at)
+
+
+def sync_registration_to_relay(registration_id: int) -> str:
     registration = CourseRegistration.objects.select_related("course__course", "user").get(
         pk=registration_id
     )
-    # Imports never enqueue this job; replay must not invent newsletter consent.
-    # A registration with an account follows the account's newsletter state:
-    # a member who was already subscribed is not asked again
-    # (``has_newsletter_decision``) and still gets the course tags, while a box
-    # ticked at registration is only an opt-in until the account's own
-    # confirmation click (owner rule 2026-12-06) -- that click pushes it.
-    # Nobody who said no is ever resubscribed.
-    if registration.user is not None:
-        if not registration.user.newsletter_subscribed:
-            return
-    elif not registration.accepted_newsletter:
-        return
-    tags = []
+    # Imports never enqueue this job; the daily reconciliation
+    # (``accounts.services.newsletter_reconcile``) covers imported consent.
+    # A member already subscribed on the site was not asked again
+    # (``has_newsletter_decision``) and still gets the course tags.
+    consented = registration_newsletter_consent(registration)
+    member = registration.user is not None and registration.user.newsletter_subscribed
+    if not consented and not member:
+        return "skipped"
+    tags = consent_tags(CONSENT_SOURCE) if consented else []
     if registration.course is not None:
-        tags = [
+        tags += [
             f"course-{registration.course.course.slug}",
             f"course-cohort-{registration.course.slug}",
         ]
-    push_consent(registration_email(registration), tags)
-    logger.info("registration_contacts_synced", extra={"registration_id": registration_id})
+    # Never overrides a global, audience or client unsubscribe, a bounce or a
+    # complaint held in Relay.
+    outcome = push_consent_unless_opted_out(registration_email(registration), tags)
+    logger.info(
+        "registration_contacts_synced",
+        extra={"registration_id": registration_id, "outcome": outcome},
+    )
+    return outcome

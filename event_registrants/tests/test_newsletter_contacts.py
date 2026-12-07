@@ -88,16 +88,23 @@ class EventNewsletterContactsTests(RegistrantMailTestCase):
         self.assertEqual(intent.payload, {"registration_id": str(registration.pk)})
         self.assertEqual(intent.status, JobIntent.Status.SUCCEEDED)
 
-    def test_a_signed_in_member_who_ticks_the_box_waits_for_the_confirmation(self, request):
-        # Owner rule (2026-12-06): a ticked box is an opt-in that the account's
-        # own newsletter confirmation must confirm; nothing reaches Relay before.
+    def test_a_signed_in_member_who_ticks_the_box_is_pushed_before_the_account_confirms(
+        self, request
+    ):
+        # Owner rule (t4284u, 2026-12-07): a ticked box on a confirmed seat is
+        # consent; it does not wait for the account's own newsletter
+        # confirmation, which stays pending on the account.
         member = self.member(subscribed=False)
 
         self.post(f"{self.path}/register", newsletter_consent="on")
         self.post(f"{self.path}/register", newsletter_consent="on")
 
-        self.assertEqual(relay_calls(request), [])
-        self.assertEqual(JobIntent.objects.filter(handler=HANDLER).count(), 0)
+        calls = relay_calls(request)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][0], CONTACTS_URL)
+        self.assertEqual(calls[0][1]["status"], "subscribed")
+        self.assertEqual(calls[0][1]["tags"], ["consent-site", "consent-event-registration"])
+        self.assertEqual(JobIntent.objects.filter(handler=HANDLER).count(), 1)
         member.refresh_from_db()
         self.assertFalse(member.newsletter_subscribed)
         self.assertIsNotNone(member.newsletter_confirmation_sent_at)

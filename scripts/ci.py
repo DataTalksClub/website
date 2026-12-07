@@ -71,6 +71,10 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/tests/test_certificates.py",
     "courses/registration_jobs.py",
     "courses/services/registration_contacts.py",
+    # Newsletter sync: daily reconciliation and ops alert (intake 9a9fa2e2).
+    "accounts/services/newsletter_reconcile.py",
+    "accounts/services/newsletter_sync_health.py",
+    "accounts/tests/test_newsletter_reconcile.py",
     "courses/tests/test_registration_contacts.py",
     "courses/services/cross_sell.py",
     "courses/tests/test_cross_sell.py",
