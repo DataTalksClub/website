@@ -100,6 +100,8 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/tests/test_course_slash_aliases.py",
     "courses/views/registration_marketing.py",
     "courses/tests/test_registration_marketing.py",
+    "courses/course_schedule_rows.py",
+    "courses/tests/test_course_schedule_rows.py",
     "accounts/tests/test_user.py",
     "api/models.py",
     "api/tests/test_admin_health.py",

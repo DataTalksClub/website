@@ -37,7 +37,7 @@ def _valid_rolling_app(uuid: str) -> dict[str, Any]:
     )
     return {
         "uuid": uuid,
-        "build_pack": "dockerfile",
+        "build_pack": "dockerimage",
         "ports_mappings": None,
         "settings": {
             "is_consistent_container_name_enabled": False,
@@ -121,9 +121,15 @@ def test_deploy_dev_updates_staging_without_force_no_cache_and_verifies_digest()
     )
     assert res["status"] == "deployed"
     assert res["image_digest"] == DIGEST_B
-    # Must never pass force=true (--no-cache rebuild) on staging deploy.
+    # Never pass force=true (--no-cache) or forbidden docker_compose_raw on staging PATCH.
     post_paths = [p for m, p, _ in fake.calls if m == "POST"]
     assert post_paths == [f"/api/v1/deploy?uuid={STAGING_UUID}"]
+    stg_patches = [
+        payload
+        for m, p, payload in fake.calls
+        if m == "PATCH" and p == f"/api/v1/applications/{STAGING_UUID}"
+    ]
+    assert stg_patches == [{"git_commit_sha": SHA_B}]
 
 
 def test_promote_prod_promotes_exact_same_digest_via_dockerimage_and_honors_pin() -> None:
@@ -173,7 +179,6 @@ def test_promote_prod_promotes_exact_same_digest_via_dockerimage_and_honors_pin(
     assert len(app_patches) == len(PROD_APP_UUIDS)
     for patch in app_patches:
         assert patch == {
-            "build_pack": "dockerimage",
             "docker_registry_image_name": IMAGE_REPO,
             "docker_registry_image_tag": VER_B,
         }

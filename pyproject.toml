@@ -180,6 +180,8 @@ module = [
     "courses.tests.test_course_slash_aliases",
     "courses.views.registration_marketing",
     "courses.tests.test_registration_marketing",
+    "courses.course_schedule_rows",
+    "courses.tests.test_course_schedule_rows",
     "accounts.backends",
     "accounts.identity_inventory",
     "accounts.identity_relations",

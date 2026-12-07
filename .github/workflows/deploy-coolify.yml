@@ -59,11 +59,9 @@ jobs:
           echo "version=${version}" >> "$GITHUB_OUTPUT"
 
       - name: Log in to GHCR
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s\n' "$GHCR_TOKEN" | docker login "$REGISTRY" -u "$GITHUB_ACTOR" --password-stdin
 
       - name: Build once with local layer cache and push immutable GHCR digest
         id: build-push
@@ -110,8 +108,7 @@ jobs:
           result="$(python3 -m deploy.coolify_promote deploy-dev \
             --version "$IMAGE_TAG" \
             --sha "$GITHUB_SHA" \
-            --digest "$IMAGE_DIGEST" \
-            --compose-file docker-compose.coolify.yaml)"
+            --digest "$IMAGE_DIGEST")"
           echo "$result"
           status="$(jq -er '.status' <<< "$result")"
           now=$(date +%s)

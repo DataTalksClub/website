@@ -136,9 +136,15 @@ class CoolifyClient:
                 "Content-Type": "application/json",
             },
         )
-        with self._urlopen(req, timeout=30) as resp:
-            raw = resp.read()
-            return json.loads(raw.decode("utf-8")) if raw else {}
+        try:
+            with self._urlopen(req, timeout=30) as resp:
+                raw = resp.read()
+                return json.loads(raw.decode("utf-8")) if raw else {}
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace")[:500]
+            raise RuntimeError(
+                f"Coolify {method} {path} failed with HTTP {exc.code}: {detail}"
+            ) from exc
 
 
 def probe_health(
@@ -226,7 +232,8 @@ def verify_rolling_guard(app: dict[str, Any]) -> None:
     settings = app.get("settings") or {}
     labels = base64.b64decode(app.get("custom_labels") or "").decode("utf-8", errors="replace")
     if (
-        app.get("ports_mappings")
+        app.get("build_pack") != "dockerimage"
+        or app.get("ports_mappings")
         or settings.get("is_consistent_container_name_enabled")
         or settings.get("custom_internal_name")
         or not app.get("health_check_enabled")
@@ -373,15 +380,10 @@ def deploy_dev(
             ]
         },
     )
-    staging_patch: dict[str, Any] = {"git_commit_sha": source_sha}
-    if compose_path is not None and compose_path.is_file():
-        staging_patch["docker_compose_raw"] = base64.b64encode(compose_path.read_bytes()).decode(
-            "ascii"
-        )
     client.request(
         "PATCH",
         f"/api/v1/applications/{STAGING_UUID}",
-        staging_patch,
+        {"git_commit_sha": source_sha},
     )
 
     resp = client.request("POST", f"/api/v1/deploy?uuid={STAGING_UUID}")
@@ -611,7 +613,6 @@ def promote_prod(
             },
         )
         patch_payload: dict[str, Any] = {
-            "build_pack": "dockerimage",
             "docker_registry_image_name": IMAGE_REPO,
             "docker_registry_image_tag": release.version,
         }
