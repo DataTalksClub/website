@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 import json
 import tempfile
+import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -169,3 +170,52 @@ class HistoricalRegistrationImportTests(TestCase):
         deleted, _ = CourseRegistration.objects.filter(source="mc-test-batch").delete()
         self.assertEqual(deleted, 3)
         self.assertEqual(CourseRegistration.objects.count(), 1)
+
+    def test_imports_from_zip_archives_and_dedupes_against_existing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            export_dir = Path(tmpdir)
+            zip_path = export_dir / "2022-06-18-members_export.zip"
+            with zipfile.ZipFile(zip_path, "w") as archive:
+                sub_row = (
+                    "precleanup@example.com,2021-12-15 09:00:00,"
+                    '2021-12-15 09:05:00,2022-05-01 00:00:00,"""de-zoomcamp"",""de-zoomcamp-1"""\n'
+                )
+                archive.writestr(
+                    "subscribed_members_export.csv",
+                    '"Email Address",OPTIN_TIME,CONFIRM_TIME,LAST_CHANGED,TAGS\n' + sub_row,
+                )
+                unsub_row = (
+                    "unsub-pre@example.com,2021-12-20 11:30:00,,"
+                    '2022-05-01 00:00:00,"""de-zoomcamp"""\n'
+                )
+                archive.writestr(
+                    "unsubscribed_members_export.csv",
+                    '"Email Address",OPTIN_TIME,CONFIRM_TIME,LAST_CHANGED,TAGS\n' + unsub_row,
+                )
+
+            report = import_historical_course_registrations(
+                export_dir=export_dir, batch_tag="mc-pre2022", apply=True
+            )
+            self.assertEqual(report.registrations_created_total, 2)
+            self.assertEqual(report.registrations_already_present_total, 0)
+            self.assertEqual(
+                report.files_read,
+                (
+                    "2022-06-18-members_export.zip:subscribed_members_export.csv",
+                    "2022-06-18-members_export.zip:unsubscribed_members_export.csv",
+                ),
+            )
+
+        pre = CourseRegistration.objects.get(
+            course=self.de_2022, email_normalized="precleanup@example.com"
+        )
+        self.assertEqual(pre.created_at, datetime(2021, 12, 15, 9, 0, 0, tzinfo=UTC))
+        self.assertTrue(pre.accepted_newsletter)
+        self.assertEqual(pre.source, "mc-pre2022")
+
+        unsub = CourseRegistration.objects.get(
+            course=self.de_2022, email_normalized="unsub-pre@example.com"
+        )
+        self.assertEqual(unsub.created_at, datetime(2021, 12, 20, 11, 30, 0, tzinfo=UTC))
+        self.assertFalse(unsub.accepted_newsletter)
+        self.assertEqual(unsub.source, "mc-pre2022")

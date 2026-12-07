@@ -256,3 +256,53 @@ class LegacyZoomcampImportTests(TestCase):
         with self.assertRaises(LegacyZoomcampImportError) as caught:
             discover(self.root / "not-a-checkout")
         self.assertEqual(str(caught.exception), "source_repo_unavailable")
+
+    def test_certificate_only_2024_editions_import_direct_hash_urls(self) -> None:
+        from courses.models import Cohort, Enrollment
+        from scripts.prod.import_legacy_zoomcamp import run
+        from scripts.prod.legacy_zoomcamp.identity import sha1_hex
+
+        de_2024 = Cohort.objects.create(
+            slug="de-zoomcamp-2024", title="DE Zoomcamp 2024", year=2024
+        )
+        sma_2024 = Cohort.objects.create(
+            slug="sma-zoomcamp-2024", title="SMA Zoomcamp 2024", year=2024
+        )
+
+        _write_csv(
+            self.root / "courses" / "dezoomcamp-2024" / "graduates-01.csv",
+            ["email", "name", "hash"],
+            [
+                {"email": "rick@astley.com", "name": "Rick Astley", "hash": "ignored"},
+                {"email": "de2024@example.invalid", "name": "DE Grad", "hash": "ignored"},
+            ],
+        )
+        _write_csv(
+            self.root / "courses" / "smazoomcamp-2024" / "graduates.csv",
+            ["email", "name", "hash"],
+            [
+                {"email": "never.give.up@gmail.com", "name": "Rick Astley", "hash": "ignored"},
+                {"email": "sma2024@example.invalid", "name": "SMA Grad", "hash": "ignored"},
+            ],
+        )
+
+        report = run(
+            source_repo=self.root,
+            editions=["de-zoomcamp-2024", "sma-zoomcamp-2024"],
+            skip_scoring=True,
+            course_repos_dir=None,
+        )
+        self.assertEqual(report["graduates"], 2)
+
+        de_enr = Enrollment.objects.get(course=de_2024, student__email="de2024@example.invalid")
+        self.assertEqual(
+            de_enr.certificate_url,
+            f"https://certificate.datatalks.club/dezoomcamp/2024/{sha1_hex('de2024@example.invalid_')}.pdf",
+        )
+        sma_enr = Enrollment.objects.get(course=sma_2024, student__email="sma2024@example.invalid")
+        self.assertEqual(
+            sma_enr.certificate_url,
+            f"https://certificate.datatalks.club/smazoomcamp/2024/{sha1_hex('sma2024@example.invalid_')}.pdf",
+        )
+        self.assertEqual(Enrollment.objects.filter(course=de_2024).count(), 1)
+        self.assertEqual(Enrollment.objects.filter(course=sma_2024).count(), 1)

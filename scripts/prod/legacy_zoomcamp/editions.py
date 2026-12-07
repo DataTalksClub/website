@@ -39,12 +39,14 @@ START_MONTH_BY_COURSE = {
     "de-zoomcamp": 1,
     "mlops-zoomcamp": 5,
     "ml-zoomcamp": 9,
+    "sma-zoomcamp": 5,
 }
 
 COURSE_TITLES = {
     "de-zoomcamp": "Data Engineering Zoomcamp",
     "mlops-zoomcamp": "MLOps Zoomcamp",
     "ml-zoomcamp": "Machine Learning Zoomcamp",
+    "sma-zoomcamp": "Stock Markets Analytics Zoomcamp",
 }
 
 # course_slug -> the hyphen-free directory name zoomcamp-scoring uses under
@@ -53,6 +55,7 @@ CERTIFICATE_REPO_SLUG = {
     "de-zoomcamp": "dezoomcamp",
     "mlops-zoomcamp": "mlopszoomcamp",
     "ml-zoomcamp": "mlzoomcamp",
+    "sma-zoomcamp": "smazoomcamp",
 }
 
 
@@ -386,6 +389,53 @@ def _build_ml_zoomcamp_2021(repo_root: Path) -> EditionSource:
     )
 
 
+# 2024 cohorts whose scoring lives in CMP, but whose certificate batch was
+# generated in zoomcamp-scoring (so CMP has 0 certificate_url rows for them).
+# Every non-"Rick Astley" row's ``sha1_hex(email + "_")`` matches a live
+# ``https://certificate.datatalks.club/<repo-slug>/2024/<hash>.pdf`` object.
+CERTIFICATE_ONLY_EDITIONS: tuple[tuple[str, int, tuple[str, ...]], ...] = (
+    (
+        "de-zoomcamp",
+        2024,
+        (
+            "courses/dezoomcamp-2024/graduates-01.csv",
+            "courses/dezoomcamp-2024/regenerate.csv",
+        ),
+    ),
+    (
+        "sma-zoomcamp",
+        2024,
+        ("courses/smazoomcamp-2024/graduates.csv",),
+    ),
+)
+
+
+def _build_certificate_only_edition(
+    repo_root: Path,
+    *,
+    course_slug: str,
+    year: int,
+    relative_csvs: tuple[str, ...],
+) -> EditionSource | None:
+    certificate_csvs = tuple(path for rel in relative_csvs if (path := repo_root / rel).exists())
+    if not certificate_csvs:
+        return None
+    return EditionSource(
+        cohort_slug=f"{course_slug}-{year}",
+        course_slug=course_slug,
+        course_title=COURSE_TITLES[course_slug],
+        year=year,
+        start_month=START_MONTH_BY_COURSE[course_slug],
+        homeworks=(),
+        projects=(),
+        certificate_csvs=certificate_csvs,
+        certificates_json=(),
+        email_source_csvs=certificate_csvs,
+        certificate_hash_suffix="_",
+        certificate_url_repo_slug=CERTIFICATE_URL_REPO_SLUG_OVERRIDES.get((course_slug, year)),
+    )
+
+
 def build_editions(repo_root: Path) -> list[EditionSource]:
     editions = [
         _build_pipeline_edition(
@@ -397,5 +447,14 @@ def build_editions(repo_root: Path) -> list[EditionSource]:
         for course_slug, year, old_dir_name in PIPELINE_EDITIONS
     ]
     editions.append(_build_ml_zoomcamp_2021(repo_root))
+    for course_slug, year, relative_csvs in CERTIFICATE_ONLY_EDITIONS:
+        cert_edition = _build_certificate_only_edition(
+            repo_root,
+            course_slug=course_slug,
+            year=year,
+            relative_csvs=relative_csvs,
+        )
+        if cert_edition is not None:
+            editions.append(cert_edition)
     editions.sort(key=lambda edition: edition.cohort_slug)
     return editions
