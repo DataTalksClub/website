@@ -241,7 +241,10 @@ def circle_photo(payload: bytes, diameter: int) -> bytes | None:
 
     try:
         with Image.open(io.BytesIO(payload)) as source:
-            source.draft("RGB", (diameter * 2, diameter * 2))
+            # Let the JPEG decoder scale down by a power of two (never below
+            # ``diameter``): decoding an 800 px portrait at 400 px is most of
+            # the crop's cost saved, and LANCZOS still does the final fit.
+            source.draft("RGB", (diameter, diameter))
             photo = ImageOps.fit(
                 ImageOps.exif_transpose(source).convert("RGB"),
                 (diameter, diameter),
