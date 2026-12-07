@@ -1,8 +1,10 @@
 name: CI
 
+# Legacy AWS Gate-B release verification workflow: retained as workflow_dispatch
+# for historical AWS release-evidence drills and contract tests. Push-driven CI/CD
+# for live Coolify staging & production runs in deploy-coolify.yml +
+# deploy-coolify-prod.yml, with heavy regression in scheduled-heavy.yml.
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       release_sha:

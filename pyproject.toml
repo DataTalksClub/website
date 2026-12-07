@@ -424,6 +424,7 @@ module = [
     "courses.tests.test_wrapped_share",
     # Pre-push gate (Hub intake b3b71dc7).
     "scripts.prepush_gate",
+    "scripts.reseal_contracts",
     "scripts.install_git_hooks",
     # The transparent article image report (owner feedback 2026-12-05).
     "scripts.transparent_article_images",
@@ -481,6 +482,7 @@ addopts = "--strict-markers -p no:cacheprovider -p test_support.root_pytest_guar
 markers = [
     "accessibility: deterministic WCAG A/AA route and state coverage",
     "core: bounded release-critical local Playwright coverage",
+    "core_gate: minimal gating Playwright user journeys for every push",
     "full: additional deterministic local Playwright coverage",
     "remote_readonly: explicit deployed read-only coverage",
     "remote_mutation: explicit isolated-development synthetic mutation",

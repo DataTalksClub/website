@@ -8,6 +8,8 @@ version per purpose (``core.MailTemplatePublication``) for the durable mail
 pipeline's version pin.
 """
 
+from concurrent.futures import ThreadPoolExecutor
+
 from django.core.management.base import BaseCommand, CommandError
 
 from core import mail_templates
@@ -22,6 +24,7 @@ def relay_client():
 
 class Command(BaseCommand):
     help = "Mirror email_templates/ into the Relay template catalog"
+    requires_system_checks = []
 
     def add_arguments(self, parser):
         parser.add_argument(
@@ -44,6 +47,20 @@ class Command(BaseCommand):
 
         client = relay_client()
         remote = {template["key"]: template for template in client.templates()}
+        matching_candidates = [
+            template.key
+            for template in templates
+            if template.key in remote and not _draft_differs(remote[template.key], template.draft())
+        ]
+        prefetched_versions: dict[str, list[dict]] = {}
+        if len(matching_candidates) > 1:
+            with ThreadPoolExecutor(max_workers=min(8, len(matching_candidates))) as pool:
+                futures = {
+                    key: pool.submit(client.template_versions, key) for key in matching_candidates
+                }
+                for key, future in futures.items():
+                    prefetched_versions[key] = future.result()
+
         for template in templates:
             draft = template.draft()
             stored = remote.get(template.key)
@@ -55,7 +72,12 @@ class Command(BaseCommand):
             if (
                 stored is not None
                 and not _draft_differs(stored, draft)
-                and _published_matches(client, template.key, draft)
+                and _published_matches(
+                    client,
+                    template.key,
+                    draft,
+                    versions=prefetched_versions.get(template.key),
+                )
             ):
                 self.stdout.write(f"unchanged: {template.key}")
                 continue
@@ -65,13 +87,13 @@ class Command(BaseCommand):
         _record_publications(client, tuple(template.key for template in templates))
 
 
-def _published_matches(client, key, draft) -> bool:
+def _published_matches(client, key, draft, *, versions=None) -> bool:
     """Whether the latest published version carries the shipped contract."""
 
-    versions = client.template_versions(key)
-    if not versions:
+    resolved_versions = client.template_versions(key) if versions is None else versions
+    if not resolved_versions:
         return False
-    latest = versions[0]
+    latest = resolved_versions[0]
     return (
         latest.get("subject") == draft["subject"]
         and latest.get("markdown_body") == draft["markdown_body"]

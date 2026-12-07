@@ -1,0 +1,446 @@
+name: Scheduled Heavy Regression
+
+# Runs every 3 hours (skip-if-unchanged) and on manual dispatch (e.g. fast-lane
+# post-hotfix verification on an exact SHA, or deliberate alert verification drill).
+# Executes the complete non-gating heavy verification suites without dropping any
+# test coverage, checks prod-vs-green deploy lag (>15m), emails dev@dtcdev.click
+# immediately on any failure, and maintains one deduplicated GitHub tracking issue
+# (AC3, AC4, AC7, AC9, AC10, AC19).
+
+on:
+  schedule:
+    - cron: "15 */3 * * *"
+  workflow_run:
+    workflows: ["Scheduled full regression"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      target_sha:
+        description: Optional 40-char commit SHA on main (for post-hotfix verification on exact SHA)
+        required: false
+        default: ""
+        type: string
+      force_run:
+        description: Run heavy suites even if main has not moved since the last green scheduled run
+        required: false
+        default: false
+        type: boolean
+      deliberate_failure_drill:
+        description: Trigger a controlled failure drill to verify immediate dev@dtcdev.click email + tracking issue
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: website-scheduled-heavy-${{ github.event_name }}-${{ inputs.target_sha || inputs.deliberate_failure_drill || 'default' }}
+  cancel-in-progress: ${{ github.event_name == 'schedule' }}
+
+permissions:
+  contents: read
+  actions: read
+  issues: write
+
+jobs:
+  legacy-regression-alert:
+    name: Forward Legacy Scheduled Regression Failure to dev@
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.conclusion != 'success' &&
+      github.event.workflow_run.conclusion != 'skipped'
+    runs-on: [self-hosted, contabo]
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    environment: coolify-staging
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Email dev@dtcdev.click and update deduplicated tracking issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELAY_OPS_ALERT_API_KEY: ${{ secrets.RELAY_OPS_ALERT_API_KEY }}
+          UPSTREAM_SHA: ${{ github.event.workflow_run.head_sha }}
+          UPSTREAM_RUN_ID: ${{ github.event.workflow_run.id }}
+          UPSTREAM_URL: ${{ github.event.workflow_run.html_url }}
+        run: |
+          python3 -m ci.heavy_failure_alert \
+            --repository "$GITHUB_REPOSITORY" \
+            --sha "$UPSTREAM_SHA" \
+            --run-id "$UPSTREAM_RUN_ID" \
+            --run-url "$UPSTREAM_URL" \
+            --status failure \
+            --require-email \
+            --failed-job "scheduled-full-regression"
+
+  change-gate:
+    name: Change Gate & Prod Lag Check
+    if: github.event_name != 'workflow_run'
+    runs-on: [self-hosted, contabo]
+    timeout-minutes: 5
+    environment: coolify-staging
+    outputs:
+      skip: ${{ steps.gate.outputs.skip }}
+      checkout_sha: ${{ steps.gate.outputs.checkout_sha }}
+      prev_sha: ${{ steps.gate.outputs.prev_sha }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Check production lag against newest certified green release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROD_PIN_VERSION: ${{ vars.PROD_PIN_VERSION }}
+          RELAY_OPS_ALERT_API_KEY: ${{ secrets.RELAY_OPS_ALERT_API_KEY }}
+        run: |
+          python3 -m deploy.coolify_promote check-lag \
+            --repository "$GITHUB_REPOSITORY" \
+            --max-lag-minutes 15
+
+      - name: Decide whether new commits require a full heavy run
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_SHA: ${{ inputs.target_sha }}
+          FORCE_RUN: ${{ inputs.force_run }}
+          DRILL: ${{ inputs.deliberate_failure_drill }}
+        run: |
+          set -euo pipefail
+          target="${TARGET_SHA:-$GITHUB_SHA}"
+          echo "checkout_sha=${target}" >> "$GITHUB_OUTPUT"
+          prev_sha="$(gh run list \
+            --repo "$GITHUB_REPOSITORY" \
+            --workflow scheduled-heavy.yml \
+            --status success \
+            --limit 1 \
+            --json headSha \
+            --jq '.[0].headSha // ""')"
+          echo "prev_sha=${prev_sha}" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" || "$FORCE_RUN" == "true" || "$DRILL" == "true" ]]; then
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ -n "$prev_sha" && "$prev_sha" == "$target" ]]; then
+            echo "::notice::No new commits since last green heavy run (${prev_sha}); skipping."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  failure-drill:
+    name: Deliberate Failure Alert Drill
+    needs: change-gate
+    if: inputs.deliberate_failure_drill == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Deliberately fail to verify immediate dev@ email delivery
+        run: |
+          echo "::error::Deliberate heavy-suite failure drill (AC4) to verify dev@dtcdev.click email + deduplicated issue."
+          exit 1
+
+  quality-and-contracts:
+    name: Quality, Seals & Adoption Contracts
+    needs: change-gate
+    if: needs.change-gate.outputs.skip != 'true' && inputs.deliberate_failure_drill != true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      DJANGO_SETTINGS_MODULE: website.settings.test
+      PUBLIC_MEDIA_STORE_BACKEND: memory
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ needs.change-gate.outputs.checkout_sha }}
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - name: Verify repository contract seals & adoption pins
+        run: |
+          uv run python scripts/reseal_contracts.py --check
+          uv run python manage.py test core.tests.test_deployment_workflow core.tests.test_course_platform_adoption
+      - name: Run full quality contract, factories, migrations & CI orchestration suites
+        run: |
+          uv run python scripts/ci.py verification-quality
+          uv run python -m ci.quality_contract --repository .
+          uv run python scripts/ci.py test-factories
+          uv run python scripts/ci.py test-migrations
+          uv run pytest -o addopts="" \
+            ci/tests tests_ci scripts/tests test_support/tests \
+            event_qna/tests event_registrants/tests \
+            content_sync/tests/test_course_repository.py \
+            content_sync/tests/test_course_repository_shared.py \
+            content_sync/tests/test_dtc_flow_normalization.py \
+            content_sync/tests/test_dtc_flow_source.py \
+            content_sync/tests/test_legacy_main_adapter.py \
+            core/tests/test_backup_verification.py \
+            core/tests/test_redirect_usage.py \
+            core/tests/test_release_identity.py \
+            courses/tests/test_lesson_content.py -q
+          uv run --project dtc_cli --with pytest python -m pytest \
+            -c dtc_cli/pyproject.toml --rootdir dtc_cli --confcutdir dtc_cli dtc_cli/tests -q
+
+  django-full:
+    name: Full Django Suite (shard ${{ matrix.shard }}/4)
+    needs: change-gate
+    if: needs.change-gate.outputs.skip != 'true' && inputs.deliberate_failure_drill != true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    env:
+      DJANGO_SETTINGS_MODULE: website.settings.test
+      PUBLIC_MEDIA_STORE_BACKEND: memory
+      TEST_SHARD_COUNT: "4"
+      TEST_SHARD_INDEX: ${{ matrix.shard }}
+      DTC_TEST_DB_TEMPLATE_CACHE: .tmp/cache/full-template-db.sqlite3
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ needs.change-gate.outputs.checkout_sha }}
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - name: Cache migrated SQLite test template
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .tmp/cache/full-template-db.sqlite3
+          key: full-sqlite-tpl-v1-${{ runner.os }}-s${{ matrix.shard }}-${{ hashFiles('**/migrations/*.py', 'test_support/reference_data.py', 'uv.lock') }}
+      - name: Run sharded full Django suite
+        run: uv run python manage.py test --parallel 4
+
+  playwright-full:
+    name: Full Playwright Suite (shard ${{ matrix.shard }}/4)
+    needs: change-gate
+    if: needs.change-gate.outputs.skip != 'true' && inputs.deliberate_failure_drill != true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    env:
+      DJANGO_SETTINGS_MODULE: website.settings.test
+      DJANGO_ALLOW_ASYNC_UNSAFE: "true"
+      PUBLIC_MEDIA_STORE_BACKEND: memory
+      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.tmp/ms-playwright
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ needs.change-gate.outputs.checkout_sha }}
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - name: Cache Playwright Chromium browser
+        id: pw-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .tmp/ms-playwright
+          key: pw-chromium-v1-${{ runner.os }}-${{ hashFiles('uv.lock') }}
+      - name: Install Chromium browser & OS dependencies
+        run: |
+          set -euo pipefail
+          printf 'Acquire::Retries "5";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\n' \
+            | sudo tee /etc/apt/apt.conf.d/80-ci-retries >/dev/null
+          if [[ "${{ steps.pw-cache.outputs.cache-hit }}" == "true" ]]; then
+            cmd=(uv run playwright install-deps chromium)
+          else
+            cmd=(uv run playwright install --with-deps chromium)
+          fi
+          for delay in 0 10 20 40 60; do
+            if (( delay > 0 )); then
+              echo "::warning::Playwright install failed; retrying in ${delay}s"
+              sleep "$delay"
+            fi
+            if "${cmd[@]}"; then
+              exit 0
+            fi
+          done
+          echo "::error::Playwright install failed after 5 attempts"
+          exit 1
+      - name: Run Playwright shard (${{ matrix.shard }}/4)
+        run: |
+          mapfile -t all_files < <(find playwright_tests -maxdepth 1 -name 'test_*.py' | sort)
+          shard_files=()
+          idx=0
+          for f in "${all_files[@]}"; do
+            if (( (idx % 4) + 1 == ${{ matrix.shard }} )); then
+              shard_files+=("$f")
+            fi
+            idx=$((idx + 1))
+          done
+          uv run pytest -m "not remote_readonly and not remote_mutation and not live_email and not live_provider" "${shard_files[@]}" -v --durations=20
+
+  screenshots:
+    name: Deterministic Screenshot & Visual Capture
+    needs: change-gate
+    if: needs.change-gate.outputs.skip != 'true' && inputs.deliberate_failure_drill != true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      PUBLIC_MEDIA_STORE_BACKEND: memory
+      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.tmp/ms-playwright
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ needs.change-gate.outputs.checkout_sha }}
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - name: Cache Playwright Chromium browser
+        id: pw-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .tmp/ms-playwright
+          key: pw-chromium-v1-${{ runner.os }}-${{ hashFiles('uv.lock') }}
+      - name: Install Chromium browser & OS dependencies
+        run: |
+          set -euo pipefail
+          printf 'Acquire::Retries "5";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\n' \
+            | sudo tee /etc/apt/apt.conf.d/80-ci-retries >/dev/null
+          if [[ "${{ steps.pw-cache.outputs.cache-hit }}" == "true" ]]; then
+            cmd=(uv run playwright install-deps chromium)
+          else
+            cmd=(uv run playwright install --with-deps chromium)
+          fi
+          for delay in 0 10 20 40 60; do
+            if (( delay > 0 )); then
+              echo "::warning::Playwright install failed; retrying in ${delay}s"
+              sleep "$delay"
+            fi
+            if "${cmd[@]}"; then
+              exit 0
+            fi
+          done
+          echo "::error::Playwright install failed after 5 attempts"
+          exit 1
+      - name: Capture and verify screenshot runtime manifest
+        env:
+          PREV_GREEN_SHA: ${{ needs.change-gate.outputs.prev_sha }}
+        run: |
+          set -euo pipefail
+          head_sha="$(git rev-parse HEAD)"
+          base_sha="$PREV_GREEN_SHA"
+          if [[ -z "$base_sha" || "$base_sha" == "$head_sha" ]] || ! git cat-file -e "${base_sha}^{commit}" 2>/dev/null; then
+            base_sha="$(git rev-parse "${head_sha}~1")"
+          fi
+          mkdir -p .tmp/verification .tmp/components-screenshots
+          uv run python -m ci.classifier select \
+            --repository . \
+            --event push \
+            --base "$base_sha" \
+            --after "$head_sha" \
+            --github-sha "$head_sha" \
+            --release-sha "$head_sha" \
+            --output .tmp/verification/ci-selection.json
+          uv run python -m ci.verification plan \
+            --repository . \
+            --base "$base_sha" \
+            --head "$head_sha" \
+            --selection .tmp/verification/ci-selection.json \
+            --output .tmp/verification/verification-plan.json
+          mode="$(jq -er '.components.screenshots.disposition' .tmp/verification/verification-plan.json)"
+          if [[ "$mode" == "rerun" ]]; then
+            uv run python -m ci.screenshot_runtime \
+              --repository . \
+              --controller-repository . \
+              --plan .tmp/verification/verification-plan.json \
+              --base-url http://127.0.0.1:8000 \
+              --output .tmp/components-screenshots \
+              --server-log .tmp/components-screenshots/server.log
+          else
+            echo "No render-impact changes between ${base_sha} and ${head_sha} (disposition=${mode}); skipping capture."
+          fi
+
+  container-smoke:
+    name: Release Container Build & Smoke Check
+    needs: change-gate
+    if: needs.change-gate.outputs.skip != 'true' && inputs.deliberate_failure_drill != true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      PUBLIC_MEDIA_STORE_BACKEND: memory
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ needs.change-gate.outputs.checkout_sha }}
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - name: Verify production container build and HTTP smoke
+        run: uv run python scripts/ci.py verification-container
+
+  notify:
+    name: Alert dev@ & Sync Tracking Issue
+    needs:
+      - change-gate
+      - failure-drill
+      - quality-and-contracts
+      - django-full
+      - playwright-full
+      - screenshots
+      - container-smoke
+    if: always() && github.event_name != 'workflow_run' && needs.change-gate.outputs.skip != 'true'
+    runs-on: [self-hosted, contabo]
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    environment: coolify-staging
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Deliver immediate email alert on failure or close recovered issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELAY_OPS_ALERT_API_KEY: ${{ secrets.RELAY_OPS_ALERT_API_KEY }}
+          CHECKOUT_SHA: ${{ needs.change-gate.outputs.checkout_sha || github.sha }}
+          DRILL: ${{ inputs.deliberate_failure_drill }}
+          RES_GATE: ${{ needs.change-gate.result }}
+          RES_DRILL: ${{ needs.failure-drill.result }}
+          RES_QUALITY: ${{ needs.quality-and-contracts.result }}
+          RES_DJANGO: ${{ needs.django-full.result }}
+          RES_PW: ${{ needs.playwright-full.result }}
+          RES_SHOTS: ${{ needs.screenshots.result }}
+          RES_CONTAINER: ${{ needs.container-smoke.result }}
+        run: |
+          set -euo pipefail
+          failed=()
+          [[ "$RES_GATE" != "success" ]] && failed+=(--failed-job "change-gate")
+          [[ "$RES_DRILL" == "failure" || "$RES_DRILL" == "cancelled" ]] && failed+=(--failed-job "failure-drill")
+          [[ "$RES_QUALITY" == "failure" || "$RES_QUALITY" == "cancelled" ]] && failed+=(--failed-job "quality-and-contracts")
+          [[ "$RES_DJANGO" == "failure" || "$RES_DJANGO" == "cancelled" ]] && failed+=(--failed-job "django-full")
+          [[ "$RES_PW" == "failure" || "$RES_PW" == "cancelled" ]] && failed+=(--failed-job "playwright-full")
+          [[ "$RES_SHOTS" == "failure" || "$RES_SHOTS" == "cancelled" ]] && failed+=(--failed-job "screenshots")
+          [[ "$RES_CONTAINER" == "failure" || "$RES_CONTAINER" == "cancelled" ]] && failed+=(--failed-job "container-smoke")
+
+          drill_flag=()
+          [[ "$DRILL" == "true" ]] && drill_flag+=(--drill)
+
+          if (( ${#failed[@]} > 0 )); then
+            python3 -m ci.heavy_failure_alert \
+              --repository "$GITHUB_REPOSITORY" \
+              --sha "$CHECKOUT_SHA" \
+              --run-id "$GITHUB_RUN_ID" \
+              --status failure \
+              --require-email \
+              "${drill_flag[@]}" \
+              "${failed[@]}"
+          else
+            python3 -m ci.heavy_failure_alert \
+              --repository "$GITHUB_REPOSITORY" \
+              --sha "$CHECKOUT_SHA" \
+              --run-id "$GITHUB_RUN_ID" \
+              --status success
+          fi

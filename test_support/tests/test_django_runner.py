@@ -11,6 +11,10 @@ from test_support.django_runner import (
     IsolatedDiscoverRunner,
     ResilientRemoteTestResult,
     ResilientRemoteTestRunner,
+    _is_valid_template_sqlite,
+    _save_template_atomic,
+    read_shard_env,
+    shard_for_test_id,
 )
 from test_support.parallel_failures import (
     ExcInfo,
@@ -101,3 +105,82 @@ class ResilientRemoteRunTests(SimpleTestCase):
         suite_class = IsolatedDiscoverRunner.parallel_test_suite
 
         self.assertIs(suite_class.runner_class.resultclass, ResilientRemoteTestResult)
+
+
+class ShardingAndTemplateCacheTests(SimpleTestCase):
+    def test_sharding_partitions_every_test_deterministically_with_no_overlap_or_drop(self) -> None:
+        ids = [f"courses.tests.test_flow.FlowTests.test_{i}" for i in range(50)]
+        for shard_count in (2, 3, 4):
+            buckets: dict[int, set[str]] = {idx: set() for idx in range(1, shard_count + 1)}
+            for test_id in ids:
+                bucket = shard_for_test_id(test_id, shard_count)
+                self.assertGreaterEqual(bucket, 1)
+                self.assertLessEqual(bucket, shard_count)
+                self.assertEqual(bucket, shard_for_test_id(test_id, shard_count))
+                buckets[bucket].add(test_id)
+            union = set().union(*buckets.values())
+            self.assertEqual(union, set(ids))
+            self.assertEqual(sum(len(b) for b in buckets.values()), len(ids))
+
+    def test_read_shard_env_validates_fail_closed(self) -> None:
+        import os
+        from unittest.mock import patch
+
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("TEST_SHARD_COUNT", None)
+            os.environ.pop("TEST_SHARD_INDEX", None)
+            self.assertIsNone(read_shard_env())
+
+        with patch.dict(os.environ, {"TEST_SHARD_COUNT": "1"}, clear=False):
+            self.assertIsNone(read_shard_env())
+
+        with patch.dict(
+            os.environ, {"TEST_SHARD_COUNT": "4", "TEST_SHARD_INDEX": "2"}, clear=False
+        ):
+            self.assertEqual(read_shard_env(), (2, 4))
+
+        with patch.dict(os.environ, {"TEST_SHARD_COUNT": "4"}, clear=False):
+            os.environ.pop("TEST_SHARD_INDEX", None)
+            with self.assertRaises(ValueError):
+                read_shard_env()
+
+        for bad_index in ("0", "5", "-1"):
+            with patch.dict(
+                os.environ,
+                {"TEST_SHARD_COUNT": "4", "TEST_SHARD_INDEX": bad_index},
+                clear=False,
+            ):
+                with self.assertRaises(ValueError):
+                    read_shard_env()
+
+    def test_template_sqlite_validation_and_atomic_save(self) -> None:
+        import sqlite3
+        import tempfile
+        from pathlib import Path
+
+        scratch = Path(__file__).resolve().parents[2] / ".tmp"
+        scratch.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=scratch) as tmp:
+            root = Path(tmp)
+            missing = root / "missing.sqlite3"
+            self.assertFalse(_is_valid_template_sqlite(missing))
+
+            empty = root / "empty.sqlite3"
+            empty.write_bytes(b"")
+            self.assertFalse(_is_valid_template_sqlite(empty))
+
+            incomplete = root / "incomplete.sqlite3"
+            with sqlite3.connect(incomplete.as_posix()) as conn:
+                conn.execute("CREATE TABLE django_migrations (id INTEGER PRIMARY KEY)")
+                conn.execute("INSERT INTO django_migrations VALUES (1)")
+            self.assertFalse(_is_valid_template_sqlite(incomplete))
+
+            valid_src = root / "valid_src.sqlite3"
+            with sqlite3.connect(valid_src.as_posix()) as conn:
+                conn.execute("CREATE TABLE django_migrations (id INTEGER PRIMARY KEY)")
+                conn.execute("INSERT INTO django_migrations VALUES (1)")
+                conn.execute("CREATE TABLE events_event (id INTEGER PRIMARY KEY)")
+                conn.execute("INSERT INTO events_event VALUES (1)")
+            dest = root / "nested" / "template.sqlite3"
+            _save_template_atomic(valid_src, dest)
+            self.assertTrue(_is_valid_template_sqlite(dest))

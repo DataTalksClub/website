@@ -1,67 +1,60 @@
 name: Deploy Website Coolify (Contabo)
 
-# Staging CD for Contabo Coolify: GHA builds linux/amd64 → GHCR → Coolify deploy API.
-# No git SSH / deploy keys / git clone on Contabo for CD.
-# Pattern copied from DataTalksClub/relay deploy-coolify.yml (pilot).
+# Trunk CI/CD (Option b+d, _docs/ci-cd-release-design.md):
+# 1. `deploy` runs immediately on [self-hosted, contabo] at t=0: cached BuildKit build ->
+#    GHCR push -> Coolify staging (dev.datatalks.club) in <= 60s (no host rebuild).
+# 2. In parallel on the same GITHUB_SHA: `test` (lint/checks/contracts), `core-django`
+#    (sharded curated backend/integration gate), `core-postgres`, and `core-playwright`
+#    (4 core_gate browser user journeys).
+# 3. `certify-release` binds (version, source_sha, image_digest) into `certified-release`
+#    only when `deploy` AND every parallel core gate succeed; if a core gate fails after
+#    `dev` updated, `certify-release` reconciles `dev` back to the newest certified green digest.
 
 on:
   workflow_dispatch:
   push:
     branches: [main]
-    # No "*.md" ignore: a superseded main SHA skips its own release (see the
-    # ci-verdict job), so every main head -- docs-only included -- must get a
-    # run of its own or staging would stall on an older commit.
     paths-ignore:
       - ".github/workflows/deploy-prod.yml"
       - ".github/workflows/deploy-dev.yml"
-
-concurrency:
-  group: website-coolify
-  cancel-in-progress: false
 
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: datatalksclub/website
 
 jobs:
-  test:
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-    env:
-      DJANGO_SETTINGS_MODULE: website.settings.test
-      PUBLIC_MEDIA_STORE_BACKEND: memory
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
-      - name: Install dependencies
-        run: uv sync --frozen --dev
-      - name: Lint and Django checks
-        run: |
-          uv run ruff check .
-          uv run python manage.py makemigrations --check --dry-run
-          uv run python manage.py check
-
-  build-and-push:
-    needs: test
-    runs-on: ubuntu-24.04
+  deploy:
+    name: Build & Deploy Dev (<=1m)
+    if: github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, contabo]
+    timeout-minutes: 10
+    concurrency:
+      group: website-coolify-dev-env
+      cancel-in-progress: false
     permissions:
       contents: read
       packages: write
+    environment: coolify-staging
     outputs:
       image_tag: ${{ steps.identity.outputs.version }}
-      image_digest: ${{ steps.push.outputs.digest }}
+      image_digest: ${{ steps.build-push.outputs.digest }}
+      dev_status: ${{ steps.dev-rollout.outputs.dev_status }}
+      dev_total_seconds: ${{ steps.dev-rollout.outputs.total_seconds }}
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Record push-to-dev start clock
+        run: echo "JOB_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
 
-      - name: Construct release identity (exact ECR tag format)
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 30
+
+      - name: Check community-base dependency source
+        run: python3 scripts/check_community_base_source.py
+
+      - name: Construct release identity (exact dated tag format)
         id: identity
         run: |
           set -euo pipefail
-          # Same construction as website .github/workflows/deploy-dev.yml:
-          #   version="$(date -u +%Y%m%d-%H%M%S)-${GITHUB_SHA:0:7}"
-          # CMP/AISHL deploy-dev: DATE=$(date +'%Y%m%d-%H%M%S'); SHORT_SHA=…; TAG=${DATE}-${SHORT_SHA}
-          # Live ECR example (CMP): 20261021-094333-f922dc4
           version="$(date -u +%Y%m%d-%H%M%S)-${GITHUB_SHA:0:7}"
           echo "version=${version}" >> "$GITHUB_OUTPUT"
 
@@ -72,186 +65,296 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Docker metadata
-        id: meta
-        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
-        with:
-          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
-          # Exact ECR production tag only (YYYYMMDD-HHMMSS-<7>). Never :latest. Never sha-<…>.
-          tags: |
-            type=raw,value=${{ steps.identity.outputs.version }}
+      - name: Build once with local layer cache and push immutable GHCR digest
+        id: build-push
+        env:
+          IMAGE_REF: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          VERSION: ${{ steps.identity.outputs.version }}
+        run: |
+          set -euo pipefail
+          t0=$(date +%s)
+          DOCKER_BUILDKIT=1 docker build \
+            --build-arg BUILDKIT_INLINE_CACHE=1 \
+            --label "org.opencontainers.image.version=${VERSION}" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            --tag "${IMAGE_REF}:${VERSION}" \
+            --tag "${IMAGE_REF}:buildcache-main" \
+            --cache-from "${IMAGE_REF}:buildcache-main" \
+            .
+          docker push "${IMAGE_REF}:${VERSION}"
+          repo_digest="$(docker image inspect --format '{{index .RepoDigests 0}}' "${IMAGE_REF}:${VERSION}")"
+          digest="${repo_digest##*@}"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          t1=$(date +%s)
+          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+          echo "build_push_seconds=$((t1 - t0))" >> "$GITHUB_OUTPUT"
+          echo "Built & pushed ${IMAGE_REF}:${VERSION} (${digest}) in $((t1 - t0))s"
 
-      - name: Set up Buildx
-        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - name: Check the Coolify API token
+        env:
+          COOLIFY_URL: ${{ secrets.COOLIFY_URL }}
+          COOLIFY_TOKEN: ${{ secrets.COOLIFY_TOKEN }}
+        run: python3 -m deploy.coolify_token check
 
-      - name: Build and push (linux/amd64)
-        id: push
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
-        with:
-          context: .
-          file: Dockerfile
-          platforms: linux/amd64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+      - name: Point staging at the pushed release
+        id: dev-rollout
+        env:
+          COOLIFY_URL: ${{ secrets.COOLIFY_URL }}
+          COOLIFY_TOKEN: ${{ secrets.COOLIFY_TOKEN }}
+          DEV_PIN_VERSION: ${{ vars.DEV_PIN_VERSION }}
+          IMAGE_TAG: ${{ steps.identity.outputs.version }}
+          IMAGE_DIGEST: ${{ steps.build-push.outputs.digest }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main
+          result="$(python3 -m deploy.coolify_promote deploy-dev \
+            --version "$IMAGE_TAG" \
+            --sha "$GITHUB_SHA" \
+            --digest "$IMAGE_DIGEST" \
+            --compose-file docker-compose.coolify.yaml)"
+          echo "$result"
+          status="$(jq -er '.status' <<< "$result")"
+          now=$(date +%s)
+          total=$((now - JOB_START_EPOCH))
+          echo "dev_status=${status}" >> "$GITHUB_OUTPUT"
+          echo "total_seconds=${total}" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Dev Rollout"
+            echo "- **Version:** \`${IMAGE_TAG}\`"
+            echo "- **Source SHA:** \`${GITHUB_SHA}\`"
+            echo "- **Image Digest:** \`${IMAGE_DIGEST}\`"
+            echo "- **Status:** \`${status}\`"
+            echo "- **Job-to-healthy-dev:** \`${total}s\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
-      # Website GHCR package stays PRIVATE (per brief: prefer private amd64).
-      # Contabo pull requires a Coolify Registries ghcr.io entry with a
-      # read:packages PAT (see agent report; gap documented until Alexey adds it).
-      # Do NOT auto-publish the package: keep the org package private.
-
-  ci-verdict:
-    # ci.yml keeps one pending run per concurrency group, so a newer main push
-    # cancels the queued CI of the previous one. A cancelled verdict for a SHA
-    # that main has moved past is "superseded": the release is skipped (deploy
-    # job skipped, run stays green) and the newer head deploys on its own
-    # verdict. Any real failure, or a cancel with no successor, fails here.
-    # Decision logic: deploy/ci_verdict.py.
+  test:
+    name: Core Static & Contract Checks
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       contents: read
-      actions: read
-    outputs:
-      verdict: ${{ steps.verdict.outputs.verdict }}
+    env:
+      DJANGO_SETTINGS_MODULE: website.settings.test
+      PUBLIC_MEDIA_STORE_BACKEND: memory
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Check community-base dependency source
+        run: python3 scripts/check_community_base_source.py
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          enable-cache: true
+      - name: Install dependencies
+        run: uv sync --locked
+      - name: Lint and Django checks
+        run: |
+          uv run ruff check .
+          uv run python manage.py makemigrations --check --dry-run
+          uv run python manage.py check
+      - name: Core CI & deploy contract tests
+        run: |
+          mapfile -t contracts < <(uv run python -m ci.core_test_gate --pytest-contracts)
+          uv run pytest -o addopts="" "${contracts[@]}" -q
+
+  core-django:
+    name: Core Backend & Integration (shard ${{ matrix.shard }}/2)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    env:
+      DJANGO_SETTINGS_MODULE: website.settings.test
+      PUBLIC_MEDIA_STORE_BACKEND: memory
+      TEST_SHARD_COUNT: "2"
+      TEST_SHARD_INDEX: ${{ matrix.shard }}
+      DTC_TEST_DB_TEMPLATE_CACHE: .tmp/cache/core-template-db.sqlite3
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
         with:
           enable-cache: true
-      - name: Require the full CI verdict for this source SHA
-        id: verdict
+      - name: Install dependencies
+        run: uv sync --locked
+      - name: Cache migrated SQLite test template
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .tmp/cache/core-template-db.sqlite3
+          key: core-sqlite-tpl-v1-${{ runner.os }}-${{ hashFiles('**/migrations/*.py', 'test_support/reference_data.py', 'uv.lock') }}
+      - name: Run sharded core Django backend & integration modules
+        run: |
+          mapfile -t modules < <(uv run python -m ci.core_test_gate --django-modules)
+          uv run python manage.py test "${modules[@]}" --parallel 4
+
+  core-postgres:
+    name: Core PostgreSQL 16 Gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:16
         env:
-          GH_TOKEN: ${{ github.token }}
-        # The head's CI can queue behind a running CI (~20 min each), so the
-        # bounded wait covers two full runs.
+          POSTGRES_USER: dtc_test
+          POSTGRES_PASSWORD: dtc_test_password
+          POSTGRES_DB: dtc_core_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U dtc_test -d dtc_core_test"
+          --health-interval 3s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      DJANGO_SETTINGS_MODULE: website.settings.test_postgres
+      PUBLIC_MEDIA_STORE_BACKEND: memory
+      DTC_PG_HOST: 127.0.0.1
+      DTC_PG_PORT: "5432"
+      DTC_PG_USER: dtc_test
+      DTC_PG_PASSWORD: dtc_test_password
+      DTC_PG_DATABASE: dtc_core_test
+      DTC_PG_TEST_DATABASE: test_dtc_core_pg
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          enable-cache: true
+      - name: Install dependencies
+        run: uv sync --locked
+      - name: Run PostgreSQL-only core regression modules
         run: |
           set -euo pipefail
-          uv sync --frozen --no-dev
-          uv run --frozen python -m deploy.ci_verdict require \
-            --workflow ci.yml \
-            --repository "$GITHUB_REPOSITORY" \
-            --sha "$GITHUB_SHA" \
-            --superseded-on main \
-            --verdict-output "$GITHUB_OUTPUT" \
-            --timeout-seconds 5400 \
-            --interval-seconds 30
+          uv run python -c "import django; django.setup(); from django.db import connection; assert connection.vendor == 'postgresql', f'expected postgresql, got {connection.vendor}'"
+          mapfile -t modules < <(uv run python -m ci.core_test_gate --postgres-modules)
+          uv run python manage.py test "${modules[@]}" --noinput
 
-  deploy:
-    needs: [build-and-push, ci-verdict]
-    if: needs.ci-verdict.outputs.verdict == 'green'
+  core-playwright:
+    name: Core Playwright User Journeys
     runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    env:
+      DJANGO_SETTINGS_MODULE: website.settings.test
+      DJANGO_ALLOW_ASYNC_UNSAFE: "true"
+      PUBLIC_MEDIA_STORE_BACKEND: memory
+      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.tmp/ms-playwright
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          enable-cache: true
+      - name: Install dependencies
+        run: uv sync --locked
+      - name: Cache Playwright Chromium browser
+        id: pw-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .tmp/ms-playwright
+          key: pw-chromium-v1-${{ runner.os }}-${{ hashFiles('uv.lock') }}
+      - name: Install Chromium browser & OS dependencies
+        run: |
+          set -euo pipefail
+          printf 'Acquire::Retries "5";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\n' \
+            | sudo tee /etc/apt/apt.conf.d/80-ci-retries >/dev/null
+          if [[ "${{ steps.pw-cache.outputs.cache-hit }}" == "true" ]]; then
+            cmd=(uv run playwright install-deps chromium)
+          else
+            cmd=(uv run playwright install --with-deps chromium)
+          fi
+          for delay in 0 10 20 40 60; do
+            if (( delay > 0 )); then
+              echo "::warning::Playwright install failed; retrying in ${delay}s"
+              sleep "$delay"
+            fi
+            if "${cmd[@]}"; then
+              exit 0
+            fi
+          done
+          echo "::error::Playwright install failed after 5 attempts"
+          exit 1
+      - name: Run minimal gating Playwright core journeys
+        run: |
+          marker="$(uv run python -m ci.core_test_gate --playwright-marker)"
+          uv run pytest -m "${marker}" playwright_tests/ -v
+
+  certify-release:
+    name: Certify Green Release Digest
+    needs: [deploy, test, core-django, core-postgres, core-playwright]
+    if: always() && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, contabo]
+    timeout-minutes: 5
+    concurrency:
+      group: website-coolify-dev-env
+      cancel-in-progress: false
     permissions:
       contents: read
       actions: read
-    # Staging Contabo Coolify only — production AWS workflows stay separate.
     environment: coolify-staging
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - name: Check the Coolify API token
+        with:
+          fetch-depth: 30
+
+      - name: Reconcile dev back to newest green if a parallel core gate failed
+        if: >-
+          needs.deploy.result == 'success' &&
+          (needs.test.result != 'success' ||
+           needs.core-django.result != 'success' ||
+           needs.core-postgres.result != 'success' ||
+           needs.core-playwright.result != 'success')
         env:
           COOLIFY_URL: ${{ secrets.COOLIFY_URL }}
           COOLIFY_TOKEN: ${{ secrets.COOLIFY_TOKEN }}
-        # An expired or revoked token otherwise surfaces as a bare curl 401
-        # mid-deploy. Fail here with the cause and the rotation runbook.
-        run: python3 -m deploy.coolify_token check
-      - name: Point staging at the pushed release
-        env:
-          COOLIFY_URL: ${{ secrets.COOLIFY_URL }}
-          COOLIFY_TOKEN: ${{ secrets.COOLIFY_TOKEN }}
-          IMAGE_TAG: ${{ needs.build-and-push.outputs.image_tag }}
-          IMAGE_DIGEST: ${{ needs.build-and-push.outputs.image_digest }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          # website-staging serves dev.datatalks.club through the routers
-          # Coolify generates from its domains. Its runtime identity env must
-          # track the pushed SHA first: /health/ready reports SOURCE_SHA, and
-          # the served-SHA gate below compares exactly that. The staging app
-          # uuid is a stable non-credential identifier (visible in container
-          # and router names), so it is pinned here instead of a secret.
-          STAGING_UUID="wodajblzizrjunwme3ossav3"
-          jq -n \
-            --arg version "$IMAGE_TAG" \
-            --arg sha "$GITHUB_SHA" \
-            --arg digest "$IMAGE_DIGEST" \
-            '{data: [{key: "VERSION", value: $version}, {key: "SOURCE_SHA", value: $sha}, {key: "IMAGE_DIGEST", value: $digest}, {key: "DEPLOY_EXPECTED_DATABASE", value: "website_dev"}, {key: "DEPLOY_EXPECTED_ROLE", value: "website_dev"}]}' \
-            > /tmp/staging-env.json
-          curl --fail --show-error --silent --request PATCH \
-            --header "Authorization: Bearer ${COOLIFY_TOKEN}" \
-            --header "Content-Type: application/json" \
-            --header "Accept: application/json" \
-            --data @/tmp/staging-env.json \
-            "${COOLIFY_URL%/}/api/v1/applications/${STAGING_UUID}/envs/bulk"
-          echo
-          echo "Staging identity set to ${GITHUB_SHA} (${IMAGE_TAG})"
-      - name: Trigger staging deploy
-        env:
-          COOLIFY_URL: ${{ secrets.COOLIFY_URL }}
-          COOLIFY_TOKEN: ${{ secrets.COOLIFY_TOKEN }}
-        run: |
-          set -euo pipefail
-          STAGING_UUID="wodajblzizrjunwme3ossav3"
-          response="$(curl --fail --show-error --silent --max-time 30 --request POST \
-            --header "Authorization: Bearer ${COOLIFY_TOKEN}" \
-            --header "Accept: application/json" \
-            "${COOLIFY_URL%/}/api/v1/deploy?uuid=${STAGING_UUID}&force=true")"
-          deployment_uuid="$(jq -er --arg uuid "$STAGING_UUID" '.deployments[] | select(.resource_uuid == $uuid) | .deployment_uuid' <<< "$response")"
-          echo "Triggered staging deployment ${deployment_uuid}"
-          # A same-SHA backend can still be serving while this deployment fails.
-          # Require this exact deployment to finish before checking public health.
-          for _ in $(seq 1 120); do
-            status="$(curl --fail --show-error --silent --max-time 30 \
-              --header "Authorization: Bearer ${COOLIFY_TOKEN}" \
-              --header "Accept: application/json" \
-              "${COOLIFY_URL%/}/api/v1/deployments/${deployment_uuid}" | jq -er .status)"
-            case "$status" in
-              finished) exit 0 ;;
-              failed|cancelled|cancelled-by-user) echo "Staging deployment ${deployment_uuid}: ${status}" >&2; exit 1 ;;
-            esac
-            sleep 5
-          done
-          echo "Staging deployment ${deployment_uuid} did not finish" >&2
+          git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main
+          python3 -m deploy.coolify_promote reconcile-dev \
+            --failed-sha "$GITHUB_SHA" \
+            --repository "$GITHUB_REPOSITORY"
+          echo "::error::Core gate failed on ${GITHUB_SHA}; dev reconciled to newest certified green digest and promotion blocked."
           exit 1
-      - name: Wait for dev to serve the pushed SHA
+
+      - name: Fail closed if build/deploy or any core gate did not succeed
+        if: >-
+          needs.deploy.result != 'success' ||
+          needs.test.result != 'success' ||
+          needs.core-django.result != 'success' ||
+          needs.core-postgres.result != 'success' ||
+          needs.core-playwright.result != 'success'
         run: |
-          set -euo pipefail
-          # dev.datatalks.club/health/ready is Cache-Control private,no-store,
-          # so polling it observes the live backend. Anything but the pushed
-          # SHA (stale release, non-200, timeout) fails the deploy.
-          body_file="$(mktemp)"
-          trap 'rm -f "$body_file"' EXIT
-          for _ in $(seq 1 60); do
-            # Capture the body first so a non-JSON answer (Traefik
-            # "no available server", an error page) is reported with its
-            # HTTP status and body head instead of a bare jq parse error.
-            http_status="$(curl --show-error --silent --max-time 20 \
-              -o "$body_file" -w '%{http_code}' \
-              https://dev.datatalks.club/health/ready)" || http_status="curl-error"
-            served=""
-            if [[ "$http_status" == "200" ]]; then
-              served="$(jq -er .source_sha < "$body_file" 2>/dev/null)" || served=""
-            fi
-            if [[ "$served" == "$GITHUB_SHA" ]]; then
-              echo "dev serves ${GITHUB_SHA}"
-              exit 0
-            fi
-            if [[ -z "$served" ]]; then
-              echo "dev health not usable: HTTP ${http_status} body-head: $(head -c 200 "$body_file" | tr '\n' ' '); waiting for ${GITHUB_SHA}"
-            else
-              echo "dev serves ${served}; waiting for ${GITHUB_SHA}"
-            fi
-            sleep 15
-          done
-          echo "dev did not converge to ${GITHUB_SHA}" >&2
+          echo "::error::Release ${GITHUB_SHA} did not pass deploy + all parallel core gates."
           exit 1
-      - name: Probe the new confirm routes on dev
+
+      - name: Require image booted on dev unless superseded by a newer main commit
+        env:
+          DEV_STATUS: ${{ needs.deploy.outputs.dev_status }}
         run: |
-          set -euo pipefail
-          # A unique bad token defeats any edge caching: a 200 with the
-          # invalid-link page proves the confirm routes serve the fixed code.
-          # Missing routes answer 404; the FOR UPDATE bug answers 500.
-          token="e2e-${GITHUB_SHA:0:12}-bad"
-          body="$(curl --fail --show-error --silent --max-time 30 "https://dev.datatalks.club/courses/register/confirm/${token}/")"
-          grep -qi "We could not find a registration for this confirmation link" <<< "$body"
-          echo "dev confirm route responds with the invalid-link page"
+          if [[ "$DEV_STATUS" != "deployed" && "$DEV_STATUS" != "already_serving" ]]; then
+            echo "::error::Cannot certify ${GITHUB_SHA} for production because dev_status=${DEV_STATUS} (image was not verified live on dev)."
+            exit 1
+          fi
+
+      - name: Write certified green release record
+        env:
+          IMAGE_TAG: ${{ needs.deploy.outputs.image_tag }}
+          IMAGE_DIGEST: ${{ needs.deploy.outputs.image_digest }}
+        run: |
+          python3 -m deploy.coolify_promote certify \
+            --version "$IMAGE_TAG" \
+            --sha "$GITHUB_SHA" \
+            --digest "$IMAGE_DIGEST" \
+            --run-id "$GITHUB_RUN_ID" \
+            --output .tmp/certified/certified-release.json
+
+      - name: Upload certified release artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: certified-release
+          path: .tmp/certified/certified-release.json
+          if-no-files-found: error
+          retention-days: 90

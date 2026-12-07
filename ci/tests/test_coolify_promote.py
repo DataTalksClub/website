@@ -1,0 +1,225 @@
+"""Tests for digest-bound dev deploy, certification, prod promote, pin, rollback & lag."""
+
+from __future__ import annotations
+
+import base64
+from datetime import datetime, timedelta
+from typing import Any
+
+import pytest
+
+from deploy.coolify_promote import (
+    IMAGE_REPO,
+    PROD_APP_UUIDS,
+    STAGING_UUID,
+    CertifiedRelease,
+    check_prod_lag,
+    deploy_dev,
+    promote_prod,
+    select_release_for_promotion,
+)
+
+SHA_A = "a" * 40
+SHA_B = "b" * 40
+DIGEST_A = "sha256:" + "1" * 64
+DIGEST_B = "sha256:" + "2" * 64
+VER_A = f"20261207-140000-{SHA_A[:7]}"
+VER_B = f"20261207-141000-{SHA_B[:7]}"
+
+
+def _valid_rolling_app(uuid: str) -> dict[str, Any]:
+    labels = "\n".join(
+        [
+            f"dtc.rolling-web.application={uuid}",
+            f"traefik.http.services.{uuid}.loadbalancer.healthcheck.path=/ready",
+            f"traefik.http.services.{uuid}.loadbalancer.healthcheck.port=8099",
+        ]
+    )
+    return {
+        "uuid": uuid,
+        "build_pack": "dockerfile",
+        "ports_mappings": None,
+        "settings": {
+            "is_consistent_container_name_enabled": False,
+            "custom_internal_name": None,
+        },
+        "health_check_enabled": True,
+        "health_check_command": "python /opt/coolify-healthcheck.py",
+        "custom_docker_run_options": '--entrypoint "python /opt/rolling-launch.py"',
+        "custom_labels": base64.b64encode(labels.encode("utf-8")).decode("ascii"),
+    }
+
+
+class _FakeCoolify:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str, Any]] = []
+
+    def request(self, method: str, path: str, payload: Any = None) -> Any:
+        self.calls.append((method, path, payload))
+        if method == "GET" and path.startswith("/api/v1/applications/"):
+            uuid = path.rsplit("/", 1)[1]
+            return _valid_rolling_app(uuid)
+        if method == "GET" and path.startswith("/api/v1/services/"):
+            raw = "services:\n  worker:\n    image: old:1\n    pull_policy: never\n"
+            return {"docker_compose_raw": raw}
+        if method == "POST" and path.startswith("/api/v1/deploy?uuid="):
+            uuid = path.split("uuid=", 1)[1]
+            return {"deployments": [{"resource_uuid": uuid, "deployment_uuid": f"dep-{uuid[:6]}"}]}
+        if method == "GET" and path.startswith("/api/v1/deployments/"):
+            return {"status": "finished"}
+        return {}
+
+
+def _make_release(
+    version: str = VER_B, sha: str = SHA_B, digest: str = DIGEST_B
+) -> CertifiedRelease:
+    return CertifiedRelease(
+        version=version,
+        source_sha=sha,
+        image_digest=digest,
+        image=f"{IMAGE_REPO}@{digest}",
+        dev_run_id="47900001",
+        certified_at="2026-12-07T14:10:00Z",
+    )
+
+
+def test_certified_release_rejects_mismatched_short_sha_or_bad_digest() -> None:
+    rel = _make_release()
+    rel.validate()
+    with pytest.raises(ValueError):
+        CertifiedRelease(
+            version="20261207-141000-deadbee",
+            source_sha=SHA_B,
+            image_digest=DIGEST_B,
+            image=f"{IMAGE_REPO}@{DIGEST_B}",
+            dev_run_id="1",
+            certified_at="2026-12-07T14:10:00Z",
+        ).validate()
+
+
+def test_deploy_dev_updates_staging_without_force_no_cache_and_verifies_digest() -> None:
+    fake = _FakeCoolify()
+    probes = [
+        (200, {"source_sha": SHA_A, "image_digest": DIGEST_A}),
+        (200, {"source_sha": SHA_A, "image_digest": DIGEST_A}),
+        (200, {"source_sha": SHA_B, "image_digest": DIGEST_B}),
+    ]
+    clock = [0.0]
+
+    def fake_probe(_url: str) -> tuple[int, dict[str, Any] | None]:
+        return probes.pop(0) if len(probes) > 1 else probes[0]
+
+    res = deploy_dev(
+        fake,  # type: ignore[arg-type]
+        version=VER_B,
+        source_sha=SHA_B,
+        image_digest=DIGEST_B,
+        allow_older=True,
+        probe=fake_probe,
+        sleep=lambda s: clock.__setitem__(0, clock[0] + s),
+        monotonic=lambda: clock[0],
+    )
+    assert res["status"] == "deployed"
+    assert res["image_digest"] == DIGEST_B
+    # Must never pass force=true (--no-cache rebuild) on staging deploy.
+    post_paths = [p for m, p, _ in fake.calls if m == "POST"]
+    assert post_paths == [f"/api/v1/deploy?uuid={STAGING_UUID}"]
+
+
+def test_promote_prod_promotes_exact_same_digest_via_dockerimage_and_honors_pin() -> None:
+    fake = _FakeCoolify()
+    rel = _make_release()
+
+    pinned = promote_prod(fake, rel, pin_version=VER_A)  # type: ignore[arg-type]
+    assert pinned["status"] == "pinned"
+    assert fake.calls == []
+
+    clock = [0.0]
+    prod_probes = [
+        (200, {"source_sha": SHA_A, "image_digest": DIGEST_A}),
+        (200, {"source_sha": SHA_B, "image_digest": DIGEST_B}),
+    ]
+
+    def next_prod_probe(_u: str) -> tuple[int, dict[str, Any] | None]:
+        return prod_probes.pop(0) if len(prod_probes) > 1 else prod_probes[0]
+
+    res = promote_prod(
+        fake,  # type: ignore[arg-type]
+        rel,
+        probe=next_prod_probe,
+        sleep=lambda s: clock.__setitem__(0, clock[0] + s),
+        monotonic=lambda: clock[0],
+    )
+    assert res["status"] == "promoted"
+    assert res["digest_equal"] is True
+    assert res["dev_image_digest"] == DIGEST_B
+    assert res["prod_image_digest"] == DIGEST_B
+
+    # Repeated promote on an already-converged release is an instant noop.
+    noop = promote_prod(
+        fake,  # type: ignore[arg-type]
+        rel,
+        probe=lambda _u: (200, {"source_sha": SHA_B, "image_digest": DIGEST_B}),
+        sleep=lambda s: None,
+        monotonic=lambda: 0.0,
+    )
+    assert noop["status"] == "already_serving"
+
+    app_patches = [
+        payload
+        for method, path, payload in fake.calls
+        if method == "PATCH" and any(path == f"/api/v1/applications/{u}" for u in PROD_APP_UUIDS)
+    ]
+    assert len(app_patches) == len(PROD_APP_UUIDS)
+    for patch in app_patches:
+        assert patch == {
+            "build_pack": "dockerimage",
+            "docker_registry_image_name": IMAGE_REPO,
+            "docker_registry_image_tag": VER_B,
+        }
+
+
+def test_cancelled_runs_never_enter_certified_selection_and_rollback_picks_exact_release() -> None:
+    newer = _make_release(VER_B, SHA_B, DIGEST_B)
+    older = _make_release(VER_A, SHA_A, DIGEST_A)
+    # Default promote picks newest certified green; superseded/cancelled runs have no artifact.
+    assert select_release_for_promotion([newer, older]) == newer
+    # Explicit rollback picks exact earlier certified release, refusing uncertified tags.
+    assert select_release_for_promotion([newer, older], target_version=VER_A) == older
+    with pytest.raises(RuntimeError):
+        select_release_for_promotion([newer, older], target_version="20261207-999999-uncert1")
+
+
+def test_check_prod_lag_alerts_only_when_unpinned_and_older_than_threshold() -> None:
+    rel = _make_release()
+    t_cert = datetime.fromisoformat(rel.certified_at.replace("Z", "+00:00"))
+
+    # Within 15m window -> not lagging yet.
+    early = check_prod_lag(
+        newest_green=rel,
+        prod_health_payload={"source_sha": SHA_A, "image_digest": DIGEST_A},
+        max_lag_minutes=15.0,
+        now=t_cert + timedelta(minutes=10),
+    )
+    assert early["lagging"] is False
+
+    # Past 15m window -> lagging!
+    late = check_prod_lag(
+        newest_green=rel,
+        prod_health_payload={"source_sha": SHA_A, "image_digest": DIGEST_A},
+        max_lag_minutes=15.0,
+        now=t_cert + timedelta(minutes=20),
+    )
+    assert late["lagging"] is True
+    assert late["lag_minutes"] == 20.0
+
+    # Pinned -> never alerts as lagging.
+    pinned = check_prod_lag(
+        newest_green=rel,
+        prod_health_payload={"source_sha": SHA_A, "image_digest": DIGEST_A},
+        pin_version=VER_A,
+        max_lag_minutes=15.0,
+        now=t_cert + timedelta(minutes=120),
+    )
+    assert pinned["lagging"] is False
+    assert pinned["reason"] == "pinned"

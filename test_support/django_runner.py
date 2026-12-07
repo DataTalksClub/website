@@ -1,15 +1,22 @@
 from __future__ import annotations
 
+import hashlib
+import os
+import sqlite3
+import tempfile
+from pathlib import Path
 from typing import Any
 
 from django.conf import settings
 from django.db import connections
 from django.db.backends.sqlite3.creation import DatabaseCreation
+from django.test import utils as django_test_utils
 from django.test.runner import (
     DiscoverRunner,
     ParallelTestSuite,
     RemoteTestResult,
     RemoteTestRunner,
+    partition_suite_by_case,
 )
 
 from .email_backend import SYNTHETIC_EMAIL_BACKEND, reset_capture_mailbox
@@ -18,9 +25,88 @@ from .parallel_failures import ExcInfo, picklable_exc_info
 from .reference_data import load_reviewed_reference_data
 from .runtime import TestRuntime, TestRuntimeSafetyError
 
+TEMPLATE_CACHE_ENV = "DTC_TEST_DB_TEMPLATE_CACHE"
+
+
+def shard_for_test_id(test_id: str, shard_count: int) -> int:
+    """Return the deterministic 1-based shard index for ``test_id``."""
+
+    digest = hashlib.sha256(test_id.encode("utf-8")).hexdigest()
+    return (int(digest, 16) % shard_count) + 1
+
+
+def read_shard_env() -> tuple[int, int] | None:
+    """Parse ``TEST_SHARD_INDEX`` / ``TEST_SHARD_COUNT`` from ``os.environ``.
+
+    Returns ``(index, count)`` when sharding is active (``count > 1``), or
+    ``None`` when unset or ``<= 1``.  Invalid values raise ``ValueError`` so a
+    misconfigured workflow fails closed rather than silently dropping tests.
+    """
+
+    raw_count = os.environ.get("TEST_SHARD_COUNT", "").strip()
+    if not raw_count:
+        return None
+    count = int(raw_count)
+    if count <= 1:
+        return None
+    raw_index = os.environ.get("TEST_SHARD_INDEX", "").strip()
+    if not raw_index:
+        raise ValueError(
+            "TEST_SHARD_COUNT is set but TEST_SHARD_INDEX is missing; "
+            "set both (1-based index) or neither."
+        )
+    index = int(raw_index)
+    if not 1 <= index <= count:
+        raise ValueError(
+            f"TEST_SHARD_INDEX={index} out of range for "
+            f"TEST_SHARD_COUNT={count} (expected 1..{count})."
+        )
+    return index, count
+
+
+def _is_valid_template_sqlite(path: Path) -> bool:
+    if not path.is_file() or path.stat().st_size == 0:
+        return False
+    try:
+        with sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True) as conn:
+            applied = conn.execute("SELECT COUNT(*) FROM django_migrations").fetchone()
+            events = conn.execute("SELECT COUNT(*) FROM events_event").fetchone()
+            return bool(applied and applied[0] > 0 and events and events[0] > 0)
+    except sqlite3.Error:
+        return False
+
+
+def _sqlite_backup_copy(source: Path, destination: Path) -> None:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(source.as_posix()) as src_conn:
+        with sqlite3.connect(destination.as_posix()) as dst_conn:
+            src_conn.backup(dst_conn)
+
+
+def _save_template_atomic(source: Path, template_path: Path) -> None:
+    template_path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        dir=template_path.parent.as_posix(),
+        prefix=f".{template_path.name}.",
+    )
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    try:
+        _sqlite_backup_copy(source, tmp_path)
+        os.replace(tmp_path, template_path)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
 
 class IsolatedSQLiteCreation(DatabaseCreation):
-    def create_test_db(self, *args: Any, **kwargs: Any) -> Any:
+    def create_test_db(
+        self,
+        verbosity: int = 1,
+        autoclobber: bool = False,
+        serialize: bool = True,
+        keepdb: bool = False,
+    ) -> str:
         """Build the test database and fill it before anything copies it.
 
         ``django.test.utils.setup_databases`` clones this database once per
@@ -28,11 +114,52 @@ class IsolatedSQLiteCreation(DatabaseCreation):
         the moment this method returns.  Reviewed reference content therefore
         has to be in the database by then: loaded any later it exists only in
         the database no worker ever connects to.
+
+        When ``DTC_TEST_DB_TEMPLATE_CACHE`` points to a valid cached template
+        SQLite file (keyed on all migration and reference-data digests in CI),
+        we restore directly into this run's owned isolated worker DB path in
+        milliseconds instead of rerunning every migration and JSON fixture load
+        from scratch, while preserving complete per-run and per-worker file
+        isolation.
         """
 
-        name = super().create_test_db(*args, **kwargs)
+        raw_template = os.environ.get(TEMPLATE_CACHE_ENV, "").strip()
+        template_path = Path(raw_template) if raw_template else None
+
+        if template_path is not None and _is_valid_template_sqlite(template_path):
+            test_database_name = str(self._get_test_db_name())  # type: ignore[attr-defined]
+            if verbosity >= 1:
+                print(f"Restoring isolated test database from cached template {template_path}...")
+            self.connection.close()
+            self.connection.settings_dict["NAME"] = test_database_name
+            target_path = Path(test_database_name)
+            target_path.unlink(missing_ok=True)
+            _sqlite_backup_copy(template_path, target_path)
+            self.connection.ensure_connection()
+            if serialize:
+                self.connection._test_serialized_contents = (  # type: ignore[attr-defined]
+                    self.serialize_db_to_string()
+                )
+            return test_database_name
+
+        # Pass serialize=False to super() so reference data is included before
+        # any serialized_rollback snapshot is captured below.
+        name = super().create_test_db(
+            verbosity=verbosity,
+            autoclobber=autoclobber,
+            serialize=False,
+            keepdb=keepdb,
+        )
         load_reviewed_reference_data()
-        return name
+        if serialize:
+            self.connection._test_serialized_contents = (  # type: ignore[attr-defined]
+                self.serialize_db_to_string()
+            )
+        if template_path is not None:
+            self.connection.close()
+            _save_template_atomic(Path(str(name)), template_path)
+            self.connection.ensure_connection()
+        return str(name)
 
     def get_test_db_clone_settings(self, suffix: str) -> dict[str, Any]:
         runtime: TestRuntime = settings.TEST_RUNTIME
@@ -79,10 +206,39 @@ class ResilientParallelTestSuite(ParallelTestSuite):
 
 
 class IsolatedDiscoverRunner(DiscoverRunner):
-    """Django runner with owned SQLite clones and default external-network denial."""
+    """Django runner with owned SQLite clones, sharding, and external-network denial."""
 
     parallel_test_suite = ResilientParallelTestSuite
     _network_guard: NetworkGuard | None = None
+
+    def build_suite(self, test_labels: Any = None, **kwargs: Any) -> Any:
+        suite = super().build_suite(test_labels=test_labels, **kwargs)
+        shard = read_shard_env()
+        if shard is None:
+            return suite
+        index, count = shard
+        all_cases = list(django_test_utils.iter_test_cases(suite))  # type: ignore[attr-defined]
+        kept_cases = [test for test in all_cases if shard_for_test_id(test.id(), count) == index]
+        self.log(
+            f"Test sharding active: shard {index}/{count} selected "
+            f"{len(kept_cases)} of {len(all_cases)} test(s).",
+            level=1,
+        )
+        kept: Any = self.test_suite(kept_cases)
+        if self.parallel > 1:
+            subsuites = partition_suite_by_case(kept)
+            processes = min(self.parallel, len(subsuites))
+            self.parallel = processes
+            if processes > 1:
+                parallel_cls: Any = self.parallel_test_suite
+                kept = parallel_cls(
+                    subsuites,
+                    processes,
+                    self.failfast,
+                    self.debug_mode,
+                    self.buffer,
+                )
+        return kept
 
     def setup_test_environment(self, **kwargs: Any) -> None:
         self._validate_connections()
@@ -111,11 +267,6 @@ class IsolatedDiscoverRunner(DiscoverRunner):
         self._validate_connections()
         for connection in connections.all():
             connection.creation.__class__ = IsolatedSQLiteCreation
-        # ``IsolatedSQLiteCreation.create_test_db`` loads the reviewed reference
-        # content, so every worker clone and the ``serialized_rollback`` snapshot
-        # are taken from a database that already holds it.  A run whose selected
-        # tests need no database never gets here at all: Django reports
-        # "Skipping setup of unused database(s)" and builds nothing.
         return super().setup_databases(**kwargs)
 
     @staticmethod

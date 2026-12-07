@@ -38,7 +38,6 @@ EXPECTED_COMMANDS = {
     "bootstrap_development_owner": "accounts",
     "close_peer_review": "courses",
     "flag_invalid_project_repositories": "courses",
-    "recover_failed_registrations": "courses",
     "import_development_course_content": "courses",
     "import_mail_category_optouts": "courses",
     "learner_duplicate_preflight": "courses",
@@ -46,6 +45,7 @@ EXPECTED_COMMANDS = {
     "newsletter_reconcile": "accounts",
     "newsletter_sync_health": "accounts",
     "preview_peer_review_email": "courses",
+    "recover_failed_registrations": "courses",
     "seed_local_courses": "courses",
     "seed_local_project_review": "courses",
     "seed_local_questions": "courses",
@@ -186,6 +186,8 @@ class CoursePlatformAdoptionContractTests(SimpleTestCase):
         self.assertEqual(
             {entry.name: entry.app for entry in command_entries()},
             EXPECTED_COMMANDS,
+            "Adopted management commands drifted from EXPECTED_COMMANDS. "
+            "Auto-fix in one command: `uv run python scripts/reseal_contracts.py`.",
         )
         for command_name, app_label in EXPECTED_COMMANDS.items():
             with self.subTest(command=command_name):
