@@ -247,7 +247,7 @@ class NewVisitorTests(RegistrationFlowBase):
 
 
 class MemberTests(RegistrationFlowBase):
-    def test_complete_profile_with_a_decision_registers_in_one_click(self):
+    def test_complete_profile_with_a_decision_registers_and_requires_email_confirmation(self):
         account = self.member(newsletter_subscribed=True)
         self.client.force_login(account)
         page = self.client.get(self.page).content.decode()
@@ -260,12 +260,27 @@ class MemberTests(RegistrationFlowBase):
             response = self.client.post(self.action, {"page": self.page})
         self.assertRedirects(response, f"{self.page}#register", fetch_redirect_response=False)
         registration = CourseRegistration.objects.get()
-        self.assertTrue(registration.email_confirmed)
+        self.assertEqual(registration.user, account)
+        self.assertFalse(registration.email_confirmed)
+        self.assertTrue(registration.email_confirmation_token)
         self.assertFalse(registration.accepted_newsletter)
         account.refresh_from_db()
         self.assertTrue(account.newsletter_subscribed)
-        self.assertTrue(EmailDelivery.objects.filter(template_key="course-registered").exists())
-        self.assertIn("You&#x27;re registered for", self.client.get(self.page).content.decode())
+        self.assertTrue(
+            EmailDelivery.objects.filter(template_key="course-registration-confirmation").exists()
+        )
+        pending_page = self.client.get(self.page).content.decode()
+        self.assertIn("Check your inbox to finish registering", pending_page)
+
+        confirm = self.client.get(
+            reverse("registration_confirm", args=[registration.email_confirmation_token])
+        )
+        self.assertEqual(confirm.status_code, 200)
+        registration.refresh_from_db()
+        self.assertTrue(registration.email_confirmed)
+        done_page = self.client.get(self.page).content.decode()
+        self.assertIn("You are already registered", done_page)
+        self.assertIn("Go to the course", done_page)
 
     def test_an_unsubscribed_member_is_not_asked_and_stays_unsubscribed(self):
         account = self.member(
@@ -278,7 +293,7 @@ class MemberTests(RegistrationFlowBase):
         self.assertFalse(account.newsletter_subscribed)
         self.assertEqual(CourseRegistration.objects.count(), 1)
 
-    def test_an_undecided_member_ticking_the_box_gets_a_confirmation_not_a_subscription(self):
+    def test_an_undecided_member_ticking_the_box_confirms_newsletter_via_registration_email(self):
         account = self.member()
         # A social-style account: no usable password, so no earlier click.
         account.set_unusable_password()
@@ -288,10 +303,22 @@ class MemberTests(RegistrationFlowBase):
         with self.captureOnCommitCallbacks(execute=True):
             self.client.post(self.action, {"page": self.page, "accepted_newsletter": "on"})
         account.refresh_from_db()
+        registration = CourseRegistration.objects.get()
+        self.assertFalse(registration.email_confirmed)
         self.assertFalse(account.newsletter_subscribed)
-        self.assertIsNotNone(account.newsletter_confirmation_sent_at)
-        self.assertTrue(EmailDelivery.objects.filter(template_key="newsletter-confirm").exists())
-        self.assertTrue(CourseRegistration.objects.get().accepted_newsletter)
+        self.assertTrue(registration.accepted_newsletter)
+        self.assertTrue(
+            EmailDelivery.objects.filter(template_key="course-registration-confirmation").exists()
+        )
+        with self.captureOnCommitCallbacks(execute=True):
+            self.client.get(
+                reverse("registration_confirm", args=[registration.email_confirmation_token])
+            )
+        account.refresh_from_db()
+        registration.refresh_from_db()
+        self.assertTrue(registration.email_confirmed)
+        self.assertTrue(account.newsletter_subscribed)
+        self.assertEqual(account.newsletter_consent_source, "course registration")
 
     def test_missing_fields_are_asked_inline_and_written_back(self):
         account = self.member(newsletter_subscribed=True)
@@ -357,3 +384,148 @@ class RedirectTests(RegistrationFlowBase):
         response = self.client.get(reverse("registration_campaign", args=[orphan.slug]))
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'id="register"')
+
+
+class OAuthFirstRegistrationTests(RegistrationFlowBase):
+    def _mock_providers(self, next_url):
+        return [
+            {
+                "id": "google",
+                "name": "Google",
+                "login_url": f"/accounts/google/login/?next={next_url}",
+            },
+            {
+                "id": "github",
+                "name": "GitHub",
+                "login_url": f"/accounts/github/login/?next={next_url}",
+            },
+            {
+                "id": "slack",
+                "name": "Slack",
+                "login_url": f"/accounts/slack/login/?next={next_url}",
+            },
+        ]
+
+    def test_new_visitor_shows_providers_first_and_collapses_email_form_by_default(self):
+        with patch(
+            "accounts.views.login.get_available_providers", side_effect=self._mock_providers
+        ):
+            page = self.client.get(self.page).content.decode()
+        self.assertIn("data-registration-providers=", page)
+        self.assertIn("data-registration-email-fold", page)
+        self.assertNotIn("data-registration-email-fold\n    open", page)
+        self.assertIn("Or register with email", page)
+        self.assertNotIn("csrfmiddlewaretoken", page)
+        # Social providers appear before the collapsed email form.
+        self.assertLess(
+            page.index("data-registration-providers="),
+            page.index("data-registration-email-fold"),
+        )
+
+    def test_email_fold_opens_automatically_on_validation_errors(self):
+        payload = self.new_visitor_payload()
+        payload.pop("country")
+        self.client.post(self.action, payload)
+        with patch(
+            "accounts.views.login.get_available_providers", side_effect=self._mock_providers
+        ):
+            page = self.client.get(self.page).content.decode()
+        self.assertIn("data-registration-email-fold", page)
+        self.assertIn("open", page.split("data-registration-email-fold", 1)[1].split(">", 1)[0])
+        self.assertIn("This field is required.", page)
+
+    def test_providers_fragment_returns_register_anchor_in_next(self):
+        captured = []
+
+        def _capture(safe_next):
+            captured.append(safe_next)
+            return self._mock_providers(safe_next)
+
+        with patch("accounts.views.login.get_available_providers", side_effect=_capture):
+            response = self.client.get(
+                reverse("registration_providers_fragment", args=[self.campaign.slug])
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(captured, [f"{self.page}#register"])
+        self.assertContains(response, "Continue with Google")
+        self.assertContains(response, "Continue with GitHub")
+        self.assertContains(response, "Continue with Slack")
+
+    def test_new_oauth_user_skips_welcome_and_prefills_course_registration_form(self):
+        from django.contrib.messages.middleware import MessageMiddleware
+        from django.contrib.sessions.middleware import SessionMiddleware
+        from django.http import HttpResponse
+        from django.test import RequestFactory
+
+        from accounts.auth import AccountAdapter
+
+        oauth_user = User.objects.create_user(
+            username="oauth-jane",
+            email="jane.oauth@gmail.com",
+            first_name="Jane",
+            last_name="OAuth",
+        )
+        oauth_user.set_unusable_password()
+        oauth_user.save()
+        EmailAddress.objects.create(
+            user=oauth_user, email="jane.oauth@gmail.com", verified=True, primary=True
+        )
+
+        # post_login with signup=True and #register anchor goes straight back to #register.
+        req = RequestFactory().get("/accounts/google/login/callback/")
+        SessionMiddleware(HttpResponse).process_request(req)
+        MessageMiddleware(HttpResponse).process_request(req)
+        req.session.save()
+        req.user = oauth_user
+        redirect_response = AccountAdapter(req).post_login(
+            req,
+            oauth_user,
+            email_verification="none",
+            signal_kwargs=None,
+            email=None,
+            signup=True,
+            redirect_url=f"{self.page}#register",
+        )
+        self.assertEqual(redirect_response["Location"], f"{self.page}#register")
+
+        # On the course page, email and name are prefilled; user fills country/role once.
+        self.client.force_login(oauth_user)
+        page = self.client.get(self.page).content.decode()
+        self.assertIn('data-registration-state="member"', page)
+        self.assertIn("jane.oauth@gmail.com", page)
+        self.assertIn('value="Jane OAuth"', page)
+
+        with self.captureOnCommitCallbacks(execute=True):
+            post_resp = self.client.post(
+                self.action,
+                {
+                    "page": self.page,
+                    "name": "Jane OAuth",
+                    "country": "Germany",
+                    "role": CourseRegistration.Role.DATA_ENGINEER,
+                    "accepted_newsletter": "on",
+                },
+            )
+        self.assertRedirects(post_resp, f"{self.page}#register", fetch_redirect_response=False)
+        registration = CourseRegistration.objects.get()
+        self.assertEqual(registration.user, oauth_user)
+        self.assertEqual(registration.email_normalized, "jane.oauth@gmail.com")
+        self.assertEqual(registration.name, "Jane OAuth")
+        self.assertEqual(registration.country, "Germany")
+        self.assertFalse(registration.email_confirmed)
+        self.assertTrue(registration.email_confirmation_token)
+        self.assertTrue(
+            EmailDelivery.objects.filter(
+                template_key="course-registration-confirmation",
+                recipient_email="jane.oauth@gmail.com",
+            ).exists()
+        )
+        # Clicking the confirmation email link confirms the registration.
+        with self.captureOnCommitCallbacks(execute=True):
+            confirm_resp = self.client.get(
+                reverse("registration_confirm", args=[registration.email_confirmation_token])
+            )
+        self.assertEqual(confirm_resp.status_code, 200)
+        registration.refresh_from_db()
+        self.assertTrue(registration.email_confirmed)
+        self.assertEqual(registration.user, oauth_user)

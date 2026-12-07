@@ -17,6 +17,13 @@
   {% csrf_token %}
   <input type="hidden" name="page" value="{{ registration_page_path }}">
   {% accessibility_error_summary form %}
+  <div class="registration-identity" data-registration-identity>
+    <p class="registration-fineprint">
+      {% if registration_requires_approval %}Applying{% else %}Registering{% endif %} as
+      {% if profile_identity.name and not profile_review %}<strong>{{ profile_identity.name }}</strong>, {% endif %}<strong id="{{ form.email.id_for_label }}" tabindex="-1">{{ profile_identity.email }}</strong>.
+      Not you? <a href="{{ registration_logout_url }}">Log out</a>
+    </p>
+  </div>
   {% if profile_review %}
     {% if profile_missing_fields %}
       <div class="registration-about" data-registration-missing>
@@ -76,10 +83,8 @@
   {% if form.accepted_nebius_sharing %}
     {% include "courses/_registration_consent.html" with field=form.accepted_nebius_sharing %}
   {% endif %}
-  <p class="registration-fineprint" data-registration-identity>
-    {% if registration_requires_approval %}Applying{% else %}Registering{% endif %} as
-    {% if profile_identity.name and not profile_review %}{{ profile_identity.name }}, {% endif %}<span id="{{ form.email.id_for_label }}" tabindex="-1">{{ profile_identity.email }}</span>.
-    Not you? <a href="{{ registration_logout_url }}">Log out</a>
+  <p class="registration-fineprint">
+    We will email a confirmation link to {{ profile_identity.email }} after you submit.
   </p>
   <div class="registration-actions">
     <button

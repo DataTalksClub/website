@@ -477,6 +477,7 @@
         display: grid;
         gap: var(--space-3);
         max-width: 24rem;
+        width: 100%;
       }
 
       .registration-provider-choices .provider-choice {
@@ -488,6 +489,27 @@
         flex: none;
         height: 1.25rem;
         width: 1.25rem;
+      }
+
+      .registration-email-fold {
+        border-top: var(--seam);
+        padding-top: var(--space-3);
+      }
+
+      .registration-email-fold-body {
+        padding-top: var(--space-4);
+      }
+
+      .registration-identity {
+        background: var(--sand);
+        border: var(--border-soft);
+        border-radius: var(--radius-control);
+        padding: var(--space-3) var(--space-4);
+      }
+
+      .registration-identity .registration-fineprint {
+        color: var(--ink);
+        margin: 0;
       }
 
       .registration-handoff {
@@ -513,10 +535,14 @@
       }
 
       @media (max-width: 47.99rem) {
-        /* Reshape on a phone: the panel gives up its inset and both the login
-           link and the submit button take the full width. */
+        /* Reshape on a phone: the panel gives up its inset and both the
+           provider stack and submit button take the full width. */
         .registration-panel {
           padding: var(--space-4);
+        }
+
+        .registration-provider-choices {
+          max-width: none;
         }
 
         .registration-actions .cta {

@@ -175,10 +175,9 @@ def save_member_registration(form, request=None):
     """Save a signed-in member's valid form; return ``(registration, created)``.
 
     A repeat submit (double click, back button) finds the registration the
-    first one made and returns it, never an error.
+    first one made and returns it, never an error. Every registration stays
+    unconfirmed until its confirmation email link is clicked (t4344u).
     """
-
-    from accounts.services.email_verification import is_account_email_verified
 
     user = form.user
     previous = existing_registration(form.campaign, user=user)
@@ -187,12 +186,7 @@ def save_member_registration(form, request=None):
     try:
         with transaction.atomic():
             registration = form.save()
-            confirmed = is_account_email_verified(user, registration.email_normalized)
-            after_registration_created(registration, confirmed=confirmed)
-            if registration.accepted_newsletter and confirmed:
-                # An unverified address confirms the box with the
-                # registration's own link (``confirm_registration_newsletter``).
-                _member_newsletter_opt_in(user)
+            after_registration_created(registration, confirmed=False)
     except IntegrityError:
         return existing_registration(form.campaign, user=user), False
     record_submitted(registration, request=request, user=user)
@@ -208,8 +202,6 @@ def save_registration_form(form):
     still raise.
     """
 
-    from accounts.services.email_verification import is_account_email_verified
-
     if not form.is_valid():
         return None
     try:
@@ -223,13 +215,7 @@ def save_registration_form(form):
             raise
         form.add_error("email", "You have already registered for this course.")
         return None
-    user = getattr(form, "user", None)
-    confirmed = bool(
-        user is not None
-        and getattr(user, "is_authenticated", False)
-        and is_account_email_verified(user, registration.email_normalized)
-    )
-    after_registration_created(registration, confirmed=confirmed)
+    after_registration_created(registration, confirmed=False)
     return registration
 
 

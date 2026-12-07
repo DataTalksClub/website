@@ -1,56 +1,107 @@
 {% load accessibility %}
 {% comment %}
-  A new visitor's one form (owner decision 2026-12-06): an account and the
-  registration -- or the application -- in one go.  Google/GitHub/Slack sign
-  the person in and bring them back here; the email form asks the profile
-  the account starts with, the course's questions and the newsletter box,
-  then emails a link whose confirm button finishes everything.
+  A new visitor's registration block (t4344u): Google/GitHub/Slack sign-in is
+  the primary action at the top; after OAuth the learner returns directly to
+  #register with email and name prefilled.  Email-only registration stays
+  available as a secondary collapsed section (auto-expanded when validation
+  errors are present, or shown directly when no social providers are enabled).
 
   No CSRF token on purpose: this render must stay in the anonymous page cache,
   and the submit only stores a pending row and emails the typed address
   (`courses.views.registration_panel`).
 {% endcomment %}
+{% if registration_has_providers %}
+  <p class="registration-note">
+    Sign in with Google, GitHub or Slack to prefill your registration.
+  </p>
+  <div data-registration-providers="{% url 'registration_providers_fragment' campaign.slug %}">
+    <div class="registration-provider-choices">
+      <a class="cta cta-secondary interactive-lift provider-choice" href="{{ registration_login_url }}">
+        Continue with Google, GitHub or Slack
+      </a>
+    </div>
+  </div>
+  <details
+    class="row-fold registration-email-fold"
+    data-registration-email-fold
+    {% if form.errors %}open{% endif %}
+  >
+    <summary class="row-fold-summary">
+      <span class="row-fold-open">Or register with email</span>
+      <span class="row-fold-close">Hide email form</span>
+      <span class="row-fold-marker" aria-hidden="true"></span>
+    </summary>
+    <div class="registration-email-fold-body">
+      <form method="post" action="{{ registration_action }}" class="registration-form" data-registration-form>
+        <input type="hidden" name="page" value="{{ registration_page_path }}">
+        {% accessibility_error_summary form %}
+        <p class="registration-fineprint">
+          Fields marked <span class="a11y-required" aria-hidden="true">*</span> are required.
+        </p>
+        {% for field in form %}
+          {% if field.name != "accepted_newsletter" and field.name != "accepted_nebius_sharing" %}
+            {% if field.field.widget.input_type == 'checkbox' %}
+              {% include "courses/_registration_consent.html" %}
+            {% else %}
+              {% include "courses/_registration_field.html" %}
+            {% endif %}
+          {% endif %}
+        {% endfor %}
+        {% if form.accepted_nebius_sharing %}
+          {% include "courses/_registration_consent.html" with field=form.accepted_nebius_sharing %}
+        {% endif %}
+        {% include "courses/_registration_consent.html" with field=form.accepted_newsletter %}
+        <p class="registration-fineprint">
+          We email you a link to confirm your address; your
+          {% if registration_requires_approval %}application{% else %}registration{% endif %}
+          is complete when you click it. By registering you get a free DataTalks.Club account.
+        </p>
+        <div class="registration-actions">
+          <button
+            class="cta cta-primary registration-submit-button interactive-lift"
+            type="submit"
+            data-busy-label="Sending…"
+            data-registration-submit
+          >{% if registration_requires_approval %}Send application{% else %}Register{% endif %}</button>
+        </div>
+      </form>
+    </div>
+  </details>
+{% else %}
+  <form method="post" action="{{ registration_action }}" class="registration-form" data-registration-form>
+    <input type="hidden" name="page" value="{{ registration_page_path }}">
+    {% accessibility_error_summary form %}
+    <p class="registration-fineprint">
+      Fields marked <span class="a11y-required" aria-hidden="true">*</span> are required.
+    </p>
+    {% for field in form %}
+      {% if field.name != "accepted_newsletter" and field.name != "accepted_nebius_sharing" %}
+        {% if field.field.widget.input_type == 'checkbox' %}
+          {% include "courses/_registration_consent.html" %}
+        {% else %}
+          {% include "courses/_registration_field.html" %}
+        {% endif %}
+      {% endif %}
+    {% endfor %}
+    {% if form.accepted_nebius_sharing %}
+      {% include "courses/_registration_consent.html" with field=form.accepted_nebius_sharing %}
+    {% endif %}
+    {% include "courses/_registration_consent.html" with field=form.accepted_newsletter %}
+    <p class="registration-fineprint">
+      We email you a link to confirm your address; your
+      {% if registration_requires_approval %}application{% else %}registration{% endif %}
+      is complete when you click it. By registering you get a free DataTalks.Club account.
+    </p>
+    <div class="registration-actions">
+      <button
+        class="cta cta-primary registration-submit-button interactive-lift"
+        type="submit"
+        data-busy-label="Sending…"
+        data-registration-submit
+      >{% if registration_requires_approval %}Send application{% else %}Register{% endif %}</button>
+    </div>
+  </form>
+{% endif %}
 <p class="registration-fineprint">
   Already have an account? <a href="{{ registration_login_url }}">Sign in</a>
 </p>
-{% if registration_has_providers %}
-  <div data-registration-providers="{% url 'registration_providers_fragment' campaign.slug %}">
-    <p class="registration-fineprint">
-      <a href="{{ registration_login_url }}">Continue with Google, GitHub or Slack</a>
-    </p>
-  </div>
-  <p class="registration-divider">or with your email</p>
-{% endif %}
-<form method="post" action="{{ registration_action }}" class="registration-form" data-registration-form>
-  <input type="hidden" name="page" value="{{ registration_page_path }}">
-  {% accessibility_error_summary form %}
-  <p class="registration-fineprint">
-    Fields marked <span class="a11y-required" aria-hidden="true">*</span> are required.
-  </p>
-  {% for field in form %}
-    {% if field.name != "accepted_newsletter" and field.name != "accepted_nebius_sharing" %}
-      {% if field.field.widget.input_type == 'checkbox' %}
-        {% include "courses/_registration_consent.html" %}
-      {% else %}
-        {% include "courses/_registration_field.html" %}
-      {% endif %}
-    {% endif %}
-  {% endfor %}
-  {% if form.accepted_nebius_sharing %}
-    {% include "courses/_registration_consent.html" with field=form.accepted_nebius_sharing %}
-  {% endif %}
-  {% include "courses/_registration_consent.html" with field=form.accepted_newsletter %}
-  <p class="registration-fineprint">
-    We email you a link to confirm your address; your
-    {% if registration_requires_approval %}application{% else %}registration{% endif %}
-    is complete when you click it. By registering you get a free DataTalks.Club account.
-  </p>
-  <div class="registration-actions">
-    <button
-      class="cta cta-primary registration-submit-button interactive-lift"
-      type="submit"
-      data-busy-label="Sending…"
-      data-registration-submit
-    >{% if registration_requires_approval %}Send application{% else %}Register{% endif %}</button>
-  </div>
-</form>

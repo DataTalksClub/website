@@ -6,7 +6,7 @@ import threading
 from collections.abc import Iterable
 from functools import wraps
 from typing import Any, NoReturn
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 import requests
 from allauth.account.adapter import DefaultAccountAdapter
@@ -617,8 +617,13 @@ class AccountAdapter(DefaultAccountAdapter):
 
             target = get_login_redirect_url(request, redirect_url, signup=True)
             # The event card's pop-up sign-in must land on the page that
-            # closes the pop-up; the profile step waits for registration.
-            if not target.startswith(reverse("login_popup_done")):
+            # closes the pop-up, and course registration (#register) asks for
+            # the missing profile fields inline so the learner fills one form
+            # once instead of detouring through /accounts/welcome/.
+            if (
+                not target.startswith(reverse("login_popup_done"))
+                and urlsplit(target).fragment != "register"
+            ):
                 redirect_url = (
                     f"{reverse('account_welcome')}?{urlencode({'next': target, 'onboarding': '1'})}"
                 )

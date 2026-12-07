@@ -354,7 +354,7 @@ class PostSignupOnboardingTests(TestCase):
 
 
 class VerifiedEmailRegistrationTests(LearnerProfileGateTestBase):
-    def test_a_verified_account_email_confirms_the_registration_at_once(self):
+    def test_a_verified_account_email_still_requires_registration_confirmation(self):
         self.give_profile()
         EmailAddress.objects.create(
             user=self.user, email=self.user.email, verified=True, primary=True
@@ -366,16 +366,21 @@ class VerifiedEmailRegistrationTests(LearnerProfileGateTestBase):
             )
 
         registration = CourseRegistration.objects.get()
-        self.assertTrue(registration.email_confirmed)
-        self.assertEqual(registration.email_confirmation_token or "", "")
-        # No double-opt-in email; one "you're registered" email instead.
+        self.assertFalse(registration.email_confirmed)
+        self.assertTrue(registration.email_confirmation_token)
         self.assertEqual(
             list(EmailDelivery.objects.values_list("template_key", flat=True)),
-            ["course-registered"],
+            ["course-registration-confirmation"],
         )
-        self.assertNotContains(response, "Check your inbox to finish registering")
+        self.assertContains(response, "Check your inbox to finish registering")
         self.assertNotContains(response, "One last step: verify your email")
-        self.assertContains(response, "registered for")
+
+        confirm = self.client.get(
+            reverse("registration_confirm", args=[registration.email_confirmation_token])
+        )
+        self.assertEqual(confirm.status_code, 200)
+        registration.refresh_from_db()
+        self.assertTrue(registration.email_confirmed)
 
     def test_an_unverified_account_email_keeps_the_double_opt_in(self):
         self.give_profile()
@@ -479,4 +484,11 @@ class RegistrationQuestionTests(LearnerProfileGateTestBase):
         self.assertEqual(registration.experience, "5 years of backend work")
         self.assertTrue(registration.prereq_python)
         self.assertEqual(registration.company_name, "Acme Data")
-        self.assertContains(response, "Application received")
+        self.assertFalse(registration.email_confirmed)
+        self.assertContains(response, "Check your inbox to finish registering")
+
+        self.client.get(
+            reverse("registration_confirm", args=[registration.email_confirmation_token])
+        )
+        confirmed_page = self.client.get(self.campaign_url(mediagen))
+        self.assertContains(confirmed_page, "Application received")

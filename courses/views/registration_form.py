@@ -11,9 +11,7 @@ from courses.views.registration_profile import (
     update_user_profile_from_registration,
 )
 
-ACCEPTED_NEWSLETTER_WIDGET = forms.CheckboxInput(
-    attrs={"class": "h-4 w-4"}
-)
+ACCEPTED_NEWSLETTER_WIDGET = forms.CheckboxInput(attrs={"class": "h-4 w-4"})
 EMAIL_WIDGET = forms.EmailInput(attrs={"class": "form-control"})
 NAME_WIDGET = forms.TextInput(attrs={"class": "form-control"})
 COMPANY_NAME_WIDGET = forms.TextInput(
@@ -188,9 +186,7 @@ def missing_profile_field_names(user):
         "country": "country",
         "registration_role": "role",
     }
-    return tuple(
-        form_names[name] for name in missing_required_fields(learner_profile_for(user))
-    )
+    return tuple(form_names[name] for name in missing_required_fields(learner_profile_for(user)))
 
 
 def authenticated_registration_identity(user):
@@ -243,6 +239,10 @@ def configure_authenticated_registration_user(form, user):
         for field_name in reviewed:
             form.fields[field_name].required = True
             form.fields[field_name].initial = initial.get(field_name) or ""
+        if "name" in form.fields:
+            form.fields["name"].label = "Full name"
+            form.fields["name"].help_text = "As it should appear on your certificate."
+            form.fields["name"].widget.attrs["autocomplete"] = "name"
     pop_unasked_questions(form)
 
 
@@ -338,10 +338,7 @@ def save_registration_user_profile(user, registration, *, confirmed=False):
 
 class CourseRegistrationForm(forms.ModelForm):
     accepted_newsletter = forms.BooleanField(
-        label=(
-            "I agree to be added to the DataTalks.Club newsletter and "
-            "receive course updates."
-        ),
+        label=("I agree to be added to the DataTalks.Club newsletter and receive course updates."),
         required=True,
         widget=ACCEPTED_NEWSLETTER_WIDGET,
     )
@@ -349,10 +346,7 @@ class CourseRegistrationForm(forms.ModelForm):
         label="Experience",
         required=False,
         widget=EXPERIENCE_WIDGET,
-        help_text=(
-            "Your background: years of experience, relevant projects, "
-            "tools you use."
-        ),
+        help_text=("Your background: years of experience, relevant projects, tools you use."),
     )
     motivation = forms.CharField(
         label="Why do you want to join?",
@@ -411,9 +405,7 @@ class CourseRegistrationForm(forms.ModelForm):
         label="Which part of Ukraine do you live in?",
         required=False,
         choices=UKRAINE_REGION_CHOICES,
-        widget=forms.Select(
-            attrs={"class": "form-control", "data-ukraine-region-input": ""}
-        ),
+        widget=forms.Select(attrs={"class": "form-control", "data-ukraine-region-input": ""}),
     )
 
     class Meta:
@@ -469,9 +461,7 @@ class CourseRegistrationForm(forms.ModelForm):
 
         email_normalized = normalized_registration_email(email)
         if registration_email_taken(self.campaign, email_normalized):
-            raise forms.ValidationError(
-                "You have already registered for this course."
-            )
+            raise forms.ValidationError("You have already registered for this course.")
         if has_authenticated_registration_user(self.user):
             # The account's own address: never re-checked for typos or MX.
             return email_normalized
@@ -486,8 +476,7 @@ class CourseRegistrationForm(forms.ModelForm):
         mx_result = email_domain_has_mx(email_normalized)
         if mx_result is False:
             raise forms.ValidationError(
-                "That email domain does not accept mail. "
-                "Please check the address."
+                "That email domain does not accept mail. Please check the address."
             )
         return email_normalized
 
@@ -562,9 +551,7 @@ class CourseRegistrationForm(forms.ModelForm):
                 registration.email = raw_email
         if commit:
             registration.save()
-            save_registration_user_profile(
-                self.user, registration, confirmed=self.profile_review
-            )
+            save_registration_user_profile(self.user, registration, confirmed=self.profile_review)
         return registration
 
 

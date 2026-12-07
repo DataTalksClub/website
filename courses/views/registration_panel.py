@@ -360,14 +360,17 @@ def registration_panel_context(request, campaign, *, page_path: str) -> dict:
         "profile_review": review,
         "profile_missing_fields": [field for field in review_fields if field.name in missing],
         "profile_confirm_fields": [field for field in review_fields if field.name not in missing],
-        "registration_login_url": f"{reverse('login')}?next={quote(page_path)}",
-        "registration_logout_url": f"{reverse('account_logout')}?next={quote(page_path)}",
+        "registration_login_url": f"{reverse('login')}?next={quote(f'{page_path}#register')}",
+        "registration_logout_url": (
+            f"{reverse('account_logout')}?next={quote(f'{page_path}#register')}"
+        ),
         "registration_start_course_url": _start_course_url(campaign),
         "registration_start_date": (
             campaign.current_course.start_date if campaign.current_course_id else None
         ),
         "registration_also_open": also_open,
-        "registration_has_providers": panel.state == "new_visitor" and bool(_providers(page_path)),
+        "registration_has_providers": panel.state == "new_visitor"
+        and bool(_providers(f"{page_path}#register")),
         # The country combobox's option list (forms/_country_combobox.html).
         "country_options": ordered_countries(),
         "registration_signed_in_elsewhere": bool(

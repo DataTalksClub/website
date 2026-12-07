@@ -204,7 +204,7 @@ def registration_providers_fragment_view(request: HttpRequest, campaign_slug: st
     from accounts.views.login import get_available_providers
 
     campaign = _active_registration_campaign(campaign_slug)
-    page_path = registration_page_path(campaign)
+    page_path = f"{registration_page_path(campaign)}#register"
     try:
         providers = list(get_available_providers(page_path))
     except Exception:  # A provider misconfiguration must not break the page.

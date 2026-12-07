@@ -50,7 +50,7 @@ class RegistrationConfirmationVerifyEmailMailTests(RegistrationCampaignBase):
         address = EmailAddress.objects.get(user=user, email__iexact=user.email)
         self.assertFalse(address.verified)
 
-    def test_registering_with_an_already_verified_account_queues_nothing(self):
+    def test_verified_account_still_sends_confirmation_without_account_verify_prompt(self):
         user = self.create_signed_user()
         EmailAddress.objects.create(user=user, email=user.email, verified=True, primary=True)
         self.client.force_login(user)
@@ -58,15 +58,12 @@ class RegistrationConfirmationVerifyEmailMailTests(RegistrationCampaignBase):
         with self.captureOnCommitCallbacks(execute=True):
             self.client.post(self.campaign_url(), self.blank_optional_logged_in_payload())
 
-        # A verified account email is not asked to confirm again: the
-        # registration is confirmed at once and no double-opt-in email goes
-        # (only the "you're registered" one; the ticked newsletter box of an
-        # email + password account that already clicked its verification
-        # link is active at once).
-        self.assertFalse(
-            EmailDelivery.objects.filter(template_key="course-registration-confirmation").exists()
-        )
-        self.assertTrue(CourseRegistration.objects.get().email_confirmed)
+        # Every registration requires clicking its confirmation email link
+        # (t4344u), even when the account email is already verified by OAuth;
+        # the extra account-level verify-email prompt stays empty.
+        delivery = EmailDelivery.objects.get(template_key="course-registration-confirmation")
+        self.assertEqual(delivery.context_data["verify_email_prompt"], "")
+        self.assertFalse(CourseRegistration.objects.get().email_confirmed)
 
     def test_a_registration_with_no_account_has_no_account_to_verify(self):
         # `CourseRegistration.user` is nullable (the un-gated anonymous path,
@@ -110,7 +107,7 @@ class RegistrationConfirmationVerifyEmailScreenTests(RegistrationCampaignBase):
         self.assertContains(response, "MUST click the confirmation link")
         self.assertNotContains(response, "One last step: verify your email")
 
-    def test_the_screen_confirms_an_already_verified_registrant(self):
+    def test_the_screen_asks_a_verified_registrant_to_confirm_registration_email(self):
         user = self.create_signed_user()
         EmailAddress.objects.create(user=user, email=user.email, verified=True, primary=True)
         self.client.force_login(user)
@@ -119,8 +116,8 @@ class RegistrationConfirmationVerifyEmailScreenTests(RegistrationCampaignBase):
             self.campaign_url(), self.blank_optional_logged_in_payload(), follow=True
         )
 
-        self.assertNotContains(response, "Check your inbox to finish registering")
-        self.assertContains(response, "registered for")
+        self.assertContains(response, "Check your inbox to finish registering")
+        self.assertContains(response, "MUST click the confirmation link")
 
     def test_the_screen_has_no_what_to_do_next_rows(self):
         user = self.create_signed_user()
