@@ -23,6 +23,7 @@ def test_template_compose_preview_approve_schedule(page, live_server, width):
         height = 844
     page.set_viewport_size({"width": width, "height": height})
     page.goto(live_server.url + "/studio/course-launch/")
+    dismiss_analytics_banner(page)
     create_browser_course(page, width)
     course = Course.objects.get(slug=f"browser-course-{width}")
     cohort, module = browser_cohort(course, width)
@@ -40,6 +41,31 @@ def test_template_compose_preview_approve_schedule(page, live_server, width):
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
     capture_state(page, width, "scheduled")
     compose_browser_draft(page, cohort, module)
+
+
+def dismiss_analytics_banner(page):
+    """Answer the consent prompt like a visitor; the fixed banner otherwise
+    floats over controls near the foot of the 390px viewport (the Publish
+    button), which made the click race the banner's scroll reservation."""
+    choice = page.get_by_role("button", name="Keep analytics off")
+    expect(choice).to_be_visible()
+    choice.click()
+    expect(choice).to_be_hidden()
+
+
+def open_saved_template(page, summary_text):
+    """Open the saved template's <details> once the page has stopped moving.
+
+    The webfont swaps in after first paint and re-wraps the narrow 390px layout,
+    which shifts the summary between Playwright's hit-test and the real click.
+    The click then lands on the section beside it, the <details> stays closed and
+    its Publish button is never reachable. Wait for fonts, then require it open.
+    """
+    summary = page.get_by_text(summary_text)
+    expect(summary).to_be_visible()
+    page.evaluate("document.fonts.ready")
+    summary.click()
+    expect(page.locator("details", has=summary)).to_have_attribute("open", "")
 
 
 def compose_browser_draft(page, cohort, module):
@@ -74,7 +100,7 @@ def create_browser_course(page, width):
     page.get_by_label("Email subject", exact=True).fill("{{ module_title }} starts")
     page.get_by_label("Body", exact=True).fill("Start {{ module_title }} at {{ module_url }}")
     page.get_by_role("button", name="Save template draft", exact=True).click()
-    page.get_by_text("Browser module email · email · revision 1").click()
+    open_saved_template(page, "Browser module email · email · revision 1")
     page.get_by_role("button", name="Publish immutable version", exact=True).click()
     page.get_by_label("Course title", exact=True).fill("Browser course")
     page.get_by_label("Course slug", exact=True).fill(f"browser-course-{width}")
