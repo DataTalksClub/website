@@ -18,6 +18,7 @@ from django.utils import timezone
 
 CONTENT_RELEASE_INVALIDATION_VERSION = 1
 SOCIAL_IMAGES_REGENERATE_HANDLER = "content.social_images.regenerate"
+MEDIA_VARIANTS_PREGENERATE_HANDLER = "content.media_variants.pregenerate"
 _TRANSITIONS = frozenset({"activation", "rollback"})
 
 
@@ -122,4 +123,41 @@ schedule(
     cron="*/15 * * * *",
     payload={"reason": "schedule"},
     name="content.social-images-regenerate",
+)
+
+
+def enqueue_media_variants_pregeneration(reason: str, *, key: str | None = None) -> bool:
+    """Queue a worker-only media variant pre-generation job after the current commit."""
+
+    dedup_key = key or f"media-variants:{reason}:{uuid.uuid4().hex[:12]}"
+    available_at = timezone.now() + timedelta(seconds=2)
+    try:
+        with transaction.atomic():
+            _, created = dispatch_after_commit(
+                MEDIA_VARIANTS_PREGENERATE_HANDLER,
+                dedup_key,
+                {"reason": reason},
+                available_at=available_at,
+            )
+    except DispatchConflict:
+        return False
+    return created
+
+
+@register_handler(MEDIA_VARIANTS_PREGENERATE_HANDLER)
+def pregenerate_media_variants_job(context: JobContext, payload: JobPayload) -> None:
+    """Pre-generate any missing WebP media variants in the worker."""
+
+    del context, payload
+    from content.media_variants import pregenerate_missing
+    from core.worker_healthcheck import touch_worker_heartbeat
+
+    pregenerate_missing(heartbeat=touch_worker_heartbeat)
+
+
+schedule(
+    MEDIA_VARIANTS_PREGENERATE_HANDLER,
+    cron="*/15 * * * *",
+    payload={"reason": "schedule"},
+    name="content.media-variants-pregenerate",
 )

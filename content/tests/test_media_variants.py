@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 import io
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
+from django.core.cache import caches
 from django.template import Context, Template
 from django.test import SimpleTestCase, TestCase
 from PIL import Image
 
 from content import media_variants
-from content.media_store import MediaStoreUnavailable
+from content.media_store import MediaStoreUnavailable, S3MediaStore
 
 PATH = "/images/posts/2023-11-18-data-engineering-zoomcamp/screenshot.png"
 CHECKSUM = "ab" * 32
@@ -111,6 +112,7 @@ class SrcsetTests(SimpleTestCase):
 class RenderVariantTests(SimpleTestCase):
     def setUp(self) -> None:
         media_variants._cache.clear()
+        caches["default"].clear()
 
     def test_encodes_a_webp_at_the_requested_width_and_keeps_the_ratio(self) -> None:
         with patch(
@@ -131,6 +133,122 @@ class RenderVariantTests(SimpleTestCase):
             with self.assertRaises(media_variants.VariantTooWide):
                 media_variants.render_variant(RECORD, 800)
 
+    def test_serves_from_shared_cache_when_in_process_cache_is_cold(self) -> None:
+        with patch(
+            "content.media_variants.read_media_object", return_value=_png(2000, 1000)
+        ) as read:
+            first = media_variants.render_variant(RECORD, 800)
+            media_variants._cache.clear()
+            second = media_variants.render_variant(RECORD, 800)
+
+        self.assertEqual(first, second)
+        self.assertEqual(read.call_count, 1)
+
+    def test_serves_pregenerated_variant_from_s3_without_reading_original(self) -> None:
+        pregenerated = b"RIFFpregeneratedwebp"
+        fake_store = MagicMock()
+        fake_store.prefix = ""
+        fake_store.fetch_variant.return_value = pregenerated
+
+        with (
+            patch("content.media_variants.media_store", return_value=fake_store),
+            patch("content.media_variants.read_media_object") as read_original,
+        ):
+            result = media_variants.render_variant(RECORD, 800)
+
+        self.assertEqual(result, pregenerated)
+        read_original.assert_not_called()
+        fake_store.fetch_variant.assert_called_once_with(
+            f"images/_w/800/{CHECKSUM[:12]}/posts/2023-11-18-data-engineering-zoomcamp/screenshot.png.webp"
+        )
+        fake_store.put_variant.assert_not_called()
+
+    def test_cold_miss_writes_through_to_s3_store(self) -> None:
+        fake_store = MagicMock()
+        fake_store.prefix = ""
+        fake_store.fetch_variant.return_value = None
+        fake_store.put_variant.return_value = True
+
+        with (
+            patch("content.media_variants.media_store", return_value=fake_store),
+            patch("content.media_variants.read_media_object", return_value=_png(2000, 1000)),
+        ):
+            payload = media_variants.render_variant(RECORD, 800)
+
+        fake_store.put_variant.assert_called_once_with(
+            f"images/_w/800/{CHECKSUM[:12]}/posts/2023-11-18-data-engineering-zoomcamp/screenshot.png.webp",
+            payload,
+            content_type="image/webp",
+            cache_control=media_variants.VARIANT_CACHE_CONTROL,
+        )
+
+
+class PregenerateMissingTests(SimpleTestCase):
+    def setUp(self) -> None:
+        media_variants._cache.clear()
+        caches["default"].clear()
+
+    def test_pregenerate_skips_existing_and_decodes_each_original_once(self) -> None:
+        avatar_record = {
+            "public_path": "/images/authors/alice.jpg",
+            "record_key": "images/authors/alice.jpg",
+            "content_type": "image/jpeg",
+            "width": 800,
+            "height": 800,
+            "provenance": {"checksum": CHECKSUM},
+        }
+        already_key = media_variants.variant_object_key(avatar_record, 96)
+        fake_store = MagicMock()
+        fake_store.prefix = ""
+        fake_store.existing_variant_keys.return_value = {already_key}
+        fake_store.put_variant.return_value = True
+
+        with (
+            patch("content.media_variants.catalogue.media", return_value=[avatar_record]),
+            patch(
+                "content.media_variants.read_media_object", return_value=_png(800, 800)
+            ) as read_original,
+        ):
+            report = media_variants.pregenerate_missing(store=fake_store)
+
+        self.assertEqual(report, {"generated": 2, "skipped": 1, "failed": 0})
+        self.assertEqual(read_original.call_count, 1)
+        uploaded_keys = {call.args[0] for call in fake_store.put_variant.call_args_list}
+        self.assertEqual(
+            uploaded_keys,
+            {
+                media_variants.variant_object_key(avatar_record, 192),
+                media_variants.variant_object_key(avatar_record, 256),
+            },
+        )
+        # Small variants are warmed in the shared cache as well.
+        self.assertIsNotNone(caches["default"].get(media_variants._shared_cache_key(CHECKSUM, 192)))
+
+    def test_s3_existing_keys_excludes_pregenerated_variants(self) -> None:
+        store = S3MediaStore(
+            bucket="dtc-website-media",
+            prefix="",
+            region="eu-west-1",
+            endpoint_url="",
+            timeout_seconds=5.0,
+            maximum_object_bytes=8 * 1024 * 1024,
+        )
+        fake_client = MagicMock()
+        fake_client.list_objects_v2.return_value = {
+            "Contents": [
+                {"Key": "images/authors/alice.jpg"},
+                {"Key": "images/_w/96/abcdef123456/authors/alice.jpg.webp"},
+                {"Key": "images/posts/hello.png"},
+            ],
+            "IsTruncated": False,
+        }
+        store._cached_client = fake_client
+
+        self.assertEqual(
+            store.existing_keys(),
+            ("images/authors/alice.jpg", "images/posts/hello.png"),
+        )
+
 
 @patch("content.media_variants.catalogue.media_at", _record)
 class VariantViewTests(TestCase):
@@ -141,6 +259,7 @@ class VariantViewTests(TestCase):
 
     def setUp(self) -> None:
         media_variants._cache.clear()
+        caches["default"].clear()
 
     def test_serves_an_immutable_webp(self) -> None:
         with patch("content.media_variants.read_media_object", return_value=_png(1600, 900)):

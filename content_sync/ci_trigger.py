@@ -330,11 +330,18 @@ def run_sync(source_id, force: bool) -> None:
                 stop.set()
                 beat.join(timeout=HEARTBEAT_SECONDS)
             if log.status in {SyncStatus.SUCCESS, SyncStatus.PARTIAL}:
-                from content.jobs import enqueue_social_images_regeneration
+                from content.jobs import (
+                    enqueue_media_variants_pregeneration,
+                    enqueue_social_images_regeneration,
+                )
 
                 enqueue_social_images_regeneration(
                     "content_sync",
                     key=f"social-images-sync:{log.pk}",
+                )
+                enqueue_media_variants_pregeneration(
+                    "content_sync",
+                    key=f"media-variants-sync:{log.pk}",
                 )
     except Exception:
         logger.exception("content sync CI trigger: sync raised")

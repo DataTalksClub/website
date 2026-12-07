@@ -50,6 +50,8 @@ from core.runtime_config import get_int_setting, get_str_setting
 #: the public URL prefix.  The historic on-disk tree drops it, because the local root is
 #: itself named ``media``.
 RECORD_KEY_PREFIX = "images/"
+#: Sub-prefix under ``RECORD_KEY_PREFIX`` holding pre-generated WebP width variants.
+VARIANT_SUBPREFIX = "_w/"
 
 DEFAULT_BACKEND = "local"
 #: Empty: record keys already start with ``images/``, so the objects sit at the bucket
@@ -620,9 +622,11 @@ class S3MediaStore(MediaStore):
         return MediaObjectStat(size=int(size or 0), checksum=checksum)
 
     def existing_keys(self) -> tuple[str, ...]:
+        variant_prefix = self.variant_listing_prefix()
         found: list[str] = []
         for key in self._iterate_keys():
-            found.append(key)
+            if not key.startswith(variant_prefix):
+                found.append(key)
         return tuple(sorted(found))
 
     def listing_prefix(self) -> str:
@@ -636,9 +640,68 @@ class S3MediaStore(MediaStore):
 
         return f"{self._prefix}/{RECORD_KEY_PREFIX}" if self._prefix else RECORD_KEY_PREFIX
 
-    def _iterate_keys(self) -> Iterator[str]:
+    def variant_listing_prefix(self) -> str:
+        """Return the key prefix under which pre-generated WebP variants live."""
+
+        return f"{self.listing_prefix()}{VARIANT_SUBPREFIX}"
+
+    def existing_variant_keys(self) -> set[str]:
+        """Return the set of pre-generated variant keys currently in the bucket."""
+
+        return set(self._iterate_keys(prefix=self.variant_listing_prefix()))
+
+    def fetch_variant(self, key: str) -> bytes | None:
+        """Fetch one pre-generated variant object, returning ``None`` on miss or error."""
+
+        try:
+            response = self.client().get_object(Bucket=self._bucket, Key=key)
+        except Exception:
+            return None
+        declared = response.get("ContentLength")
+        if isinstance(declared, int) and declared > self._maximum:
+            self._close(response)
+            return None
+        body = response.get("Body")
+        if body is None:
+            return None
+        try:
+            payload = body.read(self._maximum + 1)
+        except Exception:
+            return None
+        finally:
+            self._close(response)
+        if not isinstance(payload, bytes) or len(payload) > self._maximum:
+            return None
+        return payload
+
+    def put_variant(
+        self,
+        key: str,
+        payload: bytes,
+        *,
+        content_type: str = "image/webp",
+        cache_control: str = "public, max-age=31536000, immutable",
+    ) -> bool:
+        """Store one pre-generated variant object; fail-open on transient errors."""
+
+        try:
+            self.client().put_object(
+                Bucket=self._bucket,
+                Key=key,
+                Body=payload,
+                ContentType=content_type,
+                CacheControl=cache_control,
+            )
+        except Exception:
+            return False
+        return True
+
+    def _iterate_keys(self, *, prefix: str | None = None) -> Iterator[str]:
         marker: str | None = None
-        request: dict[str, Any] = {"Bucket": self._bucket, "Prefix": self.listing_prefix()}
+        request: dict[str, Any] = {
+            "Bucket": self._bucket,
+            "Prefix": self.listing_prefix() if prefix is None else prefix,
+        }
         while True:
             page_request = dict(request)
             if marker:
