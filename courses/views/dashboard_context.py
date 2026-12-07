@@ -2,7 +2,7 @@ import statistics
 
 from django.utils import timezone
 
-from courses.models.cohort import Enrollment
+from courses.models.cohort import CourseRegistration, Enrollment
 from courses.models.homework import Submission
 from courses.models.project import Project
 from courses.views.dashboard_engagement import (
@@ -28,9 +28,12 @@ from courses.views.dashboard_timing import (
 
 
 def dashboard_context(course):
+    total_enrollments = (
+        Enrollment.objects.filter(course=course).values("student_id").distinct().count()
+    )
     registered_count = (
-        Enrollment.objects.filter(course=course)
-        .values("student_id")
+        CourseRegistration.objects.filter(course=course)
+        .values("email_normalized")
         .distinct()
         .count()
     )
@@ -75,7 +78,7 @@ def dashboard_context(course):
         # This legacy context key still denotes the cohort's registration
         # records. The public labels below distinguish those records from
         # learners who started the coursework.
-        "total_enrollments": registered_count,
+        "total_enrollments": total_enrollments,
         "registered_count": registered_count,
         "enrolled_count": enrolled_count,
         "avg_total_score": avg_total_score,
@@ -113,9 +116,7 @@ def dashboard_context(course):
 
 
 def dashboard_overall_completion_rate(homework_stats):
-    completion_rates = [
-        hw_stat["completion_rate"] for hw_stat in homework_stats
-    ]
+    completion_rates = [hw_stat["completion_rate"] for hw_stat in homework_stats]
     if not completion_rates:
         return None
     return round(statistics.mean(completion_rates), 1)
@@ -123,9 +124,9 @@ def dashboard_overall_completion_rate(homework_stats):
 
 def dashboard_total_score_distribution(course, avg_total_score):
     total_scores = list(
-        Enrollment.objects.filter(
-            course=course, total_score__isnull=False
-        ).values_list("total_score", flat=True)
+        Enrollment.objects.filter(course=course, total_score__isnull=False).values_list(
+            "total_score", flat=True
+        )
     )
     fields = quartile_fields("total_score", total_scores)
     fields["total_score_range"] = dashboard_score_range(
@@ -185,10 +186,7 @@ def dashboard_avg_total_score(course):
 
 def dashboard_graduates_count(course):
     return (
-        Enrollment.objects
-        .filter(
-            course=course, certificate_url__isnull=False
-        )
+        Enrollment.objects.filter(course=course, certificate_url__isnull=False)
         .exclude(certificate_url="")
         .count()
     )

@@ -229,9 +229,7 @@ class PublicCourseRegistrationCountTests(TestCase):
         self.campaign.current_course = None
         self.campaign.save(update_fields=("current_course", "updated_at"))
 
-        self.assertIsNone(
-            public_family_registration_count(self.campaign, self.cohort.course)
-        )
+        self.assertIsNone(public_family_registration_count(self.campaign, self.cohort.course))
 
     def test_active_campaign_sums_every_visible_cohort_not_just_the_current_one(self) -> None:
         """A campaign currently promoting one edition still reports family-wide.
@@ -295,3 +293,47 @@ class PublicCourseRegistrationCountTests(TestCase):
 
         self.assertIsNotNone(count)
         self.assertEqual(count.count, 6)
+
+    def test_family_count_sums_across_active_and_historical_campaigns(self) -> None:
+        from courses.services.registration_counts import (
+            public_course_and_family_registration_counts,
+        )
+
+        family = self.cohort.course
+        earlier_cohort = Cohort.objects.create(
+            course=family,
+            slug="synthetic-cohort-2025",
+            identifier="2025",
+            year=2025,
+            title="Earlier cohort",
+        )
+        historical_campaign = RegistrationCampaign.objects.create(
+            slug="historical-synthetic-cohort-2025",
+            title="Earlier cohort (Historical)",
+            current_course=None,
+            is_active=False,
+            exclude_from_suggestions=True,
+        )
+        # Same person registered in both 2025 (historical) and 2026 (active).
+        CourseRegistration.objects.create(
+            campaign=historical_campaign, course=earlier_cohort, email="repeat@example.com"
+        )
+        CourseRegistration.objects.create(
+            campaign=historical_campaign, course=earlier_cohort, email="only-2025@example.com"
+        )
+        CourseRegistration.objects.create(
+            campaign=self.campaign, course=self.cohort, email="repeat@example.com"
+        )
+
+        current_res, family_res = public_course_and_family_registration_counts(
+            self.campaign, family
+        )
+        self.assertIsNotNone(current_res)
+        self.assertEqual(current_res.count, 1)
+        self.assertIsNotNone(family_res)
+        self.assertEqual(family_res.count, 3)
+
+        # Even with no active campaign, historical rows still count for the family.
+        _, family_without_active = public_course_and_family_registration_counts(None, family)
+        self.assertIsNotNone(family_without_active)
+        self.assertEqual(family_without_active.count, 3)

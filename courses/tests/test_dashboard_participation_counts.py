@@ -5,7 +5,15 @@ from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
-from courses.models import Cohort, Enrollment, Homework, HomeworkState, Submission
+from courses.models import (
+    Cohort,
+    CourseRegistration,
+    Enrollment,
+    Homework,
+    HomeworkState,
+    RegistrationCampaign,
+    Submission,
+)
 
 User = get_user_model()
 
@@ -31,6 +39,11 @@ class DashboardParticipationCountTestCase(TestCase):
             due_date=timezone.now() + timedelta(days=14),
             state=HomeworkState.SCORED.value,
         )
+        self.campaign = RegistrationCampaign.objects.create(
+            slug="participation-campaign",
+            title="Participation Campaign",
+            current_course=self.course,
+        )
         self.enrollments = []
         for index in range(3):
             user = User.objects.create_user(
@@ -39,6 +52,12 @@ class DashboardParticipationCountTestCase(TestCase):
                 password="test-password",
             )
             self.enrollments.append(Enrollment.objects.create(student=user, course=self.course))
+        for index in range(5):
+            CourseRegistration.objects.create(
+                campaign=self.campaign,
+                course=self.course,
+                email=f"registrant-{index}@example.com",
+            )
 
     def dashboard_url(self):
         return reverse(
@@ -63,7 +82,8 @@ class DashboardParticipationCountTestCase(TestCase):
 
         response = self.client.get(self.dashboard_url())
 
-        self.assertEqual(response.context["registered_count"], 3)
+        self.assertEqual(response.context["registered_count"], 5)
+        self.assertEqual(response.context["total_enrollments"], 3)
         self.assertEqual(response.context["enrolled_count"], 2)
         self.assertContains(response, "Registered")
         # The learner-facing label is the plain fact, never the internal
@@ -91,7 +111,8 @@ class DashboardParticipationCountTestCase(TestCase):
     def test_unstarted_registrations_are_not_enrolled(self):
         response = self.client.get(self.dashboard_url())
 
-        self.assertEqual(response.context["registered_count"], 3)
+        self.assertEqual(response.context["registered_count"], 5)
+        self.assertEqual(response.context["total_enrollments"], 3)
         self.assertEqual(response.context["enrolled_count"], 0)
-        self.assertContains(response, "3</strong> people registered")
+        self.assertContains(response, "5</strong> people registered")
         self.assertContains(response, "0</strong> started the coursework")
