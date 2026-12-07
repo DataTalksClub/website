@@ -1,7 +1,24 @@
 """Production domain-job runner; selected only by the Coolify worker service."""
 
+import os
+
 from .production import *  # noqa: F403
 
 # jobs_run_due calls the existing fenced runner in this dedicated process.
 # Never use this settings module for Gunicorn: sync runs handlers inline.
 COMMUNITY_BASE = {**COMMUNITY_BASE, "JOBS_BACKEND": "sync"}  # noqa: F405
+
+# Relay hosts the site's schedules only where the boot step syncs them
+# (entrypoint.sh, RELAY_SYNC_SCHEDULES).  Where it does not (production,
+# staging), the worker fires the allowlisted schedules itself
+# (core.worker_schedules).  Other registered schedules stay off until the
+# owner activates them.
+RELAY_SYNC_SCHEDULES = os.getenv("RELAY_SYNC_SCHEDULES", "true").strip() != "false"
+WORKER_LOCAL_SCHEDULES = tuple(
+    name.strip()
+    for name in os.getenv(
+        "WORKER_LOCAL_SCHEDULES",
+        "accounts.newsletter-reconcile,accounts.newsletter-sync-health",
+    ).split(",")
+    if name.strip()
+)

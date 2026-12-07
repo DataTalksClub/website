@@ -10,6 +10,6 @@ OPERATOR_ALERT_TELEGRAM_CHAT_ID = os.getenv("OPERATOR_ALERT_TELEGRAM_CHAT_ID", "
 # (``accounts.services.newsletter_sync_health``) go only here.
 OPS_ALERT_EMAIL = os.getenv("OPS_ALERT_EMAIL", "dev@dtcdev.click").strip()
 
-# The daily newsletter reconciliation pushes the gaps it finds only when this
-# is "1"; otherwise it reports counts and pushes nothing.
-NEWSLETTER_RECONCILE_APPLY = os.getenv("NEWSLETTER_RECONCILE_APPLY", "0").strip() == "1"
+# The daily newsletter reconciliation pushes the gaps it finds (owner
+# go-ahead t4288u, 2026-12-07).  "0" makes it report counts and push nothing.
+NEWSLETTER_RECONCILE_APPLY = os.getenv("NEWSLETTER_RECONCILE_APPLY", "1").strip() != "0"

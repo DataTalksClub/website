@@ -16,7 +16,8 @@ client `dtc-newsletter` (the Weekly list). Three parts keep it whole:
    subscribed on the site) with Relay's full `dtc-newsletter` export and
    pushes each gap with tags `consent-site`, `consent-<source>`,
    `consent-date-<YYYY-MM-DD>` and `newsletter-reconcile-<run day>`. It pushes
-   only when `NEWSLETTER_RECONCILE_APPLY=1`; otherwise it reports counts.
+   by default (owner go-ahead t4288u, 2026-12-07); `NEWSLETTER_RECONCILE_APPLY=0`
+   makes it report counts only.
    Each run is a `NewsletterReconcileRun` row (counts only).
 3. **Ops alert** (`accounts.newsletter-sync-health` schedule, every 15 min;
    `accounts.services.newsletter_sync_health`). Mails the `ops-alert` purpose
@@ -25,6 +26,17 @@ client `dtc-newsletter` (the Weekly list). Three parts keep it whole:
    refused) when a newsletter push job is failed or pending for over 30
    minutes, when the latest reconciliation left opted-in addresses older than
    24 hours off the list, or when no reconciliation finished in 26 hours.
+
+**Where the schedules run.** Production and staging do not host the site's
+schedules on Relay (`RELAY_SYNC_SCHEDULES=false`; the prod `dtc-website`
+Relay client has no webhook origin). There the worker (`manage.py
+jobs_worker`, `core.worker_schedules`) fires the schedules listed in
+`WORKER_LOCAL_SCHEDULES` (default: the two above) once per fire time,
+catching up a fire missed within 60 minutes. Other registered schedules stay
+off until the owner activates them. The production worker is the Coolify
+service `website-production-worker`, pinned to an image tag: the web
+follower does not update it, so move its image to web's after a release that
+changes job code.
 
 **Opt-outs are never overridden.** Before every push the site reads
 `GET /api/contacts/preferences` as `dtc-newsletter` and skips the address on a

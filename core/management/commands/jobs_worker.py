@@ -9,6 +9,7 @@ from django.db import close_old_connections, connection
 
 from core.safe_logging import safe_traceback
 from core.worker_healthcheck import touch_worker_heartbeat
+from core.worker_schedules import dispatch_due_schedules
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +32,14 @@ class Command(BaseCommand):
         while True:
             close_old_connections()
             touch_worker_heartbeat()
+            try:
+                dispatch_due_schedules()
+            except Exception as error:
+                logger.error(
+                    "worker schedules failed (%s); retry next poll",
+                    type(error).__name__,
+                    extra={"exception_type": type(error).__name__},
+                )
             for name in ("jobs_run_due", "jobs_sweep"):
                 try:
                     call_command(
