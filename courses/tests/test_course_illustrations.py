@@ -186,3 +186,17 @@ class CourseIllustrationPageTests(TestCase):
                 response,
                 static(f"core/illustrations/course-{card['family_slug']}-dark.webp"),
             )
+
+    def test_hero_collage_cards_are_links_to_family_pages_and_hidden_on_phones(self):
+        for slug in COURSE_SLUGS:
+            family, _ = Course.objects.get_or_create(slug=slug, defaults={"title": slug})
+            Cohort.objects.create(
+                course=family, slug=f"link-test-{slug}", identifier="link-test", title=family.title
+            )
+        response = self.client.get(reverse("course_list"))
+        html = response.content.decode()
+        self.assertNotIn('class="hero-collage" aria-hidden', html)
+        for card in response.context["hero_collage"]:
+            href = reverse("course_family", args=[card["family_slug"]])
+            self.assertIn(f'class="hero-collage-card interactive-lift" href="{href}"', html)
+        self.assertIn("@media (max-width: 35.99rem)", html)

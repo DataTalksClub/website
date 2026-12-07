@@ -124,8 +124,19 @@
         }
       }
 
+      /* Phones: the cards crowd the headline and the two actions, and the
+         "Choose a course" action already leads to the catalogue below. */
+      @media (max-width: 35.99rem) {
+        .hero-collage {
+          display: none;
+        }
+      }
+
       .hero-collage-card {
         background: var(--cream);
+        color: inherit;
+        display: block;
+        text-decoration: none;
         border: var(--border-soft);
         border-radius: var(--radius-card);
         min-width: 0;
@@ -490,12 +501,12 @@
             </div>
           </div>
           {% if hero_collage %}
-            <div class="hero-collage" aria-hidden="true">
+            <div class="hero-collage">
               {% for mascot in hero_collage %}
-                <div class="hero-collage-card">
+                <a class="hero-collage-card interactive-lift" href="{% url 'course_family' mascot.family_slug %}">
                   {% include "core/_course_illustration.html" with family_slug=mascot.family_slug only %}
                   <p class="hero-collage-caption">{{ mascot.title }}</p>
-                </div>
+                </a>
               {% endfor %}
             </div>
           {% endif %}

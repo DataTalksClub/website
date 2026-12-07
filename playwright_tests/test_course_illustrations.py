@@ -93,6 +93,12 @@ def test_course_index_collage_matches_family_artwork(page: Page, live_server, wi
     expect(page.get_by_text("mascot needed", exact=True)).to_have_count(0)
     card = page.locator(".hero-collage-card").filter(has_text=family.title)
     expect(card).to_have_count(1)
+    expect(card).to_have_attribute("href", reverse("course_family", args=[family.slug]))
+    # Phones drop the collage; wider screens show it as real links.
+    if width < 576:
+        expect(card).to_be_hidden()
+    else:
+        expect(card).to_be_visible()
     listing = page.locator(".catalog-card").filter(has_text=family.title)
     expect(listing).to_have_count(1)
     listing_link = listing.get_by_role("link", name=family.title, exact=True)
@@ -120,7 +126,10 @@ def test_course_index_collage_matches_family_artwork(page: Page, live_server, wi
             if "axe target-size" in issue
         ]
         assert target_size_issues == []
-    for slot in (card, listing.locator(".catalog-card-media")):
+    slots = [listing.locator(".catalog-card-media")]
+    if width >= 576:
+        slots.insert(0, card)
+    for slot in slots:
         slot.locator("img").evaluate_all("imgs => Promise.all(imgs.map(img => img.decode()))")
         light = slot.locator(".doodle-light")
         expect(light).to_have_attribute("src", static("core/illustrations/course-ml-zoomcamp.webp"))
@@ -132,14 +141,15 @@ def test_course_index_collage_matches_family_artwork(page: Page, live_server, wi
         )
         assert dark.evaluate("img => img.complete && img.naturalWidth === 1254")
         expect(dark).to_have_attribute("alt", "")
-    slot_before = card.bounding_box()
+    slot_before = card.bounding_box() if width >= 576 else None
     for theme in ("light", "dark"):
         if theme == "dark":
             page.locator("#dark-mode-toggle").click()
-        for slot in (card, listing.locator(".catalog-card-media")):
+        for slot in slots:
             expect(slot.locator("img:visible")).to_have_count(1)
             expect(slot.locator(f".doodle-{theme}")).to_be_visible()
-        assert card.bounding_box() == slot_before
+        if width >= 576:
+            assert card.bounding_box() == slot_before
     expect(page.locator("#courses-hero-heading")).to_be_visible()
     assert page.evaluate(
         "document.documentElement.scrollWidth <= document.documentElement.clientWidth"
