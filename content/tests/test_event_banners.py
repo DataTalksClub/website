@@ -47,17 +47,16 @@ class EventBannerPageTests(TestCase):
 
     def test_event_pages_publish_the_uploaded_picture_as_social_metadata(self) -> None:
         # Every event is created with its picture (events.pictures), and the
-        # uploaded picture wins over the code-owned artwork.  The picture is
-        # the social image only: the page itself does not show it, because it
-        # repeats the title, date and speaker the page prints (owner decision
-        # 2026-11-26).
+        # uploaded picture wins over the code-owned artwork.  The page shows
+        # the picture (Alexey, 2026-12-07: pictures must show again) and the
+        # link preview is its 1200 x 630 social card, not the square banner.
         for identity_id in EVENT_BANNER_FILENAMES:
             with self.subTest(identity_id=identity_id):
                 event = Event.objects.get(content_id=identity_id)
                 response = self.client.get(canonical_detail_path(event.content_id))
                 body = response.content.decode()
                 image_path = f"/events/{event.public_id}/banner"
-                canonical_image_url = f"https://datatalks.club{image_path}"
+                social_url = f"https://datatalks.club/events/{event.public_id}/social.png"
                 projected_event = {
                     record["identity_id"]: record for record in published_event_records()
                 }.get(identity_id)
@@ -65,11 +64,10 @@ class EventBannerPageTests(TestCase):
                 self.assertEqual(response.status_code, 200)
                 assert projected_event is not None
                 self.assertNotIn('data-testid="event-banner"', body)
-                self.assertNotIn(f'src="{image_path}"', body)
-                self.assertIn(
-                    f'<meta property="og:image" content="{canonical_image_url}">',
-                    body,
-                )
+                self.assertIn(f'src="{image_path}"', body)
+                self.assertIn(f'<meta property="og:image" content="{social_url}">', body)
+                self.assertIn(f'<meta name="twitter:image" content="{social_url}">', body)
+                self.assertIn('<meta name="twitter:card" content="summary_large_image">', body)
                 self.assertEqual(event.slug, projected_event["slug"])
 
     def test_a_pre_rule_event_without_a_picture_keeps_the_no_image_fallback(self) -> None:
@@ -89,5 +87,7 @@ class EventBannerPageTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertNotIn('data-testid="event-banner"', body)
-        self.assertNotIn('<meta property="og:image"', body)
-        self.assertNotIn('<meta name="twitter:image"', body)
+        self.assertIn(
+            '<meta property="og:image" content="https://datatalks.club/wiki/assets/og-default.png">',
+            body,
+        )

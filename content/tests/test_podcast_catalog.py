@@ -1013,8 +1013,10 @@ class PodcastEpisodeParityTests(TestCase):
         # A guest without a portrait gets their initials, decorative, in the chip.
         self.assertContains(response, "person-chip-initials")
         self.assertNotIn("not-available.jpg", body)
-        self.assertNotIn('property="og:image"', body)
-        self.assertNotIn('name="twitter:image"', body)
+        # No picture of its own: the branded default card, never an absent preview.
+        self.assertIn(
+            'property="og:image" content="https://datatalks.club/wiki/assets/og-default.png"', body
+        )
 
     def test_youtube_player_is_a_first_party_click_to_play_frame(self) -> None:
         """Nothing loads from YouTube until the reader presses play.
@@ -1091,8 +1093,9 @@ class PodcastEpisodeParityTests(TestCase):
         # image shows no separate artwork note and no picture in the bar.
         self.assertNotIn("Artwork unavailable.", body)
         self.assertNotIn("<img", body.split('id="episode-player"', 1)[1].split("</div>", 1)[0])
-        self.assertNotIn('property="og:image"', body)
-        self.assertNotIn('name="twitter:image"', body)
+        self.assertIn(
+            'property="og:image" content="https://datatalks.club/wiki/assets/og-default.png"', body
+        )
 
 
 class PodcastSeasonNavigationTests(TestCase):

@@ -43,3 +43,11 @@ def event_banner_url(event: Mapping[str, Any]) -> str:
         return static(asset_path)
     except ValueError:
         return f"/static/{asset_path}"
+
+
+def event_social_path(event: Mapping[str, Any]) -> str:
+    """The 1200 x 630 link-preview card made from the event's stored banner, or ``""``."""
+
+    if event.get("has_uploaded_banner") and event.get("public_id"):
+        return f"/events/{event['public_id']}/social.png"
+    return ""

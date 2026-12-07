@@ -234,6 +234,11 @@ urlpatterns = [
         public_views.event_banner,
         name="public-event-banner",
     ),
+    re_path(
+        r"^events/(?P<event_id>[1-9][0-9]*)/social\.png$",
+        public_views.event_social_image,
+        name="public-event-social",
+    ),
     path(
         "events/registration/verify",
         public_views.event_registration_verify,

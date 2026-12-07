@@ -60,7 +60,7 @@ from .article_content import article_view, render_body_markdown
 from .article_faq import article_faq
 from .book_content import book_threads
 from .docs_reader import docs_pages
-from .event_banners import event_banner_url
+from .event_banners import event_banner_url, event_social_path
 from .event_content import EventGroups, event_date_groups, event_groups
 from .event_speakers import event_speaker_records
 from .faq_data import faq_courses
@@ -105,6 +105,7 @@ from .podcast_routes import podcast_season_canonical_path
 from .public_query import selector_query
 from .review_views import SLACK_PUBLIC_PATH
 from .sitemap_contract import EXPECTED_SITEMAP_LOCATIONS
+from .social_card import SocialCardError, compose_social_card
 from .topic_reading import articles_citing, topic_reading
 from .wiki_content import WIKI_ASSET_ROOT
 
@@ -616,6 +617,7 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
     )
     event["public_path"] = canonical_detail_path(identity.content_id)
     event["banner_url"] = event_banner_url(event)
+    event["social_image_path"] = event_social_path(event)
     # The credit says who spoke; the biography belongs to that person's own
     # profile and is joined in here, so the page never carries a copy that can
     # drift from the profile it came from.
@@ -785,7 +787,9 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
             "qna_url": qna_url,
             "qna_shared": bool(qna_link and qna_link.shared),
             "og_type": "event",
-            "og_image_url": (_canonical(event["banner_url"]) if event["banner_url"] else ""),
+            "og_image_url": (
+                _canonical(event["social_image_path"]) if event["social_image_path"] else ""
+            ),
             "structured_data": _json_ld(
                 entity,
                 trail(("Events", "/events"), (event["title"], event["public_path"])),
@@ -850,6 +854,43 @@ def event_banner(request: HttpRequest, event_id: str) -> HttpResponse:
 
 
 @_public_event_route
+def event_social_image(request: HttpRequest, event_id: str) -> HttpResponse:
+    """The event's stored banner laid whole on a 1200 x 630 link-preview card."""
+
+    from event_registrants.models import EventOperatorConfig
+
+    try:
+        identity = resolve_public_id(event_id)
+    except EventIdentityNotFound as exc:
+        raise Http404 from exc
+    config = EventOperatorConfig.objects.filter(event=identity).first()
+    if config is None or not config.banner_image:
+        raise Http404
+    try:
+        payload = compose_social_card(bytes(config.banner_image))
+    except SocialCardError as exc:
+        raise Http404 from exc
+    response = HttpResponse(payload, content_type="image/png")
+    response["Cache-Control"] = PUBLIC_SHORT_CACHE_CONTROL
+    return response
+
+
+def _episode_social_fallback(slug: str) -> bytes | None:
+    """A 1200 x 630 card from the episode's own cover, for an episode with no stored one."""
+
+    record = next((item for item in catalogue.podcasts() if item.get("slug") == slug), None)
+    if record is None or not record.get("media_available") or not record.get("image_path"):
+        return None
+    media = catalogue.media_at(record["image_path"])
+    if media is None:
+        return None
+    try:
+        return compose_social_card(read_media_object(media_store(), media))
+    except (MediaStoreError, SocialCardError):
+        return None
+
+
+@_public_event_route
 def podcast_episode_picture(request: HttpRequest, slug: str, route: str) -> HttpResponse:
     """Serve one generated episode picture (``content.podcast_pictures``)."""
 
@@ -860,7 +901,12 @@ def podcast_episode_picture(request: HttpRequest, slug: str, route: str) -> Http
         episode_slug=slug, variant=VARIANT_BY_ROUTE[route]
     ).first()
     if picture is None or not picture.image:
-        raise Http404
+        payload = _episode_social_fallback(slug) if route == "social" else None
+        if payload is None:
+            raise Http404
+        response = HttpResponse(payload, content_type="image/png")
+        response["Cache-Control"] = PUBLIC_SHORT_CACHE_CONTROL
+        return response
     response = HttpResponse(bytes(picture.image), content_type=picture.content_type or "image/png")
     response["Cache-Control"] = PUBLIC_SHORT_CACHE_CONTROL
     return response
@@ -1651,13 +1697,13 @@ def _player_context(record: dict, episode_page, start_seconds: int | None) -> di
 
 
 def _render_podcast_detail(request: HttpRequest, episode: dict) -> HttpResponse:
-    from .podcast_pictures import Variant, stored_paths
+    from .podcast_pictures import Variant, picture_path, stored_paths
 
     pictures = stored_paths(episode["slug"])
     # The generated 1200 x 630 social picture is the page's preview image; the
     # episode's own artwork is only the fallback for an episode without one.
     image_path = pictures.get(Variant.SOCIAL, "") or (
-        episode["image_path"]
+        picture_path(episode["slug"], Variant.SOCIAL)
         if episode.get("media_available") and episode.get("image_path")
         else ""
     )

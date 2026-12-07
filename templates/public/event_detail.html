@@ -16,23 +16,10 @@
     <meta property="og:title" content="{{ seo_title }}">
     <meta property="og:description" content="{{ seo_description }}">
     <meta property="og:url" content="{{ canonical_url }}">
-    {% if og_image_url %}
-      <meta name="twitter:card" content="summary_large_image">
-    {% else %}
-      <meta name="twitter:card" content="summary">
-    {% endif %}
+    {% social_image og_image_url alt=event.title %}
     <meta name="twitter:site" content="@DataTalksClub">
     <meta name="twitter:title" content="{{ seo_title }}">
     <meta name="twitter:description" content="{{ seo_description }}">
-    {% if og_image_url %}
-      <meta property="og:image" content="{{ og_image_url }}">
-      <meta property="og:image:width" content="1000">
-      <meta property="og:image:height" content="1000">
-      <meta property="og:image:alt" content="{{ event.title }}">
-    {% endif %}
-    {% if og_image_url %}
-      <meta name="twitter:image" content="{{ og_image_url }}">
-    {% endif %}
     {% if structured_data %}
       <script type="application/ld+json">
         {{ structured_data|safe }}
@@ -94,6 +81,13 @@
 
       /* The art in the soft frame every media frame takes, as on the
          homepage tile: one soft 1px edge, no offset shadow. */
+      .event-banner {
+        aspect-ratio: 1;
+        display: block;
+        height: auto;
+        width: 100%;
+      }
+
       .event-media {
         border: var(--border-soft);
         border-radius: var(--radius-media);
@@ -668,7 +662,9 @@
               (public/_event_art.html) -- the kind pill, the speaker portraits,
               their names, the date and the time, and no title, so nothing in
               it repeats the h1 -- then the facts as a short list, then the
-              sponsor.  The generated banner PNG is the og/social image only.
+              sponsor.  An event with an uploaded banner shows that picture here (it
+              already carries the speakers, kind and date); one without it draws
+              the art in HTML.
 
               The art already says the kind, the day and the time, so the facts
               under it do not repeat the dateline; an event with no art keeps
@@ -678,7 +674,11 @@
             <div class="event-side">
               {% if event.art_kind %}
                 <div class="event-media" data-testid="event-art">
-                  {% include "public/_event_art.html" with event=event clock=event.display_clock_range pill=event.kind_label %}
+                  {% if event.banner_url %}
+                    <img class="event-banner" src="{{ event.banner_url }}" alt="{{ event.title }}" width="1000" height="1000" decoding="async">
+                  {% else %}
+                    {% include "public/_event_art.html" with event=event clock=event.display_clock_range pill=event.kind_label %}
+                  {% endif %}
                 </div>
               {% endif %}
               {% if not event.art_kind or event.online_on_zoom and event_state == "upcoming" or event.links or event.registration_count or qna_url %}

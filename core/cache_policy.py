@@ -184,6 +184,7 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "content.feeds.site_feed": PUBLIC_HUB_FEED,
     "content.public_views.collection_hub": PUBLIC_HUB_FEED,
     "content.public_views.event_banner": PUBLIC_HUB_FEED,
+    "content.public_views.event_social_image": PUBLIC_HUB_FEED,
     "content.public_views.event_detail": PUBLIC_HUB_FEED,
     "content.public_views.event_detail_without_slug": PUBLIC_HUB_FEED,
     "content.public_views.events": PUBLIC_HUB_FEED,

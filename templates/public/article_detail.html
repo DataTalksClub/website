@@ -19,20 +19,10 @@
     <meta property="og:title" content="{{ seo_title }}">
     <meta property="og:description" content="{{ seo_description }}">
     <meta property="og:url" content="{{ canonical_url }}">
-    {% if og_image_url %}
-      <meta name="twitter:card" content="summary_large_image">
-    {% else %}
-      <meta name="twitter:card" content="summary">
-    {% endif %}
+    {% social_image og_image_url %}
     <meta name="twitter:site" content="@DataTalksClub">
     <meta name="twitter:title" content="{{ seo_title }}">
     <meta name="twitter:description" content="{{ seo_description }}">
-    {% if og_image_url %}
-      <meta property="og:image" content="{{ og_image_url }}">
-    {% endif %}
-    {% if og_image_url %}
-      <meta name="twitter:image" content="{{ og_image_url }}">
-    {% endif %}
     {% if published_time %}
       <meta property="article:published_time" content="{{ published_time }}">
     {% endif %}

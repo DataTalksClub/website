@@ -42,7 +42,7 @@ class CourseFamilySeoTests(TestCase):
         self.assertIn(f'<meta property="og:url" content="{canonical}">', body)
         self.assertIn('property="og:title"', body)
         self.assertIn('property="og:description"', body)
-        self.assertIn('name="twitter:card" content="summary"', body)
+        self.assertIn('name="twitter:card" content="summary_large_image"', body)
         self.assertIn('name="twitter:site" content="@DataTalksClub"', body)
         self.assertIn('name="twitter:title"', body)
         self.assertIn('name="twitter:description"', body)

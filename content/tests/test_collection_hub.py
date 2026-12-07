@@ -105,7 +105,8 @@ class CollectionHubDesignTests(TestCase):
                     f'<meta property="og:url" content="https://datatalks.club{path}">',
                     body,
                 )
-                self.assertIn('<meta name="twitter:card" content="summary">', body)
+                self.assertIn('<meta name="twitter:card" content="summary_large_image">', body)
+                self.assertRegex(body, r'<meta property="og:image" content="https://')
 
 
 # One record row of the shared archive row partial: the undated spelling adds a class.

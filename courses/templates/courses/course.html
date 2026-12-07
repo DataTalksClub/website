@@ -13,7 +13,7 @@
     <meta property="og:title" content="{{ course.title }} — DataTalks.Club">
     <meta property="og:description" content="{{ course_lede|striptags|truncatechars:180 }}">
     <meta property="og:url" content="{{ canonical_url }}">
-    <meta name="twitter:card" content="summary">
+    {% social_image og_image_url %}
     <meta name="twitter:site" content="@DataTalksClub">
     <meta name="twitter:title" content="{{ course.title }} — DataTalks.Club">
     <meta name="twitter:description" content="{{ course_lede|striptags|truncatechars:180 }}">

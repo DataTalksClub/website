@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import functools
 import re
 from datetime import datetime, timedelta
 from unittest.mock import patch
@@ -26,6 +27,21 @@ from events.queries import published_event_records
 from test_support.css_rules import foreign_stylesheets, links_the_design_system
 
 from .pagination_support import catalogue_page_bodies
+
+
+def _without_stored_banners(test):
+    """Run a test as for an event with no uploaded banner, so the art is drawn in HTML."""
+
+    @functools.wraps(test)
+    def wrapper(self, *args, **kwargs):
+        with (
+            patch("content.event_content.event_banner_url", lambda event: ""),
+            patch.object(public_views, "event_banner_url", lambda event: ""),
+        ):
+            return test(self, *args, **kwargs)
+
+    return wrapper
+
 
 STABLE_EVENT_NOW = datetime(2026, 8, 12, tzinfo=ZoneInfo("Europe/Berlin"))
 
@@ -595,9 +611,11 @@ class EventIndexDesignSystemTests(StableEventClockTestCase):
             self.assertNotIn('class="kind-tip"', body)
             self.assertNotIn('class="when-kind"', body)
 
+    @_without_stored_banners
     def test_each_card_draws_its_picture_in_html_from_the_record(self) -> None:
         """The thumbnail is the speaker tile, drawn from the record on every
-        request; no stored banner image is read for a card (owner, 2026-12-05)."""
+        request when the event has no stored banner (with one, the card shows the
+        banner: see ``StoredBannerPictureTests``)."""
 
         body = self.client.get("/events").content.decode()
         first = event_groups().upcoming[0]
@@ -609,8 +627,6 @@ class EventIndexDesignSystemTests(StableEventClockTestCase):
         self.assertIn('class="event-art-title event-art-title-', tile)
         for speaker in first["speakers"][:3]:
             self.assertIn(f">{escape(speaker['name'])}</b>", tile)
-        for page in (body, self.client.get("/events/past").content.decode()):
-            self.assertNotRegex(page, r'<img[^>]*src="/events/\d+/banner"')
 
     def test_the_view_pills_mark_the_current_view_through_aria(self) -> None:
         upcoming = self.client.get("/events").content.decode()
@@ -668,6 +684,7 @@ class EventDetailDesignSystemTests(StableEventClockTestCase):
         for leak in ("{#", "#}", "{%", "%}", "{{", "}}"):
             self.assertNotIn(leak, body)
 
+    @_without_stored_banners
     def test_the_page_is_built_from_the_shared_design_system_primitives(self) -> None:
         event = event_groups().upcoming[0]
         body = self.detail(event)
@@ -695,6 +712,7 @@ class EventDetailDesignSystemTests(StableEventClockTestCase):
         self.assertEqual(body.count("<h1"), 1)
         self.assertNotIn("primer-button", body)
 
+    @_without_stored_banners
     def test_the_kind_leads_the_dateline_and_no_state_pill_is_drawn(self) -> None:
         """The kind is the art's pill, as on the homepage tiles; the date alone says
         whether the event has happened, so there is no past/upcoming pill."""
@@ -713,6 +731,7 @@ class EventDetailDesignSystemTests(StableEventClockTestCase):
             self.assertNotIn('<span class="status-pill">past</span>', body)
             self.assertNotRegex(body, r'class="status-pill status-pill-(open|wait|mint)"')
 
+    @_without_stored_banners
     def test_display_tags_render_on_events_index_and_detail(self) -> None:
         base = next(iter((*event_groups().upcoming, *event_groups().recent)))
         tagged = {
@@ -905,3 +924,25 @@ class PastArchiveQueryBudgetTests(StableEventClockTestCase):
 
         self.assertEqual(len(large), len(small))
         self.assertLessEqual(len(small), 20)
+
+
+class StoredBannerPictureTests(StableEventClockTestCase):
+    """An event with a stored banner shows that picture on its page and its card."""
+
+    def test_the_listing_card_shows_the_stored_banner(self) -> None:
+        body = self.client.get("/events").content.decode()
+        first = event_groups().upcoming[0]
+        self.assertTrue(first["banner_url"])
+        card = body[body.index(f'href="{first["public_path"]}"') :]
+        card = card[: card.index("</article>")]
+        self.assertRegex(
+            card, rf'<img class="event-item-thumb" src="{re.escape(first["banner_url"])}"'
+        )
+        self.assertNotIn("event-art-tile", card)
+
+    def test_the_detail_page_shows_the_stored_banner(self) -> None:
+        event = event_groups().upcoming[0]
+        response = self.client.get(event["public_path"])
+        body = response.content.decode()
+        self.assertContains(response, 'data-testid="event-art"')
+        self.assertIn(f'<img class="event-banner" src="{event["banner_url"]}"', body)

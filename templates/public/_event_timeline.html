@@ -6,8 +6,8 @@
   speakers, the kind ("Workshop · Recording on YouTube" / "· Live online"),
   a past podcast's "Listen to the episode" link (when the view hands the event
   an `episode`, see `content.public_views._with_episodes`), the registered
-  count, the sponsors and the event's square picture, drawn in HTML from the
-  record (`public/_event_art.html`), never a stored image.  /events
+  count, the sponsors and the event's square picture: the stored banner when one is uploaded, else
+  drawn in HTML from the record (`public/_event_art.html`).  /events
   and a person's profile both draw it, so the card cannot drift between them.
 
   `groups` is a sequence of `content.event_content.EventDateGroup` whose events
@@ -144,7 +144,11 @@
                 </p>
               {% endif %}
             </div>
-            {% include "public/_event_art.html" with event=event title=event.title tile_class="event-item-thumb" only %}
+            {% if event.banner_url %}
+              <img class="event-item-thumb" src="{{ event.banner_url }}" alt="" width="1000" height="1000" loading="lazy" decoding="async">
+            {% else %}
+              {% include "public/_event_art.html" with event=event title=event.title tile_class="event-item-thumb" only %}
+            {% endif %}
           </article>
         {% endfor %}
       </div>
