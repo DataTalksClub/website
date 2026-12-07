@@ -46,10 +46,11 @@ class EventBannerPageTests(TestCase):
         load_reviewed_reference_data()
 
     def test_event_pages_preview_as_the_in_app_card_not_the_banner(self) -> None:
-        # The uploaded 1000 x 1000 picture (events.pictures) stays the banner
-        # for Meetup, YouTube and the announcement tooling, and the page shows
-        # it (Alexey, 2026-12-07: pictures must show again).  The page's link
-        # preview is the in-app 1200 x 630 card (content.social_images,
+        # The uploaded 1000 x 1000 picture (events.pictures) stays an off-site
+        # asset for Meetup, YouTube and announcement tooling; the event page
+        # itself draws HTML/CSS event-art, never the uploaded banner <img>
+        # (owner decision 2026-11-26, reaffirmed 2026-12-07 t4310u).  The page's
+        # link preview is the in-app 1200 x 630 card (content.social_images,
         # t4294u/t4295u), named by its digest, never the banner.
         for identity_id in EVENT_BANNER_FILENAMES:
             with self.subTest(identity_id=identity_id):
@@ -65,7 +66,9 @@ class EventBannerPageTests(TestCase):
                 self.assertEqual(response.status_code, 200)
                 assert projected_event is not None
                 self.assertNotIn('data-testid="event-banner"', body)
-                self.assertIn(f'src="{image_path}"', body)
+                self.assertNotIn(f'src="{image_path}"', body)
+                self.assertIn('data-testid="event-art"', body)
+                self.assertIn('<div class="event-art event-art-', body)
                 self.assertNotIn(f'og:image" content="{banner_url}"', body)
                 self.assertRegex(
                     body,

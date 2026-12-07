@@ -81,13 +81,6 @@
 
       /* The art in the soft frame every media frame takes, as on the
          homepage tile: one soft 1px edge, no offset shadow. */
-      .event-banner {
-        aspect-ratio: 1;
-        display: block;
-        height: auto;
-        width: 100%;
-      }
-
       .event-media {
         border: var(--border-soft);
         border-radius: var(--radius-media);
@@ -658,32 +651,28 @@
 
             {% comment %}
               The side column, as on the homepage event tiles (owner feedback
-              2026-11-26): the top of the event picture drawn in HTML
-              (public/_event_art.html) -- the kind pill, the speaker portraits,
-              their names, the date and the time, and no title, so nothing in
-              it repeats the h1 -- then the facts as a short list, then the
-              sponsor.  An event with an uploaded banner shows that picture here (it
-              already carries the speakers, kind and date); one without it draws
-              the art in HTML.
+              2026-11-26, reaffirmed 2026-12-07 t4310u): the top of the event
+              picture drawn in HTML (public/_event_art.html) -- the kind pill,
+              the speaker portraits, their names, the date and the time, and no
+              title, so nothing in it repeats the h1 -- then the facts as a
+              short list, then the sponsor.  Uploaded/generated banner PNGs are
+              never rendered as page art (they are off-site assets only; link
+              previews use the in-app social card).
 
-              The HTML art already says the kind, the day and the time, so the
-              facts under it do not repeat the dateline; an event with no art,
-              or a stored picture (an image, not text), keeps it.  The art's date is one <time> whose text names the zone, as
+              The art already says the kind, the day and the time, so the facts
+              under it do not repeat the dateline; an event with no art keeps
+              it.  The art's date is one <time> whose text names the zone, as
               playwright_tests/accessibility_support.py time_issues requires.
             {% endcomment %}
             <div class="event-side">
               {% if event.art_kind %}
                 <div class="event-media" data-testid="event-art">
-                  {% if event.banner_url %}
-                    <img class="event-banner" src="{{ event.banner_url }}" alt="{{ event.title }}" width="1000" height="1000" decoding="async">
-                  {% else %}
-                    {% include "public/_event_art.html" with event=event clock=event.display_clock_range pill=event.kind_label %}
-                  {% endif %}
+                  {% include "public/_event_art.html" with event=event clock=event.display_clock_range pill=event.kind_label %}
                 </div>
               {% endif %}
-              {% if not event.art_kind or event.banner_url or event.online_on_zoom and event_state == "upcoming" or event.links or event.registration_count or qna_url %}
+              {% if not event.art_kind or event.online_on_zoom and event_state == "upcoming" or event.links or event.registration_count or qna_url %}
                 <ul class="event-facts">
-                  {% if not event.art_kind or event.banner_url %}
+                  {% if not event.art_kind %}
                     <li class="event-fact event-when">
                       <span class="event-tile event-tile-date" aria-hidden="true">
                         <span class="event-tile-month">{{ event.display_month }}</span>

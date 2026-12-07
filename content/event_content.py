@@ -26,8 +26,6 @@ from events.queries import (
     upcoming_event_records,
 )
 
-from .event_banners import event_banner_url
-
 #: The site shows event times in one established timezone, so grouping happens
 #: after conversion rather than by slicing the stored UTC string.
 SITE_TIMEZONE = ZoneInfo("Europe/Berlin")
@@ -118,9 +116,6 @@ def _decorated(raw: dict[str, Any], current: datetime) -> dict[str, Any]:
     # the four drawn kinds, else the webinar palette (as the picture does).
     kind = event["type"].split("·")[0].strip().casefold()
     event["art_kind"] = kind if kind in EVENT_TYPE_ICONS else "webinar"
-    # The event's stored picture (the banner an operator uploaded), shown on
-    # the event page and its listing cards; empty until one exists.
-    event["banner_url"] = event_banner_url(event)
     event["type_icon"] = EVENT_TYPE_ICONS.get(
         event["type"].casefold(),
         "fas fa-calendar-check",
