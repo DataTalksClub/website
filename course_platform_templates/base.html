@@ -18,13 +18,13 @@
         {% canonical_link canonical_url %}
         <link href="{% static 'core/vendor/fontawesome-free-5.15.1/css/all.min.css' %}"
               rel="stylesheet">
-        {# Pre-built course-platform utilities (Tailwind CSS 3.4.17, compiled ahead of
-           time by scripts/build_course_platform_tailwind.py from
-           assets/tailwind/tailwind.course-platform.config.js, which mirrors the
-           configuration the runtime compiler used to read from this page).
-           The Play CDN runtime script used to live here; it blocked first paint
-           and compiled on the main thread. Rebuild with
-           `make course-platform-css`; do not reintroduce the runtime script. #}
+        {% comment %}Pre-built course-platform utilities (Tailwind CSS 3.4.17,
+        compiled ahead of time by scripts/build_course_platform_tailwind.py from
+        assets/tailwind/tailwind.course-platform.config.js, which mirrors the
+        configuration the runtime compiler used to read from this page). The
+        Play CDN runtime script used to live here; it blocked first paint and
+        compiled on the main thread. Rebuild with `make course-platform-css`;
+        do not reintroduce the runtime script.{% endcomment %}
         <link href="{% static 'core/vendor/course-platform-tailwind/course-platform-tailwind.css' %}"
               rel="stylesheet">
         <link rel="stylesheet" href="{% static 'courses.css' %}">
