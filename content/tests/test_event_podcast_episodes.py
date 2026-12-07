@@ -24,17 +24,35 @@ def _episode(season: int, number: int, title: str, slug: str) -> dict:
     }
 
 
-def _event(identity: str, title: str, season: int | None = None, number: int | None = None) -> dict:
+def _event(
+    identity: str,
+    title: str,
+    season: int | None = None,
+    number: int | None = None,
+    *,
+    watch: str = "",
+    listen: str = "",
+    speakers: tuple[str, ...] = (),
+    starts_at: str = "2021-04-30T15:00:00+00:00",
+) -> dict:
+    links = [
+        {"label": label, "url": url}
+        for label, url in (("Watch recording", watch), ("Listen to recording", listen))
+        if url
+    ]
     return {
         "identity_id": identity,
         "type": "podcast",
         "title": title,
         "season": season,
         "episode": number,
+        "links": links,
+        "speakers": list(speakers),
+        "starts_at": starts_at,
     }
 
 
-class EventEpisodesIndexTests(TestCase):
+class _IndexCase(TestCase):
     def setUp(self) -> None:
         super().setUp()
         podcast_hub._cached_event_index.cache_clear()
@@ -50,6 +68,8 @@ class EventEpisodesIndexTests(TestCase):
         ):
             return event_episodes()
 
+
+class EventEpisodesIndexTests(_IndexCase):
     def test_an_event_finds_its_episode_by_season_and_episode(self) -> None:
         found = self._index(
             [_event("e1", "Live title", 1, 2)],
@@ -103,6 +123,187 @@ class EventEpisodesIndexTests(TestCase):
             event = index.match(record)
             assert event is not None
             self.assertEqual(found[event["identity_id"]].public_path, record["public_path"])
+
+
+YT = "https://www.youtube.com/watch?v="
+ANCHOR = "https://anchor.fm/datatalksclub/episodes/Some-Title-"
+
+
+class EventEpisodeIdentityTests(_IndexCase):
+    """The recording, then the guest and date, decide; a tag never overrules them (t4346u)."""
+
+    def _recorded(self, events: list[dict], episodes: list[dict]) -> dict[str, str]:
+        return {k: v.public_path for k, v in self._index(events, episodes).items()}
+
+    def test_a_wrong_season_episode_tag_does_not_link_another_guests_episode(self) -> None:
+        # Event 394 (Oleg Novikov) was tagged S3E4, Lior Barak's episode.
+        lior = {
+            **_episode(3, 4, "Lior", "lior"),
+            "guests": ["liorbarak"],
+            "links": {"youtube": f"{YT}LIORLIORLI1"},
+        }
+        oleg = {
+            **_episode(3, 5, "Oleg", "oleg"),
+            "guests": ["olegnovikov"],
+            "links": {"youtube": f"{YT}AYi7b-8GPm4"},
+        }
+        events = [
+            _event(
+                "e394",
+                "300 Data Scientists",
+                3,
+                4,
+                watch=f"{YT}AYi7b-8GPm4",
+                speakers=("olegnovikov",),
+            ),
+            _event(
+                "e386", "Communication", 3, 4, watch=f"{YT}LIORLIORLI1", speakers=("liorbarak",)
+            ),
+        ]
+        self.assertEqual(
+            self._recorded(events, [lior, oleg]),
+            {"e394": oleg["public_path"], "e386": lior["public_path"]},
+        )
+
+    def test_an_untagged_event_with_a_retitled_episode_links_by_recording(self) -> None:
+        episode = {
+            **_episode(7, 8, "SEO title", "ellen"),
+            "links": {
+                "spotify_for_creators": "https://creators.spotify.com/pod/profile/x/episodes/T-e1fgfbm"
+            },
+        }
+        event = _event("e78", "From Data Science", listen=f"{ANCHOR}e1fgfbm")
+        self.assertEqual(self._recorded([event], [episode]), {"e78": episode["public_path"]})
+
+    def test_a_tag_is_refused_when_the_guest_or_the_recording_differs(self) -> None:
+        by_guest = {**_episode(1, 1, "T", "a"), "guests": ["someoneelse"]}
+        by_video = {**_episode(1, 2, "T2", "b"), "links": {"youtube": f"{YT}AAAAAAAAAAA"}}
+        events = [
+            _event("e1", "X", 1, 1, speakers=("olegnovikov",)),
+            _event("e2", "Y", 1, 2, watch=f"{YT}BBBBBBBBBBB"),
+        ]
+        self.assertEqual(self._recorded(events, [by_guest, by_video]), {})
+
+    def test_a_tag_is_refused_when_the_event_is_after_the_episode_was_published(self) -> None:
+        episode = {**_episode(1, 1, "T", "a"), "published": "2021-01-01"}
+        self.assertEqual(self._recorded([_event("e1", "X", 1, 1)], [episode]), {})
+
+    def test_a_recording_beats_a_tag_when_two_episodes_land_on_one_event(self) -> None:
+        tagged = _episode(2, 5, "Tagged", "tagged")
+        recorded = {**_episode(9, 1, "Recorded", "rec"), "links": {"youtube": f"{YT}CCCCCCCCCCC"}}
+        event = _event("e1", "X", 2, 5, watch=f"{YT}CCCCCCCCCCC")
+        self.assertEqual(
+            self._recorded([event], [tagged, recorded]), {"e1": recorded["public_path"]}
+        )
+
+    def test_recording_ids_read_every_spelling(self) -> None:
+        ids = podcast_hub.recording_ids(
+            [
+                "https://youtu.be/AYi7b-8GPm4?t=3",
+                f"{YT}FljnbUQ796w&list=x",
+                f"{ANCHOR}e10ctbs",
+                "https://open.spotify.com/episode/4R9F5B4f8vf5r5yQEmwYiu",
+            ]
+        )
+        self.assertEqual(
+            ids,
+            {"yt:AYi7b-8GPm4", "yt:FljnbUQ796w", "host:e10ctbs", "spotify:4R9F5B4f8vf5r5yQEmwYiu"},
+        )
+
+    def test_event_416_watch_link_pointing_at_another_episode_is_a_conflict(self) -> None:
+        # "Roles in a Data Team" once linked the Sagemaker webinar's video.
+        roles = {**_episode(1, 1, "Roles", "roles"), "links": {"youtube": f"{YT}UukjwSIAnpw"}}
+        wrong = _event("e416", "Roles in a Data Team", 1, 1, watch=f"{YT}2ZOnA19sDpM")
+        right = _event("e416", "Roles in a Data Team", 1, 1, watch=f"{YT}UukjwSIAnpw")
+        self.assertEqual(podcast_hub.event_episode_conflict(wrong, roles), "recording")
+        self.assertIsNone(podcast_hub.event_episode_conflict(right, roles))
+        self.assertEqual(self._recorded([wrong], [roles]), {})
+        self.assertEqual(self._recorded([right], [roles]), {"e416": roles["public_path"]})
+
+
+class EventEpisodeAuditTests(TestCase):
+    """The data check that fails CI/prod when an event and its episode disagree."""
+
+    LIOR = {
+        **_episode(3, 4, "Lior", "lior"),
+        "guests": ["liorbarak"],
+        "links": {"youtube": f"{YT}LIORLIORLI1"},
+        "published": "2021-04-30",
+    }
+    OLEG = {
+        **_episode(3, 5, "Oleg", "oleg"),
+        "guests": ["olegnovikov"],
+        "links": {"youtube": f"{YT}AYi7b-8GPm4"},
+        "published": "2021-05-07",
+    }
+
+    def _events(self, oleg_tag: int = 5) -> list[dict]:
+        return [
+            _event(
+                "e394", "Oleg", 3, oleg_tag, watch=f"{YT}AYi7b-8GPm4", speakers=("olegnovikov",)
+            ),
+            _event(
+                "e386",
+                "Lior",
+                3,
+                4,
+                watch=f"{YT}LIORLIORLI1",
+                speakers=("liorbarak",),
+                starts_at="2021-04-23T15:00:00+00:00",
+            ),
+        ]
+
+    def test_a_sound_dataset_has_no_problems(self) -> None:
+        self.assertEqual(
+            podcast_hub.audit_event_episode_links(self._events(), [self.LIOR, self.OLEG]), []
+        )
+
+    def test_a_wrong_recording_guest_or_date_is_reported(self) -> None:
+        events = self._events()
+        events[0]["links"] = [{"label": "Watch recording", "url": f"{YT}LIORLIORLI1"}]
+        self.assertTrue(podcast_hub.audit_event_episode_links(events, [self.LIOR, self.OLEG]))
+        events = self._events()
+        events[0]["speakers"] = ["someoneelse"]
+        self.assertTrue(
+            any("guest" in p for p in podcast_hub.audit_event_episode_links(events, [self.OLEG]))
+        )
+        events = self._events()
+        events[0]["starts_at"] = "2022-01-01T10:00:00+00:00"
+        self.assertTrue(
+            any("date" in p for p in podcast_hub.audit_event_episode_links(events, [self.OLEG]))
+        )
+
+    def test_a_missing_card_is_reported(self) -> None:
+        events = self._events()
+        # Same recording, but the guest key the event uses disagrees: no card, and a problem.
+        events[0]["speakers"] = ["someoneelse"]
+        problems = podcast_hub.audit_event_episode_links(events, [self.OLEG])
+        self.assertTrue(any(p.startswith("missing") or "conflict" in p for p in problems))
+
+    def test_event_416_wrong_watch_link_is_reported(self) -> None:
+        roles = {**_episode(1, 1, "Roles", "roles"), "links": {"youtube": f"{YT}UukjwSIAnpw"}}
+        wrong = _event(
+            "e416", "Roles in a Data Team", 1, 1, watch=f"{YT}2ZOnA19sDpM", listen=f"{ANCHOR}emqcft"
+        )
+        roles["links"]["spotify_for_creators"] = f"{ANCHOR}emqcft"
+        problems = podcast_hub.audit_event_episode_links([wrong], [roles])
+        self.assertTrue(any("conflict[recording] event" in p for p in problems))
+
+    def test_command_exits_non_zero_on_a_conflict(self) -> None:
+        from django.core.management import call_command
+        from django.core.management.base import CommandError
+
+        bad = self._events(oleg_tag=4)
+        bad[0]["links"] = [{"label": "Watch recording", "url": f"{YT}LIORLIORLI1"}]
+        with (
+            patch("content.podcast_hub._podcast_event_records", return_value=tuple(bad)),
+            patch(
+                "content.management.commands.audit_event_episode_links.ordered_podcasts",
+                return_value=(self.LIOR, self.OLEG),
+            ),
+            self.assertRaises(CommandError),
+        ):
+            call_command("audit_event_episode_links")
 
 
 class PastPodcastEventLinkTests(StableEventClockTestCase):
@@ -226,14 +427,14 @@ class EventIndexQueryIsolationTests(TestCase):
         with CaptureQueriesContext(connection) as queries:
             index = podcast_hub.event_index()
 
-        # Exactly 2 queries on cold load: stamp aggregate + lightweight Event values_list.
-        self.assertEqual(len(queries), 2)
+        # Exactly 3 queries on cold load: stamp aggregate, the lightweight Event
+        # values_list, and the speaker keys (the guest check) -- never the heavy joins.
+        self.assertEqual(len(queries), 3)
         for q in queries:
             sql = q["sql"].lower()
             self.assertIn("events_event", sql)
             self.assertNotIn("eventoperatorconfig", sql)
             self.assertNotIn("eventregistration", sql)
-            self.assertNotIn("eventhost", sql)
             self.assertNotIn("eventsponsor", sql)
 
         matched = index.match({"season": 27, "episode": 4, "title": "Different"})
@@ -274,3 +475,17 @@ class EventIndexQueryIsolationTests(TestCase):
         matched_new = index_after_event.match({"season": 27, "episode": 6, "title": ""})
         assert matched_new is not None
         self.assertEqual(matched_new["identity_id"], str(newer.content_id))
+
+
+class SeededDatasetEventEpisodeLinkTests(StableEventClockTestCase):
+    def test_every_seeded_podcast_event_agrees_with_its_episode(self) -> None:
+        """CI check: no seeded event/episode pair disagrees on recording, guest or date."""
+
+        from content.podcast_content import ordered_podcasts
+
+        podcast_hub._cached_event_index.cache_clear()
+        events = podcast_hub._podcast_event_records()
+        self.assertEqual(
+            podcast_hub.audit_event_episode_links(events, ordered_podcasts()),
+            [],
+        )

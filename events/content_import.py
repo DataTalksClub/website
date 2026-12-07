@@ -548,6 +548,39 @@ def _preflight(
     return events
 
 
+def _validate_podcast_tags(records: tuple[ReviewedEventContent | NewEventContent, ...]) -> None:
+    """Refuse a season/episode tag that names an episode the event did not record.
+
+    A tag was typed by hand in the legacy event list; two of them (event 394
+    tagged with another guest's episode, event 369 one episode off) put the
+    wrong episode on an event page.  A tagged podcast event must agree with the
+    published episode it names on recording, guest and date.  A tag naming an
+    episode the catalogue does not publish (unpublished, upcoming) is left alone.
+    """
+
+    from content import podcast_hub
+    from content.podcast_content import ordered_podcasts
+
+    catalogue = {
+        (record["season"], record["episode"]): record
+        for record in ordered_podcasts()
+        if record.get("public_path")
+    }
+    for record in records:
+        if record.type != "podcast" or record.season is None or record.episode is None:
+            continue
+        episode = catalogue.get((record.season, record.episode))
+        if episode is None:
+            continue
+        event = {
+            "links": [{"label": link.label, "url": link.url} for link in record.links],
+            "speakers": [speaker.key for speaker in record.speakers],
+            "starts_at": record.starts_at.isoformat(),
+        }
+        if podcast_hub.event_episode_conflict(event, episode) is not None:
+            raise EventContentImportError("event_content_podcast_tag_conflict")
+
+
 @transaction.atomic
 def import_event_content(*, path: Path, dry_run: bool = False) -> EventContentImportReport:
     """Attach the reviewed content to the events already in the database.
@@ -559,6 +592,7 @@ def import_event_content(*, path: Path, dry_run: bool = False) -> EventContentIm
     """
 
     records = load_reviewed_event_content(path)
+    _validate_podcast_tags(records)
     events = _preflight(records, error_prefix="event_content")
 
     created = updated = unchanged = 0
