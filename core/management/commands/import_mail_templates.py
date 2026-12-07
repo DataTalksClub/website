@@ -54,13 +54,14 @@ class Command(BaseCommand):
         ]
         prefetched_versions: dict[str, list[dict]] = {}
         if len(matching_candidates) > 1:
-            with ThreadPoolExecutor(max_workers=min(8, len(matching_candidates))) as pool:
+            with ThreadPoolExecutor(max_workers=min(16, len(matching_candidates))) as pool:
                 futures = {
                     key: pool.submit(client.template_versions, key) for key in matching_candidates
                 }
                 for key, future in futures.items():
                     prefetched_versions[key] = future.result()
 
+        any_published = False
         for template in templates:
             draft = template.draft()
             stored = remote.get(template.key)
@@ -83,8 +84,13 @@ class Command(BaseCommand):
                 continue
             client.put_template(template.key, draft)
             client.publish_template(template.key)
+            any_published = True
             self.stdout.write(f"published: {template.key}")
-        _record_publications(client, tuple(template.key for template in templates))
+        _record_publications(
+            client,
+            tuple(template.key for template in templates),
+            remote_rows=None if any_published else list(remote.values()),
+        )
 
 
 def _published_matches(client, key, draft, *, versions=None) -> bool:
@@ -101,7 +107,7 @@ def _published_matches(client, key, draft, *, versions=None) -> bool:
     )
 
 
-def _record_publications(client, keys) -> None:
+def _record_publications(client, keys, *, remote_rows=None) -> None:
     """Record the catalog version each shipped purpose resolves to.
 
     Relay assigns the numbers at publish time and a durable delivery pins
@@ -110,16 +116,21 @@ def _record_publications(client, keys) -> None:
     instead of leaving sends on the package's unresolved default 1.
     """
 
-    published = {row["key"]: row.get("latest_version") for row in client.templates()}
+    rows = client.templates() if remote_rows is None else remote_rows
+    published = {row["key"]: row.get("latest_version") for row in rows}
     missing = sorted(key for key in keys if published.get(key) is None)
     if missing:
         raise CommandError(
             "Relay published no transactional template version for: " + ", ".join(missing)
         )
+    existing = dict(
+        MailTemplatePublication.objects.filter(key__in=keys).values_list("key", "version")
+    )
     for key in keys:
-        MailTemplatePublication.objects.update_or_create(
-            key=key, defaults={"version": published[key]}
-        )
+        if existing.get(key) != published[key]:
+            MailTemplatePublication.objects.update_or_create(
+                key=key, defaults={"version": published[key]}
+            )
 
 
 def _draft_differs(stored: dict, draft: dict) -> bool:

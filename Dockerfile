@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.7
+# syntax=docker/dockerfile:1.7-labs
 FROM ghcr.io/astral-sh/uv:0.10.11@sha256:3472e43b4e738cf911c99d41bb34331280efad54c73b1def654a6227bb59b2b4 AS uv
 
 FROM python:3.13@sha256:ecbe213fb818d557fd19db4078244339e2e2e52874f9c81052d3094ea114d797 AS builder
@@ -20,7 +20,22 @@ RUN groupadd --system --gid 10001 dtc \
     && useradd --system --uid 10001 --gid dtc --home-dir /app --shell /usr/sbin/nologin dtc
 WORKDIR /app
 COPY --from=builder --chown=dtc:dtc /app/.venv /app/.venv
-COPY --chown=dtc:dtc . .
+COPY --chown=dtc:dtc core/static ./core/static
+COPY --chown=dtc:dtc courses/static ./courses/static
+COPY --chown=dtc:dtc content/faq_assets ./content/faq_assets
+COPY --chown=dtc:dtc content/docs_assets ./content/docs_assets
+COPY --chown=dtc:dtc academy/static ./academy/static
+COPY --chown=dtc:dtc event_qna/static ./event_qna/static
+COPY --chown=dtc:dtc studio_courses/static ./studio_courses/static
+COPY --chown=dtc:dtc \
+    --exclude=core/static \
+    --exclude=courses/static \
+    --exclude=content/faq_assets \
+    --exclude=content/docs_assets \
+    --exclude=academy/static \
+    --exclude=event_qna/static \
+    --exclude=studio_courses/static \
+    . .
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \

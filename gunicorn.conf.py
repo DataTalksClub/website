@@ -117,17 +117,7 @@ WARMUP_TEMPLATES = (
 )
 
 
-def post_worker_init(worker) -> None:  # noqa: ARG001
-    """Warm process-local caches and templates before serving traffic.
-
-    Every fresh or recycled worker otherwise compiles the large design-system
-    templates and populates ``content.catalogue``, ``content.event_content``,
-    ``content.wiki_reader``, ``content.docs_reader``, and timezone options on
-    its first live request.  A failure is reported without logging exception
-    text, then worker boot continues so an empty or migrating database does
-    not prevent the app from starting.
-    """
-
+def _warm_worker() -> None:
     try:
         from django.template.loader import get_template
         from django.urls import get_resolver
@@ -166,3 +156,23 @@ def post_worker_init(worker) -> None:  # noqa: ARG001
             type(error).__name__,
         )
         return
+
+
+def post_worker_init(worker) -> None:
+    """Warm process-local caches and templates before serving traffic.
+
+    Every fresh or recycled worker otherwise compiles the large design-system
+    templates and populates ``content.catalogue``, ``content.event_content``,
+    ``content.wiki_reader``, ``content.docs_reader``, and timezone options on
+    its first live request.  A failure is reported without logging exception
+    text, then worker boot continues so an empty or migrating database does
+    not prevent the app from starting.
+    """
+
+    async_warmup = worker is not None and os.getenv(
+        "GUNICORN_ASYNC_WARMUP", ""
+    ).strip().lower() in {"1", "true", "yes", "on"}
+    if async_warmup:
+        threading.Thread(target=_warm_worker, name="gunicorn-warmup", daemon=True).start()
+        return
+    _warm_worker()

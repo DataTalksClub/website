@@ -327,7 +327,7 @@ def deploy_dev(
     pin_version: str = "",
     allow_older: bool = False,
     health_url: str = DEV_HEALTH_URL,
-    timeout_seconds: float = 150.0,
+    timeout_seconds: float = 240.0,
     probe: Callable[[str], tuple[int, dict[str, Any] | None]] = probe_health,
     sleep: Callable[[float], None] = time.sleep,
     monotonic: Callable[[], float] = time.monotonic,
