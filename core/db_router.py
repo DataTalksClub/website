@@ -4,6 +4,12 @@ Routes ORM reads to the ``replica`` database alias (e.g. a local streaming
 standby) only inside safe HTTP ``GET``/``HEAD`` requests that have not written
 to the database and do not carry a recent-write cookie.  All writes, unsafe
 HTTP methods, background workers, and management commands stay on ``default``.
+
+"Has written" means a data-changing statement actually ran on ``default``
+(seen by an execute wrapper), not that Django asked for the write alias:
+``get_or_create`` asks for it for its lookup too, and a homework page GET that
+merely found the learner's existing draft used to move the rest of its reads
+to the remote primary and pin the learner's next GETs there for 5 s.
 """
 
 from __future__ import annotations
@@ -25,16 +31,38 @@ _use_replica: ContextVar[bool] = ContextVar("db_router_use_replica", default=Fal
 _wrote_in_request: ContextVar[bool] = ContextVar("db_router_wrote_in_request", default=False)
 
 
+# Statements that never change data; anything else run on ``default`` during
+# a request counts as a write (conservative: WITH, COPY, DDL all pin).
+_READ_ONLY_PREFIXES = ("SELECT", "SAVEPOINT", "RELEASE", "ROLLBACK", "SHOW", "SET ", "EXPLAIN")
+
+
+def _is_write_sql(sql: Any) -> bool:
+    head = str(sql).lstrip()[:12].upper()
+    return not head.startswith(_READ_ONLY_PREFIXES)
+
+
+def _mark_writes(execute: Any, sql: Any, params: Any, many: bool, context: Any) -> Any:
+    """Execute wrapper on ``default``: note a real write before it runs."""
+
+    if not _wrote_in_request.get() and _is_write_sql(sql):
+        _wrote_in_request.set(True)
+    return execute(sql, params, many, context)
+
+
 class PrimaryReplicaRouter:
     """Route safe reads to ``replica`` while preserving read-your-own-writes."""
 
     def db_for_read(self, model: type[Any], **hints: Any) -> str:
-        if "replica" in settings.DATABASES and _use_replica.get() and not _wrote_in_request.get():
+        if (
+            "replica" in settings.DATABASES
+            and _use_replica.get()
+            and not _wrote_in_request.get()
+            and not connections["default"].in_atomic_block
+        ):
             return "replica"
         return "default"
 
     def db_for_write(self, model: type[Any], **hints: Any) -> str:
-        _wrote_in_request.set(True)
         return "default"
 
     def allow_relation(self, obj1: Any, obj2: Any, **hints: Any) -> bool | None:
@@ -97,7 +125,8 @@ class ReadReplicaMiddleware:
         token_use = _use_replica.set(is_safe and not has_rw_pin)
         token_wrote = _wrote_in_request.set(False)
         try:
-            response = self.get_response(request)
+            with connections["default"].execute_wrapper(_mark_writes):
+                response = self.get_response(request)
             wrote = _wrote_in_request.get()
         finally:
             _use_replica.reset(token_use)
