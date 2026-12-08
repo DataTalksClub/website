@@ -171,22 +171,37 @@ class SharedTTLCache[K: Hashable, V]:
         self.clear()
 
 
+#: How long one worker's computation serves every worker when no listed
+#: model is written (see ``TieredTTLCache``).
+TIERED_SHARED_TTL_SECONDS = 60.0
+
+
 class TieredTTLCache[K: Hashable, V]:
-    """A process-local front over one :class:`SharedTTLCache` entry.
+    """A process-local copy in front of one :class:`SharedTTLCache` entry.
 
-    Built for the catalogue's cheap-but-many stamp aggregates (intake 81894e85).
-    With only ``MonotonicTTLCache`` every Gunicorn worker on both replicas
-    re-ran them once its own five seconds lapsed, and a worker serves few enough
-    requests that most renders found its stamps expired: nine aggregates on the
-    standby (12-16 statements instead of 3 for an event page).  Here the first
-    worker to find the shared entry stale computes it and every other worker
-    reads that one entry.
+    Built for the catalogue's stamp aggregates (intake 81894e85).  With only
+    ``MonotonicTTLCache`` every Gunicorn worker on both replicas re-ran them
+    once its own five seconds lapsed, and a worker serves few enough requests
+    that most renders found its stamps expired: nine aggregates on the standby,
+    12-16 statements instead of 3 for an event page.  A shared entry living
+    only five seconds did not help either: off-peak traffic left it valid
+    13 seconds a minute.
 
-    Freshness is unchanged: the value is never served more than
-    ``ttl_seconds`` after it was *computed* (the shared entry carries its wall
-    clock, and the local copy expires on the remainder), and a write to a
-    listed model clears the local copy and replaces the shared generation, as
-    the two caches it combines already did.  A Redis outage is a shared miss,
+    So the two tiers have different jobs:
+
+    * the local copy lives ``ttl_seconds`` (5 s, as before), so a write that
+      sends a model signal -- which replaces the shared generation at once and
+      again when its transaction commits -- reaches every worker within that
+      time, exactly the old bound;
+    * the shared entry lives ``shared_ttl_seconds`` (60 s) and is recomputed
+      by one worker for all of them.  That TTL is only the backstop for a
+      write that sends no signal (a queryset ``update()``), which the old
+      cache bounded at 5 s; the anonymous page cache already serves such a
+      write's pages for up to an hour.
+
+    The second, on-commit generation bump keeps a worker that recomputed from
+    pre-commit rows while the writer's transaction was still open from
+    pinning that answer for the shared TTL.  A Redis outage is a shared miss,
     so the worker computes locally exactly as before.
     """
 
@@ -195,10 +210,12 @@ class TieredTTLCache[K: Hashable, V]:
         name: str,
         *,
         ttl_seconds: float = DEFAULT_TTL_SECONDS,
+        shared_ttl_seconds: float = TIERED_SHARED_TTL_SECONDS,
         invalidated_by_labels: frozenset[str] = frozenset(),
         invalidated_by_apps: frozenset[str] = frozenset(),
     ) -> None:
         self.ttl_seconds = ttl_seconds
+        self.shared_ttl_seconds = shared_ttl_seconds
         self.invalidated_by_labels = invalidated_by_labels
         self.invalidated_by_apps = invalidated_by_apps
         self._lock = threading.Lock()
@@ -206,7 +223,7 @@ class TieredTTLCache[K: Hashable, V]:
         # Registers itself, so a matching write bumps the shared generation.
         self._shared: SharedTTLCache[K, tuple[float, V]] = SharedTTLCache(
             name,
-            ttl_seconds=ttl_seconds,
+            ttl_seconds=shared_ttl_seconds,
             invalidated_by_labels=invalidated_by_labels,
             invalidated_by_apps=invalidated_by_apps,
         )
@@ -223,10 +240,11 @@ class TieredTTLCache[K: Hashable, V]:
             return (_wall_clock(), compute())
 
         computed_at, value = self._shared.get_or_compute(key, stamped)
-        remaining = self.ttl_seconds - max(0.0, _wall_clock() - computed_at)
-        if remaining > 0:
+        shared_left = self.shared_ttl_seconds - max(0.0, _wall_clock() - computed_at)
+        keep = min(self.ttl_seconds, shared_left)
+        if keep > 0:
             with self._lock:
-                self._entries[key] = (_monotonic() + remaining, value)
+                self._entries[key] = (_monotonic() + keep, value)
         return value
 
     def clear(self) -> None:
@@ -240,6 +258,17 @@ class TieredTTLCache[K: Hashable, V]:
 
     def invalidate_for_write(self) -> None:
         self.clear()
+        try:
+            from django.db import transaction
+
+            def after_commit() -> None:
+                self.clear()
+                self._shared.clear()
+
+            # Runs at once outside a transaction.
+            transaction.on_commit(after_commit)
+        except Exception:  # The immediate bump above already happened.
+            pass
 
 
 def invalidate_ttl_caches_for_model(sender: type[Model]) -> bool:

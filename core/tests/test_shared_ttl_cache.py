@@ -75,6 +75,7 @@ class TieredTTLCacheTests(TestCase):
         self.cache: TieredTTLCache[str, list[str]] = TieredTTLCache(
             "tests.tiered_ttl",
             ttl_seconds=5.0,
+            shared_ttl_seconds=60.0,
             invalidated_by_labels=frozenset({"courses.testimonial"}),
         )
         self.calls = 0
@@ -90,7 +91,29 @@ class TieredTTLCacheTests(TestCase):
         self.assertEqual(self.cache.get_or_compute("key", self._compute), ["value", "1"])
         self.assertEqual(self.calls, 1)
 
-    def test_value_is_never_served_past_its_compute_time_plus_ttl(self) -> None:
+    def test_local_copy_lives_five_seconds_then_rereads_the_shared_entry(self) -> None:
+        from unittest import mock
+
+        clock = {"wall": 1000.0, "mono": 50.0}
+        with (
+            mock.patch("core.ttl_cache._wall_clock", lambda: clock["wall"]),
+            mock.patch("core.ttl_cache._monotonic", lambda: clock["mono"]),
+            mock.patch.object(
+                self.cache._shared, "get_or_compute", wraps=self.cache._shared.get_or_compute
+            ) as shared_reads,
+        ):
+            self.cache.get_or_compute("key", self._compute)
+            clock["wall"] += 4.9
+            clock["mono"] += 4.9
+            self.cache.get_or_compute("key", self._compute)
+            self.assertEqual(shared_reads.call_count, 1)
+            clock["wall"] += 0.2
+            clock["mono"] += 0.2
+            self.assertEqual(self.cache.get_or_compute("key", self._compute), ["value", "1"])
+            self.assertEqual(shared_reads.call_count, 2)
+            self.assertEqual(self.calls, 1)
+
+    def test_local_copy_never_outlives_the_shared_entry(self) -> None:
         from unittest import mock
 
         clock = {"wall": 1000.0, "mono": 50.0}
@@ -99,25 +122,34 @@ class TieredTTLCacheTests(TestCase):
             mock.patch("core.ttl_cache._monotonic", lambda: clock["mono"]),
         ):
             self.cache.get_or_compute("key", self._compute)
-            # Another worker picks the shared entry up four seconds later ...
-            clock["wall"] += 4.0
-            clock["mono"] += 4.0
+            # Another worker picks the shared entry up 58 s after it was computed
+            # and keeps it only for the 2 s the shared entry has left.
+            clock["wall"] += 58.0
+            clock["mono"] += 58.0
             self.cache.clear()
             self.cache.get_or_compute("key", self._compute)
-            self.assertEqual(self.calls, 1)
-            # ... and keeps it only for the one second left, not five more.
-            clock["wall"] += 1.5
-            clock["mono"] += 1.5
-            caches["default"].clear()
+            clock["wall"] += 2.5
+            clock["mono"] += 2.5
+            caches["default"].clear()  # the backend expired the shared entry
             self.assertEqual(self.cache.get_or_compute("key", self._compute), ["value", "2"])
 
     def test_matching_write_invalidates_the_local_and_shared_copies(self) -> None:
         self.cache.get_or_compute("key", self._compute)
         family = Course.objects.create(slug="tiered-family", title="Tiered family", visible=True)
         self.assertEqual(self.cache.get_or_compute("key", self._compute), ["value", "1"])
-        TestimonialModel.objects.create(
-            course=family, placement="course", name="Learner", quote="Great"
-        )
-        self.assertEqual(self.cache.get_or_compute("key", self._compute), ["value", "2"])
-        clear_all_ttl_caches()
+        with self.captureOnCommitCallbacks(execute=False) as callbacks:
+            TestimonialModel.objects.create(
+                course=family, placement="course", name="Learner", quote="Great"
+            )
+            # Invalidated at once, in this worker and for every other one.
+            self.assertEqual(self.cache.get_or_compute("key", self._compute), ["value", "2"])
+            self.cache.clear()
+            self.assertEqual(self.cache.get_or_compute("key", self._compute), ["value", "2"])
+        # A value computed before the writer committed is dropped again on commit.
+        self.assertTrue(callbacks)
+        for callback in callbacks:
+            callback()
+        self.cache.clear()
         self.assertEqual(self.cache.get_or_compute("key", self._compute), ["value", "3"])
+        clear_all_ttl_caches()
+        self.assertEqual(self.cache.get_or_compute("key", self._compute), ["value", "4"])
