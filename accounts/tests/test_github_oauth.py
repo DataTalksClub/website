@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 import requests
 from allauth.socialaccount.models import SocialAccount
+from django.test import RequestFactory
 from django.urls import resolve, reverse
 
 from accounts import github_oauth
@@ -78,7 +79,8 @@ class ConcurrentGitHubCallbackTests(ImportedAccountSignInTestCase):
         )
 
     def _complete(self, session: _FakeProviderSession) -> dict[str, Any]:
-        adapter = github_oauth.ConcurrentGitHubOAuth2Adapter(request=None)
+        request = RequestFactory().get("/accounts/github/login/callback/")
+        adapter = github_oauth.ConcurrentGitHubOAuth2Adapter(request=request)
         captured: dict[str, Any] = {}
 
         def capture(_provider: object, _request: object, extra_data: dict[str, Any]) -> object:
@@ -93,7 +95,7 @@ class ConcurrentGitHubCallbackTests(ImportedAccountSignInTestCase):
             ),
             patch.object(type(adapter.get_provider()), "sociallogin_from_response", capture),
         ):
-            adapter.complete_login(None, None, _Token())
+            adapter.complete_login(request, None, _Token())
         return captured
 
     def test_profile_and_addresses_are_combined_as_allauth_does(self) -> None:
