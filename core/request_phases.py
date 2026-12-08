@@ -20,6 +20,10 @@ WSGI environ keys (``%({dtc.<name>}e)s`` atoms, see ``core.source_policy``):
               reached over WireGuard; the rest went to the local replica.
 ``cache_n``/``cache_ms`` Redis round trips (cache, page cache, shared TTL
               cache) and their wall time.
+``gc_ms``/``gc2_n``   time this process spent in the cyclic garbage collector
+              while the request ran (any thread: a collection holds the GIL,
+              so it stalls every thread) and the number of full (generation
+              2) collections among them.
 
 ``app_ms - cpu_ms - db_ms - cache_ms`` is time the thread was runnable but not
 running (GIL or host CPU contention) plus any other I/O.  Only numbers are
@@ -28,6 +32,7 @@ logged; no path, query, header or user data.
 
 from __future__ import annotations
 
+import gc
 import threading
 import time
 from collections.abc import Callable
@@ -48,6 +53,8 @@ DBP_N_KEY = "dtc.dbp_n"
 DBP_MS_KEY = "dtc.dbp_ms"
 CACHE_N_KEY = "dtc.cache_n"
 CACHE_MS_KEY = "dtc.cache_ms"
+GC_MS_KEY = "dtc.gc_ms"
+GC2_N_KEY = "dtc.gc2_n"
 
 PRIMARY_ALIAS = "default"
 
@@ -71,6 +78,28 @@ _current: ContextVar[_Phases | None] = ContextVar("dtc_request_phases", default=
 _thread_state = threading.local()
 _inflight_lock = threading.Lock()
 _inflight = 0
+
+# Process-wide garbage-collector totals, advanced by ``_gc_callback``.
+_gc_state = {"started": 0.0, "total_ms": 0.0, "full_n": 0}
+
+
+def _gc_callback(phase: str, info: dict[str, Any]) -> None:
+    if phase == "start":
+        _gc_state["started"] = time.perf_counter()
+        return
+    started = _gc_state["started"]
+    if started:
+        _gc_state["total_ms"] += (time.perf_counter() - started) * 1000
+        _gc_state["started"] = 0.0
+    if info.get("generation") == 2:
+        _gc_state["full_n"] += 1
+
+
+def install_gc_timing() -> None:
+    """Accumulate collector pause time for the access log.  Idempotent."""
+
+    if _gc_callback not in gc.callbacks:
+        gc.callbacks.append(_gc_callback)
 
 
 def mark_dequeued(queued_at: float | None) -> None:
@@ -159,6 +188,7 @@ class RequestPhaseMiddleware:
     def __init__(self, get_response: Callable[[HttpRequest], HttpResponse]) -> None:
         self.get_response = get_response
         install_redis_timing()
+        install_gc_timing()
 
     def __call__(self, request: HttpRequest) -> HttpResponse:
         global _inflight
@@ -170,6 +200,8 @@ class RequestPhaseMiddleware:
         token = _current.set(phases)
         started = time.perf_counter()
         cpu_started = time.thread_time()
+        gc_ms_started = _gc_state["total_ms"]
+        gc_full_started = _gc_state["full_n"]
         try:
             with ExitStack() as stack:
                 for alias in connections:
@@ -192,6 +224,8 @@ class RequestPhaseMiddleware:
             meta[DBP_MS_KEY] = _fmt(phases.dbp_ms)
             meta[CACHE_N_KEY] = str(phases.cache_n)
             meta[CACHE_MS_KEY] = _fmt(phases.cache_ms)
+            meta[GC_MS_KEY] = _fmt(_gc_state["total_ms"] - gc_ms_started)
+            meta[GC2_N_KEY] = str(int(_gc_state["full_n"] - gc_full_started))
 
 
 def install_gthread_queue_timing(worker: Any) -> bool:

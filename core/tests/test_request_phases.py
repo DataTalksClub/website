@@ -38,6 +38,8 @@ PHASE_FIELDS = (
     "dbp_ms",
     "cache_n",
     "cache_ms",
+    "gc_ms",
+    "gc2_n",
 )
 
 
@@ -92,6 +94,23 @@ class RequestPhaseMiddlewareTests(TestCase):
         request = RequestFactory().get("/")
         RequestPhaseMiddleware(view)(request)
         self.assertEqual(request.META[QUEUE_MS_KEY], "-")
+
+
+class GcTimingTests(SimpleTestCase):
+    def test_full_collection_during_request_is_logged(self) -> None:
+        import gc
+
+        def view(request):  # type: ignore[no-untyped-def]
+            gc.collect()
+            return HttpResponse("ok")
+
+        request = RequestFactory().get("/")
+        RequestPhaseMiddleware(view)(request)
+        self.assertEqual(request.META["dtc.gc2_n"], "1")
+        self.assertRegex(request.META["dtc.gc_ms"], r"^\d+$")
+        self.assertEqual(gc.callbacks.count(request_phases._gc_callback), 1)
+        RequestPhaseMiddleware(view)
+        self.assertEqual(gc.callbacks.count(request_phases._gc_callback), 1)
 
 
 class RedisTimingTests(SimpleTestCase):
