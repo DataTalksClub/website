@@ -198,6 +198,15 @@ def confirm_from_token(token: str, now=None):
 UNDECIDED_REGISTRATION_CONSENT_REQUIRED = True
 
 
+def _request_registrations_usable() -> bool:
+    """Whether the request's memoized registration snapshot is current."""
+
+    from core.db_router import request_has_written
+    from core.request_cache import current_memo
+
+    return current_memo() is not None and not request_has_written()
+
+
 def has_newsletter_decision(user) -> bool:
     """Whether this account already answered the newsletter question.
 
@@ -225,11 +234,20 @@ def has_newsletter_decision(user) -> bool:
     from courses.models.cohort import CourseRegistration
 
     email = (user.email or "").strip().lower()
-    identity = Q(user=user)
-    if email:
-        identity |= Q(email_normalized=email)
-    if CourseRegistration.objects.filter(identity, accepted_newsletter=True).exists():
-        return True
+    if _request_registrations_usable():
+        # The course page already loaded the reader's registrations (same
+        # owner filter) once for this request; reuse them instead of a second
+        # round trip (intake 8b1768de).
+        from courses.services.viewer_state import viewer_registrations
+
+        if any(row.accepted_newsletter for row in viewer_registrations(user)):
+            return True
+    else:
+        identity = Q(user=user)
+        if email:
+            identity |= Q(email_normalized=email)
+        if CourseRegistration.objects.filter(identity, accepted_newsletter=True).exists():
+            return True
     event_identity = Q(user=user)
     if email:
         event_identity |= Q(normalized_email=email)

@@ -1066,13 +1066,60 @@ def course_family_page_context(family: Course, user, *, path: str = "") -> dict:
     public = shared_public_value(
         "course-family-page",
         lambda: _family_public_context(family, today, page_path),
-        parts=(family.pk, family.slug, page_path),
-        bucket=today.isoformat(),
-        ttl=_FAMILY_PUBLIC_TTL_SECONDS,
+        **_family_public_entry(family, today, page_path),
     )
     context = {key: value for key, value in public.items() if key != _VIEWER_INPUTS}
     context.update(_family_viewer_context(family, context, public[_VIEWER_INPUTS], user, today))
     return context
+
+
+def _family_public_entry(family: Course, today, page_path: str) -> dict:
+    """The shared-tier key parts and TTL of one family landing's public half."""
+
+    return {
+        "parts": (family.pk, family.slug, page_path),
+        "bucket": today.isoformat(),
+        "ttl": _FAMILY_PUBLIC_TTL_SECONDS,
+    }
+
+
+def refresh_course_family_public_entries() -> list[str]:
+    """Rebuild every visible family landing's shared public half; return the page paths.
+
+    Run by the background refresher (``core.public_page_refresh``) every
+    couple of minutes, well inside ``_FAMILY_PUBLIC_TTL_SECONDS``, so neither
+    a signed-in request nor an anonymous page-cache miss ever builds the
+    public half itself: on 8 Dec 2026 such cold builds cost 12-15 statements
+    and 150-830 ms CPU each and made up the route's anonymous p95 (intake
+    8b1768de).  The builder is the request path's own builder, with no reader.
+    """
+
+    from core.request_cache import bind_request_memo, reset_request_memo
+    from core.shared_public_cache import store_shared_public_value
+
+    paths: list[str] = []
+    slugs = list(
+        Course.objects.filter(visible=True).order_by("slug").values_list("slug", flat=True)
+    )
+    for slug in slugs:
+        token = bind_request_memo()
+        try:
+            family = course_family_page_data(slug)
+            today = timezone.localdate(timezone.now())
+            page_path = reverse("course_family", kwargs={"course_slug": family.slug})
+            store_shared_public_value(
+                "course-family-page",
+                lambda family=family, today=today, page_path=page_path: _family_public_context(
+                    family, today, page_path
+                ),
+                **_family_public_entry(family, today, page_path),
+            )
+            paths.append(page_path)
+        except Exception:
+            logger.warning("course_family_refresh_failed slug=%s", slug, exc_info=True)
+        finally:
+            reset_request_memo(token)
+    return paths
 
 
 def _family_viewer_context(

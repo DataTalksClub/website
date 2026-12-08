@@ -78,6 +78,16 @@ def _mark_writes(execute: Any, sql: Any, params: Any, many: bool, context: Any) 
     return execute(sql, params, many, context)
 
 
+def request_has_written() -> bool:
+    """Whether the current request already ran a data-changing statement on ``default``.
+
+    Readers that reuse a per-request snapshot (``core.request_cache``) check
+    this first: a snapshot loaded before the request's own write is stale.
+    """
+
+    return _wrote_in_request.get()
+
+
 class PrimaryReplicaRouter:
     """Route safe reads to ``replica`` while preserving read-your-own-writes."""
 

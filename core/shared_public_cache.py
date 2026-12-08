@@ -104,3 +104,32 @@ def shared_public_value[T](
     except Exception:  # A cache backend outage must never fail a page.
         logger.warning("shared public cache store failed name=%s", name, exc_info=True)
     return value
+
+
+def store_shared_public_value[T](
+    name: str,
+    builder: Callable[[], T],
+    *,
+    parts: Iterable[Any] = (),
+    bucket: str = "",
+    ttl: int = SHARED_PUBLIC_CACHE_TTL_SECONDS,
+) -> T | None:
+    """Build the value for ``name``/``parts`` now and store it, replacing any entry.
+
+    For a background refresher (``core.public_page_refresh``) that renews an
+    entry before its TTL runs out, so no visitor's request pays the build.
+    Returns ``None`` (and builds nothing) while the shared tier is off or down.
+    """
+
+    if not _enabled():
+        return None
+    key = shared_public_key(name, parts, bucket)
+    if key is None:
+        return None
+    value = builder()
+    try:
+        _backend().set(key, value, ttl)
+    except Exception:  # A cache backend outage must never fail the refresher.
+        logger.warning("shared public cache refresh failed name=%s", name, exc_info=True)
+        return None
+    return value
