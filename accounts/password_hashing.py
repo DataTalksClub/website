@@ -23,10 +23,8 @@ still invalidates other sessions.
 from __future__ import annotations
 
 import logging
-from importlib import import_module
 from typing import TYPE_CHECKING
 
-from django.conf import settings
 from django.contrib.auth import HASH_SESSION_KEY, SESSION_KEY
 from django.contrib.auth.hashers import Argon2PasswordHasher
 
@@ -50,23 +48,25 @@ def restamp_sessions_after_rehash(user: AbstractBaseUser, previous_session_hash:
     Only sessions that belong to this user (``_auth_user_id``) and carry the
     old session hash are touched; anything else is left for Django to reject
     as before.  Sessions are found through ``accounts.UserSession``, which
-    maps every session created by a login.  Returns the number re-signed.
-    Never raises: a failure here must not fail the login that triggered it.
+    maps every session created by a login; ``accounts.session_store`` reads
+    and writes the same table and encoding as Django's database store.
+    Returns the number re-signed.  Never raises: a failure here must not
+    fail the login that triggered it.
     """
 
     from accounts.models import UserSession
+    from accounts.session_store import SessionStore
 
     new_session_hash = user.get_session_auth_hash()
     if new_session_hash == previous_session_hash:
         return 0
-    store_class = import_module(settings.SESSION_ENGINE).SessionStore
     restamped = 0
     try:
         keys = list(
             UserSession.objects.filter(user_id=user.pk).values_list("session_key", flat=True)
         )
         for key in keys:
-            session = store_class(session_key=key)
+            session = SessionStore(session_key=key)
             if str(session.get(SESSION_KEY)) != str(user.pk):
                 continue
             if session.get(HASH_SESSION_KEY) != previous_session_hash:
