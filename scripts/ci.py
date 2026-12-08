@@ -357,6 +357,10 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "accounts/tests/test_signin_phases.py",
     "accounts/github_oauth.py",
     "accounts/tests/test_github_oauth.py",
+    # Request phase timing (intake bc7fe144): thread wait, CPU, SQL and Redis
+    # per request in the access log; new integration code.
+    "core/request_phases.py",
+    "core/tests/test_request_phases.py",
     # Async scoring (intake 66c82804): scoring/notify handlers moved off the
     # request path onto jobs_worker; new integration code.
     "courses/scoring_jobs.py",

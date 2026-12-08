@@ -207,6 +207,9 @@ INSTALLED_APPS = [
 ]
 
 MIDDLEWARE = [
+    # Outermost: per-request phase timing (thread wait, CPU, SQL, Redis) for
+    # the access log; it must wrap every other middleware (intake bc7fe144).
+    "core.request_phases.RequestPhaseMiddleware",
     "website.cutover.ApexCutoverMiddleware",
     "core.redirect_usage.RedirectUsageLoggingMiddleware",
     # Off unless LEGACY_COURSES_HOST_ROUTING_ENABLED; see website/legacy_courses_host.py.

@@ -121,7 +121,7 @@ class ResponseTimeFieldsTests(TestCase):
         line = self._line_for(self.client.get("/sponsors"))
         self.assertIn("status=200 duration_ms=1234 ", line)
         self.assertIn('route="/sponsors', line)
-        self.assertTrue(line.endswith(" authenticated=false"), line)
+        self.assertIn(" authenticated=false ", line)
 
     def test_logged_in_line(self) -> None:
         user = get_user_model().objects.create_user(
@@ -129,7 +129,7 @@ class ResponseTimeFieldsTests(TestCase):
         )
         self.client.force_login(user)
         line = self._line_for(self.client.get("/sponsors"))
-        self.assertTrue(line.endswith(" authenticated=true"), line)
+        self.assertIn(" authenticated=true ", line)
         self.assertNotIn("fields@example.invalid", line)
 
     def test_server_error_line_keeps_status(self) -> None:
@@ -158,5 +158,5 @@ class ResponseTimeFieldsTests(TestCase):
         anon = _render({}, path="/static/app.css")
         self.assertIn('route="/static/*" authenticated=false', anon)
         with_cookie = _render({"HTTP_COOKIE": "sessionid=secret-canary"}, path="/static/app.css")
-        self.assertTrue(with_cookie.endswith("authenticated=true"), with_cookie)
+        self.assertIn(" authenticated=true ", with_cookie)
         self.assertNotIn("secret-canary", with_cookie)
