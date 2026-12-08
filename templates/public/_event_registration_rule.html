@@ -1,0 +1,55 @@
+{% comment %}
+  The referral rule of a gated event, inside the Registration card
+  (`events.registration_rules.rule_prompt`).  Everyone reads the rule; a
+  signed-in member also reads their verified progress.  One primary action per
+  state: signed out → "Log in to register"; below the threshold with an invite
+  link → "Copy link" in the native "Invite a friend" row; below it without one →
+  register for the course; at the threshold this include adds nothing and the
+  card's ordinary Register form follows.  Pass `rule` (a RulePrompt).
+{% endcomment %}
+<p class="event-register-greeting" data-testid="event-registration-rule">
+  Registration opens once {{ rule.threshold }} {{ rule.threshold|pluralize:"friend,friends" }} you invite
+  {{ rule.threshold|pluralize:"confirms their,confirm their" }} registration for
+  {% if rule.course_url %}
+    <a href="{{ rule.course_url }}">{{ rule.course_title }}</a>.
+  {% else %}
+    {{ rule.course_title }}.
+  {% endif %}
+</p>
+{% if request.user.is_authenticated and request.user.email %}
+  <div class="event-register-progress" data-testid="event-referral-progress">
+    <div
+      class="progress"
+      role="progressbar"
+      aria-valuemin="0"
+      aria-valuemax="{{ rule.threshold }}"
+      aria-valuenow="{% if rule.eligible %}{{ rule.threshold }}{% else %}{{ rule.confirmed }}{% endif %}"
+      aria-label="Confirmed invites"
+    >
+      <div class="progress-fill" style="width: {% if rule.eligible %}100{% else %}{% widthratio rule.confirmed rule.threshold 100 %}{% endif %}%"></div>
+    </div>
+    <p class="mono-note">
+      {{ rule.confirmed }} of {{ rule.threshold }} confirmed
+      {% if rule.eligible %}
+        — you can register.
+      {% else %}
+        — {{ rule.remaining }} to go.
+      {% endif %}
+    </p>
+  </div>
+  {% if not rule.eligible %}
+    {% if rule.invite_link %}
+      {% include "courses/_invite_link.html" with invite_link=rule.invite_link invite_primary=True %}
+    {% elif rule.course_url %}
+      <p class="event-register-offer">Register for the course first to get your personal invite link.</p>
+      <a class="cta cta-primary cta-compact event-register-submit interactive-lift" href="{{ rule.course_url }}">Register for the course</a>
+    {% endif %}
+  {% endif %}
+{% else %}
+  <a
+    class="cta cta-primary cta-compact event-register-submit event-register-login-toggle interactive-lift"
+    href="{{ account_login_url }}"
+    aria-haspopup="dialog"
+    data-dialog-title="Log in to register"
+  >Log in to register</a>
+{% endif %}

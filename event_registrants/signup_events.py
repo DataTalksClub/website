@@ -97,12 +97,20 @@ def registration_is_confirmed_signup(registration: Any) -> bool:
 
 
 def event_accepts_signup_seat(event: Event, user: Any, *, now=None) -> bool:
-    """Published, not started, accessible to ``user`` and not full."""
+    """Published, not started, accessible to ``user``, not full and not referral-gated.
+
+    An event with a referral rule (``events.registration_rules``) seats people
+    only through its own page, so a course signup never registers anyone for it.
+    """
+
+    from events.registration_rules import is_gated
 
     now = now or timezone.now()
     if not is_published(event) or event.start_datetime <= now:
         return False
     if not can_access(user, event):
+        return False
+    if is_gated(event):
         return False
     if event.max_participants:
         taken = EventRegistration.objects.filter(

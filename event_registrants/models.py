@@ -290,6 +290,11 @@ class EventRegistrantImportProgress(models.Model):
         return f"registrant-import-progress:{self.provider}:{self.external_event_identifier}"
 
 
+class RegistrationRule(models.TextChoices):
+    OPEN = "open", "Anyone can register"
+    COURSE_REFERRALS = "course_referrals", "Confirmed course referrals"
+
+
 class EventOperatorConfig(models.Model):
     """Site-side operator configuration and optional uploaded banner for an ``events.Event``.
 
@@ -315,10 +320,39 @@ class EventOperatorConfig(models.Model):
     banner_size_bytes = models.PositiveIntegerField(null=True, blank=True)
     banner_content_type = models.CharField(max_length=64, blank=True, default="")
     banner_updated_at = models.DateTimeField(null=True, blank=True)
+    #: Who may register (``events.registration_rules``).  ``open`` is ordinary
+    #: registration.  ``course_referrals`` admits a signed-in member once
+    #: ``referral_threshold`` people they invited have a confirmed registration
+    #: on ``referral_campaign``; such an event registers first-party only.
+    registration_rule = models.CharField(
+        max_length=32,
+        choices=RegistrationRule.choices,
+        default=RegistrationRule.OPEN,
+        db_default=RegistrationRule.OPEN,
+    )
+    referral_campaign = models.ForeignKey(
+        "courses.RegistrationCampaign",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    referral_threshold = models.PositiveSmallIntegerField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(registration_rule="open")
+                | Q(
+                    registration_rule="course_referrals",
+                    referral_campaign__isnull=False,
+                    referral_threshold__gte=1,
+                ),
+                name="event_operator_config_registration_rule_complete",
+            ),
+        ]
         permissions = [
             ("view_event_admin", "View events in Studio and admin API"),
             ("manage_events", "Create, edit, publish, cancel, and complete events"),

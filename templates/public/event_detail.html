@@ -289,6 +289,12 @@
         margin: 0;
       }
 
+      /* A referral-gated event's verified progress: the bar over its numbers. */
+      .event-register-progress {
+        display: grid;
+        gap: var(--space-1);
+      }
+
       .event-register-who {
         align-items: center;
         display: flex;
@@ -981,6 +987,21 @@
                           <strong>Registration for this event is closed.</strong>
                         </p>
                       </div>
+                    {% elif registered == "not_eligible" or registered == "sign_in_required" %}
+                      <div
+                        class="callout callout-attention event-register-notice"
+                        role="alert"
+                        tabindex="-1"
+                        data-focus-error-summary
+                      >
+                        <p>
+                          {% if registered == "sign_in_required" %}
+                            <strong>Log in to register for this event.</strong>
+                          {% else %}
+                            <strong>You can't register yet.</strong>
+                          {% endif %}
+                        </p>
+                      </div>
                     {% elif registered == "newsletter_required" %}
                       <section
                         class="a11y-error-summary"
@@ -1013,7 +1034,12 @@
                       </section>
                     {% endif %}
                     {% if event_state == "upcoming" and registered != "ok" and not viewer_registered and not email_registration %}
-                      {% if request.user.is_authenticated and request.user.email %}
+                      {% if registration_rule %}
+                        {% include "public/_event_registration_rule.html" with rule=registration_rule %}
+                      {% endif %}
+                      {% if registration_rule and not registration_rule.eligible %}
+                        {% comment %}The rule above carries this state's one action.{% endcomment %}
+                      {% elif request.user.is_authenticated and request.user.email %}
                         {% with viewer_name=request.user.get_full_name|default:request.user.username %}
                           <p class="event-register-greeting">Welcome, {{ request.user.first_name|default:viewer_name }}! To join the event, please register below.</p>
                           <div class="event-register-who">

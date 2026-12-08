@@ -106,6 +106,7 @@ This document answers all 10 open questions in `bots-management/agents/contracts
     - `--sponsor` (sponsored event: comma-separated sponsor directory keys, section 6a)
     - `--cohort` (course cohort as `<course-slug>/<cohort-identifier>`, `''` unlinks, section 6b)
     - `--cohort-qna-host` / `--no-cohort-qna-host` (this event's Q&A is the cohort's shared room, section 6b)
+    - `--registration-rule`, `--referral-campaign`, `--referral-threshold` (who may register, section 6c)
     - `--publish` / `--no-publish` (on `update`, `--no-publish` on a published event is the takedown:
       it archives the event, even a past one with no picture or description, sends no email and
       cannot be combined with other edits; archived events are exempt from the completeness rule)
@@ -303,6 +304,29 @@ a link in a description.
   `scripts/prod/import_event_cohorts.py` ([data-ingest §28](data-ingest.md)).
 
 ---
+
+## 6c. Registration unlocked by course invites
+
+- By default anyone can register (`--registration-rule open`). To let a member
+  register only after people they invited confirm a course registration:
+  ```bash
+  dtc events update <event> --registration-rule course_referrals     --referral-campaign <registration-campaign-slug> --referral-threshold 3
+  ```
+  The campaign is the course edition the invites count on (its slug, as in
+  Studio's registration campaigns); the threshold is any positive number.
+  `--registration-rule open` removes the rule.
+- The title, description and art stay public. The Registration card states the
+  rule; a signed-out visitor gets **Log in to register** (no email form); a
+  signed-in member sees their confirmed invites (e.g. "2 of 3 confirmed") with
+  their personal invite link for that course, or a link to register for the
+  course when they have none; at the threshold the ordinary **Register** button
+  appears. Registrations already made, and cancellations, are kept as they are.
+- What counts: registrations on that campaign made through the member's invite
+  link, with a confirmed email, not rejected, not a cross-sell and not the member
+  themselves. The member's invite link shows the same number.
+- The event registers people only through its own page: course signups never
+  auto-register anyone for it, and the emailed link of a pending email
+  registration does not confirm it.
 
 ## 7. Newsletter consent sync to Relay
 

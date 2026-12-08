@@ -210,6 +210,27 @@ def _apply_common_flags(func: Any) -> Any:
             ),
         ),
         click.option(
+            "--registration-rule",
+            type=click.Choice(["open", "course_referrals"]),
+            default=None,
+            help=(
+                "Who may register: open (anyone), or course_referrals (a signed-in member "
+                "once --referral-threshold people they invited confirm a registration on "
+                "--referral-campaign)."
+            ),
+        ),
+        click.option(
+            "--referral-campaign",
+            default=None,
+            help="Registration campaign slug whose confirmed invites count (course_referrals).",
+        ),
+        click.option(
+            "--referral-threshold",
+            type=click.IntRange(min=1),
+            default=None,
+            help="Confirmed invites a member needs to register (course_referrals).",
+        ),
+        click.option(
             "--publish/--no-publish",
             default=None,
             help=(
@@ -252,6 +273,9 @@ def _build_event_payload(kwargs: dict[str, Any], *, is_create: bool) -> dict[str
         "sponsor_name": "sponsor_name",
         "cohort": "cohort",
         "cohort_qna_host": "cohort_qna_host",
+        "registration_rule": "registration_rule",
+        "referral_campaign": "referral_campaign",
+        "referral_threshold": "referral_threshold",
         "publish": "publish",
     }
     for cli_key, api_key in mapping.items():

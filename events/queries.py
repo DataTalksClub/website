@@ -70,6 +70,15 @@ def _operator_config(event: Event) -> EventOperatorConfig | None:
         return None
 
 
+def _referral_rule_record(event: Event) -> dict[str, int] | None:
+    from .registration_rules import referral_rule
+
+    rule = referral_rule(event)
+    if rule is None:
+        return None
+    return {"campaign_id": rule.campaign_id, "threshold": rule.threshold}
+
+
 def series_entry(event: Event) -> dict[str, Any] | None:
     """Public summary of the active EventSeries an event belongs to, or None."""
 
@@ -126,6 +135,9 @@ def _record(event: Event, *, registration_count: int = 0) -> dict[str, Any]:
         "collect_company": bool(config is not None and config.collect_company),
         "sponsor_sharing_enabled": bool(config is not None and config.sponsor_sharing_enabled),
         "sponsor_name": config.sponsor_name if config is not None else "",
+        # The referral registration rule (``events.registration_rules``):
+        # ``{"campaign_id", "threshold"}`` or ``None`` when anyone may register.
+        "referral_rule": _referral_rule_record(event),
         # A sponsored event's directory sponsors: name, logo URL, link.
         "sponsors": sponsor_entries(event),
         # The course cohort the event is part of (``events.cohorts``): the

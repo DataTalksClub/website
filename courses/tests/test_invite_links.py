@@ -276,9 +276,12 @@ class AttributionTests(InviteLinkTestBase):
 
     def test_the_inviter_sees_how_many_registered_with_the_link(self):
         self.client.get(self.invite_url())
-        self.register_signed_user()
-        link = _link(self.inviter, self.family)
-        self.assertEqual(link.joined_count, 1)
+        registration = self.register_signed_user()
+        # Only a confirmed registration counts (``confirmed_invite_counts``).
+        self.assertEqual(_link(self.inviter, self.family).joined_count, 0)
+        registration.email_confirmed = True
+        registration.save(update_fields=["email_confirmed"])
+        self.assertEqual(_link(self.inviter, self.family).joined_count, 1)
 
 
 class InviterCountTests(InviteLinkTestBase):

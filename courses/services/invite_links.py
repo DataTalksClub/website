@@ -63,9 +63,12 @@ __all__ = [
     "InviterCount",
     "attribute_invite_referrer",
     "campaign_inviter_counts",
+    "confirmed_invite_counts",
     "family_campaign",
     "invite_code_for",
+    "invite_link_for_campaign",
     "invite_link_for_family",
+    "inviter_registration",
     "invite_links_for_families",
     "remember_invite_visit",
 ]
@@ -243,14 +246,7 @@ def invite_links_for_families(
     if not inviter_by_campaign:
         return {}
 
-    joined = dict(
-        CourseRegistration.objects.filter(
-            referred_by__in=inviter_by_campaign.values(), campaign=F("referred_by__campaign")
-        )
-        .values("referred_by")
-        .annotate(count=Count("pk"))
-        .values_list("referred_by", "count")
-    )
+    joined = confirmed_invite_counts(inviter_by_campaign.values())
     query = urlencode({INVITE_QUERY_PARAM: invite_code_for(user)})
     links: dict[UUID, InviteLink] = {}
     for family in families:
@@ -331,6 +327,64 @@ def attribute_invite_referrer(request, registration: CourseRegistration) -> bool
     registration.referred_by = inviter
     registration.save(update_fields=["referred_by", "updated_at"])
     return True
+
+
+def confirmed_invite_counts(inviters: Iterable[CourseRegistration]) -> dict[int, int]:
+    """Confirmed invitees per inviter registration id: the one count of an invite.
+
+    A registration counts toward the inviter whose registration it is
+    ``referred_by`` when it is on the inviter's *own* campaign (a cross-sell
+    points at another campaign's row), its email is confirmed, it is not
+    rejected, it did not arrive as a cross-sell, and it is not the inviter by
+    account or address.  Distinct addresses, so one person never counts twice.
+    An inviter with none is absent.  The invite link's "registered with it so
+    far" and the event registration rule (``events.registration_rules``) both
+    read this, so they always agree.
+    """
+
+    inviter_ids = [inviter.pk for inviter in inviters]
+    if not inviter_ids:
+        return {}
+    rows = (
+        CourseRegistration.objects.filter(
+            referred_by__in=inviter_ids,
+            campaign=F("referred_by__campaign"),
+            email_confirmed=True,
+        )
+        .exclude(status=CourseRegistration.Status.REJECTED)
+        .exclude(source__startswith="xsell")
+        .exclude(email_normalized=F("referred_by__email_normalized"))
+        .exclude(user__isnull=False, user=F("referred_by__user"))
+        .values("referred_by")
+        .annotate(count=Count("email_normalized", distinct=True))
+        .values_list("referred_by", "count")
+    )
+    return {int(inviter): int(count) for inviter, count in rows if inviter is not None}
+
+
+def inviter_registration(user, campaign: RegistrationCampaign) -> CourseRegistration | None:
+    """The member's own registration on ``campaign`` that may invite, or ``None``."""
+
+    if not getattr(user, "is_authenticated", False):
+        return None
+    return _inviter_registration(user, campaign)
+
+
+def invite_link_for_campaign(user, campaign: RegistrationCampaign) -> InviteLink | None:
+    """The member's invite link that attributes to ``campaign``, or ``None``.
+
+    The link opens the campaign's course page, which remembers the visit for
+    the campaign that page registers through; it is offered only while that is
+    ``campaign`` itself, so every registration it brings counts here.
+    """
+
+    cohort = campaign.current_course
+    if cohort is None:
+        return None
+    family = cohort.course
+    if family_campaign(family) != campaign:
+        return None
+    return invite_link_for_family(user, family)
 
 
 def campaign_inviter_counts(campaign: RegistrationCampaign, limit: int = 50) -> list[InviterCount]:

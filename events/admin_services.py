@@ -34,6 +34,7 @@ from event_registrants.models import (
     EventBannerUploadChunk,
     EventOperatorConfig,
     EventRegistrationMeta,
+    RegistrationRule,
 )
 
 from .cohorts import (
@@ -216,6 +217,8 @@ def serialize_admin_event(event: Event, *, include_registrations: bool = False) 
         "sponsor_sharing_enabled": config.sponsor_sharing_enabled if config is not None else False,
         "collect_company": config.collect_company if config is not None else False,
         "sponsor_name": config.sponsor_name if config is not None else "",
+        # Who may register (``events.registration_rules``).
+        **_registration_rule_payload(config),
         # Directory sponsors of a sponsored event (``events.sponsors``), in order.
         "sponsors": sponsor_entries(event),
         # The course cohort (``events.cohorts``): ref, title, page path and
@@ -338,6 +341,12 @@ def _enroll_series_registrants_without_outer_join_lock(event: Event) -> Any:
     )
     if series_id is None:
         return _package_registration.SeriesEnrollmentSummary(0, 0, 0, 0, 1)
+    # A referral-gated event seats people only through its own page
+    # (``events.registration_rules``); a series subscription is no side door.
+    from events.registration_rules import is_gated
+
+    if is_gated(event):
+        return _package_registration.SeriesEnrollmentSummary(0, 0, 0, 0, 1)
     from community_base.events.models import SeriesRegistration
 
     if not SeriesRegistration.objects.filter(series_id=series_id, status="active").exists():
@@ -444,6 +453,7 @@ def _audit_snapshot(event: Event) -> dict[str, Any]:
         "sponsor_sharing_enabled": (config.sponsor_sharing_enabled if config is not None else None),
         "collect_company": config.collect_company if config is not None else None,
         "sponsor_name": config.sponsor_name if config is not None else None,
+        **_registration_rule_payload(config),
         "sponsors": [item["key"] for item in sponsor_entries(event)],
         "cohort": _cohort_audit(event),
         # A replaced picture shows as a changed digest; the bytes stay out of the trail.
@@ -780,6 +790,7 @@ def _create_event(
     if data.get("sponsors") is not None:
         _apply_sponsors(event, data["sponsors"])
     _apply_cohort(event, data)
+    _apply_registration_rule(event, data)
 
     if publish_now:
         event = _publish(event)
@@ -917,6 +928,7 @@ def update_event(
     if "sponsor_name" in data and data["sponsor_name"] is not None:
         config.sponsor_name = str(data["sponsor_name"]).strip()
     config.save()
+    _apply_registration_rule(event, data)
 
     if data.get("publish") is True and event.status == "draft":
         event = _publish(event)
@@ -1320,6 +1332,76 @@ def _operator_config(event: Event) -> EventOperatorConfig:
     if config is None:
         config, _created = EventOperatorConfig.objects.get_or_create(event=event)
     return config
+
+
+_REGISTRATION_RULE_FIELDS = ("registration_rule", "referral_campaign", "referral_threshold")
+
+
+def _registration_rule_payload(config: EventOperatorConfig | None) -> dict[str, Any]:
+    if config is None or config.registration_rule == RegistrationRule.OPEN:
+        return {"registration_rule": RegistrationRule.OPEN.value}
+    campaign = config.referral_campaign
+    return {
+        "registration_rule": config.registration_rule,
+        "referral_campaign": campaign.slug if campaign is not None else "",
+        "referral_threshold": config.referral_threshold,
+    }
+
+
+def _apply_registration_rule(event: Event, data: Mapping[str, Any]) -> None:
+    """Set who may register: ``open``, or ``course_referrals`` with a campaign and threshold.
+
+    ``registration_rule="course_referrals"`` needs ``referral_campaign`` (a
+    registration campaign slug) and a positive ``referral_threshold``, sent
+    together or already stored; ``"open"`` clears both.  The rule itself lives in
+    ``events.registration_rules``; this only validates and stores it.
+    """
+
+    if not any(field in data for field in _REGISTRATION_RULE_FIELDS):
+        return
+    from courses.models import RegistrationCampaign
+
+    config = _operator_config(event)
+    rule = str(data.get("registration_rule") or config.registration_rule).strip()
+    if rule not in RegistrationRule.values:
+        raise EventAdminError(
+            f"registration_rule must be one of: {', '.join(RegistrationRule.values)}.",
+            code="invalid_registration_rule",
+        )
+    if rule == RegistrationRule.OPEN:
+        config.registration_rule = RegistrationRule.OPEN
+        config.referral_campaign = None
+        config.referral_threshold = None
+        config.save(update_fields=[*_REGISTRATION_RULE_FIELDS, "updated_at"])
+        return
+    campaign = config.referral_campaign
+    if data.get("referral_campaign") is not None:
+        slug = str(data["referral_campaign"]).strip()
+        campaign = RegistrationCampaign.objects.filter(slug=slug).first()
+        if campaign is None:
+            raise EventAdminError(
+                f"Unknown registration campaign {slug!r}.", code="unknown_referral_campaign"
+            )
+    threshold = config.referral_threshold
+    if data.get("referral_threshold") is not None:
+        try:
+            threshold = int(data["referral_threshold"])
+        except (TypeError, ValueError):
+            threshold = 0
+    if campaign is None:
+        raise EventAdminError(
+            "course_referrals needs referral_campaign (a registration campaign slug).",
+            code="referral_campaign_required",
+        )
+    if not threshold or threshold < 1:
+        raise EventAdminError(
+            "course_referrals needs a positive referral_threshold.",
+            code="referral_threshold_required",
+        )
+    config.registration_rule = rule
+    config.referral_campaign = campaign
+    config.referral_threshold = threshold
+    config.save(update_fields=[*_REGISTRATION_RULE_FIELDS, "updated_at"])
 
 
 @transaction.atomic

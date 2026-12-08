@@ -897,6 +897,14 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
         and (viewer_registered or (email_registration and not email_registration["pending"]))
     ):
         zoom_join_url = identity.zoom_join_url
+    # A referral-gated event states its rule to everyone; a signed-in member
+    # also sees their own verified progress and invite link, which never
+    # reach the anonymous page cache (signed-in requests bypass it).
+    registration_rule = None
+    if event_state == "upcoming" and event.get("referral_rule"):
+        from events.registration_rules import ReferralRule, rule_prompt
+
+        registration_rule = rule_prompt(ReferralRule(**event["referral_rule"]), viewer)
     event_registration_count_url = ""
     if event_state == "upcoming":
         from django.urls import reverse
@@ -922,6 +930,7 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
             "event_sign_in_dialog_url": event_sign_in_dialog_url,
             "event_registration_count_url": event_registration_count_url,
             "email_registration": email_registration,
+            "registration_rule": registration_rule,
             "account_ready": viewer.is_authenticated
             and request.session.get(QUICK_ACCOUNT_READY_SESSION_KEY) == str(identity.pk),
             "newsletter_invalid": request.GET.get("registered") == "newsletter_required",
@@ -1151,6 +1160,17 @@ def event_register(request: HttpRequest, event_id: str, slug: str) -> HttpRespon
     canonical = canonical_detail_path(identity)
     if not accepts_registrations(identity):
         return redirect(f"{canonical}?registered=closed")
+    # A referral-gated event (``events.registration_rules``) seats only a
+    # signed-in member who meets its rule, judged by the account's own address:
+    # the email form, and any address posted with it, never reach a seat.
+    from events.registration_rules import may_register, referral_rule
+
+    rule = referral_rule(identity)
+    if rule is not None:
+        if not (request.user.is_authenticated and request.user.email):
+            return redirect(f"{canonical}?registered=sign_in_required")
+        if not may_register(request.user, identity, rule=rule):
+            return redirect(f"{canonical}?registered=not_eligible")
 
     # A signed-in visitor registers in one click: the account supplies the
     # address and the name, and the seat is tied to the account.  Everyone else
@@ -1437,7 +1457,7 @@ def event_registration_verify(request: HttpRequest) -> HttpResponse:
         # the primary for each.  ``of=("self",)`` locks only the seat row.
         registration = (
             EventRegistration.objects.select_for_update(of=("self",))
-            .select_related("event", "event__event_series", "user")
+            .select_related("event", "event__event_series", "event__operator_config", "user")
             .filter(pk=payload["registration_id"])
             .first()
         )
@@ -1447,7 +1467,14 @@ def event_registration_verify(request: HttpRequest) -> HttpResponse:
                     request, "public/event_registration_link.html", {"expired": False}, status=400
                 )
             )
-        if registration.status == EventRegistration.Status.PENDING_VERIFICATION:
+        # A seat pending since before the event took a referral rule is
+        # confirmed only for an account that meets it (``events.registration_rules``).
+        from events.registration_rules import may_register
+
+        pending = registration.status == EventRegistration.Status.PENDING_VERIFICATION
+        if pending and not may_register(registration.user, registration.event):
+            return redirect(f"{canonical_detail_path(registration.event)}?registered=not_eligible")
+        if pending:
             registration.status = EventRegistration.Status.CONFIRMED
             registration.verified_at = timezone.now()
             registration.verification_expires_at = None

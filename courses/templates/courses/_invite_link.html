@@ -3,7 +3,8 @@
   A learner's personal invite link for one course (courses/services/invite_links.py).
 
   Pass `invite_link` (an InviteLink, or nothing: the include then renders
-  nothing).  It is one `.list-row` built only from design-system classes (no
+  nothing), and `invite_primary` where sharing the link is the page's one
+  next step (a referral-gated event): "Copy link" is then the primary action.  It is one `.list-row` built only from design-system classes (no
   `<style>`: the include cannot reach the page's head), so it sits as a row of the cohort page's
   "Get set up" `.row-list` like any other step; on its own it still lays out.
 
@@ -19,7 +20,7 @@
       <p>
         Your personal link to {{ invite_link.course_title }}. Anyone who registers through it is counted as your invite.
         {% if invite_link.joined_count %}
-          {{ invite_link.joined_count }} {{ invite_link.joined_count|pluralize:"person has,people have" }} registered with it so far.
+          {{ invite_link.joined_count }} {{ invite_link.joined_count|pluralize:"person has,people have" }} confirmed a registration through it so far.
         {% endif %}
       </p>
       <p class="mono-note" style="overflow-wrap: anywhere" data-invite-url>{{ invite_link.url }}</p>
@@ -27,7 +28,7 @@
     <div class="featured-actions">
       <button
         type="button"
-        class="cta cta-compact cta-secondary interactive-lift"
+        class="cta cta-compact {% if invite_primary %}cta-primary{% else %}cta-secondary{% endif %} interactive-lift"
         data-invite-copy="{{ invite_link.url }}"
       >Copy link</button>
       <a
