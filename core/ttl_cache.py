@@ -107,9 +107,10 @@ class SharedTTLCache[K: Hashable, V]:
 
     One read is one ``get_many`` of the cache's generation and the entry; an
     entry stored under an older generation is a miss.  A write to a model in
-    ``invalidated_by_labels`` replaces the generation immediately and again
-    when its transaction commits, so a reader that recomputed from
-    pre-commit rows in between cannot leave a stale entry behind.  The backend
+    ``invalidated_by_labels`` replaces the generation immediately.  (No
+    ``on_commit`` hook: write paths pin their own commit callbacks.  A worker
+    that recomputes from pre-commit rows while the writer's transaction is
+    still open can keep that answer until ``ttl_seconds``.)  The backend
     fails open (``core.cache_backends``): a Redis outage is a miss, never an
     error.  Values must pickle; every read returns a fresh copy, so callers may
     decorate the rows they get back.
@@ -164,10 +165,7 @@ class SharedTTLCache[K: Hashable, V]:
         return _matches_model(sender, self.invalidated_by_labels, self.invalidated_by_apps)
 
     def invalidate_for_write(self) -> None:
-        from django.db import transaction
-
         self.clear()
-        transaction.on_commit(self.clear)
 
 
 def invalidate_ttl_caches_for_model(sender: type[Model]) -> bool:
