@@ -9,8 +9,8 @@ from django.db import connection
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 
-from content import catalogue, podcast_content, wiki_content
-from content.catalogue_metadata import METADATA_SPLIT_KINDS
+from content import catalogue, podcast_content, wiki_content, wiki_reader
+from content.catalogue_metadata import METADATA_SPLIT_KINDS, transcript_chapters_from_entries
 from content.models import SyncedDocument
 
 
@@ -32,6 +32,9 @@ def _clear_caches() -> None:
         wiki_content._published_episode_concepts,
         wiki_content._published_related_index,
         wiki_content._cached_related_matches,
+        wiki_reader._wiki_state,
+        wiki_reader._wiki_by_slug,
+        wiki_reader._wiki_by_path,
     ):
         fn.cache_clear()
 
@@ -330,3 +333,194 @@ class SyncedDocumentMetadataSplitTests(TestCase):
         meta_html = _render_podcast_detail(request, meta_record).content
         full_html = _render_podcast_detail(request, full_record).content
         self.assertEqual(meta_html, full_html)
+
+    def test_malformed_transcript_omits_precomputed_chapters_and_falls_back_to_full_record(
+        self,
+    ) -> None:
+        from django.core.exceptions import ImproperlyConfigured
+
+        bad_transcript = [
+            {"header": "Broken", "line": "Cannot have both header and line"},
+        ]
+        self.assertIsNone(transcript_chapters_from_entries(bad_transcript))
+        doc = SyncedDocument.objects.create(
+            source=self.editorial,
+            content_kind="podcast",
+            stable_key="ep-malformed",
+            slug="ep-malformed",
+            title="Episode Malformed",
+            public_path="/podcast/s99/e03-ep-malformed",
+            source_path="_podcast/ep-malformed.md",
+            checksum=_checksum("ep-malformed"),
+            record={
+                "slug": "ep-malformed",
+                "title": "Episode Malformed",
+                "description": "Episode with malformed transcript.",
+                "season": 99,
+                "episode": 3,
+                "published": "2026-12-04",
+                "public_path": "/podcast/s99/e03-ep-malformed",
+                "guests": ["alexey"],
+                "transcript": bad_transcript,
+            },
+            is_published=True,
+        )
+        self.assertTrue(doc.catalogue_metadata["has_transcript"])
+        self.assertNotIn("transcript_chapters", doc.catalogue_metadata)
+
+        _clear_caches()
+        catalogue.podcasts()
+        catalogue.wiki_graph()
+        with CaptureQueriesContext(connection) as ctx, self.assertRaises(ImproperlyConfigured):
+            self.client.get("/podcast/s99/e03-ep-malformed")
+        podcast_record_queries = [
+            q["sql"] for q in ctx if "content_synceddocument" in q["sql"] and '"record"' in q["sql"]
+        ]
+        self.assertTrue(
+            podcast_record_queries,
+            "Expected fallback full-record query when transcript_chapters is absent",
+        )
+
+    def test_indexed_related_episodes_and_episode_graph_match_reference_scan(self) -> None:
+        wiki_source, _ = EngineContentSource.objects.get_or_create(
+            slug=catalogue.WIKI_SOURCE_SLUG,
+            defaults={
+                "repo_name": "DataTalksClub/wiki",
+                "is_enabled": True,
+            },
+        )
+        for ep_num, slug, published in (
+            (10, "ep-alpha", "2026-12-05"),
+            (11, "ep-beta", "2026-12-06"),
+            (12, "ep-gamma", "2026-12-07"),
+        ):
+            SyncedDocument.objects.create(
+                source=self.editorial,
+                content_kind="podcast",
+                stable_key=slug,
+                slug=slug,
+                title=f"Episode {slug}",
+                public_path=f"/podcast/s99/e{ep_num}-{slug}",
+                source_path=f"_podcast/{slug}.md",
+                checksum=_checksum(slug),
+                record={
+                    "slug": slug,
+                    "title": f"Episode {slug}",
+                    "season": 99,
+                    "episode": ep_num,
+                    "published": published,
+                    "public_path": f"/podcast/s99/e{ep_num}-{slug}",
+                    "guests": ["alexey"],
+                },
+                is_published=True,
+            )
+        SyncedDocument.objects.update_or_create(
+            source=wiki_source,
+            public_path="/-/podwiki/wiki_graph",
+            defaults={
+                "content_kind": "wiki_graph",
+                "stable_key": "$wiki_graph",
+                "slug": "wiki_graph",
+                "title": "Wiki graph",
+                "source_path": "graph/graph.json",
+                "checksum": _checksum("wiki-graph-indexed"),
+                "record": {
+                    "nodes": [
+                        {
+                            "id": "podcast:ep-alpha",
+                            "label": "Episode ep-alpha",
+                            "title": "Episode ep-alpha",
+                            "type": "podcast",
+                            "url": "/podcast/s99/e10-ep-alpha",
+                            "source_url": "/podcast/s99/e10-ep-alpha",
+                        },
+                        {
+                            "id": "podcast:ep-beta",
+                            "label": "Episode ep-beta",
+                            "title": "Episode ep-beta",
+                            "type": "podcast",
+                            "url": "/podcast/s99/e11-ep-beta",
+                            "source_url": "/podcast/s99/e11-ep-beta",
+                        },
+                        {
+                            "id": "podcast:ep-gamma",
+                            "label": "Episode ep-gamma",
+                            "title": "Episode ep-gamma",
+                            "type": "podcast",
+                            "url": "/podcast/s99/e12-ep-gamma",
+                            "source_url": "/podcast/s99/e12-ep-gamma",
+                        },
+                        {
+                            "id": "wiki:mlops-indexed-test",
+                            "label": "MLOps",
+                            "title": "MLOps",
+                            "type": "wiki",
+                            "url": "/wiki/mlops-indexed-test",
+                            "source_url": "/wiki/mlops-indexed-test",
+                        },
+                        {
+                            "id": "wiki:evals-indexed-test",
+                            "label": "Evals",
+                            "title": "Evals",
+                            "type": "wiki",
+                            "url": "/wiki/evals-indexed-test",
+                            "source_url": "/wiki/evals-indexed-test",
+                        },
+                    ],
+                    "links": [
+                        {
+                            "source": "wiki:mlops-indexed-test",
+                            "target": "podcast:ep-alpha",
+                            "kind": "wiki-chip",
+                            "weight": 2,
+                        },
+                        {
+                            "source": "wiki:evals-indexed-test",
+                            "target": "podcast:ep-alpha",
+                            "kind": "wiki-chip",
+                            "weight": 3,
+                        },
+                        {
+                            "source": "wiki:mlops-indexed-test",
+                            "target": "podcast:ep-beta",
+                            "kind": "wiki-chip",
+                            "weight": 2,
+                        },
+                        {
+                            "source": "wiki:evals-indexed-test",
+                            "target": "podcast:ep-beta",
+                            "kind": "wiki-chip",
+                            "weight": 1,
+                        },
+                        {
+                            "source": "wiki:mlops-indexed-test",
+                            "target": "podcast:ep-gamma",
+                            "kind": "wiki-chip",
+                            "weight": 1,
+                        },
+                    ],
+                },
+                "is_published": True,
+            },
+        )
+
+        _clear_caches()
+        podcasts = {item["slug"]: item for item in catalogue.podcasts()}
+        alpha = podcasts["ep-alpha"]
+
+        indexed_matches = wiki_content.related_episode_matches(alpha, limit=5)
+        reference_matches = wiki_content._related_episode_matches(alpha, limit=5)
+        self.assertEqual(indexed_matches, reference_matches)
+        self.assertEqual([m.slug for m in indexed_matches], ["ep-beta", "ep-gamma"])
+
+        graph = wiki_content.episode_graph(alpha)
+        self.assertEqual(graph.state, "available")
+        self.assertEqual(len(graph.neighbors), 2)
+
+        by_path = wiki_reader.wiki_pages_by_path()
+        self.assertTrue(by_path)
+        self.assertEqual(
+            by_path,
+            {str(page["public_path"]): page for page in wiki_reader.wiki_pages()},
+        )
+        self.assertIs(wiki_reader.wiki_pages_by_path(), by_path)
