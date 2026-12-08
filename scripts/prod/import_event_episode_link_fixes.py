@@ -18,13 +18,14 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
+
+from scripts.prod.target import add_target_arguments, configure_target  # noqa: E402
 
 # One-time batch fix, not a recurring sync: it reconciles three existing event
 # rows against reviewed values and writes nothing where it finds no match.
@@ -42,7 +43,6 @@ RECORDING_FIXES = {
 
 
 def _setup():
-    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "website.settings.local")
     import django
 
     django.setup()
@@ -75,10 +75,12 @@ def planned(Event):
 
 def main() -> int:
     ap = argparse.ArgumentParser()
+    add_target_arguments(ap)
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--rollback", action="store_true")
     ap.add_argument("--state", default=f"/tmp/{BATCH_ID}.json")
     args = ap.parse_args()
+    configure_target(ap, args)
     Event = _setup()
     if args.rollback:
         state = json.loads(Path(args.state).read_text())
