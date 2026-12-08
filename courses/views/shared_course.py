@@ -10,15 +10,15 @@ changes the page body or the canonical path.
 from __future__ import annotations
 
 from django.http import Http404, HttpRequest, HttpResponse
-from django.shortcuts import get_object_or_404, render
+from django.shortcuts import render
 from django.urls import reverse
 
+from core.shared_public_cache import shared_public_value
 from courses.models import (
     Cohort,
     CohortSharedModule,
     Course,
     DeliveryMode,
-    SharedCurriculum,
     SharedLesson,
     SharedModule,
 )
@@ -43,9 +43,96 @@ from courses.views.homework_states import learner_homework_state
 
 
 def _course_or_404(course_slug: str) -> Course:
-    return get_object_or_404(
-        Course.objects.filter(visible=True),
-        slug=course_slug,
+    course = shared_public_value(
+        "visible-course",
+        lambda: Course.objects.filter(visible=True, slug=course_slug).first(),
+        parts=(course_slug,),
+    )
+    if course is None:
+        raise Http404(f"No visible course named {course_slug!r}.")
+    return course
+
+
+def _cohort_placements(cohort_id: int) -> list[CohortSharedModule]:
+    """A shared cohort's module placements: public, so read from the shared cache."""
+
+    return shared_public_value(
+        "cohort-placements",
+        lambda: list(
+            CohortSharedModule.objects.filter(cohort_id=cohort_id)
+            .select_related(
+                "shared_module",
+                "terminal_homework",
+            )
+            .order_by("position", "id")
+        ),
+        parts=(cohort_id,),
+    )
+
+
+def _published_module(course: Course, module_slug: str) -> SharedModule | None:
+    course_id = course.pk
+    return shared_public_value(
+        "published-module",
+        lambda: (
+            SharedModule.objects.filter(
+                curriculum__course_id=course_id,
+                slug=module_slug,
+                published=True,
+            )
+            .select_related("curriculum", "curriculum__course")
+            .first()
+        ),
+        parts=(course_id, module_slug),
+    )
+
+
+def _lesson_bundle(
+    course_slug: str, module_slug: str, lesson_slug: str
+) -> tuple[SharedLesson, list[SharedLesson]] | None:
+    """The published lesson (with module, curriculum, course) and its siblings.
+
+    The same for every reader, so it is read from the shared cache; ``None``
+    when no visible published lesson matches (a 404).
+    """
+
+    def build() -> tuple[SharedLesson, list[SharedLesson]] | None:
+        lesson = (
+            SharedLesson.objects.filter(
+                module__curriculum__course__slug=course_slug,
+                module__curriculum__course__visible=True,
+                module__slug=module_slug,
+                published=True,
+                slug=lesson_slug,
+            )
+            .select_related("module", "module__curriculum", "module__curriculum__course")
+            # The lesson page draws its module's title and slug only; the module's
+            # README overview belongs to the module page.
+            .defer(*(f"module__{name}" for name in RAIL_MODULE_DEFERRED_FIELDS))
+            .first()
+        )
+        if lesson is None:
+            return None
+        # Siblings feed the rail rows and the previous/next links (title and
+        # slug): never transfer every lesson body of the module for them.
+        siblings = list(
+            SharedLesson.objects.filter(module_id=lesson.module_id, published=True)
+            .defer(*NAVIGATION_LESSON_DEFERRED_FIELDS)
+            .order_by("position", "id")
+        )
+        return lesson, siblings
+
+    return shared_public_value(
+        "lesson-bundle", build, parts=(course_slug, module_slug, lesson_slug)
+    )
+
+
+def _homework_question_count(homework) -> int:
+    homework_id = homework.pk
+    return shared_public_value(
+        "homework-question-count",
+        lambda: homework.question_set.count(),
+        parts=(homework_id,),
     )
 
 
@@ -68,14 +155,7 @@ def _delivery_panel(request: HttpRequest, course: Course, context) -> dict[str, 
         if cohort.curriculum_source == "github_archive":
             archive_cohort = cohort
         elif cohort.curriculum_format == "shared":
-            placements = list(
-                CohortSharedModule.objects.filter(cohort=cohort)
-                .select_related(
-                    "shared_module",
-                    "terminal_homework",
-                )
-                .order_by("position", "id")
-            )
+            placements = _cohort_placements(cohort.pk)
     return {
         "delivery_cohort": cohort,
         "delivery_source": context.source,
@@ -197,15 +277,7 @@ def shared_module_view(
     if course is None:
         course = _course_or_404(course_slug)
     if module is None:
-        module = (
-            SharedModule.objects.filter(
-                curriculum__course=course,
-                slug=module_slug,
-                published=True,
-            )
-            .select_related("curriculum", "curriculum__course")
-            .first()
-        )
+        module = _published_module(course, module_slug)
     if module is None:
         return _legacy_two_segment_fallback(request, course, module_slug)
 
@@ -281,7 +353,7 @@ def shared_module_view(
             "rail_homework": homework,
             "rail_homework_state": homework_state,
             "homework_url": homework_url,
-            "homework_question_count": homework.question_set.count() if homework else 0,
+            "homework_question_count": _homework_question_count(homework) if homework else 0,
             "project_rows": project_rows,
             "read_count": read_count,
             "read_percent": round(100 * read_count / len(lessons)) if lessons else 0,
@@ -306,29 +378,13 @@ def shared_lesson_view(
     module_slug: str,
     lesson_slug: str,
 ) -> HttpResponse:
-    lesson = get_object_or_404(
-        SharedLesson.objects.filter(
-            module__curriculum__course__slug=course_slug,
-            module__curriculum__course__visible=True,
-            module__slug=module_slug,
-            published=True,
-        )
-        .select_related("module", "module__curriculum", "module__curriculum__course")
-        # The lesson page draws its module's title and slug only; the module's
-        # README overview belongs to the module page.
-        .defer(*(f"module__{name}" for name in RAIL_MODULE_DEFERRED_FIELDS)),
-        slug=lesson_slug,
-    )
+    bundle = _lesson_bundle(course_slug, module_slug, lesson_slug)
+    if bundle is None:
+        raise Http404("No published lesson matches the given path.")
+    lesson, siblings = bundle
     module = lesson.module
     course = module.curriculum.course
     context = _apply_context(request, course)
-    # Siblings feed the rail rows and the previous/next links (title and slug):
-    # never transfer every lesson body of the module for them.
-    siblings = list(
-        SharedLesson.objects.filter(module=module, published=True)
-        .defer(*NAVIGATION_LESSON_DEFERRED_FIELDS)
-        .order_by("position", "id")
-    )
     index = next((i for i, item in enumerate(siblings) if item.pk == lesson.pk), 0)
     previous_lesson = siblings[index - 1] if index > 0 else None
     next_lesson = siblings[index + 1] if index + 1 < len(siblings) else None
@@ -419,37 +475,39 @@ def dispatch_two_segment_path(request: HttpRequest, course_slug: str, segment: s
     edition-slug shim calls in with no real cohort/module segment to check).
     """
 
-    module = (
-        SharedModule.objects.filter(
-            curriculum__course__slug=course_slug, slug=segment, published=True
-        )
-        .select_related("curriculum", "curriculum__course")
-        .first()
+    # Which published module (if any) the segment names is the same for every
+    # viewer, and it is the question every cohort page asks first; the shared
+    # cache answers it without a query on all but the first request of a
+    # generation (a module or course write bumps the generation).  ``None``
+    # means not a module: ``course_view`` then renders the cohort page for
+    # exactly this ``(course_slug, segment)``, so no course, curriculum or
+    # cohort lookup is needed to decide it.
+    module = shared_public_value(
+        "two-segment-module",
+        lambda: (
+            SharedModule.objects.filter(
+                curriculum__course__slug=course_slug, slug=segment, published=True
+            )
+            .select_related("curriculum", "curriculum__course")
+            .first()
+        ),
+        parts=(course_slug, segment),
     )
-    if module is not None:
-        course = module.curriculum.course
-        if not course.visible:
-            raise Http404(f"No visible course named {course_slug!r}.")
-        # The registry classifies the page rendered, not this dispatcher: a
-        # clean anonymous module is public; cohort pages stay private.
-        request.cache_view_override = "courses.views.shared_course.shared_module_view"  # type: ignore[attr-defined]
-        return shared_module_view(
-            request,
-            course_slug,
-            segment,
-            course=course,
-            module=module,
-        )
-    course = Course.objects.filter(slug=course_slug).first()
-    if course is None:
+    if module is None:
         return None
-    if SharedCurriculum.objects.filter(course=course).exists():
-        cohort = Cohort.objects.filter(course=course, identifier=segment).first()
-        if cohort is not None:
-            from .course import _render_cohort_page
-
-            return _render_cohort_page(request, course.slug, cohort.identifier)
-    return None
+    course = module.curriculum.course
+    if not course.visible:
+        raise Http404(f"No visible course named {course_slug!r}.")
+    # The registry classifies the page rendered, not this dispatcher: a
+    # clean anonymous module is public; cohort pages stay private.
+    request.cache_view_override = "courses.views.shared_course.shared_module_view"  # type: ignore[attr-defined]
+    return shared_module_view(
+        request,
+        course_slug,
+        segment,
+        course=course,
+        module=module,
+    )
 
 
 def _legacy_two_segment_fallback(request: HttpRequest, course: Course, segment: str):

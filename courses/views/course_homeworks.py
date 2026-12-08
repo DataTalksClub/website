@@ -1,4 +1,3 @@
-from django.db.models import Prefetch
 from django.utils import timezone
 
 from courses import coursework_badges
@@ -6,26 +5,32 @@ from courses.models.cohort import Cohort
 from courses.models.homework import Homework, HomeworkState, Submission
 
 
-def get_homeworks_for_course(course: Cohort, user) -> list[Homework]:
-    if user.is_authenticated:
-        queryset = Submission.objects.filter(student=user)
-    else:
-        queryset = Submission.objects.none()
+def homework_rows_for_cohort(course: Cohort) -> list[Homework]:
+    """The cohort's plain homework rows, viewer-independent (safe to share across requests)."""
 
-    submissions_prefetch = Prefetch(
-        "submission_set",
-        queryset=queryset,
-        to_attr="submissions",
-    )
+    return list(Homework.objects.filter(course=course).order_by("due_date"))
 
-    homeworks = (
-        Homework.objects.filter(course=course)
-        .prefetch_related(submissions_prefetch)
-        .order_by("due_date")
-    )
 
-    homeworks = list(homeworks)
+def get_homeworks_for_course(
+    course: Cohort, user, rows: list[Homework] | None = None
+) -> list[Homework]:
+    """The cohort's homeworks decorated with this viewer's submission state.
+
+    ``rows`` are plain rows this request owns (for example a fresh copy from
+    the shared public cache); they are decorated in place.  One query for a
+    signed-in viewer's own submissions, none for anyone else.
+    """
+
+    homeworks = homework_rows_for_cohort(course) if rows is None else rows
+    submissions: dict[int, list[Submission]] = {}
+    if user.is_authenticated and homeworks:
+        by_id = {homework.pk: homework for homework in homeworks}
+        for submission in Submission.objects.filter(student=user, homework_id__in=list(by_id)):
+            # As the former prefetch did: the submission points at this row.
+            submission.homework = by_id[submission.homework_id]
+            submissions.setdefault(submission.homework_id, []).append(submission)
     for homework in homeworks:
+        homework.submissions = submissions.get(homework.pk, [])
         update_homework_with_additional_info(homework)
 
     return homeworks

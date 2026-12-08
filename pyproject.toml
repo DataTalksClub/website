@@ -480,6 +480,10 @@ module = [
     # Project gallery performance: query budget and shared-cache contract.
     "courses.tests.test_site_project_gallery_query_budget",
     "courses.tests.test_site_project_gallery_cache",
+    "courses.tests.test_signed_in_shared_cache_cohort",
+    "courses.tests.test_signed_in_shared_cache_home",
+    "courses.tests.test_signed_in_shared_cache_lesson",
+    "courses.tests.test_signed_in_shared_cache_projects",
     # The share-to-X helper and the cohort page's "Get set up" list.
     "courses.share_links",
     "courses.tests.test_share_links",

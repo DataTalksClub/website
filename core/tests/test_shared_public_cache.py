@@ -32,6 +32,9 @@ from core.page_cache import (
     reset_page_cache_state,
 )
 from core.shared_public_cache import shared_public_key, shared_public_value
+from courses.models.cohort import Cohort
+from courses.tests.test_shared_course_routes import SharedWorldTestCase
+from courses.views.url_utils import cohort_url
 from events.queries import published_event_records
 
 _CSRF_VALUES = re.compile(rb'(?:name="csrfmiddlewaretoken"|id="csrf-token") value="([^"]+)"')
@@ -141,6 +144,9 @@ class SignedInPublicPartIsolationTests(TestCase):
         events = published_event_records()
         if events:
             paths.append(events[0]["public_path"])
+        cohort = Cohort.objects.filter(course__visible=True).order_by("pk").first()
+        if cohort is not None:
+            paths.append(cohort_url(cohort))
         return paths
 
     def _get(self, user, path: str):
@@ -201,3 +207,67 @@ class SignedInPublicPartIsolationTests(TestCase):
                 self._get(self.alice, path)
                 cached = self._get(self.alice, path).content
                 self.assertEqual(token.sub(b"", cached), token.sub(b"", plain), path)
+
+
+@override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
+class CohortAndModuleRouteTests(SharedWorldTestCase):
+    """``/courses/<family>/<segment>`` asks "is it a module?" from the shared cache."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        reset_page_cache_state()
+        model = get_user_model()
+        self.alice = model.objects.create_user(
+            username="cohort-cache-alice", email="cohort-cache-alice@example.invalid"
+        )
+        self.bob = model.objects.create_user(
+            username="cohort-cache-bob", email="cohort-cache-bob@example.invalid"
+        )
+
+    def tearDown(self) -> None:
+        reset_page_cache_state()
+        super().tearDown()
+
+    def _app_queries(self, path: str) -> int:
+        with CaptureQueriesContext(connection) as captured:
+            response = self.client.get(path)
+        self.assertEqual(response.status_code, 200, path)
+        return sum(1 for query in captured if PAGE_CACHE_TABLE not in query["sql"])
+
+    def test_warm_signed_in_cohort_page_spends_fewer_queries(self) -> None:
+        path = "/courses/llm-zoomcamp/2026"
+        self.client.force_login(self.alice)
+        with override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=False):
+            self.client.get(path)
+            without = self._app_queries(path)
+        self.client.get(path)
+        with_shared = self._app_queries(path)
+        print(f"QUERIES {path} without={without} with={with_shared}")
+        self.assertLess(with_shared, without)
+
+    def test_cohort_and_module_pages_render_unchanged_and_per_member(self) -> None:
+        token = re.compile(rb'value="[A-Za-z0-9]{32,}"')
+        for path, marker in (
+            ("/courses/llm-zoomcamp/2026", b"LLM Zoomcamp"),
+            ("/courses/llm-zoomcamp/01-agentic-rag", b"Agentic RAG"),
+        ):
+            with self.subTest(path=path):
+                self.client.force_login(self.alice)
+                with override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=False):
+                    plain = self.client.get(path).content
+                self.client.get(path)
+                cached = self.client.get(path).content
+                self.assertIn(marker, cached)
+                self.assertEqual(token.sub(b"", cached), token.sub(b"", plain), path)
+                self.client.force_login(self.bob)
+                body = self.client.get(path).content
+                self.assertIn(self.bob.email.encode(), body)
+                self.assertNotIn(self.alice.email.encode(), body)
+        for value in _stored_shared_values():
+            self.assertNotIn(self.alice.email.encode(), value)
+            self.assertNotIn(self.bob.email.encode(), value)
+
+    def test_unknown_segment_still_404s(self) -> None:
+        self.client.force_login(self.alice)
+        self.assertEqual(self.client.get("/courses/llm-zoomcamp/no-such-thing").status_code, 404)
+        self.assertEqual(self.client.get("/courses/llm-zoomcamp/no-such-thing").status_code, 404)

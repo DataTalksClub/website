@@ -3,6 +3,7 @@ from typing import cast
 from urllib.parse import unquote, urlencode, urlsplit
 
 from django import forms
+from django.core.paginator import Page, Paginator
 from django.http import Http404, HttpResponse, HttpResponsePermanentRedirect
 from django.shortcuts import get_object_or_404, render
 from django.urls import NoReverseMatch, reverse
@@ -10,6 +11,7 @@ from django.views.decorators.http import require_http_methods
 
 from core.breadcrumbs import trail
 from core.middleware import apply_private_no_store
+from core.shared_public_cache import shared_public_value
 from courses.models.cohort import Cohort, Course
 from courses.models.project import Project
 from courses.models.project_repo_enrichment import ProjectRepoEnrichment
@@ -22,6 +24,9 @@ from courses.views.project_submission_viewer import project_viewer_state
 from courses.views.project_submission_votes import project_vote_response
 
 SITE_PROJECT_SUBMISSIONS_PAGE_SIZE = 25
+#: Vote counts and new submissions move with writes that may not bump the
+#: page-cache generation promptly, so a shared gallery page lives one minute.
+GALLERY_SHARED_TTL_SECONDS = 60
 GALLERY_SORTS = frozenset({"cohort", "recent", "votes"})
 
 
@@ -479,19 +484,33 @@ def _render_gallery(
 
     all_public_submissions = site_project_submissions()
     eligible_submissions = all_public_submissions.filter(passed=True)
-    facet_rows = _choice_rows(eligible_submissions)
-    if cohort is not None:
-        # A cohort gallery replaces the old cohort listing and therefore stays
-        # valid for a cohort whose only public submissions are not passed. Add
-        # only that exact scope; never disclose unrelated failed-only facets.
-        facet_rows.extend(
-            _choice_rows(
-                all_public_submissions.filter(
-                    project__course__course__slug=cohort.course.slug,
-                    project__course__identifier=cohort.identifier,
+
+    def build_facet_rows() -> list[dict]:
+        rows = _choice_rows(eligible_submissions)
+        if cohort is not None:
+            # A cohort gallery replaces the old cohort listing and therefore stays
+            # valid for a cohort whose only public submissions are not passed. Add
+            # only that exact scope; never disclose unrelated failed-only facets.
+            rows.extend(
+                _choice_rows(
+                    all_public_submissions.filter(
+                        project__course__course__slug=cohort.course.slug,
+                        project__course__identifier=cohort.identifier,
+                    )
                 )
             )
+        return rows
+
+    # The facets are the same for every viewer: shared across workers and
+    # viewers (signed-in requests bypass the anonymous page cache).
+    facet_rows = list(
+        shared_public_value(
+            "project-gallery-facets",
+            build_facet_rows,
+            parts=(cohort.pk if cohort is not None else "",),
+            ttl=GALLERY_SHARED_TTL_SECONDS,
         )
+    )
     filters, courses = _gallery_filters(request, facet_rows, family, cohort, project)
 
     context = {}
@@ -502,12 +521,12 @@ def _render_gallery(
     else:
         # A cohort gallery keeps the old cohort listing's passed and
         # not-passed rows. Wider discovery remains passed-only.
-        submissions = _apply_filters(
+        submissions_page = _shared_gallery_page(
             all_public_submissions if cohort is not None else eligible_submissions,
             filters,
-        )
-        submissions_page = paginate_submissions(
-            submissions, request.GET.get("page"), SITE_PROJECT_SUBMISSIONS_PAGE_SIZE
+            request.GET.get("page"),
+            family=family,
+            cohort=cohort,
         )
         paginator = submissions_page.paginator
         requested_pages = request.GET.getlist("page")
@@ -525,7 +544,9 @@ def _render_gallery(
             }
         )
 
-    decorate_gallery_rows(submissions_page.object_list, family, cohort, project)
+    if project is not None:
+        # The non-assignment page arrives decorated from the shared cache.
+        decorate_gallery_rows(submissions_page.object_list, family, cohort, project)
     # The path carries the scope, so a page link carries only what the reader
     # picked inside it: the assignment and the sort.
     query = ""
@@ -563,6 +584,58 @@ def _render_gallery(
         context["canonical_url"] = f"https://datatalks.club{scope_path}"
         context["breadcrumb_json_ld"] = _breadcrumb_json_ld(family, cohort, scope_path)
     return render(request, "projects/site_gallery.html", context)
+
+
+class _CountOnly:
+    """Stands in for the paginated queryset of a page rebuilt from the cache."""
+
+    def __init__(self, count: int) -> None:
+        self._count = count
+
+    def count(self) -> int:
+        return self._count
+
+    def __len__(self) -> int:
+        return self._count
+
+
+def _shared_gallery_page(submissions, filters, raw_page, *, family, cohort) -> Page:
+    """One public gallery page (rows decorated, total count) shared across viewers.
+
+    Nothing here depends on the viewer: the scope comes from the path, the
+    filters and page from the query, and the rows are public submissions.  The
+    key holds only those public selectors; the cached value holds the page
+    number, the total and the decorated rows, and the ``Page`` is rebuilt per
+    request around them.
+    """
+
+    selectors: tuple = ("invalid",)
+    if filters.is_valid():
+        selectors = tuple(sorted((key, str(value)) for key, value in filters.cleaned_data.items()))
+
+    def build() -> tuple[int, int, list]:
+        page = paginate_submissions(
+            _apply_filters(submissions, filters), raw_page, SITE_PROJECT_SUBMISSIONS_PAGE_SIZE
+        )
+        rows = list(page.object_list)
+        decorate_gallery_rows(rows, family, cohort)
+        return page.number, page.paginator.count, rows
+
+    number, total, rows = shared_public_value(
+        "project-gallery-page",
+        build,
+        parts=(
+            family.pk if family is not None else "",
+            cohort.pk if cohort is not None else "",
+            selectors,
+            "" if raw_page is None else str(raw_page),
+        ),
+        ttl=GALLERY_SHARED_TTL_SECONDS,
+    )
+    paginator: Paginator = Paginator(
+        cast(list, _CountOnly(total)), SITE_PROJECT_SUBMISSIONS_PAGE_SIZE
+    )
+    return Page(rows, number, paginator)
 
 
 def _breadcrumb_json_ld(family: Course | None, cohort: Cohort | None, scope_path: str) -> str:

@@ -52,6 +52,9 @@ def _render_cohort_page(
     cohort_identifier: str | int | None,
 ) -> HttpResponse:
     data = course_page_data(course_slug, request.user, cohort_identifier)
+    # The canonical-URL context processor reads the routed cohort from here
+    # instead of loading the same row again.
+    request._resolved_cohort = data.course  # type: ignore[attr-defined]
     context = course_page_context(data)
     # A cohort page ends on one closing call: the Academy stripe the Courses
     # section carries, not that and the site-wide tour band in a row.

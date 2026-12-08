@@ -69,13 +69,19 @@ def _all_active_campaigns() -> list[RegistrationCampaign]:
     """Every active campaign with its current cohort and family, memoized per request."""
 
     from core.request_cache import current_memo, memoized
+    from core.shared_public_cache import shared_public_value
 
-    def _load() -> list[RegistrationCampaign]:
+    def _rows() -> list[RegistrationCampaign]:
         return list(
             RegistrationCampaign.objects.filter(is_active=True)
             .select_related("current_course", "current_course__course")
             .order_by("id")
         )
+
+    def _load() -> list[RegistrationCampaign]:
+        # The active campaigns are the same for every reader; a campaign or
+        # cohort write bumps the shared generation and re-reads them.
+        return shared_public_value("all-active-campaigns", _rows)
 
     if current_memo() is None:
         return _load()

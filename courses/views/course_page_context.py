@@ -13,6 +13,7 @@ from django.utils import timezone
 from content.docs_reader import docs_page
 from content.faq_data import faq_course_for_family_slug, rendered_faq_preview_questions
 from content.person_chip import PersonChip
+from core.shared_public_cache import shared_public_value
 from core.ttl_cache import SharedTTLCache
 from courses.course_page_content import (
     CourseHero,
@@ -58,10 +59,9 @@ from courses.services.registration_counts import (
 from courses.services.viewer_state import viewer_enrollments, viewer_registrations
 from courses.views.cohort_setup import cohort_setup_context
 from courses.views.course_homepage import add_course_homepage_info, get_course_outcome
-from courses.views.course_homeworks import get_homeworks_for_course
+from courses.views.course_homeworks import get_homeworks_for_course, homework_rows_for_cohort
 from courses.views.course_primary_action import cohort_primary_action
 from courses.views.course_projects import (
-    get_projects_for_course,
     project_rows_for_cohorts,
     projects_by_cohort_for_viewer,
 )
@@ -375,7 +375,11 @@ def course_page_context(data: CoursePageData) -> dict:
         curriculum_flow,
     )
     signup_count = registered_learner_count(data.registration_campaign)
-    materials_url, materials_on_platform = cohort_materials_link(data.course)
+    materials_url, materials_on_platform = shared_public_value(
+        "cohort-materials-link",
+        lambda: cohort_materials_link(data.course),
+        parts=(data.course.pk,),
+    )
     user_context = course_user_context(
         data.user,
         data.course,
@@ -418,7 +422,11 @@ def course_page_context(data: CoursePageData) -> dict:
     context["unconfirmed_registrations"] = user_unconfirmed_registrations(
         data.user, course=data.course
     )
-    course_editions = visible_course_editions(data.course)
+    course_editions = shared_public_value(
+        "cohort-visible-editions",
+        lambda: visible_course_editions(data.course),
+        parts=(data.course.course_id,),
+    )
     context["course_editions"] = course_editions
     context["other_course_editions"] = [
         edition for edition in course_editions if edition.pk != data.course.pk
@@ -461,10 +469,30 @@ def course_page_data(
     user,
     cohort_identifier: str | int | None = None,
 ) -> CoursePageData:
-    course = get_cohort_or_404(course_slug, cohort_identifier)
+    course = _public_cohort_or_404(course_slug, cohort_identifier)
     now = timezone.now()
-    homeworks = get_homeworks_for_course(course, user)
-    projects = get_projects_for_course(course, user)
+    # The homework and project rows are the same for every reader; only the
+    # reader's own submissions are layered on per request.  Each request gets
+    # its own unpickled copy of the shared rows, so decorating them in place
+    # never leaks into another request.
+    homeworks = get_homeworks_for_course(
+        course,
+        user,
+        rows=shared_public_value(
+            "cohort-homework-rows",
+            lambda: homework_rows_for_cohort(course),
+            parts=(course.pk,),
+        ),
+    )
+    projects = projects_by_cohort_for_viewer(
+        shared_public_value(
+            "cohort-project-rows",
+            lambda: project_rows_for_cohorts([course.pk]),
+            parts=(course.pk,),
+        ),
+        [course.pk],
+        user,
+    ).get(course.pk, [])
     add_course_homepage_info(course, now, homeworks=homeworks, projects=projects)
     registration_campaign = active_registration_campaign_for_course(course)
     # Only a closed edition offers the next one, so this is never a second Register
@@ -481,6 +509,31 @@ def course_page_data(
         registration_campaign=registration_campaign,
         next_edition_campaign=next_edition_campaign,
     )
+
+
+def _public_cohort_or_404(course_slug: str, cohort_identifier: str | int | None) -> Cohort:
+    """The routed cohort row (with its family), from the shared public cache.
+
+    The row is public and identical for every reader, so it is keyed only by
+    the route's public slugs; an unknown cohort is cached as ``None`` and
+    still answers 404.
+    """
+
+    if cohort_identifier is None:
+        return get_cohort_or_404(course_slug, cohort_identifier)
+    identifier = str(cohort_identifier)
+    cohort = shared_public_value(
+        "cohort-row",
+        lambda: (
+            Cohort.objects.select_related("course")
+            .filter(course__slug=course_slug, identifier=identifier)
+            .first()
+        ),
+        parts=(course_slug, identifier),
+    )
+    if cohort is None:
+        raise Http404("No Cohort matches the given query.")
+    return cohort
 
 
 def course_family_page_data(course_slug: str):
