@@ -62,7 +62,7 @@ class DatabaseTimeoutDefaultsTests(SimpleTestCase):
         for environment in (RuntimeEnvironment.DEVELOPMENT, RuntimeEnvironment.PRODUCTION):
             with self.subTest(environment=environment):
                 database = self.database(environment)
-                self.assertEqual(database["CONN_MAX_AGE"], 600)
+                self.assertIsNone(database["CONN_MAX_AGE"])
                 self.assertFalse(database["CONN_HEALTH_CHECKS"])
                 self.assertEqual(database["OPTIONS"]["keepalives"], 1)
                 self.assertEqual(database["OPTIONS"]["keepalives_idle"], 30)

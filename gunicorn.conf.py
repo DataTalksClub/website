@@ -80,6 +80,61 @@ def _start_indexnow_boot_ping() -> None:
     threading.Thread(target=_run, name="indexnow-boot-ping", daemon=True).start()
 
 
+def _page_cache_warm_command() -> list[str] | None:
+    """The one-shot page-cache warm command for this boot, or ``None``.
+
+    Production only (``website.settings.production``) and unless
+    ``PAGE_CACHE_WARM_ON_BOOT`` disables it.  The command itself also no-ops
+    when the anonymous page cache is off, and replicas booting the same
+    release share one run through a claim in the shared cache.
+    """
+
+    settings_module = os.getenv("DJANGO_SETTINGS_MODULE", "")
+    enabled = os.getenv("PAGE_CACHE_WARM_ON_BOOT", "true").strip().lower() not in {
+        "0",
+        "false",
+        "no",
+        "off",
+    }
+    if settings_module != "website.settings.production" or not enabled:
+        return None
+    return [
+        sys.executable,
+        "manage.py",
+        "warm_anonymous_page_cache",
+        # Let the workers finish their own warmup first, then render at a
+        # lower CPU priority than live requests.
+        "--delay",
+        "20",
+        "--nice",
+        "10",
+    ]
+
+
+def _start_page_cache_warm() -> None:
+    """Spawn the release's anonymous page-cache warm in a reaped child process.
+
+    Every deploy changes the release segment of the page-cache key, so the
+    long-tail anonymous pages (lessons, podcast episodes and transcripts)
+    otherwise miss and render cold on their first visitor of each release.
+    """
+
+    command = _page_cache_warm_command()
+    if command is None:
+        return
+
+    def _run() -> None:
+        logger = logging.getLogger("gunicorn.error")
+        try:
+            completed = subprocess.run(command, check=False, timeout=30 * 60)
+            if completed.returncode != 0:
+                logger.warning("page_cache_warm_exited returncode=%s", completed.returncode)
+        except Exception as error:
+            logger.warning("page_cache_warm_failed exception_type=%s", type(error).__name__)
+
+    threading.Thread(target=_run, name="page-cache-warm", daemon=True).start()
+
+
 def when_ready(server) -> None:
     """Start the dedicated health server off the worker request pool."""
     global _health_server
@@ -87,6 +142,7 @@ def when_ready(server) -> None:
 
     _health_server = start_for_gunicorn(server)
     _start_indexnow_boot_ping()
+    _start_page_cache_warm()
 
 
 def on_exit(server) -> None:  # noqa: ARG001
