@@ -557,6 +557,7 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "studio_courses.views.projects.project_score": PRIVATE_DYNAMIC,
     "studio_courses.views.projects.project_submission_edit": PRIVATE_DYNAMIC,
     "studio_courses.views.projects.project_submissions": PRIVATE_DYNAMIC,
+    "studio_courses.views.signup_events.signup_events": PRIVATE_DYNAMIC,
     "unfold.admin.changelist_view": PRIVATE_DYNAMIC,
     "unfold.sites.index": PRIVATE_DYNAMIC,
     "unfold.sites.password_change": PRIVATE_DYNAMIC,

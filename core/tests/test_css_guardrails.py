@@ -75,7 +75,7 @@ DUPLICATE_BLOCKS: dict[str, int] = {
     "core/static/core/css/event-art.css": 1,
     "core/static/core/css/graph.css": 2,
     "core/static/core/css/podcast-player.css": 4,
-    "core/static/core/css/wiki-finder.css": 3,
+    "core/static/core/css/wiki-finder.css": 2,
     "course_platform_templates/account/logout.html": 4,
     "course_platform_templates/accounts/account_settings.html": 2,
     "course_platform_templates/socialaccount/authentication_error.html": 4,
@@ -138,8 +138,11 @@ BUNDLE_BUDGETS: dict[str, tuple[int, int]] = {
     # the page <style> (intake 1c968197).
     "course-family.css": (8100, 2100),
     "course-registration.css": (7200, 1800),
-    "design-system.css": (78_600, 15000),
+    # EventSeries chips on every event card (89f09cbb, 4c89a7b8, intake 4a32dad2).
+    "design-system.css": (79_000, 15_100),
     "event-art.css": (4800, 1050),
+    # The event series page's rules, moved out of its page <style> (intake 4a32dad2).
+    "event-series.css": (1300, 500),
     "graph-explorer.css": (2800, 800),
     "graph.css": (2800, 850),
     "podcast-player.css": (6600, 1800),
