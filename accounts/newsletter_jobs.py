@@ -1,5 +1,7 @@
 """Leased, retryable Relay pushes of a member's newsletter decisions."""
 
+from datetime import timedelta
+
 from community_base.jobs import dispatch_after_commit, schedule
 from community_base.jobs.registry import JobContext, JobPayload, register_handler
 from community_base.jobs.runner import RetryableJobError
@@ -11,7 +13,14 @@ from accounts.services.newsletter_relay import (
     sync_account_consent,
     sync_account_opt_out,
 )
+from django.utils import timezone
+
 from accounts.services.newsletter_sync_health import HEALTH_HANDLER, RECONCILE_HANDLER
+
+
+MAX_PARTS = 80
+CONTINUE_DELAY = timedelta(seconds=30)
+HALT_DELAY = timedelta(minutes=15)
 
 
 def _user_id(payload: JobPayload) -> int:
@@ -57,13 +66,17 @@ def dispatch_newsletter_reconcile(context: JobContext, payload: JobPayload) -> N
     part = int(payload.get("part", 0))
     # A bounded run leaves the rest for a continuation (pushed ones are on
     # the list by then); a report-only run never continues.
-    if run.applied and run.counts.get("deferred") and part < 20:
+    # Each run is paced (~200 candidates), so a large backlog needs many parts;
+    # after a Relay/edge refusal the continuation waits instead of retrying now.
+    if run.applied and run.counts.get("deferred") and part < MAX_PARTS:
+        delay = HALT_DELAY if run.counts.get("halted") else CONTINUE_DELAY
         with transaction.atomic():
             dispatch_after_commit(
                 RECONCILE_HANDLER,
                 f"newsletter-reconcile:{run.pk}:{part + 1}",
                 {"part": part + 1},
                 max_attempts=3,
+                available_at=timezone.now() + delay,
             )
 
 

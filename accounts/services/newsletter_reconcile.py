@@ -49,6 +49,16 @@ STALE_AFTER = timedelta(hours=24)
 # Keep one invocation well inside the job lease (300 s).
 TIME_BUDGET_SECONDS = 200
 EXPORT_TIMEOUT_SECONDS = 120
+# Relay calls per run are paced: the unpaced 2026-12-08 04:30 run made >1,100
+# calls in ~3 minutes and the edge answered HTTP 403.  Each candidate costs two
+# calls (opt-out read, push), so 0.5 s between calls is ~2 calls/s.
+CALL_INTERVAL_SECONDS = 0.5
+# A retryable failure (429, 5xx, timeout) backs off 2, 4, 8 s before giving up.
+BACKOFF_SECONDS = (2.0, 4.0, 8.0)
+# An edge/rate-limit refusal, or this many failed candidates in a row, halts the
+# run: the rest is deferred to a delayed continuation instead of hammering Relay.
+HALT_STATUSES = frozenset({403, 429})
+MAX_CONSECUTIVE_FAILURES = 5
 
 
 @dataclass
@@ -182,6 +192,39 @@ def relay_list_state() -> dict[str, str]:
         response.close()
 
 
+class _Halt(Exception):
+    """Relay (or its edge) refused further calls; stop this run."""
+
+
+class _Pacer:
+    """Spaces Relay calls and retries transient failures with backoff."""
+
+    def __init__(self, interval: float):
+        self.interval = interval
+        self._last = 0.0
+
+    def call(self, function, *args):
+        for attempt in range(len(BACKOFF_SECONDS) + 1):
+            wait = self._last + self.interval - time.monotonic()
+            if wait > 0:
+                time.sleep(wait)
+            self._last = time.monotonic()
+            try:
+                return function(*args)
+            except Exception as error:
+                status = getattr(error, "status", None)
+                if status in HALT_STATUSES and status != 429:
+                    raise _Halt from error
+                if not getattr(error, "retryable", False):
+                    raise
+                if attempt == len(BACKOFF_SECONDS):
+                    if status in HALT_STATUSES:
+                        raise _Halt from error
+                    raise
+                time.sleep(BACKOFF_SECONDS[attempt])
+        raise AssertionError("unreachable")  # pragma: no cover
+
+
 def run_tags(consent: Consent, run_day: str) -> list[str]:
     return [
         *consent_tags(consent.source),
@@ -216,17 +259,32 @@ def reconcile(*, apply: bool | None = None, now=None, time_budget: float = TIME_
         counts["candidates"] = len(gaps)
         run_day = now.date().isoformat()
         remaining = 0
+        pacer = _Pacer(
+            float(getattr(settings, "NEWSLETTER_RECONCILE_CALL_INTERVAL", CALL_INTERVAL_SECONDS))
+        )
+        halted = False
+        failures = 0
         for email, consent in gaps:
-            if time.monotonic() - started > time_budget:
+            if halted or time.monotonic() - started > time_budget:
                 counts["deferred"] += 1
                 remaining += 1
                 continue
             try:
-                reason = relay_opt_out_reason(email)
+                reason = pacer.call(relay_opt_out_reason, email)
+            except _Halt:
+                halted = True
+                counts["halted"] = 1
+                counts["deferred"] += 1
+                remaining += 1
+                continue
             except Exception:
                 counts["check_failed"] += 1
                 remaining += 1
+                failures += 1
+                halted = failures >= MAX_CONSECUTIVE_FAILURES
+                counts["halted"] = int(halted)
                 continue
+            failures = 0
             if reason is not None:
                 counts[f"excluded_{reason}"] += 1
                 continue
@@ -239,14 +297,21 @@ def reconcile(*, apply: bool | None = None, now=None, time_budget: float = TIME_
                 counts["remaining_stale"] += int(stale)
                 continue
             try:
-                push_consent(email, run_tags(consent, run_day))
-            except Exception:
+                pacer.call(push_consent, email, run_tags(consent, run_day))
+            except Exception as error:
                 counts["push_failed"] += 1
                 counts["remaining_stale"] += int(stale)
                 remaining += 1
+                failures += 1
+                if isinstance(error, _Halt) or failures >= MAX_CONSECUTIVE_FAILURES:
+                    halted = True
+                    counts["halted"] = 1
                 continue
+            failures = 0
             counts["pushed"] += 1
         counts["remaining_gaps"] = remaining
+        if not counts.get("halted"):
+            counts.pop("halted", None)
         run.status = NewsletterReconcileRun.Status.FINISHED
     except Exception as error:
         counts["error"] = 1
