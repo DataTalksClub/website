@@ -87,6 +87,34 @@ from .auth import (
     staff_required,
 )
 
+# Capabilities whose Studio route needs URL arguments (one record) or is not a
+# destination of its own. Navigation reverses routes without arguments, so every
+# other GET capability must reverse with no arguments;
+# studio.tests.test_studio_navigation guards this for the whole registry.
+_NAVIGATION_EXCLUDED_CAPABILITIES = frozenset(
+    {
+        "studio.home.read",
+        "studio.audit.detail",
+        "events.identity.detail",
+        "events.manage.detail",
+        "events.manage.registrants.export",
+        "events.qna.read",
+        "events.series.detail",
+        "site.sponsors.detail",
+        "courses.certificate_template.read",
+        "courses.peer_reviews.read",
+    }
+)
+
+
+def _is_navigation_capability(capability: Capability) -> bool:
+    return not (
+        capability.test_only
+        or capability.studio.test_only
+        or capability.studio.method != "GET"
+        or capability.key in _NAVIGATION_EXCLUDED_CAPABILITIES
+    )
+
 
 def _navigation(request: HttpRequest) -> tuple[dict[str, str], ...]:
     navigation: list[dict[str, str]] = []
@@ -99,22 +127,7 @@ def _navigation(request: HttpRequest) -> tuple[dict[str, str], ...]:
             }
         )
     for capability in CAPABILITY_REGISTRY:
-        if (
-            capability.test_only
-            or capability.studio.test_only
-            or capability.studio.method != "GET"
-            or capability.key
-            in {
-                "studio.home.read",
-                "studio.audit.detail",
-                "events.identity.detail",
-                "events.manage.detail",
-                "events.manage.registrants.export",
-                "events.qna.read",
-                "site.sponsors.detail",
-                "courses.certificate_template.read",
-            }
-        ):
+        if not _is_navigation_capability(capability):
             continue
         if not has_studio_capability(request, capability.key):
             continue
