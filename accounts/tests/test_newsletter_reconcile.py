@@ -136,7 +136,9 @@ class NewsletterReconcileTests(RegistrantMailTestCase):
                 csv_row("bounced@example.invalid", hard_bounced=True),
             ]
         )
-        self.opt_outs = {"audience-unsub@example.invalid": {"audience_unsubscribed": True}}
+        self.opt_outs: dict[str, dict[str, object]] = {
+            "audience-unsub@example.invalid": {"audience_unsubscribed": True},
+        }
 
     def registration(self, email, *, ticked=True, confirmed=True, created=None, user=None):
         registration = CourseRegistration.objects.create(
