@@ -251,6 +251,12 @@ def remember_click(request, campaign) -> None:
     )
 
 
+def peek_link_source(request, campaign) -> str:
+    """The remembered suggestion-link source, left in the session."""
+
+    return request.session.get(SESSION_SOURCE_KEY, {}).get(str(campaign.pk), "")
+
+
 def pop_link_source(request, campaign) -> str:
     pending = request.session.get(SESSION_SOURCE_KEY, {})
     source = pending.pop(str(campaign.pk), "")

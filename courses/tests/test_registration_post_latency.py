@@ -94,7 +94,7 @@ class MxCacheTests(TestCase):
 
 
 @override_settings(REGISTRATION_REQUIRES_ACCOUNT=True)
-class RegistrationPostBudgetTests(TestCase):
+class _RegistrationPostCase(TestCase):
     def setUp(self):
         clear_mx_cache()
         self.addCleanup(clear_mx_cache)
@@ -155,31 +155,63 @@ class RegistrationPostBudgetTests(TestCase):
             JobIntent.objects.filter(pk=intent.pk).update(status=JobIntent.Status.PENDING)
             run_intent(intent.pk, worker_id="test")
 
+
+@override_settings(REGISTRATION_REQUIRES_ACCOUNT=True)
+class RegistrationPostBudgetTests(_RegistrationPostCase):
+    def _post_once_to_warm_the_campaign_cache(self, account):
+        """A first POST fills the shared campaign cache; its row is removed."""
+
+        other = Client()
+        other.force_login(account)
+        with (
+            override_settings(COMMUNITY_BASE=self._relay()),
+            patch("community_base.jobs.backends.relay.submit_async", return_value=True),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            self.assertEqual(other.post(self.action, {"page": self.page}).status_code, 302)
+        JobIntent.objects.all().delete()
+        CourseRegistration.objects.all().delete()
+
     def test_warm_member_post_stays_within_budget_and_sends_confirmation(self):
         account = self._member()
+        client = Client()
+        client.force_login(account)
+        # Mail context, delivery row and the contacts intent left the request
+        # (intake 488a5ac3): it writes one durable intent with the row.
+        # The token rides in the INSERT and the profile read by the form is
+        # reused, so the row is one INSERT with no follow-up UPDATE or second
+        # profile SELECT (intake 488a5ac3).
+        # Intake 86f46b12: the session's user, identity state and learner
+        # profile are one joined read; the campaign and its hosting page come
+        # from the shared cache once warm; the duplicate check reuses the
+        # viewer's registrations.  Warm: session, user, registrations, the
+        # INSERT, the intent (get_or_create in its savepoints), the session.
+        self._post_once_to_warm_the_campaign_cache(account)
         with (
             override_settings(COMMUNITY_BASE=self._relay()),
             patch("community_base.jobs.backends.relay.submit_async", return_value=True),
         ):
-            client = Client()
-            client.force_login(account)
             with (
                 CaptureQueriesContext(connection) as ctx,
                 self.captureOnCommitCallbacks(execute=True),
             ):
                 response = client.post(self.action, {"page": self.page})
         self.assertEqual(response.status_code, 302)
-        # Mail context, delivery row and the contacts intent left the request
-        # (intake 488a5ac3): it writes one durable intent with the row.
-        # The token rides in the INSERT and the profile read by the form is
-        # reused, so the row is one INSERT with no follow-up UPDATE or second
-        # profile SELECT (intake 488a5ac3).
-        self.assertLessEqual(len(ctx), 23, msg=f"Expected <= 23 queries, got {len(ctx)}")
+        self.assertLessEqual(len(ctx), 15, msg=f"Expected <= 15 queries, got {len(ctx)}")
         sqls = [q["sql"] for q in ctx.captured_queries]
+        for table in (
+            '"accounts_ext_identitystate"',
+            '"courses_registrationcampaign"',
+            '"courses_course"',
+            '"courses_course_family"',
+        ):
+            self.assertFalse(
+                [q for q in sqls if q.startswith("SELECT") and f"FROM {table}" in q], table
+            )
+        self.assertFalse([q for q in sqls if q.startswith('SELECT 1 AS "a"')])
         self.assertFalse([q for q in sqls if q.startswith('UPDATE "courses_courseregistration"')])
-        self.assertEqual(
-            len([q for q in sqls if q.startswith("SELECT") and '"courses_learnerprofile"' in q]),
-            1,
+        self.assertFalse(
+            [q for q in sqls if q.startswith("SELECT") and 'FROM "courses_learnerprofile"' in q]
         )
         registration = CourseRegistration.objects.get()
         self.assertEqual(registration.email_confirmation_resend_count, 1)
@@ -404,3 +436,150 @@ class RegistrationPostBudgetTests(TestCase):
             self.assertIn(name, message)
         for secret in ("latfix-phases", "example.com", self.campaign.slug, "user"):
             self.assertNotIn(secret, message.replace("<slug:campaign_slug>", ""))
+        # Only the named counters carry numbers: no user id anywhere.
+        for field in message.split()[3:]:
+            self.assertRegex(field, r"^[a-z_]+=\d+(\.\d+)?$")
+
+
+@override_settings(REGISTRATION_REQUIRES_ACCOUNT=True)
+class RegistrationPostSharedConfigTests(_RegistrationPostCase):
+    """Intake 86f46b12: the shared campaign cache, joined user read, link source."""
+
+    def _post(self, account, data=None):
+        client = Client()
+        client.force_login(account)
+        with (
+            override_settings(COMMUNITY_BASE=self._relay()),
+            patch("community_base.jobs.backends.relay.submit_async", return_value=True),
+            CaptureQueriesContext(connection) as ctx,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            response = client.post(self.action, data or {"page": self.page})
+        return response, [q["sql"] for q in ctx.captured_queries]
+
+    def test_deactivated_campaign_is_seen_by_the_next_post(self):
+        first = self._member(email="latfix-a@example.com")
+        self.assertEqual(self._post(first)[0].status_code, 302)
+        self.campaign.is_active = False
+        self.campaign.save(update_fields=["is_active"])
+        second = self._member(email="latfix-b@example.com")
+        response, _sqls = self._post(second)
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(CourseRegistration.objects.count(), 1)
+
+    def test_approval_flag_change_is_seen_by_the_next_post(self):
+        first = self._member(email="latfix-c@example.com")
+        self.assertEqual(self._post(first)[0].status_code, 302)
+        self.campaign.requires_approval = True
+        self.campaign.save(update_fields=["requires_approval"])
+        second = self._member(email="latfix-d@example.com")
+        response, _sqls = self._post(
+            second,
+            {
+                "page": self.page,
+                "experience": "Five years of Python.",
+                "motivation": "Build agents.",
+                "accepted_nebius_sharing": "on",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        registration = CourseRegistration.objects.get(user=second)
+        self.assertEqual(registration.status, CourseRegistration.Status.PENDING)
+
+    def test_moved_cohort_changes_the_redirect_page(self):
+        first = self._member(email="latfix-e@example.com")
+        response, _sqls = self._post(first)
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(response["Location"].startswith(self.page), response["Location"])
+        self.family.visible = False
+        self.family.save(update_fields=["visible"])
+        second = self._member(email="latfix-f@example.com")
+        response, _sqls = self._post(second, {"page": "/elsewhere/"})
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(response["Location"].startswith(self.page), response["Location"])
+
+    def test_member_without_profile_or_identity_rows_reads_them_as_absent(self):
+        from accounts_ext.models import IdentityState
+
+        account = self._member(email="latfix-bare@example.com")
+        LearnerProfile.objects.filter(user=account).delete()
+        IdentityState.objects.filter(user=account).delete()
+        response, sqls = self._post(account)
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(
+            [q for q in sqls if q.startswith("SELECT") and 'FROM "accounts_ext_identitystate"' in q]
+        )
+        self.assertFalse(
+            [q for q in sqls if q.startswith("SELECT") and 'FROM "courses_learnerprofile"' in q]
+        )
+
+    def test_member_already_registered_by_address_is_not_registered_twice(self):
+        account = self._member(email="latfix-dup@example.com")
+        CourseRegistration.objects.create(
+            campaign=self.campaign,
+            course=self.cohort,
+            email="Latfix-Dup@example.com",
+            email_normalized="latfix-dup@example.com",
+        )
+        response, _sqls = self._post(account)
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(CourseRegistration.objects.count(), 1)
+
+    def test_link_source_rides_in_the_insert(self):
+        from courses.services import cross_sell
+
+        account = self._member(email="latfix-src@example.com")
+        client = Client()
+        client.force_login(account)
+        session = client.session
+        source = next(iter(cross_sell.LINK_SOURCES.values()))
+        session[cross_sell.SESSION_SOURCE_KEY] = {str(self.campaign.pk): source}
+        session.save()
+        with (
+            override_settings(COMMUNITY_BASE=self._relay()),
+            patch("community_base.jobs.backends.relay.submit_async", return_value=True),
+            CaptureQueriesContext(connection) as ctx,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            response = client.post(self.action, {"page": self.page})
+        self.assertEqual(response.status_code, 302)
+        sqls = [q["sql"] for q in ctx.captured_queries]
+        self.assertFalse([q for q in sqls if q.startswith('UPDATE "courses_courseregistration"')])
+        self.assertEqual(CourseRegistration.objects.get().source, source)
+        self.assertNotIn(
+            str(self.campaign.pk), client.session.get(cross_sell.SESSION_SOURCE_KEY, {})
+        )
+
+
+class DurableBackendJoinedUserTests(TestCase):
+    def test_get_user_joins_identity_and_profile(self):
+        from accounts.backends import DurableAccountBackend
+        from accounts_ext.models import identity_state_of
+        from courses.models.learner_profile import learner_profile_for
+
+        account = User.objects.create_user(
+            username="joined@example.com", email="joined@example.com", password="pw"
+        )
+        LearnerProfile.objects.update_or_create(
+            user=account, defaults={"certificate_name": "Joined"}
+        )
+        with self.assertNumQueries(1):
+            user = DurableAccountBackend().get_user(account.pk)
+            identity_state_of(user)
+            profile = learner_profile_for(user)
+            assert profile is not None
+            self.assertEqual(profile.certificate_name, "Joined")
+        self.assertIsNone(DurableAccountBackend().get_user(account.pk + 999))
+
+    def test_ensure_learner_profile_refreshes_the_joined_absence(self):
+        from accounts.backends import DurableAccountBackend
+        from courses.models.learner_profile import ensure_learner_profile, learner_profile_for
+
+        account = User.objects.create_user(
+            username="fresh@example.com", email="fresh@example.com", password="pw"
+        )
+        LearnerProfile.objects.filter(user=account).delete()
+        user = DurableAccountBackend().get_user(account.pk)
+        self.assertIsNone(learner_profile_for(user))
+        profile = ensure_learner_profile(user)
+        self.assertEqual(learner_profile_for(user), profile)
