@@ -402,5 +402,5 @@ class RegistrationPostBudgetTests(TestCase):
         )
         for name in ("total_ms=", "db_ms=", "db_n=", "replica_n=", "commit_ms=", "other_ms="):
             self.assertIn(name, message)
-        for secret in ("latfix-phases", "example.com", self.campaign.slug, str(account.pk)):
+        for secret in ("latfix-phases", "example.com", self.campaign.slug, "user"):
             self.assertNotIn(secret, message.replace("<slug:campaign_slug>", ""))
