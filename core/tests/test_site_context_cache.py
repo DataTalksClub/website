@@ -7,6 +7,7 @@ from unittest import mock
 from community_base.config.models import Setting as PackageSetting
 from community_base.content_sync.models import ContentSource
 from community_base.knowledge_base.models import SECTION_DOCS, SECTION_WIKI, KnowledgeBasePage
+from django.core.cache import caches
 from django.db.backends.base.base import BaseDatabaseWrapper
 from django.test import SimpleTestCase, TestCase
 
@@ -103,7 +104,10 @@ class StampTTLGuardTests(TestCase):
             slug=catalogue.EDITORIAL_SOURCE_SLUG,
             defaults={"is_enabled": True},
         )
-        with mock.patch.object(ttl_cache, "_monotonic", lambda: clock["now"]):
+        with (
+            mock.patch.object(ttl_cache, "_monotonic", lambda: clock["now"]),
+            mock.patch.object(ttl_cache, "_wall_clock", lambda: clock["now"]),
+        ):
             with self.assertNumQueries(1):
                 first = catalogue.synced_stamp(catalogue.EDITORIAL_SOURCE_SLUG)
             with self.assertNumQueries(0):
@@ -122,12 +126,19 @@ class StampTTLGuardTests(TestCase):
                 second = catalogue.synced_stamp(catalogue.EDITORIAL_SOURCE_SLUG)
             self.assertNotEqual(second, first)
 
+            # Past the worker copy's TTL the shared entry still answers ...
             clock["now"] += ttl_cache.DEFAULT_TTL_SECONDS + 0.1
+            with self.assertNumQueries(0):
+                self.assertEqual(catalogue.synced_stamp(catalogue.EDITORIAL_SOURCE_SLUG), second)
+            # ... and once the backend expires the shared entry one worker reads again.
+            clock["now"] += ttl_cache.TIERED_SHARED_TTL_SECONDS
+            caches["default"].clear()
             with self.assertNumQueries(1):
                 self.assertEqual(catalogue.synced_stamp(catalogue.EDITORIAL_SOURCE_SLUG), second)
 
-            # _published_records_stamp also reuses its aggregates within the TTL.
-            with self.assertNumQueries(7):
+            # _published_records_stamp also reuses its aggregates within the TTL:
+            # the six table stamps in one statement, the people stamp in another.
+            with self.assertNumQueries(2):
                 events_stamp = _published_records_stamp()
             with self.assertNumQueries(0):
                 self.assertEqual(_published_records_stamp(), events_stamp)

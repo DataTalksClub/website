@@ -179,6 +179,53 @@ class RegistrationCountTests(TestCase):
         )
         self.assertEqual(record["registration_count"], 1)
 
+    def test_the_six_table_stamps_are_read_in_one_statement(self) -> None:
+        from community_base.events.models import EventHost, Host
+        from django.core.cache import caches
+        from django.db.models import Count, Max
+
+        from content.models import EventSource
+        from core.request_cache import bind_request_memo, reset_request_memo
+        from core.ttl_cache import clear_all_ttl_caches
+
+        _native(self.event, "one-trip@example.test")
+        caches["default"].clear()
+        clear_all_ttl_caches()
+        token = bind_request_memo()
+        try:
+            with CaptureQueriesContext(connection) as captured:
+                stamp = _published_records_stamp()
+        finally:
+            reset_request_memo(token)
+        stamp_sql = [q["sql"] for q in captured.captured_queries if "CROSS JOIN" in q["sql"]]
+        self.assertEqual(len(stamp_sql), 1, captured.captured_queries)
+        for table in (
+            "events_event",
+            "events_host",
+            "events_eventhost",
+            "event_registrants_eventregistration",
+            "events_eventregistration",
+            "content_eventsource",
+        ):
+            self.assertIn(f'"{table}"', stamp_sql[0])
+
+        # Each part is the aggregate the stamp stood for when read on its own.
+        def alone(model: object, field: str) -> tuple[int, str]:
+            agg = model.objects.aggregate(total=Count("id"), latest=Max(field))  # type: ignore[attr-defined]
+            return (int(agg["total"] or 0), "" if agg["latest"] is None else str(agg["latest"]))
+
+        expected = [
+            alone(Host, "updated_at"),
+            alone(EventHost, "id"),
+            alone(ProviderRegistration, "updated_at"),
+            alone(NativeRegistration, "updated_at"),
+            alone(EventSource, "updated_at"),
+        ]
+        self.assertEqual([part[0] for part in stamp[1:6]], [part[0] for part in expected])
+        self.assertEqual(stamp[0][0], Event.objects.count())
+        self.assertEqual(stamp[4][0], NativeRegistration.objects.count())
+        self.assertNotEqual(stamp[4][1], "")
+
     def test_one_worker_counts_for_every_worker_until_the_stamp_moves(self) -> None:
         from django.core.cache import caches
 

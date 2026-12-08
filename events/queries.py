@@ -346,37 +346,135 @@ def published_event_records() -> tuple[dict[str, Any], ...]:
     )
 
 
-def _stamp(model: Any, field: str) -> tuple[int, str]:
-    """A cheap stamp that moves whenever the table's rows could have.
+def _stamp_query(model: Any, field: str) -> Any:
+    """``COUNT(id), MAX(field)`` over the whole table, as a one-row queryset.
 
-    One aggregate, not a row per record.  A database failure raises, so an
-    outage can never enter the cache below disguised as an empty catalogue.
+    Grouped by nothing (a constant contributes no ``GROUP BY`` column), so the
+    compiled SQL is a single aggregate row that :func:`_combined_stamps` can
+    cross-join with the others.
     """
 
-    agg = model.objects.aggregate(total=Count("id"), latest=Max(field))
-    return (int(agg["total"] or 0), str(agg["latest"] or ""))
+    return (
+        model.objects.order_by()
+        .annotate(_stamp_all=Value(1))
+        .values("_stamp_all")
+        .annotate(total=Count("id"), latest=Max(field))
+        .values("total", "latest")
+    )
+
+
+def _event_stamp_query() -> Any:
+    """The ``Event`` stamp row, joined with sponsor links, their directory rows and cohort links."""
+
+    return (
+        Event.objects.order_by()
+        .annotate(_stamp_all=Value(1))
+        .values("_stamp_all")
+        .annotate(
+            total=Count("id", distinct=True),
+            latest=Max("updated_at"),
+            links=Count("event_sponsors", distinct=True),
+            link_latest=Max("event_sponsors__created_at"),
+            sponsor_latest=Max("event_sponsors__sponsor__updated_at"),
+            cohort_links=Count("cohort_link", distinct=True),
+            cohort_latest=Max("cohort_link__updated_at"),
+            series_count=Count("event_series", distinct=True),
+            series_latest=Max("event_series__updated_at"),
+        )
+        .values(
+            "total",
+            "latest",
+            "links",
+            "link_latest",
+            "sponsor_latest",
+            "cohort_links",
+            "cohort_latest",
+            "series_count",
+            "series_latest",
+        )
+    )
+
+
+def _text(value: Any) -> str:
+    """A stamp part as text; ``MAX`` over no rows is ``NULL``, an empty part."""
+
+    return "" if value is None else str(value)
+
+
+def _combined_stamps(queries: Iterable[Any]) -> list[tuple[Any, ...]]:
+    """Run several one-row aggregate querysets as ONE statement, one row each.
+
+    Each stamp aggregate executes in 1-12 ms on the production standby but costs
+    15-30 ms wall time, nearly all of it the round trip; seven of them in a row
+    put 100-200 ms on every render that recomputed the stamp (intake 81894e85).
+    Cross-joining the one-row derived tables returns every row in one round
+    trip, with the same SQL each aggregate ran alone.  A database failure raises,
+    so an outage can never enter the cache disguised as an empty catalogue.
+    """
+
+    from django.db import connections, router
+
+    queries = list(queries)
+    alias = router.db_for_read(Event)
+    connection = connections[alias]
+    parts: list[str] = []
+    params: list[Any] = []
+    widths: list[int] = []
+    for index, query in enumerate(queries):
+        sql, query_params = query.query.get_compiler(using=alias).as_sql()
+        parts.append(f"({sql}) {connection.ops.quote_name(f'stamp_{index}')}")
+        params.extend(query_params)
+        widths.append(len(query.query.values_select) + len(query.query.annotation_select))
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT * FROM " + " CROSS JOIN ".join(parts), params)
+        row = cursor.fetchone()
+    if row is None:  # pragma: no cover - an aggregate without GROUP BY is one row
+        raise RuntimeError("stamp aggregate returned no row")
+    rows: list[tuple[Any, ...]] = []
+    offset = 0
+    for width in widths:
+        rows.append(tuple(row[offset : offset + width]))
+        offset += width
+    if offset != len(row):  # pragma: no cover - guards the column bookkeeping
+        raise RuntimeError("stamp aggregate column count mismatch")
+    return rows
+
+
+def _stamp_from_row(row: tuple[Any, ...]) -> tuple[int, str]:
+    total, latest = row
+    return (int(total or 0), _text(latest))
+
+
+def _event_stamp_from_row(row: tuple[Any, ...]) -> tuple[int, str]:
+    (
+        total,
+        latest,
+        links,
+        link_latest,
+        sponsor_latest,
+        cohort_links,
+        cohort_latest,
+        series_count,
+        series_latest,
+    ) = row
+    return (
+        int(total or 0),
+        f"{_text(latest)}|{links}|{_text(link_latest)}"
+        f"|{_text(sponsor_latest)}|{cohort_links}|{_text(cohort_latest)}"
+        f"|{series_count}|{_text(series_latest)}",
+    )
+
+
+def _stamp(model: Any, field: str) -> tuple[int, str]:
+    """A cheap stamp that moves whenever the table's rows could have."""
+
+    return _stamp_from_row(_combined_stamps([_stamp_query(model, field)])[0])
 
 
 def _event_stamp() -> tuple[int, str]:
     """The ``Event`` stamp, joined with the sponsor links, their directory rows and cohort links."""
 
-    agg = Event.objects.aggregate(
-        total=Count("id", distinct=True),
-        latest=Max("updated_at"),
-        links=Count("event_sponsors", distinct=True),
-        link_latest=Max("event_sponsors__created_at"),
-        sponsor_latest=Max("event_sponsors__sponsor__updated_at"),
-        cohort_links=Count("cohort_link", distinct=True),
-        cohort_latest=Max("cohort_link__updated_at"),
-        series_count=Count("event_series", distinct=True),
-        series_latest=Max("event_series__updated_at"),
-    )
-    return (
-        int(agg["total"] or 0),
-        f"{agg['latest'] or ''}|{agg['links']}|{agg['link_latest'] or ''}"
-        f"|{agg['sponsor_latest'] or ''}|{agg['cohort_links']}|{agg['cohort_latest'] or ''}"
-        f"|{agg['series_count']}|{agg['series_latest'] or ''}",
-    )
+    return _event_stamp_from_row(_combined_stamps([_event_stamp_query()])[0])
 
 
 # Shared across workers (intake 81894e85): seven aggregates, the slowest one
@@ -427,13 +525,20 @@ def _published_records_stamp() -> tuple[tuple[int, str], ...]:
     from core.request_cache import memoized
 
     def read() -> tuple[tuple[int, str], ...]:
+        # One round trip for the six table stamps (see ``_combined_stamps``).
+        event_row, *table_rows = _combined_stamps(
+            [
+                _event_stamp_query(),
+                _stamp_query(Host, "updated_at"),
+                _stamp_query(EventHost, "id"),
+                _stamp_query(ProviderRegistration, "updated_at"),
+                _stamp_query(NativeRegistration, "updated_at"),
+                _stamp_query(EventSource, "updated_at"),
+            ]
+        )
         return (
-            _event_stamp(),
-            _stamp(Host, "updated_at"),
-            _stamp(EventHost, "id"),
-            _stamp(ProviderRegistration, "updated_at"),
-            _stamp(NativeRegistration, "updated_at"),
-            _stamp(EventSource, "updated_at"),
+            _event_stamp_from_row(event_row),
+            *(_stamp_from_row(row) for row in table_rows),
             synced_stamp(PEOPLE_SOURCE_SLUG),
         )
 
