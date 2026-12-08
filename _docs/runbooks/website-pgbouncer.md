@@ -161,6 +161,21 @@ PgBouncer closes the old server connections as they are released, so the move
 completes within one transaction per connection. Fully back to direct reads:
 `point-read ... --direct` and a rolling deploy of each web app.
 
+Done on 2026-12-08: staging 18:49 UTC (also a PAUSE/RESUME with new client
+connections arriving during a 1.87 s hold, 0 failed, and a read move by RELOAD
+to `pg-standby-shared` and back under load, 0 failed). Production: alias added
+by RELOAD at 18:55, then website 18:57:59-18:59:34 and website-b
+19:01:13-19:02:49 UTC. Probe: 2042 requests, 0 failed. Access log 0 5xx.
+`pg-standby-shared` `website_app` connections went from 15 to 0. Evidence is in
+the intake `2c77c9e3` notes.
+
+Probe rate: CloudFront rate-limits per source IP. A cache-busting probe of
+7 req/s from the Hetzner host, on top of a 6 req/s probe, got that IP
+403 at the edge for 4.5 minutes (the origin was unaffected). The origin itself
+refuses requests that do not come through CloudFront. Keep the probes from
+one IP at or below about 6 req/s in total, and run them from contabo-a as the
+cutover runbook says.
+
 ### Restarts
 
 Do not restart PgBouncer casually. Its persistent Django clients lose their
