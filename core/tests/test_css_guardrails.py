@@ -110,7 +110,7 @@ DUPLICATE_BLOCKS: dict[str, int] = {
     "templates/core/member_home.html": 8,
     "templates/core/newsletter.html": 3,
     "templates/core/sponsors.html": 2,
-    "templates/core/tour.html": 5,
+    "templates/core/tour.html": 4,
     "templates/public/article_detail.html": 6,
     "templates/public/book_detail.html": 3,
     "templates/public/collection_hub.html": 1,
@@ -123,7 +123,7 @@ DUPLICATE_BLOCKS: dict[str, int] = {
     "templates/public/wiki_graph.html": 1,
     "templates/public/wiki_hub.html": 3,
     "templates/public/wiki_special.html": 1,
-    "templates/review/_docs_styles.html": 8,
+    "templates/review/_docs_styles.html": 7,
     "templates/review/faq_detail.html": 2,
     "templates/review/faq_home.html": 1,
     "templates/review/slack.html": 6,
@@ -138,8 +138,10 @@ BUNDLE_BUDGETS: dict[str, tuple[int, int]] = {
     # the page <style> (intake 1c968197).
     "course-family.css": (8100, 2100),
     "course-registration.css": (7200, 1800),
-    # EventSeries chips on every event card (89f09cbb, 4c89a7b8, intake 4a32dad2).
-    "design-system.css": (79_000, 15_100),
+    # EventSeries chips on every event card (89f09cbb, 4c89a7b8, intake 4a32dad2);
+    # public spacing audit 3eb2b389 fixes for tour, docs, gallery and wiki search
+    # (eb329919, intake 05b8f58d: +197 B minified, +12 B gzipped).
+    "design-system.css": (79_300, 15_200),
     "event-art.css": (4800, 1050),
     # The event series page's rules, moved out of its page <style> (intake 4a32dad2).
     "event-series.css": (1300, 500),
