@@ -57,9 +57,10 @@ class SiteContextCacheTests(TestCase):
             with self.assertNumQueries(2):
                 self.assertEqual(public_announcement(), {"message": "Updated banner"})
 
-            # Past TTL, the cache expires and re-reads.
+            # Past TTL, the process-local entry expires and refills from the
+            # shared tier (``CACHES["default"]``), not from the database.
             clock["now"] += ttl_cache.DEFAULT_TTL_SECONDS + 0.1
-            with self.assertNumQueries(2):
+            with self.assertNumQueries(0):
                 self.assertEqual(public_announcement(), {"message": "Updated banner"})
 
     def test_public_primary_navigation_caches_and_invalidates_on_write_and_ttl(self) -> None:
@@ -89,8 +90,9 @@ class SiteContextCacheTests(TestCase):
             with self.assertNumQueries(0):
                 self.assertEqual(public_primary_navigation()[0]["label"], "Custom Events")
 
+            # Past TTL, the process-local entry refills from the shared tier.
             clock["now"] += ttl_cache.DEFAULT_TTL_SECONDS + 0.1
-            with self.assertNumQueries(2):
+            with self.assertNumQueries(0):
                 self.assertEqual(public_primary_navigation()[0]["label"], "Custom Events")
 
 
