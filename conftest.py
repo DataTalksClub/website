@@ -925,15 +925,18 @@ def context(
         original_screenshot = page.screenshot
         original_close = page.close
         screenshot_depth = 0
+        page._dtc_screenshot_depth = 0
 
         def screenshot_without_private_values(*args, **kwargs):
             nonlocal screenshot_depth
             page.evaluate(_SCREENSHOT_REDACTION_SCRIPT)
             screenshot_depth += 1
+            page._dtc_screenshot_depth = screenshot_depth
             try:
                 return original_screenshot(*args, **kwargs)
             finally:
                 screenshot_depth -= 1
+                page._dtc_screenshot_depth = screenshot_depth
                 page.evaluate(
                     "globalThis.__dtcRestoreScreenshotValues?.(); "
                     "delete globalThis.__dtcRestoreScreenshotValues;"

@@ -66,7 +66,16 @@ def test_copied_registration_count_zero_one_many_light_and_dark(
         "console",
         lambda message: console_errors.append(message.text) if message.type == "error" else None,
     )
-    page.on("requestfailed", lambda request: failed_requests.append(request.url))
+    page.on(
+        "requestfailed",
+        lambda request: (
+            None
+            if getattr(page, "_dtc_screenshot_depth", 0) > 0
+            and request.failure == "net::ERR_ABORTED"
+            and request.resource_type == "image"
+            else failed_requests.append(request.url)
+        ),
+    )
     url = reverse("registration_campaign", kwargs={"campaign_slug": campaign.slug})
 
     response = page.goto(f"{live_server.url}{url}", wait_until="networkidle")

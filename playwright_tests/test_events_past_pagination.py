@@ -180,7 +180,16 @@ def test_archive_pages_hold_the_shared_contract_at_both_widths(
     page.set_viewport_size(viewport)
     failed_requests: list[str] = []
     console_errors: list[str] = []
-    page.on("requestfailed", lambda request: failed_requests.append(request.url))
+    page.on(
+        "requestfailed",
+        lambda request: (
+            None
+            if getattr(page, "_dtc_screenshot_depth", 0) > 0
+            and request.failure == "net::ERR_ABORTED"
+            and request.resource_type == "image"
+            else failed_requests.append(request.url)
+        ),
+    )
     page.on(
         "console",
         lambda message: console_errors.append(message.text) if message.type == "error" else None,

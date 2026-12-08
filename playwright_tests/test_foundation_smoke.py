@@ -267,7 +267,16 @@ def test_podcast_latest_middle_and_oldest_seasons(
     page.set_viewport_size(viewport)
     origin = live_server.url
     failed_requests: list[str] = []
-    page.on("requestfailed", lambda request: failed_requests.append(request.url))
+    page.on(
+        "requestfailed",
+        lambda request: (
+            None
+            if getattr(page, "_dtc_screenshot_depth", 0) > 0
+            and request.failure == "net::ERR_ABORTED"
+            and request.resource_type == "image"
+            else failed_requests.append(request.url)
+        ),
+    )
 
     # The hub lists seasons newest first, so the latest season is the one the
     # unqualified hub shows.  Read the three from the catalogue rather than
