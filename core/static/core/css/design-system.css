@@ -3291,6 +3291,7 @@ html.has-consent-banner body {
 .event-item-body {
   display: grid;
   gap: var(--space-2);
+  grid-template-columns: minmax(0, 1fr);
   justify-items: start;
   min-width: 0;
 }
@@ -3389,12 +3390,27 @@ html.has-consent-banner body {
    rows, lifted above the card's whole-card title link like the
    person chips. */
 .event-item-cohort {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
   margin: var(--space-2) 0 0;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .event-item-cohort .chip-link {
   position: relative;
   z-index: 1;
+}
+
+.event-series-chip {
+  border-radius: 1rem;
+  letter-spacing: 0.01em;
+  line-height: 1.35;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: left;
+  white-space: normal;
 }
 
 /* A sponsored event: the sponsor's logo in the meta row, small, on the

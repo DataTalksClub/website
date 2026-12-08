@@ -100,7 +100,16 @@ def test_event_series_core_journey_desktop_and_mobile(page: Page, live_server) -
     assert overflow <= 1, f"Horizontal overflow on 360px mobile: {overflow}px"
     page.screenshot(path=str(screenshots_dir / "series-mobile-360.png"), full_page=True)
 
-    # Click through to /events and verify series badge on event card
+    # Click through to /events and verify series badge on event card with zero overflow/overlap
     page.goto(f"{live_server.url}/events", wait_until="networkidle")
-    expect(page.get_by_test_id("event-series-chip").first).to_be_visible()
+    list_chip = page.get_by_test_id("event-series-chip").first
+    expect(list_chip).to_be_visible()
+    list_overflow = page.evaluate(
+        "() => document.documentElement.scrollWidth - document.documentElement.clientWidth"
+    )
+    assert list_overflow <= 1, f"Horizontal overflow on /events 360px mobile: {list_overflow}px"
+    chip_box = list_chip.bounding_box()
+    card_box = list_chip.locator("xpath=ancestor::article[1]").bounding_box()
+    assert chip_box is not None and card_box is not None
+    assert chip_box["x"] + chip_box["width"] <= card_box["x"] + card_box["width"] + 1
     page.screenshot(path=str(screenshots_dir / "events-list-badge-mobile-360.png"), full_page=False)
