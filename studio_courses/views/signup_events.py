@@ -15,7 +15,6 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 
 from courses.models import Cohort
-from events.lifecycle import DRAFT, UPCOMING, is_published, status_q
 from event_registrants.signup_events import (
     SignupEventsConflict,
     cohort_link,
@@ -23,6 +22,7 @@ from event_registrants.signup_events import (
     set_cohort_signup_events,
     upcoming_linked_events,
 )
+from events.lifecycle import DRAFT, UPCOMING, is_published, status_q
 
 from .helpers import staff_required
 
@@ -62,11 +62,14 @@ class SignupEventsForm(forms.Form):
     def __init__(self, *args, link=None, **kwargs):
         super().__init__(*args, **kwargs)
         current = Q(pk=link.kickoff_event_id) if link and link.kickoff_event_id else Q(pk__in=[])
-        self.fields["kickoff_event"].queryset = Event.objects.filter(
-            (Q(status=DRAFT) | status_q(UPCOMING)) & Q(start_datetime__gt=timezone.now())
-            | current
+        kickoff = self.fields["kickoff_event"]
+        series = self.fields["event_series"]
+        assert isinstance(kickoff, forms.ModelChoiceField)
+        assert isinstance(series, forms.ModelChoiceField)
+        kickoff.queryset = Event.objects.filter(
+            (Q(status=DRAFT) | status_q(UPCOMING)) & Q(start_datetime__gt=timezone.now()) | current
         ).order_by("start_datetime", "pk")
-        self.fields["event_series"].queryset = EventSeries.objects.order_by("name", "pk")
+        series.queryset = EventSeries.objects.order_by("name", "pk")
 
 
 def _context(cohort, link, form):
@@ -114,6 +117,4 @@ def signup_events(request, course_slug):
         if link is not None:
             initial = {"kickoff_event": link.kickoff_event, "event_series": link.event_series}
         form = SignupEventsForm(initial=initial, link=link)
-    return render(
-        request, "studio_courses/signup_events.html", _context(cohort, link, form)
-    )
+    return render(request, "studio_courses/signup_events.html", _context(cohort, link, form))
