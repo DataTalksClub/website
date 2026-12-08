@@ -69,6 +69,8 @@ DUPLICATE_BLOCKS: dict[str, int] = {
     "accounts/templates/account/_auth_card_styles.html": 1,
     "accounts/templates/account/_entrance_styles.html": 3,
     "content/faq_assets/css/main.css": 1,
+    "core/static/core/css/course-family.css": 7,
+    "core/static/core/css/course-registration.css": 6,
     "core/static/core/css/design-system.css": 36,
     "core/static/core/css/event-art.css": 1,
     "core/static/core/css/graph.css": 2,
@@ -83,10 +85,8 @@ DUPLICATE_BLOCKS: dict[str, int] = {
     "course_platform_templates/socialaccount/signup.html": 3,
     "courses/templates/courses/_lesson_video_styles.html": 1,
     "courses/templates/courses/_module_rail_styles.html": 11,
-    "courses/templates/courses/_registration_styles.html": 6,
     "courses/templates/courses/_submission_page.html": 3,
     "courses/templates/courses/course.html": 7,
-    "courses/templates/courses/course_family.html": 7,
     "courses/templates/courses/course_list.html": 2,
     "courses/templates/courses/dashboard.html": 8,
     "courses/templates/courses/enrollment.html": 3,
@@ -134,6 +134,10 @@ DUPLICATE_BLOCKS: dict[str, int] = {
 #: sheet past its budget is a reviewable decision: raise the number here, in the same
 #: change, and say why.
 BUNDLE_BUDGETS: dict[str, tuple[int, int]] = {
+    # The course landing page's and registration section's rules, moved out of
+    # the page <style> (intake 1c968197).
+    "course-family.css": (8100, 2100),
+    "course-registration.css": (7200, 1800),
     "design-system.css": (78_600, 15000),
     "event-art.css": (4800, 1050),
     "graph-explorer.css": (2800, 800),
@@ -159,7 +163,6 @@ PAGE_STYLE_TEMPLATES: frozenset[str] = frozenset(
         "courses/templates/courses/_mermaid.html",
         "courses/templates/courses/_submission_page.html",
         "courses/templates/courses/course.html",
-        "courses/templates/courses/course_family.html",
         "courses/templates/courses/course_list.html",
         "courses/templates/courses/dashboard.html",
         "courses/templates/courses/enrollment.html",

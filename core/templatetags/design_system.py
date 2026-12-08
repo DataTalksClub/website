@@ -44,13 +44,18 @@ CORE_STYLESHEET = "core/css/design-system.css"
 #: colours are unscoped, so /wiki/graph must not load it); event-art -- every
 #: page that draws an event or episode art tile (home, events, an event, the
 #: podcast hub and episode, a person, a wiki page); podcast-player -- the episode
-#: and transcript pages; wiki-finder -- the wiki hub and its results page.
+#: and transcript pages; wiki-finder -- the wiki hub and its results page;
+#: course-registration -- the course registration section (a course landing page
+#: and the standalone registration page); course-family -- the course landing
+#: page's certificate preview and chapters.
 FEATURE_STYLESHEETS: dict[str, str] = {
     "graph": "core/css/graph.css",
     "graph-explorer": "core/css/graph-explorer.css",
     "event-art": "core/css/event-art.css",
     "podcast-player": "core/css/podcast-player.css",
     "wiki-finder": "core/css/wiki-finder.css",
+    "course-registration": "core/css/course-registration.css",
+    "course-family": "core/css/course-family.css",
 }
 
 

@@ -1640,7 +1640,8 @@ application pills as plain `.chip`, the registered count, the one state line and
 action), `courses/_course_sections.html` over one section shape (intro, dates as
 `.row-list` rows, program as `{% steps %}`), built from the campaign copy where it has
 those sections and from the family and cohort records otherwise
-(`family_course_sections`), and `courses/_registration_styles.html`. The registration
+(`family_course_sections`), and the `course-registration` feature sheet
+(`core/static/core/css/course-registration.css`). The registration
 panel is `courses/_registration_panel.html`: a frame (the application callout, then one
 state include).
 

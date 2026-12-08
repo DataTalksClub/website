@@ -119,10 +119,19 @@ def _render_enrollment_form(request, course, enrollment, form):
     return response
 
 
+#: Enrollment form fields the cohort leaderboard draws.  Its cached rows only
+#: change through explicit invalidation (see
+#: ``courses.views.course_leaderboard_data.LEADERBOARD_CACHE_TTL_SECONDS``).
+LEADERBOARD_FORM_FIELDS = frozenset({"display_on_leaderboard", "display_name"})
+
+
 def _save_enrollment_form(form, course, enrollment) -> None:
-    previous_display_on_leaderboard = enrollment.display_on_leaderboard
+    # ``form.is_valid()`` has already copied the posted values onto the
+    # instance, so compare against the form's initial values, not the
+    # instance's attributes.
+    leaderboard_changed = bool(LEADERBOARD_FORM_FIELDS & set(form.changed_data))
     form.save()
-    if previous_display_on_leaderboard != form.instance.display_on_leaderboard:
+    if leaderboard_changed:
         invalidate_leaderboard_cache(course.id)
 
 
