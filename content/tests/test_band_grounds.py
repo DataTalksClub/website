@@ -14,6 +14,8 @@ from pathlib import Path
 
 from django.test import SimpleTestCase
 
+from core.templatetags.design_system import FEATURE_STYLESHEETS
+
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 
 BAND_PATTERN = re.compile(r'class="band (band-[a-z]+)')
@@ -102,6 +104,26 @@ def is_partial(template: Path) -> bool:
     return template.name.startswith("_")
 
 
+_FEATURE_SHEET_TAG = re.compile(r"\{% design_system_css ((?:\"[a-z-]+\"\s*)+)%\}")
+
+
+def own_stylesheet_text(template: Path) -> str:
+    """The template's source plus every feature sheet it links.
+
+    Page CSS now lives in a feature sheet linked through
+    ``{% design_system_css "<feature>" %}`` rather than a page ``<style>``
+    (core/tests/test_css_guardrails.py), so the page's own stylesheet block
+    may be that sheet.
+    """
+    source = template.read_text(encoding="utf-8")
+    parts = [source]
+    for match in _FEATURE_SHEET_TAG.finditer(source):
+        for feature in re.findall(r'"([a-z-]+)"', match.group(1)):
+            sheet = REPOSITORY_ROOT / "core/static" / FEATURE_STYLESHEETS[feature]
+            parts.append(sheet.read_text(encoding="utf-8"))
+    return "\n".join(parts)
+
+
 def band_sequence(template: Path) -> tuple[str, ...]:
     """Return the ground of each band the template draws, in source order."""
     return tuple(BAND_PATTERN.findall(template.read_text(encoding="utf-8")))
@@ -164,10 +186,11 @@ class BandGroundTests(SimpleTestCase):
                 continue
             with self.subTest(template=template.name):
                 self.assertIsNotNone(
-                    PAGE_TOKEN_PATTERN.search(template.read_text(encoding="utf-8")),
+                    PAGE_TOKEN_PATTERN.search(own_stylesheet_text(template)),
                     f"{template.name} ends on the content ground but never sets "
                     "`--page` to `var(--lavender)` on `:root` in its own stylesheet "
-                    "block, so the tail below its last band snaps back to cream.",
+                    "block or linked feature sheet, so the tail below its last band "
+                    "snaps back to cream.",
                 )
 
     def test_the_body_of_a_page_sits_below_the_seam(self) -> None:

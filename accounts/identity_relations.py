@@ -157,6 +157,16 @@ _MANDATORY_RELATIONS = (
         "account",
         "no_handling_required",
     ),
+    # event_registrants.CohortSignupEvents.updated_by records which staff
+    # member last saved a cohort's Studio "Signup events" page. It is a
+    # nullable SET_NULL editor stamp on a per-cohort config row, not a fact
+    # about the learner, so like the other actor relations it is audit
+    # provenance that resolves through merge aliases and is never reparented.
+    AccountRelationSpec(
+        "event_registrants.CohortSignupEvents",
+        "updated_by",
+        "provenance_alias",
+    ),
     # accounts_ext.AccountIdentityAlias.survivor is the merge's own ledger --
     # the row this relation lives on *is* the record of a previous merge, not
     # a fact about the survivor that a later merge could leave stale.
