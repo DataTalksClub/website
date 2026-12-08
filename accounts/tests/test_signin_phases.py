@@ -39,7 +39,7 @@ from accounts.auth import (
 from accounts.models import User, UserSession
 from accounts.session_store import SessionStore
 from accounts.signals import _map_session_to_user
-from accounts.signin_phases import SignInPhases, _current, timed
+from accounts.signin_phases import SignInPhases, _current, _timed_commits, timed
 from accounts.tests.test_imported_account_social_matching import (
     SYNTHETIC_ACCESS_TOKEN,
     ImportedAccountSignInTestCase,
@@ -344,6 +344,40 @@ class SignInPhaseLogTests(TestCase):
         with patch("accounts.signin_phases.logger") as phase_logger:
             self.client.get("/accounts/login/")
         phase_logger.info.assert_not_called()
+
+    def test_registration_get_and_finish_post_are_not_measured(self) -> None:
+        from django.test import RequestFactory
+
+        from accounts.signin_phases import measured_label
+
+        factory = RequestFactory()
+        self.assertEqual(
+            measured_label(factory.post("/courses/register/ml-zoomcamp/")), "registration_phases"
+        )
+        self.assertIsNone(measured_label(factory.get("/courses/register/ml-zoomcamp/")))
+        self.assertIsNone(measured_label(factory.post("/courses/register/finish/abc/")))
+        self.assertEqual(measured_label(factory.post("/accounts/login/")), "signin_phases")
+
+    def test_commits_are_timed_and_the_connection_is_restored(self) -> None:
+        class _Connection:
+            def __init__(self) -> None:
+                self.commits = 0
+
+            def commit(self) -> None:
+                self.commits += 1
+
+        conn = _Connection()
+        phases = SignInPhases(started=0.0)
+        token = _current.set(phases)
+        try:
+            with _timed_commits(conn):
+                conn.commit()
+        finally:
+            _current.reset(token)
+        conn.commit()
+        self.assertEqual(conn.commits, 2)
+        self.assertEqual(phases.counts["commit"], 1)
+        self.assertNotIn("commit", conn.__dict__)
 
     def test_timed_blocks_exclude_nested_sql(self) -> None:
         phases = SignInPhases(started=0.0)

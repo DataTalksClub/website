@@ -171,8 +171,19 @@ class RegistrationPostBudgetTests(TestCase):
         self.assertEqual(response.status_code, 302)
         # Mail context, delivery row and the contacts intent left the request
         # (intake 488a5ac3): it writes one durable intent with the row.
-        self.assertLessEqual(len(ctx), 25, msg=f"Expected <= 25 queries, got {len(ctx)}")
+        # The token rides in the INSERT and the profile read by the form is
+        # reused, so the row is one INSERT with no follow-up UPDATE or second
+        # profile SELECT (intake 488a5ac3).
+        self.assertLessEqual(len(ctx), 23, msg=f"Expected <= 23 queries, got {len(ctx)}")
+        sqls = [q["sql"] for q in ctx.captured_queries]
+        self.assertFalse([q for q in sqls if q.startswith('UPDATE "courses_courseregistration"')])
+        self.assertEqual(
+            len([q for q in sqls if q.startswith("SELECT") and '"courses_learnerprofile"' in q]),
+            1,
+        )
         registration = CourseRegistration.objects.get()
+        self.assertEqual(registration.email_confirmation_resend_count, 1)
+        self.assertIsNotNone(registration.email_confirmation_sent_at)
         self.assertEqual(registration.user, account)
         self.assertFalse(registration.email_confirmed)
         self.assertTrue(registration.email_confirmation_token)
@@ -319,3 +330,77 @@ class RegistrationPostBudgetTests(TestCase):
                 run_registration_created(registration.pk, "other")
         self.assertFalse(EmailDelivery.objects.exists())
         self.assertEqual(JobIntent.objects.filter(handler=CONTACTS_HANDLER).count(), 1)
+
+    def test_member_post_reads_only_configuration_through_the_replica(self):
+        """Campaign/family reads use the standby; the viewer's rows stay on the primary."""
+
+        from contextlib import contextmanager
+
+        from core import db_router
+
+        inside: list[str] = []
+        real = db_router.replica_reads
+
+        @contextmanager
+        def spy():
+            with real(), CaptureQueriesContext(connection) as block:
+                yield
+            inside.extend(q["sql"] for q in block.captured_queries)
+
+        account = self._member(email="latfix-replica@example.com")
+        with (
+            override_settings(COMMUNITY_BASE=self._relay()),
+            patch("community_base.jobs.backends.relay.submit_async", return_value=True),
+            patch("courses.views.registration.replica_reads", spy),
+        ):
+            client = Client()
+            client.force_login(account)
+            with self.captureOnCommitCallbacks(execute=True):
+                response = client.post(self.action, {"page": self.page})
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(CourseRegistration.objects.count(), 1)
+        self.assertTrue(inside)
+        allowed = ('"courses_registrationcampaign"', '"courses_course"', '"courses_course_family"')
+        for sql in inside:
+            self.assertTrue(sql.startswith("SELECT"), sql)
+            self.assertFalse(
+                any(
+                    table in sql
+                    for table in (
+                        '"courses_courseregistration"',
+                        '"courses_learnerprofile"',
+                        '"django_session"',
+                        '"accounts_user"',
+                    )
+                ),
+                sql,
+            )
+            self.assertTrue(any(table in sql for table in allowed), sql)
+
+    def test_member_post_logs_its_phases_without_identifying_data(self):
+        account = self._member(email="latfix-phases@example.com")
+        with (
+            override_settings(COMMUNITY_BASE=self._relay()),
+            patch("community_base.jobs.backends.relay.submit_async", return_value=True),
+        ):
+            client = Client()
+            client.force_login(account)
+            with (
+                self.assertLogs("accounts.signin_phases", level="INFO") as logs,
+                self.captureOnCommitCallbacks(execute=True),
+            ):
+                response = client.post(self.action, {"page": self.page})
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(len(logs.records), 1)
+        message = logs.records[0].getMessage()
+        self.assertTrue(
+            message.startswith(
+                "registration_phases route=/courses/register/<slug:campaign_slug>/ "
+                "method=POST status=302 "
+            ),
+            message,
+        )
+        for name in ("total_ms=", "db_ms=", "db_n=", "replica_n=", "commit_ms=", "other_ms="):
+            self.assertIn(name, message)
+        for secret in ("latfix-phases", "example.com", self.campaign.slug, str(account.pk)):
+            self.assertNotIn(secret, message.replace("<slug:campaign_slug>", ""))

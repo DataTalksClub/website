@@ -14,6 +14,7 @@ from core.db_router import (
     READ_YOUR_OWN_WRITES_COOKIE,
     PrimaryReplicaRouter,
     ReadReplicaMiddleware,
+    replica_reads,
 )
 from core.tests.test_settings import sealed_deployed_environment
 
@@ -111,6 +112,50 @@ class PrimaryReplicaRouterTests(SimpleTestCase):
 
         self.assertEqual(observed, ["default"])
         self.assertNotIn(READ_YOUR_OWN_WRITES_COOKIE, response.cookies)
+
+    def test_replica_reads_serves_config_reads_from_replica_on_post(self) -> None:
+        observed: list[str] = []
+
+        def view(_request):
+            observed.append(self.router.db_for_read(object))
+            with replica_reads():
+                observed.append(self.router.db_for_read(object))
+            observed.append(self.router.db_for_read(object))
+            return HttpResponse("ok")
+
+        middleware = ReadReplicaMiddleware(view)
+        with override_settings(DATABASES=_databases_with_replica()):
+            response = middleware(self.factory.post("/submit/"))
+
+        self.assertEqual(observed, ["default", "replica", "default"])
+        self.assertIn(READ_YOUR_OWN_WRITES_COOKIE, response.cookies)
+
+    def test_replica_reads_is_inert_after_a_write(self) -> None:
+        observed: list[str] = []
+
+        def view(_request):
+            self.router.db_for_write(object)
+            with replica_reads():
+                observed.append(self.router.db_for_read(object))
+            return HttpResponse("ok")
+
+        middleware = ReadReplicaMiddleware(view)
+        with override_settings(DATABASES=_databases_with_replica()):
+            middleware(self.factory.post("/submit/"))
+
+        self.assertEqual(observed, ["default"])
+
+    def test_replica_reads_is_inert_without_a_replica(self) -> None:
+        observed: list[str] = []
+
+        def view(_request):
+            with replica_reads():
+                observed.append(self.router.db_for_read(object))
+            return HttpResponse("ok")
+
+        ReadReplicaMiddleware(view)(self.factory.post("/submit/"))
+
+        self.assertEqual(observed, ["default"])
 
     def test_allow_relation_and_allow_migrate(self) -> None:
         obj_default = SimpleNamespace(_state=SimpleNamespace(db="default"))

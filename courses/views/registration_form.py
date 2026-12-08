@@ -522,7 +522,13 @@ class CourseRegistrationForm(forms.ModelForm):
             raise forms.ValidationError("This field is required.")
         return bool(accepted_nebius_sharing)
 
-    def save(self, commit=True):
+    def save(self, commit=True, *, before_insert=None):
+        """Save the registration and copy its answers to the member's profile.
+
+        ``before_insert`` is called with the unsaved row right before its
+        ``INSERT`` (the member flow stamps the confirmation token there).
+        """
+
         registration = super().save(commit=False)
         registration.campaign = self.campaign
         registration.course = self.campaign.current_course
@@ -550,6 +556,8 @@ class CourseRegistrationForm(forms.ModelForm):
             if raw_email:
                 registration.email = raw_email
         if commit:
+            if before_insert is not None:
+                before_insert(registration)
             registration.save()
             save_registration_user_profile(self.user, registration, confirmed=self.profile_review)
         return registration

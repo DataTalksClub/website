@@ -8,10 +8,13 @@ HTTP methods, background workers, and management commands stay on ``default``.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any
 
 from django.conf import settings
+from django.db import connections
 from django.http import HttpRequest, HttpResponse
 
 READ_YOUR_OWN_WRITES_COOKIE = "_dtc_rw"
@@ -48,6 +51,35 @@ class PrimaryReplicaRouter:
         **hints: Any,
     ) -> bool:
         return db == "default"
+
+
+@contextmanager
+def replica_reads() -> Iterator[None]:
+    """Read slow-changing configuration from ``replica`` inside any request.
+
+    Unsafe requests (``POST``) read everything from the primary, which in
+    production is a WireGuard round trip away (p50 ~6 ms, p90 ~29 ms), while
+    the standby is local.  A view wraps reads of rows that a visitor's own
+    request never writes -- campaign and course configuration -- in this
+    block so they come from the standby, as they already do on ``GET``.
+
+    The block is inert once the request has written, inside a transaction,
+    or when no replica is configured, so read-your-own-writes and every
+    idempotency or uniqueness check outside the block stay on the primary.
+    """
+
+    if (
+        "replica" not in settings.DATABASES
+        or _wrote_in_request.get()
+        or connections["default"].in_atomic_block
+    ):
+        yield
+        return
+    token = _use_replica.set(True)
+    try:
+        yield
+    finally:
+        _use_replica.reset(token)
 
 
 class ReadReplicaMiddleware:

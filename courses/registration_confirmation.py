@@ -48,8 +48,13 @@ def confirmation_token_expired(registration, now=None):
     return age.days >= EMAIL_CONFIRMATION_TOKEN_TTL_DAYS
 
 
-def issue_confirmation_token(registration, now=None):
-    """Assign a fresh token and stamp the send time (call before send)."""
+def issue_confirmation_token(registration, now=None, *, save=True):
+    """Assign a fresh token and stamp the send time (call before send).
+
+    ``save=False`` only sets the fields, so a registration that is about to be
+    inserted carries its token in the ``INSERT`` instead of a second
+    ``UPDATE`` round trip (intake 488a5ac3).
+    """
     now = now or timezone.now()
     if (
         registration.email_confirmation_sent_at is not None
@@ -61,6 +66,8 @@ def issue_confirmation_token(registration, now=None):
     registration.email_confirmation_resend_count = (
         registration.email_confirmation_resend_count or 0
     ) + 1
+    if not save:
+        return registration
     registration.save(
         update_fields=[
             "email_confirmation_token",
