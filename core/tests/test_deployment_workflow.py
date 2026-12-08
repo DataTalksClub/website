@@ -243,7 +243,7 @@ HISTORICAL_WORKFLOW_SHA256 = "d6730d36c41866adcfd933ef733132e26ea67d292ddd0334ca
 # Intake f47af4b3 renames the operator digest to the registration digest and
 # enrolls its service module in strict mypy (configuration only).
 # Intake fd400b73 enrolls the signed-in shared-cache tests in strict mypy (configuration only).
-STUDIO_COURSES_PYPROJECT_SHA256 = "c09a3a8529c1d504aa91fba89d88f5df963aa18221501aab0d128b3bc88fb912"
+STUDIO_COURSES_PYPROJECT_SHA256 = "73696496af5cd14d43a7ebcde6b926c9a87e0915b07d4da45ed326cc49c5ca6a"
 # Issue #456's cb v0.5.28 pin bump moved the lock one advisory step
 # (urllib3 2.7.0 -> 2.8.0). Issue #462's v0.5.29 pin bump changes only the
 # community-base entry (tag and commit 22d5fcd0); the reviewed remediation
@@ -270,7 +270,7 @@ STUDIO_COURSES_PYPROJECT_SHA256 = "c09a3a8529c1d504aa91fba89d88f5df963aa18221501
 # Intake beb93767 adds resvg-py 0.3.2 (in-app social cards, no transitive
 # dependency) to the lock; nothing else in it moves.
 SECURITY_REMEDIATED_UV_LOCK_SHA256 = (
-    "bdec53d6bd6adf4c2846e5349f2bb951ad8964d6b5a857788ed3fab84606f3ea"
+    "5ce5e0037c65a6880cb25bebe46654bc47c1bf4ebe57f40a442b807d9e4e37c4"
 )
 SECRET_PREFIX = (
     f"arn:aws:secretsmanager:{SELECTED_TARGET.aws_region}:{SELECTED_TARGET.aws_account_id}"

@@ -702,7 +702,10 @@ class HomeworkStepSharedReadsTests(HomeworkDetailViewTestBase):
             '"courses_learnerprofile"',
         ):
             self.assertNotIn(f"FROM {table}", sql, table)
-        self.assertLessEqual(len(get_queries), 7)
+        # session, user, submission, enrollment, draft (one routed read, no
+        # get_or_create lookup on the primary: community-base v0.5.44).
+        self.assertLessEqual(len(get_queries), 5)
+        self.assertEqual(sql.count('FROM "cb_homework_steps_homeworkdraft"'), 1)
 
         draft = HomeworkDraft.objects.get(
             user=self.user, assignment_key=assignment_key(self.homework)
@@ -726,7 +729,11 @@ class HomeworkStepSharedReadsTests(HomeworkDetailViewTestBase):
         # The save re-reads only the homework's open/closed state, fresh.
         self.assertEqual(sql.count('FROM "courses_homework"'), 1)
         self.assertNotIn('FROM "courses_question"', sql)
-        self.assertLessEqual(len(post_queries), 11)
+        # One routed draft read and the revision-checked UPDATE; no exists()
+        # probe, no get_or_create lookups and no read-back (intake df83d0ef).
+        self.assertEqual(sql.count('FROM "cb_homework_steps_homeworkdraft"'), 1)
+        self.assertEqual(sql.count('UPDATE "cb_homework_steps_homeworkdraft"'), 1)
+        self.assertLessEqual(len(post_queries), 7)
 
     def test_question_edit_reaches_the_next_render(self):
         self.client.get(self.url)
