@@ -33,6 +33,7 @@ from core.middleware import (
     has_sensitive_query_key,
     response_may_stay_shareable,
 )
+from core.page_cache import COUNT_FREE_VIEWS
 
 _PUBLIC_HTML_CLASSES = frozenset({EDITORIAL_DETAIL, PUBLIC_HUB_FEED, PUBLIC_CATALOG_DETAIL})
 # Per-class edge TTLs (spec 02):
@@ -51,6 +52,34 @@ _EDGE_TTL_BY_CLASS: dict[str, int] = {
     PUBLIC_CATALOG_DETAIL: 300,
 }
 _STALE_WHILE_REVALIDATE_SECONDS = 300
+# Quiet public pages (intake 62054647): a page requested less often than every
+# s-maxage per edge location used to miss the edge on every visit.  For pages
+# without live registration state the edge may keep serving its copy for up to
+# an hour in total while it refetches the page in the background, so a quiet
+# page is still an edge hit and the next reader gets the refreshed copy.
+# s-maxage + this window stays within the CloudFront cache policy's max TTL
+# (3600 s, aws-infra main/edge-live/website-cache.tf); deploys and content
+# syncs also invalidate the edge (.github/workflows/edge-refresh.yml).
+_EDGE_RETENTION_SECONDS = 3600
+# Views whose anonymous bytes hold no live registration state or other
+# time-critical content: the page cache's count-free views plus the reviewed
+# editorial and course catalogue pages below.  Home, events, event detail,
+# person pages (event timeline) and every unreviewed view keep the short
+# window.  Logged-in learners never reach the edge copy.
+_QUIET_EDGE_VIEWS = COUNT_FREE_VIEWS | {
+    "academy.views.page",
+    "content.legal_views.impressum",
+    "content.legal_views.privacy",
+    "content.legal_views.terms",
+    "core.views.newsletter",
+    "courses.views.course.course_family_view",
+    "courses.views.course.course_view",
+    "courses.views.course_list.course_list",
+}
+# Clean permanent redirects (``/people.html`` -> ``/people``) are code-owned
+# and never change between deploys; they share the quiet-page window.
+_REDIRECT_EDGE_TTL_SECONDS = 600
+_EDGE_REDIRECT_STATUSES = frozenset({301, 308})
 _STALE_IF_ERROR_SECONDS = 86400
 _IMAGE_EDGE_TTL_SECONDS = 86400
 _IMAGE_STALE_WHILE_REVALIDATE_SECONDS = 604800
@@ -155,11 +184,16 @@ def _enable_public_edge_cache(request, response, view):
                 del response["Cache-Control"]
         if "max-age" not in directives:
             patch_cache_control(response, max_age=0)
+        s_maxage = _EDGE_TTL_BY_CLASS[cache_class]
         patch_cache_control(
             response,
             public=True,
-            s_maxage=_EDGE_TTL_BY_CLASS[cache_class],
-            stale_while_revalidate=_STALE_WHILE_REVALIDATE_SECONDS,
+            s_maxage=s_maxage,
+            stale_while_revalidate=(
+                _EDGE_RETENTION_SECONDS - s_maxage
+                if view in _QUIET_EDGE_VIEWS
+                else _STALE_WHILE_REVALIDATE_SECONDS
+            ),
             stale_if_error=_STALE_IF_ERROR_SECONDS,
         )
         # Standard downstream caches also need to separate authenticated
@@ -175,6 +209,45 @@ def _enable_public_edge_cache(request, response, view):
             stale_while_revalidate=_IMAGE_STALE_WHILE_REVALIDATE_SECONDS,
             stale_if_error=_STALE_IF_ERROR_SECONDS,
         )
+
+
+def _enable_public_redirect_edge_cache(request, response, view):
+    """Give a clean anonymous permanent redirect a shared edge lifetime.
+
+    The redirect's own ``max-age`` stays for browsers.  Only a query-free
+    ``GET``/``HEAD`` without any credential, cookie or private marker, from a
+    shareable route class, qualifies; ``?ref=`` invite links and any other query
+    never get a shared entry.
+    """
+
+    directives = cache_control_directives(response.get("Cache-Control", ""))
+    if (
+        request.method not in {"GET", "HEAD"}
+        or response.status_code not in _EDGE_REDIRECT_STATUSES
+        or not request.is_secure()
+        or request.META.get("QUERY_STRING")
+        or request.META.get("HTTP_AUTHORIZATION")
+        or _is_credential_bearing_request(request)
+        or _is_private_surface(request)
+        or getattr(getattr(request, "user", None), "is_authenticated", False)
+        or response.cookies
+        or response.has_header("Set-Cookie")
+        or request.META.get("CSRF_COOKIE_USED")
+        or "public" not in directives
+        or directives.intersection({"private", "no-store", "no-cache", "s-maxage"})
+        or not cache_vary_fields(response.get("Vary", "")) <= PUBLIC_CACHE_VARY_FIELDS
+        or view is None
+        or ROUTE_CACHE_CLASSES.get(view, "") not in SHAREABLE_CACHE_CLASSES
+        or not response_may_stay_shareable(request, response)
+    ):
+        return
+    patch_cache_control(
+        response,
+        s_maxage=_REDIRECT_EDGE_TTL_SECONDS,
+        stale_while_revalidate=_EDGE_RETENTION_SECONDS - _REDIRECT_EDGE_TTL_SECONDS,
+        stale_if_error=_STALE_IF_ERROR_SECONDS,
+    )
+    patch_vary_headers(response, ("Cookie", "Authorization"))
 
 
 class ApexCutoverMiddleware:
@@ -217,6 +290,8 @@ class ApexCutoverMiddleware:
         ):
             if response.has_header("X-Robots-Tag"):
                 del response["X-Robots-Tag"]
+            if host == "datatalks.club":
+                _enable_public_redirect_edge_cache(request, response, _matched_view(request))
             return response
         if host != "datatalks.club":
             return response
