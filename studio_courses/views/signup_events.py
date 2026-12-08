@@ -15,6 +15,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 
 from courses.models import Cohort
+from events.lifecycle import DRAFT, UPCOMING, is_published, status_q
 from event_registrants.signup_events import (
     SignupEventsConflict,
     cohort_link,
@@ -31,7 +32,7 @@ _SELECT = forms.Select(attrs={"class": "form-control"})
 class _EventChoice(forms.ModelChoiceField):
     def label_from_instance(self, obj):
         when = timezone.localtime(obj.start_datetime).strftime("%-d %b %Y")
-        state = "" if obj.status == "upcoming" else f" ({obj.get_status_display().lower()})"
+        state = "" if is_published(obj) else f" ({obj.get_status_display().lower()})"
         return f"#{obj.public_id} · {when} · {obj.title}{state}"
 
 
@@ -62,7 +63,8 @@ class SignupEventsForm(forms.Form):
         super().__init__(*args, **kwargs)
         current = Q(pk=link.kickoff_event_id) if link and link.kickoff_event_id else Q(pk__in=[])
         self.fields["kickoff_event"].queryset = Event.objects.filter(
-            Q(status__in=("draft", "upcoming"), start_datetime__gt=timezone.now()) | current
+            (Q(status=DRAFT) | status_q(UPCOMING)) & Q(start_datetime__gt=timezone.now())
+            | current
         ).order_by("start_datetime", "pk")
         self.fields["event_series"].queryset = EventSeries.objects.order_by("name", "pk")
 

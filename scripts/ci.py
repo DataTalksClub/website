@@ -70,6 +70,8 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/tests/test_certificate_template_admin.py",
     "courses/tests/test_certificates.py",
     "courses/registration_jobs.py",
+    # Course signups join the cohort kickoff/series events (intake 19573163).
+    "studio_courses/views/signup_events.py",
     "courses/services/registration_contacts.py",
     # Newsletter sync: daily reconciliation and ops alert (intake 9a9fa2e2).
     "accounts/services/newsletter_reconcile.py",

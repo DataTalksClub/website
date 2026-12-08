@@ -7,8 +7,8 @@ confirmed, the registration is approved (an application only once an
 operator or the nightly policy approves it) and it belongs to an account --
 the learner gets a normal confirmed seat at each linked event that
 
-* is published and still ``upcoming`` (never a draft, cancelled, archived or
-  completed event),
+* is published (``events.lifecycle.is_published``: never a draft, cancelled
+  or archived event),
 * has not started yet,
 * the account may access (``required_level``) and that still has room.
 
@@ -52,6 +52,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from event_registrants.models import CohortSignupEvents, EventRegistrationMeta
+from events.lifecycle import is_published
 
 logger = logging.getLogger(__name__)
 
@@ -99,7 +100,7 @@ def event_accepts_signup_seat(event: Event, user: Any, *, now=None) -> bool:
     """Published, not started, accessible to ``user`` and not full."""
 
     now = now or timezone.now()
-    if event.status != "upcoming" or event.start_datetime <= now:
+    if not is_published(event) or event.start_datetime <= now:
         return False
     if not can_access(user, event):
         return False
@@ -138,7 +139,7 @@ def upcoming_linked_events(link: CohortSignupEvents | None, *, now=None) -> list
         (
             event
             for event in linked_events(link)
-            if event.status == "upcoming" and event.start_datetime > now
+            if is_published(event) and event.start_datetime > now
         ),
         key=lambda event: (event.start_datetime, event.pk),
     )
