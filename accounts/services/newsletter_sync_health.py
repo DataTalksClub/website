@@ -81,6 +81,7 @@ TRANSACTIONAL_LOOKBACK = timedelta(minutes=60)
 # cover the contact pushes that died on 7 Dec 2026 with origin_not_configured.
 TRANSACTIONAL_JOB_HANDLERS = (
     "cb_mail.deliver",
+    "courses.registration_created",
     CONSENT_HANDLER,
     OPT_OUT_HANDLER,
     "courses.registration_contacts",
