@@ -24,7 +24,9 @@ from core.tests.test_shared_public_cache import _CSRF_VALUES, _stored_shared_val
 from courses.models import Enrollment, SharedLesson, SharedLessonReadState
 from courses.tests.test_shared_course_routes import SharedWorldTestCase, provenance
 
-_TOKEN = re.compile(rb'value="[A-Za-z0-9]{32,}"')
+# CSRF values, plus the timestamp and signature of any django.core.signing
+# token: two renders a second apart sign the same payload differently.
+_TOKEN = re.compile(rb'value="[A-Za-z0-9]{32,}"|:[0-9A-Za-z]{6}:[A-Za-z0-9_-]{43}')
 
 
 @override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
