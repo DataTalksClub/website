@@ -8,11 +8,13 @@ import subprocess
 import sys
 from types import SimpleNamespace
 from typing import Any
+from unittest import mock
 
 from django.db import connections
 from django.http import HttpResponse
 from django.test import RequestFactory, SimpleTestCase, override_settings
 
+from core import db_router
 from core.db_router import (
     READ_YOUR_OWN_WRITES_COOKIE,
     PrimaryReplicaRouter,
@@ -160,6 +162,135 @@ class PrimaryReplicaRouterTests(SimpleTestCase):
 
         self.assertEqual(observed, ["default"])
         self.assertNotIn(READ_YOUR_OWN_WRITES_COOKIE, response.cookies)
+
+    def _route_with_cookie(
+        self, value: str, *, replayed: bool | None
+    ) -> tuple[list[str], list[str]]:
+        observed: list[str] = []
+
+        def view(_request):
+            observed.append(self.router.db_for_read(object))
+            return HttpResponse("ok")
+
+        asked: list[str] = []
+
+        def fake_replayed(lsn: str) -> bool:
+            asked.append(lsn)
+            assert replayed is not None
+            return replayed
+
+        request = self.factory.get("/", HTTP_COOKIE=f"{READ_YOUR_OWN_WRITES_COOKIE}={value}")
+        with (
+            override_settings(DATABASES=_databases_with_replica()),
+            mock.patch.object(db_router, "replica_has_replayed", side_effect=fake_replayed),
+        ):
+            ReadReplicaMiddleware(view)(request)
+        return observed, asked
+
+    def test_get_with_position_cookie_reads_replica_once_it_has_replayed(self) -> None:
+        observed, asked = self._route_with_cookie("16-B374D848", replayed=True)
+
+        self.assertEqual(asked, ["16/B374D848"])
+        self.assertEqual(observed, ["replica"])
+
+    def test_get_with_position_cookie_stays_on_primary_while_replica_lags(self) -> None:
+        observed, asked = self._route_with_cookie("16-B374D848", replayed=False)
+
+        self.assertEqual(asked, ["16/B374D848"])
+        self.assertEqual(observed, ["default"])
+
+    def test_plain_pin_cookie_skips_the_replica_check(self) -> None:
+        observed, asked = self._route_with_cookie("1", replayed=None)
+
+        self.assertEqual(asked, [])
+        self.assertEqual(observed, ["default"])
+
+    def test_post_with_position_cookie_skips_the_replica_check(self) -> None:
+        asked: list[str] = []
+        request = self.factory.post(
+            "/submit/", HTTP_COOKIE=f"{READ_YOUR_OWN_WRITES_COOKIE}=16-B374D848"
+        )
+        with (
+            override_settings(DATABASES=_databases_with_replica()),
+            mock.patch.object(db_router, "replica_has_replayed", side_effect=asked.append),
+            mock.patch.object(db_router, "primary_wal_lsn", return_value=None),
+        ):
+            ReadReplicaMiddleware(lambda _request: HttpResponse("ok"))(request)
+
+        self.assertEqual(asked, [])
+
+    def test_write_sets_cookie_to_primary_position_after_the_view(self) -> None:
+        events: list[str] = []
+
+        def view(_request):
+            _execute_on_primary('UPDATE "x" SET "a" = 1')
+            events.append("view")
+            return HttpResponse("ok")
+
+        def fake_lsn() -> str:
+            events.append("lsn")
+            return "16/B374D848"
+
+        with (
+            override_settings(DATABASES=_databases_with_replica()),
+            mock.patch.object(db_router, "primary_wal_lsn", side_effect=fake_lsn),
+        ):
+            response = ReadReplicaMiddleware(view)(self.factory.get("/"))
+
+        self.assertEqual(events, ["view", "lsn"])
+        morsel = response.cookies[READ_YOUR_OWN_WRITES_COOKIE]
+        self.assertEqual(morsel.value, "16-B374D848")
+        # A plain cookie value: no quoting on the wire.
+        self.assertIn(f"{READ_YOUR_OWN_WRITES_COOKIE}=16-B374D848;", morsel.OutputString())
+
+    def test_position_helpers_refuse_to_vouch_without_postgresql(self) -> None:
+        with mock.patch.object(db_router, "connections") as fake:
+            fake.__getitem__.return_value.vendor = "sqlite"
+            with override_settings(DATABASES=_databases_with_replica()):
+                self.assertIsNone(db_router.primary_wal_lsn())
+                self.assertFalse(db_router.replica_has_replayed("16/B374D848"))
+            fake.__getitem__.return_value.cursor.assert_not_called()
+
+    def test_replica_check_rejects_malformed_positions_without_a_query(self) -> None:
+        with (
+            mock.patch.object(db_router, "_postgres", return_value=True),
+            mock.patch.object(db_router, "connections") as fake,
+        ):
+            for value in ("", "1/", "x/1", "1/2;drop", "123456789/1"):
+                with self.subTest(value=value):
+                    self.assertFalse(db_router.replica_has_replayed(value))
+        fake.__getitem__.assert_not_called()
+
+    def test_replica_check_asks_the_standby_with_a_bound_parameter(self) -> None:
+        with (
+            mock.patch.object(db_router, "_postgres", return_value=True),
+            mock.patch.object(db_router, "connections") as fake,
+        ):
+            cursor = fake.__getitem__.return_value.cursor.return_value.__enter__.return_value
+            cursor.fetchone.return_value = (True,)
+            self.assertTrue(db_router.replica_has_replayed("16/B374D848"))
+            cursor.fetchone.return_value = (None,)  # not a standby
+            self.assertFalse(db_router.replica_has_replayed("16/B374D848"))
+            cursor.execute.side_effect = RuntimeError("standby down")
+            self.assertFalse(db_router.replica_has_replayed("16/B374D848"))
+        fake.__getitem__.assert_called_with("replica")
+        self.assertEqual(cursor.execute.call_args.args[1], ["16/B374D848"])
+
+    def test_primary_position_is_read_only_outside_a_transaction(self) -> None:
+        with (
+            mock.patch.object(db_router, "_postgres", return_value=True),
+            mock.patch.object(db_router, "connections") as fake,
+        ):
+            primary = fake.__getitem__.return_value
+            cursor = primary.cursor.return_value.__enter__.return_value
+            cursor.fetchone.return_value = ("16/b374d848",)
+            primary.in_atomic_block = True
+            self.assertIsNone(db_router.primary_wal_lsn())
+            primary.cursor.assert_not_called()
+            primary.in_atomic_block = False
+            self.assertEqual(db_router.primary_wal_lsn(), "16/B374D848")
+            cursor.execute.side_effect = RuntimeError("primary down")
+            self.assertIsNone(db_router.primary_wal_lsn())
 
     def test_noop_when_replica_not_configured(self) -> None:
         observed: list[str] = []
