@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import threading
 from datetime import timedelta
+from unittest import skipUnless
 from unittest.mock import Mock, patch
 
 import yaml
 from community_base.content_sync.checkout import ImmutableCheckout
 from community_base.content_sync.media import media_store
 from community_base.content_sync.parsers import get_parser
-from django.test import TestCase, override_settings
+from django.db import connection, connections
+from django.test import TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 
 from accounts.models import CourseInterestSignup
@@ -348,3 +351,85 @@ class ConfirmTests(CourseInterestBase):
                 self.client.post(self.url, {"token": self.token}), "doesn't work", status_code=400
             )
         request.assert_not_called()
+
+
+@skipUnless(
+    connection.vendor == "postgresql", "row locks need PostgreSQL; SQLite ignores FOR UPDATE"
+)
+@patch("accounts.services.course_interest._admit")
+@patch(SEND)
+class OverlappingSubmissionTests(TransactionTestCase):
+    """Two submissions for one address and course at once issue one token and one email.
+
+    Runs in the ``postgres-confirm-regression`` CI job.  The first submission
+    pauses while it holds the row (inside ``submit``'s transaction, just as it
+    mints the token) until the second has finished or 3 s have passed.  With
+    the row unlocked the second one finishes inside that pause: two tokens,
+    two emails, one lost ``submissions`` increment.  With the row lock it
+    waits for the first to commit, then lands inside the cooldown.
+    """
+
+    DOWNLOAD = course_interest.CourseDownload(
+        slug="ml-zoomcamp-roadmap-tracker",
+        title="ML Roadmap Tracker",
+        lead="",
+        pdf_path="/downloads/ml-zoomcamp-roadmap-tracker.pdf",
+        course_slug="ml-zoomcamp",
+        course_title="Machine Learning Zoomcamp",
+    )
+
+    def overlap(self) -> None:
+        first_holds_row = threading.Event()
+        second_done = threading.Event()
+        mint = course_interest.secrets.token_urlsafe
+        errors: list[BaseException] = []
+
+        def paused_mint(nbytes: int) -> str:
+            if not first_holds_row.is_set():
+                first_holds_row.set()
+                second_done.wait(timeout=3)
+            return mint(nbytes)
+
+        def run(done: threading.Event | None) -> None:
+            try:
+                course_interest.submit(self.DOWNLOAD, email=READER, consent=True)
+            except BaseException as error:  # surfaced by the assertion below
+                errors.append(error)
+            finally:
+                connections.close_all()
+                if done is not None:
+                    done.set()
+
+        with patch("accounts.services.course_interest.secrets.token_urlsafe", paused_mint):
+            first = threading.Thread(target=run, args=(None,))
+            first.start()
+            self.assertTrue(first_holds_row.wait(timeout=10))
+            second = threading.Thread(target=run, args=(second_done,))
+            second.start()
+            first.join(timeout=20)
+            second.join(timeout=20)
+        self.assertEqual(errors, [])
+
+    def assert_one_confirmation(self, send, submissions: int) -> None:
+        send.assert_called_once()
+        row = CourseInterestSignup.objects.get()
+        self.assertEqual(row.submissions, submissions)
+        self.assertEqual(
+            row.confirmation_token_digest, course_interest.digest(send.call_args.args[2])
+        )
+
+    def test_a_retry_after_the_cooldown_sends_one_confirmation(self, send, admit):
+        CourseInterestSignup.objects.create(
+            normalized_email=READER.lower(),
+            course_slug="ml-zoomcamp",
+            download_slug="ml-zoomcamp-roadmap-tracker",
+            consent_version=course_interest.CONSENT_VERSION,
+            confirmation_token_digest=course_interest.digest("expired-cooldown"),
+            confirmation_sent_at=timezone.now() - 2 * course_interest.CONFIRMATION_COOLDOWN,
+        )
+        self.overlap()
+        self.assert_one_confirmation(send, submissions=3)
+
+    def test_two_first_submissions_store_one_row_and_send_one_confirmation(self, send, admit):
+        self.overlap()
+        self.assert_one_confirmation(send, submissions=2)

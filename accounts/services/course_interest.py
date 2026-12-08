@@ -248,8 +248,14 @@ def submit(download: CourseDownload, *, email: object, consent: bool, now=None) 
 def _request_row(normalized: str, download: CourseDownload, now):
     from accounts.models import CourseInterestSignup
 
+    # The row stays locked until submit() commits, so an overlapping submission
+    # for the same address and course waits, then sees this one's
+    # ``confirmation_sent_at`` and cooldown: one token, one email, no lost
+    # ``submissions`` increment.  Only the database is touched under the lock;
+    # the email goes out from ``on_commit`` after it is released.
     key = {"normalized_email": normalized, "course_slug": download.course_slug}
-    row = CourseInterestSignup.objects.filter(**key).first()
+    locked = CourseInterestSignup.objects.select_for_update()
+    row = locked.filter(**key).first()
     if row is not None:
         return row, False
     try:
@@ -264,8 +270,9 @@ def _request_row(normalized: str, download: CourseDownload, now):
                 True,
             )
     except IntegrityError:
-        # A concurrent first submission won the insert; update its row.
-        return CourseInterestSignup.objects.get(**key), False
+        # A concurrent first submission won the insert (the unique index made
+        # this one wait for it to commit); lock and update its row.
+        return locked.get(**key), False
 
 
 def confirm_url(token: str) -> str:

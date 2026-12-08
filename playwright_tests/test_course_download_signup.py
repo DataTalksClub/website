@@ -95,6 +95,13 @@ def test_download_chapter_signup_and_states(
     ):
         assert control.bounding_box()["height"] >= 44
     assert chapter.locator(".form-check").bounding_box()["height"] >= 44
+    # The confirmation email is sent at once; Weekly only after it is confirmed
+    # (intake ac98c9c5).  The hint wraps inside the form, never past it.
+    hint = chapter.locator(".download-interest-actions .field-hint")
+    expect(hint).to_have_text("We'll email you a link to confirm. Weekly starts after you confirm.")
+    form_box, hint_box = chapter.locator("form").bounding_box(), hint.bounding_box()
+    assert hint_box["x"] >= form_box["x"] - 1
+    assert hint_box["x"] + hint_box["width"] <= form_box["x"] + form_box["width"] + 1
     if theme == "dark":
         _go_dark(page)
     _no_overflow(page)

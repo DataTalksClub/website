@@ -157,6 +157,14 @@ BACKEND_PATTERN_EXCEPTIONS: dict[Path, frozenset[str]] = {
     # half is skipped off PostgreSQL, and the postgres-confirm-regression CI
     # job runs it.
     Path("events/tests/test_event_completeness.py"): frozenset({"connection.vendor"}),
+    # A course-download Weekly signup (intake ac98c9c5) locks its one row per
+    # address and course, so overlapping submissions after the cooldown issue
+    # one confirmation token and email. PostgreSQL locks the row; SQLite
+    # serializes the same transaction at database level. The two-thread
+    # regression needs real row locks, so it is skipped off PostgreSQL and the
+    # postgres-confirm-regression CI job runs it.
+    Path("accounts/services/course_interest.py"): frozenset({"select_for_update"}),
+    Path("accounts/tests/test_course_interest.py"): frozenset({"connection.vendor"}),
     # Zero-downtime production index builds use CREATE INDEX CONCURRENTLY on
     # PostgreSQL and standard CREATE INDEX on SQLite; the index definitions and
     # model state stay identical and portable across both engines.
