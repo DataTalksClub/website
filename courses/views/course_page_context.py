@@ -5,14 +5,14 @@ from urllib.parse import urlsplit
 
 from django.db import connection
 from django.db.models import Count, Q
-from django.shortcuts import get_object_or_404
+from django.http import Http404
 from django.urls import reverse
 from django.utils import timezone
 
 from content.docs_reader import docs_page
 from content.faq_data import faq_course_for_family_slug, rendered_faq_preview_questions
 from content.person_chip import PersonChip
-from core.ttl_cache import MonotonicTTLCache
+from core.ttl_cache import SharedTTLCache
 from courses.course_page_content import (
     CourseHero,
     course_modules,
@@ -59,7 +59,11 @@ from courses.views.cohort_setup import cohort_setup_context
 from courses.views.course_homepage import add_course_homepage_info, get_course_outcome
 from courses.views.course_homeworks import get_homeworks_for_course
 from courses.views.course_primary_action import cohort_primary_action
-from courses.views.course_projects import get_projects_for_course, get_projects_for_courses
+from courses.views.course_projects import (
+    get_projects_for_course,
+    project_rows_for_cohorts,
+    projects_by_cohort_for_viewer,
+)
 from courses.views.family_primary_action import (
     cohort_is_running,
     cohort_words,
@@ -475,11 +479,19 @@ def course_page_data(
 
 
 def course_family_page_data(course_slug: str):
-    return get_object_or_404(
-        Course.objects.prefetch_related("cohorts"),
-        slug=course_slug,
-        visible=True,
+    """The visible family with its cohorts, shared across workers (``_FAMILY_ROW_CACHE``)."""
+
+    family = _FAMILY_ROW_CACHE.get_or_compute(
+        (course_slug, _savepoint_scope()),
+        lambda: (
+            Course.objects.prefetch_related("cohorts")
+            .filter(slug=course_slug, visible=True)
+            .first()
+        ),
     )
+    if family is None:
+        raise Http404("No Course matches the given query.")
+    return family
 
 
 def visible_course_editions(course: Cohort) -> list[Cohort]:
@@ -734,10 +746,47 @@ def repository_name(label: str) -> str:
     return name.replace("-", "-\u200b").replace("_", "_\u200b")
 
 
-_GALLERY_PREVIEW_CACHE: MonotonicTTLCache[
+#: The family landing's viewer-independent reads live in the shared cache
+#: (Redis in production): at a few requests a minute spread over every
+#: Gunicorn worker on both replicas, a per-process cache was cold for almost
+#: every request.  A model write invalidates every worker at once, so the TTL
+#: only bounds bulk writes that send no ``post_save``.
+_FAMILY_SHARED_TTL_SECONDS = 300.0
+
+_FAMILY_ROW_CACHE: SharedTTLCache[tuple[str, tuple[str, ...]], Course | None] = SharedTTLCache(
+    "courses.family_row",
+    ttl_seconds=_FAMILY_SHARED_TTL_SECONDS,
+    invalidated_by_labels=frozenset({"courses.course", "courses.cohort"}),
+)
+_FAMILY_PROJECT_ROWS_CACHE: SharedTTLCache[
+    tuple[tuple[int, ...], tuple[str, ...]], list[Project]
+] = SharedTTLCache(
+    "courses.family_project_rows",
+    ttl_seconds=_FAMILY_SHARED_TTL_SECONDS,
+    invalidated_by_labels=frozenset({"courses.project", "courses.cohort"}),
+)
+_FAMILY_CURRICULUM_CACHE: SharedTTLCache[
+    tuple[int, int | None, tuple[str, ...]],
+    tuple[list[SharedModule], dict[int, CohortSharedModule]],
+] = SharedTTLCache(
+    "courses.family_curriculum",
+    ttl_seconds=_FAMILY_SHARED_TTL_SECONDS,
+    invalidated_by_labels=frozenset(
+        {
+            "courses.sharedcurriculum",
+            "courses.sharedmodule",
+            "courses.cohortsharedmodule",
+            "courses.homework",
+            "courses.course",
+            "courses.cohort",
+        }
+    ),
+)
+_GALLERY_PREVIEW_CACHE: SharedTTLCache[
     tuple[int, tuple[str, ...]], tuple[int, list[ProjectSubmission]]
-] = MonotonicTTLCache(
-    ttl_seconds=60.0,
+] = SharedTTLCache(
+    "courses.family_gallery_preview",
+    ttl_seconds=_FAMILY_SHARED_TTL_SECONDS,
     invalidated_by_labels=frozenset(
         {
             "courses.projectsubmission",
@@ -748,14 +797,16 @@ _GALLERY_PREVIEW_CACHE: MonotonicTTLCache[
         }
     ),
 )
-_ENROLLMENT_COUNTS_CACHE: MonotonicTTLCache[tuple[int, tuple[str, ...]], tuple[int, int]] = (
-    MonotonicTTLCache(
-        ttl_seconds=60.0,
+_ENROLLMENT_COUNTS_CACHE: SharedTTLCache[tuple[int, tuple[str, ...]], tuple[int, int]] = (
+    SharedTTLCache(
+        "courses.family_enrollment_counts",
+        ttl_seconds=_FAMILY_SHARED_TTL_SECONDS,
         invalidated_by_labels=frozenset({"courses.enrollment", "courses.cohort"}),
     )
 )
-_FAMILY_STORIES_CACHE: MonotonicTTLCache[tuple[int, tuple[str, ...]], list] = MonotonicTTLCache(
-    ttl_seconds=60.0,
+_FAMILY_STORIES_CACHE: SharedTTLCache[tuple[int, tuple[str, ...]], list] = SharedTTLCache(
+    "courses.family_stories",
+    ttl_seconds=_FAMILY_SHARED_TTL_SECONDS,
     invalidated_by_labels=frozenset({"courses.testimonial"}),
 )
 
@@ -860,12 +911,45 @@ def _family_enrollment_counts(family: Course, cohort_ids: list[int]) -> tuple[in
     )
 
 
+def _family_curriculum(
+    family: Course, front_cohort: Cohort | None
+) -> tuple[list[SharedModule], dict[int, CohortSharedModule]]:
+    """The family's published shared modules and the front cohort's placements of them."""
+
+    shared_modules = list(
+        SharedModule.objects.filter(
+            curriculum__course=family,
+            published=True,
+            retired_at__isnull=True,
+        ).order_by("position", "id")
+    )
+    placements_by_module_id = (
+        {
+            placement.shared_module_id: placement
+            for placement in CohortSharedModule.objects.filter(
+                cohort=front_cohort, shared_module__in=shared_modules
+            ).select_related("terminal_homework")
+        }
+        if shared_modules and front_cohort
+        else {}
+    )
+    return shared_modules, placements_by_module_id
+
+
 def course_family_page_context(family: Course, user) -> dict:
     """Build the family landing context without changing cohort view logic."""
 
     today = timezone.localdate(timezone.now())
     visible_cohorts = visible_course_editions_for_family(family)
-    projects_by_cohort = get_projects_for_courses(visible_cohorts, user)
+    visible_cohort_ids = tuple(cohort.pk for cohort in visible_cohorts)
+    projects_by_cohort = projects_by_cohort_for_viewer(
+        _FAMILY_PROJECT_ROWS_CACHE.get_or_compute(
+            (visible_cohort_ids, _savepoint_scope()),
+            lambda: project_rows_for_cohorts(visible_cohort_ids),
+        ),
+        visible_cohort_ids,
+        user,
+    )
     editions = [
         CourseFamilyEdition(
             cohort=cohort,
@@ -899,12 +983,9 @@ def course_family_page_context(family: Course, user) -> dict:
     # The syllabus band reads the family's shared curriculum when an import
     # created one and the front cohort's homework list otherwise; a family with
     # neither draws no syllabus at all.
-    shared_modules = list(
-        SharedModule.objects.filter(
-            curriculum__course=family,
-            published=True,
-            retired_at__isnull=True,
-        ).order_by("position", "id")
+    shared_modules, placements_by_module_id = _FAMILY_CURRICULUM_CACHE.get_or_compute(
+        (family.pk, front_cohort.pk if front_cohort else None, _savepoint_scope()),
+        lambda: _family_curriculum(family, front_cohort),
     )
     if shared_modules:
         syllabus_units: list = shared_modules
@@ -916,16 +997,6 @@ def course_family_page_context(family: Course, user) -> dict:
         # placement (its terminal homework's real due date) stands in for
         # it when one exists, the same binding the cohort page's own
         # curriculum flow already reads (courses/services/curriculum_flow.py).
-        placements_by_module_id = (
-            {
-                placement.shared_module_id: placement
-                for placement in CohortSharedModule.objects.filter(
-                    cohort=front_cohort, shared_module__in=shared_modules
-                ).select_related("terminal_homework")
-            }
-            if front_cohort
-            else {}
-        )
         unit_due_dates = [
             placement.terminal_homework.due_date
             if (placement := placements_by_module_id.get(module.pk))

@@ -146,8 +146,14 @@ class EventRegistration(models.Model):
 
     class Meta:
         ordering = ("event_id", "provider", "id")
+        # ``identity`` is a ForeignKey, so it already carries its own index;
+        # a second one on the same column only slowed every write.
         indexes = [
-            models.Index(fields=("identity",), name="event_registrants_reg_identity"),
+            # The registrations stamp (events.queries) aggregates MAX(updated_at).
+            models.Index(fields=("updated_at",), name="evt_reg_updated_at_idx"),
+            models.Index(
+                fields=("event", "provider", "status"), name="evt_reg_evt_prov_status_idx"
+            ),
             models.Index(
                 fields=("event", "identity"),
                 condition=Q(provider="luma", status="approved")

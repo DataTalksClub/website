@@ -125,3 +125,43 @@ class AddUniqueConstraintConcurrently(migrations.AddConstraint):
 
         with schema_editor.connection.cursor() as cursor:
             cursor.execute(f"DROP INDEX IF EXISTS {name}")
+
+
+class RemoveIndexConcurrently(migrations.RemoveIndex):
+    """Drop/recreate an index with ``CONCURRENTLY`` on PostgreSQL, normally elsewhere."""
+
+    atomic = False
+
+    def describe(self) -> str:
+        return f"Concurrently remove index {self.name} from {self.model_name}"
+
+    def _ensure_not_in_transaction(self, schema_editor) -> None:
+        if schema_editor.connection.in_atomic_block:
+            raise NotSupportedError(
+                f"The {self.__class__.__name__} operation cannot be executed inside a "
+                "transaction (set atomic = False on the Migration)."
+            )
+
+    def database_forwards(self, app_label, schema_editor, from_state, to_state) -> None:
+        if schema_editor.connection.vendor == "postgresql":
+            self._ensure_not_in_transaction(schema_editor)
+            model = from_state.apps.get_model(app_label, self.model_name)
+            if self.allow_migrate_model(schema_editor.connection.alias, model):
+                index = from_state.models[app_label, self.model_name_lower].get_index_by_name(
+                    self.name
+                )
+                schema_editor.remove_index(model, index, concurrently=True)
+            return
+        super().database_forwards(app_label, schema_editor, from_state, to_state)
+
+    def database_backwards(self, app_label, schema_editor, from_state, to_state) -> None:
+        if schema_editor.connection.vendor == "postgresql":
+            self._ensure_not_in_transaction(schema_editor)
+            model = to_state.apps.get_model(app_label, self.model_name)
+            if self.allow_migrate_model(schema_editor.connection.alias, model):
+                index = to_state.models[app_label, self.model_name_lower].get_index_by_name(
+                    self.name
+                )
+                schema_editor.add_index(model, index, concurrently=True)
+            return
+        super().database_backwards(app_label, schema_editor, from_state, to_state)
