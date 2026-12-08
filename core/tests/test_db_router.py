@@ -42,6 +42,9 @@ def _databases_with_replica() -> dict[str, dict[str, str]]:
     }
 
 
+HOMEWORK_STEP_PATH = "/courses/llm-zoomcamp/2026/homework/hw1/question-1"
+
+
 class PrimaryReplicaRouterTests(SimpleTestCase):
     def setUp(self) -> None:
         self.factory = RequestFactory()
@@ -240,6 +243,71 @@ class PrimaryReplicaRouterTests(SimpleTestCase):
             ReadReplicaMiddleware(lambda _request: HttpResponse("ok"))(request)
 
         self.assertEqual(asked, [])
+
+    def test_homework_step_post_reads_replica_until_its_first_write(self) -> None:
+        observed: list[str] = []
+
+        def view(_request):
+            observed.append(self.router.db_for_read(object))
+            _execute_on_primary('UPDATE "cb_homework_steps_homeworkdraft" SET "revision" = 2')
+            observed.append(self.router.db_for_read(object))
+            return HttpResponse("", status=302)
+
+        with (
+            override_settings(DATABASES=_databases_with_replica()),
+            mock.patch.object(db_router, "primary_wal_lsn", return_value="16/B374D848"),
+        ):
+            response = ReadReplicaMiddleware(view)(self.factory.post(HOMEWORK_STEP_PATH))
+
+        self.assertEqual(observed, ["replica", "default"])
+        self.assertEqual(response.cookies[READ_YOUR_OWN_WRITES_COOKIE].value, "16-B374D848")
+
+    def test_homework_step_post_after_a_write_waits_for_the_standby(self) -> None:
+        for cookie, replayed, expected in (
+            ("16-B374D848", True, ["replica"]),
+            ("16-B374D848", False, ["default"]),
+            ("1", None, ["default"]),
+        ):
+            with self.subTest(cookie=cookie, replayed=replayed):
+                observed: list[str] = []
+
+                def view(_request, observed=observed):
+                    observed.append(self.router.db_for_read(object))
+                    return HttpResponse("ok")
+
+                request = self.factory.post(
+                    HOMEWORK_STEP_PATH, HTTP_COOKIE=f"{READ_YOUR_OWN_WRITES_COOKIE}={cookie}"
+                )
+                with (
+                    override_settings(DATABASES=_databases_with_replica()),
+                    mock.patch.object(db_router, "replica_has_replayed", return_value=replayed),
+                    mock.patch.object(db_router, "primary_wal_lsn", return_value=None),
+                ):
+                    ReadReplicaMiddleware(view)(request)
+
+                self.assertEqual(observed, expected)
+
+    def test_other_posts_stay_on_primary(self) -> None:
+        for path in (
+            "/courses/llm-zoomcamp/2026/homework/hw1",
+            "/courses/register/llm-zoomcamp/",
+            "/accounts/login/",
+            "/no/such/route/at/all/here/x",
+        ):
+            with self.subTest(path=path):
+                observed: list[str] = []
+
+                def view(_request, observed=observed):
+                    observed.append(self.router.db_for_read(object))
+                    return HttpResponse("ok")
+
+                with (
+                    override_settings(DATABASES=_databases_with_replica()),
+                    mock.patch.object(db_router, "primary_wal_lsn", return_value=None),
+                ):
+                    ReadReplicaMiddleware(view)(self.factory.post(path))
+
+                self.assertEqual(observed, ["default"])
 
     def test_write_sets_cookie_to_primary_position_after_the_view(self) -> None:
         events: list[str] = []

@@ -253,6 +253,13 @@ MIDDLEWARE = [
     "allauth.account.middleware.AccountMiddleware",
 ]
 
+# POST routes that read from the local standby until their first write, like
+# a GET (core.db_router).  Only routes whose pre-write reads tolerate the
+# standby's few-millisecond lag belong here: the homework step save checks
+# the draft revision in its UPDATE on the primary, and submit locks the draft
+# in a transaction (always primary).
+DB_REPLICA_UNTIL_WRITE_URL_NAMES = frozenset({"cohort_homework_step", "homework_step"})
+
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
