@@ -439,6 +439,8 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/tests/test_signed_in_shared_cache_projects.py",
     # Signed-in family landing public half from the shared cache (intake 912defc0).
     "courses/tests/test_signed_in_shared_cache_family.py",
+    # Background refresh of family pages and shared halves (intake 8b1768de).
+    "courses/tests/test_family_page_refresh.py",
     # Personal invite links on every course (CMP referral program, generalised).
     "courses/models/invite.py",
     "courses/services/invite_links.py",

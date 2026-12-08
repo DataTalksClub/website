@@ -486,6 +486,7 @@ module = [
     "courses.tests.test_signed_in_shared_cache_lesson",
     "courses.tests.test_signed_in_shared_cache_projects",
     "courses.tests.test_signed_in_shared_cache_family",
+    "courses.tests.test_family_page_refresh",
     # The share-to-X helper and the cohort page's "Get set up" list.
     "courses.share_links",
     "courses.tests.test_share_links",
