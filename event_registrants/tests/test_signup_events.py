@@ -1,10 +1,12 @@
 """Course signups join their cohort's kickoff and series events (intake 19573163).
 
-Covers the signup variants (member email confirm, new-visitor completion,
+Covers the signup variants (member email confirm, social sign-in account,
+cross-sell copy confirmed with its source, new-visitor completion,
 operator approval, nightly auto-approval), the event filters (started, past,
 cancelled, draft, unrelated, restricted, full), the overlap of kickoff and
 series, explicit cancellation, repeat/concurrent runs, failure isolation and
-retry, and the one-mail rule; plus the Studio operator page.
+retry, and the one-mail rule; plus the Studio operator page.  Simultaneous
+jobs on real PostgreSQL row locks: ``test_signup_events_concurrency``.
 """
 
 from __future__ import annotations
@@ -219,6 +221,130 @@ class ConfirmedSignupTests(SignupEventsBase):
         seat = EventRegistration.objects.get(event=self.kickoff, user=account)
         plan_due_reminders(now=self.kickoff.start_datetime - timedelta(hours=23))
         self.assertTrue(EventReminder.objects.filter(registration=seat).exists())
+
+
+class SignupVariantSeatTests(SignupEventsBase):
+    """Social sign-in and cross-sell signups end with the same event seats."""
+
+    def test_social_account_confirm_click_registers_future_linked_events_once(self):
+        from allauth.socialaccount.models import SocialAccount
+
+        account = self.member("social@example.com", newsletter_subscribed=True)
+        # A social sign-in account: no usable password, a linked provider.
+        account.set_unusable_password()
+        account.save()
+        SocialAccount.objects.create(user=account, provider="github", uid="synthetic-1")
+        self.client.force_login(account)
+        with self.captureOnCommitCallbacks(execute=True):
+            self.member_post()
+        registration = CourseRegistration.objects.get(user=account)
+        self.assertFalse(registration.email_confirmed)
+        self.assertEqual(self.seats(account).count(), 0)
+        with self.captureOnCommitCallbacks(execute=True):
+            self.client.get(
+                reverse("registration_confirm", args=[registration.email_confirmation_token])
+            )
+        registration.refresh_from_db()
+        self.assertTrue(registration.email_confirmed)
+        self.assertEqual(self.seat_events(account), {self.kickoff.pk, self.session.pk})
+        for seat in self.seats(account):
+            self.assertEqual(seat.status, EventRegistration.Status.CONFIRMED)
+            self.assertEqual(seat.normalized_email, "social@example.com")
+            self.assertEqual(seat.acquisition_metadata["course_registration_id"], registration.pk)
+        self.assertFalse(EventRegistration.objects.filter(event=self.unrelated).exists())
+        self.assertEqual(self.event_mails("social@example.com").count(), 1)
+        # The provider link and the password state are untouched.
+        account.refresh_from_db()
+        self.assertFalse(account.has_usable_password())
+        self.assertEqual(SocialAccount.objects.filter(user=account).count(), 1)
+
+    def _cross_sell_cohort(self):
+        """A second cohort with its own kickoff, one-click-registered from the first."""
+
+        from courses.models import Cohort, Course, RegistrationCampaign
+
+        family = Course.objects.create(slug="other-zoomcamp", title="Other Zoomcamp")
+        cohort = Cohort.objects.create(
+            course=family,
+            slug="other-zoomcamp-2027",
+            title="Other Zoomcamp 2027",
+            description="x",
+            year=2027,
+            start_date=timezone.localdate() + timedelta(days=50),
+        )
+        campaign = RegistrationCampaign.objects.create(
+            slug="other-zoomcamp", title="Other Zoomcamp", current_course=cohort, is_active=True
+        )
+        other_kickoff = make_event("Other Zoomcamp 2027 launch", days=14)
+        CohortSignupEvents.objects.create(cohort=cohort, kickoff_event=other_kickoff)
+        return campaign, cohort, other_kickoff
+
+    def test_cross_sell_copy_confirmed_with_its_source_registers_both_cohorts_events(self):
+        campaign, cohort, other_kickoff = self._cross_sell_cohort()
+        account = self.member("xsell@example.com", newsletter_subscribed=True)
+        self.client.force_login(account)
+        with self.captureOnCommitCallbacks(execute=True):
+            self.member_post()
+        source = CourseRegistration.objects.get(user=account, course=self.cohort)
+        copy = CourseRegistration.objects.create(
+            campaign=campaign,
+            course=cohort,
+            user=account,
+            email=source.email,
+            name=source.name,
+            country="Germany",
+            region="Europe",
+            role=CourseRegistration.Role.DATA_ENGINEER,
+            source="xsell",
+            referred_by=source,
+            email_confirmed=False,
+            status=CourseRegistration.Status.APPROVED,
+        )
+        self.assertEqual(self.seats(account).count(), 0)
+        with self.captureOnCommitCallbacks(execute=True):
+            self.client.get(reverse("registration_confirm", args=[source.email_confirmation_token]))
+        copy.refresh_from_db()
+        self.assertTrue(copy.email_confirmed)
+        self.assertEqual(
+            self.seat_events(account), {self.kickoff.pk, self.session.pk, other_kickoff.pk}
+        )
+        self.assertEqual(
+            EventRegistration.objects.get(event=other_kickoff).acquisition_metadata[
+                "course_registration_id"
+            ],
+            copy.pk,
+        )
+        self.assertEqual(EventRegistration.objects.filter(event=self.kickoff).count(), 1)
+        # One confirmation per course registration: two signups, two mails.
+        self.assertEqual(self.event_mails("xsell@example.com").count(), 2)
+
+    def test_cross_sell_copy_of_an_application_waits_for_approval(self):
+        campaign, cohort, other_kickoff = self._cross_sell_cohort()
+        account = self.member("xsell@example.com", newsletter_subscribed=True)
+        self.client.force_login(account)
+        with self.captureOnCommitCallbacks(execute=True):
+            self.member_post()
+        source = CourseRegistration.objects.get(user=account, course=self.cohort)
+        copy = CourseRegistration.objects.create(
+            campaign=campaign,
+            course=cohort,
+            user=account,
+            email=source.email,
+            name=source.name,
+            source="xsell",
+            referred_by=source,
+            email_confirmed=False,
+            status=CourseRegistration.Status.PENDING,
+        )
+        with self.captureOnCommitCallbacks(execute=True):
+            self.client.get(reverse("registration_confirm", args=[source.email_confirmation_token]))
+        self.assertEqual(self.seat_events(account), {self.kickoff.pk, self.session.pk})
+        copy.refresh_from_db()
+        with self.captureOnCommitCallbacks(execute=True):
+            review_registration(copy, CourseRegistration.Status.APPROVED)
+        self.assertEqual(
+            self.seat_events(account), {self.kickoff.pk, self.session.pk, other_kickoff.pk}
+        )
 
 
 class ApprovalTests(SignupEventsBase):

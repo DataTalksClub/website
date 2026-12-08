@@ -78,10 +78,14 @@ CORE_DJANGO_TEST_MODULES: Final[tuple[str, ...]] = (
 #: PostgreSQL-only regression modules run in ``deploy-coolify.yml``'s
 #: ``core-postgres`` job so SQLite-invisible ``SELECT ... FOR UPDATE``
 #: outer-join bugs and event completeness constraint triggers remain gated.
+#: The signup-event modules race real jobs on PostgreSQL row locks
+#: (one seat per event, one mail per course registration).
 CORE_POSTGRES_TEST_MODULES: Final[tuple[str, ...]] = (
     "courses.tests.test_registration_email_confirmation",
     "courses.tests.test_registration_flow",
     "events.tests.test_event_completeness",
+    "event_registrants.tests.test_signup_events",
+    "event_registrants.tests.test_signup_events_concurrency",
 )
 
 #: Fast offline pytest CI/deploy contract modules run in ``deploy-coolify.yml``'s
