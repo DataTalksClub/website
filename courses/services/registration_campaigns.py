@@ -266,7 +266,22 @@ def hosting_family(campaign: RegistrationCampaign) -> Course | None:
     yet -- a family with the same slug; the family counts only when its page
     actually offers this campaign (:func:`family_registration`).  ``None``
     keeps the standalone campaign page.
+
+    Memoized per request: a registration POST resolves its page path and the
+    course page renders the same campaign several times, and the lookup fans
+    out to one ``LIKE`` scan plus one read per candidate family.
     """
+
+    from core.request_cache import current_memo, memoized
+
+    if current_memo() is None:
+        return _hosting_family_uncached(campaign)
+    return memoized(
+        f"courses.hosting_family:{campaign.pk}", lambda: _hosting_family_uncached(campaign)
+    )
+
+
+def _hosting_family_uncached(campaign: RegistrationCampaign) -> Course | None:
 
     from django.conf import settings
 

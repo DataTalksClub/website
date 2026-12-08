@@ -98,7 +98,11 @@ def campaign_course_is_open(campaign: RegistrationCampaign) -> bool:
 
 
 def _active_registration_campaign(campaign_slug: str) -> RegistrationCampaign:
-    return get_object_or_404(RegistrationCampaign, slug=campaign_slug, is_active=True)
+    return get_object_or_404(
+        RegistrationCampaign.objects.select_related("current_course", "current_course__course"),
+        slug=campaign_slug,
+        is_active=True,
+    )
 
 
 def registration_page_path(campaign: RegistrationCampaign) -> str:
@@ -167,9 +171,9 @@ def registration_campaign_view(request: HttpRequest, campaign_slug: str) -> Http
     campaign = _active_registration_campaign(campaign_slug)
     if request.method == "POST":
         page_path = request.POST.get("page") or ""
-        allowed = {registration_page_path(campaign), request.path}
-        if page_path not in allowed:
-            page_path = registration_page_path(campaign)
+        host_page = registration_page_path(campaign)
+        if page_path not in {host_page, request.path}:
+            page_path = host_page
         response = handle_registration_post(request, campaign, page_path=page_path)
         if (
             not request.user.is_authenticated

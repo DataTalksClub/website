@@ -10,17 +10,37 @@ Two layers:
 
 Mirrors DataTalksClub/course-management-platform
 ``courses/email_validation.py`` (CMP commit c2f7d87): same typo map,
-same MX/null-MX semantics, same 3-second timeout, same non-blocking
-lookup failures.
+same MX/null-MX semantics, same non-blocking lookup failures. The
+timeout is shorter here (``DNS_LOOKUP_TIMEOUT_SECONDS``): a timeout
+already means "unknown, allow", so waiting the full CMP 3 seconds only
+adds tail latency to the registration POST (prod p95 ~2s on
+``POST /courses/register/<slug>/``). Rejects (NXDOMAIN/NoAnswer) are
+fast either way; slow domains resolve to "allow" sooner with the same
+outcome.
+
+MX answers are cached per process (``_MX_CACHE``): popular domains
+(gmail, outlook, ...) never hit DNS twice, and one-off slow domains pay
+the bounded timeout at most once per TTL window.
 """
 
 import logging
 
 import dns.resolver
 
+from core.ttl_cache import MonotonicTTLCache
+
 logger = logging.getLogger(__name__)
 
-DNS_LOOKUP_TIMEOUT_SECONDS = 3.0
+#: Bound for one MX lookup. A timeout resolves to "unknown, allow" -- the
+#: same outcome as CMP's 3-second wait, without the 2s POST tail.
+DNS_LOOKUP_TIMEOUT_SECONDS = 1.2
+
+#: Per-process MX verdicts by lowercased domain: True (has MX), False
+#: (definitive no-mail: NXDOMAIN/NoAnswer/null-MX), None (transient
+#: DNS failure: allow, retry on next TTL expiry).
+_MX_CACHE: MonotonicTTLCache[str, bool | None] = MonotonicTTLCache(
+    ttl_seconds=900.0,
+)
 
 # Explicit typo map: domain typed -> domain almost certainly meant.
 # Covers the common cases from registration UX reports.
@@ -100,15 +120,8 @@ def _has_usable_mx_answer(answers):
     return len(list(answers)) > 0
 
 
-def domain_has_mx(domain):
-    """Check whether a domain can receive mail.
-
-    Returns True (has MX), False (no MX / null MX), or None (DNS lookup
-    failed or timed out — unknown, must NOT block registration).
-    """
-    domain = (domain or "").strip().rstrip(".").lower()
-    if not domain:
-        return False
+def _mx_lookup_uncached(domain: str) -> bool | None:
+    """One DNS MX lookup without the process cache (see ``domain_has_mx``)."""
     try:
         answers = _mx_records_for_domain(domain)
     except Exception as exc:
@@ -122,6 +135,28 @@ def domain_has_mx(domain):
     except Exception as exc:
         logger.warning("MX answer parsing failed for domain %r: %s", domain, exc)
         return None
+
+
+def domain_has_mx(domain):
+    """Check whether a domain can receive mail.
+
+    Returns True (has MX), False (no MX / null MX), or None (DNS lookup
+    failed or timed out — unknown, must NOT block registration).
+
+    Results are cached per process for ``_MX_CACHE.ttl_seconds`` so a
+    slow or failing nameserver delays one registration per TTL window,
+    not every submit for the domain.
+    """
+    domain = (domain or "").strip().rstrip(".").lower()
+    if not domain:
+        return False
+    return _MX_CACHE.get_or_compute(domain, lambda: _mx_lookup_uncached(domain))
+
+
+def clear_mx_cache() -> None:
+    """Drop cached MX verdicts (tests; a slow domain gets one fresh lookup)."""
+
+    _MX_CACHE.clear()
 
 
 def _is_unknown_domain(exc):

@@ -1,0 +1,237 @@
+"""Pin the course registration POST latency fix.
+
+Prod VictoriaLogs showed ``POST /courses/register/<slug>/`` at p95 ~2s
+(p50 434ms): the form's MX check did a synchronous DNS lookup with a
+3-second timeout on every new-visitor submit, and the view resolved the
+hosting family (one LIKE scan plus per-family reads) twice per POST on
+top of an un-joined campaign fetch.
+
+These tests pin the fix while preserving behavior (consent, validation,
+throttling, idempotency, mail):
+* MX verdicts are cached per process and the DNS bound is short;
+* a slow nameserver delays one submit per TTL window, not every submit;
+* warm member and new-visitor POSTs stay within a query budget and keep
+  their mail, idempotency and approval semantics.
+"""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import dns.resolver
+from community_base.mail.models import EmailDelivery
+from django.conf import settings
+from django.db import connection
+from django.test import Client, TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
+from django.urls import reverse
+from django.utils import timezone
+
+from accounts.models import User
+from courses.email_validation import (
+    DNS_LOOKUP_TIMEOUT_SECONDS,
+    clear_mx_cache,
+    domain_has_mx,
+)
+from courses.models import Cohort, Course, CourseRegistration, RegistrationCampaign
+from courses.models.learner_profile import LearnerProfile
+
+
+def _fake_mx(host="mx.example.net.", preference=10):
+    return [SimpleNamespace(exchange=host, preference=preference)]
+
+
+class MxCacheTests(TestCase):
+    def setUp(self):
+        clear_mx_cache()
+        self.addCleanup(clear_mx_cache)
+
+    def test_dns_bound_is_short(self):
+        self.assertLessEqual(DNS_LOOKUP_TIMEOUT_SECONDS, 1.5)
+
+    def test_second_lookup_for_same_domain_hits_cache(self):
+        calls = []
+
+        def _fake(domain):
+            calls.append(domain)
+            return _fake_mx()
+
+        with patch("courses.email_validation._mx_records_for_domain", side_effect=_fake):
+            self.assertTrue(domain_has_mx("Example.COM "))
+            self.assertTrue(domain_has_mx("example.com"))
+        self.assertEqual(calls, ["example.com"])
+
+    def test_slow_nameserver_delays_one_submit_per_window(self):
+        calls = []
+
+        def _slow(domain):
+            calls.append(domain)
+            raise dns.resolver.LifetimeTimeout()
+
+        with patch("courses.email_validation._mx_records_for_domain", side_effect=_slow):
+            self.assertIsNone(domain_has_mx("slow-only.example"))
+            self.assertIsNone(domain_has_mx("slow-only.example"))
+        self.assertEqual(calls, ["slow-only.example"])
+
+    def test_rejects_still_reject_and_allow_still_allows(self):
+        with patch(
+            "courses.email_validation._mx_records_for_domain",
+            side_effect=dns.resolver.NXDOMAIN(),
+        ):
+            self.assertFalse(domain_has_mx("gone-nowhere.example"))
+        clear_mx_cache()
+        with patch(
+            "courses.email_validation._mx_records_for_domain",
+            side_effect=Exception("dns down"),
+        ):
+            self.assertIsNone(domain_has_mx("flaky-new.example"))
+
+
+@override_settings(REGISTRATION_REQUIRES_ACCOUNT=True)
+class RegistrationPostBudgetTests(TestCase):
+    def setUp(self):
+        clear_mx_cache()
+        self.addCleanup(clear_mx_cache)
+        mx = patch(
+            "courses.email_validation._mx_records_for_domain",
+            return_value=_fake_mx(),
+        )
+        mx.start()
+        self.addCleanup(mx.stop)
+        self.family = Course.objects.create(slug="latfix-zoomcamp", title="Latfix Zoomcamp")
+        self.cohort = Cohort.objects.create(
+            course=self.family,
+            slug="latfix-zoomcamp-2027",
+            title="Latfix Zoomcamp 2027",
+            description="x",
+            year=2027,
+            start_date=timezone.localdate() + timedelta(days=40),
+        )
+        self.campaign = RegistrationCampaign.objects.create(
+            slug="latfix-zoomcamp",
+            title="Latfix Zoomcamp",
+            current_course=self.cohort,
+            is_active=True,
+        )
+        self.page = reverse("course_family", args=[self.family.slug])
+        self.action = reverse("registration_campaign", args=[self.campaign.slug])
+
+    def _member(self, email="latfix@example.com"):
+        from allauth.account.models import EmailAddress
+
+        account = User.objects.create_user(
+            username=email, email=email, password="pw", newsletter_subscribed=True
+        )
+        EmailAddress.objects.create(user=account, email=email, verified=True, primary=True)
+        LearnerProfile.objects.update_or_create(
+            user=account,
+            defaults={
+                "certificate_name": "Latfix Member",
+                "country": "Canada",
+                "region": "North America",
+                "registration_role": CourseRegistration.Role.DATA_SCIENTIST,
+                "profile_confirmed_at": timezone.now() - timedelta(days=1),
+            },
+        )
+        return account
+
+    def _relay(self):
+        return {**settings.COMMUNITY_BASE, "JOBS_BACKEND": "relay", "RELAY_SUBMIT_ASYNC": True}
+
+    def test_warm_member_post_stays_within_budget_and_sends_confirmation(self):
+        account = self._member()
+        with (
+            override_settings(COMMUNITY_BASE=self._relay()),
+            patch("community_base.jobs.backends.relay.submit_async", return_value=True),
+        ):
+            client = Client()
+            client.force_login(account)
+            with (
+                CaptureQueriesContext(connection) as ctx,
+                self.captureOnCommitCallbacks(execute=True),
+            ):
+                response = client.post(self.action, {"page": self.page})
+        self.assertEqual(response.status_code, 302)
+        self.assertLessEqual(len(ctx), 45, msg=f"Expected <= 45 queries, got {len(ctx)}")
+        registration = CourseRegistration.objects.get()
+        self.assertEqual(registration.user, account)
+        self.assertFalse(registration.email_confirmed)
+        self.assertTrue(registration.email_confirmation_token)
+        self.assertTrue(
+            EmailDelivery.objects.filter(
+                template_key="course-registration-confirmation",
+                recipient_email="latfix@example.com",
+            ).exists()
+        )
+        # Idempotent repeat: no duplicate, cheap.
+        with (
+            override_settings(COMMUNITY_BASE=self._relay()),
+            patch("community_base.jobs.backends.relay.submit_async", return_value=True),
+        ):
+            with CaptureQueriesContext(connection) as repeat_ctx:
+                repeat = client.post(self.action, {"page": self.page})
+        self.assertEqual(repeat.status_code, 302)
+        self.assertEqual(CourseRegistration.objects.count(), 1)
+        self.assertLess(len(repeat_ctx), len(ctx))
+
+    def test_warm_new_visitor_post_stays_within_budget_and_keeps_pending(self):
+        from courses.models.pending_registration import PendingCourseRegistration
+
+        with (
+            override_settings(COMMUNITY_BASE=self._relay()),
+            patch("community_base.jobs.backends.relay.submit_async", return_value=True),
+        ):
+            with (
+                CaptureQueriesContext(connection) as ctx,
+                self.captureOnCommitCallbacks(execute=True),
+            ):
+                response = Client().post(
+                    self.action,
+                    {
+                        "page": self.page,
+                        "email": "latfix-new@example.com",
+                        "name": "Latfix New",
+                        "country": "Germany",
+                        "role": CourseRegistration.Role.DATA_ENGINEER,
+                        "accepted_newsletter": "on",
+                    },
+                )
+        self.assertEqual(response.status_code, 302)
+        self.assertLessEqual(len(ctx), 35, msg=f"Expected <= 35 queries, got {len(ctx)}")
+        self.assertTrue(
+            PendingCourseRegistration.objects.filter(
+                email_normalized="latfix-new@example.com"
+            ).exists()
+        )
+        self.assertTrue(
+            EmailDelivery.objects.filter(
+                template_key="course-registration-pending",
+                recipient_email="latfix-new@example.com",
+            ).exists()
+        )
+
+    def test_application_campaign_still_waits_for_approval(self):
+        self.campaign.requires_approval = True
+        self.campaign.save(update_fields=["requires_approval"])
+        account = self._member(email="latfix-app@example.com")
+        with (
+            override_settings(COMMUNITY_BASE=self._relay()),
+            patch("community_base.jobs.backends.relay.submit_async", return_value=True),
+        ):
+            client = Client()
+            client.force_login(account)
+            with self.captureOnCommitCallbacks(execute=True):
+                response = client.post(
+                    self.action,
+                    {
+                        "page": self.page,
+                        "experience": "Five years of Python.",
+                        "motivation": "Build agents.",
+                        "accepted_nebius_sharing": "on",
+                    },
+                )
+        self.assertEqual(response.status_code, 302)
+        registration = CourseRegistration.objects.get()
+        self.assertEqual(registration.status, CourseRegistration.Status.PENDING)
