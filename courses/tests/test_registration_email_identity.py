@@ -10,8 +10,8 @@ change nothing, and links issued before the change keep working.
 from __future__ import annotations
 
 import importlib
-from datetime import datetime, timedelta
-from datetime import timezone as dt_timezone
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 from allauth.account.models import EmailAddress
 from allauth.account.signals import email_confirmed
@@ -337,13 +337,8 @@ class BackfillTests(EmailIdentityBase):
     def seed(self):
         migration = importlib.import_module("courses.migrations.0059_backfill_email_verification")
 
-        class Editor:
-            pass
-
-        editor = Editor()
-        editor.connection = connection
         EmailVerification.objects.all().delete()
-        migration.seed_email_verifications(global_apps, editor)
+        migration.seed_email_verifications(global_apps, SimpleNamespace(connection=connection))
 
     def registration(self, email, campaign=None, **fields):
         registration = CourseRegistration.objects.create(
@@ -358,8 +353,8 @@ class BackfillTests(EmailIdentityBase):
         return registration
 
     def test_only_real_clicks_count_and_outstanding_requests_are_kept(self):
-        window = datetime(2026, 10, 24, 19, 0, tzinfo=dt_timezone.utc)
-        later = datetime(2026, 11, 20, 12, 0, tzinfo=dt_timezone.utc)
+        window = datetime(2026, 10, 24, 19, 0, tzinfo=UTC)
+        later = datetime(2026, 11, 20, 12, 0, tzinfo=UTC)
         now = timezone.now()
         self.registration(
             "backfill@example.com", email_confirmed=True, email_confirmation_confirmed_at=window

@@ -455,6 +455,10 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/services/referral_progress.py",
     "courses/tests/test_referral_rewards.py",
     "courses/views/referrals.py",
+    # Email as the course-registration verification identity (intake 196ce58e).
+    "courses/models/email_verification.py",
+    "courses/services/email_verification.py",
+    "courses/tests/test_registration_email_identity.py",
     # Transactional mail health, homework answer batching, Tailwind & illustration builders.
     "accounts/tests/test_transactional_mail_health.py",
     "courses/tests/test_homework_answer_batching.py",

@@ -506,6 +506,10 @@ module = [
     "courses.services.referral_progress",
     "courses.tests.test_referral_rewards",
     "courses.views.referrals",
+    # Email as the course-registration verification identity.
+    "courses.models.email_verification",
+    "courses.services.email_verification",
+    "courses.tests.test_registration_email_identity",
     # CMP registration referrals onto referred_by.
     "courses.services.cmp_registration_referral_import",
     "courses.tests.test_cmp_registration_referral_import",
