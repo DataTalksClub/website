@@ -9,6 +9,13 @@ request time (``content.download_documents``).  Nothing stores a PDF.
 
 One published row per file: it exists while the repository authors the file,
 and its address 404s when none does.
+
+A worksheet may name the course family it belongs to with an optional
+``course_slug`` (the family's ``Course.slug``, e.g. ``de-zoomcamp``).  The
+parser checks only its shape; the site resolves it against the visible
+families at request time, so a slug no family carries is an orphan: its PDF
+still downloads, but no course page lists it and no newsletter signup is
+offered for it.  A record synced before the field existed reads as ``""``.
 """
 
 from __future__ import annotations
@@ -34,6 +41,9 @@ SLUG = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 #: The worksheet's plain-text fields and their length caps, in reading order.
 _TEXT_FIELDS = {"eyebrow": 120, "title": 120, "lead": 400, "closing": 400}
 _FIELDS = {*_TEXT_FIELDS, "how_to", "modules", "links"}
+#: Fields a worksheet may leave out.
+_OPTIONAL_FIELDS = {"course_slug"}
+MAX_COURSE_SLUG = 80
 _MODULE_FIELDS = {"title": 80, "focus": 200, "task": 400}
 #: What fits a one-to-two page A4 worksheet.
 MAX_MODULES = 8
@@ -76,7 +86,7 @@ def _link(raw: Any, source_path: str) -> dict[str, str]:
 def worksheet_record(raw: Any, *, slug: str, source_path: str) -> dict[str, Any]:
     """The checked record of one worksheet file (without its provenance)."""
 
-    if not isinstance(raw, dict) or set(raw) != _FIELDS:
+    if not isinstance(raw, dict) or not _FIELDS <= set(raw) <= _FIELDS | _OPTIONAL_FIELDS:
         base.fail("download worksheet record rejected", source_path)
     modules = raw["modules"]
     if not isinstance(modules, list) or not 1 <= len(modules) <= MAX_MODULES:
@@ -96,7 +106,19 @@ def worksheet_record(raw: Any, *, slug: str, source_path: str) -> dict[str, Any]
         ),
         "modules": [_module(module, source_path) for module in modules],
         "links": [_link(link, source_path) for link in links],
+        "course_slug": _course_slug(raw, source_path),
     }
+
+
+def _course_slug(record: dict[str, Any], source_path: str) -> str:
+    """The optional course family slug: ``""`` when the key is absent, else a slug."""
+
+    if "course_slug" not in record:
+        return ""
+    raw = record["course_slug"]
+    if not isinstance(raw, str) or len(raw) > MAX_COURSE_SLUG or not SLUG.match(raw):
+        base.fail("download worksheet course_slug rejected", source_path)
+    return raw
 
 
 class DownloadWorksheetParser:

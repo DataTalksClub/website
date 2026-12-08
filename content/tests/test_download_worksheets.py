@@ -115,6 +115,19 @@ class DownloadWorksheetParserTests(TestCase):
         with self.checkout(tree) as checkout:
             self.assertEqual(self.parser.discover(checkout, _source("dtc-podwiki-x")), [])
 
+    def test_course_slug_is_optional_and_checked(self) -> None:
+        for given, expected in ((None, ""), ("de-zoomcamp", "de-zoomcamp")):
+            data = _worksheet() if given is None else _worksheet(course_slug=given)
+            tree = {"downloads/synthetic-tracker.yaml": _yaml(data)}
+            with self.subTest(given), self.checkout(tree) as checkout:
+                record = self.parser.discover(checkout, self.source)[0].data["record"]
+                self.assertEqual(record["course_slug"], expected)
+        for bad in ("", "DE-Zoomcamp", "de zoomcamp", "../x", None, 7, ["de-zoomcamp"], "a" * 81):
+            tree = {"downloads/tracker.yaml": _yaml(_worksheet(course_slug=bad))}
+            with self.subTest(bad=bad), self.checkout(tree) as checkout:
+                with self.assertRaises(REJECTED):
+                    self.parser.discover(checkout, self.source)
+
     def test_malformed_worksheets_are_rejected(self) -> None:
         cases = {
             "unknown field": _yaml(_worksheet(extra="x")),
