@@ -70,11 +70,13 @@ def test_send_via_relay_posts_ops_alert_template_and_parses_message_id() -> None
     assert captured["payload"]["template_key"] == "ops-alert"
 
 
-def test_deliver_ops_email_falls_back_to_msmtp_when_relay_key_absent() -> None:
+def test_deliver_ops_email_prefers_msmtp_alerts_sender_over_relay() -> None:
     calls: list[list[str]] = []
+    inputs: list[str] = []
 
     def fake_runner(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
         calls.append(cmd)
+        inputs.append(kwargs["input"])
         assert f"To: {OPS_ALERT_RECIPIENT}" in kwargs["input"]
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
@@ -83,13 +85,16 @@ def test_deliver_ops_email_falls_back_to_msmtp_when_relay_key_absent() -> None:
         subject="[DTC website] prod lag > 15m",
         summary="prod lags main",
         idempotency_key="lag:1",
-        api_key="",
+        api_key="relay-key-present",
         msmtp_ssh_host="contabo-a",
         runner=fake_runner,
+        urlopen=lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("relay must not be used")),
     )
     assert res.delivered is True
     assert res.transport == "msmtp"
     assert calls and "contabo-a" in calls[0]
+    assert calls[0][-4:] == ["-f", "alerts@dtcdev.click", "--", OPS_ALERT_RECIPIENT]
+    assert "From: DTC Alerts <alerts@dtcdev.click>" in inputs[0]
 
 
 def test_deliver_ops_email_surfaces_relay_http_error_detail() -> None:
@@ -113,6 +118,7 @@ def test_deliver_ops_email_surfaces_relay_http_error_detail() -> None:
         summary="summary",
         idempotency_key="lag:2",
         api_key="bad-key",
+        allow_relay_fallback=True,
         urlopen=fake_urlopen,
         runner=fake_runner,
     )
@@ -280,3 +286,20 @@ def test_main_drill_routes_to_ops_only_and_skips_issue(
     assert out["idempotency_key"] == "ci-heavy:scheduled_heavy_drill:987654321"
     assert captured["alert_kind"] == "scheduled_heavy_drill"
     assert captured["idempotency_key"] == "ci-heavy:scheduled_heavy_drill:987654321"
+
+
+def test_deliver_ops_email_does_not_use_relay_unless_opted_in() -> None:
+    def fake_runner(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(cmd, 1, "", "")
+
+    res = deliver_ops_email(
+        alert_kind="k",
+        subject="s",
+        summary="b",
+        idempotency_key="k:1",
+        api_key="key",
+        runner=fake_runner,
+        urlopen=lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("relay must not be used")),
+    )
+    assert res.delivered is False
+    assert "relay=relay_fallback_disabled" in res.detail

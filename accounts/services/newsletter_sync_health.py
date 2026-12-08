@@ -157,6 +157,7 @@ def send_ops_alert(kind: str, counts: dict[str, int], *, period: str) -> object:
         idempotency_key=mail_idempotency_key(PURPOSE_OPS_ALERT, kind, period),
         category="",
         user=None,
+        sender=(getattr(settings, "OPS_ALERT_RELAY_SENDER_ID", "") or "").strip() or None,
     )
 
 

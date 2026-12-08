@@ -153,6 +153,11 @@ class TransactionalMailHealthTests(TestCase):
         # Only the pre-existing dead ops-alert row exists; no new alert queued.
         self.assertEqual(self.ops_alerts().count(), 1)
 
+    def test_ops_alert_uses_configured_alerts_relay_sender(self):
+        with override_settings(OPS_ALERT_RELAY_SENDER_ID="42"):
+            call_command("newsletter_sync_health", "--transactional-test-alert", stdout=StringIO())
+        self.assertEqual(self.ops_alerts().get().sender_id, "42")
+
     def test_drill_is_labelled_and_ops_only_and_never_personal(self):
         output = StringIO()
         call_command("newsletter_sync_health", "--transactional-test-alert", stdout=output)

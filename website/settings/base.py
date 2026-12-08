@@ -27,6 +27,7 @@ from .operator_alerts import (
     OPERATOR_ALERT_TELEGRAM_CHAT_ID as OPERATOR_ALERT_TELEGRAM_CHAT_ID,
 )
 from .operator_alerts import OPS_ALERT_EMAIL as OPS_ALERT_EMAIL
+from .operator_alerts import OPS_ALERT_RELAY_SENDER_ID as OPS_ALERT_RELAY_SENDER_ID
 
 BASE_DIR = Path(__file__).resolve().parents[2]
 

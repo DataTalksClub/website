@@ -1,9 +1,12 @@
 """Scheduled heavy-suite failure & deploy-lag alerting to dev@dtcdev.click (AC4, AC19).
 
-Delivers immediate email alerts to ``dev@dtcdev.click`` using the repository's
-Relay ``ops-alert`` transactional template (``RELAY_OPS_ALERT_API_KEY``), with
-direct ``msmtp -a alerts`` fallback on Contabo/Hetzner hosts when Relay is
-unreachable, and maintains a single deduplicated GitHub tracking issue so heavy
+Delivers immediate email alerts to ``dev@dtcdev.click`` through the approved
+infrastructure-alert route: ``msmtp -a alerts`` (SES, ``alerts@dtcdev.click``)
+on the Contabo/Hetzner hosts, the same transport the Contabo monitors use.
+Relay sends the client's default ``hello@datatalks.club`` From, which the dev
+mailbox refuses ("sender not allowed") even though Relay accepts the API
+call, so Relay is used only when ``OPS_ALERT_ALLOW_RELAY_FALLBACK=1`` is set
+and msmtp failed.  Maintains a single deduplicated GitHub tracking issue so heavy
 regressions never go unnoticed or spam duplicate tickets.
 """
 
@@ -24,7 +27,8 @@ from pathlib import Path
 from typing import Any
 
 OPS_ALERT_RECIPIENT = "dev@dtcdev.click"
-OPS_ALERT_SENDER = "DTC Alerts <alerts@dtcdev.click>"
+OPS_ALERT_ENVELOPE_FROM = "alerts@dtcdev.click"
+OPS_ALERT_SENDER = f"DTC Alerts <{OPS_ALERT_ENVELOPE_FROM}>"
 DEFAULT_RELAY_BASE_URL = "https://relay.datatalks.club"
 DEFAULT_ISSUE_TITLE = "[CI] Scheduled heavy regression suite failing"
 OPS_TEMPLATE_KEY = "ops-alert"
@@ -124,10 +128,23 @@ def send_via_msmtp(
             "msmtp",
             "-a",
             "alerts",
+            "-f",
+            OPS_ALERT_ENVELOPE_FROM,
+            "--",
             target,
         ]
         if ssh_host
-        else ["sudo", "-n", "msmtp", "-a", "alerts", target]
+        else [
+            "sudo",
+            "-n",
+            "msmtp",
+            "-a",
+            "alerts",
+            "-f",
+            OPS_ALERT_ENVELOPE_FROM,
+            "--",
+            target,
+        ]
     )
     try:
         proc = runner(cmd, input=mime, text=True, capture_output=True, timeout=20, check=False)
@@ -148,29 +165,10 @@ def deliver_ops_email(
     relay_base_url: str | None = None,
     api_key: str | None = None,
     msmtp_ssh_host: str | None = None,
+    allow_relay_fallback: bool | None = None,
     urlopen: Callable[..., Any] = urllib.request.urlopen,
     runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
 ) -> EmailResult:
-    resolved_url = (
-        relay_base_url
-        if relay_base_url is not None
-        else os.environ.get("RELAY_BASE_URL", DEFAULT_RELAY_BASE_URL)
-    )
-    resolved_key = api_key if api_key is not None else os.environ.get("RELAY_OPS_ALERT_API_KEY", "")
-    relay_detail = "missing_relay_ops_alert_api_key"
-    if resolved_key.strip():
-        res = send_via_relay(
-            alert_kind=alert_kind,
-            alert_summary=summary,
-            idempotency_key=idempotency_key,
-            recipient=recipient,
-            relay_base_url=resolved_url,
-            api_key=resolved_key,
-            urlopen=urlopen,
-        )
-        if res.delivered:
-            return res
-        relay_detail = res.detail
     ssh_host = (
         msmtp_ssh_host
         if msmtp_ssh_host is not None
@@ -185,6 +183,33 @@ def deliver_ops_email(
     )
     if msmtp_res.delivered:
         return msmtp_res
+    resolved_key = api_key if api_key is not None else os.environ.get("RELAY_OPS_ALERT_API_KEY", "")
+    allow_relay = (
+        allow_relay_fallback
+        if allow_relay_fallback is not None
+        else os.environ.get("OPS_ALERT_ALLOW_RELAY_FALLBACK", "") == "1"
+    )
+    relay_detail = "relay_fallback_disabled"
+    if allow_relay and resolved_key.strip():
+        resolved_url = (
+            relay_base_url
+            if relay_base_url is not None
+            else os.environ.get("RELAY_BASE_URL", DEFAULT_RELAY_BASE_URL)
+        )
+        res = send_via_relay(
+            alert_kind=alert_kind,
+            alert_summary=summary,
+            idempotency_key=idempotency_key,
+            recipient=recipient,
+            relay_base_url=resolved_url,
+            api_key=resolved_key,
+            urlopen=urlopen,
+        )
+        if res.delivered:
+            return res
+        relay_detail = res.detail
+    elif allow_relay:
+        relay_detail = "missing_relay_ops_alert_api_key"
     return EmailResult(
         False,
         "none",
