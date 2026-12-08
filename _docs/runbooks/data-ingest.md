@@ -2860,3 +2860,40 @@ never overwritten unless `--replace-draft` is given) or a refusal (`definition_i
 `survey_already_published`). A country question is `{"type": "single",
 "options_source": "countries"}`: it renders as the registration country dropdown, and
 publishing freezes the resolved list into the version.
+
+## Historical course registrations and certificates backfill
+
+Two one-time, replay-safe backfill scripts restore historical course data into the
+production database via `deploy/oneoff.sh` (always after a verified `pg_dump` + S3 copy):
+
+- **Historical course registrations (`scripts/prod/import_historical_course_registrations.py`)**:
+  reads Mailchimp export directories (flat CSVs or pre-cleanup `.zip` archives with
+  subscribed, unsubscribed, and cleaned CSVs), maps reviewed cohort tags to existing
+  `Cohort` rows, creates an inactive historical `RegistrationCampaign` per cohort,
+  deduplicates by normalized email per cohort, preserves original timestamps, and stores
+  `--batch-tag` (e.g. `mc-20261126`, `mc-2022-precleanup`, `mc-20260903`) in
+  `CourseRegistration.source` for rollback. Supports `--cohort` filtering and `--dry-run`.
+  ```bash
+  deploy/oneoff.sh run --name historical-course-registrations \
+      --input ~/prod/dtc-data/mailchimp-export-2026-11-26 \
+      -- python scripts/prod/import_historical_course_registrations.py \
+         --deployment-target website-production \
+         --allow-production-write website-production \
+         --export-dir /oneoff/input/mailchimp-export-2026-11-26 \
+         --batch-tag mc-20261126
+  ```
+- **Historical cohort certificates (`scripts/prod/import_historical_certificates.py`)**:
+  restores missing `Enrollment.certificate_url` rows from `zoomcamp-scoring` graduate
+  CSVs (`email, name, hash`, excluding test sentinel entries) for a given `--cohort` and
+  `--url-prefix` (e.g. `dezoomcamp/2024`, `smazoomcamp/2024`), never overwriting existing
+  certificate URLs. Supports `--dry-run`.
+  ```bash
+  deploy/oneoff.sh run --name historical-certs-de2024 \
+      --input ~/git/zoomcamp-scoring/courses/dezoomcamp-2024/graduates-01.csv \
+      -- python scripts/prod/import_historical_certificates.py \
+         --deployment-target website-production \
+         --allow-production-write website-production \
+         --cohort de-zoomcamp-2024 \
+         --csv /oneoff/input/graduates-01.csv \
+         --url-prefix dezoomcamp/2024
+  ```
