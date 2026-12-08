@@ -823,6 +823,7 @@ def seed_design_review_data(*, execution_namespace: str = "local-review") -> Des
             "anonymous",
             "registration open",
             "DB-managed module curriculum",
+            301,
         ),
         ReviewSurface(
             "native-already-registered",
@@ -830,6 +831,7 @@ def seed_design_review_data(*, execution_namespace: str = "local-review") -> Des
             "active-learner",
             "already registered",
             "DB-managed module curriculum",
+            301,
         ),
         ReviewSurface(
             "native-registration-closed",
