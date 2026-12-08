@@ -25,6 +25,7 @@ from typing import Literal
 
 from django.http import HttpRequest
 
+from core.shared_public_cache import shared_public_value
 from courses.models import Cohort, Course, Enrollment
 
 COHORT_QUERY_KEY = "cohort"
@@ -76,7 +77,11 @@ def remembered_cohort_identifier(request: HttpRequest, course: Course) -> str | 
     if not hasattr(request, "session"):
         return None
     value = request.session.get(f"{COHORT_SESSION_KEY_PREFIX}{course.slug}")
-    if isinstance(value, str) and _IDENTIFIER.fullmatch(value) and len(value) <= MAX_QUERY_VALUE_CHARS:
+    if (
+        isinstance(value, str)
+        and _IDENTIFIER.fullmatch(value)
+        and len(value) <= MAX_QUERY_VALUE_CHARS
+    ):
         return value
     return None
 
@@ -137,9 +142,9 @@ def resolve_delivery_context(
     has_multiple_enrollments = False
     if request.user.is_authenticated:
         enrollments = list(
-            Enrollment.objects.filter(
-                student=request.user, course__course=course
-            ).select_related("course")
+            Enrollment.objects.filter(student=request.user, course__course=course).select_related(
+                "course"
+            )
         )
         has_multiple_enrollments = len(enrollments) > 1
         for enrollment in enrollments:
@@ -150,9 +155,7 @@ def resolve_delivery_context(
         # An explicit cohort path or query always wins -- even when it is
         # closed, archived, or differs from the remembered preference.  An
         # unknown identifier never falls back to anything.
-        cohort = Cohort.objects.filter(
-            course=course, identifier=explicit_identifier
-        ).select_related("course").first()
+        cohort = _course_cohort(course, explicit_identifier, visible_only=False)
         if cohort is None:
             return DeliveryContext(
                 course=course,
@@ -177,7 +180,7 @@ def resolve_delivery_context(
 
     remembered = remembered_cohort_identifier(request, course)
     if remembered is not None:
-        cohort = Cohort.objects.filter(course=course, identifier=remembered, visible=True).first()
+        cohort = _course_cohort(course, remembered, visible_only=True)
         if cohort is not None:
             return DeliveryContext(
                 course=course,
@@ -215,17 +218,40 @@ def resolve_delivery_context(
     )
 
 
+def _course_cohort(course: Course, identifier: str, *, visible_only: bool) -> Cohort | None:
+    """One cohort of ``course`` by identifier, read from the shared public cache."""
+
+    course_id = course.pk
+
+    def build() -> Cohort | None:
+        cohorts = Cohort.objects.filter(course_id=course_id, identifier=identifier)
+        if visible_only:
+            cohorts = cohorts.filter(visible=True)
+        return cohorts.select_related("course").first()
+
+    return shared_public_value("course-cohort", build, parts=(course_id, identifier, visible_only))
+
+
 def delivery_choices(course: Course, request: HttpRequest) -> list[Cohort]:
     """The visible cohorts a chooser may offer for one course."""
 
+    course_id = course.pk
+    # The visible cohorts are public; only their order (enrolled first) is
+    # the reader's, applied below per request.
     choices = list(
-        Cohort.objects.filter(course=course, visible=True).order_by("identifier")
+        shared_public_value(
+            "delivery-choices",
+            lambda: list(
+                Cohort.objects.filter(course_id=course_id, visible=True).order_by("identifier")
+            ),
+            parts=(course_id,),
+        )
     )
     if request.user.is_authenticated:
         enrolled = set(
-            Enrollment.objects.filter(
-                student=request.user, course__course=course
-            ).values_list("course_id", flat=True)
+            Enrollment.objects.filter(student=request.user, course__course=course).values_list(
+                "course_id", flat=True
+            )
         )
         # Enrolled cohorts lead the chooser: they are the reader's own
         # deliveries, in identifier order.

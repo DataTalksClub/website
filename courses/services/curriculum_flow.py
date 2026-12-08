@@ -23,6 +23,7 @@ from typing import Literal
 from django.db.models import Prefetch
 from django.urls import reverse
 
+from core.shared_public_cache import shared_public_value
 from courses.models.cohort import Cohort, CurriculumFormat
 from courses.models.curriculum import CurriculumFlowItem, Module, Unit
 from courses.models.homework import Homework
@@ -153,10 +154,16 @@ def _shared_flow(
     """
 
     homeworks_by_id = {homework.pk: homework for homework in homeworks}
-    placements = (
-        CohortSharedModule.objects.filter(cohort=cohort)
-        .select_related("shared_module", "terminal_homework")
-        .order_by("position", "id")
+    # The placements are the same for every reader of this cohort; the
+    # reader's homework state is matched onto them below, per request.
+    placements = shared_public_value(
+        "cohort-shared-placements",
+        lambda: list(
+            CohortSharedModule.objects.filter(cohort=cohort)
+            .select_related("shared_module", "terminal_homework")
+            .order_by("position", "id")
+        ),
+        parts=(cohort.pk,),
     )
 
     flow: list[CurriculumFlowEntry] = []

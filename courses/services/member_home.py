@@ -214,7 +214,14 @@ def my_cohorts(user) -> list[Cohort]:
             if r.course_id and r.course_id not in by_id and not is_open_application(r)
         }
         if missing_ids:
-            for cohort in Cohort.objects.filter(id__in=missing_ids).select_related("course"):
+            # Cohort and family rows are public; only which ids to ask for is
+            # the viewer's, and the key carries nothing but those ids.
+            wanted = tuple(sorted(missing_ids))
+            for cohort in shared_public_value(
+                "member-home-cohorts",
+                lambda: list(Cohort.objects.filter(id__in=wanted).select_related("course")),
+                parts=wanted,
+            ):
                 by_id[cohort.id] = cohort
         else:
             # Ensure ``cohort.course`` is available without lazy queries.
@@ -639,6 +646,30 @@ def checklist_items(
     return items
 
 
+def _unconfirmed_registrations(user) -> list[CourseRegistration]:
+    """The viewer's unconfirmed registrations, newest first.
+
+    Inside a request the viewer's registrations are already loaded once
+    (``viewer_registrations``, same owner filter, campaign and course joined),
+    so this reads them from there instead of a second registrations query.
+    """
+
+    from core.request_cache import current_memo
+
+    if current_memo() is not None and normalized_user_email(user):
+        rows = [row for row in viewer_registrations(user) if not row.email_confirmed]
+        rows.sort(key=lambda row: row.created_at, reverse=True)
+        return rows
+    return list(
+        CourseRegistration.objects.filter(
+            Q(user=user) | Q(email_normalized=(user.email or "").strip().lower()),
+            email_confirmed=False,
+        )
+        .select_related("campaign", "course")
+        .order_by("-created_at")
+    )
+
+
 def build_member_home_context(request) -> dict:
     user = request.user
     now = timezone.now()
@@ -665,7 +696,13 @@ def build_member_home_context(request) -> dict:
     active_cohorts = [cohort for cohort in cohorts if states[cohort.id] == "active"]
     finished_cohorts = [cohort for cohort in cohorts if states[cohort.id] == "finished"]
     coursework = coursework_for_cohorts(user, active_cohorts, now)
-    campaigns = next_edition_campaigns_for_cohorts(finished_cohorts)
+    # Which campaign promotes a finished edition's successor is public, keyed
+    # by the edition ids alone.
+    campaigns = shared_public_value(
+        "member-home-next-edition-campaigns",
+        lambda: next_edition_campaigns_for_cohorts(finished_cohorts),
+        parts=tuple(sorted(cohort.id for cohort in finished_cohorts)),
+    )
     resume_targets = resume_targets_for_cohorts(user, active_cohorts)
 
     active_cards: list[CohortCard] = []
@@ -736,14 +773,7 @@ def build_member_home_context(request) -> dict:
     checklist_complete = all(item.complete for item in checklist)
     checklist_dismissed = bool(dismissals.get(CHECKLIST_DISMISSED))
 
-    unconfirmed_registrations = list(
-        CourseRegistration.objects.filter(
-            Q(user=user) | Q(email_normalized=(user.email or "").strip().lower()),
-            email_confirmed=False,
-        )
-        .select_related("campaign", "course")
-        .order_by("-created_at")
-    )
+    unconfirmed_registrations = _unconfirmed_registrations(user)
 
     return {
         "member_home_state": state,

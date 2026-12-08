@@ -16,6 +16,7 @@ from django.db import connection
 from django.db.models import Count, Q
 from django.urls import reverse
 
+from core.shared_public_cache import shared_public_value
 from core.ttl_cache import SharedTTLCache
 from courses.models import (
     CohortSharedModule,
@@ -156,25 +157,37 @@ def rail_placement(course, module: SharedModule, delivery_cohort):
     cohort runs the module with homework.
     """
 
-    placements = CohortSharedModule.objects.filter(
-        shared_module=module, cohort__visible=True
-    ).select_related("cohort", "terminal_homework")
-    if delivery_cohort is not None:
-        # The reader's own delivery decides, even when it sets no homework
-        # (a self-paced run): another cohort's deadline is not theirs.
-        return placements.filter(cohort=delivery_cohort).first()
-    return (
-        placements.filter(terminal_homework__isnull=False)
-        .order_by("-cohort__year", "-cohort__identifier")
-        .first()
-    )
+    module_id = module.pk
+    cohort_id = delivery_cohort.pk if delivery_cohort is not None else None
+
+    def build():
+        placements = CohortSharedModule.objects.filter(
+            shared_module_id=module_id, cohort__visible=True
+        ).select_related("cohort", "terminal_homework")
+        if cohort_id is not None:
+            # The reader's own delivery decides, even when it sets no homework
+            # (a self-paced run): another cohort's deadline is not theirs.
+            return placements.filter(cohort_id=cohort_id).first()
+        return (
+            placements.filter(terminal_homework__isnull=False)
+            .order_by("-cohort__year", "-cohort__identifier")
+            .first()
+        )
+
+    # Public ids only: which cohort runs the module is the same for everyone.
+    return shared_public_value("rail-placement", build, parts=(module_id, cohort_id))
 
 
 def lessons_of(module: SharedModule) -> list[SharedLesson]:
-    return list(
-        SharedLesson.objects.filter(
-            module=module, published=True, retired_at__isnull=True
-        ).order_by("position", "id")
+    module_id = module.pk
+    return shared_public_value(
+        "module-lessons",
+        lambda: list(
+            SharedLesson.objects.filter(
+                module_id=module_id, published=True, retired_at__isnull=True
+            ).order_by("position", "id")
+        ),
+        parts=(module_id,),
     )
 
 

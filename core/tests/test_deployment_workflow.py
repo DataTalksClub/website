@@ -242,7 +242,8 @@ HISTORICAL_WORKFLOW_SHA256 = "d6730d36c41866adcfd933ef733132e26ea67d292ddd0334ca
 # Intake bc7fe144 adds core.request_phases to strict mypy (configuration only).
 # Intake f47af4b3 renames the operator digest to the registration digest and
 # enrolls its service module in strict mypy (configuration only).
-STUDIO_COURSES_PYPROJECT_SHA256 = "7989596e818636f587a88c61563b475511987e1503f9607c3cb057e3d4454392"
+# Intake fd400b73 enrolls the signed-in shared-cache tests in strict mypy (configuration only).
+STUDIO_COURSES_PYPROJECT_SHA256 = "19e6a8e5ad540cd86e3b8d313296d79c89b6429f05e840cf6ed18f1461d9a71f"
 # Issue #456's cb v0.5.28 pin bump moved the lock one advisory step
 # (urllib3 2.7.0 -> 2.8.0). Issue #462's v0.5.29 pin bump changes only the
 # community-base entry (tag and commit 22d5fcd0); the reviewed remediation
