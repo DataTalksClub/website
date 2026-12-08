@@ -810,12 +810,14 @@ class MemberStoriesCarouselTests(TestCase):
         self.assertIn("calc((100% - var(--space-grid)) / 2)", body)
         self.assertIn("scroller.id === 'stories-scroller'", body)
 
+        # The family landing's stories band lives in its public chapters
+        # partial (intake 912defc0).
         family_template = (
             Path(__file__).resolve().parents[2]
             / "courses"
             / "templates"
             / "courses"
-            / "course_family.html"
+            / "_family_public_body.html"
         ).read_text(encoding="utf-8")
         self.assertIn('id="family-stories-scroller"', family_template)
         self.assertNotIn("stories-footer", family_template)

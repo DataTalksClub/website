@@ -4,15 +4,19 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
 
+from django.contrib.auth.models import AnonymousUser
 from django.db import connection
 from django.db.models import Count, Q
 from django.http import Http404
+from django.template.loader import render_to_string
 from django.urls import reverse
 from django.utils import timezone
 
 from content.docs_reader import docs_page
 from content.faq_data import faq_course_for_family_slug, rendered_faq_preview_questions
 from content.person_chip import PersonChip
+from core.page_cache import COUNT_FRESHNESS_SECONDS
+from core.runtime_config import get_str_setting
 from core.shared_public_cache import shared_public_value
 from core.ttl_cache import SharedTTLCache
 from courses.course_page_content import (
@@ -1027,10 +1031,116 @@ def _family_curriculum(
     return shared_modules, placements_by_module_id
 
 
-def course_family_page_context(family: Course, user) -> dict:
-    """Build the family landing context without changing cohort view logic."""
+#: The family landing's public context and rendered chapters live this long in
+#: the shared tier.  A content write orphans them at once (generation bump);
+#: the TTL bounds the registration and enrollment counts, which move with
+#: count-only writes, to the anonymous page's own count freshness.
+_FAMILY_PUBLIC_TTL_SECONDS = COUNT_FRESHNESS_SECONDS
+
+#: Public context keys the per-viewer half reads; never rendered as such.
+_VIEWER_INPUTS = "_family_viewer_inputs"
+
+
+@dataclass(frozen=True)
+class _FamilyViewerInputs:
+    """The public facts the per-viewer primary action and wall are decided from."""
+
+    registration_cohort: Cohort | None
+    offered_cohort: Cohort | None
+    cohorts: list[Cohort]
+
+
+def course_family_page_context(family: Course, user, *, path: str = "") -> dict:
+    """The family landing context: a shared public half plus the reader's own state.
+
+    Everything that is the same for every reader -- the rows, counts, hero,
+    syllabus, gallery, stories and the rendered public chapters
+    (``courses/_family_public_body.html``) -- is built once per family, path,
+    day and content generation in ``core.shared_public_cache`` (intake
+    912defc0).  Only the registration wall, the primary action and the
+    signed-in flag are computed per request.
+    """
 
     today = timezone.localdate(timezone.now())
+    page_path = path or reverse("course_family", kwargs={"course_slug": family.slug})
+    public = shared_public_value(
+        "course-family-page",
+        lambda: _family_public_context(family, today, page_path),
+        parts=(family.pk, family.slug, page_path),
+        bucket=today.isoformat(),
+        ttl=_FAMILY_PUBLIC_TTL_SECONDS,
+    )
+    context = {key: value for key, value in public.items() if key != _VIEWER_INPUTS}
+    context.update(_family_viewer_context(family, context, public[_VIEWER_INPUTS], user, today))
+    return context
+
+
+def _family_viewer_context(
+    family: Course,
+    public: dict,
+    inputs: _FamilyViewerInputs,
+    user,
+    today,
+) -> dict:
+    """The reader's own state on the family landing: wall, primary action, signed-in flag."""
+
+    registration: FamilyRegistration = public["family_registration"]
+    registration_cohort = inputs.registration_cohort
+    offered_cohort = inputs.offered_cohort
+    is_authenticated = bool(getattr(user, "is_authenticated", False))
+    wall = registration_wall_context(registration_cohort, user)
+    offer_registration = (
+        _family_offer_registration(
+            user,
+            campaign=registration.campaign,
+            offered_cohort=offered_cohort,
+            cohorts=inputs.cohorts,
+            today=today,
+        )
+        if is_authenticated
+        else None
+    )
+    enrolled_in_offer = is_authenticated and _enrolled_in(user, offered_cohort)
+    # The application's own state, read from the reader's row whichever record
+    # gates the offer (the campaign or the cohort); the cohort wall's row wins
+    # where the cohort itself gates participation.  Display only: eligibility
+    # stays with the wall.
+    offer_application_status = (
+        wall["registration_wall_status"]
+        if wall["registration_wall"] and wall["registration_wall_status"]
+        else application_status(
+            offer_registration,
+            campaign=registration.campaign,
+            cohort=registration_cohort or offered_cohort,
+        )
+    )
+    family_action = family_primary_action(
+        family_slug=family.slug,
+        registration_campaign=registration.campaign,
+        offered_cohort=offered_cohort,
+        registered_for_offer=enrolled_in_offer or offer_registration is not None,
+        application_status=offer_application_status,
+        enrolled_in_offer=enrolled_in_offer,
+        running_cohort=(
+            _running_enrollment_cohort(user, family, today) if is_authenticated else None
+        ),
+        registration_wall_blocked=wall["registration_wall_blocked"],
+        enroll_cohort=public["enroll_cohort"],
+        self_paced_cohort=public["self_paced_cohort"],
+        materials_url=public["materials_url"],
+        materials_on_platform=public["materials_on_platform"],
+    )
+    return {"is_authenticated": is_authenticated, "family_action": family_action, **wall}
+
+
+def _family_public_context(family: Course, today, page_path: str) -> dict:
+    """The viewer-independent family landing context, rendered chapters included.
+
+    Built for no reader at all: project and homework rows carry no
+    submissions, and nothing here may read a request, a user or a token.
+    """
+
+    user = AnonymousUser()
     visible_cohorts = visible_course_editions_for_family(family)
     visible_cohort_ids = tuple(cohort.pk for cohort in visible_cohorts)
     projects_by_cohort = projects_by_cohort_for_viewer(
@@ -1213,55 +1323,12 @@ def course_family_page_context(family: Course, user) -> dict:
         and not front_cohort.requires_registration_approval
         else None
     )
-    is_authenticated = bool(getattr(user, "is_authenticated", False))
     next_cohort = upcoming_cohort(cohorts, today)
     # The published cohort a registration is for: the edition the campaign
     # promotes, else the upcoming edition the family's campaign collects
     # registrations for.  None with a campaign is an unpublished or
     # unannounced cohort -- the campaign still registers, as "the next cohort".
     offered_cohort = registration_cohort or next_cohort
-    wall = registration_wall_context(registration_cohort, user)
-    offer_registration = (
-        _family_offer_registration(
-            user,
-            campaign=registration.campaign,
-            offered_cohort=offered_cohort,
-            cohorts=cohorts,
-            today=today,
-        )
-        if is_authenticated
-        else None
-    )
-    enrolled_in_offer = is_authenticated and _enrolled_in(user, offered_cohort)
-    # The application's own state, read from the reader's row whichever record
-    # gates the offer (the campaign or the cohort); the cohort wall's row wins
-    # where the cohort itself gates participation.  Display only: eligibility
-    # stays with the wall.
-    offer_application_status = (
-        wall["registration_wall_status"]
-        if wall["registration_wall"] and wall["registration_wall_status"]
-        else application_status(
-            offer_registration,
-            campaign=registration.campaign,
-            cohort=registration_cohort or offered_cohort,
-        )
-    )
-    family_action = family_primary_action(
-        family_slug=family.slug,
-        registration_campaign=registration.campaign,
-        offered_cohort=offered_cohort,
-        registered_for_offer=enrolled_in_offer or offer_registration is not None,
-        application_status=offer_application_status,
-        enrolled_in_offer=enrolled_in_offer,
-        running_cohort=(
-            _running_enrollment_cohort(user, family, today) if is_authenticated else None
-        ),
-        registration_wall_blocked=wall["registration_wall_blocked"],
-        enroll_cohort=enroll_cohort,
-        self_paced_cohort=self_paced_cohort,
-        materials_url=materials_url,
-        materials_on_platform=materials_on_platform,
-    )
     # When the next cohort starts: the upcoming edition, or the edition a
     # campaign promotes while its start is still ahead.
     hero_next_cohort = next_cohort or (
@@ -1345,11 +1412,9 @@ def course_family_page_context(family: Course, user) -> dict:
         or f"{family.title}: cohorts, syllabus and registration — DataTalks.Club"
     )
     family_heading = family.seo_heading.strip() or family.title
-    return {
+    context = {
         "course_family": family,
         "family_seo_title": family_seo_title,
-        "is_authenticated": is_authenticated,
-        "family_action": family_action,
         "family_state_line": state_line,
         # One hero for this page and the registration page
         # (courses/_course_hero.html, design review D6.1).
@@ -1380,7 +1445,6 @@ def course_family_page_context(family: Course, user) -> dict:
         "family_next_cohort": hero_next_cohort,
         "family_offered_cohort": offered_cohort,
         "family_register_label": f"Register for {cohort_words(offered_cohort)}",
-        **wall,
         "cohorts": cohorts,
         "cohort_editions": editions,
         "current_edition_row": current_edition_row,
@@ -1441,6 +1505,21 @@ def course_family_page_context(family: Course, user) -> dict:
         "family_project_cards": project_cards,
         "built_cohort": project_cards[0].cohort if project_cards else None,
     }
+    # The public chapters, rendered once with no request: the FAQ's structured
+    # data reads its page URL from ``faq_page_url`` instead.
+    context["family_public_body"] = render_to_string(
+        "courses/_family_public_body.html",
+        {
+            **context,
+            "faq_page_url": f"{get_str_setting('site.origin.canonical')}{page_path}",
+        },
+    )
+    context[_VIEWER_INPUTS] = _FamilyViewerInputs(
+        registration_cohort=registration_cohort,
+        offered_cohort=offered_cohort,
+        cohorts=cohorts,
+    )
+    return context
 
 
 def family_format_label(

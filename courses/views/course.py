@@ -80,7 +80,7 @@ def course_family_view(request: HttpRequest, course_slug: str) -> HttpResponse:
         # A personal invite link (courses/services/invite_links.py).  The query
         # keeps this request out of both page caches, so the view always sees it.
         remember_invite_visit(request, family_campaign(family))
-    context = course_family_page_context(family, request.user)
+    context = course_family_page_context(family, request.user, path=request.path)
     campaign = context["family_registration"].campaign
     if (
         campaign is not None

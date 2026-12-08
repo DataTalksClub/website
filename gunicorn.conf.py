@@ -161,6 +161,7 @@ WARMUP_TEMPLATES = (
     "account/welcome.html",
     "courses/course_list.html",
     "courses/course_family.html",
+    "courses/_family_public_body.html",
     "courses/course.html",
     "courses/shared_module.html",
     "courses/shared_lesson.html",
