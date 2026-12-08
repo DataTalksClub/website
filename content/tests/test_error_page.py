@@ -118,7 +118,6 @@ class MissingPageTests(TestCase):
             "/.well-known/assetlinks.json",
             "/.git/HEAD",
             "/wp-login.php",
-            "/static/core/missing-asset.webp",
             "/site.webmanifest",
         ):
             with self.subTest(path=probe_path):
@@ -126,6 +125,21 @@ class MissingPageTests(TestCase):
                 self.assertEqual(response.status_code, 404)
                 self.assertEqual(response["Content-Type"], "text/plain; charset=utf-8")
                 self.assertEqual(response["Cache-Control"], "public, max-age=300")
+                self.assertEqual(response.content, b"Not found.\n")
+
+    def test_missing_static_asset_404_is_never_kept_by_a_shared_cache(self) -> None:
+        # A rolling deploy can ask an old replica for the new release's hashed
+        # file; the edge must not keep that miss (intake 29d35506).
+        for asset_path in (
+            "/static/core/missing-asset.webp",
+            "/static/core/css/design-system.0123456789ab.css",
+        ):
+            with self.subTest(path=asset_path):
+                response = self.client.get(asset_path)
+                self.assertEqual(response.status_code, 404)
+                self.assertEqual(response["Content-Type"], "text/plain; charset=utf-8")
+                self.assertIn("no-store", response["Cache-Control"])
+                self.assertNotIn("public", response["Cache-Control"])
                 self.assertEqual(response.content, b"Not found.\n")
 
     def test_api_misses_return_fast_json_404_with_private_no_store(self) -> None:

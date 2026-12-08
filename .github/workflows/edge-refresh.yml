@@ -1,18 +1,22 @@
 name: Refresh Website Edge
 
-# Invalidates the datatalks.club CloudFront edge after a production promotion
-# or a content sync changed what public pages render (intake 62054647).
+# Refreshes the datatalks.club CloudFront edge after a production promotion or
+# a content sync changed what public pages render (intakes 62054647, 29d35506).
 # Anonymous public HTML stays at the edge for up to an hour (website/cutover.py:
 # short s-maxage plus a long stale-while-revalidate window), so without this a
-# deploy or a publish would reach a quiet page only on its second visit.
+# template change or a publish would reach a quiet page only on its second visit.
+#
+# The refresh is narrow (deploy/edge_refresh.py): it never invalidates `/*`,
+# hashed `/static/` files or digest `/images/` variants, so a deploy no longer
+# empties the edge.  A promotion refreshes the HTML document families only when
+# the release changes templates, static asset inputs, the lock, settings or the
+# image build; a content sync refreshes only the URL families its changed files
+# render.  An empty plan creates no invalidation.
 #
 # Credentials are short-lived GitHub OIDC only: the role named by
 # `vars.WEBSITE_EDGE_PURGE_ROLE_ARN` (aws-infra main/edge-live) may only create
 # and read invalidations on the website distribution.  Until that variable is
 # set the job reports a notice and succeeds, so callers never fail on it.
-#
-# One `/*` path per run: CloudFront bills invalidations per path, a wildcard is
-# one path, and the static and image objects it also drops are cheap to refetch.
 
 on:
   workflow_call:
@@ -26,10 +30,25 @@ on:
         required: false
         default: ""
         type: string
+      previous_source_sha:
+        description: >-
+          Source SHA production served before the promotion; with
+          expect_source_sha it scopes the refresh to what the release changed
+          (empty: refresh every HTML document family)
+        required: false
+        default: ""
+        type: string
+      content_ranges:
+        description: >-
+          JSON object of synced content ranges, {"<source>": "<before>..<head>"};
+          scopes the refresh to the URL families the changed files render
+        required: false
+        default: ""
+        type: string
   workflow_dispatch:
     inputs:
       reason:
-        description: Why the edge is refreshed
+        description: Why the edge is refreshed (every HTML document family, never /static/ or /images/)
         required: true
         default: manual
         type: string
@@ -53,6 +72,9 @@ jobs:
       DISTRIBUTION_ID: ${{ vars.WEBSITE_EDGE_DISTRIBUTION_ID || 'E1VNMGFFIXBOXX' }}
       REASON: ${{ inputs.reason }}
       EXPECT_SOURCE_SHA: ${{ inputs.expect_source_sha }}
+      PREVIOUS_SOURCE_SHA: ${{ inputs.previous_source_sha }}
+      CONTENT_RANGES: ${{ inputs.content_ranges }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - name: Check the edge purge role is configured
         id: configured
@@ -64,40 +86,85 @@ jobs:
             echo "enabled=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Wait until production serves the promoted source
-        if: steps.configured.outputs.enabled == 'true' && env.EXPECT_SOURCE_SHA != ''
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        if: steps.configured.outputs.enabled == 'true'
+        with:
+          # Release diffs need both production sources; trees only, no blobs.
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: Plan the invalidation paths
+        id: plan
+        if: steps.configured.outputs.enabled == 'true'
         run: |
           set -euo pipefail
+          if [[ -n "${CONTENT_RANGES}" ]]; then
+            plan="$(python3 -m deploy.edge_refresh --content "${CONTENT_RANGES}")"
+          elif [[ -n "${EXPECT_SOURCE_SHA}" && -n "${PREVIOUS_SOURCE_SHA}" ]]; then
+            plan="$(python3 -m deploy.edge_refresh --release "${PREVIOUS_SOURCE_SHA}..${EXPECT_SOURCE_SHA}")"
+          else
+            plan="$(python3 -m deploy.edge_refresh --all-html)"
+          fi
+          jq . <<< "$plan"
+          echo "paths=$(jq -c .paths <<< "$plan")" >> "$GITHUB_OUTPUT"
+          echo "count=$(jq '.paths | length' <<< "$plan")" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Edge refresh plan"
+            echo "- **Reason:** \`${REASON}\`"
+            echo "- **Scope:** $(jq -r .reason <<< "$plan")"
+            echo "- **Paths:** \`$(jq -c .paths <<< "$plan")\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Wait until every production replica serves the promoted source
+        if: steps.configured.outputs.enabled == 'true' && steps.plan.outputs.count != '0' && env.EXPECT_SOURCE_SHA != ''
+        run: |
+          set -euo pipefail
+          # A rolling deploy keeps old replicas for a while; an invalidation
+          # before the last one drains would let it put old HTML back at the
+          # edge.  Ask until 12 answers in a row report the promoted source.
+          streak=0
           for attempt in $(seq 1 60); do
             live="$(curl --fail --silent --max-time 10 https://datatalks.club/health/ready \
               | jq -r '.source_sha // ""' || true)"
             if [[ -n "$live" && "$EXPECT_SOURCE_SHA" == "$live"* ]]; then
-              echo "Production serves ${live}"
-              exit 0
+              streak=$((streak + 1))
+              if (( streak >= 12 )); then
+                echo "Production served ${live} on ${streak} answers in a row"
+                exit 0
+              fi
+              sleep 2
+            else
+              streak=0
+              sleep 10
             fi
-            sleep 10
           done
-          echo "::warning::Production did not report ${EXPECT_SOURCE_SHA} within 10 minutes; invalidating anyway"
+          echo "::warning::Production did not settle on ${EXPECT_SOURCE_SHA} within the wait; invalidating anyway"
 
       - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
-        if: steps.configured.outputs.enabled == 'true'
+        if: steps.configured.outputs.enabled == 'true' && steps.plan.outputs.count != '0'
         with:
           role-to-assume: ${{ vars.WEBSITE_EDGE_PURGE_ROLE_ARN }}
           aws-region: us-east-1
           role-session-name: website-edge-refresh-${{ github.run_id }}
 
-      - name: Invalidate every edge object
-        if: steps.configured.outputs.enabled == 'true'
+      - name: Invalidate the planned edge paths
+        if: steps.configured.outputs.enabled == 'true' && steps.plan.outputs.count != '0'
+        env:
+          PATHS: ${{ steps.plan.outputs.paths }}
         run: |
           set -euo pipefail
+          batch="$(jq -c --arg ref "edge-refresh-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            '{Paths: {Quantity: length, Items: .}, CallerReference: $ref}' <<< "$PATHS")"
           invalidation="$(aws cloudfront create-invalidation \
             --distribution-id "$DISTRIBUTION_ID" \
-            --paths '/*' \
-            --query 'Invalidation.{Id:Id,Status:Status,CreateTime:CreateTime}' \
+            --invalidation-batch "$batch" \
+            --query 'Invalidation.{Id:Id,Status:Status,CreateTime:CreateTime,Paths:InvalidationBatch.Paths.Items}' \
             --output json)"
           echo "$invalidation"
           {
-            echo "### Edge refresh"
-            echo "- **Reason:** \`${REASON}\`"
             echo "- **Invalidation:** \`$(jq -r .Id <<< "$invalidation")\` ($(jq -r .Status <<< "$invalidation"))"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Report that nothing needed a refresh
+        if: steps.configured.outputs.enabled == 'true' && steps.plan.outputs.count == '0'
+        run: echo "- **Invalidation:** none (nothing public changed)" >> "$GITHUB_STEP_SUMMARY"

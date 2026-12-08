@@ -74,6 +74,7 @@ jobs:
     outputs:
       status: ${{ steps.promote.outputs.status }}
       source_sha: ${{ steps.promote.outputs.source_sha }}
+      previous_source_sha: ${{ steps.before.outputs.source_sha }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -84,6 +85,18 @@ jobs:
           COOLIFY_URL: ${{ secrets.COOLIFY_URL }}
           COOLIFY_TOKEN: ${{ secrets.COOLIFY_TOKEN }}
         run: python3 -m deploy.coolify_token check
+
+      # The edge refresh after promotion compares this source with the promoted
+      # one and only refreshes HTML when the release changed what pages are made
+      # of (deploy/edge_refresh.py, intake 29d35506).  Empty means unknown, and
+      # the refresh then covers every HTML document family.
+      - name: Record the source production serves before promotion
+        id: before
+        run: |
+          live="$(curl --fail --silent --max-time 10 https://datatalks.club/health/ready \
+            | jq -r '.source_sha // ""' || true)"
+          echo "Production serves ${live:-an unknown source} before promotion"
+          echo "source_sha=${live}" >> "$GITHUB_OUTPUT"
 
       - name: Promote exact certified GHCR digest to Coolify production
         id: promote
@@ -145,8 +158,9 @@ jobs:
             --require-email \
             --failed-job "promote-prod"
 
-  # A promoted release can change any public page; refresh the edge copy once
-  # production serves it (intake 62054647).
+  # Refresh the edge copy of public HTML once production serves the promoted
+  # release, only if the release changed templates, static asset inputs, the
+  # lock, settings or the image build (intakes 62054647, 29d35506).
   edge-refresh:
     name: Refresh Edge After Promotion
     needs: promote
@@ -158,3 +172,4 @@ jobs:
     with:
       reason: promote-${{ needs.promote.outputs.source_sha }}
       expect_source_sha: ${{ needs.promote.outputs.source_sha }}
+      previous_source_sha: ${{ needs.promote.outputs.previous_source_sha }}

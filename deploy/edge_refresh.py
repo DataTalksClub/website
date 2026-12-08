@@ -1,0 +1,376 @@
+"""Which CloudFront paths an edge refresh invalidates (intake 29d35506).
+
+``.github/workflows/edge-refresh.yml`` runs after every production promotion
+and after every content sync.  It used to invalidate ``/*``: about 25 times a
+day the whole datatalks.club edge was thrown away, every public page became a
+cold origin miss again, and anonymous origin p95 jumped after each deploy
+(527 ms against 186-294 ms before, 8 Dec 2026).
+
+This module narrows the refresh to what can have changed:
+
+* **Never** ``/*``, ``/static/*`` or ``/images/*``.  Static file names carry a
+  content hash and image variants carry a digest (``/images/_w/<w>/<digest>/``),
+  so a changed file is a new URL and an existing URL never changes.
+* **Promotion**: compare the source production served before the promotion
+  with the promoted source.  Only a change to what anonymous HTML is made of —
+  templates and template tags, the static asset inputs that decide hashed
+  names, the dependency lock (shared templates and Django's static pipeline),
+  settings and the image build — refreshes the HTML document families.  A
+  release that changes only Python behaviour, tests, CI or docs refreshes
+  nothing: its pages still reference the same hashed assets, and the edge picks
+  up any changed bytes when the page's origin ``s-maxage`` (300-600 s) runs out.
+* **Content sync**: compare the content repository's last synced commit with
+  the synced head and refresh only the URL families those files render
+  (articles -> ``/blog*``, FAQ questions -> ``/faq/*`` and so on).
+
+Anything the module cannot classify (no previous source, a failed diff, an
+unknown content file) refreshes every HTML document family: that is still a
+small fixed list of paths, never ``/*``.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import PurePosixPath
+
+#: Every public HTML document family the CloudFront function
+#: (aws-infra main/edge-live/website-cache.js ``isPublicPath``) lets into the
+#: shared anonymous partition.  Private-partition requests are never cached,
+#: so nothing else can hold a stale shared HTML copy.  ``*`` is a prefix
+#: wildcard and costs one invalidation path.  The top-level ``/<page>.html``
+#: permanent redirects are code-owned and are not refreshed (600 s at the edge).
+HOME_PATH = "/"
+EDITORIAL_PATHS = (
+    "/about",
+    "/impressum",
+    "/newsletter",
+    "/privacy",
+    "/slack",
+    "/sponsors",
+    "/terms",
+)
+BLOG_PATHS = ("/blog*",)
+BOOK_PATHS = ("/books*",)
+PODCAST_PATHS = ("/podcast*",)
+PEOPLE_PATHS = ("/people*",)
+ACADEMY_PATHS = ("/academy/*",)
+FAQ_PATHS = ("/faq/*",)
+HTML_DOCUMENT_PATHS: tuple[str, ...] = (
+    HOME_PATH,
+    *EDITORIAL_PATHS,
+    *ACADEMY_PATHS,
+    *BLOG_PATHS,
+    *BOOK_PATHS,
+    "/courses*",
+    "/docs/*",
+    "/events*",
+    *FAQ_PATHS,
+    *PEOPLE_PATHS,
+    *PODCAST_PATHS,
+    "/wiki*",
+)
+
+#: Path prefixes an invalidation must never touch: hashed release assets and
+#: digest-addressed image variants.  A wildcard whose prefix covers one of
+#: them (``/*``, ``/s*``, ``/static*``) is refused as well.
+FORBIDDEN_PREFIXES = ("/static/", "/images/")
+
+
+class EdgeRefreshError(ValueError):
+    """An invalidation path that would drop hashed assets or the whole edge."""
+
+
+def validate_paths(paths: Iterable[str]) -> list[str]:
+    """Return ``paths`` sorted and de-duplicated, refusing anything too broad."""
+
+    unique = sorted(set(paths))
+    for path in unique:
+        if not path.startswith("/"):
+            raise EdgeRefreshError(f"invalidation path must start with '/': {path!r}")
+        if "*" in path[:-1]:
+            raise EdgeRefreshError(f"'*' is only allowed at the end of a path: {path!r}")
+        wildcard_prefix = path[:-1] if path.endswith("*") else None
+        if path.startswith(FORBIDDEN_PREFIXES) or (
+            wildcard_prefix is not None
+            and any(prefix.startswith(wildcard_prefix) for prefix in FORBIDDEN_PREFIXES)
+        ):
+            raise EdgeRefreshError(f"refusing to invalidate {path!r}: hashed or whole-edge path")
+    return unique
+
+
+# ---------------------------------------------------------------------------
+# Production promotion
+# ---------------------------------------------------------------------------
+
+#: Exact files whose change can alter anonymous HTML markup or hashed asset
+#: names without touching a template or static directory.
+_RELEASE_HTML_FILES = frozenset(
+    {
+        "Dockerfile",  # collectstatic runs in the image build
+        "uv.lock",  # Django, WhiteNoise and the shared community-base templates
+        "core/staticfiles.py",  # hashed-name post-processing (CSS minification)
+    }
+)
+#: Directory prefixes with the same effect.
+_RELEASE_HTML_PREFIXES = (
+    "assets/",
+    "content/docs_assets/",
+    "content/faq_assets/",
+    "core/root_static/",
+    "website/settings/",
+)
+#: Directory names, at any depth, holding templates, template tags or static
+#: asset sources.  Mail templates never reach a page.
+_RELEASE_HTML_SEGMENTS = frozenset({"static", "templates", "templatetags"})
+_RELEASE_IGNORED_PREFIXES = ("email_templates/", "playwright_tests/", "e2e/", "tests_ci/")
+
+
+def _is_test_path(parts: Sequence[str]) -> bool:
+    name = parts[-1]
+    return (
+        "tests" in parts[:-1]
+        or "test_support" in parts[:-1]
+        or name.startswith("test_")
+        or name == "conftest.py"
+    )
+
+
+def release_file_changes_html(path: str) -> bool:
+    """Whether a changed source file can change anonymous HTML or hashed asset names."""
+
+    if path.startswith(_RELEASE_IGNORED_PREFIXES):
+        return False
+    parts = PurePosixPath(path).parts
+    if not parts or _is_test_path(parts):
+        return False
+    if path in _RELEASE_HTML_FILES or path.startswith(_RELEASE_HTML_PREFIXES):
+        return True
+    if _RELEASE_HTML_SEGMENTS.intersection(parts[:-1]):
+        return True
+    # A top-level template directory such as course_platform_templates/.
+    if parts[0].endswith("_templates") and len(parts) > 1:
+        return True
+    return path.endswith(".html")
+
+
+@dataclass(frozen=True)
+class RefreshPlan:
+    paths: list[str]
+    reason: str
+    matched: list[str] = field(default_factory=list)
+
+    def as_json(self) -> str:
+        return json.dumps(
+            {"paths": self.paths, "reason": self.reason, "matched": self.matched[:20]},
+            sort_keys=True,
+        )
+
+
+def plan_release(changed_files: Sequence[str] | None) -> RefreshPlan:
+    """Refresh plan for a promotion that changed ``changed_files`` (``None``: unknown)."""
+
+    if changed_files is None:
+        return RefreshPlan(
+            validate_paths(HTML_DOCUMENT_PATHS), "previous production source unknown"
+        )
+    matched = sorted(path for path in changed_files if release_file_changes_html(path))
+    if not matched:
+        return RefreshPlan(
+            [],
+            f"release changes no template, static input, lock or settings file "
+            f"({len(changed_files)} files changed); hashed assets are unchanged and "
+            f"pages refresh on their origin s-maxage",
+        )
+    return RefreshPlan(
+        validate_paths(HTML_DOCUMENT_PATHS),
+        f"release changes {len(matched)} template/static/build files",
+        matched,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Content sync
+# ---------------------------------------------------------------------------
+
+#: Repository files that are never rendered (CI, tooling, docs for authors).
+_CONTENT_IGNORED_PREFIXES = (
+    ".agents/",
+    ".claude/",
+    ".github/",
+    "faq_automation/",
+    "migration/",
+    "scripts/",
+    "tests/",
+)
+_CONTENT_IGNORED_FILES = frozenset(
+    {
+        ".env.example",
+        ".gitattributes",
+        ".gitignore",
+        ".python-version",
+        "Makefile",
+        "pyproject.toml",
+        "uv.lock",
+    }
+)
+
+#: dtc-content (DataTalksClub/content): top-level entry -> URL families it renders.
+#: Articles, episodes and books also appear on the home page and on their
+#: authors' and guests' people pages.  ``images/`` needs nothing: a page that
+#: shows a new or changed image changes its own file, and the image variant URL
+#: carries the file digest.
+_DTC_CONTENT_MAP: dict[str, tuple[str, ...]] = {
+    "articles": (*BLOG_PATHS, HOME_PATH, *PEOPLE_PATHS),
+    "podcasts": (*PODCAST_PATHS, HOME_PATH, *PEOPLE_PATHS),
+    "podcast-platforms.yaml": PODCAST_PATHS,
+    "books": (*BOOK_PATHS, HOME_PATH, *PEOPLE_PATHS),
+    "academy": ACADEMY_PATHS,
+    "newsletter.yaml": ("/newsletter",),
+    "slack.yaml": ("/slack",),
+    "images": (),
+}
+#: dtc-faq (DataTalksClub/faq): questions and their name-addressed images
+#: (``/faq/images/<course>/<name>``) render only under /faq/.
+_DTC_FAQ_MAP: dict[str, tuple[str, ...]] = {
+    "_questions": FAQ_PATHS,
+    "images": FAQ_PATHS,
+    "assets": FAQ_PATHS,
+}
+#: dtc-main-site (the old datatalksclub.github.io): people profiles show up on
+#: people, podcast, article, book, course and event pages alike, so any
+#: rendered change there refreshes every HTML family.
+_CONTENT_MAPS: dict[str, dict[str, tuple[str, ...]]] = {
+    "dtc-content": _DTC_CONTENT_MAP,
+    "dtc-faq": _DTC_FAQ_MAP,
+    "dtc-main-site": {},
+}
+
+
+def _content_file_paths(source: str, path: str) -> tuple[str, ...]:
+    if path in _CONTENT_IGNORED_FILES or path.startswith(_CONTENT_IGNORED_PREFIXES):
+        return ()
+    parts = PurePosixPath(path).parts
+    if len(parts) == 1 and path.endswith(".md"):
+        return ()  # README.md, AGENTS.md, CONTRIBUTING.md
+    mapping = _CONTENT_MAPS.get(source, {})
+    return mapping.get(parts[0], HTML_DOCUMENT_PATHS)
+
+
+def plan_content(changes: Mapping[str, Sequence[str] | None]) -> RefreshPlan:
+    """Refresh plan for content syncs: ``{source: changed files or None if unknown}``."""
+
+    paths: set[str] = set()
+    reasons = []
+    for source, files in sorted(changes.items()):
+        if files is None:
+            paths.update(HTML_DOCUMENT_PATHS)
+            reasons.append(f"{source}: changed files unknown")
+            continue
+        source_paths: set[str] = set()
+        for path in files:
+            source_paths.update(_content_file_paths(source, path))
+        paths.update(source_paths)
+        reasons.append(f"{source}: {len(files)} files -> {len(source_paths)} paths")
+    return RefreshPlan(validate_paths(paths), "; ".join(reasons) or "no content changes")
+
+
+# ---------------------------------------------------------------------------
+# Changed-file discovery
+# ---------------------------------------------------------------------------
+
+
+def _run(command: Sequence[str]) -> str:
+    return subprocess.run(command, check=True, capture_output=True, text=True).stdout
+
+
+def git_changed_files(base: str, head: str) -> list[str] | None:
+    """Files that differ between two commits of this checkout; ``None`` when unknown."""
+
+    if not base or not head:
+        return None
+    try:
+        output = _run(["git", "diff", "--name-only", "--no-renames", base, head, "--"])
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return [line for line in output.splitlines() if line]
+
+
+def github_changed_files(repository: str, base: str, head: str) -> list[str] | None:
+    """Files that differ between two commits of a GitHub repository, either direction."""
+
+    if not base or not head or base == "null":
+        return None
+    if base == head:
+        return []
+    files: set[str] = set()
+    # A three-dot compare lists only the head side of the merge base; asking
+    # both ways covers a force-push or a rollback of the content repository.
+    for left, right in ((base, head), (head, base)):
+        try:
+            output = _run(
+                [
+                    "gh",
+                    "api",
+                    "--paginate",
+                    f"repos/{repository}/compare/{left}...{right}?per_page=100",
+                    "--jq",
+                    ".files[]?.filename",
+                ]
+            )
+        except (OSError, subprocess.CalledProcessError):
+            return None
+        files.update(line for line in output.splitlines() if line)
+    return sorted(files)
+
+
+#: Content source -> GitHub repository (content-sync.yml matrix).
+CONTENT_REPOSITORIES = {
+    "dtc-content": "DataTalksClub/content",
+    "dtc-faq": "DataTalksClub/faq",
+    "dtc-main-site": "DataTalksClub/datatalksclub.github.io",
+}
+
+
+def _parse_range(value: str) -> tuple[str, str]:
+    base, sep, head = value.partition("..")
+    return (base, head) if sep else ("", value)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("--all-html", action="store_true", help="refresh every HTML family")
+    group.add_argument("--release", metavar="BASE..HEAD", help="promotion source range")
+    group.add_argument(
+        "--content",
+        metavar="JSON",
+        help='content sync ranges, e.g. {"dtc-faq": "<synced>..<head>"}',
+    )
+    args = parser.parse_args(argv)
+
+    if args.all_html:
+        plan = RefreshPlan(validate_paths(HTML_DOCUMENT_PATHS), "manual: every HTML family")
+    elif args.release is not None:
+        base, head = _parse_range(args.release)
+        plan = plan_release(git_changed_files(base, head))
+    else:
+        ranges = json.loads(args.content or "{}")
+        changes: dict[str, Sequence[str] | None] = {}
+        for source, value in ranges.items():
+            if not value:
+                continue  # this source did not sync in the run
+            base, head = _parse_range(str(value))
+            repository = CONTENT_REPOSITORIES.get(source)
+            changes[source] = github_changed_files(repository, base, head) if repository else None
+        plan = plan_content(changes)
+    sys.stdout.write(plan.as_json() + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

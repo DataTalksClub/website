@@ -508,6 +508,8 @@ def newsletter(request: HttpRequest) -> HttpResponse:
     return render(request, "core/newsletter.html", context, status=result.http_status)
 
 
+RELEASE_ASSET_MISS_CACHE_CONTROL = "no-store"
+
 _FAST_404_PLAIN_PREFIXES = (
     "/.well-known/",
     "/.git/",
@@ -568,7 +570,16 @@ def page_not_found(request: HttpRequest, exception: Exception | None = None) -> 
         response = HttpResponse(
             "Not found.\n", status=404, content_type="text/plain; charset=utf-8"
         )
-        response["Cache-Control"] = PUBLIC_SHORT_CACHE_CONTROL
+        # A missing hashed release asset is usually a new release's file asked
+        # of a replica that still runs the previous image during a rolling
+        # deploy.  The edge must not keep that miss: the next request reaches
+        # an updated replica.  The narrow edge refresh never invalidates
+        # /static/, so nothing would clear a cached miss (intake 29d35506).
+        response["Cache-Control"] = (
+            RELEASE_ASSET_MISS_CACHE_CONTROL
+            if lowered.startswith(settings.STATIC_URL.lower())
+            else PUBLIC_SHORT_CACHE_CONTROL
+        )
         return response
 
     try:

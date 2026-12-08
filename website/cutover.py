@@ -59,7 +59,8 @@ _STALE_WHILE_REVALIDATE_SECONDS = 300
 # page is still an edge hit and the next reader gets the refreshed copy.
 # s-maxage + this window stays within the CloudFront cache policy's max TTL
 # (3600 s, aws-infra main/edge-live/website-cache.tf); deploys and content
-# syncs also invalidate the edge (.github/workflows/edge-refresh.yml).
+# syncs that change a page refresh its edge family (.github/workflows/edge-refresh.yml,
+# deploy/edge_refresh.py; never /* or hashed assets, intake 29d35506).
 _EDGE_RETENTION_SECONDS = 3600
 # Views whose anonymous bytes hold no live registration state or other
 # time-critical content: the page cache's count-free views plus the reviewed

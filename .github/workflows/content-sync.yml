@@ -57,6 +57,9 @@ jobs:
       synced_dtc_content: ${{ steps.sync.outputs.synced_dtc_content }}
       synced_dtc_main_site: ${{ steps.sync.outputs.synced_dtc_main_site }}
       synced_dtc_faq: ${{ steps.sync.outputs.synced_dtc_faq }}
+      range_dtc_content: ${{ steps.sync.outputs.range_dtc_content }}
+      range_dtc_main_site: ${{ steps.sync.outputs.range_dtc_main_site }}
+      range_dtc_faq: ${{ steps.sync.outputs.range_dtc_faq }}
     env:
       ENDPOINT: https://datatalks.club/api/content-sync/ci/
       AUDIENCE: https://datatalks.club/api/content-sync/ci/
@@ -134,6 +137,8 @@ jobs:
                 jq . <<< "$current"
                 echo "Synchronised ${CONTENT_REPOSITORY}@$(jq -r .commit <<< "$latest")"
                 echo "synced_${SOURCE//-/_}=true" >> "$GITHUB_OUTPUT"
+                # What changed since the previous sync scopes the edge refresh.
+                echo "range_${SOURCE//-/_}=${synced}..$(jq -r '.commit // ""' <<< "$latest")" >> "$GITHUB_OUTPUT"
                 exit 0
                 ;;
               skipped)
@@ -160,7 +165,8 @@ jobs:
           exit 1
 
   # A completed sync changed published content; refresh the edge copy of the
-  # public pages (intake 62054647).  Runs once even when several sources synced.
+  # URL families the changed files render (intakes 62054647, 29d35506).  Runs
+  # once even when several sources synced.
   edge-refresh:
     name: Refresh Edge After Content Sync
     needs: sync
@@ -172,3 +178,9 @@ jobs:
     uses: ./.github/workflows/edge-refresh.yml
     with:
       reason: content-sync
+      # Sources that did not sync stay empty and are skipped.
+      content_ranges: >-
+        ${{ format('{{"dtc-content":"{0}","dtc-main-site":"{1}","dtc-faq":"{2}"}}',
+        needs.sync.outputs.range_dtc_content,
+        needs.sync.outputs.range_dtc_main_site,
+        needs.sync.outputs.range_dtc_faq) }}

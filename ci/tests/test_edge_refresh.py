@@ -1,0 +1,229 @@
+"""The edge refresh never empties the whole CloudFront edge (intake 29d35506).
+
+``deploy/edge_refresh.py`` plans the invalidation paths for
+``.github/workflows/edge-refresh.yml``.  These tests pin that a promotion or a
+content sync never invalidates ``/*``, hashed ``/static/`` files or digest
+``/images/`` variants; that a release refreshes HTML only when it changes what
+pages are made of; and that a content sync refreshes only the URL families its
+files render.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+from deploy import edge_refresh
+from deploy.edge_refresh import (
+    HTML_DOCUMENT_PATHS,
+    EdgeRefreshError,
+    plan_content,
+    plan_release,
+    release_file_changes_html,
+    validate_paths,
+)
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def workflow(name: str) -> dict[str, Any]:
+    return yaml.load(
+        (ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8"),
+        Loader=yaml.BaseLoader,
+    )
+
+
+def test_html_document_paths_never_cover_hashed_assets_or_the_whole_edge() -> None:
+    assert validate_paths(HTML_DOCUMENT_PATHS) == sorted(HTML_DOCUMENT_PATHS)
+    for path in HTML_DOCUMENT_PATHS:
+        prefix = path.rstrip("*")
+        assert not "/static/".startswith(prefix) or not path.endswith("*")
+        assert not "/images/".startswith(prefix) or not path.endswith("*")
+    # CloudFront bills per path beyond 1000 a month; keep the full set small.
+    assert len(HTML_DOCUMENT_PATHS) <= 20
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/*",
+        "/s*",
+        "/st*",
+        "/static*",
+        "/static/*",
+        "/static/core/site.0123.css",
+        "/i*",
+        "/images/*",
+        "/images/_w/96/abc/x.webp",
+        "courses",
+        "/c*s",
+    ],
+)
+def test_validate_refuses_whole_edge_hashed_and_malformed_paths(path: str) -> None:
+    with pytest.raises(EdgeRefreshError):
+        validate_paths([path])
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        "templates/core/tour.html",
+        "courses/templates/projects/site_gallery.html",
+        "course_platform_templates/base.html",
+        "core/templatetags/site_shell.py",
+        "core/static/core/css/design-system.css",
+        "academy/static/academy/app.js",
+        "assets/fonts/inter.woff2",
+        "content/faq_assets/logo.png",
+        "core/root_static/robots.txt",
+        "core/staticfiles.py",
+        "uv.lock",
+        "Dockerfile",
+        "website/settings/base.py",
+    ],
+)
+def test_template_static_lock_settings_and_build_changes_refresh_html(changed: str) -> None:
+    assert release_file_changes_html(changed)
+    plan = plan_release(["courses/views/course.py", changed])
+    assert plan.paths == sorted(HTML_DOCUMENT_PATHS)
+    assert plan.matched == [changed]
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        "courses/views/course.py",
+        "core/page_cache.py",
+        "accounts/hashers.py",
+        "courses/tests/test_course.py",
+        "core/tests/templates/fixture.html",
+        "playwright_tests/test_home.py",
+        "email_templates/welcome.html",
+        ".github/workflows/edge-refresh.yml",
+        "deploy/edge_refresh.py",
+        "_docs/runbooks/data-ingest.md",
+        "pyproject.toml",
+        "conftest.py",
+    ],
+)
+def test_python_ci_test_and_doc_changes_refresh_nothing(changed: str) -> None:
+    assert not release_file_changes_html(changed)
+    plan = plan_release([changed])
+    assert plan.paths == []
+
+
+def test_unknown_previous_source_refreshes_html_families_only() -> None:
+    plan = plan_release(None)
+    assert plan.paths == sorted(HTML_DOCUMENT_PATHS)
+    assert "/*" not in plan.paths
+
+
+def test_content_sync_refreshes_only_the_families_its_files_render() -> None:
+    plan = plan_content({"dtc-faq": ["_questions/de-zoomcamp/general/001_q.md", "README.md"]})
+    assert plan.paths == ["/faq/*"]
+
+    plan = plan_content(
+        {"dtc-content": ["articles/2025/25-04-28-x.md", "images/x.png", ".github/workflows/a.yml"]}
+    )
+    assert plan.paths == ["/", "/blog*", "/people*"]
+
+    plan = plan_content({"dtc-content": ["newsletter.yaml"]})
+    assert plan.paths == ["/newsletter"]
+
+    # Images only: the variant URL carries the digest and pages change their own file.
+    assert plan_content({"dtc-content": ["images/new.png"]}).paths == []
+    assert plan_content({"dtc-faq": []}).paths == []
+
+
+def test_unknown_content_changes_fall_back_to_html_families_not_the_whole_edge() -> None:
+    for changes in (
+        {"dtc-content": ["brand-new-dir/page.md"]},
+        {"dtc-content": None},
+        {"dtc-main-site": ["_people/alexeygrigorev.md"]},
+    ):
+        assert plan_content(changes).paths == sorted(HTML_DOCUMENT_PATHS)
+
+
+def test_release_diff_reads_this_checkout(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[list[str]] = []
+
+    def fake_run(command: list[str]) -> str:
+        calls.append(list(command))
+        return "templates/core/tour.html\ncore/views.py\n"
+
+    monkeypatch.setattr(edge_refresh, "_run", fake_run)
+    assert edge_refresh.git_changed_files("a" * 40, "b" * 40) == [
+        "templates/core/tour.html",
+        "core/views.py",
+    ]
+    assert calls[0][:3] == ["git", "diff", "--name-only"]
+    assert edge_refresh.git_changed_files("", "b" * 40) is None
+
+    def failing_run(command: list[str]) -> str:
+        raise subprocess.CalledProcessError(128, command)
+
+    monkeypatch.setattr(edge_refresh, "_run", failing_run)
+    assert edge_refresh.git_changed_files("a" * 40, "b" * 40) is None
+
+
+def test_content_compare_asks_both_directions(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+
+    def fake_run(command: list[str]) -> str:
+        calls.append(command[3])
+        return "articles/a.md\n" if len(calls) == 1 else "podcasts/b.md\n"
+
+    monkeypatch.setattr(edge_refresh, "_run", fake_run)
+    files = edge_refresh.github_changed_files("DataTalksClub/content", "aaa", "bbb")
+    assert files == ["articles/a.md", "podcasts/b.md"]
+    assert calls == [
+        "repos/DataTalksClub/content/compare/aaa...bbb?per_page=100",
+        "repos/DataTalksClub/content/compare/bbb...aaa?per_page=100",
+    ]
+    assert edge_refresh.github_changed_files("DataTalksClub/content", "null", "bbb") is None
+    assert edge_refresh.github_changed_files("DataTalksClub/content", "bbb", "bbb") == []
+
+
+def test_cli_skips_sources_that_did_not_sync(capsys: pytest.CaptureFixture[str]) -> None:
+    assert edge_refresh.main(["--content", json.dumps({"dtc-content": "", "dtc-faq": ""})]) == 0
+    assert json.loads(capsys.readouterr().out)["paths"] == []
+    assert edge_refresh.main(["--all-html"]) == 0
+    assert json.loads(capsys.readouterr().out)["paths"] == sorted(HTML_DOCUMENT_PATHS)
+
+
+def test_edge_refresh_workflow_invalidates_only_the_planned_paths() -> None:
+    text = (ROOT / ".github" / "workflows" / "edge-refresh.yml").read_text(encoding="utf-8")
+    assert "--paths '/*'" not in text
+    steps = workflow("edge-refresh.yml")["jobs"]["invalidate"]["steps"]
+    by_name = {step.get("name", step.get("uses", "")): step for step in steps}
+    plan = by_name["Plan the invalidation paths"]["run"]
+    assert "python3 -m deploy.edge_refresh --content" in plan
+    assert "python3 -m deploy.edge_refresh --release" in plan
+    invalidate = by_name["Invalidate the planned edge paths"]
+    assert "steps.plan.outputs.count != '0'" in invalidate["if"]
+    assert "--invalidation-batch" in invalidate["run"]
+    assert invalidate["env"]["PATHS"] == "${{ steps.plan.outputs.paths }}"
+
+
+def test_callers_pass_the_ranges_that_scope_the_refresh() -> None:
+    promote = workflow("deploy-coolify-prod.yml")["jobs"]
+    assert promote["promote"]["outputs"]["previous_source_sha"] == (
+        "${{ steps.before.outputs.source_sha }}"
+    )
+    step_ids = [step.get("id") for step in promote["promote"]["steps"]]
+    assert step_ids.index("before") < step_ids.index("promote")
+    assert promote["edge-refresh"]["with"]["previous_source_sha"] == (
+        "${{ needs.promote.outputs.previous_source_sha }}"
+    )
+
+    sync = workflow("content-sync.yml")["jobs"]
+    for source in ("dtc_content", "dtc_main_site", "dtc_faq"):
+        assert f"range_{source}" in sync["sync"]["outputs"]
+        assert (
+            f"needs.sync.outputs.range_{source}" in sync["edge-refresh"]["with"]["content_ranges"]
+        )
