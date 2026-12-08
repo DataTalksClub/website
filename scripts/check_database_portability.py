@@ -124,6 +124,11 @@ BACKEND_PATTERN_EXCEPTIONS: dict[Path, frozenset[str]] = {
     # it becomes, as courses/registration_confirmation.py does. PostgreSQL
     # locks the row; SQLite serializes the transaction at database level.
     Path("courses/services/registration_flow.py"): frozenset({"select_for_update"}),
+    # Email-as-verification-identity (intake 196ce58e) locks one row per
+    # address so two registrations, or a registration and a confirm click,
+    # never both mail. PostgreSQL locks the row; SQLite serializes the
+    # transaction at database level.
+    Path("courses/services/email_verification.py"): frozenset({"select_for_update"}),
     # The CMP registration-referral reconciler inspects the columns of the
     # SQLite CMP export it reads with ``PRAGMA table_info``; that source file
     # is SQLite by contract, and the Django connection is never touched.

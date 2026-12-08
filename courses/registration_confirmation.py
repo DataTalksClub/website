@@ -191,11 +191,7 @@ def _confirm_seen(model_class, registration, token, now):
         registration.email_confirmed = True
         registration.email_confirmation_confirmed_at = now
         invalidate_ttl_caches_for_model(model_class)
-        if not _after_confirm(registration, now):
-            # No follow-up job to carry the public-count mark.
-            from core.page_cache import note_model_write
-
-            note_model_write(model_class)
+        _after_confirm(registration, now)
     return True
 
 
@@ -233,16 +229,15 @@ def _after_confirm(registration, now):
     used to run here as well -- a dozen sequential primary statements and two
     extra after-commit transactions (intake 8fe34533) -- and now run in the
     ``courses.registration_confirmed`` job, written in this transaction so a
-    crash after commit cannot lose them.
+    crash after commit cannot lose them.  The job also confirms the address
+    itself and every other registration waiting on it (intake 196ce58e), so
+    every first click writes one.
     """
 
     from courses.services.cross_sell import cascade_confirmation
 
-    cascaded = cascade_confirmation(registration, now=now)
-    if registration.user_id or registration.accepted_newsletter or cascaded:
-        queue_confirmed_followups(registration)
-        return True
-    return False
+    cascade_confirmation(registration, now=now)
+    queue_confirmed_followups(registration)
 
 
 # -- confirmation follow-ups (intake 8fe34533) ---------------------------------
@@ -280,18 +275,22 @@ def queue_confirmed_followups(registration):
 def run_confirmed_followups(registration_id):
     """The job half of a confirm click; safe to run again.
 
-    Seats the confirmed signup (and the one-click registrations this click
-    cascaded, recognised by the same confirmation time) in its cohort's
+    Confirms the address, and with it every other registration and sign-up
+    still waiting on it (intake 196ce58e, each confirmed one gets this job
+    too).  Seats the confirmed signup (and the one-click registrations this
+    click cascaded, recognised by the same confirmation time) in its cohort's
     events, confirms the newsletter box ticked on the registration, queues
     the contacts push the submit-time push skipped, and marks public counts
     changed for the anonymous page cache.  Every step is idempotent: the
-    signup-event and contacts jobs are keyed per stage, the newsletter
-    consent is recorded only while the account has none, and the count mark
-    is a timestamp.
+    address is confirmed once and a confirmed registration is never
+    cascaded again, the signup-event and contacts jobs are keyed per stage,
+    the newsletter consent is recorded only while the account has none, and
+    the count mark is a timestamp.
     """
 
     from core.page_cache import note_model_write
     from courses.models.cohort import CourseRegistration
+    from courses.services import email_verification
     from courses.services.registration_flow import confirm_registration_newsletter
     from event_registrants.signup_events import (
         queue_signup_events,
@@ -304,8 +303,14 @@ def run_confirmed_followups(registration_id):
         )
         if registration is None or not registration.email_confirmed:
             return "skipped"
-        note_model_write(CourseRegistration)
         confirmed_at = registration.email_confirmation_confirmed_at
+        email_verification.confirm_address(
+            registration.email_normalized,
+            method=email_verification.EmailVerification.Method.REGISTRATION_LINK,
+            now=confirmed_at,
+            exclude_registration_id=registration.pk,
+        )
+        note_model_write(CourseRegistration)
         cascaded_ids = []
         if confirmed_at is not None:
             cascaded_ids = list(
@@ -458,8 +463,11 @@ def queue_confirmation_send(registration):
 
 def _send_confirmation_now(registration):
     from course_management.package_mail import send_registration_confirmation_mail
+    from courses.services.email_verification import note_request_sent
 
     send_registration_confirmation_mail(registration)
+    # A fresh link is out: registrations in the next day wait on it.
+    note_request_sent(registration.email_normalized)
 
 
 def run_confirmation_send(registration_id, generation):

@@ -6,6 +6,8 @@ class CoursesConfig(AppConfig):
     name = "courses"
 
     def ready(self):
+        from allauth.account.signals import email_confirmed
+
         from courses import (  # noqa: F401
             announcement_jobs,
             genmedia_approval,
@@ -13,4 +15,9 @@ class CoursesConfig(AppConfig):
             registration_digest_jobs,
             registration_jobs,
             scoring_jobs,
+        )
+        from courses.services.email_verification import on_account_email_confirmed
+
+        email_confirmed.connect(
+            on_account_email_confirmed, dispatch_uid="courses.email_verification.account_link"
         )

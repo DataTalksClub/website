@@ -167,6 +167,32 @@ absence of the tag.
   which removes `verify-assumed`. One function answers "what state is this
   recipient in" for site-sent mail, from the Relay tag and those events.
 
+### Course registration: confirm an address once (intake 196ce58e)
+
+Owner, 2026-12-08: "if they register for several courses, we ask them to
+confirm their email only once; after the email is confirmed we don't ask
+again." Course registration keys verification on the normalized address,
+recorded in `courses.EmailVerification` (one row per address; the row is
+also the per-address lock):
+
+- First contact with an unconfirmed address sends one confirmation request.
+  Another registration for the same address within a day sends nothing and
+  waits on that email (an explicit resend still sends one).
+- A click on any of those links (or on the allauth account confirmation
+  link) confirms the address and every registration and new-visitor sign-up
+  still waiting on it, with the usual side effects: event seats, the ticked
+  newsletter box, the contacts push, and "you're registered" for a sign-up.
+- A confirmed address registers confirmed at once, with "you're registered"
+  instead of a confirmation email. A signed-in member's ticked box counts as
+  consent (the address was proven by an earlier click). An anonymous submit
+  for a confirmed address is not consent: its box is dropped, an existing
+  profile is only filled where blank, and nobody is signed in.
+- Seeded from the evidence above: a registration confirmed after the CMP
+  backfill window, not a Mailchimp/historical import (`mc-*`), and not
+  confirmed in the same second it was created without a confirmation email
+  (the old allauth-flag shortcut); plus completed new-visitor sign-ups.
+  allauth `EmailAddress.verified` alone never counts.
+
 ## Prompt surfaces
 
 ### On the website (signed-in, address not confirmed)

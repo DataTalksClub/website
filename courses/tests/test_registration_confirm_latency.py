@@ -139,7 +139,9 @@ class ConfirmLinkLatencyTests(SignupEventsBase):
                     callback()
             note.assert_called_with(CourseRegistration)
 
-    def test_confirm_without_followups_marks_counts_inline(self):
+    def test_confirm_without_account_or_newsletter_still_confirms_the_address_in_the_job(self):
+        # Intake 196ce58e: every first click writes the follow-up intent, which
+        # confirms the address; the job carries the count mark as before.
         _account, registration = self.pending_member_registration()
         CourseRegistration.objects.filter(pk=registration.pk).update(
             user=None, accepted_newsletter=False
@@ -148,8 +150,11 @@ class ConfirmLinkLatencyTests(SignupEventsBase):
             with self.captureOnCommitCallbacks(execute=True):
                 response = self.client.get(self.confirm_url(registration))
         self.assertContains(response, "Your email is confirmed")
-        note.assert_called_once_with(CourseRegistration)
-        self.assertFalse(JobIntent.objects.filter(handler=CONFIRMED_FOLLOWUPS_HANDLER).exists())
+        note.assert_called_with(CourseRegistration)
+        self.assertEqual(JobIntent.objects.filter(handler=CONFIRMED_FOLLOWUPS_HANDLER).count(), 1)
+        from courses.services.email_verification import is_confirmed
+
+        self.assertTrue(is_confirmed(registration.email_normalized))
 
     def test_registration_save_receivers_are_only_the_global_caches(self):
         """``_confirm_seen`` replaces ``save()``'s ``post_save`` by hand.

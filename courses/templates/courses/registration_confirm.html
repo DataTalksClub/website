@@ -41,6 +41,12 @@
                 Thank you for confirming your email.
               {% endif %}
             </p>
+            {% if outcome == "confirmed" %}
+              <p class="registration-note" data-confirms-every-course>
+                This also confirms any other course you signed up for with this address,
+                and you won't be asked to confirm it again.
+              </p>
+            {% endif %}
             {% if invite_page_url %}
               <p class="registration-note" data-confirm-invite>
                 Bring a friend: <a href="{{ invite_page_url }}">get your personal invite link</a>, see the rewards and the invite leaderboard.
