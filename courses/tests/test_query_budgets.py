@@ -304,3 +304,95 @@ class WarmRenderQueryBudgetTests(TestCase):
                 + "; ".join(q["sql"][:120] for q in warm_queries),
             )
             self.assertIn('<meta property="og:image"', warm.content.decode())
+
+
+def _clear_process_local_ttl_caches() -> None:
+    """Forget every per-process TTL cache, keeping the shared (Redis) ones.
+
+    That is what another Gunicorn worker -- or this one after its local TTLs
+    lapsed -- sees: the shared entries a previous render stored, nothing else.
+    """
+
+    from core.ttl_cache import MonotonicTTLCache, _registered_caches
+
+    for registered in list(_registered_caches):
+        if isinstance(registered, MonotonicTTLCache):
+            registered.clear()
+
+
+class FamilyPageSharedCacheTests(WarmRenderQueryBudgetTests):
+    """``/courses/<slug>`` reuses viewer-independent reads across workers (intake 894c9572)."""
+
+    def _other_worker_queries(self, url: str) -> list[dict]:
+        self.assertEqual(self.client.get(url).status_code, 200)
+        _clear_process_local_ttl_caches()
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        return queries.captured_queries
+
+    @staticmethod
+    def _tables(queries: list[dict]) -> list[str]:
+        import re
+
+        return [
+            match.group(1) if (match := re.search(r'FROM "([a-z0-9_]+)"', q["sql"])) else ""
+            for q in queries
+        ]
+
+    def test_other_worker_anon_render_reads_family_data_from_shared_cache(self) -> None:
+        url = reverse("course_family", args=[self.family.slug])
+        tables = self._tables(self._other_worker_queries(url))
+        for table in (
+            "courses_course_family",
+            "courses_course",
+            "courses_project",
+            "courses_projectsubmission",
+            "courses_projectrepoenrichment",
+            "courses_enrollment",
+            "courses_testimonial",
+        ):
+            self.assertNotIn(table, tables, tables)
+
+    def test_other_worker_signed_in_render_reads_only_viewer_rows(self) -> None:
+        self.client.force_login(self.student)
+        url = reverse("course_family", args=[self.family.slug])
+        queries = self._other_worker_queries(url)
+        tables = self._tables(queries)
+        for table in ("courses_course_family", "courses_course", "courses_project"):
+            self.assertNotIn(table, tables, tables)
+        # The viewer's own project submissions are still read per request.
+        self.assertEqual(tables.count("courses_projectsubmission"), 1, tables)
+        # Cross-sell reuses the page's one load of the active campaigns.
+        active_campaign_loads = [
+            q
+            for q in queries
+            if 'FROM "courses_registrationcampaign"' in q["sql"]
+            and '"courses_registrationcampaign"."is_active"' in q["sql"]
+        ]
+        self.assertEqual(len(active_campaign_loads), 1, tables)
+
+    def test_family_writes_show_on_the_next_render_from_any_worker(self) -> None:
+        url = reverse("course_family", args=[self.family.slug])
+        self.assertEqual(self.client.get(url).status_code, 200)
+        Project.objects.create(
+            course=self.latest_cohort,
+            slug="fresh-capstone",
+            title="Fresh Capstone Project",
+            submission_due_date=timezone.now() + timedelta(days=30),
+            peer_review_due_date=timezone.now() + timedelta(days=37),
+        )
+        self.family.title = "Renamed Budget Zoomcamp"
+        self.family.save(update_fields=["title"])
+        _clear_process_local_ttl_caches()
+        response = self.client.get(url)
+        self.assertContains(response, "Fresh Capstone Project")
+        self.assertContains(response, "Renamed Budget Zoomcamp")
+
+    def test_hidden_family_is_404_after_cached_render(self) -> None:
+        url = reverse("course_family", args=[self.family.slug])
+        self.assertEqual(self.client.get(url).status_code, 200)
+        self.family.visible = False
+        self.family.save(update_fields=["visible"])
+        _clear_process_local_ttl_caches()
+        self.assertNotEqual(self.client.get(url).status_code, 200)

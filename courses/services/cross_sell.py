@@ -165,6 +165,13 @@ def _savepoint_scope() -> tuple[str, ...]:
 
 
 def _active_campaign_candidates() -> list[RegistrationCampaign]:
+    from core.request_cache import current_memo
+    from courses.services.registration_campaigns import _all_active_campaigns
+
+    if current_memo() is not None:
+        # Inside a request the page has already loaded every active campaign
+        # (same filter and joins); reuse that list instead of a second query.
+        return sorted(_all_active_campaigns(), key=lambda campaign: campaign.slug)
     return _CROSS_SELL_CANDIDATES_CACHE.get_or_compute(
         _savepoint_scope(),
         lambda: list(

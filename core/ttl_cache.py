@@ -1,18 +1,42 @@
-"""Thread-safe per-process monotonic TTL cache with model-write invalidation."""
+"""TTL caches with model-write invalidation.
+
+``MonotonicTTLCache`` lives in one process.  ``SharedTTLCache`` lives in
+``CACHES["default"]`` (Redis in production), so every Gunicorn worker on both
+rolling replicas reads the one entry the first of them computed; a model write
+invalidates it for all of them at once.
+"""
 
 from __future__ import annotations
 
+import hashlib
 import threading
+import uuid
 from collections.abc import Callable, Hashable
 from time import monotonic as _monotonic
-from typing import Any
+from typing import Any, Protocol
 
 from django.db.models import Model
 
 DEFAULT_TTL_SECONDS = 5.0
 
+
+class _InvalidatableCache(Protocol):
+    def clear(self) -> None: ...
+
+    def matches_model(self, sender: type[Model]) -> bool: ...
+
+    def invalidate_for_write(self) -> None: ...
+
+
 _registry_lock = threading.Lock()
-_registered_caches: list[MonotonicTTLCache[Any, Any]] = []
+_registered_caches: list[_InvalidatableCache] = []
+
+
+def _matches_model(sender: type[Model], labels: frozenset[str], apps: frozenset[str]) -> bool:
+    meta = getattr(sender, "_meta", None)
+    if meta is None:
+        return False
+    return meta.label_lower in labels or meta.app_label in apps
 
 
 class MonotonicTTLCache[K: Hashable, V]:
@@ -58,13 +82,92 @@ class MonotonicTTLCache[K: Hashable, V]:
             self._entries.clear()
 
     def matches_model(self, sender: type[Model]) -> bool:
-        meta = getattr(sender, "_meta", None)
-        if meta is None:
-            return False
-        return (
-            meta.label_lower in self.invalidated_by_labels
-            or meta.app_label in self.invalidated_by_apps
-        )
+        return _matches_model(sender, self.invalidated_by_labels, self.invalidated_by_apps)
+
+    def invalidate_for_write(self) -> None:
+        self.clear()
+
+
+#: Generation keys outlive any entry; a lost generation only costs one miss.
+_SHARED_GENERATION_TIMEOUT = 7 * 24 * 3600
+
+
+def _shared_code_version() -> str:
+    """Entries hold pickled model rows, so each deployed build keeps its own."""
+
+    from django.conf import settings
+
+    return str(getattr(settings, "SOURCE_SHA", "") or getattr(settings, "VERSION", "") or "dev")[
+        :12
+    ]
+
+
+class SharedTTLCache[K: Hashable, V]:
+    """Cross-process TTL cache in ``CACHES["default"]`` with write invalidation.
+
+    One read is one ``get_many`` of the cache's generation and the entry; an
+    entry stored under an older generation is a miss.  A write to a model in
+    ``invalidated_by_labels`` replaces the generation immediately and again
+    when its transaction commits, so a reader that recomputed from
+    pre-commit rows in between cannot leave a stale entry behind.  The backend
+    fails open (``core.cache_backends``): a Redis outage is a miss, never an
+    error.  Values must pickle; every read returns a fresh copy, so callers may
+    decorate the rows they get back.
+    """
+
+    def __init__(
+        self,
+        name: str,
+        *,
+        ttl_seconds: float,
+        invalidated_by_labels: frozenset[str] = frozenset(),
+        invalidated_by_apps: frozenset[str] = frozenset(),
+    ) -> None:
+        self.name = name
+        self.ttl_seconds = ttl_seconds
+        self.invalidated_by_labels = invalidated_by_labels
+        self.invalidated_by_apps = invalidated_by_apps
+        with _registry_lock:
+            _registered_caches.append(self)
+
+    @staticmethod
+    def _backend() -> Any:
+        from django.core.cache import caches
+
+        return caches["default"]
+
+    def _generation_key(self) -> str:
+        return f"sttl:{self.name}:generation"
+
+    def _entry_key(self, key: K) -> str:
+        digest = hashlib.sha256(repr(key).encode()).hexdigest()[:32]
+        return f"sttl:{self.name}:{_shared_code_version()}:{digest}"
+
+    def get_or_compute(self, key: K, compute: Callable[[], V]) -> V:
+        backend = self._backend()
+        generation_key = self._generation_key()
+        entry_key = self._entry_key(key)
+        found = backend.get_many([generation_key, entry_key])
+        generation = found.get(generation_key) or ""
+        entry = found.get(entry_key)
+        if isinstance(entry, tuple) and len(entry) == 3 and entry[0] == generation:
+            if entry[1] == repr(key):
+                return entry[2]  # type: ignore[no-any-return]
+        value = compute()
+        backend.set(entry_key, (generation, repr(key), value), self.ttl_seconds)
+        return value
+
+    def clear(self) -> None:
+        self._backend().set(self._generation_key(), uuid.uuid4().hex, _SHARED_GENERATION_TIMEOUT)
+
+    def matches_model(self, sender: type[Model]) -> bool:
+        return _matches_model(sender, self.invalidated_by_labels, self.invalidated_by_apps)
+
+    def invalidate_for_write(self) -> None:
+        from django.db import transaction
+
+        self.clear()
+        transaction.on_commit(self.clear)
 
 
 def invalidate_ttl_caches_for_model(sender: type[Model]) -> bool:
@@ -78,13 +181,13 @@ def invalidate_ttl_caches_for_model(sender: type[Model]) -> bool:
     matched = False
     for cache in caches:
         if cache.matches_model(sender):
-            cache.clear()
+            cache.invalidate_for_write()
             matched = True
     return matched
 
 
 def clear_all_ttl_caches() -> None:
-    """Clear all registered per-process TTL caches (used between tests)."""
+    """Clear all registered TTL caches, shared ones included (used between tests)."""
 
     with _registry_lock:
         caches = tuple(_registered_caches)

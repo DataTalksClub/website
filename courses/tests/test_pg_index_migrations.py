@@ -17,7 +17,7 @@ from django.test import SimpleTestCase, TestCase
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
-from core.migration_operations import AddIndexConcurrently
+from core.migration_operations import AddIndexConcurrently, RemoveIndexConcurrently
 from courses.models import Cohort, Course, Enrollment
 
 _SQL_TABLE_RE = re.compile(r'(?:FROM|JOIN)\s+"?([a-zA-Z0-9_]+)"?', re.IGNORECASE)
@@ -56,11 +56,39 @@ class AddIndexConcurrentlyOperationTests(SimpleTestCase):
         op.database_backwards("courses", schema_editor, state, state)
         schema_editor.remove_index.assert_called_once_with(Enrollment, index, concurrently=True)
 
+    def test_remove_index_uses_concurrently_on_postgresql_and_rejects_atomic_block(self) -> None:
+        from django.db.migrations.state import ModelState, ProjectState
+
+        index = models.Index(fields=["course"], name="test_concurrent_drop_idx")
+        op = RemoveIndexConcurrently(model_name="enrollment", name="test_concurrent_drop_idx")
+        self.assertFalse(op.atomic)
+
+        model_state = ModelState.from_model(Enrollment)
+        model_state.options["indexes"] = [index]
+        project_state = ProjectState()
+        project_state.add_model(model_state)
+        state = MagicMock()
+        state.apps.get_model.return_value = Enrollment
+        state.models = project_state.models
+
+        fake_conn = SimpleNamespace(vendor="postgresql", alias="default", in_atomic_block=True)
+        schema_editor = MagicMock(connection=fake_conn)
+        with self.assertRaises(NotSupportedError):
+            op.database_forwards("courses", schema_editor, state, state)
+
+        fake_conn.in_atomic_block = False
+        op.database_forwards("courses", schema_editor, state, state)
+        schema_editor.remove_index.assert_called_once_with(Enrollment, index, concurrently=True)
+
+        op.database_backwards("courses", schema_editor, state, state)
+        schema_editor.add_index.assert_called_once_with(Enrollment, index, concurrently=True)
+
     def test_all_new_index_migrations_are_non_atomic_and_concurrent(self) -> None:
         migration_modules = (
             "courses.migrations.0054_concurrent_perf_indexes",
             "event_registrants.migrations.0012_eventregistrantidentity_norm_email_idx",
             "content.migrations.0010_synceddocument_source_updated_idx",
+            "event_registrants.migrations.0017_eventregistration_index_cleanup",
         )
         for mod_path in migration_modules:
             with self.subTest(migration=mod_path):
@@ -69,7 +97,10 @@ class AddIndexConcurrentlyOperationTests(SimpleTestCase):
                 self.assertFalse(migration_cls.atomic)
                 self.assertTrue(migration_cls.operations)
                 for op in migration_cls.operations:
-                    self.assertIsInstance(op, (AddIndexConcurrently, migrations.RenameIndex))
+                    self.assertIsInstance(
+                        op,
+                        (AddIndexConcurrently, RemoveIndexConcurrently, migrations.RenameIndex),
+                    )
 
 
 class PerformanceIndexesPresentTests(TestCase):
@@ -87,6 +118,24 @@ class PerformanceIndexesPresentTests(TestCase):
                     constraints = connection.introspection.get_constraints(cursor, table)
                     self.assertIn(index_name, constraints)
                     self.assertTrue(constraints[index_name]["index"])
+
+    def test_event_registration_indexes_have_no_duplicate_identity_index(self) -> None:
+        with connection.cursor() as cursor:
+            constraints = connection.introspection.get_constraints(
+                cursor, "event_registrants_eventregistration"
+            )
+        self.assertNotIn("event_registrants_reg_identity", constraints)
+        identity_indexes = [
+            name
+            for name, info in constraints.items()
+            if info["index"] and info["columns"] == ["identity_id"]
+        ]
+        self.assertEqual(len(identity_indexes), 1, identity_indexes)
+        self.assertEqual(constraints["evt_reg_updated_at_idx"]["columns"], ["updated_at"])
+        self.assertEqual(
+            constraints["evt_reg_evt_prov_status_idx"]["columns"],
+            ["event_id", "provider", "status"],
+        )
 
 
 class CourseAndLeaderboardQueryBudgetTests(TestCase):
