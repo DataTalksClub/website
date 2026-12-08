@@ -3,7 +3,7 @@ from dataclasses import dataclass
 
 from django.core.cache import cache
 from django.core.paginator import Paginator
-from django.db.models import Prefetch, Value
+from django.db.models import Value
 from django.db.models.functions import Coalesce
 
 from courses.models.cohort import Enrollment
@@ -19,6 +19,16 @@ LEADERBOARD_PAGE_SIZE = 100
 # already use elsewhere for "same shape, different meaning") rather than
 # growing an unbounded, decreasingly distinguishable set of colors.
 PROJECT_STAR_COLOR_COUNT = 4
+
+# How long a built leaderboard stays cached.  Freshness does not come from
+# this TTL: every write that changes what the leaderboard draws invalidates
+# the entry explicitly (``courses.leaderboard.update_leaderboard`` after
+# scoring, the leaderboard visibility toggle and the enrollment form, and
+# homework/project saves via ``courses.leaderboard``'s signals), and a
+# learner missing from the cached list rebuilds it on their own visit.  The
+# TTL is only the backstop for a missed invalidation; at one hour most
+# cohorts' first visit of the hour paid a full rebuild.
+LEADERBOARD_CACHE_TTL_SECONDS = 24 * 60 * 60
 
 
 @dataclass(frozen=True)
@@ -82,17 +92,28 @@ def current_student_leaderboard_enrollment(course, user):
     return CurrentLeaderboardStudent(enrollment=None, enrollment_id=None)
 
 
-def completed_project_submissions_prefetch():
+def passed_project_rows(course):
+    """Every passed, scored project submission of this cohort's leaderboard.
+
+    One narrow row per submission -- (enrollment id, project id, title,
+    slug) -- in the order the leaderboard draws a learner's stars (project
+    id).  Only passed submissions of completed projects that were not a
+    volunteer-only review are read: those are the only ones the leaderboard
+    shows, so the rest never leave the database.
+    """
     submissions = ProjectSubmission.objects.filter(
+        enrollment__course=course,
+        enrollment__display_on_leaderboard=True,
         project__state=ProjectState.COMPLETED.value,
         volunteer_review_only=False,
+        passed=True,
     )
-    submissions = submissions.select_related("project")
-    submissions = submissions.order_by("project__id")
-    return Prefetch(
-        "projectsubmission_set",
-        queryset=submissions,
-        to_attr="completed_project_submissions",
+    submissions = submissions.order_by("project_id", "id")
+    return submissions.values_list(
+        "enrollment_id",
+        "project_id",
+        "project__title",
+        "project__slug",
     )
 
 
@@ -134,52 +155,66 @@ def project_star_class(position):
     return f"leaderboard-passed-{color_number}"
 
 
-def serialize_leaderboard_enrollment(enrollment, project_positions_by_id):
-    passed_projects = []
-    completed_submissions = enrollment.completed_project_submissions
-    for submission in completed_submissions:
-        if not submission.passed:
-            continue
-        position = project_positions_by_id.get(submission.project_id)
+def passed_projects_by_enrollment(course, project_positions_by_id):
+    passed_by_enrollment = {}
+    for enrollment_id, project_id, title, slug in passed_project_rows(course):
+        position = project_positions_by_id.get(project_id)
         star_class = project_star_class(position) if position else ""
         passed_project = {
-            "title": submission.project.title,
-            "slug": submission.project.slug,
+            "title": title,
+            "slug": slug,
             "position": position,
             "star_class": star_class,
         }
-        passed_projects.append(passed_project)
-
-    return {
-        "id": enrollment.id,
-        "display_name": enrollment.display_name,
-        "total_score": enrollment.total_score,
-        "position_on_leaderboard": enrollment.position_on_leaderboard,
-        "passed_projects": passed_projects,
-    }
+        passed_by_enrollment.setdefault(enrollment_id, []).append(passed_project)
+    return passed_by_enrollment
 
 
-def build_leaderboard_data(course, cache_key):
-    logger.info(f"Cache miss for leaderboard of course {course.slug}")
+def leaderboard_enrollment_rows(course):
+    """The cohort's visible learners in leaderboard order, four columns each.
+
+    Ranked learners first by position, then everyone not yet ranked, ties by
+    id.  Only the columns the leaderboard draws are read: a cohort has
+    thousands of learners, and loading whole ``Enrollment`` rows (and the
+    joined account rows nothing here reads) made every cache miss cost a
+    second or more on the production link.
+    """
     enrollments = Enrollment.objects.filter(
         course=course,
         display_on_leaderboard=True,
     )
-    enrollments = enrollments.select_related("student")
-    completed_submissions = completed_project_submissions_prefetch()
-    enrollments = enrollments.prefetch_related(completed_submissions)
     unranked_position = Value(999999)
     leaderboard_position = Coalesce(
         "position_on_leaderboard",
         unranked_position,
     )
     enrollments = enrollments.order_by(leaderboard_position, "id")
+    return enrollments.values_list(
+        "id",
+        "display_name",
+        "total_score",
+        "position_on_leaderboard",
+    )
+
+
+def build_leaderboard_data(course, cache_key):
+    logger.info(f"Cache miss for leaderboard of course {course.slug}")
     project_positions_by_id = project_positions(course)
+    passed_by_enrollment = passed_projects_by_enrollment(
+        course,
+        project_positions_by_id,
+    )
     enrollments_data = []
-    for enrollment in enrollments:
-        enrollment_data = serialize_leaderboard_enrollment(enrollment, project_positions_by_id)
+    for enrollment_id, display_name, total_score, position in leaderboard_enrollment_rows(course):
+        enrollment_data = {
+            "id": enrollment_id,
+            "display_name": display_name,
+            "total_score": total_score,
+            "position_on_leaderboard": position,
+            "passed_projects": passed_by_enrollment.get(enrollment_id, []),
+        }
         enrollments_data.append(enrollment_data)
-    cache.set(cache_key, enrollments_data, 3600)
+    cache.set(cache_key, enrollments_data, LEADERBOARD_CACHE_TTL_SECONDS)
     return enrollments_data
 
 

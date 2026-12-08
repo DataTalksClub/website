@@ -2,7 +2,8 @@
 
 ``courses/_course_hero.html``, ``courses/_course_sections.html``,
 ``courses/_registration_panel.html`` (the frame: callout plus one state include)
-and ``courses/_registration_styles.html``.  No monospace in them: pills are the
+and the ``course-registration`` feature sheet
+(``core/static/core/css/course-registration.css``).  No monospace in them: pills are the
 plain ``.chip`` and schedule dates a plain ``dd``.
 """
 
@@ -16,6 +17,9 @@ from courses.models import RegistrationCampaign
 from courses.tests.registration_campaign_base import RegistrationCampaignBase
 
 TEMPLATES = Path(__file__).resolve().parents[1] / "templates" / "courses"
+REGISTRATION_SHEET = (
+    Path(__file__).resolve().parents[2] / "core/static/core/css/course-registration.css"
+)
 PARTIALS = (
     "_course_hero.html",
     "_course_sections.html",
@@ -29,7 +33,7 @@ class CoursePagePartialSourceTests(SimpleTestCase):
         page = (TEMPLATES / "register.html").read_text()
 
         for include in (
-            '{% include "courses/_registration_styles.html" %}',
+            '{% design_system_css "course-registration" %}',
             '{% include "courses/_course_hero.html" with hero=course_hero',
             '{% include "courses/_course_sections.html"',
             '{% include "courses/_registration_panel.html" %}',
@@ -60,12 +64,9 @@ class CoursePagePartialSourceTests(SimpleTestCase):
         # Restored from d0f47067 (dropped by merge 1898de07): both the panel/about
         # grid items and the single-column form must shrink and wrap under WCAG
         # 1.4.12 text spacing on 320px/360px screens.
-        styles = (TEMPLATES / "_registration_styles.html").read_text()
+        styles = REGISTRATION_SHEET.read_text()
         self.assertIn(
-            ".registration-panel > *,\n"
-            "      .registration-form,\n"
-            "      .registration-about {\n"
-            "        min-width: 0;",
+            ".registration-panel > *,\n.registration-form,\n.registration-about {\n  min-width: 0;",
             styles,
         )
         self.assertIn("grid-template-columns: minmax(0, 1fr);", styles)

@@ -26,7 +26,9 @@
     {% block metadata %}
       {% canonical_link canonical_url %}
     {% endblock %}
-    {% design_system_css %}
+    {% block design_system_css %}
+      {% design_system_css %}
+    {% endblock %}
     <style>
       {% include "core/_studio_corner_link_styles.html" %}
       {% block page_styles %}

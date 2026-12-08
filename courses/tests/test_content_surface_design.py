@@ -15,9 +15,7 @@ WRAPPED_PAGES = (
 
 class CourseContentSurfaceDesignTests(SimpleTestCase):
     def test_wrapped_pages_inherit_the_shared_content_surface(self) -> None:
-        parent = (REPOSITORY_ROOT / "templates/core/content_page.html").read_text(
-            encoding="utf-8"
-        )
+        parent = (REPOSITORY_ROOT / "templates/core/content_page.html").read_text(encoding="utf-8")
         self.assertIn('class="band band-cream content-page-header', parent)
         self.assertIn('class="band band-lavender content-page-content', parent)
         self.assertIn('class="shell content-shell"', parent)
@@ -31,7 +29,9 @@ class CourseContentSurfaceDesignTests(SimpleTestCase):
 
     def test_registration_keeps_the_attention_surface_and_posted_form(self) -> None:
         templates = REPOSITORY_ROOT / "courses/templates/courses"
-        styles = (templates / "_registration_styles.html").read_text(encoding="utf-8")
+        styles = (REPOSITORY_ROOT / "core/static/core/css/course-registration.css").read_text(
+            encoding="utf-8"
+        )
         member = (templates / "_registration_state_member.html").read_text(encoding="utf-8")
 
         self.assertIn("background: var(--sand);", styles)
