@@ -355,6 +355,8 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "accounts/signin_phases.py",
     "accounts/session_store.py",
     "accounts/tests/test_signin_phases.py",
+    "accounts/github_oauth.py",
+    "accounts/tests/test_github_oauth.py",
     # Async scoring (intake 66c82804): scoring/notify handlers moved off the
     # request path onto jobs_worker; new integration code.
     "courses/scoring_jobs.py",
