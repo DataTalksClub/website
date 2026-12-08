@@ -17,7 +17,9 @@ GUNICORN_ACCESS_LOG_FORMAT = (
     "db_n=%({dtc.db_n}e)s db_ms=%({dtc.db_ms}e)s "
     "dbp_n=%({dtc.dbp_n}e)s dbp_ms=%({dtc.dbp_ms}e)s "
     "cache_n=%({dtc.cache_n}e)s cache_ms=%({dtc.cache_ms}e)s "
-    "gc_ms=%({dtc.gc_ms}e)s gc2_n=%({dtc.gc2_n}e)s"
+    "gc_ms=%({dtc.gc_ms}e)s gc2_n=%({dtc.gc2_n}e)s "
+    # Template render and outbound HTTP phases (intake 8fe34533).
+    "render_ms=%({dtc.render_ms}e)s ext_n=%({dtc.ext_n}e)s ext_ms=%({dtc.ext_ms}e)s"
 )
 # The format keeps the request path, and Relay's recipient links carry an opaque
 # per-recipient token in the path.  The logger class below redacts that segment,

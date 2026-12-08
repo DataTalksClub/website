@@ -147,17 +147,68 @@ class ConfirmLinkLatencyTests(SignupEventsBase):
             user=None, accepted_newsletter=False
         )
         with patch("core.page_cache.note_model_write") as note:
-            with self.captureOnCommitCallbacks(execute=True):
+            with self.captureOnCommitCallbacks(execute=False) as callbacks:
                 response = self.client.get(self.confirm_url(registration))
-        self.assertContains(response, "Your email is confirmed")
-        note.assert_called_with(CourseRegistration)
+            self.assertContains(response, "Your email is confirmed")
+            note.assert_not_called()
+            intent = JobIntent.objects.get(handler=CONFIRMED_FOLLOWUPS_HANDLER)
+            self.assertEqual(intent.payload, {"registration_id": registration.pk})
+            with self.captureOnCommitCallbacks(execute=True):
+                for callback in callbacks:
+                    callback()
+            note.assert_called_with(CourseRegistration)
         self.assertEqual(JobIntent.objects.filter(handler=CONFIRMED_FOLLOWUPS_HANDLER).count(), 1)
         from courses.services.email_verification import is_confirmed
 
         self.assertTrue(is_confirmed(registration.email_normalized))
 
+    def test_locked_fallback_sends_no_save_signal_and_defers_the_count_mark(self):
+        """A click the standby cannot settle confirms on the locked path.
+
+        Same outcome, enrollment and follow-up job as the fast path, and the
+        same request-thread work: no ``save()`` (whose ``post_save`` queued
+        the count mark after commit on the request thread), TTL caches
+        cleared inline, count mark in the job.
+        """
+
+        account, registration = self.pending_member_registration()
+        token = registration.email_confirmation_token
+        sent = []
+
+        def receiver(sender, **kwargs):
+            sent.append(sender)
+
+        post_save.connect(receiver, sender=CourseRegistration, weak=False)
+        self.addCleanup(post_save.disconnect, receiver, sender=CourseRegistration)
+        with (
+            patch("courses.registration_confirmation._standby_lookup", return_value=None),
+            patch("core.ttl_cache.invalidate_ttl_caches_for_model") as invalidate,
+            patch("core.page_cache.note_model_write") as note,
+        ):
+            with self.captureOnCommitCallbacks(execute=False) as callbacks:
+                response = self.client.get(self.confirm_url(registration))
+            self.assertContains(response, "Your email is confirmed")
+            self.assertEqual(sent, [])
+            invalidate.assert_called_once_with(CourseRegistration)
+            note.assert_not_called()
+            with self.captureOnCommitCallbacks(execute=True):
+                for callback in callbacks:
+                    callback()
+            note.assert_called_with(CourseRegistration)
+        registration.refresh_from_db()
+        account.refresh_from_db()
+        self.assertTrue(registration.email_confirmed)
+        self.assertIsNotNone(registration.email_confirmation_confirmed_at)
+        self.assertTrue(account.newsletter_subscribed)
+        self.assertEqual(self.seat_events(account), {self.kickoff.pk, self.session.pk})
+        self.assertEqual(JobIntent.objects.filter(handler=CONFIRMED_FOLLOWUPS_HANDLER).count(), 1)
+        with patch("courses.registration_confirmation._standby_lookup", return_value=None):
+            self.assertEqual(
+                confirm_registration_by_token(CourseRegistration, token)[1], "already_confirmed"
+            )
+
     def test_registration_save_receivers_are_only_the_global_caches(self):
-        """``_confirm_seen`` replaces ``save()``'s ``post_save`` by hand.
+        """Both confirm paths replace ``save()``'s ``post_save`` by hand.
 
         It clears the TTL caches and leaves the count mark to the job; a new
         receiver for registrations must be added there too.
