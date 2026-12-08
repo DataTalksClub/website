@@ -23,6 +23,14 @@ trip to the primary (intake 5ab8e48c: about half of the signed-in
 ``/courses/<slug>`` renders were pinned this way, p50 ~100 ms of primary SQL
 each).  The standby is usually caught up within a few ms.  A cookie value of
 ``"1"`` (no position known, or a non-PostgreSQL database) pins as before.
+
+A few ``POST`` routes (``DB_REPLICA_UNTIL_WRITE_URL_NAMES``) read from the
+standby until their first write, like a ``GET`` (intake df83d0ef): the
+homework step save reads the session, user, homework, submission and draft
+before its one ``UPDATE``, and each of those reads was a primary round trip
+(p50 ~21 ms, p95 ~90-120 ms).  The same pin check applies, everything inside
+a transaction stays on the primary, and so does every read after the first
+write.
 """
 
 from __future__ import annotations
@@ -37,6 +45,7 @@ from typing import Any
 from django.conf import settings
 from django.db import connections
 from django.http import HttpRequest, HttpResponse
+from django.urls import Resolver404, resolve
 
 READ_YOUR_OWN_WRITES_COOKIE = "_dtc_rw"
 READ_YOUR_OWN_WRITES_PIN_SECONDS = 5
@@ -191,6 +200,19 @@ def _pinned_to_primary(cookie: str | None) -> bool:
     return not replica_has_replayed(cookie.upper().replace("-", "/"))
 
 
+def _reads_replica_until_write(request: HttpRequest) -> bool:
+    """Whether this unsafe request's route reads from the standby until it writes."""
+
+    url_names = getattr(settings, "DB_REPLICA_UNTIL_WRITE_URL_NAMES", ())
+    if not url_names:
+        return False
+    try:
+        match = resolve(request.path_info, getattr(request, "urlconf", None))
+    except Resolver404:
+        return False
+    return match.url_name in url_names
+
+
 class ReadReplicaMiddleware:
     """Enable replica reads for safe requests and pin clients that just wrote to primary."""
 
@@ -202,10 +224,13 @@ class ReadReplicaMiddleware:
             return self.get_response(request)
 
         is_safe = request.method in _SAFE_METHODS
-        # Unsafe requests read the primary anyway; only a safe one pays for
-        # the standby check.
-        pinned = is_safe and _pinned_to_primary(request.COOKIES.get(READ_YOUR_OWN_WRITES_COOKIE))
-        token_use = _use_replica.set(is_safe and not pinned)
+        # Other unsafe requests read the primary anyway; only a request that
+        # may read the standby pays for the standby check.
+        replica_eligible = is_safe or _reads_replica_until_write(request)
+        pinned = replica_eligible and _pinned_to_primary(
+            request.COOKIES.get(READ_YOUR_OWN_WRITES_COOKIE)
+        )
+        token_use = _use_replica.set(replica_eligible and not pinned)
         token_wrote = _wrote_in_request.set(False)
         try:
             with connections["default"].execute_wrapper(_mark_writes):
