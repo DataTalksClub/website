@@ -355,6 +355,7 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     # fewer-round-trip session store and their budgets; new integration code.
     "accounts/signin_phases.py",
     "accounts/session_store.py",
+    "accounts/password_hashing.py",
     "accounts/tests/test_signin_phases.py",
     "accounts/github_oauth.py",
     "accounts/tests/test_github_oauth.py",

@@ -1,7 +1,9 @@
 import secrets
 import uuid
 
+from asgiref.sync import sync_to_async
 from django.conf import settings
+from django.contrib.auth.hashers import check_password
 from django.contrib.auth.models import AbstractUser
 from django.db import models
 from django.db.models.functions import Upper
@@ -125,6 +127,25 @@ class User(AbstractUser):
         # detects a deliberate newsletter change (a plain reload is not one).
         if fields is None or "newsletter_subscribed" in fields:
             self._loaded_newsletter_subscribed = self.newsletter_subscribed
+
+    def check_password(self, raw_password):
+        # Same as Django's, except that a hash upgrade (new hasher or new
+        # Argon2id parameters) re-signs the member's other sessions, which
+        # Django would otherwise log out (accounts.password_hashing).
+        def setter(raw_password):
+            from accounts.password_hashing import restamp_sessions_after_rehash
+
+            previous_session_hash = self.get_session_auth_hash()
+            self.set_password(raw_password)
+            # Password hash upgrades shouldn't be considered password changes.
+            self._password = None
+            self.save(update_fields=["password"])
+            restamp_sessions_after_rehash(self, previous_session_hash)
+
+        return check_password(raw_password, self.password, setter)
+
+    async def acheck_password(self, raw_password):
+        return await sync_to_async(self.check_password)(raw_password)
 
     def save(self, *args, **kwargs):
         # ``normalized_email`` moved to ``accounts_ext.IdentityState``; the

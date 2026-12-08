@@ -21,14 +21,15 @@ from allauth.account.models import EmailAddress
 from allauth.socialaccount.models import SocialAccount, SocialApp
 from allauth.socialaccount.providers.oauth2.client import OAuth2Client
 from django.conf import settings
-from django.contrib.auth.hashers import PBKDF2PasswordHasher
+from django.contrib.auth import HASH_SESSION_KEY, get_user
+from django.contrib.auth.hashers import Argon2PasswordHasher, PBKDF2PasswordHasher
 from django.contrib.sessions.backends.db import SessionStore as StockSessionStore
 from django.contrib.sessions.models import Session
 from django.contrib.sites.models import Site
 from django.core.cache import cache
 from django.db import connection, transaction
 from django.db.backends.base.base import BaseDatabaseWrapper
-from django.test import Client, TestCase, TransactionTestCase, override_settings
+from django.test import Client, RequestFactory, TestCase, TransactionTestCase, override_settings
 
 from accounts.auth import (
     ConsolidatingSocialAccountAdapter,
@@ -37,6 +38,7 @@ from accounts.auth import (
     _provider_uid_conflicts,
 )
 from accounts.models import User, UserSession
+from accounts.password_hashing import OwaspArgon2idPasswordHasher, restamp_sessions_after_rehash
 from accounts.session_store import SessionStore
 from accounts.signals import _map_session_to_user
 from accounts.signin_phases import SignInPhases, _current, _timed_commits, timed
@@ -292,14 +294,26 @@ class UserSessionMappingTests(TransactionTestCase):
 
 
 class PasswordHasherTests(TestCase):
-    def test_argon2id_is_preferred_and_older_hashes_still_verify(self) -> None:
+    def test_argon2id_at_an_owasp_configuration_is_preferred(self) -> None:
+        from argon2 import extract_parameters
+
         from website.settings import base
 
         self.assertEqual(
             base.PASSWORD_HASHERS[0],
-            "django.contrib.auth.hashers.Argon2PasswordHasher",
+            "accounts.password_hashing.OwaspArgon2idPasswordHasher",
         )
         self.assertIn("django.contrib.auth.hashers.PBKDF2PasswordHasher", base.PASSWORD_HASHERS)
+        # Exactly one hasher may own the "argon2" algorithm name.
+        self.assertNotIn("django.contrib.auth.hashers.Argon2PasswordHasher", base.PASSWORD_HASHERS)
+        encoded = OwaspArgon2idPasswordHasher().encode(PASSWORD, "syntheticsalt9faef1b6")
+        self.assertTrue(encoded.startswith("argon2$argon2id$"))
+        params = extract_parameters(encoded.removeprefix("argon2"))
+        # OWASP Password Storage Cheat Sheet: m=7168 (7 MiB), t=5, p=1.
+        self.assertEqual(
+            (params.memory_cost, params.time_cost, params.parallelism),
+            (7168, 5, 1),
+        )
 
     def test_pbkdf2_hash_is_upgraded_to_argon2id_on_successful_login(self) -> None:
         from website.settings import base
@@ -318,8 +332,111 @@ class PasswordHasherTests(TestCase):
             self.assertTrue(user.password.startswith("pbkdf2_sha256$"))
             self.assertTrue(user.check_password(PASSWORD))
             user.refresh_from_db()
-            self.assertTrue(user.password.startswith("argon2$argon2id$"))
+            self.assertIn("$m=7168,t=5,p=1$", user.password)
             self.assertTrue(user.check_password(PASSWORD))
+
+    def test_django_default_argon2_hash_verifies_and_moves_to_owasp_parameters(self) -> None:
+        from website.settings import base
+
+        with override_settings(PASSWORD_HASHERS=base.PASSWORD_HASHERS):
+            user = User.objects.create_user(
+                username="argon-upgrade",
+                email="argon.upgrade@example.invalid",
+            )
+            user.password = Argon2PasswordHasher().encode(PASSWORD, "syntheticsalt9faef1b6")
+            user.save(update_fields=["password"])
+            self.assertIn("$m=102400,t=2,p=8$", user.password)
+
+            self.assertFalse(user.check_password("not-the-password"))
+            user.refresh_from_db()
+            self.assertIn("$m=102400,t=2,p=8$", user.password)
+            self.assertTrue(user.check_password(PASSWORD))
+            user.refresh_from_db()
+            self.assertIn("$m=7168,t=5,p=1$", user.password)
+
+
+@override_settings(
+    PASSWORD_HASHERS=[
+        "accounts.password_hashing.OwaspArgon2idPasswordHasher",
+        "django.contrib.auth.hashers.PBKDF2PasswordHasher",
+    ]
+)
+class PasswordUpgradeKeepsSessionsTests(TestCase):
+    """A hash upgrade at login must not log the member out elsewhere."""
+
+    def setUp(self) -> None:
+        cache.clear()
+        self.user = User.objects.create_user(
+            username="upgrade-sessions",
+            email="upgrade.sessions@example.invalid",
+        )
+        pbkdf2 = PBKDF2PasswordHasher()
+        self.user.password = pbkdf2.encode(PASSWORD, pbkdf2.salt(), iterations=1000)
+        self.user.save(update_fields=["password"])
+        EmailAddress.objects.create(
+            user=self.user, email=self.user.email, verified=True, primary=True
+        )
+
+    def _signed_in_browser(self) -> Client:
+        browser = Client()
+        browser.force_login(self.user)
+        self.assertEqual(self._whoami(browser), self.user.pk)
+        return browser
+
+    @staticmethod
+    def _whoami(browser: Client) -> int | None:
+        # Django's own session check, exactly as a request would run it.
+        request = RequestFactory().get("/")
+        request.session = SessionStore(
+            session_key=browser.cookies[settings.SESSION_COOKIE_NAME].value
+        )
+        return get_user(request).pk
+
+    def test_other_browser_stays_signed_in_after_upgrade_on_login(self) -> None:
+        other = self._signed_in_browser()
+        foreign = User.objects.create_user(
+            username="upgrade-bystander", email="upgrade.bystander@example.invalid"
+        )
+        bystander = Client()
+        bystander.force_login(foreign)
+
+        response = Client().post(
+            "/accounts/login/",
+            {"login": self.user.email, "password": PASSWORD},
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.user.refresh_from_db()
+        self.assertIn("$m=7168,t=5,p=1$", self.user.password)
+        self.assertEqual(self._whoami(other), self.user.pk)
+        self.assertEqual(self._whoami(bystander), foreign.pk)
+
+    def test_real_password_change_still_signs_other_browsers_out(self) -> None:
+        other = self._signed_in_browser()
+        self.user.set_password("a-different-synthetic-password")
+        self.user.save(update_fields=["password"])
+        self.assertIsNone(self._whoami(other))
+
+    def test_wrong_password_rehashes_nothing(self) -> None:
+        other = self._signed_in_browser()
+        before = self.user.password
+        Client().post("/accounts/login/", {"login": self.user.email, "password": "wrong-synthetic"})
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.password, before)
+        self.assertEqual(self._whoami(other), self.user.pk)
+
+    def test_restamp_skips_sessions_signed_with_another_hash(self) -> None:
+        browser = self._signed_in_browser()
+        key = browser.session.session_key
+        stale = SessionStore(session_key=key)
+        stale[HASH_SESSION_KEY] = "not-the-current-hash"
+        stale.save()
+        previous = self.user.get_session_auth_hash()
+        self.user.set_password(PASSWORD)
+        self.user.save(update_fields=["password"])
+
+        self.assertEqual(restamp_sessions_after_rehash(self.user, previous), 0)
+        self.assertEqual(SessionStore(session_key=key)[HASH_SESSION_KEY], "not-the-current-hash")
 
 
 class SignInPhaseLogTests(TestCase):

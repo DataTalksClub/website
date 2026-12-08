@@ -375,12 +375,14 @@ ACCOUNT_USER_DISPLAY = "accounts.auth.user_display"
 # top, because the default cache is process-local.  Behind a reverse proxy
 # the client IP comes from X-Forwarded-For only when the proxy count is set.
 ALLAUTH_TRUSTED_PROXY_COUNT = int(os.getenv("ALLAUTH_TRUSTED_PROXY_COUNT", "0"))
-# Argon2id (Django's recommended hasher; memory-hard, 100 MiB / t=2 / p=8 by
-# default) replaces PBKDF2-SHA256 at 1.2M iterations, which spent ~450 ms of
-# CPU on every password login (intake 9faef1b6).  Existing PBKDF2 hashes keep
-# verifying and are rehashed to Argon2id on the member's next successful login.
+# Argon2id at the fastest of OWASP's equal-strength configurations on the
+# production CPU: m=7 MiB, t=5, p=1, ~31 ms per verify in the web container
+# (accounts/password_hashing.py has the measurements; intake 9faef1b6).
+# PBKDF2 hashes, and Argon2 hashes made with Django's default 100 MiB/t=2/p=8
+# (~278 ms), keep verifying and are rehashed on the next successful login,
+# without logging the member out of other browsers.
 PASSWORD_HASHERS = [
-    "django.contrib.auth.hashers.Argon2PasswordHasher",
+    "accounts.password_hashing.OwaspArgon2idPasswordHasher",
     "django.contrib.auth.hashers.PBKDF2PasswordHasher",
     "django.contrib.auth.hashers.PBKDF2SHA1PasswordHasher",
     "django.contrib.auth.hashers.BCryptSHA256PasswordHasher",

@@ -411,6 +411,7 @@ module = [
     "courses.tests.test_course_family_warmup",
     "accounts.signin_phases",
     "accounts.session_store",
+    "accounts.password_hashing",
     "accounts.tests.test_signin_phases",
     "accounts.github_oauth",
     "accounts.tests.test_github_oauth",
