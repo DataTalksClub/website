@@ -336,6 +336,9 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     # Application status visibility (intake 73dffed9): view tests for the
     # pending/approved/rejected/enrolled states; new integration code.
     "courses/tests/test_application_status_visibility.py",
+    # Course registration POST latency (intake 488a5ac3): MX cache/bound and
+    # warm member + visitor query budgets; new integration code.
+    "courses/tests/test_registration_post_latency.py",
     # Async scoring (intake 66c82804): scoring/notify handlers moved off the
     # request path onto jobs_worker; new integration code.
     "courses/scoring_jobs.py",
