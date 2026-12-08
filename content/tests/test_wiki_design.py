@@ -229,6 +229,12 @@ class WikiHubTests(TestCase):
             enabled=False
         )
         EngineContentSource.objects.filter(slug=catalogue.WIKI_SOURCE_SLUG).update(is_enabled=False)
+        # ``QuerySet.update()`` sends no save/delete signals, so the TTL and
+        # stamp-keyed caches still hold the enabled state; drop them so this
+        # read (and the next test) sees the empty corpus.
+        from test_support.cache_clearing import clear_all_read_caches
+
+        clear_all_read_caches()
 
         response = self.client.get(reverse("wiki-home"))
 

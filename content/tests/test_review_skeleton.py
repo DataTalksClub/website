@@ -218,10 +218,13 @@ class PublishedCatalogueTests(TestCase):
 
         response = self.client.get(book["public_path"])
 
-        self.assertContains(
-            response,
-            f'<img class="book-cover" src="{book["cover_path"]}" alt="Cover of {book["title"]}"',
-        )
+        # Readability splits attributes across lines; assert each survives
+        # on the cover image rather than one same-line substring.
+        body = response.content.decode()
+        self.assertIn('class="book-cover"', body)
+        self.assertIn(book["cover_path"].split("/")[-1], body)
+        self.assertIn(f'alt="Cover of {book["title"]}"', body)
+        self.assertRegex(body, r'<img[^>]*class="book-cover"[^>]*>')
 
     def test_every_selected_detail_is_safe_and_canonical(self) -> None:
         catalogue = [

@@ -6,9 +6,9 @@
 * event 416 Watch recording 2ZOnA19sDpM -> UukjwSIAnpw (S1E1 "Roles in a data team")
 
 Usage (run inside the prod web container, after a verified pg_dump + S3 copy):
-    python scripts/prod/fix_event_episode_links.py            # dry run
-    python scripts/prod/fix_event_episode_links.py --apply --state /tmp/ee1c.json
-    python scripts/prod/fix_event_episode_links.py --rollback --state /tmp/ee1c.json
+    python scripts/prod/import_event_episode_link_fixes.py            # dry run
+    python scripts/prod/import_event_episode_link_fixes.py --apply --state /tmp/ee1c.json
+    python scripts/prod/import_event_episode_link_fixes.py --rollback --state /tmp/ee1c.json
 
 ``--apply`` stores the previous ``tags``/``materials`` per event in the state
 file; ``--rollback`` restores exactly those values.
@@ -25,6 +25,11 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
+
+# One-time batch fix, not a recurring sync: it reconciles three existing event
+# rows against reviewed values and writes nothing where it finds no match.
+SYNC_MODEL = "one-time"
+BOOTSTRAPS_EMPTY_DATABASE = False
 
 BATCH_ID = "ee1c137d-event-episode-links"
 TAG_FIXES = {394: ("dtc-episode:4", "dtc-episode:5"), 369: ("dtc-episode:8", "dtc-episode:7")}

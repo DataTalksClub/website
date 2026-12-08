@@ -40,7 +40,9 @@
     <img
       class="person-chip-portrait"
       src="{{ portrait.src }}"
-      {% if portrait.srcset %}srcset="{{ portrait.srcset }}" sizes="{{ portrait.sizes }}"{% endif %}
+      {% if portrait.srcset %}
+        srcset="{{ portrait.srcset }}" sizes="{{ portrait.sizes }}"
+      {% endif %}
       alt=""
       data-initials="{{ person.initials }}"
       width="96"

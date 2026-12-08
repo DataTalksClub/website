@@ -253,6 +253,40 @@ class IsolatedDiscoverRunner(DiscoverRunner):
             self._network_guard = None
             raise
 
+    def run_suite(self, suite: Any, **kwargs: Any) -> Any:
+        """Run the suite with per-test read-cache isolation.
+
+        ``manage.py test`` does not run pytest fixtures, so without this a
+        test that writes rows directly (``update()``, ``delete()``, disabling
+        a source) leaves its stamp/TTL/lru entries for the next test (see
+        ``test_support/cache_clearing.py``). Clearing in the result's
+        ``startTest``/``stopTest`` covers every ``TestCase`` even when a test
+        class overrides ``setUp`` without ``super()``.
+        """
+
+        from test_support.cache_clearing import clear_all_read_caches
+
+        runner_kwargs = self.get_test_runner_kwargs()
+        base_result_class = runner_kwargs.pop("resultclass", None)
+        if base_result_class is None:
+            import unittest
+
+            base_result_class = unittest.TextTestResult
+
+        class CacheClearingResult(base_result_class):  # type: ignore[valid-type,misc]
+            def startTest(self, test: Any) -> None:
+                clear_all_read_caches()
+                super().startTest(test)  # type: ignore[safe-super]
+
+            def stopTest(self, test: Any) -> None:
+                try:
+                    super().stopTest(test)  # type: ignore[safe-super]
+                finally:
+                    clear_all_read_caches()
+
+        runner = self.test_runner(resultclass=CacheClearingResult, **runner_kwargs)
+        return runner.run(suite)
+
     def teardown_test_environment(self, **kwargs: Any) -> None:
         try:
             super().teardown_test_environment(**kwargs)

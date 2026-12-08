@@ -98,7 +98,7 @@ def test_apply_reaches_provider_buttons_that_start_sign_in(
     panel = section.locator(".registration-panel")
     expect(panel).to_have_attribute("data-registration-state", "new_visitor")
     expect(panel.get_by_role("link", name="Sign in")).to_have_attribute(
-        "href", f"/accounts/login/?next={family_path}"
+        "href", f"/accounts/login/?next={family_path}%23register"
     )
     # The provider buttons arrive from the uncached fragment (the course page
     # carries no CSRF token, so it stays in the anonymous page cache).

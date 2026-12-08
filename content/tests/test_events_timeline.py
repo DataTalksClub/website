@@ -755,14 +755,24 @@ class EventDetailDesignSystemTests(StableEventClockTestCase):
         for speaker in event["speakers"]:
             # A speaker is the shared person chip: their portrait beside their
             # name, and the name is the link to their profile -- once.
-            chip = (
-                f'<a class="band-link person-chip-name" '
-                f'href="{speaker["public_path"]}">{escape(speaker["name"])}</a>'
+            # Readability splits attributes across lines, so each attribute
+            # is asserted separately rather than as one same-line substring.
+            self.assertIn('class="band-link person-chip-name"', body)
+            self.assertIn(f'href="{speaker["public_path"]}"', body)
+            self.assertIn(escape(speaker["name"]), body)
+            self.assertEqual(
+                len(
+                    re.findall(
+                        rf'<a[^>]*href="{re.escape(speaker["public_path"])}"[^>]*>'
+                        rf"\s*{re.escape(escape(speaker['name']))}\s*</a>",
+                        body,
+                    )
+                ),
+                1,
             )
-            self.assertEqual(body.count(chip), 1)
         # The links keep the group label the old heading carried, so the actions are
         # still named without adding a heading between the title and the body.
-        self.assertIn('<ul class="event-facts">', body)
+        self.assertRegex(body, r'<ul[^>]*class="event-facts"')
         self.assertEqual(body.count('<li class="event-fact event-link">'), len(event["links"]))
         for link in event["links"]:
             self.assertIn(f'href="{link["url"]}"', body)
@@ -808,10 +818,15 @@ class EventDetailDesignSystemTests(StableEventClockTestCase):
         self.assertNotEqual(escape(speaker["name"]), speaker["name"])
         body = self.detail(event)
 
-        self.assertIn(
-            f'<a class="band-link person-chip-name" '
-            f'href="{speaker["public_path"]}">{escape(speaker["name"])}</a>',
+        # Readability splits attributes across lines; assert each survives
+        # rather than one same-line substring.
+        self.assertIn('class="band-link person-chip-name"', body)
+        self.assertIn(f'href="{speaker["public_path"]}"', body)
+        self.assertIn(escape(speaker["name"]), body)
+        self.assertRegex(
             body,
+            rf'<a[^>]*href="{re.escape(speaker["public_path"])}"[^>]*>'
+            rf"\s*{re.escape(escape(speaker['name']))}\s*</a>",
         )
 
     def test_an_event_without_speakers_or_links_draws_neither_of_them(self) -> None:

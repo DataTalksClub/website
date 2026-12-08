@@ -18,7 +18,9 @@
   class="auth-dialog"
   aria-labelledby="event-sign-in-title"
   data-auth-dialog
-  {% if event_sign_in_dialog_url %}data-auth-dialog-url="{{ event_sign_in_dialog_url }}"{% endif %}
+  {% if event_sign_in_dialog_url %}
+    data-auth-dialog-url="{{ event_sign_in_dialog_url }}"
+  {% endif %}
 >
   <div class="auth-dialog-bar">
     <button type="button" class="auth-dialog-close interactive-lift" data-auth-close aria-label="Close">

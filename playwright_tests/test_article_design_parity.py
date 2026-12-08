@@ -47,11 +47,22 @@ def _settle_analytics_preferences(page: Page) -> None:
         expect(preferences).to_be_hidden()
 
 
+def _full_articles() -> list[dict[str, Any]]:
+    """List records omit heavy bodies/blocks; detail reads include them."""
+
+    full: list[dict[str, Any]] = []
+    for record in catalogue.articles():
+        detail = catalogue.article(record["slug"])
+        if detail is not None:
+            full.append(detail)
+    return full
+
+
 def richest_article() -> dict[str, Any]:
     """The article whose body exercises the most heading levels, then the most blocks."""
 
     return max(
-        catalogue.articles(),
+        _full_articles(),
         key=lambda record: (
             len({block["level"] for block in record["blocks"] if block["kind"] == "heading"}),
             len(record["blocks"]),
@@ -69,7 +80,7 @@ def code_article() -> dict[str, Any]:
 
     return next(
         record
-        for record in catalogue.articles()
+        for record in _full_articles()
         if any(block["kind"] == "code" for block in record["blocks"])
     )
 
