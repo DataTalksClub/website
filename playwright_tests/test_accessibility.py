@@ -331,7 +331,11 @@ def accessibility_environment() -> AccessibilityEnvironment:
         event = {**event, "public_path": canonical_detail_path(database_event.content_id)}
     person_path = event["speakers"][0]["public_path"]
     article = catalogue.articles()[0]
-    podcast = next(record for record in catalogue.podcasts() if record.get("transcript"))
+    podcast = next(
+        detail
+        for record in catalogue.podcasts()
+        if (detail := catalogue.podcast(record["slug"])) is not None and detail.get("transcript")
+    )
     book = catalogue.books()[0]
     public_course = catalogue.courses()[0]
     Cohort.objects.get_or_create(
