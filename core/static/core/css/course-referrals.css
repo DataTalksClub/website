@@ -1,0 +1,109 @@
+/* The cohort "Invite friends" page (courses/referrals.html): the learner's link
+   card, the milestone rewards and the invite leaderboard.  Loaded only by that
+   page.  Built on the shared .card / .row-list / .list-row / .cta primitives;
+   these rules only lay out the page's own pieces.  Tokens only, so dark mode
+   is the token remap with no override here.  Mobile first: one column, rows
+   stack; from 48rem the rows lay out to their --row-cols like every row list. */
+
+.referral-hero-inner {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.referral-lede {
+  color: var(--body-text);
+  font-size: clamp(0.95rem, 1.5vw, 1.05rem);
+}
+
+.referral-sections {
+  display: grid;
+  gap: var(--space-6);
+}
+
+.referral-progress {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.referral-note {
+  color: var(--body-text);
+  font-size: 0.92rem;
+}
+
+/* A reward row: threshold pill and title on one line, the description under
+   them, the state or action at the end. */
+.referral-reward-head,
+.referral-reward-state {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  /* Tight between wrapped lines, wider between the pill and the title. */
+  gap: var(--space-1) var(--space-3);
+}
+
+.referral-reward-head h3 {
+  font-size: 1.05rem;
+}
+
+/* Rank, name, verified invites: the course leaderboard's columns. */
+.referral-rank,
+.referral-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.referral-rank {
+  color: var(--muted);
+}
+
+.referral-count {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.referral-name {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The reader's own row: a card-white slab on the lavender band.  The slab
+   only reinforces it; the "you" pill is what says which row it is.  It
+   bleeds into the gutter by its own padding, so its columns stay on the same
+   axis as every other row. */
+.referral-row-you {
+  background: var(--card);
+  border-radius: var(--radius-control);
+  margin-inline: calc(var(--space-2) * -1);
+  padding-inline: var(--space-2);
+}
+
+@media (max-width: 47.99rem) {
+  .referral-board-head {
+    display: none;
+  }
+
+  .referral-row {
+    align-items: baseline;
+    grid-template-columns: 2.75rem minmax(0, 1fr);
+  }
+
+  .referral-rank::before {
+    content: "#" / "";
+  }
+
+  .referral-name,
+  .referral-count {
+    grid-column: 2;
+  }
+
+  .referral-count::after {
+    content: " verified" / "";
+    font-weight: 400;
+  }
+
+  .referral-reward-state .cta {
+    width: 100%;
+  }
+}

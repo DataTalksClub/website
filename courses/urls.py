@@ -22,6 +22,7 @@ from .views import (
     project_results,
     project_statistics,
     project_submissions,
+    referrals,
     registration,
     registration_confirmation,
     shared_course,
@@ -54,6 +55,16 @@ urlpatterns = [
         "<slug:course_slug>/<slug:cohort_identifier>/leaderboard",
         course_leaderboard.leaderboard_view,
         name="cohort_leaderboard",
+    ),
+    path(
+        "<slug:course_slug>/<slug:cohort_identifier>/invite",
+        referrals.referral_page_view,
+        name="cohort_referrals",
+    ),
+    path(
+        "<slug:course_slug>/<slug:cohort_identifier>/invite/rewards/<int:reward_id>/download",
+        referrals.referral_reward_download_view,
+        name="cohort_referral_reward_download",
     ),
     path(
         "<slug:course_slug>/<slug:cohort_identifier>/dashboard",

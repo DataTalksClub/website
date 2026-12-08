@@ -3,7 +3,9 @@
   A learner's personal invite link for one course (courses/services/invite_links.py).
 
   Pass `invite_link` (an InviteLink, or nothing: the include then renders
-  nothing), and `invite_primary` where sharing the link is the page's one
+  nothing), optional `invite_page_url` (the cohort's "Invite friends" page,
+  linked from the description), `invite_bare` to draw only the URL and its
+  actions (that page already says what the link is), and `invite_primary` where sharing the link is the page's one
   next step (a referral-gated event): "Copy link" is then the primary action.  It is one `.list-row` built only from design-system classes (no
   `<style>`: the include cannot reach the page's head), so it sits as a row of the cohort page's
   "Get set up" `.row-list` like any other step; on its own it still lays out.
@@ -16,13 +18,18 @@
 {% if invite_link %}
   <div class="list-row invite-link-row" style="--row-cols: minmax(0, 1fr) max-content" data-invite-link>
     <div>
-      <h3>Invite a friend</h3>
-      <p>
-        Your personal link to {{ invite_link.course_title }}. Anyone who registers through it is counted as your invite.
-        {% if invite_link.joined_count %}
-          {{ invite_link.joined_count }} {{ invite_link.joined_count|pluralize:"person has,people have" }} confirmed a registration through it so far.
-        {% endif %}
-      </p>
+      {% if not invite_bare %}
+        <h3>Invite a friend</h3>
+        <p>
+          Your personal link to {{ invite_link.course_title }}. Anyone who registers through it is counted as your invite.
+          {% if invite_link.joined_count %}
+            {{ invite_link.joined_count }} {{ invite_link.joined_count|pluralize:"person has,people have" }} confirmed a registration through it so far.
+          {% endif %}
+          {% if invite_page_url %}
+            <a href="{{ invite_page_url }}">Rewards and invite leaderboard</a>
+          {% endif %}
+        </p>
+      {% endif %}
       <p class="mono-note" style="overflow-wrap: anywhere" data-invite-url>{{ invite_link.url }}</p>
     </div>
     <div class="featured-actions">

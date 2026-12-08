@@ -1,0 +1,153 @@
+{% extends "core/content_page.html" %}
+{% load breadcrumbs design_system %}
+
+{% comment %}
+  The cohort "Invite friends" page (courses.views.referrals).  One goal: share
+  the personal invite link, so "Copy invite link" is the page's one primary
+  action.  Rewards and the invite leaderboard follow it.  The plan is in the
+  intake 8c371ed0 design note.  Every number comes from
+  courses.services.referral_progress, the same count the event gate reads.
+  Names on the leaderboard are display names only.
+{% endcomment %}
+
+{% block document_title %}Invite friends — {{ course.title }} — DataTalks.Club{% endblock %}
+
+{% block metadata %}
+    <meta name="robots" content="noindex">
+{% endblock %}
+
+{% block design_system_css %}
+      {% design_system_css "course-referrals" %}
+{% endblock %}
+
+{% block header_attributes %}aria-labelledby="referral-heading"{% endblock %}
+
+{% block page_header %}
+        {% url 'course_list' as course_list_url %}
+        {% url 'cohort' course_family.slug course.identifier as cohort_url %}
+        {% breadcrumbs "Courses" course_list_url course_family.title course_family_url course.identifier cohort_url %}
+        <div class="referral-hero-inner">
+          <h1 id="referral-heading">Invite friends</h1>
+          <p class="referral-lede">
+            Invite people to {{ course.title }}. A friend counts once they confirm their registration.
+          </p>
+        </div>
+{% endblock %}
+
+{% block page_content %}
+      <div class="referral-sections">
+        <section class="card" aria-labelledby="referral-link-heading" data-referral-link-state="{{ link_state }}">
+          <h2 id="referral-link-heading">Your invite link</h2>
+          {% if link_state == "can_invite" %}
+            <div class="row-list">
+              {% include "courses/_invite_link.html" with invite_primary=True invite_bare=True %}
+            </div>
+          {% elif link_state == "signed_out" %}
+            <p class="referral-note">Sign in to get your personal invite link and see your progress.</p>
+            <div>
+              {% include "core/_button.html" with href=login_url label="Sign in" variant="primary" %}
+            </div>
+          {% elif link_state == "not_registered" %}
+            <p class="referral-note">Register for the course first: your invite link comes with your registration.</p>
+            <div>
+              {% include "core/_button.html" with href=course_family_url label="Register for the course" variant="primary" %}
+            </div>
+          {% elif link_state == "unconfirmed" %}
+            <p class="referral-note">Confirm your email first: use the link in the confirmation email we sent you. Your invite link appears here after that.</p>
+          {% elif link_state == "closed" %}
+            <p class="referral-note">This cohort no longer takes new registrations, so new invites are closed. Your verified invites still count.</p>
+          {% elif link_state == "no_program" %}
+            <p class="referral-note">This cohort does not take registrations, so it has no invite link.</p>
+          {% else %}
+            <p class="referral-note">Your registration cannot invite people yet.</p>
+          {% endif %}
+          {% if tracking %}
+            <div class="referral-progress" data-referral-progress>
+              {% if next_milestone %}
+                <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="{{ progress_max }}" aria-valuenow="{{ verified }}" aria-label="Verified invites toward the next reward">
+                  <div class="progress-fill" style="width: {{ progress_percent }}%"></div>
+                </div>
+              {% endif %}
+              <p class="mono-note" data-referral-verified="{{ verified }}">
+                {{ verified }} verified invite{{ verified|pluralize }}{% if next_milestone %} · {{ next_milestone.remaining }} more to unlock {{ next_milestone.reward.title }}{% endif %}
+              </p>
+            </div>
+          {% endif %}
+        </section>
+
+        {% if rewards %}
+          <section aria-labelledby="referral-rewards-heading" data-referral-rewards>
+            <div class="band-head">
+              <div>
+                <h2 id="referral-rewards-heading">Rewards</h2>
+                <p>Each reward unlocks at its number of verified invites, and rewards add up.</p>
+                {% if rewards_preview %}
+                  <p class="status-pill status-pill-wait">Preview: learners cannot see these rewards yet</p>
+                {% endif %}
+              </div>
+            </div>
+            <div class="row-list">
+              {% for state in rewards %}
+                <div class="list-row" style="--row-cols: minmax(0, 1fr) max-content" data-reward="{{ state.reward.pk }}" data-reward-unlocked="{{ state.unlocked|yesno:'true,false' }}" data-reward-ready="{{ state.ready|yesno:'true,false' }}">
+                  <div>
+                    <div class="referral-reward-head">
+                      <span class="status-pill">{{ state.reward.threshold }} invite{{ state.reward.threshold|pluralize }}</span>
+                      <h3>{{ state.reward.title }}</h3>
+                    </div>
+                    {% if state.reward.description %}
+                      <p class="referral-note">{{ state.reward.description }}</p>
+                    {% endif %}
+                    {% if show_issues and state.issues %}
+                      <p class="mono-note" data-reward-issues>Staff: {{ state.issues|join:" " }}</p>
+                    {% endif %}
+                  </div>
+                  <div class="referral-reward-state">
+                    {% if state.unlocked and state.action_url %}
+                      {% include "core/_button.html" with href=state.action_url label=state.action_label variant="secondary" compact=True %}
+                    {% elif state.unlocked %}
+                      <span class="status-pill status-pill-wait">Unlocked · being prepared</span>
+                    {% elif not state.ready %}
+                      <span class="mono-note">{% if tracking %}{{ state.remaining }} more · {% endif %}being prepared</span>
+                    {% elif tracking %}
+                      <span class="mono-note">{{ state.remaining }} more invite{{ state.remaining|pluralize }}</span>
+                    {% endif %}
+                  </div>
+                </div>
+              {% endfor %}
+            </div>
+          </section>
+        {% endif %}
+
+        <section aria-labelledby="referral-board-heading" data-referral-leaderboard>
+          <div class="band-head">
+            <div>
+              <h2 id="referral-board-heading">Invite leaderboard</h2>
+              <p>Ranked by verified invites to this cohort. This is separate from the course leaderboard.</p>
+            </div>
+          </div>
+          {% if rows %}
+            <div class="row-list">
+              <div class="list-row referral-board-head" style="--row-cols: 3rem minmax(0, 1fr) 5rem" aria-hidden="true">
+                <p class="mono-label">#</p>
+                <p class="mono-label">Name</p>
+                <p class="mono-label">Invites</p>
+              </div>
+              {% for row in rows %}
+                {% include "courses/_referral_row.html" with row=row only %}
+              {% endfor %}
+              {% if you_row %}
+                {% include "courses/_referral_row.html" with row=you_row only %}
+              {% endif %}
+            </div>
+          {% else %}
+            <p class="referral-note" data-referral-empty>No verified invites yet. Share your link to start the leaderboard.</p>
+          {% endif %}
+          <p class="mono-note">
+            Counted: friends who registered for this cohort through a personal link and confirmed their email. Your own registrations and unconfirmed ones do not count.
+          </p>
+          <p class="band-more">
+            <a class="band-link" href="{% url 'cohort_leaderboard' course_family.slug course.identifier %}">course leaderboard →</a>
+          </p>
+        </section>
+      </div>
+{% endblock %}

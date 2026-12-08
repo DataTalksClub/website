@@ -96,12 +96,11 @@ def is_gated(event: Any) -> bool:
 def _confirmed_referrals(user: Any, campaign: Any, cohort_id: int) -> tuple[int, Any]:
     """The member's confirmed invites to ``campaign``'s cohort and their inviting registration."""
 
-    from courses.services.invite_links import confirmed_invite_counts, inviter_registration
+    from courses.services.referral_progress import verified_invites
 
-    inviter = inviter_registration(user, campaign)
-    if inviter is None:
-        return 0, None
-    return confirmed_invite_counts([inviter], cohort=cohort_id).get(inviter.pk, 0), inviter
+    # The one count of verified invites, shared with the invite page, its
+    # leaderboard and the reward download, so they never disagree.
+    return verified_invites(user, campaign, cohort_id)
 
 
 def may_register(user: Any, event: Any, *, rule: ReferralRule | None = None) -> bool:

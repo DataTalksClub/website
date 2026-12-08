@@ -505,6 +505,10 @@
         {% endif %}
         {% url 'cohort_leaderboard' course.course.slug course.identifier as course_leaderboard_url %}
         <a class="filter-pill interactive-lift" href="{{ course_leaderboard_url }}">Course leaderboard</a>
+        {% if is_authenticated and has_enrollment or is_authenticated and has_registration %}
+          {% url 'cohort_referrals' course.course.slug course.identifier as cohort_referrals_url %}
+          <a class="filter-pill interactive-lift" href="{{ cohort_referrals_url }}" data-cohort-referrals-link>Invite friends</a>
+        {% endif %}
         {% url 'cohort_dashboard' course.course.slug course.identifier as course_dashboard_url %}
         <a class="filter-pill interactive-lift" href="{{ course_dashboard_url }}">Course dashboard</a>
         {% cohort_projects_url course as project_submissions_url %}

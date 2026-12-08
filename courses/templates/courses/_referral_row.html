@@ -1,0 +1,20 @@
+{% comment %}
+  One invite leaderboard row (courses/referrals.html): rank, display name,
+  verified invites.  `row` is a courses.services.referral_progress.LeaderboardRow.
+{% endcomment %}
+<div class="list-row referral-row{% if row.is_you %} referral-row-you{% endif %}" style="--row-cols: 3rem minmax(0, 1fr) 5rem" data-referral-row{% if row.is_you %} data-referral-you{% endif %}>
+  <p class="referral-rank">
+    <span class="sr-only">Position</span>
+    {{ row.rank }}
+  </p>
+  <p class="referral-name">
+    <span>{{ row.name }}</span>
+    {% if row.is_you %}
+      <span class="status-pill status-pill-open">you</span>
+    {% endif %}
+  </p>
+  <p class="referral-count">
+    <span class="sr-only">Verified invites</span>
+    {{ row.verified }}
+  </p>
+</div>

@@ -52,7 +52,8 @@
             </div>
           </div>
         {% endfor %}
-        {% include "courses/_invite_link.html" %}
+        {% url 'cohort_referrals' course.course.slug course.identifier as invite_page_url %}
+        {% include "courses/_invite_link.html" with invite_page_url=invite_page_url %}
       </div>
     </div>
   </section>

@@ -31,3 +31,23 @@ def generate_random_name():
     famous_person = random.choice(FAMOUS_PEOPLE)
 
     return f"{adjective} {famous_person}"
+
+
+def stable_random_name(seed: str) -> str:
+    """A leaderboard-style name fixed for ``seed`` and not reversible to it.
+
+    Keyed with the site secret, so the same seed always reads the same name on
+    every request while the name reveals nothing about what it was made from.
+    """
+
+    import hashlib
+    import hmac
+
+    from django.conf import settings
+
+    digest = hmac.new(
+        settings.SECRET_KEY.encode("utf-8"), seed.encode("utf-8"), hashlib.sha256
+    ).digest()
+    adjective = ADJECTIVES[int.from_bytes(digest[:8], "big") % len(ADJECTIVES)]
+    famous_person = FAMOUS_PEOPLE[int.from_bytes(digest[8:16], "big") % len(FAMOUS_PEOPLE)]
+    return f"{adjective} {famous_person}"

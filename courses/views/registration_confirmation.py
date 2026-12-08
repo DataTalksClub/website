@@ -75,6 +75,9 @@ def registration_confirm_view(request, token):
         "registration": registration,
         "campaign": campaign,
         "outcome": outcome,
+        # Read on the primary, before the standby block below: whether this
+        # member can invite depends on the confirmation this click just wrote.
+        **_invite_handoff(request.user, registration, outcome),
     }
     # The page reads site settings and navigation, never rows this click
     # wrote; once the standby shows the commit they come from there instead
@@ -83,6 +86,49 @@ def registration_confirm_view(request, token):
         response = render(request, "courses/registration_confirm.html", context)
     response["Referrer-Policy"] = "no-referrer"
     return response
+
+
+def _invite_handoff(user, registration, outcome) -> dict:
+    """The post-confirmation handoff: a link to the cohort's "Invite friends" page.
+
+    Only for a confirmed registration that is the signed-in member's own (by
+    account or address) and can invite; a confirmation link opened signed
+    out, or by someone else, shows nothing personal.  Judged from the row in
+    hand, so the click keeps its one registration read and writes nothing
+    more (the invite code is created on the invite page, not here).
+    """
+
+    if outcome not in {"confirmed", "already_confirmed"} or registration is None:
+        return {}
+    if not getattr(user, "is_authenticated", False):
+        return {}
+    email = (user.email or "").strip().lower()
+    owns = registration.user_id == user.pk or (
+        bool(email) and registration.email_normalized == email
+    )
+    if not owns or not registration.email_confirmed:
+        return {}
+    campaign = registration.campaign
+    if campaign.requires_approval:
+        if registration.status != CourseRegistration.Status.APPROVED:
+            return {}
+    elif registration.status == CourseRegistration.Status.REJECTED:
+        return {}
+    cohort_id = registration.course_id or campaign.current_course_id
+    if cohort_id is None:
+        return {}
+    from django.urls import reverse
+
+    from courses.models import Cohort
+
+    cohort = Cohort.objects.select_related("course").filter(pk=cohort_id).first()
+    if cohort is None:
+        return {}
+    return {
+        "invite_page_url": reverse(
+            "cohort_referrals", args=[cohort.course.slug, cohort.identifier]
+        ),
+    }
 
 
 @transaction.atomic

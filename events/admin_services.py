@@ -1717,3 +1717,25 @@ def create_speaker(
             "public_path": host_profile_url(host) or "",
         }
     }
+
+
+@transaction.atomic
+def set_course_referral_rule(
+    event: Event, *, campaign_slug: str, cohort_slug: str, threshold: int
+) -> None:
+    """Gate ``event`` on ``threshold`` verified invites to one campaign's exact cohort.
+
+    The staff hook behind a cohort's event reward
+    (``courses.models.referral_rewards``): the reward and the event's seat read
+    the same rule, so the seat opens exactly when the reward unlocks.
+    """
+
+    _apply_registration_rule(
+        event,
+        {
+            "registration_rule": RegistrationRule.COURSE_REFERRALS,
+            "referral_campaign": campaign_slug,
+            "referral_cohort": cohort_slug,
+            "referral_threshold": threshold,
+        },
+    )

@@ -73,6 +73,11 @@
       </div>
     {% endif %}
   {% endif %}
+  {% if registration_invite_url %}
+    <p class="registration-fineprint" data-registration-invite>
+      Bring a friend: <a href="{{ registration_invite_url }}">get your invite link</a>, see the rewards and the invite leaderboard.
+    </p>
+  {% endif %}
   {% if registration_also_open %}
     <p class="registration-fineprint registration-also-open" data-registration-also-open>
       Also open for registration:

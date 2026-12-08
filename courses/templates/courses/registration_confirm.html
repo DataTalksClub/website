@@ -41,6 +41,11 @@
                 Thank you for confirming your email.
               {% endif %}
             </p>
+            {% if invite_page_url %}
+              <p class="registration-note" data-confirm-invite>
+                Bring a friend: <a href="{{ invite_page_url }}">get your personal invite link</a>, see the rewards and the invite leaderboard.
+              </p>
+            {% endif %}
             {% if campaign %}
               <p class="registration-note">
                 <a href="{% url 'registration_campaign' campaign.slug %}">Back to registration</a>

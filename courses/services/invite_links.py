@@ -63,6 +63,7 @@ __all__ = [
     "InviterCount",
     "attribute_invite_referrer",
     "campaign_inviter_counts",
+    "cohort_invite_counts",
     "confirmed_invite_counts",
     "family_campaign",
     "invite_code_for",
@@ -349,9 +350,21 @@ def confirmed_invite_counts(
     inviter_ids = [inviter.pk for inviter in inviters]
     if not inviter_ids:
         return {}
-    rows = (
+    rows = _confirmed_invites(cohort).filter(referred_by__in=inviter_ids)
+    return {int(inviter): int(count) for inviter, count in _counts_by_inviter(rows)}
+
+
+def _confirmed_invites(cohort: Cohort | int | None) -> QuerySet[CourseRegistration]:
+    """Every registration that counts as an invite for ``cohort``: the one definition.
+
+    :func:`confirmed_invite_counts` narrows it to given inviters and
+    :func:`cohort_invite_counts` to every inviter who can invite, so a member's
+    own progress and their leaderboard row are the same number.
+    """
+
+    return (
         CourseRegistration.objects.filter(
-            referred_by__in=inviter_ids,
+            referred_by__isnull=False,
             campaign=F("referred_by__campaign"),
             email_confirmed=True,
         )
@@ -360,11 +373,29 @@ def confirmed_invite_counts(
         .exclude(source__startswith="xsell")
         .exclude(email_normalized=F("referred_by__email_normalized"))
         .exclude(user__isnull=False, user=F("referred_by__user"))
-        .values("referred_by")
+    )
+
+
+def _counts_by_inviter(rows: QuerySet[CourseRegistration]) -> list[tuple[int, int]]:
+    return [
+        (int(inviter), int(count))
+        for inviter, count in rows.values("referred_by")
         .annotate(count=Count("email_normalized", distinct=True))
         .values_list("referred_by", "count")
-    )
-    return {int(inviter): int(count) for inviter, count in rows if inviter is not None}
+        if inviter is not None
+    ]
+
+
+def cohort_invite_counts(campaign: RegistrationCampaign, cohort: Cohort | int) -> dict[int, int]:
+    """Confirmed invitees for ``cohort`` per inviter registration on ``campaign`` that can invite.
+
+    The referral leaderboard's numbers: the rows of :func:`confirmed_invite_counts`
+    for every inviter :func:`inviter_registration` could return, in one query.
+    """
+
+    inviters = _eligible_registrations(campaign).values("pk")
+    rows = _confirmed_invites(cohort).filter(referred_by__in=inviters)
+    return dict(_counts_by_inviter(rows))
 
 
 def inviter_registration(user, campaign: RegistrationCampaign) -> CourseRegistration | None:

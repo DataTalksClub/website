@@ -11,6 +11,7 @@ from . import (  # noqa: F401
     pending_registration,
     project,
     project_repo_enrichment,
+    referral_rewards,
     registration_digest,
     shared_curriculum,
     testimonial,
@@ -79,6 +80,7 @@ from .project import (
     criteria_for_project,
 )
 from .project_repo_enrichment import ProjectRepoEnrichment
+from .referral_rewards import ReferralReward, ReferralRewardSet
 from .registration_digest import RegistrationDigest
 from .shared_curriculum import (
     CohortSharedModule,
@@ -136,6 +138,8 @@ __all__ = (
     "ProjectSubmission",
     "ProjectVote",
     "QUESTION_ANSWER_DELIMITER",
+    "ReferralReward",
+    "ReferralRewardSet",
     "Question",
     "QuestionTypes",
     "RegistrationCampaign",

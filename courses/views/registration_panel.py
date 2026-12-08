@@ -378,11 +378,29 @@ def registration_panel_context(request, campaign, *, page_path: str) -> dict:
         and bool(_providers(f"{page_path}#register")),
         # The country combobox's option list (forms/_country_combobox.html).
         "country_options": ordered_countries(),
+        # The post-confirmation handoff: a confirmed member who can invite is
+        # pointed at the cohort's "Invite friends" page.
+        "registration_invite_url": _invite_page_url(user, campaign, panel.state, registration),
         "registration_signed_in_elsewhere": bool(
             registration is not None and not user.is_authenticated and registration.user_id
         ),
     }
     return context
+
+
+def _invite_page_url(user, campaign, state: str, registration) -> str:
+    """The cohort's "Invite friends" page for a member whose registration can invite."""
+
+    if state != "done" or registration is None or not registration.email_confirmed:
+        return ""
+    if not user.is_authenticated or campaign.current_course_id is None:
+        return ""
+    from courses.services.invite_links import inviter_registration
+
+    if inviter_registration(user, campaign) is None:
+        return ""
+    cohort = registration.course if registration.course_id else campaign.current_course
+    return reverse("cohort_referrals", args=[cohort.course.slug, cohort.identifier])
 
 
 def _providers(page_path: str):

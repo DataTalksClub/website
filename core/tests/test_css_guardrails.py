@@ -138,6 +138,8 @@ BUNDLE_BUDGETS: dict[str, tuple[int, int]] = {
     # the page <style> (intake 1c968197).
     "course-family.css": (8100, 2100),
     "course-registration.css": (7200, 1800),
+    # The cohort "Invite friends" page (intake 8c371ed0).
+    "course-referrals.css": (1500, 600),
     # EventSeries chips on every event card (89f09cbb, 4c89a7b8, intake 4a32dad2);
     # public spacing audit 3eb2b389 fixes for tour, docs, gallery and wiki search
     # (eb329919, intake 05b8f58d: +197 B minified, +12 B gzipped).
