@@ -98,7 +98,7 @@ def test_apply_reaches_provider_buttons_that_start_sign_in(
     panel = section.locator(".registration-panel")
     expect(panel).to_have_attribute("data-registration-state", "new_visitor")
     expect(panel.get_by_role("link", name="Sign in")).to_have_attribute(
-        "href", f"/accounts/login/?next={family_path}"
+        "href", f"/accounts/login/?next={family_path}%23register"
     )
     # The provider buttons arrive from the uncached fragment (the course page
     # carries no CSRF token, so it stays in the anonymous page cache).
@@ -109,16 +109,22 @@ def test_apply_reaches_provider_buttons_that_start_sign_in(
         action = button.locator("xpath=ancestor::form").get_attribute("action")
         assert action is not None
         assert urlsplit(action).path == f"/accounts/{provider}/login/"
-        assert parse_qs(urlsplit(action).query)["next"] == [family_path]
+        assert parse_qs(urlsplit(action).query)["next"] == [f"{family_path}#register"]
     _assert_no_overflow(page)
     _shot(page, "register-new-visitor", viewport_name)
 
-    # The button really starts the provider's sign-in.  The form is submitted
-    # with the browser's own cookies and CSRF token, but redirects are not
-    # followed, so the provider is never contacted: the redirect itself is
-    # the evidence (a cross-origin navigation redirect is not routable).
+    # The button really starts the provider's sign-in.  Neither the cached
+    # course page nor the providers fragment carries a CSRF token (59b39fc4);
+    # the slot exposes ``data-registration-csrf-url`` to fetch one lazily on
+    # submit.  Redirects are not followed, so the provider is never contacted:
+    # the redirect itself is the evidence.
+    slot = panel.locator("[data-registration-providers]")
+    csrf_url = slot.get_attribute("data-registration-csrf-url")
+    assert csrf_url
+    csrf_response = page.context.request.get(f"{live_server.url}{csrf_url}")
+    assert csrf_response.status == 200, csrf_response.status
+    token = csrf_response.json()["csrfToken"]
     form = auth.locator("form", has=page.get_by_role("button", name="Continue with GitHub"))
-    token = form.locator('input[name="csrfmiddlewaretoken"]').get_attribute("value")
     action = form.get_attribute("action")
     assert token and action
     started = page.context.request.post(

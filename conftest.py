@@ -924,12 +924,16 @@ def context(
     def configure_page(page) -> None:
         original_screenshot = page.screenshot
         original_close = page.close
+        screenshot_depth = 0
 
         def screenshot_without_private_values(*args, **kwargs):
+            nonlocal screenshot_depth
             page.evaluate(_SCREENSHOT_REDACTION_SCRIPT)
+            screenshot_depth += 1
             try:
                 return original_screenshot(*args, **kwargs)
             finally:
+                screenshot_depth -= 1
                 page.evaluate(
                     "globalThis.__dtcRestoreScreenshotValues?.(); "
                     "delete globalThis.__dtcRestoreScreenshotValues;"
@@ -1000,6 +1004,19 @@ def context(
             dialog.dismiss()
 
         def record_failed_request(failed) -> None:
+            parsed_failed = urlsplit(failed.url)
+            if (
+                screenshot_depth > 0
+                and failed.failure == "net::ERR_ABORTED"
+                and failed.resource_type == "image"
+                and allowed_origin == f"{parsed_failed.scheme}://{parsed_failed.netloc}"
+            ):
+                # Chromium's full-page screenshot temporarily overrides device
+                # metrics, causing responsive ``srcset`` images to switch widths
+                # and abort the superseded candidate with ``net::ERR_ABORTED``
+                # while the viewport-matched candidate finishes 200 OK.
+                cancellation_tracker.request_finished(failed)
+                return
             tracked_navigation_abort = cancellation_tracker.track_abort(
                 page,
                 failed,

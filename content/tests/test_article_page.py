@@ -491,7 +491,12 @@ class ArticlePageTests(TestCase):
                 f'href="{profile["public_path"]}">{escape(profile["name"])}</a>',
                 body,
             )
-            self.assertIn(f'src="{person["image_path"]}"', body)
+            # The portrait renders through the digest-keyed WebP variant
+            # (359f2e86): the variant URL carries the original's basename with
+            # a ``.webp`` suffix under ``/images/_w/``.
+            basename = person["image_path"].rsplit("/", 1)[-1].rsplit(".", 1)[0]
+            self.assertIn(basename, body)
+            self.assertIn(".webp", body)
             self.assertNotIn(f'alt="Portrait of {escape(profile["name"])}"', body)
 
     def test_the_date_and_the_reading_time_are_shown(self) -> None:

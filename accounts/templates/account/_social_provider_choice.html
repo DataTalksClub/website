@@ -6,7 +6,9 @@
     data-page-action="{{ provider.page_url }}"
   {% endif %}
 >
-  {% if not provider_omit_csrf %}{% csrf_token %}{% endif %}
+  {% if not provider_omit_csrf %}
+    {% csrf_token %}
+  {% endif %}
   <button
     class="cta cta-secondary interactive-lift {{ provider_item_class|default:'provider-choice' }}"
     type="submit"

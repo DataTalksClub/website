@@ -305,7 +305,7 @@ class RegistrationCampaignCompanyStatsTests(RegistrationCampaignAPITestBase):
         missing = self.client.get("/api/registration-campaigns/missing-campaign/registrations/")
 
         self.assertEqual(missing.status_code, 404)
-        self.assertNotIn("application/json", missing["Content-Type"])
+        self.assertEqual(missing.json(), {"error": "Not found."})
         self.assertNotIn(b"by_company", missing.content)
         self.assertNotIn(b'"code"', missing.content)
 

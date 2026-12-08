@@ -19,7 +19,18 @@
         {% with person=speaker|person_chip %}
           {% if person.media_available %}
             {% small_image person.image_path 96 "120px" as portrait %}
-            <img class="event-art-avatar" src="{{ portrait.src }}"{% if portrait.srcset %} srcset="{{ portrait.srcset }}" sizes="{{ portrait.sizes }}"{% endif %} alt="" width="96" height="96" decoding="async" loading="lazy">
+            <img
+              class="event-art-avatar"
+              src="{{ portrait.src }}"
+            {% if portrait.srcset %}
+              srcset="{{ portrait.srcset }}" sizes="{{ portrait.sizes }}"
+            {% endif %}
+              alt=""
+              width="96"
+              height="96"
+              decoding="async"
+              loading="lazy"
+            >
           {% else %}
             <span class="event-art-avatar event-art-initials">{{ person.initials }}</span>
           {% endif %}

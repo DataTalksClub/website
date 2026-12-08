@@ -219,7 +219,17 @@ class MediaResponseContractTests(TestCase):
                 response = self.client.get(path)
                 self.assertEqual(response.status_code, 404)
                 self.assertNotIn("Location", response.headers)
-                self.assertContains(response, "Page not found", status_code=404)
+                # Image extensions are fast plain-text 404s (byte-exact 404
+                # parity, a6e8f921): no HTML shell, just ``Not found.``.
+                # The traversal probe has no image extension and still renders
+                # the full page.
+                if path.lower().endswith(
+                    (".jpg", ".jpeg", ".png", ".webp", ".svg", ".gif", ".ico")
+                ):
+                    self.assertEqual(response["Content-Type"], "text/plain; charset=utf-8")
+                    self.assertEqual(response.content, b"Not found.\n")
+                else:
+                    self.assertContains(response, "Page not found", status_code=404)
 
     @requires_hydrated_tree
     def test_the_orphan_file_exists_on_disk_yet_is_never_served(self) -> None:

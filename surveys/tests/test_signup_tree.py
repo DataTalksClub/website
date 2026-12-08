@@ -298,10 +298,12 @@ class TreeTests(FlowTestCase):
         self.assertEqual(self.client.get(unknown).status_code, 404)
 
     def test_the_document_loads_nothing_external(self):
-        # The design system's own @font-face (a /static/ URL) is superseded by
-        # the inlined face and blocked by the renderer anyway.
-        html = tree.document_html(tree.tree_context(self.saved)).replace(
-            "/static/core/fonts/quicksand-latin-var.woff2", "data:superseded"
+        # The design system's own @font-face (a /static/ or relative ../fonts/
+        # URL) is superseded by the inlined face and blocked by the renderer anyway.
+        html = (
+            tree.document_html(tree.tree_context(self.saved))
+            .replace("/static/core/fonts/quicksand-latin-var.woff2", "data:superseded")
+            .replace("../fonts/quicksand-latin-var.woff2", "data:superseded")
         )
         self.assertIn("data:font/woff2;base64,", html)
         for reference in re.findall(r'(?:src|href)="([^"]+)"|url\("?([^")]+)', html):

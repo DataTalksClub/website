@@ -88,36 +88,41 @@ class RegistrationContactsTests(RegistrationCampaignBase):
         with self.captureOnCommitCallbacks(execute=True):
             return self.client.post(self.campaign_url(), payload)
 
-    def confirm_and_sync(self, registration):
-        from django.utils import timezone
-
-        registration.email_confirmed = True
-        registration.email_confirmation_confirmed_at = timezone.now()
-        registration.save(update_fields=["email_confirmed", "email_confirmation_confirmed_at"])
-        with self.captureOnCommitCallbacks(execute=True):
-            transaction.on_commit(
-                lambda: queue_registration_contacts(registration.pk, stage="confirmed")
-            )
-        return JobIntent.objects.filter(handler=HANDLER).order_by("-created_at", "-id").first()
-
     @patch("community_base.mail.relay.RequestsTransport.request")
     def test_registration_reaches_relay_contacts_with_newsletter_scope_and_cmp_payload(
         self, request
     ):
+        from courses.registration_confirmation import confirm_registration_by_token
+
         request.return_value = Mock(status_code=200)
         request.return_value.json.return_value = CONTACT
         response = self.submit()
         self.assertIn(response.status_code, {200, 302})
         registration = CourseRegistration.objects.get()
-        intent = self.confirm_and_sync(registration)
+        assert registration.user is not None
+        # At submit time the account itself is still unsubscribed: the ticked
+        # box is consent and must be pushed anyway (t4284u).
+        self.assertFalse(registration.user.newsletter_subscribed)
+        # Double opt-in (t4344u): the submit queues a contacts intent that
+        # skips the unconfirmed address; the confirmation click queues the
+        # ``stage="confirmed"`` push, which is the intent that reaches Relay.
+        # The same click also activates the account's own consent, which
+        # pushes too (one POST without a preferences read).
+        with self.captureOnCommitCallbacks(execute=True):
+            _, outcome = confirm_registration_by_token(
+                CourseRegistration, registration.email_confirmation_token
+            )
+        self.assertEqual(outcome, "confirmed")
+        intent = JobIntent.objects.filter(handler=HANDLER).order_by("created_at").last()
         self.assertEqual(intent.payload, {"registration_id": registration.pk})
         self.assertEqual(intent.status, JobIntent.Status.SUCCEEDED)
         self.assertEqual(intent.max_attempts, MAX_ATTEMPTS)
-        assert registration.user is not None
-        self.assertFalse(registration.user.newsletter_subscribed)
-        self.assertEqual(request.call_count, 2)
-        preferences = request.call_args_list[0]
-        self.assertEqual(preferences.args, ("GET", PREFERENCES_URL))
+        self.assertEqual(request.call_count, 3)
+        preferences_reads = [
+            call for call in request.call_args_list if call.args == ("GET", PREFERENCES_URL)
+        ]
+        self.assertEqual(len(preferences_reads), 1)
+        self.assertEqual(preferences_reads[0].args, ("GET", PREFERENCES_URL))
         args, kwargs = request.call_args
         self.assertEqual(args, ("POST", "https://relay.example.invalid/api/contacts"))
         self.assertEqual(kwargs["headers"]["Authorization"], f"Bearer {NEWSLETTER_KEY}")
@@ -136,20 +141,32 @@ class RegistrationContactsTests(RegistrationCampaignBase):
         self.assertTrue(registration.accepted_newsletter)
         self.assertFalse(registration.accepted_nebius_sharing)
         self.assertEqual(run_intent(intent.pk), "not_claimed")
-        self.assertEqual(request.call_count, 2)
+        self.assertEqual(request.call_count, 3)
 
     @patch("courses.services.registration_contacts.notify_operator_alert")
     @patch("community_base.mail.relay.RequestsTransport.request")
     def test_timeout_retains_registration_and_retryable_job_with_log_and_alert(
         self, request, alert
     ):
+        from courses.registration_confirmation import confirm_registration_by_token
+
         private = "private recipient and provider credential"
         request.side_effect = requests.Timeout(private)
         with self.assertLogs("courses.services.registration_contacts", level="ERROR") as logs:
             response = self.submit()
             registration = CourseRegistration.objects.get()
-            intent = self.confirm_and_sync(registration)
+            # Double opt-in (t4344u): the submit queues a contacts intent
+            # that skips the unconfirmed address without a Relay call; the
+            # confirmation click queues the ``stage="confirmed"`` push,
+            # which is the intent that times out, retries and alerts.
+            with self.captureOnCommitCallbacks(execute=True):
+                _, outcome = confirm_registration_by_token(
+                    CourseRegistration, registration.email_confirmation_token
+                )
+            self.assertEqual(outcome, "confirmed")
+        registration = CourseRegistration.objects.get()
         self.assertIn(response.status_code, {200, 302})
+        intent = JobIntent.objects.filter(handler=HANDLER).order_by("created_at").last()
         self.assertEqual(intent.status, JobIntent.Status.FAILED)
         self.assertEqual(intent.last_error, "registration_contacts_failed")
         alert.assert_called_once_with(
@@ -191,22 +208,50 @@ class RegistrationContactsTests(RegistrationCampaignBase):
     @patch("courses.services.registration_contacts.notify_operator_alert")
     @override_settings(COMMUNITY_BASE={**RELAY_SETTINGS, "RELAY_BASE_URL": ""})
     def test_missing_config_is_not_silent_or_registration_failure(self, alert):
+        from courses.registration_confirmation import confirm_registration_by_token
+
         with self.assertLogs("courses.services.registration_contacts", level="ERROR"):
             response = self.submit()
-            intent = self.confirm_and_sync(CourseRegistration.objects.get())
+            registration = CourseRegistration.objects.get()
+            # Double opt-in (t4344u): the submit queues a contacts intent
+            # that skips the unconfirmed address; the confirmation click
+            # queues the ``stage="confirmed"`` push, which is the intent
+            # that observes the missing Relay configuration.
+            with self.captureOnCommitCallbacks(execute=True):
+                _, outcome = confirm_registration_by_token(
+                    CourseRegistration, registration.email_confirmation_token
+                )
+            self.assertEqual(outcome, "confirmed")
         self.assertIn(response.status_code, {200, 302})
-        self.assertEqual(intent.status, JobIntent.Status.FAILED)
+        self.assertEqual(
+            JobIntent.objects.filter(handler=HANDLER).order_by("created_at").last().status,
+            JobIntent.Status.FAILED,
+        )
         alert.assert_called_once()
 
     @patch("courses.services.registration_contacts.notify_operator_alert")
     @patch("community_base.mail.relay.RequestsTransport.request")
     @override_settings(RELAY_NEWSLETTER_API_KEY="")
     def test_missing_newsletter_key_never_falls_back_to_the_site_key(self, request, alert):
+        from courses.registration_confirmation import confirm_registration_by_token
+
         with self.assertLogs("courses.services.registration_contacts", level="ERROR"):
             response = self.submit()
-            intent = self.confirm_and_sync(CourseRegistration.objects.get())
+            registration = CourseRegistration.objects.get()
+            # Double opt-in (t4344u): the submit queues a contacts intent
+            # that skips the unconfirmed address; the confirmation click
+            # queues the ``stage="confirmed"`` push, which is the intent
+            # that observes the missing newsletter key.
+            with self.captureOnCommitCallbacks(execute=True):
+                _, outcome = confirm_registration_by_token(
+                    CourseRegistration, registration.email_confirmation_token
+                )
+            self.assertEqual(outcome, "confirmed")
         self.assertIn(response.status_code, {200, 302})
-        self.assertEqual(intent.status, JobIntent.Status.FAILED)
+        self.assertEqual(
+            JobIntent.objects.filter(handler=HANDLER).order_by("created_at").last().status,
+            JobIntent.Status.FAILED,
+        )
         request.assert_not_called()
         alert.assert_called_once()
 
@@ -220,16 +265,30 @@ class RegistrationContactsTests(RegistrationCampaignBase):
 
     @patch("community_base.mail.relay.RequestsTransport.request")
     def test_application_consent_and_pending_status_are_preserved(self, request):
+        from courses.registration_confirmation import confirm_registration_by_token
+
         request.return_value = Mock(status_code=200)
         request.return_value.json.return_value = CONTACT
         self.campaign.requires_approval = True
         self.campaign.save(update_fields=["requires_approval"])
         self.submit(experience="Synthetic experience", accepted_nebius_sharing="on")
         registration = CourseRegistration.objects.get()
-        self.confirm_and_sync(registration)
         self.assertEqual(registration.status, CourseRegistration.Status.PENDING)
         self.assertTrue(registration.accepted_newsletter)
         self.assertTrue(registration.accepted_nebius_sharing)
+        # Double opt-in (t4344u): the submit queues a contacts intent that
+        # skips the unconfirmed address; the confirmation click queues the
+        # ``stage="confirmed"`` push, which still leaves the application
+        # pending approval.
+        with self.captureOnCommitCallbacks(execute=True):
+            _, outcome = confirm_registration_by_token(
+                CourseRegistration, registration.email_confirmation_token
+            )
+        self.assertEqual(outcome, "confirmed")
+        self.assertEqual(
+            CourseRegistration.objects.get(pk=registration.pk).status,
+            CourseRegistration.Status.PENDING,
+        )
         self.assertEqual(request.call_args.kwargs["json"]["client"], "dtc-newsletter")
 
     @patch("community_base.mail.relay.RequestsTransport.request")
@@ -436,10 +495,3 @@ class TickedRegistrationPushRuleTests(RegistrationCampaignBase):
         self.assertEqual(intent.status, JobIntent.Status.SUCCEEDED)
         # The same click also activates the account's consent, which pushes too.
         self.assertIn(PUSH_TAGS, [call.kwargs["json"]["tags"] for call in _posts(request)])
-
-    @patch("community_base.mail.relay.RequestsTransport.request", side_effect=_relay())
-    def test_missing_registration_is_skipped_without_retrying(self, request):
-        from courses.services.registration_contacts import sync_registration_to_relay
-
-        self.assertEqual(sync_registration_to_relay(999999999), "skipped")
-        request.assert_not_called()

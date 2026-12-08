@@ -103,15 +103,14 @@ def test_course_value_precedes_route_choice_and_anchors_work(
             expect(journey.nth(card).locator(":scope > p")).to_have_count(1)
         for index, step in enumerate(family.progression):
             expect(journey.nth(index)).to_contain_text(step["heading"])
-        expected_generic_art = (
-            "course-learning-dark.webp" if theme == "dark" else "course-learning.webp"
-        )
+        expected_stem = "course-learning-dark" if theme == "dark" else "course-learning"
         if width >= 768:
             # A phone gets the title, lede and action; wider screens the drawing.
             expect(page.locator(".course-hero-art")).to_be_visible()
             visible_hero_art = page.locator(".course-hero-art img:visible")
             expect(visible_hero_art).to_have_count(1)
-            assert expected_generic_art in visible_hero_art.get_attribute("src")
+            hero_src = visible_hero_art.get_attribute("src")
+            assert expected_stem in hero_src and ".webp" in hero_src
         else:
             expect(page.locator(".course-hero-art")).to_be_hidden()
         # The family's own scene is drawn once, by the hero: the stages draw
@@ -120,7 +119,7 @@ def test_course_value_precedes_route_choice_and_anchors_work(
         expect(journey_art).to_have_count(3)
         for index in range(3):
             source = journey_art.nth(index).get_attribute("src")
-            assert expected_generic_art not in source
+            assert "course-learning" not in source
         # Each stage carries its numbered disc beside its heading, so the
         # three stages read as a sequence.
         expect(page.locator(".journey-grid .stage-card-step .step-number")).to_have_count(3)

@@ -40,12 +40,29 @@ class AdminAPIResponseMiddleware:
             )
         if request.path_info.startswith(ADMIN_PREFIX):
             strip_cors(response)
-            if response.status_code >= 400 and not response.headers.get(
-                "Content-Type", ""
-            ).startswith("application/json"):
+            content_type = response.headers.get("Content-Type", "")
+            if response.status_code >= 400 and not content_type.startswith("application/json"):
                 code = "not_found" if response.status_code == 404 else "request_failed"
                 response = error_response(
                     request,
                     APIError(response.status_code, code, "The management request failed."),
                 )
+            elif response.status_code == 404 and content_type.startswith("application/json"):
+                # The shared ``core.views.page_not_found`` answers every ``/api/*``
+                # miss with ``{"error": "Not found."}`` (byte-exact 404 parity).
+                # A management miss must keep the stable ``{"error": {"code":
+                # "not_found", ...}}`` envelope, so translate the string form.
+                try:
+                    import json as _json
+
+                    payload = _json.loads(response.content.decode("utf-8"))
+                except Exception:
+                    payload = None
+                if isinstance(payload, dict) and isinstance(payload.get("error"), str):
+                    response = error_response(
+                        request,
+                        APIError(
+                            404, "not_found", "The requested management resource was not found."
+                        ),
+                    )
         return response

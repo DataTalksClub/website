@@ -84,9 +84,15 @@ def test_sanitizer_rejects_every_ambiguous_resolution(page: Page) -> None:
 
 
 def test_unknown_same_origin_image_reaches_the_media_view(page: Page, live_server) -> None:
-    """The browser harness must not turn arbitrary media paths into healthy images."""
+    """The browser harness must not turn arbitrary media paths into healthy images.
+
+    An unrecorded path raises 404 in the media view, which the fast 404
+    handler serves as plain-text ``Not found.`` (byte-exact 404 parity,
+    a6e8f921) -- not the full HTML page, and never image bytes.
+    """
 
     response = page.goto(f"{live_server.url}/images/not-a-recorded-media-object.png")
     assert response is not None
     assert response.status == 404
-    assert response.headers["content-type"].startswith("text/html")
+    assert response.headers["content-type"].startswith("text/plain")
+    assert response.text() == "Not found.\n"

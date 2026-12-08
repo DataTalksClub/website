@@ -392,7 +392,12 @@ class PersonPageTests(TestCase):
         body = response.content.decode()
 
         self.assertContains(response, f'alt="Portrait of {escape(record["title"])}"', count=1)
-        self.assertContains(response, f'src="{record["image_path"]}"')
+        # Portraits render through the digest-keyed WebP variant (359f2e86), not
+        # the original: the variant URL carries the original's basename with a
+        # ``.webp`` suffix under ``/images/_w/``.
+        basename = record["image_path"].rsplit("/", 1)[-1].rsplit(".", 1)[0]
+        self.assertIn(basename, body)
+        self.assertIn(".webp", body)
         self.assertContains(response, f'<h1 id="person-heading">{escape(record["title"])}</h1>')
         for role in record["roles"]:
             self.assertIn(f'<li class="chip">{escape(role.title())}</li>', body)

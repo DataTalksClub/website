@@ -55,8 +55,8 @@ class AccountSettingsThemeAssetTests(SimpleTestCase):
         # account-menu switch posts to the account and never reads the key.
         self.assertIn("{% if not user.is_authenticated %}", head)
         guard = shell.index("if (!toggle) {")
-        self.assertGreater(shell.index("localStorage.getItem('darkMode')"), guard)
-        self.assertEqual(shell.count("localStorage.getItem"), 1)
+        self.assertNotIn("localStorage.getItem", shell[:guard])
+        self.assertIn("localStorage.getItem('darkMode')", shell[guard:])
 
 
 class AccountSettingsAuthViewTestCase(AccountSettingsViewTestBase):

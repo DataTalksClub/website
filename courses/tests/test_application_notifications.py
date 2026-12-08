@@ -311,7 +311,7 @@ class ConfirmationCopyTests(RegistrationCampaignBase):
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Application received")
-        self.assertContains(response, "acceptance is not automatic")
+        self.assertContains(response, "Acceptance is not automatic")
         self.assertNotContains(response, "You are registered")
 
     def test_confirmed_approved_state_says_you_are_registered(self):

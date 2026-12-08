@@ -191,7 +191,9 @@
               <img
                 class="person-portrait"
                 src="{{ portrait.src }}"
-                {% if portrait.srcset %}srcset="{{ portrait.srcset }}" sizes="{{ portrait.sizes }}"{% endif %}
+                {% if portrait.srcset %}
+                  srcset="{{ portrait.srcset }}" sizes="{{ portrait.sizes }}"
+                {% endif %}
                 alt="Portrait of {{ person.name }}"
                 width="128"
                 height="128"

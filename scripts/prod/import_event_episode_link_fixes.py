@@ -6,9 +6,9 @@
 * event 416 Watch recording 2ZOnA19sDpM -> UukjwSIAnpw (S1E1 "Roles in a data team")
 
 Usage (run inside the prod web container, after a verified pg_dump + S3 copy):
-    python scripts/prod/fix_event_episode_links.py            # dry run
-    python scripts/prod/fix_event_episode_links.py --apply --state /tmp/ee1c.json
-    python scripts/prod/fix_event_episode_links.py --rollback --state /tmp/ee1c.json
+    python scripts/prod/import_event_episode_link_fixes.py            # dry run
+    python scripts/prod/import_event_episode_link_fixes.py --apply --state /tmp/ee1c.json
+    python scripts/prod/import_event_episode_link_fixes.py --rollback --state /tmp/ee1c.json
 
 ``--apply`` stores the previous ``tags``/``materials`` per event in the state
 file; ``--rollback`` restores exactly those values.
@@ -18,13 +18,19 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
+
+from scripts.prod.target import add_target_arguments, configure_target  # noqa: E402
+
+# One-time batch fix, not a recurring sync: it reconciles three existing event
+# rows against reviewed values and writes nothing where it finds no match.
+SYNC_MODEL = "one-time"
+BOOTSTRAPS_EMPTY_DATABASE = False
 
 BATCH_ID = "ee1c137d-event-episode-links"
 TAG_FIXES = {394: ("dtc-episode:4", "dtc-episode:5"), 369: ("dtc-episode:8", "dtc-episode:7")}
@@ -37,7 +43,6 @@ RECORDING_FIXES = {
 
 
 def _setup():
-    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "website.settings.local")
     import django
 
     django.setup()
@@ -70,10 +75,12 @@ def planned(Event):
 
 def main() -> int:
     ap = argparse.ArgumentParser()
+    add_target_arguments(ap)
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--rollback", action="store_true")
     ap.add_argument("--state", default=f"/tmp/{BATCH_ID}.json")
     args = ap.parse_args()
+    configure_target(ap, args)
     Event = _setup()
     if args.rollback:
         state = json.loads(Path(args.state).read_text())
