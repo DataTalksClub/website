@@ -33,8 +33,7 @@
     <h1>Signup events</h1>
     <p class="admin-lede">
       Everyone whose signup for this cohort is confirmed is registered for these events.
-      Applications are registered once approved. Events that have started, are cancelled or
-      are not published are skipped.
+      Applications are registered once approved.
     </p>
   </div>
 {% endblock %}
@@ -75,7 +74,7 @@
             </div>
             <p>
               {% if row.is_kickoff %}
-                <span class="status-pill status-pill-live">Kickoff</span>
+                <span class="status-pill">Kickoff</span>
               {% else %}
                 <span class="status-pill">Series</span>
               {% endif %}

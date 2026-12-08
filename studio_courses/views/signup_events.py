@@ -33,7 +33,7 @@ class _EventChoice(forms.ModelChoiceField):
     def label_from_instance(self, obj):
         when = timezone.localtime(obj.start_datetime).strftime("%-d %b %Y")
         state = "" if is_published(obj) else f" ({obj.get_status_display().lower()})"
-        return f"#{obj.public_id} · {when} · {obj.title}{state}"
+        return f"{obj.title}{state} · {when} · #{obj.public_id}"
 
 
 class _SeriesChoice(forms.ModelChoiceField):
