@@ -13,6 +13,24 @@ from accounts_ext.models import IdentityState
 class DurableAccountBackend(AuthenticationBackend):
     """Email-first authentication with fail-closed legacy compatibility."""
 
+    def get_user(self, user_id):
+        """The session's user with the one-to-one rows every signed-in page reads.
+
+        ``DurableAccountSessionMiddleware`` reads the identity state and the
+        ``export_settings`` context processor reads the learner profile (dark
+        mode) on every signed-in request; joining them here saves those two
+        round trips to the primary.  A missing row reads as ``None`` exactly
+        as a separate lookup would.
+        """
+
+        try:
+            user = User._default_manager.select_related("identity", "learner_profile").get(
+                pk=user_id
+            )
+        except User.DoesNotExist:
+            return None
+        return user if self.user_can_authenticate(user) else None
+
     def _authenticate(self, request, **credentials):
         password = credentials.get("password") or ""
         login = credentials.get("email") or credentials.get("username")

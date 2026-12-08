@@ -12,9 +12,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from django.db import connection
 from django.db.models import Count, Q
 from django.urls import reverse
 
+from core.ttl_cache import SharedTTLCache
 from courses.models import (
     CohortSharedModule,
     SharedLesson,
@@ -59,6 +61,40 @@ class CourseRail:
     signed_in: bool = False
 
 
+#: The curriculum's published modules with their lesson counts are the same
+#: for every reader, so the rail on module, lesson, homework and project pages
+#: reads them from the shared cache (Redis in production).  A write to a
+#: module, lesson or curriculum replaces the generation for every worker.
+_CURRICULUM_MODULES_CACHE: SharedTTLCache[tuple[int, tuple[str, ...]], list] = SharedTTLCache(
+    "courses.rail_curriculum_modules",
+    ttl_seconds=300.0,
+    invalidated_by_labels=frozenset(
+        {"courses.sharedcurriculum", "courses.sharedmodule", "courses.sharedlesson"}
+    ),
+)
+
+
+def curriculum_modules(curriculum_id: int) -> list:
+    """The curriculum's published modules, in order, each with ``lesson_count``."""
+
+    def compute() -> list:
+        published_lessons = Q(lessons__published=True, lessons__retired_at__isnull=True)
+        return list(
+            SharedModule.objects.filter(
+                curriculum_id=curriculum_id,
+                published=True,
+                retired_at__isnull=True,
+            )
+            .defer(*RAIL_MODULE_DEFERRED_FIELDS)
+            .annotate(lesson_count=Count("lessons", filter=published_lessons))
+            .order_by("position", "id")
+        )
+
+    savepoints = getattr(connection, "savepoint_ids", None)
+    scope = tuple(savepoints) if savepoints else ()
+    return _CURRICULUM_MODULES_CACHE.get_or_compute((curriculum_id, scope), compute)
+
+
 def course_rail(user, module: SharedModule, context_q: str = "") -> CourseRail:
     """Every published module of ``module``'s curriculum, with the reader's progress."""
 
@@ -66,17 +102,7 @@ def course_rail(user, module: SharedModule, context_q: str = "") -> CourseRail:
         return CourseRail()
     course_slug = module.curriculum.course.slug
     signed_in = bool(getattr(user, "is_authenticated", False))
-    published_lessons = Q(lessons__published=True, lessons__retired_at__isnull=True)
-    modules = list(
-        SharedModule.objects.filter(
-            curriculum_id=module.curriculum_id,
-            published=True,
-            retired_at__isnull=True,
-        )
-        .defer(*RAIL_MODULE_DEFERRED_FIELDS)
-        .annotate(lesson_count=Count("lessons", filter=published_lessons))
-        .order_by("position", "id")
-    )
+    modules = curriculum_modules(module.curriculum_id)
     read_ids: frozenset[int] = frozenset()
     read_by_module: dict[int, int] = {}
     if signed_in:

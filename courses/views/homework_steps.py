@@ -2,6 +2,7 @@
 
 from copy import copy
 from dataclasses import replace
+from functools import lru_cache
 
 from community_base.coursework.answer_crypto import HomeworkAnswerCryptoError
 from community_base.homework_steps.types import (
@@ -256,6 +257,18 @@ def build_state_assignment(*, course, homework, questions, submission, answers, 
     )
 
 
+@lru_cache(maxsize=128)
+def rendered_instructions(markdown_text: str) -> str:
+    """Sanitized HTML for a homework's instructions, rendered once per text.
+
+    Every stepper request (each question GET and each save POST) carried the
+    Markdown render and bleach pass of the whole instructions document; the
+    result depends only on the text, so a process keeps it per distinct text.
+    """
+
+    return render_markdown(markdown_text)
+
+
 def build_assignment(
     *,
     request,
@@ -299,7 +312,7 @@ def build_assignment(
         if question.answer_type == AnswerTypes.FLOAT.value
     ]
     context["stepper_instructions_html"] = (
-        mark_safe(render_markdown(homework.instructions_markdown))
+        mark_safe(rendered_instructions(homework.instructions_markdown))
         if homework.instructions_markdown
         else ""
     )

@@ -345,9 +345,12 @@ class LeaderboardLessonSqlBudgetTests(TestCase):
             resp = self.auth_client.get(url)
         self.assertEqual(resp.status_code, 200)
         self.assertLessEqual(len(ctx), 21)
-        self.assertEqual(self._count_table_queries(ctx, "courses_homework"), 1)
+        # The cohort, homework, questions, module placement, rail modules and
+        # the cohort's projects come from the shared cache once warm.
+        self.assertEqual(self._count_table_queries(ctx, "courses_homework"), 0)
+        self.assertEqual(self._count_table_queries(ctx, "courses_question"), 0)
         self.assertEqual(self._count_table_queries(ctx, "courses_answer"), 1)
-        self.assertEqual(self._count_table_queries(ctx, "courses_project"), 1)
+        self.assertEqual(self._count_table_queries(ctx, "courses_project"), 0)
         self.assertEqual(self._count_table_queries(ctx, "courses_course_family"), 0)
 
     def test_shared_module_query_budget(self):
@@ -371,8 +374,9 @@ class LeaderboardLessonSqlBudgetTests(TestCase):
         self.assertEqual(auth_resp.status_code, 200)
         self.assertLessEqual(len(auth_ctx), 19)
         self.assertEqual(self._count_table_queries(auth_ctx, "courses_course_family"), 0)
-        self.assertEqual(self._count_table_queries(auth_ctx, "courses_project"), 1)
-        self.assertLessEqual(self._count_table_queries(auth_ctx, "courses_sharedmodule"), 2)
+        # Warm from the anonymous visit: the cohort's projects are shared.
+        self.assertEqual(self._count_table_queries(auth_ctx, "courses_project"), 0)
+        self.assertLessEqual(self._count_table_queries(auth_ctx, "courses_sharedmodule"), 1)
 
     def test_shared_lesson_query_budget(self):
         url = reverse(
@@ -396,5 +400,6 @@ class LeaderboardLessonSqlBudgetTests(TestCase):
         self.assertEqual(auth_resp.status_code, 200)
         self.assertLessEqual(len(auth_ctx), 18)
         self.assertEqual(self._count_table_queries(auth_ctx, "courses_course_family"), 0)
-        self.assertEqual(self._count_table_queries(auth_ctx, "courses_project"), 1)
-        self.assertEqual(self._count_table_queries(auth_ctx, "courses_sharedmodule"), 1)
+        # Warm from the anonymous visit: the cohort's projects are shared.
+        self.assertEqual(self._count_table_queries(auth_ctx, "courses_project"), 0)
+        self.assertLessEqual(self._count_table_queries(auth_ctx, "courses_sharedmodule"), 1)

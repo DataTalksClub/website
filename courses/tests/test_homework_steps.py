@@ -1,15 +1,20 @@
 """Cohort-owned homework through the shared draft reader."""
 
 from datetime import timedelta
+from unittest import mock
 
 from community_base.homework_steps.models import HomeworkDraft
+from django.db import connection
 from django.test import Client
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
 from courses.models import Answer, Enrollment, HomeworkState, Submission
+from courses.models.homework_solution import HomeworkSolution
 from courses.tests.homework_view_base import HomeworkDetailViewTestBase, credentials
 from courses.views.homework_steps import LEARNING_IN_PUBLIC_KEY, assignment_key
+from courses.views.url_utils import cohort_url
 
 
 class HomeworkStepsTests(HomeworkDetailViewTestBase):
@@ -635,3 +640,90 @@ class HomeworkClosedAndScoredStepperTests(HomeworkDetailViewTestBase):
 
         self.assertTemplateNotUsed(page, "homework/steps.html")
         self.assertContains(page, "This homework was scored without a submission from you.")
+
+
+class HomeworkStepSharedReadsTests(HomeworkDetailViewTestBase):
+    """Intake df83d0ef: per-request reads a learner pays while stepping through."""
+
+    def setUp(self):
+        super().setUp()
+        self.client.login(**credentials)
+        self.step = f"q-{self.question1.pk}"
+        self.url = reverse(
+            "cohort_homework_step",
+            kwargs={
+                "course_slug": self.course.course.slug,
+                "cohort_identifier": self.course.identifier,
+                "homework_slug": self.homework.slug,
+                "homework_step": self.step,
+            },
+        )
+
+    @staticmethod
+    def tables(captured):
+        return " ".join(query["sql"] for query in captured.captured_queries)
+
+    def test_warm_step_get_and_save_skip_catalogue_and_profile_reads(self):
+        self.assertEqual(self.client.get(self.url).status_code, 200)
+        with CaptureQueriesContext(connection) as get_queries:
+            response = self.client.get(self.url)
+        self.assertContains(response, self.question1.text)
+        sql = self.tables(get_queries)
+        for table in (
+            '"courses_homework"',
+            '"courses_question"',
+            '"courses_cohortsharedmodule"',
+            '"courses_homeworksolution"',
+            '"accounts_ext_identitystate"',
+            '"courses_learnerprofile"',
+        ):
+            self.assertNotIn(f"FROM {table}", sql, table)
+        self.assertLessEqual(len(get_queries), 7)
+
+        draft = HomeworkDraft.objects.get(
+            user=self.user, assignment_key=assignment_key(self.homework)
+        )
+        with CaptureQueriesContext(connection) as post_queries:
+            saved = self.client.post(
+                self.url,
+                {
+                    "assignment_key": assignment_key(self.homework),
+                    "draft_token": str(draft.token),
+                    "homework_step": self.step,
+                    "revision": draft.revision,
+                    "answer": "1",
+                    "intent": "save",
+                },
+            )
+        self.assertEqual(saved.status_code, 302)
+        draft.refresh_from_db()
+        self.assertEqual(draft.answers[self.step], "1")
+        sql = self.tables(post_queries)
+        # The save re-reads only the homework's open/closed state, fresh.
+        self.assertEqual(sql.count('FROM "courses_homework"'), 1)
+        self.assertNotIn('FROM "courses_question"', sql)
+        self.assertLessEqual(len(post_queries), 11)
+
+    def test_question_edit_reaches_the_next_render(self):
+        self.client.get(self.url)
+        self.question1.text = "Which capital is the renamed question about?"
+        self.question1.save()
+
+        self.assertContains(self.client.get(self.url), "renamed question")
+
+    def test_solution_link_follows_publish_at_without_a_write(self):
+        HomeworkSolution.objects.create(
+            homework=self.homework,
+            markdown="Solution",
+            published=False,
+            publish_at=timezone.now() + timedelta(hours=1),
+        )
+        classic = f"{self.homework_url()}?homework_view=classic"
+        solution = cohort_url(
+            self.course, "cohort_homework_solution", homework_slug=self.homework.slug
+        )
+        self.assertNotContains(self.client.get(classic), solution)
+
+        later = timezone.now() + timedelta(hours=2)
+        with mock.patch("courses.views.homework_context.timezone.now", return_value=later):
+            self.assertContains(self.client.get(classic), solution)
