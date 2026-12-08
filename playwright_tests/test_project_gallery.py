@@ -99,6 +99,70 @@ def test_family_project_gallery_shows_full_selected_filter_labels(
         ), select.input_value()
 
 
+@pytest.mark.parametrize("width", [360, 768, 1366])
+def test_gallery_actions_align_with_the_whole_filter_grid(
+    page: Page, live_server, project_gallery_data, width: int
+) -> None:
+    family, _, rows = project_gallery_data
+    page.set_viewport_size({"width": width, "height": 900})
+    catalog = reverse("all_projects")
+    course = reverse("family_projects", args=[family.slug])
+    cohort = reverse("cohort_projects", args=[family.slug, rows[0].project.course.identifier])
+    form = page.get_by_role("form", name="Filter learner projects")
+    apply = form.get_by_role("button", name="Apply filters", exact=True)
+    clear = form.get_by_role("link", name="Clear filters", exact=True)
+    hints = form.locator(".gallery-filter-hints")
+
+    for path, has_clear, hint_count in (
+        (catalog, False, 2),
+        (course, True, 1),
+        (cohort, True, 0),
+        (course + "?sort=unknown", True, 1),
+    ):
+        page.goto(live_server.url + path)
+        grid = form.locator(".gallery-filter-bar").bounding_box()
+        primary = apply.bounding_box()
+        assert grid is not None and primary is not None
+        assert primary["x"] == pytest.approx(grid["x"], abs=1)
+        assert primary["y"] > grid["y"] + grid["height"]
+
+        if width >= 768:
+            assignment = page.get_by_label("Assignment", exact=True).bounding_box()
+            sort = page.get_by_label("Sort by", exact=True).bounding_box()
+            assert assignment is not None and sort is not None
+            assert assignment["y"] == pytest.approx(sort["y"], abs=1)
+
+        expect(clear).to_have_count(int(has_clear))
+        if has_clear:
+            secondary = clear.bounding_box()
+            assert secondary is not None
+            assert secondary["x"] > primary["x"] + primary["width"]
+            assert secondary["y"] + secondary["height"] / 2 == pytest.approx(
+                primary["y"] + primary["height"] / 2, abs=1
+            )
+
+        expect(hints).to_have_count(int(hint_count > 0))
+        if hint_count:
+            expect(hints.locator("span")).to_have_count(hint_count)
+            help_row = hints.bounding_box()
+            assert help_row is not None
+            assert help_row["y"] > primary["y"] + primary["height"]
+
+    filtered_url = live_server.url + cohort + "?sort=recent"
+    page.goto(filtered_url)
+    page.get_by_label("Sort by", exact=True).focus()
+    page.keyboard.press("Tab")
+    expect(apply).to_be_focused()
+    with page.expect_navigation(url=filtered_url):
+        page.keyboard.press("Enter")
+    apply.focus()
+    page.keyboard.press("Tab")
+    expect(clear).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(page).to_have_url(live_server.url + catalog)
+    expect(clear).to_have_count(0)
+
+
 @pytest.mark.parametrize("width", [1440, 768, 390, 320])
 def test_project_gallery_dependency_table_and_statuses_in_both_themes(
     page: Page, live_server, project_gallery_data, width: int

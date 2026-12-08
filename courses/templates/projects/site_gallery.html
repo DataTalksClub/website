@@ -61,17 +61,10 @@
   }
 
   .gallery-filter-bar {
+    align-items: start;
     display: grid;
     gap: var(--space-3);
     grid-template-columns: minmax(0, 1.75fr) minmax(0, 0.85fr) minmax(0, 1.1fr) minmax(0, 1.25fr);
-  }
-
-  .gallery-filter-foot {
-    align-items: center;
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-2) var(--space-4);
-    justify-content: space-between;
   }
 
   .gallery-filter-bar .field {
@@ -88,7 +81,6 @@
   .gallery-filter-hints {
     color: var(--muted);
     display: flex;
-    flex: 1 1 16rem;
     flex-wrap: wrap;
     font-size: 0.8rem;
     gap: var(--space-1) var(--space-4);
@@ -469,7 +461,13 @@
         </div>
       {% endfor %}
     </div>
-    <div class="gallery-filter-foot">
+    <div class="gallery-filter-actions">
+      <button class="cta cta-primary cta-compact interactive-lift" type="submit">Apply filters</button>
+      {% if gallery_has_filters %}
+        <a class="band-link" href="{{ gallery_url }}">Clear filters</a>
+      {% endif %}
+    </div>
+    {% if gallery_filters.cohort.field.widget.attrs.disabled or gallery_filters.project.field.widget.attrs.disabled %}
       <p class="gallery-filter-hints">
         {% if gallery_filters.cohort.field.widget.attrs.disabled %}
           <span id="id_cohort-help">Pick a course to see its cohorts.</span>
@@ -478,13 +476,7 @@
           <span id="id_project-help">Pick a cohort to see its assignments.</span>
         {% endif %}
       </p>
-      <div class="gallery-filter-actions">
-        <button class="cta cta-primary cta-compact interactive-lift" type="submit">Apply filters</button>
-        {% if gallery_has_filters %}
-          <a class="band-link" href="{{ gallery_url }}">Clear filters</a>
-        {% endif %}
-      </div>
-    </div>
+    {% endif %}
   </form>
 {% endblock %}
 
