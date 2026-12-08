@@ -2,9 +2,11 @@ from __future__ import annotations
 
 from allauth.account.auth_backends import AuthenticationBackend
 from django.conf import settings
+from django.contrib.auth.hashers import check_password
 from django.db.models import Q
 
 from accounts import signin_phases
+from accounts.development_owner import is_exact_development_owner
 from accounts.identity_values import normalize_account_email
 from accounts.models import User
 from accounts_ext.models import IdentityState
@@ -114,11 +116,19 @@ class DurableAccountBackend(AuthenticationBackend):
         programmatic_test_fixture = bool(
             request is None and settings.TEST_PROGRAMMATIC_STAFF_PASSWORD_AUTHENTICATION
         )
-        if user.is_staff and not (
-            settings.DEVELOPMENT_OWNER_LOGIN_ENABLED or programmatic_test_fixture
-        ):
-            with signin_phases.timed("hash"):
-                user.check_password(password)
-            return None
+        route = request.resolver_match if request is not None else None
+        django_admin_login = route is not None and route.view_name == "admin:login"
         with signin_phases.timed("hash"):
+            if (
+                user.is_staff
+                and not programmatic_test_fixture
+                and not (
+                    settings.DEVELOPMENT_OWNER_LOGIN_ENABLED
+                    and (django_admin_login or is_exact_development_owner(user))
+                )
+            ):
+                # Check the password without upgrading the hash until the staff
+                # account is eligible for development-owner sign-in.
+                check_password(password, user.password)
+                return None
             return self._check_password(user, password)

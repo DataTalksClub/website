@@ -57,6 +57,7 @@ def _run(
 
 
 def verify_container(repository: Path, revision: str) -> dict[str, Any]:
+    repository = repository.resolve()
     image = f"dtc-website-verification:{revision}"
     container = f"dtc-website-verification-{revision[:12]}-{os.getpid()}"
     architecture = host_cpu_architecture()
@@ -119,16 +120,24 @@ def verify_container(repository: Path, revision: str) -> dict[str, Any]:
     ]
     verifier = [image, "-c", "python -m scripts.verify_static_manifest"]
     _run([*static_command, *verifier], cwd=repository)
-    for mount in (
-        f"type=bind,source={absent},target=/app/staticfiles,readonly",
-        f"type=bind,source={malformed},target=/app/staticfiles/staticfiles.json,readonly",
-        f"type=bind,source={missing_entry},target=/app/staticfiles/staticfiles.json,readonly",
+    for source, target, reason in (
+        (absent, "/app/staticfiles", "staticfiles.json is absent or malformed"),
+        (malformed, "/app/staticfiles/staticfiles.json", "staticfiles.json is absent or malformed"),
+        (
+            missing_entry,
+            "/app/staticfiles/staticfiles.json",
+            "staticfiles.json has no courses.css entry",
+        ),
     ):
-        _run(
+        mount = f"type=bind,source={source},target={target},readonly"
+        rejected = _run(
             [*static_command, "--mount", mount, *verifier],
             cwd=repository,
+            capture=True,
             expected_success=False,
         )
+        if rejected.stderr.strip() != f"Static manifest verification failed: {reason}":
+            raise ContainerCheckError(f"static fixture {source.name} did not reach the verifier")
     incompatible = _run(
         [
             *static_command,
