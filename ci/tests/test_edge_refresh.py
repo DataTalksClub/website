@@ -217,9 +217,20 @@ def test_callers_pass_the_ranges_that_scope_the_refresh() -> None:
     )
     step_ids = [step.get("id") for step in promote["promote"]["steps"]]
     assert step_ids.index("before") < step_ids.index("promote")
-    assert promote["edge-refresh"]["with"]["previous_source_sha"] == (
+    refresh = promote["edge-refresh"]
+    assert refresh["with"]["previous_source_sha"] == (
         "${{ needs.promote.outputs.previous_source_sha }}"
     )
+    # A promote job that timed out while its rollout still lands keeps the
+    # refresh, gated on production actually serving the certified source.
+    assert "needs.promote.result == 'failure'" in refresh["if"]
+    assert "always()" in refresh["if"]
+    assert refresh["with"]["require_convergence"] == (
+        "${{ needs.promote.outputs.status != 'promoted' }}"
+    )
+    steps = workflow("edge-refresh.yml")["jobs"]["invalidate"]["steps"]
+    invalidate = next(s for s in steps if s.get("name") == "Invalidate the planned edge paths")
+    assert "steps.settled.outputs.settled != 'false'" in invalidate["if"]
 
     sync = workflow("content-sync.yml")["jobs"]
     for source in ("dtc_content", "dtc_main_site", "dtc_faq"):
