@@ -88,14 +88,24 @@ class ApexCutoverTests(TestCase):
         self.assertFalse(_public_success(request, response))
 
     def test_only_secure_apex_public_pages_opt_in_to_shared_cache(self):
-        expected_directives = (
-            "public",
-            "max-age=0",
-            "s-maxage=300",
-            "stale-while-revalidate=300",
-            "stale-if-error=86400",
-        )
-        for path in ("/", "/blog", "/courses", "/events", "/podcast", "/wiki"):
+        # Quiet pages keep the edge copy up to an hour in total (intake
+        # 62054647); home and events carry live registration state and keep
+        # the short window.
+        for path, stale in (
+            ("/", 300),
+            ("/events", 300),
+            ("/blog", 3300),
+            ("/courses", 3300),
+            ("/podcast", 3300),
+            ("/wiki", 3300),
+        ):
+            expected_directives = (
+                "public",
+                "max-age=0",
+                "s-maxage=300",
+                f"stale-while-revalidate={stale}",
+                "stale-if-error=86400",
+            )
             for method in (self.client.get, self.client.head):
                 with self.subTest(path=path, method=method.__name__):
                     response = method(path, HTTP_HOST="datatalks.club", secure=True)
@@ -227,7 +237,7 @@ class ApexCutoverTests(TestCase):
             "public",
             "max-age=0",
             "s-maxage=600",
-            "stale-while-revalidate=300",
+            "stale-while-revalidate=3000",
             "stale-if-error=86400",
         ):
             self.assertIn(directive, response["Cache-Control"].split(", "))
@@ -243,7 +253,7 @@ class ApexCutoverTests(TestCase):
             "public",
             "max-age=0",
             "s-maxage=300",
-            "stale-while-revalidate=300",
+            "stale-while-revalidate=3300",
             "stale-if-error=86400",
         ):
             self.assertIn(directive, legacy["Cache-Control"].split(", "))
@@ -322,7 +332,7 @@ class ApexCutoverTests(TestCase):
                     "max-age=0",
                     "public",
                     "s-maxage=600",
-                    "stale-while-revalidate=300",
+                    "stale-while-revalidate=3000",
                     "stale-if-error=86400",
                 ):
                     self.assertIn(directive, directives)
