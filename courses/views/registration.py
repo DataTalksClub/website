@@ -19,7 +19,13 @@ explicit button, so a mail scanner that follows the link registers nobody.
 from __future__ import annotations
 
 from django.contrib.auth import login
-from django.http import HttpRequest, HttpResponse, HttpResponsePermanentRedirect, JsonResponse
+from django.http import (
+    Http404,
+    HttpRequest,
+    HttpResponse,
+    HttpResponsePermanentRedirect,
+    JsonResponse,
+)
 from django.middleware.csrf import get_token
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -29,6 +35,7 @@ from django.views.decorators.http import require_GET
 
 from core.countries import ordered_countries
 from core.db_router import replica_reads
+from core.ttl_cache import SharedTTLCache
 from courses.course_page_content import registration_course_hero
 from courses.models.cohort import CourseRegistration, RegistrationCampaign
 from courses.models.homework import Homework
@@ -106,6 +113,47 @@ def _active_registration_campaign(campaign_slug: str) -> RegistrationCampaign:
     )
 
 
+#: The POST's campaign row and the page hosting it, shared by every worker.
+#: A warm member POST read them from the standby in five statements (campaign,
+#: cohort scan, same-slug family, family editions, active campaigns) on every
+#: submit; one cache read replaces them (intake 86f46b12).  A write to a
+#: campaign, cohort or course replaces the generation at once, so a
+#: deactivated campaign or a moved cohort is seen by the next POST.
+_POST_CAMPAIGN_CACHE: SharedTTLCache[str, tuple[RegistrationCampaign, str]] = SharedTTLCache(
+    "courses.registration_post_campaign",
+    ttl_seconds=300.0,
+    invalidated_by_labels=frozenset(
+        {"courses.registrationcampaign", "courses.cohort", "courses.course"}
+    ),
+)
+
+
+class _InactiveCampaign(Exception):
+    """No active campaign has this slug: answer 404 and cache nothing."""
+
+
+def _post_campaign_and_host_page(campaign_slug: str) -> tuple[RegistrationCampaign, str]:
+    def compute() -> tuple[RegistrationCampaign, str]:
+        # A miss reads from the local standby, never the WireGuard primary
+        # (intake 488a5ac3).
+        with replica_reads():
+            campaign = (
+                RegistrationCampaign.objects.select_related(
+                    "current_course", "current_course__course"
+                )
+                .filter(slug=campaign_slug, is_active=True)
+                .first()
+            )
+            if campaign is None:
+                raise _InactiveCampaign
+            return campaign, registration_page_path(campaign)
+
+    try:
+        return _POST_CAMPAIGN_CACHE.get_or_compute(campaign_slug, compute)
+    except _InactiveCampaign:
+        raise Http404("No active registration campaign.") from None
+
+
 def registration_page_path(campaign: RegistrationCampaign) -> str:
     """The page whose ``#register`` section hosts this campaign."""
 
@@ -170,12 +218,11 @@ def registration_campaign_view(request: HttpRequest, campaign_slug: str) -> Http
     """
 
     if request.method == "POST":
-        # Campaign and family configuration come from the local standby: the
-        # POST's own reads of the viewer's registration, profile and the
-        # duplicate check stay on the primary (intake 488a5ac3).
-        with replica_reads():
-            campaign = _active_registration_campaign(campaign_slug)
-            host_page = registration_page_path(campaign)
+        # Campaign and family configuration come from the shared cache (a
+        # miss reads the local standby): the POST's own reads of the viewer's
+        # registration and profile stay on the primary (intakes 488a5ac3,
+        # 86f46b12).
+        campaign, host_page = _post_campaign_and_host_page(campaign_slug)
         page_path = request.POST.get("page") or ""
         if page_path not in {host_page, request.path}:
             page_path = host_page

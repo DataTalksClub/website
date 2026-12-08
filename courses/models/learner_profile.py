@@ -146,4 +146,7 @@ def ensure_learner_profile(user) -> LearnerProfile:
     """
 
     profile, _created = LearnerProfile.objects.get_or_create(user=user)
+    # ``user`` may carry the row (or its absence) from the session's joined
+    # read: later readers in this request see the row just written.
+    LearnerProfile.user.field.remote_field.set_cached_value(user, profile)
     return profile

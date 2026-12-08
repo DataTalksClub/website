@@ -463,7 +463,9 @@ def handle_registration_post(
                 {"kind": "member", "data": _form_data_for_session(request)},
             )
             return _redirect(page_path)
-        registration, created = flow.save_member_registration(form, request=request)
+        registration, created = flow.save_member_registration(
+            form, request=request, source=cross_sell.peek_link_source(request, campaign)
+        )
         if created:
             _apply_link_source(request, campaign, registration)
             set_flash(request, campaign, FLASH_REGISTERED)
@@ -497,7 +499,7 @@ def handle_registration_post(
 
 def _apply_link_source(request, campaign, registration) -> None:
     link_source = cross_sell.pop_link_source(request, campaign)
-    if link_source:
+    if link_source and registration.source != link_source:
         registration.source = link_source
         registration.save(update_fields=["source"])
     # A personal invite link (?ref=) seen earlier in this session credits its

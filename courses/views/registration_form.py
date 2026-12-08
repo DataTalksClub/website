@@ -460,7 +460,20 @@ class CourseRegistrationForm(forms.ModelForm):
             email = self.cleaned_data["email"]
 
         email_normalized = normalized_registration_email(email)
-        if registration_email_taken(self.campaign, email_normalized):
+        if has_authenticated_registration_user(self.user) and self.campaign is not None:
+            # The account's own address: the request already read every row
+            # owned by the account or its address (``viewer_registrations``,
+            # memoized), so no second primary round trip (intake 86f46b12).
+            # The (campaign, email_normalized) constraint still catches races.
+            from courses.services.viewer_state import viewer_registrations
+
+            taken = any(
+                row.campaign_id == self.campaign.pk and row.email_normalized == email_normalized
+                for row in viewer_registrations(self.user)
+            )
+        else:
+            taken = registration_email_taken(self.campaign, email_normalized)
+        if taken:
             raise forms.ValidationError("You have already registered for this course.")
         if has_authenticated_registration_user(self.user):
             # The account's own address: never re-checked for typos or MX.

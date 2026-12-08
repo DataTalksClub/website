@@ -240,15 +240,14 @@ def run_registration_created(registration_id: int, kind: str) -> str:
 # -- members ----------------------------------------------------------------
 
 
-def save_member_registration(form, request=None):
+def save_member_registration(form, request=None, *, source: str = ""):
     """Save a signed-in member's valid form; return ``(registration, created)``.
 
     A repeat submit (double click, back button) finds the registration the
     first one made and returns it, never an error. Every registration stays
     unconfirmed until its confirmation email link is clicked (t4344u).
+    ``source`` (a cross-sell link's) rides in the INSERT too (intake 86f46b12).
     """
-
-    from courses.registration_confirmation import issue_confirmation_token
 
     user = form.user
     previous = existing_registration(form.campaign, user=user)
@@ -258,12 +257,20 @@ def save_member_registration(form, request=None):
         with transaction.atomic():
             # The token rides in the INSERT: one primary round trip fewer
             # than a separate UPDATE (intake 488a5ac3).
-            registration = form.save(before_insert=partial(issue_confirmation_token, save=False))
+            registration = form.save(before_insert=partial(_before_member_insert, source=source))
             after_registration_created(registration, confirmed=False, token_issued=True)
     except IntegrityError:
         return existing_registration(form.campaign, user=user), False
     record_submitted(registration, request=request, user=user)
     return registration, True
+
+
+def _before_member_insert(registration, *, source: str = "") -> None:
+    from courses.registration_confirmation import issue_confirmation_token
+
+    issue_confirmation_token(registration, save=False)
+    if source:
+        registration.source = source
 
 
 def save_registration_form(form):
