@@ -68,9 +68,34 @@ def test_send_via_relay_posts_ops_alert_template_and_parses_message_id() -> None
     assert captured["auth"] == "Bearer secret-token"
     assert captured["payload"]["email"] == OPS_ALERT_RECIPIENT
     assert captured["payload"]["template_key"] == "ops-alert"
+    # The dedicated alerts@dtcdev.click sender id, never the client default
+    # hello@datatalks.club that the dev mailbox refuses.
+    assert captured["payload"]["from_email"] == "ops-alerts"
 
 
-def test_deliver_ops_email_prefers_msmtp_alerts_sender_over_relay() -> None:
+def test_deliver_ops_email_sends_relay_with_alerts_sender_first() -> None:
+    payloads: list[dict[str, Any]] = []
+
+    def fake_urlopen(req: Any, timeout: int = 20) -> _FakeHttpResponse:
+        payloads.append(json.loads(req.data.decode("utf-8")))
+        return _FakeHttpResponse(202, {"message": {"id": 7, "status": "queued"}})
+
+    res = deliver_ops_email(
+        alert_kind="prod_deploy_lag",
+        subject="[DTC website] prod lag > 15m",
+        summary="prod lags main",
+        idempotency_key="lag:1",
+        api_key="relay-key-present",
+        urlopen=fake_urlopen,
+        runner=lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("msmtp must not be used")),
+    )
+    assert res.delivered is True
+    assert res.transport == "relay"
+    assert payloads[0]["from_email"] == "ops-alerts"
+    assert payloads[0]["email"] == OPS_ALERT_RECIPIENT
+
+
+def test_deliver_ops_email_falls_back_to_msmtp_alerts_sender() -> None:
     calls: list[list[str]] = []
     inputs: list[str] = []
 
@@ -85,10 +110,10 @@ def test_deliver_ops_email_prefers_msmtp_alerts_sender_over_relay() -> None:
         subject="[DTC website] prod lag > 15m",
         summary="prod lags main",
         idempotency_key="lag:1",
-        api_key="relay-key-present",
+        api_key="",
         msmtp_ssh_host="contabo-a",
         runner=fake_runner,
-        urlopen=lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("relay must not be used")),
+        urlopen=lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("relay needs a key")),
     )
     assert res.delivered is True
     assert res.transport == "msmtp"
@@ -118,7 +143,6 @@ def test_deliver_ops_email_surfaces_relay_http_error_detail() -> None:
         summary="summary",
         idempotency_key="lag:2",
         api_key="bad-key",
-        allow_relay_fallback=True,
         urlopen=fake_urlopen,
         runner=fake_runner,
     )
@@ -286,20 +310,3 @@ def test_main_drill_routes_to_ops_only_and_skips_issue(
     assert out["idempotency_key"] == "ci-heavy:scheduled_heavy_drill:987654321"
     assert captured["alert_kind"] == "scheduled_heavy_drill"
     assert captured["idempotency_key"] == "ci-heavy:scheduled_heavy_drill:987654321"
-
-
-def test_deliver_ops_email_does_not_use_relay_unless_opted_in() -> None:
-    def fake_runner(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
-        return subprocess.CompletedProcess(cmd, 1, "", "")
-
-    res = deliver_ops_email(
-        alert_kind="k",
-        subject="s",
-        summary="b",
-        idempotency_key="k:1",
-        api_key="key",
-        runner=fake_runner,
-        urlopen=lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("relay must not be used")),
-    )
-    assert res.delivered is False
-    assert "relay=relay_fallback_disabled" in res.detail

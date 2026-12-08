@@ -158,6 +158,15 @@ class TransactionalMailHealthTests(TestCase):
             call_command("newsletter_sync_health", "--transactional-test-alert", stdout=StringIO())
         self.assertEqual(self.ops_alerts().get().sender_id, "42")
 
+    def test_ops_alert_defaults_to_dedicated_alerts_sender(self):
+        # The dev mailbox refuses hello@datatalks.club; the shipped default is
+        # the website client's dedicated alerts@dtcdev.click sender id.
+        from website.settings import operator_alerts
+
+        self.assertEqual(operator_alerts.OPS_ALERT_RELAY_SENDER_ID, "ops-alerts")
+        call_command("newsletter_sync_health", "--transactional-test-alert", stdout=StringIO())
+        self.assertEqual(self.ops_alerts().get().sender_id, "ops-alerts")
+
     def test_drill_is_labelled_and_ops_only_and_never_personal(self):
         output = StringIO()
         call_command("newsletter_sync_health", "--transactional-test-alert", stdout=output)
