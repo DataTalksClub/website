@@ -1,0 +1,224 @@
+"""Per-request phase timing for the gunicorn access log (intake bc7fe144).
+
+``duration_ms`` in the access log is one wall-clock number measured from the
+moment a gunicorn thread starts the request.  It cannot say whether a slow
+request waited for a thread, waited for the GIL behind another thread in the
+same process, ran Python, or waited on Postgres or Redis.  This module splits
+every request into those phases and hands them to the access log through
+WSGI environ keys (``%({dtc.<name>}e)s`` atoms, see ``core.source_policy``):
+
+``queue_ms``  time from the gthread worker queueing the ready connection to a
+              thread picking it up (wait for a free worker thread; requests
+              waiting in this queue are invisible in ``duration_ms``).
+``inflight``  requests already running in this worker process when this one
+              started (threads competing for the same GIL).
+``app_ms``    wall time inside Django (outermost middleware).
+``cpu_ms``    CPU time of this request's thread (``time.thread_time``):
+              Python render plus driver work, excluding any wait.
+``db_n``/``db_ms``    SQL statements and their wall time, all aliases.
+``dbp_n``/``dbp_ms``  the share on the primary (``default``) alias, which is
+              reached over WireGuard; the rest went to the local replica.
+``cache_n``/``cache_ms`` Redis round trips (cache, page cache, shared TTL
+              cache) and their wall time.
+
+``app_ms - cpu_ms - db_ms - cache_ms`` is time the thread was runnable but not
+running (GIL or host CPU contention) plus any other I/O.  Only numbers are
+logged; no path, query, header or user data.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from collections.abc import Callable
+from contextlib import ExitStack
+from contextvars import ContextVar
+from typing import Any
+
+from django.db import connections
+from django.http import HttpRequest, HttpResponse
+
+QUEUE_MS_KEY = "dtc.queue_ms"
+INFLIGHT_KEY = "dtc.inflight"
+APP_MS_KEY = "dtc.app_ms"
+CPU_MS_KEY = "dtc.cpu_ms"
+DB_N_KEY = "dtc.db_n"
+DB_MS_KEY = "dtc.db_ms"
+DBP_N_KEY = "dtc.dbp_n"
+DBP_MS_KEY = "dtc.dbp_ms"
+CACHE_N_KEY = "dtc.cache_n"
+CACHE_MS_KEY = "dtc.cache_ms"
+
+PRIMARY_ALIAS = "default"
+
+
+class _Phases:
+    __slots__ = ("cache_ms", "cache_n", "db_ms", "db_n", "dbp_ms", "dbp_n")
+
+    def __init__(self) -> None:
+        self.db_n = 0
+        self.db_ms = 0.0
+        self.dbp_n = 0
+        self.dbp_ms = 0.0
+        self.cache_n = 0
+        self.cache_ms = 0.0
+
+
+_current: ContextVar[_Phases | None] = ContextVar("dtc_request_phases", default=None)
+
+# Set by the gthread hooks in ``gunicorn.conf.py`` on the thread that handles
+# the connection; read here on the same thread.
+_thread_state = threading.local()
+_inflight_lock = threading.Lock()
+_inflight = 0
+
+
+def mark_dequeued(queued_at: float | None) -> None:
+    """Record how long the connection waited for a worker thread."""
+
+    if queued_at is None:
+        _thread_state.queue_ms = None
+        return
+    _thread_state.queue_ms = (time.perf_counter() - queued_at) * 1000
+
+
+def _take_queue_ms() -> float | None:
+    value = getattr(_thread_state, "queue_ms", None)
+    _thread_state.queue_ms = None
+    return value
+
+
+def _db_wrapper(alias: str) -> Callable[..., Any]:
+    def wrapper(
+        execute: Callable[..., Any], sql: str, params: Any, many: bool, context: Any
+    ) -> Any:
+        phases = _current.get()
+        if phases is None:
+            return execute(sql, params, many, context)
+        started = time.perf_counter()
+        try:
+            return execute(sql, params, many, context)
+        finally:
+            elapsed = (time.perf_counter() - started) * 1000
+            phases.db_n += 1
+            phases.db_ms += elapsed
+            if alias == PRIMARY_ALIAS:
+                phases.dbp_n += 1
+                phases.dbp_ms += elapsed
+
+    return wrapper
+
+
+def _timed_redis(method: Callable[..., Any], *, counts: bool) -> Callable[..., Any]:
+    def wrapper(self: Any, *args: Any, **kwargs: Any) -> Any:
+        phases = _current.get()
+        if phases is None:
+            return method(self, *args, **kwargs)
+        started = time.perf_counter()
+        try:
+            return method(self, *args, **kwargs)
+        finally:
+            phases.cache_ms += (time.perf_counter() - started) * 1000
+            if counts:
+                phases.cache_n += 1
+
+    wrapper.__dtc_request_phases__ = True  # type: ignore[attr-defined]
+    wrapper.__wrapped__ = method  # type: ignore[attr-defined]
+    return wrapper
+
+
+def install_redis_timing() -> bool:
+    """Time every Redis send/receive while a request is being measured.
+
+    One round trip is one ``read_response``; ``send_packed_command`` time is
+    added to the wall time but not counted.  Idempotent.
+    """
+
+    try:
+        from redis.connection import AbstractConnection
+    except Exception:  # redis not installed (tests without the extra)
+        return False
+    if getattr(AbstractConnection.read_response, "__dtc_request_phases__", False):
+        return True
+    AbstractConnection.send_packed_command = _timed_redis(  # type: ignore[method-assign]
+        AbstractConnection.send_packed_command, counts=False
+    )
+    AbstractConnection.read_response = _timed_redis(  # type: ignore[method-assign]
+        AbstractConnection.read_response, counts=True
+    )
+    return True
+
+
+def _fmt(value: float) -> str:
+    return str(int(round(value)))
+
+
+class RequestPhaseMiddleware:
+    """Measure the phases of every request for the access log."""
+
+    def __init__(self, get_response: Callable[[HttpRequest], HttpResponse]) -> None:
+        self.get_response = get_response
+        install_redis_timing()
+
+    def __call__(self, request: HttpRequest) -> HttpResponse:
+        global _inflight
+        queue_ms = _take_queue_ms()
+        with _inflight_lock:
+            inflight = _inflight
+            _inflight += 1
+        phases = _Phases()
+        token = _current.set(phases)
+        started = time.perf_counter()
+        cpu_started = time.thread_time()
+        try:
+            with ExitStack() as stack:
+                for alias in connections:
+                    stack.enter_context(connections[alias].execute_wrapper(_db_wrapper(alias)))
+                return self.get_response(request)
+        finally:
+            app_ms = (time.perf_counter() - started) * 1000
+            cpu_ms = (time.thread_time() - cpu_started) * 1000
+            _current.reset(token)
+            with _inflight_lock:
+                _inflight -= 1
+            meta = request.META
+            meta[QUEUE_MS_KEY] = "-" if queue_ms is None else _fmt(queue_ms)
+            meta[INFLIGHT_KEY] = str(inflight)
+            meta[APP_MS_KEY] = _fmt(app_ms)
+            meta[CPU_MS_KEY] = _fmt(cpu_ms)
+            meta[DB_N_KEY] = str(phases.db_n)
+            meta[DB_MS_KEY] = _fmt(phases.db_ms)
+            meta[DBP_N_KEY] = str(phases.dbp_n)
+            meta[DBP_MS_KEY] = _fmt(phases.dbp_ms)
+            meta[CACHE_N_KEY] = str(phases.cache_n)
+            meta[CACHE_MS_KEY] = _fmt(phases.cache_ms)
+
+
+def install_gthread_queue_timing(worker: Any) -> bool:
+    """Stamp when a gthread worker queues a ready connection for its pool.
+
+    ``enqueue_req`` runs on the worker's main loop when a connection becomes
+    readable; ``handle`` runs on the pool thread that serves it.  The gap is
+    the wait for a free thread.  Other worker classes are left untouched.
+    """
+
+    enqueue = getattr(worker, "enqueue_req", None)
+    handle = getattr(worker, "handle", None)
+    if enqueue is None or handle is None or getattr(worker, "_dtc_queue_timing", False):
+        return False
+
+    def enqueue_req(conn: Any) -> Any:
+        try:
+            conn._dtc_queued_at = time.perf_counter()
+        except Exception:
+            pass
+        return enqueue(conn)
+
+    def timed_handle(conn: Any) -> Any:
+        mark_dequeued(getattr(conn, "_dtc_queued_at", None))
+        return handle(conn)
+
+    worker.enqueue_req = enqueue_req
+    worker.handle = timed_handle
+    worker._dtc_queue_timing = True
+    return True

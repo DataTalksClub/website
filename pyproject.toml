@@ -413,6 +413,8 @@ module = [
     "accounts.tests.test_signin_phases",
     "accounts.github_oauth",
     "accounts.tests.test_github_oauth",
+    "core.request_phases",
+    "core.tests.test_request_phases",
     "courses.scoring_jobs",
     "courses.tests.test_scoring_async",
     "courses.genmedia_policy",

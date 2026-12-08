@@ -10,7 +10,13 @@ GUNICORN_ACCESS_LOG_FORMAT = (
     'request_id="%({x-request-id}o)s" correlation_id="%({x-correlation-id}o)s" '
     "auth=%({dtc.auth}e)s pcache=%({dtc.pcache}e)s "
     'status=%(s)s duration_ms=%(M)s route="%({dtc.route}e)s" '
-    "authenticated=%({dtc.authenticated}e)s"
+    "authenticated=%({dtc.authenticated}e)s "
+    # Per-request phases from core.request_phases (intake bc7fe144).
+    "queue_ms=%({dtc.queue_ms}e)s inflight=%({dtc.inflight}e)s "
+    "app_ms=%({dtc.app_ms}e)s cpu_ms=%({dtc.cpu_ms}e)s "
+    "db_n=%({dtc.db_n}e)s db_ms=%({dtc.db_ms}e)s "
+    "dbp_n=%({dtc.dbp_n}e)s dbp_ms=%({dtc.dbp_ms}e)s "
+    "cache_n=%({dtc.cache_n}e)s cache_ms=%({dtc.cache_ms}e)s"
 )
 # The format keeps the request path, and Relay's recipient links carry an opaque
 # per-recipient token in the path.  The logger class below redacts that segment,

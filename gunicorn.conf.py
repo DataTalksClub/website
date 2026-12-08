@@ -288,6 +288,22 @@ def _warm_worker() -> None:
         return
 
 
+def _install_request_phase_timing(worker) -> None:
+    """Time the wait for a free gthread thread (``queue_ms`` in the access log)."""
+
+    if worker is None:
+        return
+    try:
+        from core.request_phases import install_gthread_queue_timing
+
+        install_gthread_queue_timing(worker)
+    except Exception as error:
+        logging.getLogger("gunicorn.error").warning(
+            "request_phase_timing_install_failed exception_type=%s",
+            type(error).__name__,
+        )
+
+
 def post_worker_init(worker) -> None:
     """Warm process-local caches and templates before serving traffic.
 
@@ -299,6 +315,7 @@ def post_worker_init(worker) -> None:
     database does not prevent the app from starting.
     """
 
+    _install_request_phase_timing(worker)
     async_warmup = worker is not None and os.getenv(
         "GUNICORN_ASYNC_WARMUP", ""
     ).strip().lower() in {"1", "true", "yes", "on"}
