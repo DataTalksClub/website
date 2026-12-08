@@ -15,7 +15,8 @@ This module narrows the refresh to what can have changed:
   with the promoted source.  Only a change to what anonymous HTML is made of —
   templates and template tags, the static asset inputs that decide hashed
   names, the dependency lock (shared templates and Django's static pipeline),
-  settings and the image build — refreshes the HTML document families.  A
+  the rendering settings (templates, static, apps, middleware) and the image
+  build — refreshes the HTML document families.  A
   release that changes only Python behaviour, tests, CI or docs refreshes
   nothing: its pages still reference the same hashed assets, and the edge picks
   up any changed bytes when the page's origin ``s-maxage`` (300-600 s) runs out.
@@ -114,6 +115,7 @@ _RELEASE_HTML_FILES = frozenset(
         "Dockerfile",  # collectstatic runs in the image build
         "uv.lock",  # Django, WhiteNoise and the shared community-base templates
         "core/staticfiles.py",  # hashed-name post-processing (CSS minification)
+        "website/settings/collectstatic.py",  # the image build's static settings
     }
 )
 #: Directory prefixes with the same effect.
@@ -122,7 +124,19 @@ _RELEASE_HTML_PREFIXES = (
     "content/docs_assets/",
     "content/faq_assets/",
     "core/root_static/",
-    "website/settings/",
+)
+#: Settings modules count only where a hunk touches a setting that shapes
+#: rendered HTML or hashed asset names (see ``settings_diff_changes_html``):
+#: most settings changes are database, cache or auth tuning.
+SETTINGS_PREFIX = "website/settings/"
+_RENDERING_SETTING_TOKENS = (
+    "STATIC",
+    "STORAGES",
+    "TEMPLATES",
+    "context_processors",
+    "INSTALLED_APPS",
+    "MIDDLEWARE",
+    "WHITENOISE",
 )
 #: Directory names, at any depth, holding templates, template tags or static
 #: asset sources.  Mail templates never reach a page.
@@ -172,6 +186,34 @@ def release_file_changes_html(path: str) -> bool:
     return path.endswith(".html")
 
 
+def settings_diff_changes_html(diff_text: str) -> bool:
+    """Whether a ``git diff -U0`` of a settings module touches a rendering setting.
+
+    Git's default hunk header names the closest preceding unindented line, which
+    in a settings module is the top-level assignment that holds an edited
+    nested line (``@@ -250,0 +251 @@ TEMPLATES = [``), so a change inside the
+    ``TEMPLATES`` list is recognised even when the edited line itself is not.
+    """
+
+    for line in diff_text.splitlines():
+        if line.startswith(("+++", "---")):
+            continue
+        if line.startswith(("@@", "+", "-")) and any(
+            token in line for token in _RENDERING_SETTING_TOKENS
+        ):
+            return True
+    return False
+
+
+def _is_settings_module(path: str) -> bool:
+    return (
+        path.startswith(SETTINGS_PREFIX)
+        and path.endswith(".py")
+        and path not in _RELEASE_HTML_FILES
+        and not _is_test_path(PurePosixPath(path).parts)
+    )
+
+
 @dataclass(frozen=True)
 class RefreshPlan:
     paths: list[str]
@@ -185,14 +227,31 @@ class RefreshPlan:
         )
 
 
-def plan_release(changed_files: Sequence[str] | None) -> RefreshPlan:
-    """Refresh plan for a promotion that changed ``changed_files`` (``None``: unknown)."""
+def plan_release(
+    changed_files: Sequence[str] | None,
+    settings_diffs: Mapping[str, str | None] | None = None,
+) -> RefreshPlan:
+    """Refresh plan for a promotion that changed ``changed_files`` (``None``: unknown).
+
+    ``settings_diffs`` maps each changed settings module to its ``git diff -U0``
+    text; a module without a diff (``None`` or absent) counts as changing HTML.
+    """
 
     if changed_files is None:
         return RefreshPlan(
             validate_paths(HTML_DOCUMENT_PATHS), "previous production source unknown"
         )
-    matched = sorted(path for path in changed_files if release_file_changes_html(path))
+    diffs = settings_diffs or {}
+
+    def changes_html(path: str) -> bool:
+        if release_file_changes_html(path):
+            return True
+        if not _is_settings_module(path):
+            return False
+        diff = diffs.get(path)
+        return diff is None or settings_diff_changes_html(diff)
+
+    matched = sorted(path for path in changed_files if changes_html(path))
     if not matched:
         return RefreshPlan(
             [],
@@ -314,6 +373,20 @@ def git_changed_files(base: str, head: str) -> list[str] | None:
     return [line for line in output.splitlines() if line]
 
 
+def git_settings_diffs(base: str, head: str, files: Sequence[str]) -> dict[str, str | None]:
+    """``git diff -U0`` of every changed settings module; ``None`` where it fails."""
+
+    diffs: dict[str, str | None] = {}
+    for path in files:
+        if not _is_settings_module(path):
+            continue
+        try:
+            diffs[path] = _run(["git", "diff", "-U0", "--no-renames", base, head, "--", path])
+        except (OSError, subprocess.CalledProcessError):
+            diffs[path] = None
+    return diffs
+
+
 def github_changed_files(repository: str, base: str, head: str) -> list[str] | None:
     """Files that differ between two commits of a GitHub repository, either direction."""
 
@@ -371,7 +444,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         plan = RefreshPlan(validate_paths(HTML_DOCUMENT_PATHS), "manual: every HTML family")
     elif args.release is not None:
         base, head = _parse_range(args.release)
-        plan = plan_release(git_changed_files(base, head))
+        files = git_changed_files(base, head)
+        plan = plan_release(files, git_settings_diffs(base, head, files or []))
     else:
         ranges = json.loads(args.content or "{}")
         changes: dict[str, Sequence[str] | None] = {}

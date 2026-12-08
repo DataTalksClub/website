@@ -25,6 +25,7 @@ from deploy.edge_refresh import (
     plan_content,
     plan_release,
     release_file_changes_html,
+    settings_diff_changes_html,
     validate_paths,
 )
 
@@ -87,7 +88,7 @@ def test_validate_refuses_whole_edge_hashed_and_malformed_paths(path: str) -> No
         "core/staticfiles.py",
         "uv.lock",
         "Dockerfile",
-        "website/settings/base.py",
+        "website/settings/collectstatic.py",
     ],
 )
 def test_template_static_lock_settings_and_build_changes_refresh_html(changed: str) -> None:
@@ -121,6 +122,43 @@ def test_python_ci_test_and_doc_changes_refresh_nothing(changed: str) -> None:
     assert not release_file_changes_html(changed)
     plan = plan_release([changed])
     assert plan.paths == []
+
+
+# Real hunks: 24bd8a49 (PgBouncer read pool mode) and de12bba7 (a middleware).
+DATABASE_SETTINGS_DIFF = """\
+diff --git a/website/settings/production.py b/website/settings/production.py
+--- a/website/settings/production.py
++++ b/website/settings/production.py
+@@ -41,0 +42,4 @@ if _read_database_url:
++        pool_mode=database_pool_mode(  # noqa: F405
++            os.getenv("READ_DATABASE_POOL_MODE"),  # noqa: F405
+"""
+NESTED_TEMPLATES_DIFF = """\
+@@ -250,0 +251 @@ TEMPLATES = [
++                "core.context.site_banner",
+"""
+STATIC_ROOT_DIFF = """\
+@@ -480 +480 @@ WHITENOISE_ROOT = BASE_DIR / "core" / "root_static"
+-STATIC_URL = "/static/"
++STATIC_URL = "/assets/"
+"""
+
+
+def test_settings_changes_count_only_when_they_shape_html_or_asset_names() -> None:
+    assert not settings_diff_changes_html(DATABASE_SETTINGS_DIFF)
+    assert settings_diff_changes_html(NESTED_TEMPLATES_DIFF)
+    assert settings_diff_changes_html(STATIC_ROOT_DIFF)
+    assert settings_diff_changes_html("@@ -255,0 +256 @@ MIDDLEWARE = [\n+    'x',\n")
+
+    path = "website/settings/production.py"
+    assert not release_file_changes_html(path)
+    assert plan_release([path], {path: DATABASE_SETTINGS_DIFF}).paths == []
+    assert plan_release([path], {path: NESTED_TEMPLATES_DIFF}).matched == [path]
+    # No diff available: assume it matters.
+    assert plan_release([path], {path: None}).paths == sorted(HTML_DOCUMENT_PATHS)
+    assert plan_release([path]).paths == sorted(HTML_DOCUMENT_PATHS)
+    # Settings tests are never settings modules.
+    assert plan_release(["website/settings/tests/test_x.py"]).paths == []
 
 
 def test_unknown_previous_source_refreshes_html_families_only() -> None:
