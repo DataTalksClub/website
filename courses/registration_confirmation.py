@@ -170,12 +170,15 @@ def _confirm_seen(model_class, registration, token, now):
 
     The ``UPDATE`` matches only while the row still carries this token and is
     unconfirmed, so a concurrent click or a re-issued token updates nothing
-    and the caller falls back to the locked path.  The ``post_save`` that
-    ``save()`` used to send is sent by hand: the public-count mark and the
-    TTL caches keyed on registrations still see the write.
+    and the caller falls back to the locked path.  ``save()`` used to send a
+    ``post_save`` whose only receivers are global: the TTL caches keyed on
+    registrations are cleared here, so the member's next page reads the
+    confirmed row; the public-count mark (a write to the page-cache table,
+    three primary statements after commit; counts may lag up to
+    ``COUNT_FRESHNESS_SECONDS`` by design) is left to the follow-up job.
     """
 
-    from django.db.models.signals import post_save
+    from core.ttl_cache import invalidate_ttl_caches_for_model
 
     with transaction.atomic():
         updated = model_class.objects.filter(
@@ -187,15 +190,12 @@ def _confirm_seen(model_class, registration, token, now):
             return False
         registration.email_confirmed = True
         registration.email_confirmation_confirmed_at = now
-        post_save.send(
-            sender=model_class,
-            instance=registration,
-            created=False,
-            update_fields=frozenset({"email_confirmed", "email_confirmation_confirmed_at"}),
-            raw=False,
-            using="default",
-        )
-        _after_confirm(registration, now)
+        invalidate_ttl_caches_for_model(model_class)
+        if not _after_confirm(registration, now):
+            # No follow-up job to carry the public-count mark.
+            from core.page_cache import note_model_write
+
+            note_model_write(model_class)
     return True
 
 
@@ -241,6 +241,8 @@ def _after_confirm(registration, now):
     cascaded = cascade_confirmation(registration, now=now)
     if registration.user_id or registration.accepted_newsletter or cascaded:
         queue_confirmed_followups(registration)
+        return True
+    return False
 
 
 # -- confirmation follow-ups (intake 8fe34533) ---------------------------------
@@ -280,12 +282,15 @@ def run_confirmed_followups(registration_id):
 
     Seats the confirmed signup (and the one-click registrations this click
     cascaded, recognised by the same confirmation time) in its cohort's
-    events, confirms the newsletter box ticked on the registration, and
-    queues the contacts push the submit-time push skipped.  Every step is
-    idempotent: the signup-event and contacts jobs are keyed per stage and
-    the newsletter consent is recorded only while the account has none.
+    events, confirms the newsletter box ticked on the registration, queues
+    the contacts push the submit-time push skipped, and marks public counts
+    changed for the anonymous page cache.  Every step is idempotent: the
+    signup-event and contacts jobs are keyed per stage, the newsletter
+    consent is recorded only while the account has none, and the count mark
+    is a timestamp.
     """
 
+    from core.page_cache import note_model_write
     from courses.models.cohort import CourseRegistration
     from courses.services.registration_flow import confirm_registration_newsletter
     from event_registrants.signup_events import (
@@ -299,6 +304,7 @@ def run_confirmed_followups(registration_id):
         )
         if registration is None or not registration.email_confirmed:
             return "skipped"
+        note_model_write(CourseRegistration)
         confirmed_at = registration.email_confirmation_confirmed_at
         cascaded_ids = []
         if confirmed_at is not None:

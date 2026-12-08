@@ -58,6 +58,9 @@ logger = logging.getLogger(__name__)
 
 _use_replica: ContextVar[bool] = ContextVar("db_router_use_replica", default=False)
 _wrote_in_request: ContextVar[bool] = ContextVar("db_router_wrote_in_request", default=False)
+# The primary's WAL position after this request's last write, when
+# ``caught_up_replica_reads`` already read it; the pin cookie reuses it.
+_committed_lsn: ContextVar[str | None] = ContextVar("db_router_committed_lsn", default=None)
 
 
 # Statements that never change data; anything else run on ``default`` during
@@ -73,8 +76,12 @@ def _is_write_sql(sql: Any) -> bool:
 def _mark_writes(execute: Any, sql: Any, params: Any, many: bool, context: Any) -> Any:
     """Execute wrapper on ``default``: note a real write before it runs."""
 
-    if not _wrote_in_request.get() and _is_write_sql(sql):
-        _wrote_in_request.set(True)
+    if _is_write_sql(sql):
+        if not _wrote_in_request.get():
+            _wrote_in_request.set(True)
+        if _committed_lsn.get() is not None:
+            # A position read before this write cannot vouch for it.
+            _committed_lsn.set(None)
     return execute(sql, params, many, context)
 
 
@@ -147,6 +154,41 @@ def replica_reads() -> Iterator[None]:
         yield
     finally:
         _use_replica.reset(token)
+
+
+@contextmanager
+def caught_up_replica_reads() -> Iterator[None]:
+    """Read the standby again once it has replayed this request's own writes.
+
+    A safe request that wrote reads everything after its first write from the
+    primary, so its render (site settings, navigation, menus) pays a WireGuard
+    round trip per query (intake 8fe34533: three per confirm-link render).
+    After the writes committed, one primary query for the WAL position (the
+    pin cookie needs it anyway and reuses it) and one local standby query
+    tell whether the standby already shows them; if it does, reads inside
+    the block go to the standby with read-your-own-writes intact.  If it does
+    not, or the request was not reading the standby, nothing changes.  A write
+    inside the block moves the following reads back to the primary.
+    """
+
+    if (
+        "replica" not in settings.DATABASES
+        or not _use_replica.get()
+        or not _wrote_in_request.get()
+        or connections["default"].in_atomic_block
+    ):
+        yield
+        return
+    lsn = primary_wal_lsn()
+    if lsn is None or not replica_has_replayed(lsn):
+        yield
+        return
+    _committed_lsn.set(lsn)
+    token = _wrote_in_request.set(False)
+    try:
+        yield
+    finally:
+        _wrote_in_request.reset(token)
 
 
 def _postgres(alias: str) -> bool:
@@ -242,13 +284,16 @@ class ReadReplicaMiddleware:
         )
         token_use = _use_replica.set(replica_eligible and not pinned)
         token_wrote = _wrote_in_request.set(False)
+        token_lsn = _committed_lsn.set(None)
         try:
             with connections["default"].execute_wrapper(_mark_writes):
                 response = self.get_response(request)
             wrote = _wrote_in_request.get()
+            committed_lsn = _committed_lsn.get()
         finally:
             _use_replica.reset(token_use)
             _wrote_in_request.reset(token_wrote)
+            _committed_lsn.reset(token_lsn)
 
         # Pin only a client whose request actually wrote: an unsafe request
         # that changed nothing (a rejected form, a 400 from a JSON endpoint,
@@ -259,7 +304,7 @@ class ReadReplicaMiddleware:
         if wrote:
             response.set_cookie(
                 READ_YOUR_OWN_WRITES_COOKIE,
-                _cookie_value(primary_wal_lsn()),
+                _cookie_value(committed_lsn or primary_wal_lsn()),
                 max_age=READ_YOUR_OWN_WRITES_PIN_SECONDS,
                 httponly=True,
                 samesite="Lax",

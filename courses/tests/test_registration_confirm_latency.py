@@ -124,21 +124,51 @@ class ConfirmLinkLatencyTests(SignupEventsBase):
         self.assertFalse(registration.email_confirmed)
         self.assertEqual(confirm_registration_by_token(CourseRegistration, old_token)[1], "invalid")
 
-    def test_conditional_update_still_sends_post_save(self):
+    def test_ttl_caches_cleared_inline_and_count_mark_left_to_the_job(self):
         _account, registration = self.pending_member_registration()
-        seen = []
-
-        def receiver(sender, instance, update_fields, **kwargs):
-            if sender is CourseRegistration and instance.pk == registration.pk:
-                seen.append(set(update_fields or ()))
-
-        post_save.connect(receiver, weak=False, dispatch_uid="test-confirm-post-save")
-        try:
-            with self.captureOnCommitCallbacks(execute=True):
+        with (
+            patch("core.ttl_cache.invalidate_ttl_caches_for_model") as invalidate,
+            patch("core.page_cache.note_model_write") as note,
+        ):
+            with self.captureOnCommitCallbacks(execute=False) as callbacks:
                 self.client.get(self.confirm_url(registration))
-        finally:
-            post_save.disconnect(dispatch_uid="test-confirm-post-save")
-        self.assertIn({"email_confirmed", "email_confirmation_confirmed_at"}, seen)
+            invalidate.assert_called_once_with(CourseRegistration)
+            note.assert_not_called()
+            with self.captureOnCommitCallbacks(execute=True):
+                for callback in callbacks:
+                    callback()
+            note.assert_called_with(CourseRegistration)
+
+    def test_confirm_without_followups_marks_counts_inline(self):
+        _account, registration = self.pending_member_registration()
+        CourseRegistration.objects.filter(pk=registration.pk).update(
+            user=None, accepted_newsletter=False
+        )
+        with patch("core.page_cache.note_model_write") as note:
+            with self.captureOnCommitCallbacks(execute=True):
+                response = self.client.get(self.confirm_url(registration))
+        self.assertContains(response, "Your email is confirmed")
+        note.assert_called_once_with(CourseRegistration)
+        self.assertFalse(JobIntent.objects.filter(handler=CONFIRMED_FOLLOWUPS_HANDLER).exists())
+
+    def test_registration_save_receivers_are_only_the_global_caches(self):
+        """``_confirm_seen`` replaces ``save()``'s ``post_save`` by hand.
+
+        It clears the TTL caches and leaves the count mark to the job; a new
+        receiver for registrations must be added there too.
+        """
+
+        sync_receivers, async_receivers = post_save._live_receivers(CourseRegistration)
+        names = sorted(
+            f"{r.__module__}.{r.__qualname__}" for r in [*sync_receivers, *async_receivers]
+        )
+        self.assertEqual(
+            names,
+            [
+                "core.apps.CoreConfig.ready.<locals>._handle_ttl_cache_write",
+                "core.page_cache._handle_model_write",
+            ],
+        )
 
     def test_dispatch_failure_runs_followups_after_commit(self):
         account, registration = self.pending_member_registration()

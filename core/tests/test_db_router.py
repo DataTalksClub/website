@@ -19,6 +19,7 @@ from core.db_router import (
     READ_YOUR_OWN_WRITES_COOKIE,
     PrimaryReplicaRouter,
     ReadReplicaMiddleware,
+    caught_up_replica_reads,
     replica_reads,
 )
 from core.tests.test_settings import sealed_deployed_environment
@@ -332,6 +333,94 @@ class PrimaryReplicaRouterTests(SimpleTestCase):
         self.assertEqual(morsel.value, "16-B374D848")
         # A plain cookie value: no quoting on the wire.
         self.assertIn(f"{READ_YOUR_OWN_WRITES_COOKIE}=16-B374D848;", morsel.OutputString())
+
+    def _caught_up_run(self, view_body, *, replayed=True, lsns=("16/B374D848",), cookie=None):
+        """Run a GET whose view writes, then reads inside ``caught_up_replica_reads``."""
+
+        observed: list[str] = []
+        calls: list[str] = []
+        lsn_values = iter(lsns)
+
+        def fake_lsn() -> str | None:
+            calls.append("lsn")
+            return next(lsn_values, None)
+
+        def fake_replayed(lsn: str) -> bool:
+            calls.append(f"replayed:{lsn}")
+            return replayed
+
+        def view(_request):
+            _execute_on_primary('UPDATE "courses_courseregistration" SET "a" = 1')
+            observed.append(self.router.db_for_read(object))
+            with caught_up_replica_reads():
+                view_body(observed)
+            observed.append(self.router.db_for_read(object))
+            return HttpResponse("ok")
+
+        request = self.factory.get("/")
+        if cookie:
+            request.COOKIES[READ_YOUR_OWN_WRITES_COOKIE] = cookie
+        with (
+            override_settings(DATABASES=_databases_with_replica()),
+            mock.patch.object(db_router, "primary_wal_lsn", side_effect=fake_lsn),
+            mock.patch.object(db_router, "replica_has_replayed", side_effect=fake_replayed),
+        ):
+            response = ReadReplicaMiddleware(view)(request)
+        return observed, calls, response
+
+    def test_caught_up_reads_use_the_replica_and_reuse_the_position(self) -> None:
+        observed, calls, response = self._caught_up_run(
+            lambda seen: seen.append(self.router.db_for_read(object))
+        )
+        # Primary right after the write, the standby inside the block once it
+        # has replayed the commit, the primary again after the block.
+        self.assertEqual(observed, ["default", "replica", "default"])
+        # One position read: the cookie reuses it.
+        self.assertEqual(calls, ["lsn", "replayed:16/B374D848"])
+        self.assertEqual(response.cookies[READ_YOUR_OWN_WRITES_COOKIE].value, "16-B374D848")
+
+    def test_caught_up_reads_stay_on_primary_while_the_standby_lags(self) -> None:
+        observed, calls, response = self._caught_up_run(
+            lambda seen: seen.append(self.router.db_for_read(object)),
+            replayed=False,
+            lsns=("16/B374D848", "16/B374D900"),
+        )
+        self.assertEqual(observed, ["default", "default", "default"])
+        self.assertEqual(calls, ["lsn", "replayed:16/B374D848", "lsn"])
+        self.assertEqual(response.cookies[READ_YOUR_OWN_WRITES_COOKIE].value, "16-B374D900")
+
+    def test_write_inside_caught_up_block_returns_reads_and_cookie_to_primary(self) -> None:
+        def body(seen: list[str]) -> None:
+            seen.append(self.router.db_for_read(object))
+            _execute_on_primary('INSERT INTO "x" VALUES (1)')
+            seen.append(self.router.db_for_read(object))
+
+        observed, calls, response = self._caught_up_run(body, lsns=("16/B374D848", "16/B374DA00"))
+        self.assertEqual(observed, ["default", "replica", "default", "default"])
+        # The earlier position cannot vouch for the later write.
+        self.assertEqual(calls, ["lsn", "replayed:16/B374D848", "lsn"])
+        self.assertEqual(response.cookies[READ_YOUR_OWN_WRITES_COOKIE].value, "16-B374DA00")
+
+    def test_caught_up_reads_are_inert_without_a_write_or_when_pinned(self) -> None:
+        observed: list[str] = []
+
+        def view(_request):
+            with caught_up_replica_reads():
+                observed.append(self.router.db_for_read(object))
+            return HttpResponse("ok")
+
+        with (
+            override_settings(DATABASES=_databases_with_replica()),
+            mock.patch.object(db_router, "primary_wal_lsn") as lsn,
+        ):
+            ReadReplicaMiddleware(view)(self.factory.get("/"))
+            pinned = self.factory.get("/")
+            pinned.COOKIES[READ_YOUR_OWN_WRITES_COOKIE] = "1"
+            ReadReplicaMiddleware(view)(pinned)
+            ReadReplicaMiddleware(view)(self.factory.post("/"))
+        # No write: the standby as usual; pinned GET and POST: the primary.
+        self.assertEqual(observed, ["replica", "default", "default"])
+        lsn.assert_not_called()
 
     def test_position_helpers_refuse_to_vouch_without_postgresql(self) -> None:
         with mock.patch.object(db_router, "connections") as fake:

@@ -25,6 +25,7 @@ from django.shortcuts import render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET
 
+from core.db_router import caught_up_replica_reads
 from course_management.observability import record_event
 from courses.email_validation import email_domain_has_mx, suggest_email_correction
 from courses.models.cohort import CourseRegistration, RegistrationCampaign
@@ -75,7 +76,11 @@ def registration_confirm_view(request, token):
         "campaign": campaign,
         "outcome": outcome,
     }
-    response = render(request, "courses/registration_confirm.html", context)
+    # The page reads site settings and navigation, never rows this click
+    # wrote; once the standby shows the commit they come from there instead
+    # of the primary (intake 8fe34533).
+    with caught_up_replica_reads():
+        response = render(request, "courses/registration_confirm.html", context)
     response["Referrer-Policy"] = "no-referrer"
     return response
 

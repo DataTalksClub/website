@@ -456,6 +456,16 @@ def _handle_model_write(sender: Any = None, **kwargs: Any) -> None:
     transaction.get_connection().on_commit(callback)
 
 
+def note_model_write(model: Any) -> None:
+    """Handle a write to ``model`` that sent no ``post_save`` (a queryset update).
+
+    Same effect as the receiver: on commit, a count-only model marks counts
+    changed and a content model invalidates; private models do nothing.
+    """
+
+    _handle_model_write(sender=model)
+
+
 def _resolved_view_path(request: HttpRequest) -> str | None:
     """Resolve the view that will serve this request, without raising.
 
