@@ -18,16 +18,29 @@
 </p>
 {% if request.user.is_authenticated and request.user.email %}
   <div class="event-register-progress" data-testid="event-referral-progress">
-    <div
-      class="progress"
-      role="progressbar"
-      aria-valuemin="0"
-      aria-valuemax="{{ rule.threshold }}"
-      aria-valuenow="{% if rule.eligible %}{{ rule.threshold }}{% else %}{{ rule.confirmed }}{% endif %}"
-      aria-label="Confirmed invites"
-    >
-      <div class="progress-fill" style="width: {% if rule.eligible %}100{% else %}{% widthratio rule.confirmed rule.threshold 100 %}{% endif %}%"></div>
-    </div>
+    {% if rule.eligible %}
+      <div
+        class="progress"
+        role="progressbar"
+        aria-valuemin="0"
+        aria-valuemax="{{ rule.threshold }}"
+        aria-valuenow="{{ rule.threshold }}"
+        aria-label="Confirmed invites"
+      >
+        <div class="progress-fill" style="width: 100%"></div>
+      </div>
+    {% else %}
+      <div
+        class="progress"
+        role="progressbar"
+        aria-valuemin="0"
+        aria-valuemax="{{ rule.threshold }}"
+        aria-valuenow="{{ rule.confirmed }}"
+        aria-label="Confirmed invites"
+      >
+        <div class="progress-fill" style="width: {% widthratio rule.confirmed rule.threshold 100 %}%"></div>
+      </div>
+    {% endif %}
     <p class="mono-note">
       {{ rule.confirmed }} of {{ rule.threshold }} confirmed
       {% if rule.eligible %}
