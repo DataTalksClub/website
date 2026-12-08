@@ -2593,12 +2593,14 @@ span.person-chip-name {
 
 /* --- catalogue scroller ------------------------------------------- */
 
-/* The site's one carousel shape, shared by the catalogue strip and the
-   member stories strip: a column-flowing grid that snaps card by card and
-   draws no scrollbar -- the strip still scrolls (and keeps its arrow
-   buttons and keyboard focus).  Each strip sets only its column math. */
+/* The site's one carousel shape, shared by the catalogue strip, the
+   member stories strip and the homepage events strip: a column-flowing grid
+   that snaps card by card and draws no scrollbar -- the strip still scrolls
+   (and keeps its arrow buttons and keyboard focus).  Each strip sets only
+   its column math. */
 .catalog-scroller,
-.stories-scroller {
+.stories-scroller,
+.events-scroller {
   display: grid;
   gap: var(--space-grid);
   grid-auto-flow: column;
@@ -2611,12 +2613,14 @@ span.person-chip-name {
 }
 
 .catalog-scroller::-webkit-scrollbar,
-.stories-scroller::-webkit-scrollbar {
+.stories-scroller::-webkit-scrollbar,
+.events-scroller::-webkit-scrollbar {
   display: none;
 }
 
 .catalog-scroller > *,
-.stories-scroller > * {
+.stories-scroller > *,
+.events-scroller > * {
   scroll-snap-align: start;
 }
 
@@ -5864,10 +5868,11 @@ select.form-control.is-invalid {
     gap: var(--space-grid);
   }
 
-  /* Both carousels stay carousels at every width; phones just see a
+  /* Carousels stay carousels at every width; phones just see a
      narrower card so the next one peeks in from the edge. */
   .catalog-scroller,
-  .stories-scroller {
+  .stories-scroller,
+  .events-scroller {
     grid-auto-columns: minmax(min(17rem, 82%), 1fr);
   }
 }

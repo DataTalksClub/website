@@ -184,7 +184,8 @@
         margin-top: var(--space-5);
       }
 
-      .catalog-footer {
+      .catalog-footer,
+      .events-footer {
         align-items: center;
         margin-top: var(--space-2);
       }
@@ -195,17 +196,20 @@
         margin-top: var(--space-2);
       }
 
-      .catalog-footer .band-link {
+      .catalog-footer .band-link,
+      .events-footer .band-link {
         align-items: center;
         display: inline-flex;
         min-height: 2.75rem;
       }
 
-      .catalog-footer .scroller-controls {
+      .catalog-footer .scroller-controls,
+      .events-footer .scroller-controls {
         margin-inline-start: auto;
       }
 
       .catalog-footer .scroller-button[aria-disabled="true"],
+      .events-footer .scroller-button[aria-disabled="true"],
       .stories-footer .scroller-button[aria-disabled="true"] {
         border: var(--border-soft);
         color: var(--muted);
@@ -250,7 +254,8 @@
          padding in `core/css/design-system.css`; the browser test asserts the two
          stay equal rather than trusting the constant. */
       .catalog-scroller,
-      .stories-scroller {
+      .stories-scroller,
+      .events-scroller {
         scroll-padding-inline: var(--space-2);
       }
 
@@ -298,20 +303,15 @@
 
       /* --- events ------------------------------------------------------- */
 
-      /* Three soft tiles, each the top of its event picture drawn in HTML
-         (public/_event_art.html), then the title and the registered count.
-         The picture already carries the kind, the speakers, the date and the
-         time, so the tile does not repeat them.  Each tile spans three rows of
-         the band's grid and shares them through subgrid, so the art, the title
-         area and the count line up across the three whatever a title's length
-         (owner feedback 2026-11-25).  The surface, title and count match the
-         /events cards: card ground, soft 1px border, 1rem radius. */
-      .home-events {
-        display: grid;
-        gap: var(--space-grid);
-        grid-template-columns: minmax(0, 1fr);
-      }
-
+      /* Horizontal strip of upcoming event tiles, each drawing the top of its
+         event picture in HTML (public/_event_art.html), then the title and
+         the registered count.  The picture already carries the kind, the
+         speakers, the date and the time, so the tile does not repeat them.
+         Each tile spans three rows of the strip's grid and shares them through
+         subgrid, so the art, the title area and the count line up across all
+         cards whatever a title's length (owner feedback 2026-11-25).  The
+         surface, title and count match the /events cards: card ground, soft
+         1px border, 1rem radius. */
       .home-event {
         background: var(--card);
         border: var(--border-soft);
@@ -385,36 +385,22 @@
         width: 1rem;
       }
 
-      /* Four tiles: three stacked on a phone, two by two on a small tablet, three in a row from 48rem
-         (the fourth waits behind "see all events", as the family page's
-         proof gallery trims itself on a phone), one row of four on a wide
-         screen -- so a picture stays near its desktop size instead of
-         growing with a half-width column. */
-      @media (max-width: 35.99rem) {
-        .home-event:nth-child(n + 4) {
-          display: none;
-        }
+      /* Homepage events read one generous card at a time on a phone (90% with
+         a modest swipe cue of the next card), two cards on tablets, and three
+         whole cards with the fourth reachable by scrolling on wide desktop. */
+      #events-scroller {
+        grid-auto-columns: 90%;
       }
 
-      @media (min-width: 36rem) {
-        .home-events {
-          grid-template-columns: repeat(2, minmax(0, 1fr));
-        }
-      }
-
-      @media (min-width: 48rem) and (max-width: 61.99rem) {
-        .home-events {
-          grid-template-columns: repeat(3, minmax(0, 1fr));
-        }
-
-        .home-event:nth-child(n + 4) {
-          display: none;
+      @media (min-width: 48rem) {
+        #events-scroller {
+          grid-auto-columns: calc((100% - var(--space-grid)) / 2);
         }
       }
 
       @media (min-width: 62rem) {
-        .home-events {
-          grid-template-columns: repeat(4, minmax(0, 1fr));
+        #events-scroller {
+          grid-auto-columns: calc((100% - 2 * var(--space-grid)) / 3);
         }
       }
 
@@ -819,7 +805,7 @@
         </div>
       </section>
 
-      <section class="band band-mint" aria-labelledby="events-heading">
+      <section class="band band-mint" id="events" aria-labelledby="events-heading">
         <div class="shell">
           <div class="band-head">
             <div>
@@ -827,7 +813,13 @@
             </div>
           </div>
           {% if upcoming_events %}
-            <div class="home-events">
+            <div
+              class="events-scroller home-events"
+              id="events-scroller"
+              role="group"
+              aria-label="Upcoming events"
+              tabindex="0"
+            >
               {% for event in upcoming_events %}
                 <article class="home-event interactive-card interactive-lift">
                   {% include "public/_event_art.html" with event=event %}
@@ -845,13 +837,14 @@
               {% endfor %}
             </div>
             {% comment %}
-              The way on to the full feed sits under the cards rather than beside
-              the heading: it is what you do after reading the three, not an
-              alternative to reading them.
+              The way on to the full feed sits under the cards on the left
+              opposite the carousel arrows on the right, matching the courses
+              strip above.
             {% endcomment %}
-            <p class="band-more">
+            <div class="band-more events-footer">
               <a class="band-link" href="{% url 'events' %}">see all events →</a>
-            </p>
+              {% include "core/_scroller_controls.html" with target="events-scroller" subject="events" %}
+            </div>
           {% else %}
             <p>No upcoming events.</p>
             {% for event in recent_events %}
@@ -1052,7 +1045,11 @@
               return;
             }
             var direction = Number(button.getAttribute('data-scroll'));
-            if (scroller.id === 'catalog-scroller' || scroller.id === 'stories-scroller') {
+            if (
+              scroller.id === 'catalog-scroller' ||
+              scroller.id === 'stories-scroller' ||
+              scroller.id === 'events-scroller'
+            ) {
               var updateBoundary = function () {
                 var remaining = scroller.scrollWidth - scroller.clientWidth - scroller.scrollLeft;
                 var atBoundary = direction < 0 ? scroller.scrollLeft <= 1 : remaining <= 1;

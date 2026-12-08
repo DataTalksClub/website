@@ -1428,12 +1428,16 @@ class HomepageDesignReviewTests(TestCase):
         self.assertIn("-webkit-line-clamp: 3;", clamp)
         self.assertIn("line-clamp: 3;", clamp)
 
-    def test_a_phone_shows_three_event_tiles(self) -> None:
-        self.assertRegex(
-            self.home,
-            r"@media \(max-width: 35\.99rem\) \{\s*"
-            r"\.home-event:nth-child\(n \+ 4\) \{\s*display: none;",
-        )
+    def test_events_carousel_controls_sit_below_cards_and_keep_all_cards_reachable(self) -> None:
+        self.assertIn("#events-scroller", self.home)
+        self.assertIn("grid-auto-columns: 90%;", self.home)
+        self.assertIn("calc((100% - var(--space-grid)) / 2);", self.home)
+        self.assertIn("calc((100% - 2 * var(--space-grid)) / 3);", self.home)
+        self.assertIn("scroller.id === 'events-scroller'", self.home)
+        self.assertNotIn(".home-event:nth-child(n + 4)", self.home)
+
+        body = self.client.get(reverse("home")).content.decode()
+        self.assertIn('id="events-heading"', body)
 
     def test_dark_sponsor_tiles_sit_on_the_light_cream_with_an_edge(self) -> None:
         tile = self.rule(self.home, "body.dark-mode .sponsor-card")

@@ -1,9 +1,15 @@
 from __future__ import annotations
 
+import uuid
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
+from community_base.events.models import Event
+from django.utils import timezone
 from playwright.sync_api import Browser, Page, expect
+
+from events.queries import _cached_published_records
 
 pytestmark = [pytest.mark.core]
 SCREENSHOTS = Path(".tmp/screenshots/card-interactions")
@@ -338,6 +344,91 @@ def test_homepage_story_controls_page_only_the_story_row(
     expect(next_button).to_be_enabled()
     row.evaluate("node => { node.scrollLeft = 0; }")
     expect(previous).to_be_disabled()
+
+
+def test_homepage_event_controls_page_only_the_event_row(
+    page: Page, live_server, homepage_course_catalog: None
+) -> None:
+    _cached_published_records.cache_clear()
+    now = timezone.now()
+    for index in range(1, 5):
+        Event.objects.create(
+            content_id=uuid.uuid4(),
+            public_id=9800 + index,
+            slug=f"upcoming-event-{index}",
+            title=f"Upcoming Event {index}: Building Production AI Pipelines",
+            description="Practical walkthrough.",
+            start_datetime=now + timedelta(days=index),
+            end_datetime=now + timedelta(days=index, hours=1),
+            status="upcoming",
+            tags=["type:webinar"],
+        )
+    _cached_published_records.cache_clear()
+
+    page.set_viewport_size({"width": 360, "height": 800})
+    page.goto(live_server.url)
+    page.get_by_role("button", name="Keep analytics off").click()
+    events = page.locator("#events")
+    row = events.get_by_role("group", name="Upcoming events")
+    previous = events.get_by_role("button", name="Scroll events left")
+    next_button = events.get_by_role("button", name="Scroll events right")
+    events_link = events.get_by_role("link", name="see all events")
+    courses = page.get_by_role("group", name="Course catalogue")
+    stories = page.get_by_role("group", name="Member stories")
+
+    assert row.evaluate("row => row.nextElementSibling.classList.contains('events-footer')")
+    row_box = row.bounding_box()
+    button_box = previous.bounding_box()
+    link_box = events_link.bounding_box()
+    assert row_box and button_box and link_box
+    assert button_box["y"] >= row_box["y"] + row_box["height"]
+    assert link_box["x"] < button_box["x"]
+    expect(row.locator("article.home-event")).to_have_count(4)
+    expect(next_button).to_have_attribute("aria-controls", "events-scroller")
+    expect(previous).to_be_disabled()
+    expect(next_button).to_be_enabled()
+
+    card_width = row.locator("article.home-event").first.evaluate(
+        "node => node.getBoundingClientRect().width"
+    )
+    row_width = row.evaluate("node => node.clientWidth")
+    assert 0.85 * row_width <= card_width < row_width
+
+    next_button.focus()
+    page.keyboard.press("Enter")
+    expect(previous).to_be_enabled()
+    assert row.evaluate("node => node.scrollLeft") > 0
+    assert courses.evaluate("node => node.scrollLeft") == 0
+    assert stories.evaluate("node => node.scrollLeft") == 0
+
+    row.evaluate("node => { node.scrollLeft = node.scrollWidth; }")
+    expect(next_button).to_be_disabled()
+    expect(next_button).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(next_button).to_be_disabled()
+    previous.click()
+    expect(next_button).to_be_enabled()
+    row.evaluate("node => { node.scrollLeft = 0; }")
+    expect(previous).to_be_disabled()
+
+    # Tablet (768px): two cards per view; desktop (1280px): three cards with the fourth reachable.
+    page.set_viewport_size({"width": 768, "height": 900})
+    page.wait_for_timeout(100)
+    tablet_card = row.locator("article.home-event").first.evaluate(
+        "node => node.getBoundingClientRect().width"
+    )
+    tablet_row = row.evaluate("node => node.clientWidth")
+    assert 0.44 * tablet_row <= tablet_card <= 0.52 * tablet_row
+    expect(next_button).to_be_enabled()
+
+    page.set_viewport_size({"width": 1280, "height": 900})
+    page.wait_for_timeout(100)
+    desktop_card = row.locator("article.home-event").first.evaluate(
+        "node => node.getBoundingClientRect().width"
+    )
+    desktop_row = row.evaluate("node => node.clientWidth")
+    assert 0.30 * desktop_row <= desktop_card <= 0.35 * desktop_row
+    expect(next_button).to_be_enabled()
 
 
 def test_touch_and_reduced_motion_keep_layout_still_but_keyboard_cue_available(

@@ -323,7 +323,7 @@ component internals no role names (a pill's padding, a table cell, a form row).
 | `--space-eyebrow` | `--space-3` | a page header's status pill or breadcrumb trail ↔ its `h1` — one value on every page header | `.*-hero h1`, `.person-identity h1`, `.article-hero .breadcrumbs`, `.course-hero .breadcrumbs` (the event page sets its trail flush on the title: `.event-title-head`) |
 | `--space-stack` | `--space-4` | paragraph ↔ paragraph; `h1` ↔ hero lede; blocks inside a card | `.prose > * + *`, `.*-lede` |
 | `--space-head` | `--space-5` | a heading block ↔ the content it introduces (including an FAQ block under its heading); hero lede ↔ hero actions | `.band-head`, `.article-faq`, `.sponsor-section-heading`, `.module-section-heading`, `.admin-head`, `.*-hero-actions` |
-| `--space-grid` | `--space-5` | between cards in a grid, list or scroller of cards | `.card-grid`, `.catalog-scroller`, `.stories-scroller`, `.featured-supporters`, `.episode-navigation` |
+| `--space-grid` | `--space-5` | between cards in a grid, list or scroller of cards | `.card-grid`, `.catalog-scroller`, `.stories-scroller`, `.events-scroller`, `.featured-supporters`, `.episode-navigation` |
 | `--space-card` | `--space-5` | card and panel padding | `.card`, `.catalog-card`, `.faq-panel` (block padding less the rows' own `--space-3`) |
 | `--space-section` | `--space-7` | between sections inside one band | `.band-head-secondary`, `.family-chapter`, `.member-home-section + …`, `.docs-chapter`, `.course-certificate`, `.course-closing` |
 | `--space-band` | `2.5rem`, `--space-7` at ≥62rem | a band's `padding-block` (and the page header, which is a band) | `.band`, full-bleed breakouts that act as bands (`.zoomcamp-steps`, `.courses-faq`) |
@@ -1116,11 +1116,14 @@ event's audience Q&A and a homework's questions are not FAQs either.
   below the cards in an end-aligned footer (course controls opposite the catalogue
   link). Course family story controls sit beside their section heading.
   The arrows are soft discs (see Borders, "Carousel arrow").
-- **Carousels** — `.catalog-scroller` and `.stories-scroller` share one base
+- **Carousels** — `.catalog-scroller`, `.stories-scroller`, and `.events-scroller` share one base
   (column-flowing grid, scroll-snap, no scrollbar); each sets only its column math.
   The homepage stories strip widens its own columns via `#stories-scroller`
   (one generous card with a peek on phones, two-up from tablet); the family
-  strip keeps its one-up/three-up density.
+  strip keeps its one-up/three-up density. The homepage events strip (`#events-scroller`)
+  shows one generous card with a peek on phones, two-up on tablets, and three-up
+  on wide desktop with the fourth reachable by scrolling, with `see all events` on
+  the left and arrows on the right below the cards.
 - **Line clamp** — a summary or card title that stops after a few lines lists its
   selector in the one clamp rule and sets `--clamp-lines` (default 2).
 - **`.doodle`** — a decorative drawing: `display: block; width: 100%`. Pages constrain
@@ -1560,7 +1563,7 @@ stretch the phone layout.
 **Tablet rules.** Between phone and desktop:
 
 - **Grids fill the row.** A card grid shows two or more cards a row; a page grid
-  of its own (`.slack-benefits`, `.tour-norms`, `.home-events`) opens at `36rem`
+  of its own (`.slack-benefits`, `.tour-norms`) opens at `36rem`
   too, with a lone last card spanning the row rather than leaving a hole.
 - **No phone-style buttons.** An action is full width only below `36rem`. Put a
   page's `width: 100%` CTA rule in its own `@media (max-width: 35.99rem)` block,
@@ -1570,9 +1573,9 @@ stretch the phone layout.
 - **Pictures are never drawn larger than on a desktop.** A hero drawing that
   stacks under its words is centred and capped (the homepage hero at `24rem`
   until it moves beside the words at `56rem`; the `/courses` collage runs as one
-  row of four). Event art scales with its tile, so the homepage events show two
-  a row below `48rem` and three (the fourth behind "see all events") until the
-  desktop row of four.
+  row of four). Event art scales with its tile, so the homepage events carousel
+  shows one card with a peek on phones, two cards on tablets, and three cards on
+  wide desktop (with the fourth reachable by scrolling).
 
 Enforced in a browser by `playwright_tests/test_tablet_layout.py` (705px and
 390px) and by `playwright_tests/test_shell_width_guard.py`, which includes a
