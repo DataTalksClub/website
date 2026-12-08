@@ -18,7 +18,7 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.sessions.models import Session
 from django.db import IntegrityError, transaction
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import CharField, Exists, OuterRef, Q, Value
 from django.db.models.functions import Upper
 from django.http import Http404, HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import render
@@ -38,6 +38,7 @@ from accounts_ext.models import (
     identity_state_row,
     normalized_email_of,
 )
+from core.request_cache import memoized
 from course_management.observability import record_event
 
 logger = logging.getLogger(__name__)
@@ -253,12 +254,19 @@ def _any_address_claimed_by_any_account(emails: tuple[str, ...]) -> bool:
         return False
     user_model = get_user_model()
     upper_emails = [email.upper() for email in emails]
+    account_columns = user_model.objects.annotate(email_upper=Upper("email")).filter(
+        email_upper__in=upper_emails
+    )
+    address_rows = EmailAddress.objects.annotate(email_upper=Upper("email")).filter(
+        email_upper__in=upper_emails
+    )
+    # One round trip for both checks.  Both EXISTS are uncorrelated, so the
+    # database evaluates each once and the outer row only carries the answer;
+    # an address row implies an account row (foreign key), so the outer table
+    # is never empty when either check holds.
     return (
-        user_model.objects.annotate(email_upper=Upper("email"))
-        .filter(email_upper__in=upper_emails)
-        .exists()
-        or EmailAddress.objects.annotate(email_upper=Upper("email"))
-        .filter(email_upper__in=upper_emails)
+        user_model.objects.filter(Q(Exists(account_columns)) | Q(Exists(address_rows)))
+        .order_by()[:1]
         .exists()
     )
 
@@ -297,32 +305,42 @@ def _candidate_users_for_verified_emails(
     email_set = set(emails)
     upper_emails = [email.upper() for email in emails]
 
-    verified_emails_by_user: dict[int, set[str]] = {}
-    for user_id, raw_email in (
+    # Three lookups, one round trip (UNION ALL).  Each branch keeps its own
+    # indexed plan: the cross-table OR across ``IdentityState.normalized_email``
+    # and ``User.email`` stays split so PostgreSQL uses both B-tree indexes
+    # instead of falling back to a 64k-row Hash Left Join.  Verified address
+    # rows carry their address; the two account-column branches carry NULL,
+    # which a verified row (``email`` is NOT NULL) never does.
+    no_address = Value(None, output_field=CharField())
+    verified_rows = (
         EmailAddress.objects.annotate(email_upper=Upper("email"))
         .filter(verified=True, email_upper__in=upper_emails)
         .values_list("user_id", "email")
-    ):
+    )
+    identity_rows = (
+        IdentityState.objects.filter(normalized_email__in=emails)
+        .exclude(identity_state=IdentityState.States.ABSORBED)
+        .annotate(matched_address=no_address)
+        .values_list("user_id", "matched_address")
+    )
+    account_rows = (
+        User.objects.annotate(email_upper=Upper("email"), matched_address=no_address)
+        .filter(email_upper__in=upper_emails)
+        .exclude(identity__identity_state=IdentityState.States.ABSORBED)
+        .values_list("pk", "matched_address")
+    )
+
+    verified_emails_by_user: dict[int, set[str]] = {}
+    candidate_pks: set[int] = set()
+    for user_id, raw_email in verified_rows.union(identity_rows, account_rows, all=True):
+        if raw_email is None:
+            candidate_pks.add(user_id)
+            continue
         normalized = normalize_account_email(raw_email)
         if normalized in email_set:
             verified_emails_by_user.setdefault(user_id, set()).add(normalized)
 
-    # Split the cross-table OR across ``IdentityState.normalized_email`` and
-    # ``User.email`` into two indexed queries so PostgreSQL uses both B-tree
-    # indexes instead of falling back to a 64k-row Hash Left Join.
-    identity_matched_ids = set(
-        IdentityState.objects.filter(normalized_email__in=emails)
-        .exclude(identity_state=IdentityState.States.ABSORBED)
-        .values_list("user_id", flat=True)
-    )
-    user_email_matched_ids = set(
-        User.objects.annotate(email_upper=Upper("email"))
-        .filter(email_upper__in=upper_emails)
-        .exclude(identity__identity_state=IdentityState.States.ABSORBED)
-        .values_list("pk", flat=True)
-    )
-
-    candidate_pks = set(verified_emails_by_user) | identity_matched_ids | user_email_matched_ids
+    candidate_pks |= set(verified_emails_by_user)
     if not candidate_pks:
         return {}, {}
 
@@ -782,8 +800,17 @@ class ConsolidatingSocialAccountAdapter(DefaultSocialAccountAdapter):
         return _get_pooled_provider_session()
 
     def get_app(self, request, provider, client_id=None):
+        # allauth resolves the same app more than once per callback (the
+        # provider lookup and the OAuth client each ask).  Memoize it for the
+        # rest of this request only, so a changed or removed app is seen by
+        # the next request and nothing crosses requests, threads or workers.
         try:
-            return super().get_app(request, provider, client_id=client_id)
+            return memoized(
+                ("socialaccount.get_app", provider, client_id),
+                lambda: super(ConsolidatingSocialAccountAdapter, self).get_app(
+                    request, provider, client_id=client_id
+                ),
+            )
         except SocialApp.DoesNotExist as exc:
             # An installed provider is not necessarily enabled for this site.
             # Direct login/callback links must fail as an unavailable route.
