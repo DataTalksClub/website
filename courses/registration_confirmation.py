@@ -147,10 +147,25 @@ def confirm_registration_by_token(model_class, token, now=None):
         return registration, "expired"
     mark_registration_confirmed(registration, now=now)
     from courses.services.cross_sell import cascade_confirmation
+    from event_registrants.signup_events import (
+        queue_signup_events,
+        queue_signup_events_for_ids,
+    )
 
+    cascaded_ids = list(
+        model_class.objects.filter(
+            referred_by=registration,
+            email_normalized=registration.email_normalized,
+            email_confirmed=False,
+        ).values_list("pk", flat=True)
+    )
     # One-click suggestions taken on the success page share this address
     # and send no email of their own: this link confirms them too.
     cascade_confirmation(registration, now=now)
+    # A confirmed signup joins its cohort's kickoff and series events (an
+    # application only once approved -- see ``review_registration``).
+    queue_signup_events(registration, stage="confirmed")
+    queue_signup_events_for_ids(cascaded_ids, stage="confirmed")
     from courses.services.registration_flow import confirm_registration_newsletter
 
     # The same click confirms the newsletter box ticked on that registration.

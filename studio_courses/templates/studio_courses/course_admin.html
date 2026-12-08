@@ -52,6 +52,9 @@
       <a href="/admin/courses/course/{{ course.id }}/change/" title="Edit in Django Admin" class="cta cta-secondary cta-compact">
         Django
       </a>
+      <a href="{% url 'studio_courses_signup_events' course.slug %}" title="Events signups are registered for" class="cta cta-secondary cta-compact">
+        Signup events
+      </a>
       {% if primary_campaign %}
         <a href="{% url 'studio_courses_campaign_edit' primary_campaign.slug %}" title="Manage registration landing page" class="cta cta-secondary cta-compact">
           Landing page

@@ -11,6 +11,7 @@ from .views import (
     homework,
     observability,
     projects,
+    signup_events,
 )
 from .views.helpers import staff_required
 
@@ -35,6 +36,11 @@ ROUTE_DEFINITIONS: tuple[RouteDefinition, ...] = (
         "cloudwatch_dashboard",
     ),
     ("<slug:course_slug>/", course_admin.course_admin, "course"),
+    (
+        "<slug:course_slug>/signup-events/",
+        signup_events.signup_events,
+        "signup_events",
+    ),
     (
         "<slug:course_slug>/homework/<slug:homework_slug>/open",
         homework.homework_open,

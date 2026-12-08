@@ -529,6 +529,9 @@ def complete_pending_registration(
             if send_registered:
                 transaction.on_commit(partial(send_registered_mail, registration))
             transaction.on_commit(partial(queue_registration_contacts, registration.pk))
+            from event_registrants.signup_events import queue_signup_events
+
+            queue_signup_events(registration, stage="confirmed")
         pending.completed_at = now
         pending.registration = registration
         pending.payload = {}

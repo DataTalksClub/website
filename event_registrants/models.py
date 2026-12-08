@@ -458,3 +458,50 @@ class EventCohort(models.Model):
 
     def __str__(self) -> str:
         return f"event-cohort:{self.event_id}:{self.cohort_id}"
+
+
+class CohortSignupEvents(models.Model):
+    """The events a course cohort's confirmed signups are registered for.
+
+    One row per ``courses.Cohort``, written only by the Studio "Signup events"
+    page (``studio_courses``).  ``kickoff_event`` is the cohort's launch/kickoff
+    event and ``event_series`` an optional event series whose occurrences belong
+    to the cohort.  When a registration for this cohort becomes a confirmed
+    signup (an application: once approved), ``event_registrants.signup_events``
+    gives the learner a normal confirmed seat at each linked event that is
+    published and has not started yet -- the kickoff and the series occurrences
+    together, each once.  Nothing here is inferred from titles or dates.
+    """
+
+    cohort = models.OneToOneField(
+        "courses.Cohort", on_delete=models.CASCADE, related_name="signup_events"
+    )
+    kickoff_event = models.ForeignKey(
+        "events.Event",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="kickoff_for_cohorts",
+    )
+    event_series = models.ForeignKey(
+        "events.EventSeries",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="signup_for_cohorts",
+    )
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ("cohort_id",)
+
+    def __str__(self) -> str:
+        return f"cohort-signup-events:{self.cohort_id}"

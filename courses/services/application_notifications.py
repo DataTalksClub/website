@@ -406,6 +406,10 @@ def review_registration(registration, decision):
         locked.save(update_fields=["status", "updated_at"])
     sender = _DECISION_SENDERS[decision]
     delivery = sender(locked)
+    if decision == CourseRegistration.Status.APPROVED:
+        from event_registrants.signup_events import queue_signup_events
+
+        queue_signup_events(locked, stage="approved")
     logger.info(
         "application %s reviewed as %s (changed=%s)",
         locked.pk,

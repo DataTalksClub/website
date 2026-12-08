@@ -1,0 +1,388 @@
+"""Register a cohort's confirmed signups for its kickoff and series events.
+
+A cohort names its kickoff event and an optional event series in one
+``CohortSignupEvents`` row (Studio "Signup events").  When a course
+registration for that cohort becomes a *confirmed signup* -- the address is
+confirmed, the registration is approved (an application only once an
+operator or the nightly policy approves it) and it belongs to an account --
+the learner gets a normal confirmed seat at each linked event that
+
+* is published and still ``upcoming`` (never a draft, cancelled, archived or
+  completed event),
+* has not started yet,
+* the account may access (``required_level``) and that still has room.
+
+The kickoff and the series occurrences are one de-duplicated set.  A seat the
+person already holds for an event -- in any state, including one they
+explicitly cancelled -- is left exactly as it is.  The seat is the same row
+the event page's one-click member registration writes (account address,
+account name, ``verified_at``, an empty ``EventRegistrationMeta``), so the
+reminder planner picks it up like any other.  No newsletter or sponsor
+consent is recorded: neither question was asked.
+
+Mail: at most one "you're registered" email per course registration, for the
+soonest seat it created (idempotency key on the course registration), so a
+cohort with a long series never floods an inbox; every seat still gets the
+event's normal reminders.
+
+Triggers (``queue_signup_events``) run after the signup commits as a durable,
+retryable job keyed per registration and trigger stage, so a retry or a
+repeated click never creates a second seat or a second email, and a failure
+here never fails the signup itself.
+
+Events added to the series *after* a learner signed up are not back-filled
+here: the package's series fan-out (``SeriesRegistration``) is deliberately not
+used -- it re-confirms explicitly cancelled seats and bypasses this site's
+seat metadata -- so a later occurrence is joined on that event's own page.
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass, field
+from typing import Any
+
+from community_base.events.models import Event, EventRegistration
+from community_base.jobs import dispatch_after_commit
+from community_base.jobs.registry import JobContext, JobPayload, register_handler
+from community_base.jobs.runner import RetryableJobError
+from community_base.kernel.access import can_access
+from django.db import IntegrityError, transaction
+from django.db.models import Q
+from django.utils import timezone
+
+from event_registrants.models import CohortSignupEvents, EventRegistrationMeta
+
+logger = logging.getLogger(__name__)
+
+HANDLER = "event_registrants.cohort_signup_events"
+MAX_ATTEMPTS = 5
+#: ``acquisition_metadata["source"]`` of a seat this module wrote.  Not an
+#: import source, so reminders are planned for it as for any member seat.
+SEAT_SOURCE = "course-signup"
+MAIL_KEY_PREFIX = "cohort-signup-event-confirmed"
+ACTIVE_SEAT_STATUSES = (
+    EventRegistration.Status.PENDING_VERIFICATION,
+    EventRegistration.Status.CONFIRMED,
+)
+
+
+@dataclass
+class SignupEventsResult:
+    """What one run did, by event id; never carries a personal value."""
+
+    reason: str = ""
+    registered: list[int] = field(default_factory=list)
+    existing: list[int] = field(default_factory=list)
+    skipped: list[int] = field(default_factory=list)
+    failed: list[int] = field(default_factory=list)
+    mailed: int | None = None
+
+
+# --- which signups and which events ----------------------------------------------
+
+
+def registration_is_confirmed_signup(registration: Any) -> bool:
+    """Confirmed address, approved, tied to an account and a cohort."""
+
+    from courses.models.cohort import CourseRegistration
+
+    return bool(
+        registration.user_id
+        and registration.course_id
+        and registration.email_confirmed
+        and registration.status == CourseRegistration.Status.APPROVED
+    )
+
+
+def event_accepts_signup_seat(event: Event, user: Any, *, now=None) -> bool:
+    """Published, not started, accessible to ``user`` and not full."""
+
+    now = now or timezone.now()
+    if event.status != "upcoming" or event.start_datetime <= now:
+        return False
+    if not can_access(user, event):
+        return False
+    if event.max_participants:
+        taken = EventRegistration.objects.filter(
+            event=event, status__in=ACTIVE_SEAT_STATUSES
+        ).count()
+        if taken >= event.max_participants:
+            return False
+    return True
+
+
+def linked_events(link: CohortSignupEvents | None) -> list[Event]:
+    """Every event the link names (kickoff first, then the series), each once."""
+
+    if link is None:
+        return []
+    events: dict[int, Event] = {}
+    if link.kickoff_event_id:
+        kickoff = Event.objects.filter(pk=link.kickoff_event_id).first()
+        if kickoff is not None:
+            events[kickoff.pk] = kickoff
+    if link.event_series_id:
+        for event in Event.objects.filter(event_series_id=link.event_series_id).order_by(
+            "start_datetime", "pk"
+        ):
+            events.setdefault(event.pk, event)
+    return list(events.values())
+
+
+def upcoming_linked_events(link: CohortSignupEvents | None, *, now=None) -> list[Event]:
+    """The linked events a signup made now could join, soonest first."""
+
+    now = now or timezone.now()
+    return sorted(
+        (
+            event
+            for event in linked_events(link)
+            if event.status == "upcoming" and event.start_datetime > now
+        ),
+        key=lambda event: (event.start_datetime, event.pk),
+    )
+
+
+def cohort_link(cohort_id: int | None) -> CohortSignupEvents | None:
+    if not cohort_id:
+        return None
+    return CohortSignupEvents.objects.filter(cohort_id=cohort_id).first()
+
+
+# --- the seat ---------------------------------------------------------------------
+
+
+def _holds_seat(event: Event, user: Any, normalized_email: str) -> bool:
+    """Any seat, in any state (a cancelled one included), by account or address."""
+
+    return (
+        EventRegistration.objects.filter(event=event)
+        .filter(Q(user=user) | Q(normalized_email=normalized_email))
+        .exists()
+    )
+
+
+def _create_seat(event: Event, user: Any, registration_id: int, now) -> tuple[str, Any]:
+    """One event, its own transaction: ``(outcome, seat)``.
+
+    The event row is locked first, so two runs for the same person and event
+    queue up; the second finds the first one's seat.  The unique
+    (event, address) / (event, account) constraints are the last word.
+    """
+
+    email = (user.email or "").strip()
+    normalized_email = email.lower()
+    if not normalized_email:
+        return "skipped", None
+    with transaction.atomic():
+        locked = Event.objects.select_for_update().filter(pk=event.pk).first()
+        if locked is None or not event_accepts_signup_seat(locked, user, now=now):
+            return "skipped", None
+        if _holds_seat(locked, user, normalized_email):
+            return "existing", None
+        display_name = (user.get_full_name() or user.username or "").strip()[:200]
+        try:
+            with transaction.atomic():
+                seat = EventRegistration.objects.create(
+                    event=locked,
+                    user=user,
+                    original_email=email,
+                    normalized_email=normalized_email,
+                    display_name=display_name,
+                    status=EventRegistration.Status.CONFIRMED,
+                    verified_at=now,
+                    acquisition_metadata={
+                        "source": SEAT_SOURCE,
+                        "course_registration_id": registration_id,
+                    },
+                )
+        except IntegrityError:
+            return "existing", None
+        EventRegistrationMeta.objects.create(registration=seat)
+    return "registered", seat
+
+
+def _send_one_confirmation(seat: Any, registration_id: int) -> None:
+    """The normal event confirmation, once per course registration."""
+
+    from community_base.mail.models import EmailDelivery
+
+    from course_management.package_mail import mail_idempotency_key, send_package_mail
+    from event_registrants.registrant_mail import (
+        CONFIRMED_PURPOSE,
+        MAIL_CATEGORY,
+        mail_sender_kwargs,
+        seat_context,
+    )
+
+    key = mail_idempotency_key(MAIL_KEY_PREFIX, str(registration_id))
+    if EmailDelivery.objects.filter(idempotency_key=key).exists():
+        # A retry, or a later run that added a seat: the one email went out.
+        return
+    send_package_mail(
+        purpose=CONFIRMED_PURPOSE,
+        to=seat.normalized_email,
+        context=seat_context(seat),
+        idempotency_key=key,
+        category=MAIL_CATEGORY,
+        user=seat.user,
+        **mail_sender_kwargs(seat.event),
+    )
+
+
+def register_signup_events(registration_id: int, *, now=None) -> SignupEventsResult:
+    """Give a confirmed signup its seats; idempotent, one event at a time.
+
+    A failure on one event is logged and recorded in ``failed``; the other
+    events still get their seats, and the caller (the job) retries the run,
+    which only adds what is still missing.
+    """
+
+    from courses.models.cohort import CourseRegistration
+
+    now = now or timezone.now()
+    registration = (
+        CourseRegistration.objects.select_related("user").filter(pk=registration_id).first()
+    )
+    if registration is None:
+        return SignupEventsResult(reason="missing_registration")
+    if not registration_is_confirmed_signup(registration):
+        return SignupEventsResult(reason="not_confirmed_signup")
+    user = registration.user
+    if user is None or not getattr(user, "is_active", True):
+        return SignupEventsResult(reason="no_account")
+    link = cohort_link(registration.course_id)
+    if link is None:
+        return SignupEventsResult(reason="no_linked_events")
+    result = SignupEventsResult(reason="done")
+    new_seats = []
+    for event in sorted(linked_events(link), key=lambda item: (item.start_datetime, item.pk)):
+        try:
+            outcome, seat = _create_seat(event, user, registration.pk, now)
+        except Exception:
+            logger.exception(
+                "cohort_signup_event_failed",
+                extra={"registration_id": registration.pk, "event_id": event.pk},
+            )
+            result.failed.append(event.pk)
+            continue
+        getattr(result, outcome).append(event.pk)
+        if seat is not None:
+            new_seats.append(seat)
+    if new_seats:
+        # Durable mail: the delivery row commits with the seats and goes out
+        # after commit; the key makes a retry replay it, never send twice.
+        with transaction.atomic():
+            _send_one_confirmation(new_seats[0], registration.pk)
+        result.mailed = new_seats[0].event_id
+    logger.info(
+        "cohort_signup_events",
+        extra={
+            "registration_id": registration.pk,
+            "cohort_id": registration.course_id,
+            "registered": len(result.registered),
+            "existing": len(result.existing),
+            "skipped": len(result.skipped),
+            "failed": len(result.failed),
+        },
+    )
+    return result
+
+
+# --- the triggers -----------------------------------------------------------------
+
+
+def queue_signup_events(registration: Any, *, stage: str) -> None:
+    """Queue the seats for a registration that just became a confirmed signup.
+
+    Called inside the transaction that confirmed or approved it; the job runs
+    after that commits.  A registration that is not a confirmed signup yet (an
+    application waiting for review) or whose cohort links no events queues
+    nothing.  ``stage`` keys the job per decision point, so a repeated click
+    or approval replays the first job instead of running again.  Never raises:
+    a queueing failure must not undo the signup.
+    """
+
+    try:
+        if not registration_is_confirmed_signup(registration):
+            return
+        if not CohortSignupEvents.objects.filter(cohort_id=registration.course_id).exists():
+            return
+        with transaction.atomic():
+            dispatch_after_commit(
+                HANDLER,
+                f"cohort-signup-events:{registration.pk}:{stage}",
+                {"registration_id": registration.pk},
+                max_attempts=MAX_ATTEMPTS,
+            )
+    except Exception:
+        logger.exception(
+            "cohort_signup_events_queue_failed", extra={"registration_id": registration.pk}
+        )
+
+
+def queue_signup_events_for_ids(registration_ids, *, stage: str) -> None:
+    from courses.models.cohort import CourseRegistration
+
+    for registration in CourseRegistration.objects.filter(pk__in=list(registration_ids)):
+        queue_signup_events(registration, stage=stage)
+
+
+def run_signup_events_job(context: JobContext, payload: JobPayload) -> None:
+    del context
+    registration_id = payload.get("registration_id")
+    if not isinstance(registration_id, int) or isinstance(registration_id, bool):
+        raise ValueError("invalid_registration_id")
+    with transaction.atomic():
+        result = register_signup_events(registration_id)
+    if result.failed:
+        raise RetryableJobError("cohort_signup_events_failed")
+
+
+def register_jobs() -> None:
+    register_handler(HANDLER)(run_signup_events_job)
+
+
+# --- the operator's link ------------------------------------------------------------
+
+
+class SignupEventsConflict(ValueError):
+    """The kickoff event already belongs to another cohort."""
+
+
+def set_cohort_signup_events(cohort, *, kickoff_event, event_series, user=None):
+    """Write the cohort's kickoff/series link; refuse another cohort's event.
+
+    Only future signups are affected: nothing is registered or unregistered
+    for the people who already signed up.
+    """
+
+    from event_registrants.models import EventCohort
+
+    if kickoff_event is not None:
+        other = (
+            EventCohort.objects.filter(event=kickoff_event)
+            .exclude(cohort=cohort)
+            .select_related("cohort")
+            .first()
+        )
+        if other is not None:
+            raise SignupEventsConflict(f"This event belongs to the cohort {other.cohort.title}.")
+    link, _created = CohortSignupEvents.objects.update_or_create(
+        cohort=cohort,
+        defaults={
+            "kickoff_event": kickoff_event,
+            "event_series": event_series,
+            "updated_by": user if getattr(user, "is_authenticated", False) else None,
+        },
+    )
+    logger.info(
+        "cohort_signup_events_set",
+        extra={
+            "cohort_id": cohort.pk,
+            "kickoff_event_id": link.kickoff_event_id,
+            "event_series_id": link.event_series_id,
+        },
+    )
+    return link

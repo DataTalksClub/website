@@ -79,6 +79,10 @@ def approve_pending_registrations(*, now=None, output_path=None):
         CourseRegistration.objects.bulk_update(
             eligible, ["status", "auto_approved_at", "updated_at"]
         )
+        from event_registrants.signup_events import queue_signup_events
+
+        for registration in eligible:
+            queue_signup_events(registration, stage="approved")
         destination.parent.mkdir(parents=True, exist_ok=True)
         with destination.open("w", newline="", encoding="utf-8") as output:
             writer = csv.DictWriter(

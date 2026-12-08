@@ -1,0 +1,93 @@
+{% extends 'studio_courses/base.html' %}
+{% load breadcrumbs accessibility %}
+{% comment %}
+  The kickoff event and event series a cohort's signups are registered for
+  (``event_registrants.CohortSignupEvents``).  One primary action, Save; the
+  list below it shows what a signup made now would join.
+{% endcomment %}
+
+{% block title %}
+  Signup events · {{ course.title }} · Studio
+{% endblock %}
+
+{% block extra_styles %}
+  .form-control {
+    background: var(--card);
+    border: var(--border-field);
+    border-radius: var(--radius-control);
+    color: var(--ink);
+    font: inherit;
+    min-height: 2.75rem;
+    padding: var(--space-3) var(--space-3);
+    width: 100%;
+  }
+{% endblock %}
+
+{% block breadcrumb_trail %}
+  {% url 'studio_courses_course' course.slug as studio_course_url %}
+  {% breadcrumbs "Studio" studio_home_url "Courses" studio_courses_url course.title studio_course_url current="Signup events" %}
+{% endblock %}
+
+{% block page_head %}
+  <div class="admin-head">
+    <h1>Signup events</h1>
+    <p class="admin-lede">
+      Everyone whose signup for this cohort is confirmed is registered for these events.
+      Applications are registered once approved. Events that have started, are cancelled or
+      are not published are skipped.
+    </p>
+  </div>
+{% endblock %}
+
+{% block studio_courses_content %}
+  <form method="post" class="admin-stack">
+    {% csrf_token %}
+    {% accessibility_error_summary form %}
+    <section class="admin-section" aria-labelledby="signup-events-heading">
+      <div class="admin-section-head">
+        <h2 id="signup-events-heading">Linked events</h2>
+      </div>
+      <div class="admin-form">
+        {% include 'studio_courses/include/campaign_field.html' with field=form.kickoff_event %}
+        {% include 'studio_courses/include/campaign_field.html' with field=form.event_series %}
+      </div>
+      <p class="admin-note">Changes apply to new signups. People who already signed up are not changed.</p>
+      <div class="admin-form-actions">
+        <button type="submit" class="cta cta-primary cta-compact">Save</button>
+      </div>
+    </section>
+  </form>
+
+  <section class="admin-section" aria-labelledby="signup-preview-heading">
+    <div class="admin-section-head">
+      <h2 id="signup-preview-heading">Registered at signup</h2>
+      <p class="mono-note">{{ rows|length }} event{{ rows|length|pluralize }}</p>
+    </div>
+    {% if rows %}
+      <div class="row-list">
+        {% for row in rows %}
+          <article class="list-row" style="--row-cols: minmax(0, 1fr) auto">
+            <div>
+              <h3>{% if row.path %}<a href="{{ row.path }}">{{ row.event.title }}</a>{% else %}{{ row.event.title }}{% endif %}</h3>
+              <p class="admin-note">
+                <span class="local-date" data-timestamp="{{ row.event.start_datetime|date:'U' }}">{{ row.event.start_datetime|date:"j F Y, H:i" }}</span>
+              </p>
+            </div>
+            <p>
+              {% if row.is_kickoff %}
+                <span class="status-pill status-pill-live">Kickoff</span>
+              {% else %}
+                <span class="status-pill">Series</span>
+              {% endif %}
+            </p>
+          </article>
+        {% endfor %}
+      </div>
+    {% else %}
+      <p class="admin-empty">No upcoming linked events. A signup made now joins no event.</p>
+    {% endif %}
+    {% if skipped_count %}
+      <p class="mono-note">{{ skipped_count }} linked event{{ skipped_count|pluralize }} skipped: started, cancelled or not published.</p>
+    {% endif %}
+  </section>
+{% endblock %}
