@@ -9,6 +9,12 @@
     {% if registration_requires_approval %}your application for{% else %}registering for{% endif %}
     {{ campaign.title }}. The link works for 7 days, on any device.
   </p>
+  {% if not registration_pending.send_count %}
+    <p class="registration-note" data-awaiting-earlier-link>
+      We already emailed a confirmation link to this address for another course.
+      One click on it completes this registration too.
+    </p>
+  {% endif %}
   {% if registration_flash == "resent" %}
     <p class="registration-note" role="status">We sent a fresh link. The old one no longer works.</p>
   {% elif registration_flash == "resend_wait" %}

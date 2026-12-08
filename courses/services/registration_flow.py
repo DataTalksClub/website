@@ -16,6 +16,12 @@ Side effects kept from the old flow: the ``registration.submitted`` event, the
 Relay newsletter push (``queue_registration_contacts``), the confirmation email
 for an unverified account address, and -- new -- one "you're registered" email
 when a registration is confirmed at once.
+
+Email is the verification identity (intake 196ce58e,
+``courses.services.email_verification``): an address gets one confirmation
+request however many courses it signs up for, the link confirms every
+registration waiting on it, and an address confirmed once is never asked again
+-- its later registrations are confirmed at once.
 """
 
 from __future__ import annotations
@@ -54,6 +60,10 @@ REGISTRATION_CREATED_HANDLER = "courses.registration_created"
 REGISTRATION_CREATED_MAX_ATTEMPTS = 10
 CONFIRMATION_KIND = "confirmation"
 REGISTERED_KIND = "registered"
+#: The address already has a confirmation email out: no new email, only the
+#: Relay push (which skips an unconfirmed address anyway).
+AWAITING_KIND = "awaiting"
+CREATED_KINDS = (CONFIRMATION_KIND, REGISTERED_KIND, AWAITING_KIND)
 
 #: The answers a new visitor's form submits that a pending row keeps.
 PROFILE_PAYLOAD_KEYS = ("name", "country", "role", "company_name", "ukraine_region")
@@ -157,7 +167,7 @@ def send_registered_mail(registration) -> None:
 
 
 def after_registration_created(
-    registration, *, confirmed: bool, token_issued: bool = False
+    registration, *, confirmed: bool, token_issued: bool = False, awaiting: bool = False
 ) -> None:
     """Stamp the registration, then hand its mail and Relay push to one job.
 
@@ -185,7 +195,12 @@ def after_registration_created(
         mark_registration_confirmed(registration)
     elif not token_issued:
         issue_confirmation_token(registration)
-    kind = REGISTERED_KIND if confirmed else CONFIRMATION_KIND
+    if confirmed:
+        kind = REGISTERED_KIND
+    elif awaiting:
+        kind = AWAITING_KIND
+    else:
+        kind = CONFIRMATION_KIND
     try:
         with transaction.atomic():
             dispatch_after_commit(
@@ -208,7 +223,7 @@ def _send_created_effects(registration, kind: str) -> None:
     queue_registration_contacts(registration.pk)
     if kind == REGISTERED_KIND:
         send_registered_mail(registration)
-    elif not registration.email_confirmed:
+    elif kind == CONFIRMATION_KIND and not registration.email_confirmed:
         send_registration_confirmation_mail(registration)
 
 
@@ -222,7 +237,7 @@ def run_registration_created(registration_id: int, kind: str) -> str:
     mail and the contacts intent are keyed per registration.
     """
 
-    if kind not in (CONFIRMATION_KIND, REGISTERED_KIND):
+    if kind not in CREATED_KINDS:
         raise ValueError("invalid_registration_created_kind")
     registration = (
         CourseRegistration.objects.select_related(
@@ -244,10 +259,15 @@ def save_member_registration(form, request=None, *, source: str = ""):
     """Save a signed-in member's valid form; return ``(registration, created)``.
 
     A repeat submit (double click, back button) finds the registration the
-    first one made and returns it, never an error. Every registration stays
-    unconfirmed until its confirmation email link is clicked (t4344u).
-    ``source`` (a cross-sell link's) rides in the INSERT too (intake 86f46b12).
+    first one made and returns it, never an error.  A registration stays
+    unconfirmed until a confirmation link for its address is clicked (t4344u)
+    -- once: an address confirmed before registers confirmed at once, and one
+    with a confirmation email already out waits on that email (intake
+    196ce58e).  ``source`` (a cross-sell link's) rides in the INSERT too
+    (intake 86f46b12).
     """
+
+    from courses.services import email_verification
 
     user = form.user
     previous = existing_registration(form.campaign, user=user)
@@ -255,14 +275,39 @@ def save_member_registration(form, request=None, *, source: str = ""):
         return previous, False
     try:
         with transaction.atomic():
+            now = timezone.now()
+            _address, decision = email_verification.claim(user.email or "", now)
             # The token rides in the INSERT: one primary round trip fewer
             # than a separate UPDATE (intake 488a5ac3).
             registration = form.save(before_insert=partial(_before_member_insert, source=source))
-            after_registration_created(registration, confirmed=False, token_issued=True)
+            if decision == email_verification.CONFIRMED:
+                after_registration_created(registration, confirmed=True)
+                confirm_at_once(registration, now)
+            else:
+                after_registration_created(
+                    registration,
+                    confirmed=False,
+                    token_issued=True,
+                    awaiting=decision == email_verification.AWAITING,
+                )
     except IntegrityError:
         return existing_registration(form.campaign, user=user), False
     record_submitted(registration, request=request, user=user)
     return registration, True
+
+
+def confirm_at_once(registration, now) -> None:
+    """What a confirm click does, for a member whose address is confirmed.
+
+    Seats the cohort's events and confirms the ticked newsletter box (the
+    member is signed in and an earlier click proved the address); the
+    contacts push and the "you're registered" email ride in the created job.
+    """
+
+    from event_registrants.signup_events import queue_signup_events
+
+    confirm_registration_newsletter(registration, now=now)
+    queue_signup_events(registration, stage="confirmed")
 
 
 def _before_member_insert(registration, *, source: str = "") -> None:
@@ -282,11 +327,28 @@ def save_registration_form(form):
     still raise.
     """
 
+    from courses.services import email_verification
+
     if not form.is_valid():
         return None
     try:
         with transaction.atomic():
+            _address, decision = email_verification.claim(form.cleaned_data.get("email", ""))
+            confirmed = decision == email_verification.CONFIRMED
+            if confirmed:
+                # Nobody proved the address on this anonymous submit: it is
+                # not asked again, but the box ticked here is not consent.
+                form.instance.accepted_newsletter = False
             registration = form.save()
+            after_registration_created(
+                registration,
+                confirmed=confirmed,
+                awaiting=decision == email_verification.AWAITING,
+            )
+            if confirmed:
+                from event_registrants.signup_events import queue_signup_events
+
+                queue_signup_events(registration, stage="confirmed")
     except IntegrityError:
         email = normalized(form.cleaned_data.get("email", ""))
         if not CourseRegistration.objects.filter(
@@ -295,7 +357,6 @@ def save_registration_form(form):
             raise
         form.add_error("email", "You have already registered for this course.")
         return None
-    after_registration_created(registration, confirmed=False)
     return registration
 
 
@@ -388,12 +449,21 @@ def start_pending_registration(campaign, email: str, cleaned_data: dict, now=Non
 
     A second submit for the same course and address replaces the answers and
     sends a fresh link (the old one stops working), within the send cap.
+
+    Email is the verification identity (intake 196ce58e): an address that
+    has a confirmation email out from the last day keeps waiting on that one
+    -- its link completes this sign-up too -- and an address confirmed before
+    is registered at once (``completed_at`` is set on the returned row), with
+    no confirmation email and without signing anybody in.
     """
+
+    from courses.services import email_verification
 
     now = now or timezone.now()
     email_normalized = normalized(email)
     payload = _pending_payload(cleaned_data)
     with transaction.atomic():
+        address, decision = email_verification.claim(email_normalized, now)
         # Expired answers are personal data nobody can use any more.
         PendingCourseRegistration.objects.filter(
             completed_at__isnull=True, expires_at__lt=now
@@ -412,6 +482,17 @@ def start_pending_registration(campaign, email: str, cleaned_data: dict, now=Non
             pending = PendingCourseRegistration(
                 campaign=campaign, email=email.strip(), email_normalized=email_normalized
             )
+            if decision != email_verification.REQUEST:
+                # No email for this row: a link it never sends, so only the
+                # address's earlier link (or an explicit resend) completes it.
+                pending.payload = payload
+                pending.token_hash = _token_hash(secrets.token_urlsafe(32))
+                pending.expires_at = now + PENDING_TTL
+                pending.save()
+                if decision == email_verification.CONFIRMED:
+                    complete_pending_registration(pending, now=now, proven=False)
+                    pending.refresh_from_db()
+                return pending
         elif pending.send_count >= PENDING_MAX_SENDS:
             pending.payload = payload
             pending.save(update_fields=["payload"])
@@ -419,6 +500,9 @@ def start_pending_registration(campaign, email: str, cleaned_data: dict, now=Non
         pending.payload = payload
         token = _issue_pending_token(pending, now)
         pending.save()
+        if decision == email_verification.AWAITING:
+            # A resubmit for the same course is an explicit ask for the link.
+            email_verification.note_requested(address, now)
         transaction.on_commit(partial(_send_pending_mail, pending, token))
     return pending
 
@@ -426,8 +510,12 @@ def start_pending_registration(campaign, email: str, cleaned_data: dict, now=Non
 def resend_pending_registration(pending: PendingCourseRegistration, now=None) -> str:
     """Send a fresh link; return ``sent``, ``cooldown``, ``limit`` or ``done``."""
 
+    from courses.services import email_verification
+
     now = now or timezone.now()
     with transaction.atomic():
+        # The address first, then the row: the confirm click's lock order.
+        address = email_verification.lock_address(pending.email_normalized)
         pending = PendingCourseRegistration.objects.select_for_update().get(pk=pending.pk)
         if pending.completed_at is not None:
             return "done"
@@ -437,6 +525,8 @@ def resend_pending_registration(pending: PendingCourseRegistration, now=None) ->
             return "cooldown"
         token = _issue_pending_token(pending, now)
         pending.save()
+        if address.confirmed_at is None:
+            email_verification.note_requested(address, now)
         transaction.on_commit(partial(_send_pending_mail, pending, token))
     return "sent"
 
@@ -565,7 +655,12 @@ def _apply_newsletter(user, payload: dict, now) -> bool:
 
 
 def complete_pending_registration(
-    pending: PendingCourseRegistration, now=None, *, send_registered: bool = True
+    pending: PendingCourseRegistration,
+    now=None,
+    *,
+    send_registered: bool = True,
+    proven: bool = True,
+    cascade: bool = True,
 ) -> Completion:
     """Turn a confirmed pending registration into an account and a registration.
 
@@ -576,10 +671,20 @@ def complete_pending_registration(
 
     ``send_registered=False`` skips the "you're registered" mail; the recovery
     command (``recover_failed_registrations``) sends its own apology instead.
+
+    A click (``proven``) confirms the address, and with ``cascade`` every
+    other registration and sign-up waiting on it (intake 196ce58e).
+    ``proven=False`` is a sign-up for an address confirmed earlier: nobody
+    proved it now, so the profile only fills blanks and the newsletter box
+    is not taken as consent; the caller never signs anybody in.
     """
+
+    from courses.services import email_verification
 
     now = now or timezone.now()
     with transaction.atomic():
+        # The address first, then the row: every path takes them in this order.
+        email_verification.lock_address(pending.email_normalized)
         pending = (
             PendingCourseRegistration.objects.select_for_update(of=("self",))
             .select_related("campaign", "campaign__current_course")
@@ -592,11 +697,13 @@ def complete_pending_registration(
             assert done is not None
             return Completion(done, done.user, False, False)
         payload = dict(pending.payload or {})
+        if not proven:
+            payload.pop("accepted_newsletter", None)
         user = _account_for_email(email)
         created_account = user is None
         if created_account:
             user = _create_account(email, payload.get("name", ""))
-        _apply_profile(user, payload, overwrite=created_account, now=now)
+        _apply_profile(user, payload, overwrite=created_account and proven, now=now)
         newsletter_ticked = _apply_newsletter(user, payload, now)
 
         registration = existing_registration(campaign, user=user, email=email)
@@ -616,6 +723,16 @@ def complete_pending_registration(
         pending.registration = registration
         pending.payload = {}
         pending.save(update_fields=["completed_at", "registration", "payload"])
+        if proven and cascade:
+            email_verification.confirm_address(
+                email,
+                method=email_verification.EmailVerification.Method.PENDING_LINK,
+                now=now,
+                # A registration found already made for this course (a
+                # member's, still unconfirmed) is confirmed by this click too.
+                exclude_registration_id=registration.pk if created_registration else None,
+                exclude_pending_id=pending.pk,
+            )
     assert registration is not None
     if created_registration:
         record_submitted(registration, user=user)

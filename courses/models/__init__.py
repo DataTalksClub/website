@@ -6,6 +6,7 @@ from . import (  # noqa: F401
     cohort,
     curriculum,
     curriculum_import,
+    email_verification,
     homework,
     learner_profile,
     pending_registration,
@@ -55,6 +56,7 @@ from .homework import (
     QuestionTypes,
     Submission,
 )
+from .email_verification import EmailVerification
 from .pending_registration import PendingCourseRegistration
 from .learner_profile import (
     LearnerProfile,
@@ -115,6 +117,7 @@ __all__ = (
     "Course",
     "CriteriaResponse",
     "DeliveryMode",
+    "EmailVerification",
     "Enrollment",
     "FlowItem",
     "Homework",

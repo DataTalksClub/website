@@ -446,6 +446,14 @@ def handle_registration_post(
         pending = flow.start_pending_registration(
             campaign, request.POST.get("email", ""), visitor_form.cleaned_data
         )
+        registration = pending.registration if pending.completed_at is not None else None
+        if registration is not None:
+            # A confirmed address registers at once (intake 196ce58e); nobody
+            # is signed in.  Only a registration this submit made is shown.
+            if registration.created_at >= pending.created_at:
+                remember_completed(request, campaign, registration)
+                set_flash(request, campaign, FLASH_REGISTERED)
+            return _redirect(page_path)
         _session_set(request, SESSION_PENDING, campaign, pending.pk)
         return _redirect(page_path)
 

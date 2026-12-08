@@ -158,19 +158,18 @@ class RegistrationConfirmationVerifyEmailScreenTests(RegistrationCampaignBase):
         address = EmailAddress.objects.get(user=user, email__iexact=user.email)
         self.assertTrue(address.verified)
 
-        # Account verification alone does not complete the registration:
-        # the pending block stays until the registration link is clicked.
-        pending = self.client.get(self.campaign_url())
-        self.assertContains(pending, "Check your inbox to finish registering")
-        self.assertNotContains(pending, "One last step: verify your email")
-
+        # The account link is one of our confirmation links: it proves the
+        # address, so the registration waiting on it is confirmed too and the
+        # registration link has nothing left to do (intake 196ce58e).
         registration = CourseRegistration.objects.get()
+        self.assertTrue(registration.email_confirmed)
         confirm_url = reverse(
             "registration_confirm",
             kwargs={"token": registration.email_confirmation_token},
         )
-        self.client.get(confirm_url)
+        self.assertContains(self.client.get(confirm_url), "already confirmed")
 
         response = self.client.get(self.campaign_url())
-        self.assertContains(response, "You are already registered")
+        self.assertNotContains(response, "Check your inbox to finish registering")
+        self.assertContains(response, "registered for")
         self.assertNotContains(response, "One last step: verify your email")

@@ -17,8 +17,7 @@ from courses.services.registration_contacts import (
     sync_registration_to_relay,
 )
 from courses.services.registration_flow import (
-    CONFIRMATION_KIND,
-    REGISTERED_KIND,
+    CREATED_KINDS,
     REGISTRATION_CREATED_HANDLER,
     run_registration_created,
 )
@@ -48,7 +47,7 @@ def dispatch_registration_created(context: JobContext, payload: JobPayload) -> N
     kind = payload["kind"]
     if not isinstance(registration_id, int) or isinstance(registration_id, bool):
         raise ValueError("invalid_registration_id")
-    if kind not in (CONFIRMATION_KIND, REGISTERED_KIND):
+    if kind not in CREATED_KINDS:
         raise ValueError("invalid_registration_created_kind")
     try:
         run_registration_created(registration_id, kind)

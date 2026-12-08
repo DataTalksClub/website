@@ -14,3 +14,10 @@ class CoursesConfig(AppConfig):
             registration_jobs,
             scoring_jobs,
         )
+        from allauth.account.signals import email_confirmed
+
+        from courses.services.email_verification import on_account_email_confirmed
+
+        email_confirmed.connect(
+            on_account_email_confirmed, dispatch_uid="courses.email_verification.account_link"
+        )

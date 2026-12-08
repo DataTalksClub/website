@@ -37,7 +37,13 @@ from courses.email_validation import (
     clear_mx_cache,
     domain_has_mx,
 )
-from courses.models import Cohort, Course, CourseRegistration, RegistrationCampaign
+from courses.models import (
+    Cohort,
+    Course,
+    CourseRegistration,
+    EmailVerification,
+    RegistrationCampaign,
+)
 from courses.models.learner_profile import LearnerProfile
 from courses.services.registration_contacts import HANDLER as CONTACTS_HANDLER
 from courses.services.registration_flow import REGISTRATION_CREATED_HANDLER
@@ -171,6 +177,8 @@ class RegistrationPostBudgetTests(_RegistrationPostCase):
             self.assertEqual(other.post(self.action, {"page": self.page}).status_code, 302)
         JobIntent.objects.all().delete()
         CourseRegistration.objects.all().delete()
+        # The measured POST is the address's first contact again.
+        EmailVerification.objects.all().delete()
 
     def test_warm_member_post_stays_within_budget_and_sends_confirmation(self):
         account = self._member()
@@ -186,6 +194,9 @@ class RegistrationPostBudgetTests(_RegistrationPostCase):
         # from the shared cache once warm; the duplicate check reuses the
         # viewer's registrations.  Warm: session, user, registrations, the
         # INSERT, the intent (get_or_create in its savepoints), the session.
+        # Intake 196ce58e: plus the address's verification row, claimed and
+        # locked in two statements (insert-or-nothing, locked read), so two
+        # registrations for one address never both mail.
         self._post_once_to_warm_the_campaign_cache(account)
         with (
             override_settings(COMMUNITY_BASE=self._relay()),
@@ -197,7 +208,7 @@ class RegistrationPostBudgetTests(_RegistrationPostCase):
             ):
                 response = client.post(self.action, {"page": self.page})
         self.assertEqual(response.status_code, 302)
-        self.assertLessEqual(len(ctx), 15, msg=f"Expected <= 15 queries, got {len(ctx)}")
+        self.assertLessEqual(len(ctx), 17, msg=f"Expected <= 17 queries, got {len(ctx)}")
         sqls = [q["sql"] for q in ctx.captured_queries]
         for table in (
             '"accounts_ext_identitystate"',
