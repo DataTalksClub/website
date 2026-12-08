@@ -35,10 +35,11 @@ from collections.abc import Mapping
 from functools import partial
 from uuid import UUID
 
+import requests
 from community_base.jobs import dispatch_after_commit
 from community_base.jobs.models import JobIntent
 from community_base.kernel.conf import get
-from community_base.mail.relay_contacts import RelayContactsClient
+from community_base.mail.relay_contacts import RelayContactsClient, RelayContactsError
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
@@ -119,8 +120,6 @@ def relay_opt_out_reason(email: str) -> str | None:
     the unsubscribe flags is treated as unknown (retryable), never as "no".
     """
 
-    from community_base.mail.relay_contacts import RelayContactsError
-
     client = newsletter_contacts_client()
     document = client._request(
         "GET",
@@ -128,6 +127,10 @@ def relay_opt_out_reason(email: str) -> str | None:
         expected={200},
         params={"email": email.strip().lower(), "audience": RELAY_AUDIENCE, "client": RELAY_CLIENT},
     )
+    return _opt_out_reason(document)
+
+
+def _opt_out_reason(document: dict) -> str | None:
     flags = {key: document.get(key) for key in ("audience_unsubscribed", "client_unsubscribed")}
     reasons = document.get("suppression_reasons")
     if (
@@ -147,6 +150,81 @@ def relay_opt_out_reason(email: str) -> str | None:
     if "complaint" in reasons:
         return "complaint"
     return None
+
+
+class _BatchRateLimited(RelayContactsError):
+    def __init__(self, retry_after: str):
+        super().__init__("relay_batch_rate_limited", retryable=True, status=429)
+        # Relay documents Retry-After in seconds for this endpoint.
+        self.retry_after = (
+            int(retry_after) if retry_after.isascii() and retry_after.isdecimal() else 0
+        )
+
+
+def relay_batch_opt_out_reasons(emails: list[str]) -> list[str | None]:
+    """Read an ordered batch of normalized addresses under the newsletter key."""
+
+    client = newsletter_contacts_client()
+    try:
+        response = client.transport.request(
+            "POST",
+            f"{client.base_url}/api/contacts/preferences/batch",
+            headers={"Authorization": f"Bearer {client.api_key}", "Accept": "application/json"},
+            json={
+                "audience": RELAY_AUDIENCE,
+                "client": RELAY_CLIENT,
+                "emails": emails,
+                "category_tags": ["newsletter"],
+            },
+            timeout=client.timeout_seconds,
+            allow_redirects=False,
+        )
+    except requests.RequestException:
+        # This POST is read-only and can be retried after a transport failure.
+        raise RelayContactsError("relay_batch_unavailable", retryable=True) from None
+    try:
+        status = response.status_code
+        if status == 429:
+            raise _BatchRateLimited(response.headers.get("Retry-After", ""))
+        if status != 200:
+            raise RelayContactsError(
+                "relay_batch_http_error", status=status, retryable=status >= 500
+            )
+        try:
+            document = response.json()
+        except ValueError:
+            raise RelayContactsError("relay_batch_state_unknown") from None
+    finally:
+        response.close()
+
+    results = document.get("results") if isinstance(document, dict) else None
+    if not isinstance(results, list) or len(results) != len(emails):
+        raise RelayContactsError("relay_batch_state_unknown")
+    reasons = []
+    for email, row in zip(emails, results, strict=True):
+        if (
+            not isinstance(row, dict)
+            or row.get("email") != email.casefold()
+            or row.get("audience") != RELAY_AUDIENCE
+            or row.get("client") != RELAY_CLIENT
+        ):
+            raise RelayContactsError("relay_batch_state_unknown")
+        categories = row.get("categories")
+        if (
+            not isinstance(categories, list)
+            or len(categories) != 1
+            or not isinstance(categories[0], dict)
+            or categories[0].get("tag") != "newsletter"
+            or not isinstance(categories[0].get("enabled"), bool)
+        ):
+            raise RelayContactsError("relay_batch_state_unknown")
+        reason = _opt_out_reason(row)
+        if reason is None and row.get("suppressed") is not False:
+            raise RelayContactsError("relay_batch_state_unknown")
+        reasons.append(
+            reason or (None if categories[0]["enabled"] else "newsletter_category_opt_out")
+        )
+    return reasons
 
 
 def push_consent_unless_opted_out(email: str, tags: list[str]) -> str:
