@@ -187,6 +187,27 @@ def _warm_worker() -> None:
                     records=catalogue.podcasts(),
                     current_slug=str(podcasts[0].get("slug") or ""),
                 )
+                # Long-tail detail pages miss one per distinct episode after
+                # every rolling restart (each worker holds stamp-cached
+                # per-slug entries: detail parse lru512, related-match
+                # ranking lru512).  The 60m p95 stays >300ms on 6-8 such
+                # cold singletons while warm 5m buckets pass <300ms, so
+                # pre-build every slug at boot: identical values, no DB
+                # reads on warm hits.  Per-episode failures never abort
+                # the worker boot (empty/migrating DB stays servable).
+                for record in podcasts:
+                    try:
+                        wiki_content.episode_graph(record)
+                    except Exception:
+                        pass
+                    try:
+                        wiki_content.related_episode_matches(record)
+                    except Exception:
+                        pass
+                    try:
+                        podcast_content.detail_episode(record)
+                    except Exception:
+                        pass
             wiki_content.topic_episode_weights("/wiki/_warmup")
             topic_reading.articles_citing("/wiki/_warmup")
             event_content.event_groups()
