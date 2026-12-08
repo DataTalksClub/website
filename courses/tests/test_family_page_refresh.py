@@ -23,9 +23,12 @@ from django.test import SimpleTestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 
 from core import page_cache, public_page_refresh
+from core.db_router import _is_write_sql
 from core.page_cache import PAGE_CACHE_TABLE, invalidate_anonymous_page_cache
+from courses.models import RegistrationCampaign
 from courses.tests import test_signed_in_shared_cache_family as shared_family_tests
 from courses.views.family_primary_action import REGISTER, REGISTERED
+from courses.views.registration_panel import SESSION_FLASH
 
 _FAMILY_BUILD_TABLES = ("courses_project", "courses_sharedmodule", "courses_projectsubmission")
 
@@ -147,6 +150,53 @@ class FamilyPageRefreshTests(shared_family_tests.SignedInFamilySharedCacheTests)
             if 'FROM "courses_courseregistration"' in query["sql"] and "COUNT(" not in query["sql"]
         ]
         self.assertEqual(len(reads), 1, reads)
+
+    def _writes_on_warm_get(self, user, before=None) -> list[str]:
+        self.client.force_login(user)
+        self.assertEqual(self.client.get(self.path).status_code, 200)
+        if before is not None:
+            before()
+        with CaptureQueriesContext(connection) as queries:
+            self.assertEqual(self.client.get(self.path).status_code, 200)
+        # Test settings keep the shared tier in a database table; on prod it
+        # is Redis, so its statements are not database writes.
+        return [
+            query["sql"]
+            for query in queries
+            if PAGE_CACHE_TABLE not in query["sql"] and _is_write_sql(query["sql"])
+        ]
+
+    def test_warm_signed_in_get_writes_nothing(self) -> None:
+        """A plain signed-in visit sends no write, so no primary round trip.
+
+        Any write on a GET moves the request's response-time work to the
+        primary (the statement plus the read-your-own-writes WAL position,
+        prod ``dbp_n=2``).
+        """
+
+        for user in (self.learner, self.visitor):
+            with self.subTest(user=user.username):
+                self.assertEqual(self._writes_on_warm_get(user), [])
+
+    def test_only_a_pending_registration_flash_writes_the_session(self) -> None:
+        """The redirect after a registration POST consumes its flash: one session save.
+
+        This is the remaining ``dbp_n=2`` on signed-in family GETs on prod
+        (one per registration POST), and it is the visitor's own write.
+        """
+
+        campaign = RegistrationCampaign.objects.get(slug="shared-family")
+
+        def leave_a_flash() -> None:
+            session = self.client.session
+            session[SESSION_FLASH] = {str(campaign.pk): "registered"}
+            session.save()
+
+        writes = self._writes_on_warm_get(self.visitor, before=leave_a_flash)
+        self.assertEqual(len(writes), 1, writes)
+        self.assertIn('"django_session"', writes[0])
+        self.assertNotIn(str(campaign.pk), self.client.session.get(SESSION_FLASH, {}))
+        self.assertEqual(self._writes_on_warm_get(self.visitor), [])
 
 
 class RefresherBootTests(SimpleTestCase):
