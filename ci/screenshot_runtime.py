@@ -170,6 +170,9 @@ def _run_server(
                 "runserver",
                 f"{host}:{port}",
                 "--noreload",
+                # Test settings disable DEBUG and WhiteNoise. The loopback server
+                # needs Django's staticfiles handler to serve the actual page assets.
+                "--insecure",
             ],
             cwd=repository,
             env=dict(environment),

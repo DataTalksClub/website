@@ -19,7 +19,7 @@ from django.test import SimpleTestCase, TestCase
 
 from content.models import SyncedDocument
 from courses.models import Testimonial
-from test_support.django_runner import IsolatedSQLiteCreation
+from test_support.django_runner import TEMPLATE_CACHE_ENV, IsolatedSQLiteCreation
 
 
 class ReferenceDataLoadOrderTests(SimpleTestCase):
@@ -38,6 +38,7 @@ class ReferenceDataLoadOrderTests(SimpleTestCase):
             return {}
 
         with (
+            patch.dict("os.environ", {TEMPLATE_CACHE_ENV: ""}),
             patch.object(DatabaseCreation, "create_test_db", side_effect=create),
             patch("test_support.django_runner.load_reviewed_reference_data", side_effect=load),
         ):

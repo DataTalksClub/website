@@ -2,6 +2,7 @@ from allauth.account import forms as allauth_forms
 from django import forms
 from django.conf import settings
 
+from accounts.development_owner import is_exact_development_owner
 from accounts.models import User
 from accounts.services.timezones import build_timezone_options, is_valid_timezone
 from core.countries import country_combobox_widget, ordered_countries, region_for_country
@@ -57,8 +58,6 @@ class SiteLoginForm(allauth_forms.LoginForm):
     """
 
     def _login_with_password(self, request, redirect_url, credentials):
-        from accounts.views.login import is_exact_development_owner
-
         if settings.DEVELOPMENT_OWNER_LOGIN_ENABLED and is_exact_development_owner(
             self._login.user
         ):

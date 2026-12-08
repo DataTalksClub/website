@@ -13,6 +13,7 @@ from django.utils import timezone
 
 from accounts.identity_values import normalize_account_email
 from accounts.models import User
+from accounts.studio_authorization import has_explicit_permission
 from accounts.studio_roles import (
     MANAGE_API_CREDENTIALS,
     SITE_NAVIGATION_READ,
@@ -36,6 +37,20 @@ DEVELOPMENT_OWNER_USERNAME = "development-owner"
 DEVELOPMENT_OWNER_PRINCIPAL = "human:development-owner"
 DEVELOPMENT_AUTOMATION_NAME = "Development automation"
 DEVELOPMENT_AUTOMATION_PRINCIPAL = "service:development-automation"
+
+
+def is_exact_development_owner(user: User) -> bool:
+    return (
+        user.is_active
+        and user.is_staff
+        and APIPrincipal.objects.filter(
+            user=user,
+            kind=APIPrincipal.Kind.HUMAN,
+            identity_snapshot=DEVELOPMENT_OWNER_PRINCIPAL,
+            is_active=True,
+        ).exists()
+        and has_explicit_permission(user, MANAGE_API_CREDENTIALS)
+    )
 
 
 class DevelopmentOwnerBootstrapDenied(RuntimeError):
