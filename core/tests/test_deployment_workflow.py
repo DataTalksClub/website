@@ -236,7 +236,7 @@ HISTORICAL_WORKFLOW_SHA256 = "d6730d36c41866adcfd933ef733132e26ea67d292ddd0334ca
 # The newsletter reconcile and sync-health modules join strict mypy
 # (configuration only, no dependency change).
 # Intake beb93767 adds the resvg-py 0.3.2 runtime dependency (in-app social cards).
-STUDIO_COURSES_PYPROJECT_SHA256 = "1f701c8a274934b8e6b444e3925e30adb240705a8f9180e003e3fb7784f8e683"
+STUDIO_COURSES_PYPROJECT_SHA256 = "e26c0dc581e0d9b3eabdbe6411a388b4d2c34eb1b95348d3f70fcd7e609c304e"
 # Issue #456's cb v0.5.28 pin bump moved the lock one advisory step
 # (urllib3 2.7.0 -> 2.8.0). Issue #462's v0.5.29 pin bump changes only the
 # community-base entry (tag and commit 22d5fcd0); the reviewed remediation
