@@ -180,7 +180,25 @@ class ResilientRemoteTestResult(RemoteTestResult):
     aborts every remaining test and prints no assertion.  Replacing the triple
     with formatted text first means the run reports the failing test and its
     traceback and carries on to the next one.
+
+    Also clears process-local read caches before and after every test inside
+    each parallel worker process (the main-process ``CacheClearingResult``
+    never runs inside forked workers).
     """
+
+    def startTest(self, test: Any) -> None:
+        from test_support.cache_clearing import clear_all_read_caches
+
+        clear_all_read_caches()
+        super().startTest(test)
+
+    def stopTest(self, test: Any) -> None:
+        from test_support.cache_clearing import clear_all_read_caches
+
+        try:
+            super().stopTest(test)
+        finally:
+            clear_all_read_caches()
 
     def addError(self, test: Any, err: ExcInfo) -> None:
         super().addError(test, picklable_exc_info(test, err))
