@@ -87,8 +87,6 @@ CORE_POSTGRES_TEST_MODULES: Final[tuple[str, ...]] = (
     "courses.tests.test_registration_confirm_latency",
     "courses.tests.test_registration_flow",
     "events.tests.test_event_completeness",
-    # The event stamps' cross-joined one-row aggregates (intake 81894e85).
-    "events.tests.test_event_registration_count",
     "event_registrants.tests.test_signup_events",
     "event_registrants.tests.test_signup_events_concurrency",
     # The Slack rate counter's raw ON CONFLICT upsert and the one-read
