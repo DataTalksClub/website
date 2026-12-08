@@ -128,6 +128,20 @@ _RELEASE_HTML_PREFIXES = (
 #: asset sources.  Mail templates never reach a page.
 _RELEASE_HTML_SEGMENTS = frozenset({"static", "templates", "templatetags"})
 _RELEASE_IGNORED_PREFIXES = ("email_templates/", "playwright_tests/", "e2e/", "tests_ci/")
+#: Templates rendered only on private surfaces (studio, admin theme, surveys,
+#: Slack access, management API, mail) that no public template includes.
+#: Their pages live in the CloudFront private partition and are never cached,
+#: so a change there needs no refresh.  Their static files still count: a
+#: changed hashed name is checked wherever it lives.
+_PRIVATE_TEMPLATE_PREFIXES = (
+    "slack_access/templates/",
+    "studio_courses/templates/",
+    "surveys/templates/",
+    "templates/email/",
+    "templates/management_api/",
+    "templates/studio/",
+    "templates/unfold/",
+)
 
 
 def _is_test_path(parts: Sequence[str]) -> bool:
@@ -143,7 +157,7 @@ def _is_test_path(parts: Sequence[str]) -> bool:
 def release_file_changes_html(path: str) -> bool:
     """Whether a changed source file can change anonymous HTML or hashed asset names."""
 
-    if path.startswith(_RELEASE_IGNORED_PREFIXES):
+    if path.startswith(_RELEASE_IGNORED_PREFIXES) or path.startswith(_PRIVATE_TEMPLATE_PREFIXES):
         return False
     parts = PurePosixPath(path).parts
     if not parts or _is_test_path(parts):
