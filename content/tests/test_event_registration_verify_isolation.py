@@ -22,6 +22,10 @@ from core import page_cache
 from core.page_cache import PAGE_CACHE_TABLE, reset_page_cache_state
 
 VERIFY_PATH = "/events/registration/verify"
+#: Confirm path with its after-commit callbacks (was 25).  Twelve are the
+#: request's own; the last five store the page cache's "counts changed" mark,
+#: which this harness keeps in a database table and production in Redis.
+BUDGET = 17
 
 
 def _relay() -> Any:
@@ -99,7 +103,13 @@ class EventRegistrationVerifyIsolationTests(EventRegisterPostQueryBudgetTests):
             warm.get(VERIFY_PATH, {"token": self._pending_token(warm, "warm@example.com")})
             client = Client()
             token = self._pending_token(client, "reader@example.com")
-            with CaptureQueriesContext(connection) as confirm:
+            # The after-commit callbacks run inside the count: the request
+            # pays for them too (the old after-commit newsletter job did not
+            # show here).
+            with (
+                CaptureQueriesContext(connection) as confirm,
+                self.captureOnCommitCallbacks(execute=True),
+            ):
                 response = client.get(VERIFY_PATH, {"token": token})
             with CaptureQueriesContext(connection) as replay:
                 client.get(VERIFY_PATH, {"token": token})
@@ -110,7 +120,47 @@ class EventRegistrationVerifyIsolationTests(EventRegisterPostQueryBudgetTests):
             event=self.event, normalized_email="reader@example.com"
         )
         self.assertEqual(registration.status, EventRegistration.Status.CONFIRMED)
-        # Was 16 / 8: the event, its series and the account now arrive with the
-        # locked seat read, and the redirect reuses the loaded event.
-        self.assertLessEqual(len(confirm), 14, [q["sql"][:120] for q in confirm.captured_queries])
+        # Was 16 / 8, then 14 / 7: the event, its series and the account
+        # arrive with the locked seat read, the redirect reuses the loaded
+        # event, and one durable intent replaces the mail outbox rows and the
+        # after-commit newsletter job (the worker writes those).
+        self.assertLessEqual(
+            len(confirm), BUDGET, [q["sql"][:120] for q in confirm.captured_queries]
+        )
         self.assertLessEqual(len(replay), 7, [q["sql"][:120] for q in replay.captured_queries])
+
+    def test_confirmation_job_queues_the_mail_and_consent_once(self) -> None:
+        from community_base.events.models import EventRegistration
+        from community_base.jobs.models import JobIntent
+        from community_base.mail.models import EmailDelivery
+
+        from event_registrants.newsletter_contacts import HANDLER as CONSENT_HANDLER
+        from event_registrants.registrant_mail import (
+            CONFIRMED_HANDLER,
+            CONFIRMED_PURPOSE,
+            send_registration_confirmed_followups,
+        )
+
+        client = Client()
+        token = self._pending_token(client, "reader@example.com")
+        with self.captureOnCommitCallbacks(execute=True):
+            response = client.get(VERIFY_PATH, {"token": token})
+        with self.captureOnCommitCallbacks(execute=True):
+            client.get(VERIFY_PATH, {"token": token})  # replay
+
+        self.assertEqual(response.status_code, 302)
+        registration = EventRegistration.objects.get(
+            event=self.event, normalized_email="reader@example.com"
+        )
+        self.assertEqual(registration.status, EventRegistration.Status.CONFIRMED)
+        self.assertEqual(JobIntent.objects.filter(handler=CONFIRMED_HANDLER).count(), 1)
+        deliveries = EmailDelivery.objects.filter(purpose=CONFIRMED_PURPOSE)
+        self.assertEqual(deliveries.count(), 1)
+        self.assertEqual(deliveries.get().recipient_email, "reader@example.com")
+        self.assertEqual(JobIntent.objects.filter(handler=CONSENT_HANDLER).count(), 1)
+        # A job for an older version (cancelled or re-registered since) sends nothing.
+        self.assertEqual(
+            send_registration_confirmed_followups(str(registration.pk), registration.version + 1),
+            "registration_changed",
+        )
+        self.assertEqual(deliveries.count(), 1)

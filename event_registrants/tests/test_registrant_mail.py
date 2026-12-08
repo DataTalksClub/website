@@ -83,8 +83,11 @@ class ConfirmationTests(RegistrantMailTestCase):
         self.assertFalse(self.confirmed_mail().exists())
 
         verify_url = verify.context_data["verify_url"]
-        self.client.get(verify_url[verify_url.index("/events/") :])
-        self.client.get(verify_url[verify_url.index("/events/") :])
+        # The click queues one durable job; the worker (sync here) sends the mail.
+        with self.captureOnCommitCallbacks(execute=True):
+            self.client.get(verify_url[verify_url.index("/events/") :])
+        with self.captureOnCommitCallbacks(execute=True):
+            self.client.get(verify_url[verify_url.index("/events/") :])
 
         delivery = self.confirmed_mail().get()
         self.assertEqual(delivery.context_data["join_url"], JOIN_URL)
@@ -245,7 +248,8 @@ class AcademySessionSenderTests(RegistrantMailTestCase):
         verify = EmailDelivery.objects.get(purpose="event-registration-verify")
         self.assert_from_alexey(verify)
         verify_url = verify.context_data["verify_url"]
-        self.client.get(verify_url[verify_url.index("/events/") :])
+        with self.captureOnCommitCallbacks(execute=True):
+            self.client.get(verify_url[verify_url.index("/events/") :])
         self.assert_from_alexey(self.confirmed_mail().get())
 
         moment = self.starts_at - timedelta(minutes=19)

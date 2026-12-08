@@ -6,8 +6,10 @@ Two purposes, both in ``email_templates/``:
     Sent once per seat (per registration version) at the moment the seat
     becomes confirmed through the site: a signed-in visitor's one-click
     registration, or the link in the "confirm your registration" email.  The
-    registration views call :func:`send_registration_confirmed`; nothing else
-    does, so a row written by an import script (Luma, Eventbrite, the Academy
+    signed-in view calls :func:`send_registration_confirmed`; the emailed link
+    queues :func:`queue_registration_confirmed`, whose durable job
+    ``event_registrants.registration_confirmed`` calls it in the worker.
+    Nothing else does, so a row written by an import script (Luma, Eventbrite, the Academy
     sessions move) never triggers it.
 
 ``event-reminder``
@@ -36,10 +38,12 @@ backend keeps reminding them itself.
 from __future__ import annotations
 
 import contextlib
+import logging
 import re
 from datetime import datetime, timedelta
 from typing import Any
 from urllib.parse import urlencode
+from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from django.conf import settings
@@ -59,10 +63,13 @@ IMPORTED_SOURCES = frozenset({"academy-sessions"})
 DEFAULT_REMINDER_INTERVALS: tuple[str, ...] = ("24h", "20m")
 PLAN_HANDLER = "event_registrants.plan_reminders"
 SEND_HANDLER = "event_registrants.send_reminder"
+CONFIRMED_HANDLER = "event_registrants.registration_confirmed"
 #: The package's own reminder schedule.  It plans fixed 24h/20m reminders for
 #: every event and sends a purpose this site has no template for; the site's
 #: planner above replaces it, so the site drops it from the registry.
 PACKAGE_REMINDER_SCHEDULE = "events.plan_reminders.every_15_minutes"
+
+logger = logging.getLogger(__name__)
 
 _INTERVAL = re.compile(r"^(\d{1,4})([dhm])$")
 _UNITS = {"d": "days", "h": "hours", "m": "minutes"}
@@ -207,6 +214,76 @@ def send_registration_confirmed(registration: Any):
         user=registration.user,
         **mail_sender_kwargs(registration.event),
     )
+
+
+def queue_registration_confirmed(registration: Any) -> None:
+    """Inside the seat's transaction: one durable job does the follow-ups.
+
+    The emailed confirmation link runs on the primary, a network hop away, and
+    every statement shows in its latency (intake 2a3f03c4).  Writing the
+    "you're registered" outbox rows and, after commit, the newsletter-consent
+    job in the request costs about ten round trips; this one intent costs the
+    package's ``get_or_create``.  The worker then queues both exactly as the
+    request did (:func:`send_registration_confirmed_followups`).  The intent
+    commits or rolls back with the seat, and its key makes a replay a no-op.
+    """
+
+    from community_base.events.models import EventRegistration
+    from community_base.jobs.dispatch import dispatch_after_commit
+
+    if registration.status != EventRegistration.Status.CONFIRMED:
+        return
+    registration_id = str(registration.pk)
+    dispatch_after_commit(
+        CONFIRMED_HANDLER,
+        f"{CONFIRMED_HANDLER}:{registration_id}:{registration.version}",
+        {"registration_id": registration_id, "registration_version": registration.version},
+    )
+
+
+def send_registration_confirmed_followups(registration_id: str, version: int) -> str:
+    """The confirmed seat's mail and newsletter consent; return a reason code."""
+
+    from community_base.events.models import EventRegistration
+
+    from event_registrants.newsletter_contacts import queue_event_newsletter_consent
+
+    with transaction.atomic():
+        registration = (
+            EventRegistration.objects.select_related("event", "event__event_series", "user")
+            .filter(pk=registration_id)
+            .first()
+        )
+        if registration is None:
+            return "not_found"
+        if registration.version != version:
+            # Cancelled or re-registered since: that version owns its own mail.
+            return "registration_changed"
+        send_registration_confirmed(registration)
+        queue_event_newsletter_consent(registration)
+    return "queued"
+
+
+def registration_confirmed_job(context: Any, payload: dict) -> None:
+    from community_base.jobs.runner import PermanentJobError, RetryableJobError
+
+    del context
+    registration_id = payload.get("registration_id")
+    version = payload.get("registration_version")
+    try:
+        registration_id = str(UUID(str(registration_id)))
+    except ValueError:
+        raise PermanentJobError("invalid_registration_confirmed_payload") from None
+    if not isinstance(version, int) or isinstance(version, bool):
+        raise PermanentJobError("invalid_registration_confirmed_payload")
+    try:
+        send_registration_confirmed_followups(registration_id, version)
+    except Exception as error:
+        logger.warning(
+            "registration_confirmed_followups_failed",
+            extra={"event_registration_id": registration_id},
+        )
+        raise RetryableJobError("registration_confirmed_followups_failed") from error
 
 
 # --- the reminders ----------------------------------------------------------------
@@ -356,12 +433,13 @@ def send_reminder_job(context: Any, payload: dict) -> None:
 
 
 def register_jobs() -> None:
-    """Register the two handlers and the five-minute schedule (app ready)."""
+    """Register the three handlers and the five-minute schedule (app ready)."""
 
     from community_base.jobs import registry
 
     registry.register_handler(PLAN_HANDLER)(plan_reminders_job)
     registry.register_handler(SEND_HANDLER)(send_reminder_job)
+    registry.register_handler(CONFIRMED_HANDLER)(registration_confirmed_job)
     registry.schedule(
         PLAN_HANDLER, "*/5 * * * *", {}, name="event_registrants.plan_reminders.every_5_minutes"
     )
