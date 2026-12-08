@@ -1334,16 +1334,23 @@ def _operator_config(event: Event) -> EventOperatorConfig:
     return config
 
 
-_REGISTRATION_RULE_FIELDS = ("registration_rule", "referral_campaign", "referral_threshold")
+_REGISTRATION_RULE_FIELDS = (
+    "registration_rule",
+    "referral_campaign",
+    "referral_cohort",
+    "referral_threshold",
+)
 
 
 def _registration_rule_payload(config: EventOperatorConfig | None) -> dict[str, Any]:
     if config is None or config.registration_rule == RegistrationRule.OPEN:
         return {"registration_rule": RegistrationRule.OPEN.value}
     campaign = config.referral_campaign
+    cohort = config.referral_cohort
     return {
         "registration_rule": config.registration_rule,
         "referral_campaign": campaign.slug if campaign is not None else "",
+        "referral_cohort": cohort.slug if cohort is not None else "",
         "referral_threshold": config.referral_threshold,
     }
 
@@ -1353,13 +1360,16 @@ def _apply_registration_rule(event: Event, data: Mapping[str, Any]) -> None:
 
     ``registration_rule="course_referrals"`` needs ``referral_campaign`` (a
     registration campaign slug) and a positive ``referral_threshold``, sent
-    together or already stored; ``"open"`` clears both.  The rule itself lives in
+    together or already stored.  ``referral_cohort`` (a cohort slug) names the
+    edition whose registrations count; it defaults to the edition the campaign
+    promotes when the rule is set, and is stored so the rule never drifts to a
+    later edition.  ``"open"`` clears all three.  The rule itself lives in
     ``events.registration_rules``; this only validates and stores it.
     """
 
     if not any(field in data for field in _REGISTRATION_RULE_FIELDS):
         return
-    from courses.models import RegistrationCampaign
+    from courses.models import Cohort, RegistrationCampaign
 
     config = _operator_config(event)
     rule = str(data.get("registration_rule") or config.registration_rule).strip()
@@ -1371,6 +1381,7 @@ def _apply_registration_rule(event: Event, data: Mapping[str, Any]) -> None:
     if rule == RegistrationRule.OPEN:
         config.registration_rule = RegistrationRule.OPEN
         config.referral_campaign = None
+        config.referral_cohort = None
         config.referral_threshold = None
         config.save(update_fields=[*_REGISTRATION_RULE_FIELDS, "updated_at"])
         return
@@ -1382,6 +1393,16 @@ def _apply_registration_rule(event: Event, data: Mapping[str, Any]) -> None:
             raise EventAdminError(
                 f"Unknown registration campaign {slug!r}.", code="unknown_referral_campaign"
             )
+    cohort = config.referral_cohort
+    if data.get("referral_cohort") is not None:
+        cohort_slug = str(data["referral_cohort"]).strip()
+        cohort = Cohort.objects.filter(slug=cohort_slug).first()
+        if cohort is None:
+            raise EventAdminError(
+                f"Unknown cohort {cohort_slug!r}.", code="unknown_referral_cohort"
+            )
+    elif campaign is not None and (cohort is None or data.get("referral_campaign") is not None):
+        cohort = campaign.current_course
     threshold = config.referral_threshold
     if data.get("referral_threshold") is not None:
         try:
@@ -1393,6 +1414,12 @@ def _apply_registration_rule(event: Event, data: Mapping[str, Any]) -> None:
             "course_referrals needs referral_campaign (a registration campaign slug).",
             code="referral_campaign_required",
         )
+    if cohort is None:
+        raise EventAdminError(
+            "course_referrals needs referral_cohort (a cohort slug): the campaign "
+            "promotes no edition to default to.",
+            code="referral_cohort_required",
+        )
     if not threshold or threshold < 1:
         raise EventAdminError(
             "course_referrals needs a positive referral_threshold.",
@@ -1400,6 +1427,7 @@ def _apply_registration_rule(event: Event, data: Mapping[str, Any]) -> None:
         )
     config.registration_rule = rule
     config.referral_campaign = campaign
+    config.referral_cohort = cohort
     config.referral_threshold = threshold
     config.save(update_fields=[*_REGISTRATION_RULE_FIELDS, "updated_at"])
 

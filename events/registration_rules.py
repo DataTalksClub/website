@@ -4,7 +4,7 @@ An event's rule lives on its site-owned ``EventOperatorConfig``
 (``registration_rule``, ``referral_campaign``, ``referral_threshold``).  The
 ordinary rule lets anyone register.  The referral rule admits a signed-in
 member once ``threshold`` people they invited hold a confirmed registration on
-the rule's course campaign -- the count of
+the rule's course campaign for its cohort -- the count of
 ``courses.services.invite_links.confirmed_invite_counts``, the same number the
 member's "Invite a friend" link shows.  Nothing is stored for it: progress is
 read from the registrations themselves every time.
@@ -36,9 +36,10 @@ __all__ = [
 
 @dataclass(frozen=True, slots=True)
 class ReferralRule:
-    """The referral rule of one event: ``threshold`` confirmed invites to ``campaign``."""
+    """One event's referral rule: ``threshold`` confirmed invites to a campaign's cohort."""
 
     campaign_id: int
+    cohort_id: int
     threshold: int
 
 
@@ -75,10 +76,16 @@ def referral_rule(event: Any) -> ReferralRule | None:
     config = _config(event)
     if config is None or config.registration_rule != RegistrationRule.COURSE_REFERRALS:
         return None
-    if config.referral_campaign_id is None or not config.referral_threshold:
+    if (
+        config.referral_campaign_id is None
+        or config.referral_cohort_id is None
+        or not config.referral_threshold
+    ):
         return None
     return ReferralRule(
-        campaign_id=config.referral_campaign_id, threshold=int(config.referral_threshold)
+        campaign_id=config.referral_campaign_id,
+        cohort_id=config.referral_cohort_id,
+        threshold=int(config.referral_threshold),
     )
 
 
@@ -86,15 +93,15 @@ def is_gated(event: Any) -> bool:
     return referral_rule(event) is not None
 
 
-def _confirmed_referrals(user: Any, campaign: Any) -> tuple[int, Any]:
-    """The member's confirmed invites on ``campaign`` and their inviting registration."""
+def _confirmed_referrals(user: Any, campaign: Any, cohort_id: int) -> tuple[int, Any]:
+    """The member's confirmed invites to ``campaign``'s cohort and their inviting registration."""
 
     from courses.services.invite_links import confirmed_invite_counts, inviter_registration
 
     inviter = inviter_registration(user, campaign)
     if inviter is None:
         return 0, None
-    return confirmed_invite_counts([inviter]).get(inviter.pk, 0), inviter
+    return confirmed_invite_counts([inviter], cohort=cohort_id).get(inviter.pk, 0), inviter
 
 
 def may_register(user: Any, event: Any, *, rule: ReferralRule | None = None) -> bool:
@@ -115,34 +122,33 @@ def may_register(user: Any, event: Any, *, rule: ReferralRule | None = None) -> 
     campaign = RegistrationCampaign.objects.filter(pk=rule.campaign_id).first()
     if campaign is None:
         return False
-    confirmed, _inviter = _confirmed_referrals(user, campaign)
+    confirmed, _inviter = _confirmed_referrals(user, campaign, rule.cohort_id)
     return confirmed >= rule.threshold
 
 
 def rule_prompt(rule: ReferralRule, user: Any) -> RulePrompt | None:
     """The card's rule text, and for a signed-in member their verified progress."""
 
-    from courses.models import RegistrationCampaign
+    from courses.models import Cohort, RegistrationCampaign
     from courses.services.invite_links import invite_link_for_campaign
 
-    campaign = (
-        RegistrationCampaign.objects.select_related("current_course__course")
-        .filter(pk=rule.campaign_id)
-        .first()
-    )
-    if campaign is None:
+    campaign = RegistrationCampaign.objects.filter(pk=rule.campaign_id).first()
+    cohort = Cohort.objects.select_related("course").filter(pk=rule.cohort_id).first()
+    if campaign is None or cohort is None:
         return None
-    cohort = campaign.current_course
-    family = cohort.course if cohort is not None else None
-    course_title = cohort.title if cohort is not None else campaign.title
-    course_url = (
-        reverse("course_family", kwargs={"course_slug": family.slug}) if family is not None else ""
-    )
+    course_title = cohort.title
+    course_url = reverse("course_family", kwargs={"course_slug": cohort.course.slug})
     prompt = RulePrompt(threshold=rule.threshold, course_title=course_title, course_url=course_url)
     if not getattr(user, "is_authenticated", False) or not (user.email or "").strip():
         return prompt
-    confirmed, inviter = _confirmed_referrals(user, campaign)
-    invite_link = invite_link_for_campaign(user, campaign) if inviter is not None else None
+    confirmed, inviter = _confirmed_referrals(user, campaign, rule.cohort_id)
+    # The link attributes to the edition the campaign promotes now; it is
+    # offered only while that is the rule's cohort, so its count is this one.
+    invite_link = (
+        invite_link_for_campaign(user, campaign)
+        if inviter is not None and campaign.current_course_id == rule.cohort_id
+        else None
+    )
     return RulePrompt(
         threshold=rule.threshold,
         course_title=course_title,

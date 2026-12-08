@@ -322,8 +322,9 @@ class EventOperatorConfig(models.Model):
     banner_updated_at = models.DateTimeField(null=True, blank=True)
     #: Who may register (``events.registration_rules``).  ``open`` is ordinary
     #: registration.  ``course_referrals`` admits a signed-in member once
-    #: ``referral_threshold`` people they invited have a confirmed registration
-    #: on ``referral_campaign``; such an event registers first-party only.
+    #: ``referral_threshold`` people they invited have a confirmed registration on
+    #: ``referral_campaign`` for the ``referral_cohort`` edition (a campaign spans
+    #: editions); such an event registers first-party only.
     registration_rule = models.CharField(
         max_length=32,
         choices=RegistrationRule.choices,
@@ -332,6 +333,13 @@ class EventOperatorConfig(models.Model):
     )
     referral_campaign = models.ForeignKey(
         "courses.RegistrationCampaign",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    referral_cohort = models.ForeignKey(
+        "courses.Cohort",
         on_delete=models.PROTECT,
         null=True,
         blank=True,
@@ -348,9 +356,10 @@ class EventOperatorConfig(models.Model):
                 | Q(
                     registration_rule="course_referrals",
                     referral_campaign__isnull=False,
+                    referral_cohort__isnull=False,
                     referral_threshold__gte=1,
                 ),
-                name="event_operator_config_registration_rule_complete",
+                name="event_operator_config_referral_rule_complete",
             ),
         ]
         permissions = [

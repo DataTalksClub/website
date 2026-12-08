@@ -329,14 +329,18 @@ def attribute_invite_referrer(request, registration: CourseRegistration) -> bool
     return True
 
 
-def confirmed_invite_counts(inviters: Iterable[CourseRegistration]) -> dict[int, int]:
+def confirmed_invite_counts(
+    inviters: Iterable[CourseRegistration], *, cohort: Cohort | int | None = None
+) -> dict[int, int]:
     """Confirmed invitees per inviter registration id: the one count of an invite.
 
     A registration counts toward the inviter whose registration it is
     ``referred_by`` when it is on the inviter's *own* campaign (a cross-sell
-    points at another campaign's row), its email is confirmed, it is not
-    rejected, it did not arrive as a cross-sell, and it is not the inviter by
-    account or address.  Distinct addresses, so one person never counts twice.
+    points at another campaign's row) for the edition ``cohort`` -- by default
+    the edition the campaign promotes now, since one campaign spans editions --
+    its email is confirmed, it is not rejected, it did not arrive as a
+    cross-sell, and it is not the inviter by account or address.  Distinct
+    addresses, so one person never counts twice.
     An inviter with none is absent.  The invite link's "registered with it so
     far" and the event registration rule (``events.registration_rules``) both
     read this, so they always agree.
@@ -351,6 +355,7 @@ def confirmed_invite_counts(inviters: Iterable[CourseRegistration]) -> dict[int,
             campaign=F("referred_by__campaign"),
             email_confirmed=True,
         )
+        .filter(Q(course=cohort) if cohort is not None else Q(course=F("campaign__current_course")))
         .exclude(status=CourseRegistration.Status.REJECTED)
         .exclude(source__startswith="xsell")
         .exclude(email_normalized=F("referred_by__email_normalized"))

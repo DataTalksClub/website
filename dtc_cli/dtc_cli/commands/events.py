@@ -225,6 +225,14 @@ def _apply_common_flags(func: Any) -> Any:
             help="Registration campaign slug whose confirmed invites count (course_referrals).",
         ),
         click.option(
+            "--referral-cohort",
+            default=None,
+            help=(
+                "Cohort slug whose registrations count (course_referrals; default: the "
+                "edition the campaign promotes when the rule is set)."
+            ),
+        ),
+        click.option(
             "--referral-threshold",
             type=click.IntRange(min=1),
             default=None,
@@ -275,6 +283,7 @@ def _build_event_payload(kwargs: dict[str, Any], *, is_create: bool) -> dict[str
         "cohort_qna_host": "cohort_qna_host",
         "registration_rule": "registration_rule",
         "referral_campaign": "referral_campaign",
+        "referral_cohort": "referral_cohort",
         "referral_threshold": "referral_threshold",
         "publish": "publish",
     }

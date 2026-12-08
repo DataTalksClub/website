@@ -78,6 +78,7 @@ class ReferralGateBase(TestCase):
             event=self.event,
             registration_rule=RegistrationRule.COURSE_REFERRALS,
             referral_campaign=self.campaign,
+            referral_cohort=self.cohort,
             referral_threshold=3,
         )
         self.page = f"/events/{self.event.public_id}/{self.event.slug}"
@@ -123,6 +124,16 @@ class ConfirmedInviteCountTests(ReferralGateBase):
         self.invite(1)
         self.assertEqual(self.count(), 3)
 
+    def test_only_the_rules_cohort_counts(self) -> None:
+        # One campaign spans editions: an invite to last year's cohort is not this one's.
+        last_year = Cohort.objects.create(slug="de-zoomcamp-2026", title="DE Zoomcamp 2026")
+        CourseRegistration.objects.filter(pk__in=[row.pk for row in self.invite(2)]).update(
+            course=last_year
+        )
+        self.assertEqual(self.count(), 0)
+        self.invite(1)
+        self.assertEqual(self.count(), 1)
+
     def test_self_referrals_never_count(self) -> None:
         _registration(
             self.campaign, "second-address@example.com", user=self.learner, referred_by=self.inviter
@@ -162,6 +173,7 @@ class MayRegisterTests(ReferralGateBase):
     def test_an_open_event_lets_anyone_register(self) -> None:
         self.config.registration_rule = RegistrationRule.OPEN
         self.config.referral_campaign = None
+        self.config.referral_cohort = None
         self.config.referral_threshold = None
         self.config.save()
         self.event.refresh_from_db()
@@ -309,6 +321,7 @@ class GatedDetailPageTests(ReferralGateBase):
     def test_an_ordinary_event_is_unchanged(self) -> None:
         self.config.registration_rule = RegistrationRule.OPEN
         self.config.referral_campaign = None
+        self.config.referral_cohort = None
         self.config.referral_threshold = None
         self.config.save()
         body = self.get()
@@ -329,6 +342,7 @@ class OtherEntryPointTests(ReferralGateBase):
         self.assertFalse(event_accepts_signup_seat(self.event, self.learner))
         self.config.registration_rule = RegistrationRule.OPEN
         self.config.referral_campaign = None
+        self.config.referral_cohort = None
         self.config.referral_threshold = None
         self.config.save()
         self.event = Event.objects.get(pk=self.event.pk)
@@ -337,6 +351,7 @@ class OtherEntryPointTests(ReferralGateBase):
     def test_staff_set_and_clear_the_rule_through_the_admin_service(self) -> None:
         self.config.registration_rule = RegistrationRule.OPEN
         self.config.referral_campaign = None
+        self.config.referral_cohort = None
         self.config.referral_threshold = None
         self.config.save()
         create_speaker({"short": "test-speaker", "name": "Test Speaker"})
@@ -353,6 +368,8 @@ class OtherEntryPointTests(ReferralGateBase):
         )["event"]
         self.assertEqual(result["registration_rule"], "course_referrals")
         self.assertEqual(result["referral_campaign"], "de-zoomcamp-2027")
+        # The cohort defaults to the edition the campaign promotes, and is stored.
+        self.assertEqual(result["referral_cohort"], "de-zoomcamp-2027")
         self.assertEqual(result["referral_threshold"], 3)
         result = update_event({"registration_rule": "open"}, event_id=self.event.public_id)["event"]
         self.assertEqual(result["registration_rule"], "open")
@@ -364,6 +381,7 @@ class OtherEntryPointTests(ReferralGateBase):
             ({"registration_rule": "invite_only"}, "invalid_registration_rule"),
             ({"referral_threshold": 0}, "referral_threshold_required"),
             ({"referral_campaign": "nope"}, "unknown_referral_campaign"),
+            ({"referral_cohort": "nope"}, "unknown_referral_cohort"),
         ):
             with self.subTest(code=code), self.assertRaises(EventAdminError) as caught:
                 update_event(payload, event_id=self.event.public_id)

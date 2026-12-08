@@ -76,7 +76,11 @@ def _referral_rule_record(event: Event) -> dict[str, int] | None:
     rule = referral_rule(event)
     if rule is None:
         return None
-    return {"campaign_id": rule.campaign_id, "threshold": rule.threshold}
+    return {
+        "campaign_id": rule.campaign_id,
+        "cohort_id": rule.cohort_id,
+        "threshold": rule.threshold,
+    }
 
 
 def series_entry(event: Event) -> dict[str, Any] | None:
@@ -136,7 +140,7 @@ def _record(event: Event, *, registration_count: int = 0) -> dict[str, Any]:
         "sponsor_sharing_enabled": bool(config is not None and config.sponsor_sharing_enabled),
         "sponsor_name": config.sponsor_name if config is not None else "",
         # The referral registration rule (``events.registration_rules``):
-        # ``{"campaign_id", "threshold"}`` or ``None`` when anyone may register.
+        # ``{"campaign_id", "cohort_id", "threshold"}``, or ``None`` when anyone may register.
         "referral_rule": _referral_rule_record(event),
         # A sponsored event's directory sponsors: name, logo URL, link.
         "sponsors": sponsor_entries(event),

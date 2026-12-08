@@ -70,6 +70,7 @@ def _gated_event() -> str:
     EventOperatorConfig.objects.filter(event=event).update(
         registration_rule=RegistrationRule.COURSE_REFERRALS,
         referral_campaign=campaign,
+        referral_cohort=cohort,
         referral_threshold=3,
     )
     for name, invites in (("two", 2), ("three", 3)):
