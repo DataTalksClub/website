@@ -276,7 +276,7 @@ class DocsSearchTests(TestCase):
         response = self.client.get(DOCS_ROOT_PATH)
 
         self.assertContains(response, 'class="field-label" for="docs-query"')
-        self.assertContains(response, 'placeholder="e.g. certificate, GCP credits"')
+        self.assertContains(response, 'placeholder="e.g. GCP credits"')
         self.assertNotContains(response, '<label class="sr-only" for="docs-query">')
 
 

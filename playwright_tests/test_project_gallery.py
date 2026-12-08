@@ -71,6 +71,34 @@ def _set_theme(page: Page, theme: str) -> None:
     expect(page.locator("body.dark-mode")).to_have_count(int(theme == "dark"))
 
 
+def test_family_project_gallery_shows_full_selected_filter_labels(
+    page: Page, live_server, project_gallery_data
+) -> None:
+    family, _, _ = project_gallery_data
+    family.title = "Data Engineering Zoomcamp"
+    family.save(update_fields=["title"])
+    page.set_viewport_size({"width": 1366, "height": 900})
+    path = reverse("family_projects", args=[family.slug])
+    response = page.goto(f"{live_server.url}{path}?sort=recent")
+    assert response is not None and response.status == 200
+    course = page.get_by_label("Course", exact=True)
+    expect(course).to_have_value(family.slug)
+    expect(page.get_by_label("Sort by", exact=True)).to_have_value("recent")
+    page.evaluate("document.fonts.ready")
+    for select in page.locator(".gallery-filter-bar select").all():
+        assert select.evaluate(
+            """select => {
+              const style = getComputedStyle(select);
+              const canvas = document.createElement('canvas').getContext('2d');
+              canvas.font = style.font;
+              const textWidth = canvas.measureText(select.selectedOptions[0].text).width;
+              const textRoom = select.clientWidth
+                - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+              return textWidth <= textRoom;
+            }"""
+        ), select.input_value()
+
+
 @pytest.mark.parametrize("width", [1440, 768, 390, 320])
 def test_project_gallery_dependency_table_and_statuses_in_both_themes(
     page: Page, live_server, project_gallery_data, width: int

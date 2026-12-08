@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from community_base.knowledge_base.models import KnowledgeBasePage
 from playwright.sync_api import Browser, Page, expect
 
 from content.docs_presentation import (
@@ -273,6 +274,30 @@ def test_docs_alias_remains_one_hop(page: Page, live_server) -> None:
     alias = page.request.get(f"{live_server.url}/docs?source=test", max_redirects=0)
     assert alias.status == 301
     assert alias.headers["location"] == "/docs/?source=test"
+
+
+@pytest.mark.parametrize("width", (320, 360))
+def test_long_breadcrumbs_keep_mobile_docs_search_in_the_header(
+    page: Page, live_server, width: int
+) -> None:
+    guide = KnowledgeBasePage.objects.get(public_path="/docs/courses/ml-zoomcamp/")
+    guide.title = "An extensive guide to the Machine Learning Engineering Zoomcamp"
+    guide.save(update_fields=["title", "updated_at"])
+    page.set_viewport_size({"width": width, "height": 800})
+    response = page.goto(f"{live_server.url}/docs/courses/ml-zoomcamp/curriculum/")
+    assert response is not None and response.status == 200
+    header = page.locator(".docs-detail-header")
+    expect(header.get_by_role("link", name=guide.title)).to_have_count(1)
+    search = header.get_by_role("button", name="Search")
+    expect(search).to_be_in_viewport(ratio=1)
+    assert header.locator(".breadcrumbs").evaluate(
+        """trail => {
+          const list = trail.querySelector('ol');
+          return getComputedStyle(list).flexWrap === 'nowrap'
+            && list.scrollWidth === list.clientWidth;
+        }"""
+    )
+    _assert_no_page_overflow(page)
 
 
 def test_docs_cards_use_whole_surface_interactions_and_reduced_motion(

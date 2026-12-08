@@ -77,6 +77,16 @@
       .collection-empty {
         padding-block: var(--space-4);
       }
+
+      @media (max-width: 47.99rem) {
+        .academy-guide-index .event-item .archive-title {
+          display: block;
+          -webkit-line-clamp: unset;
+          line-clamp: none;
+          overflow: visible;
+          overflow-wrap: anywhere;
+        }
+      }
     </style>
   </head>
   {% url 'update_timezone_preference' as timezone_update_url %}
@@ -182,7 +192,7 @@
         </section>
       {% endif %}
 
-      <section class="band band-lavender" aria-labelledby="collection-list-heading">
+      <section class="band band-lavender{% if collection == 'academy' %} academy-guide-index{% endif %}" aria-labelledby="collection-list-heading">
         <div class="shell shell-reading">
           <div class="band-head">
             <div>

@@ -6,6 +6,7 @@
 .docs-detail-header {
   display: grid;
   gap: var(--space-3);
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .docs-home-header h1,
@@ -30,12 +31,6 @@
   font-size: 1.15rem;
   line-height: 1.6;
   max-width: var(--measure);
-}
-
-.docs-home-intro > p:last-child a {
-  align-items: center;
-  display: inline-flex;
-  min-height: 2.75rem;
 }
 
 /* --- chapter rhythm: the family landing's and the tour's rule, verbatim.  The

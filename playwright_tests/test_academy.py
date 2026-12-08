@@ -79,6 +79,30 @@ def shot(page: Page, name: str) -> None:
     page.screenshot(path=SCREENSHOTS / f"{name}.png", full_page=True)
 
 
+def test_guide_index_wraps_long_titles_on_mobile(page: Page, live_server) -> None:
+    from academy.tests.content import academy_tree, pages_copy, publish
+
+    pages = pages_copy()
+    title = "A practical guide to moving from software development to AI engineering in Germany"
+    pages["guides-synthetic"][0]["heading"] = title
+    publish(academy_tree(pages=pages))
+    page.set_viewport_size({"width": 360, "height": 800})
+    response = page.goto(f"{live_server.url}/academy/guides/")
+    assert response is not None and response.status == 200
+    heading = page.get_by_role("heading", name=title)
+    expect(heading).to_be_visible()
+    assert heading.evaluate(
+        """heading => {
+          const lineHeight = parseFloat(getComputedStyle(heading).lineHeight);
+          return heading.clientHeight > 2 * lineHeight
+            && heading.scrollHeight === heading.clientHeight;
+        }"""
+    )
+    no_overflow(page)
+    page.set_viewport_size({"width": 1366, "height": 900})
+    expect(heading).to_have_css("-webkit-line-clamp", "2")
+
+
 ACADEMY_PAGES = (
     "/academy/",
     "/academy/agentic-engineering/",

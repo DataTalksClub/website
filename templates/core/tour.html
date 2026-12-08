@@ -27,16 +27,6 @@
          band-head like every other section on the page.  Nothing page-specific
          is left to say about it here. */
 
-  /* --- chapter rhythm: the family landing's rule, opening every section at
-         the same full breakout width -- the page used to alternate a
-         full-width chapter with a narrower subsection hanging under it,
-         which read as an inconsistent width down the page; every section
-         now takes the same treatment. */
-  .tour-chapter {
-    border-top: var(--seam);
-    margin-top: var(--space-section);
-    padding-top: var(--space-section);
-  }
   .tour-chapter .band-head h2 {
     font-size: clamp(1.4rem, 3vw, 1.87rem);
     letter-spacing: -0.02em;
@@ -222,7 +212,7 @@
     homepage's About band also draws.
   {% endcomment %}
   {% if tour_content.stats %}
-    <section class="tour-chapter shell-breakout tour-stats" aria-labelledby="tour-stats-heading">
+    <section class="tour-chapter page-chapter shell-breakout tour-stats" aria-labelledby="tour-stats-heading">
       <div class="band-head">
         <div>
           <h2 id="tour-stats-heading">Who's here</h2>
@@ -237,7 +227,7 @@
   {% endif %}
 
   {% if catalog_courses %}
-    <section class="tour-chapter shell-breakout" aria-labelledby="tour-courses-heading">
+    <section class="tour-chapter page-chapter shell-breakout" aria-labelledby="tour-courses-heading">
       <div class="band-head">
         <div>
           <h2 id="tour-courses-heading">Learn by building</h2>
@@ -284,7 +274,7 @@
     because no single contract is true for every zoomcamp.
   {% endcomment %}
   {% if tour_content.week %}
-    <section class="tour-chapter shell-breakout" aria-labelledby="tour-week-heading">
+    <section class="tour-chapter page-chapter shell-breakout" aria-labelledby="tour-week-heading">
       <div class="band-head">
         <div>
           <h2 id="tour-week-heading">How learning together works</h2>
@@ -315,7 +305,7 @@
     week, and the "More than courses" grid names the events page instead.
   {% endcomment %}
   {% if upcoming_events %}
-    <section class="tour-chapter shell-breakout tour-events" aria-labelledby="tour-events-heading">
+    <section class="tour-chapter page-chapter shell-breakout tour-events" aria-labelledby="tour-events-heading">
       <div class="band-head">
         <div>
           <h2 id="tour-events-heading">Meet every week</h2>
@@ -351,7 +341,7 @@
     instructions.
   {% endcomment %}
   {% if tour_content.community %}
-    <section class="tour-chapter shell-breakout" aria-labelledby="tour-norms-heading">
+    <section class="tour-chapter page-chapter shell-breakout" aria-labelledby="tour-norms-heading">
       <div class="band-head">
         <div>
           <h2 id="tour-norms-heading">What the community is like</h2>
@@ -381,7 +371,7 @@
     rather than falling back to an unattributed claim.
   {% endcomment %}
   {% if tour_stories %}
-    <section class="tour-chapter shell-breakout" aria-labelledby="tour-stories-heading">
+    <section class="tour-chapter page-chapter shell-breakout" aria-labelledby="tour-stories-heading">
       <div class="band-head">
         <div>
           <h2 id="tour-stories-heading">Member stories</h2>
@@ -431,7 +421,7 @@
     draws no stitched fragments and no invented portrait.
   {% endcomment %}
   {% if tour_content.founder_name %}
-    <section class="tour-chapter shell-breakout" aria-labelledby="tour-story-heading">
+    <section class="tour-chapter page-chapter shell-breakout" aria-labelledby="tour-story-heading">
       <div class="band-head">
         <div>
           <h2 id="tour-story-heading">How it started, and why it's free</h2>
@@ -451,7 +441,7 @@
     invented promise.
   {% endcomment %}
   {% if tour_content.channels %}
-    <section class="tour-chapter shell-breakout" aria-labelledby="tour-more-heading">
+    <section class="tour-chapter page-chapter shell-breakout" aria-labelledby="tour-more-heading">
       <div class="band-head">
         <div>
           <h2 id="tour-more-heading">More than courses and events</h2>

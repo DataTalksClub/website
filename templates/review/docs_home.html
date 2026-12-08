@@ -51,7 +51,7 @@
       {% endcomment %}
       {% url 'docs-home' as docs_home_url %}
       {% with page_count=docs_total_pages|stringformat:"s" docs_plural=docs_total_pages|pluralize %}
-        {% include "core/_search_row.html" with action=docs_home_url input_id="docs-query" label="Search "|add:page_count|add:" documentation page"|add:docs_plural label_visible=True placeholder="e.g. certificate, GCP credits" value=docs_query classes="docs-search-block" %}
+        {% include "core/_search_row.html" with action=docs_home_url input_id="docs-query" label="Search "|add:page_count|add:" documentation page"|add:docs_plural label_visible=True placeholder="e.g. GCP credits" value=docs_query classes="docs-search-block" %}
       {% endwith %}
     </div>
     <div class="hero-art">

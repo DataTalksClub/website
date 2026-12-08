@@ -44,8 +44,8 @@
     color: var(--ink);
   }
 
-  /* One filter bar: four selects and the two actions share a row on a
-     desktop, wrap to two columns on a tablet and stack on a phone. Every
+  /* The four selects share a row on a desktop, wrap to two columns on a
+     tablet and stack on a phone. Course names get the widest column. Every
      control is the design system's own .field-input / .cta-compact, so they
      are one height (2.75rem) and the select draws the system chevron. A
      disabled select's hint sits under the whole bar, never inside a field,
@@ -63,7 +63,7 @@
   .gallery-filter-bar {
     display: grid;
     gap: var(--space-3);
-    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1.5fr) minmax(0, 1.2fr);
+    grid-template-columns: minmax(0, 1.75fr) minmax(0, 0.85fr) minmax(0, 1.1fr) minmax(0, 1.25fr);
   }
 
   .gallery-filter-foot {
@@ -80,6 +80,7 @@
 
   .gallery-filter-bar select.field-input {
     overflow: hidden;
+    padding-inline-end: var(--space-6);
     text-overflow: ellipsis;
     white-space: nowrap;
   }

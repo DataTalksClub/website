@@ -142,7 +142,7 @@ class WikiHubTests(TestCase):
         self.assertIn('<label class="sr-only" for="wiki-query">Search the wiki</label>', self.body)
         self.assertIn('data-live-url="/wiki/search.json"', self.body)
         self.assertIn('aria-controls="wiki-search-results"', self.body)
-        self.assertIn('placeholder="Try RAG, dbt or career switch"', self.body)
+        self.assertIn('placeholder="e.g. RAG or dbt"', self.body)
         self.assertNotIn(f"Search {stats.topics} topics", self.body)
         self.assertEqual(stats.topics, len(wiki_reader.wiki_pages()))
         self.assertIn(f"<strong>{stats.topics}</strong> topics", self.body)
