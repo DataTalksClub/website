@@ -13,6 +13,8 @@ Usage (token in a mode-600 file, API reached through the SSH tunnel):
         --source-app wodajblzizrjunwme3ossav3 --pool-size 6 --max-db-connections 10
     python3 -m deploy.pgbouncer.coolify_service point --app wodajblzizrjunwme3ossav3 \\
         --service-host website-pgbouncer-dev            # or --direct to roll back
+    python3 -m deploy.pgbouncer.coolify_service point-read --app wodajblzizrjunwme3ossav3 \\
+        --service-host website-pgbouncer-dev --read-host pg-website   # or --direct
 """
 
 from __future__ import annotations
@@ -267,6 +269,66 @@ def point(args: argparse.Namespace, api: Coolify) -> None:
     )
 
 
+READ_ALIAS_SUFFIX = "_replica"
+HOST_PATTERN = re.compile(r"[a-z0-9.-]+")
+
+
+def point_read(args: argparse.Namespace, api: Coolify) -> None:
+    """Point an app's READ_DATABASE_URL at the PgBouncer read alias, or direct.
+
+    ``--read-host`` (and ``--read-port``) store the standby behind the alias in
+    the PgBouncer service env (``PGB_READ_HOST``/``PGB_READ_PORT``) so a later
+    restart renders the same alias; a running PgBouncer needs the alias line
+    added and a ``RELOAD`` (runbook).  The read URL reuses the credentials of
+    the app's ``DATABASE_URL``: a physical standby has the same role, and the
+    PgBouncer authenticates exactly that user.  ``--direct`` points the app at
+    ``PGB_READ_HOST:PGB_READ_PORT`` itself.  Takes effect on the app's next
+    (rolling) deployment.
+    """
+
+    kind, url = _database_url(api, args.app)
+    parts = urlsplit(url)
+    service = [s for s in api("GET", "/services") if s.get("name") == args.service_host]
+    if not service:
+        raise SystemExit(f"no Coolify service named {args.service_host}")
+    service_uuid = service[0]["uuid"]
+    pgb_env = api.envs("services", service_uuid)
+    if args.read_host:
+        if not HOST_PATTERN.fullmatch(args.read_host):
+            raise SystemExit(f"--read-host must match {HOST_PATTERN.pattern}")
+        pgb_env["PGB_READ_HOST"] = args.read_host
+        pgb_env["PGB_READ_PORT"] = str(args.read_port)
+        api.set_envs(
+            "services",
+            service_uuid,
+            {"PGB_READ_HOST": args.read_host, "PGB_READ_PORT": str(args.read_port)},
+        )
+    if not pgb_env.get("PGB_READ_HOST") or not pgb_env.get("PGB_READ_PORT"):
+        raise SystemExit("PgBouncer service has no PGB_READ_HOST/PGB_READ_PORT; pass --read-host")
+    database = pgb_env["PGB_DB_NAME"]
+    if parts.path.lstrip("/") != database:
+        raise SystemExit("app database differs from the PgBouncer database")
+    if args.direct:
+        host, port, name, mode = pgb_env["PGB_READ_HOST"], pgb_env["PGB_READ_PORT"], database, ""
+    else:
+        host, port = args.service_host, str(LISTEN_PORT)
+        name, mode = database + READ_ALIAS_SUFFIX, "transaction"
+    userinfo = parts.netloc.rsplit("@", 1)[0]
+    new_url = urlunsplit((parts.scheme, f"{userinfo}@{host}:{port}", "/" + name, "", ""))
+    api.set_envs(kind, args.app, {"READ_DATABASE_URL": new_url, "READ_DATABASE_POOL_MODE": mode})
+    print(
+        json.dumps(
+            {
+                "app": args.app,
+                "kind": kind,
+                "read_database": f"{host}:{port}/{name}",
+                "pgbouncer_read_upstream": f"{pgb_env['PGB_READ_HOST']}:{pgb_env['PGB_READ_PORT']}",
+                "READ_DATABASE_POOL_MODE": mode or "(direct)",
+            }
+        )
+    )
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--base", default=os.environ.get("COOLIFY_API", DEFAULT_BASE))
@@ -286,12 +348,18 @@ def main(argv: list[str] | None = None) -> None:
     point_parser.add_argument("--app", required=True)
     point_parser.add_argument("--service-host", required=True)
     point_parser.add_argument("--direct", action="store_true")
+    read_parser = commands.add_parser("point-read")
+    read_parser.add_argument("--app", required=True)
+    read_parser.add_argument("--service-host", required=True)
+    read_parser.add_argument("--read-host")
+    read_parser.add_argument("--read-port", type=int, default=5432)
+    read_parser.add_argument("--direct", action="store_true")
     args = parser.parse_args(argv)
     if args.command == "render":
         sys.stdout.write(render_compose(args.name))
         return
     api = Coolify(args.base, args.token_file.read_text().strip())
-    {"apply": apply, "point": point}[args.command](args, api)
+    {"apply": apply, "point": point, "point-read": point_read}[args.command](args, api)
 
 
 if __name__ == "__main__":

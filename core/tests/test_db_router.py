@@ -496,3 +496,38 @@ class PrimaryReplicaRouterTests(SimpleTestCase):
                 "routers": ["core.db_router.PrimaryReplicaRouter"],
             },
         )
+
+        pooled_probe = (
+            "import json, website.settings.production as p; r = p.DATABASES['replica']; "
+            "print(json.dumps({'name': r['NAME'], 'host': r['HOST'], "
+            "'cursors': r.get('DISABLE_SERVER_SIDE_CURSORS'), 'age': r['CONN_MAX_AGE'], "
+            "'checks': r['CONN_HEALTH_CHECKS'], 'options': 'options' in r['OPTIONS'], "
+            "'default_options': 'options' in p.DATABASES['default']['OPTIONS']}))"
+        )
+        pooled = subprocess.run(
+            [sys.executable, "-c", pooled_probe],
+            env={
+                **base_env,
+                "READ_DATABASE_URL": (
+                    "postgresql://u:p@website-pgbouncer-prod:6432/website_replica"
+                ),
+                "READ_DATABASE_POOL_MODE": "transaction",
+            },
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        # Reads behind the PgBouncer read alias (intake 2c77c9e3); the primary
+        # URL keeps its own DATABASE_POOL_MODE (direct here).
+        self.assertEqual(
+            json.loads(pooled.stdout),
+            {
+                "name": "website_replica",
+                "host": "website-pgbouncer-prod",
+                "cursors": True,
+                "age": 600,
+                "checks": True,
+                "options": False,
+                "default_options": True,
+            },
+        )

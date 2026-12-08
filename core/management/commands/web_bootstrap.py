@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from typing import Any
 
+from django.conf import settings
 from django.core.management import BaseCommand, call_command
 from django.core.management.base import CommandError
 from django.db import connections
@@ -49,6 +50,29 @@ def _require_role_timeouts(database: Any) -> None:
         )
 
 
+def _require_pooled_replica(stdout: Any) -> None:
+    """Fail the start unless the pooled read alias answers with the role timeouts.
+
+    Readiness checks only ``default``, so a broken ``READ_DATABASE_URL`` behind
+    PgBouncer (``READ_DATABASE_POOL_MODE=transaction``) would pass the health
+    check and then fail replica-routed GETs.  Checking it here keeps such a
+    candidate out of the rolling deploy.  A direct replica URL is not checked,
+    as before: a standby outage must not block deploys of the primary path.
+    """
+
+    if "replica" not in settings.DATABASES:
+        return
+    mode = database_pool_mode(os.environ.get("READ_DATABASE_POOL_MODE"), "READ_DATABASE_POOL_MODE")
+    if mode != POOL_MODE_TRANSACTION:
+        return
+    replica = connections["replica"]
+    try:
+        _require_role_timeouts(replica)
+    finally:
+        replica.close()
+    stdout.write("Replica preflight PASS (pooled read alias)")
+
+
 def _set_migration_timeout(sender: object, connection: Any, **kwargs: object) -> None:
     del sender, kwargs
     if connection.alias == "default":
@@ -70,6 +94,7 @@ class Command(BaseCommand):
         # own system checks so startup does not repeat this Django bootstrap.
         call_command("check", stdout=self.stdout, stderr=self.stderr)
         call_command("db_preflight", skip_checks=True, stdout=self.stdout, stderr=self.stderr)
+        _require_pooled_replica(self.stdout)
 
         database = connections["default"]
         if database.vendor != "postgresql":

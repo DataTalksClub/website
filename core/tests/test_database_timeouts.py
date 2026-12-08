@@ -128,3 +128,8 @@ class PooledDatabaseConfigurationTests(SimpleTestCase):
         for value in ("session", "statement", "TRANSACTION"):
             with self.subTest(value=value), self.assertRaises(BootstrapConfigurationError):
                 database_pool_mode(value)
+
+    def test_read_pool_mode_errors_name_their_own_setting(self) -> None:
+        with self.assertRaises(BootstrapConfigurationError) as raised:
+            database_pool_mode("session", "READ_DATABASE_POOL_MODE")
+        self.assertIn("READ_DATABASE_POOL_MODE", str(raised.exception))

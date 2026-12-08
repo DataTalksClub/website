@@ -5,7 +5,10 @@ Hub intake `2c77c9e3` (website), serving the database move of intake `78768c42`
 The website reaches its **primary** through PgBouncer on contabo-a in
 transaction pooling mode. Then the database cutover can `PAUSE` writes, promote
 the new primary, repoint and `RESUME` with no failed request. Reads
-(`READ_DATABASE_URL` -> `pg-standby-shared`) stay direct.
+(`READ_DATABASE_URL`) go through the same PgBouncer's read alias `<db>_replica`
+to the local standby `pg-website`, so that after the cutover reads and writes
+are on one instance, and a rollback moves reads with a `RELOAD` (see "Reads
+through the read alias").
 
 ## Pieces
 
@@ -17,7 +20,7 @@ the new primary, repoint and `RESUME` with no failed request. Reads
 | Listen | `<service name>:6432` on the `coolify` network only; no published port, Traefik disabled |
 | Limits | 1 CPU, 256 MiB, nofile 4096, `max_client_conn` 400; prod `pool_size` 16 + reserve 4, `max_db_connections` 24 (pg-shared has `max_connections=100`) |
 | Health check | `psql -h /tmp -U pgb_stats pgbouncer -c 'SHOW VERSION'` every 10 s (independent of the upstream, so a PAUSE never marks it unhealthy) |
-| Databases | `<db>`: transaction pool for serving. `<db>_session`: 2-connection session pool used only by deploy migrations. `pgbouncer`: admin console |
+| Databases | `<db>`: transaction pool for serving. `<db>_session`: 2-connection session pool used only by deploy migrations. `<db>_replica` (when `PGB_READ_HOST`/`PGB_READ_PORT` are set): transaction pool to the standby, same database name and role, for `READ_DATABASE_URL`. `pgbouncer`: admin console |
 | Console users | `pgb_admin` (PAUSE/RESUME/RELOAD) and `pgb_stats` (SHOW only), unix socket inside the container only (hba `local ... trust`); TCP is refused |
 | Stats | `SHOW POOLS`, `SHOW STATS`, `SHOW SERVERS`, `SHOW CLIENTS` on the console; `stats_period = 60` writes a stats line to the container log every minute |
 
@@ -107,6 +110,56 @@ Inside one PAUSE: edit `host=`/`port=` on both database lines of
 `/tmp/pgb/pgbouncer.ini` in the container, then `RELOAD;` and `RESUME;`. Then
 set `PGB_UPSTREAM_HOST`/`PGB_UPSTREAM_PORT` in the Coolify service env, so
 that a restart keeps the new target.
+
+The read alias line is written as `<db>_replica = dbname=<db> host=... port=...`
+(dbname first) so that the cutover and rollback scripts, which rewrite
+`host=H port=P dbname=<db> `, never touch it. Before the cutover it points at
+`pg-website` (a standby of pg-shared); after promotion it is the primary
+itself, so the read-your-own-writes check is always satisfied.
+
+### Reads through the read alias (`READ_DATABASE_URL`)
+
+The web apps' `READ_DATABASE_URL` is `<role>@website-pgbouncer-<env>:6432/<db>_replica`
+with `READ_DATABASE_POOL_MODE=transaction`. That pool mode gives the `replica`
+alias the same treatment as `default` (no startup `options`, server-side
+cursors off, 600 s client lifetime with health checks), and `web_bootstrap`
+refuses to start unless the read alias answers with the role timeouts. The
+readiness check only covers `default`, so this keeps a broken read path out of
+a rolling deploy. The router's pin check (`pg_current_wal_lsn()` on `default`,
+`pg_last_wal_replay_lsn()` on `replica`) works unchanged through the pooler:
+each is one statement.
+
+Adding the alias to a running PgBouncer (no restart; contabo-a, root):
+
+```bash
+# 1. store it for future restarts: compose from this repo + service env, app env
+python3 -m deploy.pgbouncer.coolify_service --token-file $TF apply --name website-pgbouncer-prod --compose-only
+python3 -m deploy.pgbouncer.coolify_service --token-file $TF point-read \
+  --app nax9srpks6z7w1jgpebiuwuo --service-host website-pgbouncer-prod --read-host pg-website
+python3 -m deploy.pgbouncer.coolify_service --token-file $TF point-read \
+  --app d18vjytnnuq6xyzi71ulnnhk --service-host website-pgbouncer-prod
+# 2. live: add the line + hba entry, RELOAD (pool sizes copied from the service env)
+C=$(docker ps -q --filter name=website-pgbouncer-prod)
+docker exec $C sed -i '/^website_session = /a website_replica = dbname=website host=pg-website port=5432 pool_size=16 min_pool_size=0 reserve_pool_size=4' /tmp/pgb/pgbouncer.ini
+docker exec $C sed -i 's/^host website,website_session all /host website,website_session,website_replica all /' /tmp/pgb/hba.conf
+docker exec $C psql -h /tmp -p 6432 -U pgb_admin pgbouncer -c 'RELOAD'
+# 3. rolling deploy, web-migrate app first (its web_bootstrap checks the alias), then the other
+```
+
+Moving reads (rollback step 4 of machine-management
+`deployments/website-db-move/RUNBOOK.md`, or a standby problem), no deploy:
+
+```bash
+docker exec $C sed -i 's/^website_replica = dbname=website host=pg-website port=5432 /website_replica = dbname=website host=pg-standby-shared port=5432 /' /tmp/pgb/pgbouncer.ini
+docker exec $C psql -h /tmp -p 6432 -U pgb_admin pgbouncer -c 'RELOAD'
+# persist for restarts (READ_DATABASE_URL is unchanged, so no app deploy):
+python3 -m deploy.pgbouncer.coolify_service --token-file $TF point-read \
+  --app nax9srpks6z7w1jgpebiuwuo --service-host website-pgbouncer-prod --read-host pg-standby-shared
+```
+
+PgBouncer closes the old server connections as they are released, so the move
+completes within one transaction per connection. Fully back to direct reads:
+`point-read ... --direct` and a rolling deploy of each web app.
 
 ### Restarts
 

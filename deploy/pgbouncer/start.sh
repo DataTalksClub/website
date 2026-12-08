@@ -12,11 +12,16 @@
 #   PGB_DB_NAME, PGB_DB_USER, PGB_DB_PASSWORD  the website database and role
 #   PGB_POOL_SIZE, PGB_RESERVE_POOL_SIZE,
 #   PGB_MAX_DB_CONNECTIONS, PGB_MAX_CLIENT_CONN  limits
+# Optional:
+#   PGB_READ_HOST, PGB_READ_PORT  standby for the read alias (both or neither)
 #
 # Databases served:
 #   <PGB_DB_NAME>          transaction pooling: web replicas and the worker
 #   <PGB_DB_NAME>_session  session pooling: deploy migrations only
 #                          (core.management.commands.web_bootstrap)
+#   <PGB_DB_NAME>_replica  transaction pooling to PGB_READ_HOST, same database
+#                          name and role: the web apps' READ_DATABASE_URL, so
+#                          reads move with a RELOAD instead of a deploy
 #   pgbouncer              admin console; pgb_admin / pgb_stats over the
 #                          unix socket inside the container only
 set -eu
@@ -34,9 +39,27 @@ case "$PGB_DB_NAME" in
   *[!a-z0-9_]*) echo "website-pgbouncer: PGB_DB_NAME must be [a-z0-9_]" >&2; exit 64 ;;
 esac
 
-conf=/tmp/pgb
+# The cutover scripts edit /tmp/pgb/pgbouncer.ini; PGB_CONF_DIR is for tests.
+conf=$(printenv PGB_CONF_DIR || echo /tmp/pgb)
 mkdir -p "$conf"
 session_db="$PGB_DB_NAME"_session
+read_db="$PGB_DB_NAME"_replica
+read_host=$(printenv PGB_READ_HOST || true)
+read_port=$(printenv PGB_READ_PORT || true)
+served="$PGB_DB_NAME,$session_db"
+if [ -n "$read_host$read_port" ]; then
+  if [ -z "$read_host" ] || [ -z "$read_port" ]; then
+    echo "website-pgbouncer: set both PGB_READ_HOST and PGB_READ_PORT, or neither" >&2
+    exit 64
+  fi
+  case "$read_host" in
+    *[!a-z0-9.-]*) echo "website-pgbouncer: PGB_READ_HOST must be [a-z0-9.-]" >&2; exit 64 ;;
+  esac
+  case "$read_port" in
+    *[!0-9]*) echo "website-pgbouncer: PGB_READ_PORT must be a number" >&2; exit 64 ;;
+  esac
+  served="$served,$read_db"
+fi
 # Console users get a random password nobody knows; hba lets them in over the
 # local socket only.  Only the website role is reachable over TCP.
 console_password=$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')
@@ -51,7 +74,7 @@ quote() { printf '%s' "$1" | sed 's/"/""/g'; }
 cat > "$conf/hba.conf" <<EOF
 local pgbouncer pgb_admin trust
 local pgbouncer pgb_stats trust
-host $PGB_DB_NAME,$session_db all 0.0.0.0/0 scram-sha-256
+host $served all 0.0.0.0/0 scram-sha-256
 EOF
 
 upstream="host=$PGB_UPSTREAM_HOST port=$PGB_UPSTREAM_PORT dbname=$PGB_DB_NAME"
@@ -64,6 +87,14 @@ cat > "$conf/pgbouncer.ini" <<EOF
 [databases]
 $PGB_DB_NAME = $upstream pool_size=$PGB_POOL_SIZE min_pool_size=0 reserve_pool_size=$PGB_RESERVE_POOL_SIZE
 $session_db = $upstream pool_mode=session pool_size=2 min_pool_size=0 reserve_pool_size=0
+EOF
+# The read alias lists dbname first on purpose: the cutover and rollback
+# scripts (machine-management deployments/website-db-move) repoint the
+# primary by rewriting "host=H port=P dbname=D " and must never match it.
+if [ -n "$read_host" ]; then
+  echo "$read_db = dbname=$PGB_DB_NAME host=$read_host port=$read_port pool_size=$PGB_POOL_SIZE min_pool_size=0 reserve_pool_size=$PGB_RESERVE_POOL_SIZE" >> "$conf/pgbouncer.ini"
+fi
+cat >> "$conf/pgbouncer.ini" <<EOF
 
 [pgbouncer]
 listen_addr = 0.0.0.0

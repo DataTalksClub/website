@@ -164,3 +164,74 @@ class PooledWebBootstrapTests(SimpleTestCase):
             "SET statement_timeout = 120000"
         )
         other.cursor.assert_not_called()
+
+
+_REPLICA_DATABASES: dict[str, dict[str, object]] = {"default": {}, "replica": {}}
+
+
+@patch.dict(os.environ, {"DATABASE_POOL_MODE": "transaction"})
+class PooledReplicaPreflightTests(SimpleTestCase):
+    """READ_DATABASE_URL behind the PgBouncer read alias is checked before serving."""
+
+    def _run(self, connections, call_command, timeouts):
+        database = MagicMock(vendor="postgresql")
+        database.settings_dict = {"NAME": "website", "OPTIONS": {}}
+        database.cursor.return_value.__enter__.return_value.fetchone.side_effect = [
+            ("30s",),
+            ("5s",),
+            ("1min",),
+        ]
+        replica = MagicMock()
+        replica.cursor.return_value.__enter__.return_value.fetchone.side_effect = [
+            (value,) for value in timeouts
+        ]
+        connections.__getitem__.side_effect = {"default": database, "replica": replica}.get
+        with patch("core.management.commands.web_bootstrap.connection_created"):
+            Command().handle(noinput=True)
+        return database, replica
+
+    @patch.dict(os.environ, {"READ_DATABASE_POOL_MODE": "transaction"})
+    @patch("core.management.commands.web_bootstrap.call_command")
+    @patch("core.management.commands.web_bootstrap.connections")
+    def test_pooled_replica_with_role_timeouts_passes(self, connections, call_command) -> None:
+        with self.settings(DATABASES=_REPLICA_DATABASES):
+            _database, replica = self._run(connections, call_command, ["30s", "5s", "1min"])
+
+        replica_cursor = replica.cursor.return_value.__enter__.return_value
+        self.assertEqual(
+            [item.args[0] for item in replica_cursor.execute.call_args_list],
+            [
+                "SHOW statement_timeout",
+                "SHOW lock_timeout",
+                "SHOW idle_in_transaction_session_timeout",
+            ],
+        )
+        replica.close.assert_called_once_with()
+        self.assertEqual(
+            [item.args[0] for item in call_command.call_args_list],
+            ["check", "db_preflight", "migrate"],
+        )
+
+    @patch.dict(os.environ, {"READ_DATABASE_POOL_MODE": "transaction"})
+    @patch("core.management.commands.web_bootstrap.call_command")
+    @patch("core.management.commands.web_bootstrap.connections")
+    def test_pooled_replica_without_role_timeouts_stops_the_start(
+        self, connections, call_command
+    ) -> None:
+        with self.settings(DATABASES=_REPLICA_DATABASES):
+            with self.assertRaisesMessage(CommandError, "ALTER ROLE"):
+                self._run(connections, call_command, ["0", "0", "0"])
+
+        self.assertEqual(
+            [item.args[0] for item in call_command.call_args_list],
+            ["check", "db_preflight"],
+        )
+
+    @patch.dict(os.environ, {"READ_DATABASE_POOL_MODE": ""})
+    @patch("core.management.commands.web_bootstrap.call_command")
+    @patch("core.management.commands.web_bootstrap.connections")
+    def test_direct_replica_is_not_checked(self, connections, call_command) -> None:
+        with self.settings(DATABASES=_REPLICA_DATABASES):
+            _database, replica = self._run(connections, call_command, [])
+
+        replica.cursor.assert_not_called()

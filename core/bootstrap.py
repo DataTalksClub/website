@@ -263,14 +263,19 @@ DIRECT_STARTUP_OPTIONS = (
 )
 
 
-def database_pool_mode(value: object) -> str:
-    """Validate ``DATABASE_POOL_MODE`` (unset or empty means a direct connection)."""
+def database_pool_mode(value: object, name: str = "DATABASE_POOL_MODE") -> str:
+    """Validate a pool mode setting (unset or empty means a direct connection).
+
+    ``DATABASE_POOL_MODE`` describes ``DATABASE_URL``; ``READ_DATABASE_POOL_MODE``
+    describes ``READ_DATABASE_URL`` independently, so reads can move behind the
+    PgBouncer read alias (``<db>_replica``) in their own rolling deploy.
+    """
 
     if value is None:
         return ""
-    mode = _text("DATABASE_POOL_MODE", value, allow_empty=True).strip()
+    mode = _text(name, value, allow_empty=True).strip()
     if mode not in POOL_MODES:
-        _fail("DATABASE_POOL_MODE", "invalid-pool-mode")
+        _fail(name, "invalid-pool-mode")
     return mode
 
 

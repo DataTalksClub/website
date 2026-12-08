@@ -39,6 +39,10 @@ if _read_database_url:
         environment=RuntimeEnvironment.PRODUCTION,  # noqa: F405
         database_url=_read_database_url,
         name="READ_DATABASE_URL",
+        pool_mode=database_pool_mode(  # noqa: F405
+            os.getenv("READ_DATABASE_POOL_MODE"),  # noqa: F405
+            "READ_DATABASE_POOL_MODE",
+        ),
     )
     DATABASE_ROUTERS = ["core.db_router.PrimaryReplicaRouter"]
 
