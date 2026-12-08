@@ -26,6 +26,7 @@ from courses.models.referral_rewards import ReferralReward, ReferralRewardSet
 from courses.services.invite_links import invite_code_for
 from courses.services.referral_progress import (
     HIDDEN_NAME,
+    ReferralScope,
     referral_leaderboard,
     referral_scope,
     reward_states,
@@ -54,6 +55,11 @@ def _registration(campaign, email, *, user=None, confirmed=True, course=None, **
 
 @override_settings(CANONICAL_ORIGIN="https://datatalks.club")
 class ReferralBase(TestCase):
+    def _scope(self) -> ReferralScope:
+        scope = referral_scope(self.cohort)
+        assert scope is not None
+        return scope
+
     def setUp(self) -> None:
         super().setUp()
         self.cohort = Cohort.objects.create(
@@ -109,13 +115,18 @@ class ReferralBase(TestCase):
             kind=ReferralReward.Kind.EVENT,
             title="Live mock interview",
         )
-        self.page = reverse("cohort_referrals", args=[self.cohort.course.slug, self.cohort.identifier])
+        self.page = reverse(
+            "cohort_referrals", args=[self.cohort.course.slug, self.cohort.identifier]
+        )
 
     def invite(self, count: int, **extra) -> list[CourseRegistration]:
         start = CourseRegistration.objects.filter(referred_by=self.inviter).count()
         return [
             _registration(
-                self.campaign, f"friend{start + index}@example.com", referred_by=self.inviter, **extra
+                self.campaign,
+                f"friend{start + index}@example.com",
+                referred_by=self.inviter,
+                **extra,
             )
             for index in range(count)
         ]
@@ -150,8 +161,11 @@ class SharedCountTests(ReferralBase):
         rows, you = referral_leaderboard(scope, viewer_inviter_id=inviter.pk)
         row = next((r for r in rows if r.is_you), you)
         unlocked = {state.reward.pk: state.unlocked for state in reward_states(scope, verified)}
-        return verified, unlocked, may_register(self.learner, self.event), (
-            row.verified if row else None
+        return (
+            verified,
+            unlocked,
+            may_register(self.learner, self.event),
+            (row.verified if row else None),
         )
 
     def test_thresholds_2_3_9_10_agree_everywhere(self) -> None:
@@ -221,17 +235,22 @@ class LeaderboardTests(ReferralBase):
         for index in range(3):
             _registration(self.campaign, f"s{index}@example.com", referred_by=second)
         _registration(self.campaign, "h0@example.com", referred_by=hidden)
-        Enrollment.objects.create(student=second_user, course=self.cohort, display_name="Brave Lovelace")
         Enrollment.objects.create(
-            student=hidden_user, course=self.cohort, display_name="Shy Turing", display_on_leaderboard=False
+            student=second_user, course=self.cohort, display_name="Brave Lovelace"
         )
-        rows, you = referral_leaderboard(referral_scope(self.cohort))
+        Enrollment.objects.create(
+            student=hidden_user,
+            course=self.cohort,
+            display_name="Shy Turing",
+            display_on_leaderboard=False,
+        )
+        rows, you = referral_leaderboard(self._scope())
         self.assertIsNone(you)
         self.assertEqual([(r.rank, r.verified) for r in rows], [(1, 3), (1, 3), (3, 1)])
         self.assertEqual(rows[1].name, "Brave Lovelace")
         self.assertEqual(rows[2].name, HIDDEN_NAME)
         # The first inviter has no enrollment: a stable generated name.
-        again, _ = referral_leaderboard(referral_scope(self.cohort))
+        again, _ = referral_leaderboard(self._scope())
         self.assertEqual(rows[0].name, again[0].name)
         self.assertNotIn("Real Name", rows[0].name)
 
@@ -251,9 +270,7 @@ class LeaderboardTests(ReferralBase):
             reg = _registration(self.campaign, f"top{index}@example.com", user=user)
             _registration(self.campaign, f"t{index}a@example.com", referred_by=reg)
             _registration(self.campaign, f"t{index}b@example.com", referred_by=reg)
-        rows, you = referral_leaderboard(
-            referral_scope(self.cohort), viewer_inviter_id=self.inviter.pk, limit=2
-        )
+        rows, you = referral_leaderboard(self._scope(), viewer_inviter_id=self.inviter.pk, limit=2)
         self.assertEqual(len(rows), 2)
         self.assertIsNotNone(you)
         assert you is not None
@@ -374,9 +391,7 @@ class HandoffTests(ReferralBase):
     def test_confirmation_page_hands_the_signed_in_owner_their_link(self) -> None:
         from courses.registration_confirmation import issue_confirmation_token
 
-        registration = _registration(
-            self.campaign, "new@example.com", confirmed=False
-        )
+        registration = _registration(self.campaign, "new@example.com", confirmed=False)
         user = User.objects.create_user(username="new", email="new@example.com", password="x")
         token = issue_confirmation_token(registration).email_confirmation_token
         url = reverse("registration_confirm", args=[token])
@@ -413,8 +428,12 @@ class StaffCommandTests(ReferralBase):
         )
         spec = f"{self.cohort.course.slug}/{self.cohort.identifier}"
         self.run_command("configure", spec, "--campaign", self.campaign.slug)
-        self.run_command("add", spec, "--threshold", "3", "--kind", "event", "--title", "CDC workshop")
-        self.run_command("add", spec, "--threshold", "10", "--kind", "download", "--title", "Workbook")
+        self.run_command(
+            "add", spec, "--threshold", "3", "--kind", "event", "--title", "CDC workshop"
+        )
+        self.run_command(
+            "add", spec, "--threshold", "10", "--kind", "download", "--title", "Workbook"
+        )
         event_reward = ReferralReward.objects.get(title="CDC workshop")
         download = ReferralReward.objects.get(title="Workbook")
         shown = self.run_command("show", spec)
@@ -428,7 +447,9 @@ class StaffCommandTests(ReferralBase):
             (RegistrationRule.COURSE_REFERRALS, self.cohort.pk, 3),
         )
         self.run_command("release", str(event_reward.pk))
-        self.assertIn(f"#{event_reward.pk} at 3: event 'CDC workshop' - ready", self.run_command("show", spec))
+        self.assertIn(
+            f"#{event_reward.pk} at 3: event 'CDC workshop' - ready", self.run_command("show", spec)
+        )
 
         from django.conf import settings
 
@@ -440,5 +461,7 @@ class StaffCommandTests(ReferralBase):
         finally:
             path.unlink()
         download.refresh_from_db()
-        self.assertEqual((download.file_size, download.file_content_type), (len(PDF), "application/pdf"))
+        self.assertEqual(
+            (download.file_size, download.file_content_type), (len(PDF), "application/pdf")
+        )
         self.assertIn("not ready: Not released yet.", self.run_command("show", spec))

@@ -499,6 +499,13 @@ module = [
     "courses.models.invite",
     "courses.services.invite_links",
     "courses.tests.test_invite_links",
+    # Cohort invite page, referral leaderboard and milestone rewards.
+    "courses.admin.referral_rewards",
+    "courses.management.commands.referral_rewards",
+    "courses.models.referral_rewards",
+    "courses.services.referral_progress",
+    "courses.tests.test_referral_rewards",
+    "courses.views.referrals",
     # CMP registration referrals onto referred_by.
     "courses.services.cmp_registration_referral_import",
     "courses.tests.test_cmp_registration_referral_import",

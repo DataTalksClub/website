@@ -158,9 +158,7 @@ def referral_reward_download_view(
     verified, inviter = verified_invites(request.user, scope.campaign, cohort.pk)
     if inviter is None or verified < reward.threshold:
         return HttpResponseForbidden("This reward is not unlocked for your account.")
-    data = (
-        ReferralReward.objects.filter(pk=reward.pk).values_list("file_bytes", flat=True).first()
-    )
+    data = ReferralReward.objects.filter(pk=reward.pk).values_list("file_bytes", flat=True).first()
     if not data:
         raise Http404("No such reward.")
     record_event(
@@ -169,7 +167,9 @@ def referral_reward_download_view(
         user=request.user,
         properties={"reward_id": reward.pk, "cohort_id": cohort.pk, "verified": verified},
     )
-    response = HttpResponse(bytes(data), content_type=reward.file_content_type or "application/octet-stream")
+    response = HttpResponse(
+        bytes(data), content_type=reward.file_content_type or "application/octet-stream"
+    )
     filename = reward.file_name or f"reward-{reward.pk}"
     response["Content-Disposition"] = f"attachment; filename*=UTF-8''{quote(filename)}"
     response["Content-Length"] = str(len(data))

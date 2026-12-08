@@ -7,7 +7,7 @@ admin shows only its name, size and checksum, never a link to the bytes.
 
 from django import forms
 from django.contrib import admin
-from unfold.admin import ModelAdmin, TabularInline
+from unfold.admin import ModelAdmin, TabularInline  # type: ignore[import-untyped]
 
 from courses.models.referral_rewards import ReferralReward, ReferralRewardSet
 
@@ -23,7 +23,7 @@ class ReferralRewardForm(forms.ModelForm):
         fields = ("threshold", "position", "kind", "title", "description", "event", "released")
 
     def clean(self):
-        cleaned = super().clean()
+        cleaned = super().clean() or {}
         upload = cleaned.get("upload")
         if upload is not None:
             # The model's ValidationError is the form's: it lands on the inline row.

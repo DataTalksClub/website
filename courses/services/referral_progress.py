@@ -82,13 +82,13 @@ def scope_for_campaign(campaign: RegistrationCampaign, cohort: Cohort) -> Referr
 def referral_scope(cohort: Cohort) -> ReferralScope | None:
     """The campaign whose invites count for ``cohort``, or ``None`` when nobody registers for it."""
 
-    reward_set = (
-        ReferralRewardSet.objects.select_related("campaign").filter(cohort=cohort).first()
-    )
+    reward_set = ReferralRewardSet.objects.select_related("campaign").filter(cohort=cohort).first()
     if reward_set is not None:
         return ReferralScope(campaign=reward_set.campaign, cohort=cohort, reward_set=reward_set)
     campaign = (
-        RegistrationCampaign.objects.filter(current_course=cohort).order_by("-is_active", "pk").first()
+        RegistrationCampaign.objects.filter(current_course=cohort)
+        .order_by("-is_active", "pk")
+        .first()
     )
     if campaign is None:
         # The campaign has moved on to a later edition: the one most of this
@@ -178,8 +178,10 @@ def referral_leaderboard(
         ranks[pk] = rank
     top = ordered[:limit]
     wanted = [pk for pk, _ in top]
-    viewer_outside = viewer_inviter_id is not None and viewer_inviter_id in counts and (
-        viewer_inviter_id not in wanted
+    viewer_outside = (
+        viewer_inviter_id is not None
+        and viewer_inviter_id in counts
+        and (viewer_inviter_id not in wanted)
     )
     if viewer_outside:
         wanted.append(viewer_inviter_id)  # type: ignore[arg-type]
@@ -287,7 +289,9 @@ def reward_states(scope: ReferralScope, verified: int) -> list[RewardState]:
         ready = not issues
         label = ""
         if ready:
-            label = "Register for the event" if reward.kind == ReferralReward.Kind.EVENT else "Download"
+            label = (
+                "Register for the event" if reward.kind == ReferralReward.Kind.EVENT else "Download"
+            )
         states.append(
             RewardState(
                 reward=reward,

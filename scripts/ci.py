@@ -448,6 +448,13 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/models/invite.py",
     "courses/services/invite_links.py",
     "courses/tests/test_invite_links.py",
+    # Cohort invite page, referral leaderboard and milestone rewards (intake 8c371ed0).
+    "courses/admin/referral_rewards.py",
+    "courses/management/commands/referral_rewards.py",
+    "courses/models/referral_rewards.py",
+    "courses/services/referral_progress.py",
+    "courses/tests/test_referral_rewards.py",
+    "courses/views/referrals.py",
     # Transactional mail health, homework answer batching, Tailwind & illustration builders.
     "accounts/tests/test_transactional_mail_health.py",
     "courses/tests/test_homework_answer_batching.py",

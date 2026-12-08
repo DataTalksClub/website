@@ -40,8 +40,7 @@ class ReferralRewardSet(models.Model):
     published = models.BooleanField(
         default=False,
         help_text=(
-            "Show the rewards to learners. Until then only staff see them, "
-            "marked as a preview."
+            "Show the rewards to learners. Until then only staff see them, marked as a preview."
         ),
     )
     created_at = models.DateTimeField(auto_now_add=True)

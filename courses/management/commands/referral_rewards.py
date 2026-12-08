@@ -5,8 +5,10 @@ command holds no reward data of its own: every title, threshold and file comes
 from its arguments.
 
     manage.py referral_rewards show data-engineering-zoomcamp/2027
-    manage.py referral_rewards configure data-engineering-zoomcamp/2027 --campaign de-zoomcamp [--publish|--unpublish]
-    manage.py referral_rewards add data-engineering-zoomcamp/2027 --threshold 3 --kind event --title "..."
+    manage.py referral_rewards configure data-engineering-zoomcamp/2027 \
+        --campaign de-zoomcamp [--publish|--unpublish]
+    manage.py referral_rewards add data-engineering-zoomcamp/2027 \
+        --threshold 3 --kind event --title "..."
     manage.py referral_rewards link-event <reward id> <event public id>
     manage.py referral_rewards upload <reward id> <path> [--content-type application/pdf]
     manage.py referral_rewards release <reward id> [--undo]
