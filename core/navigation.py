@@ -35,7 +35,7 @@ from core.models import (
     SiteNavigationEntry,
     SiteNavigationMenu,
 )
-from core.ttl_cache import MonotonicTTLCache
+from core.ttl_cache import MonotonicTTLCache, SharedTTLCache
 
 logger = logging.getLogger(__name__)
 
@@ -466,15 +466,28 @@ def query_site_navigation(
     return _validate_stored_menu(serialize_navigation_menu(menu))
 
 
+_NAVIGATION_LABELS = frozenset({"core.sitenavigationmenu", "core.sitenavigationentry"})
+
+#: The masthead is read on every HTML render.  As with the site announcement
+#: (``core.site_settings``), the 5 s process-local entry mostly expired between
+#: one worker's requests and refilled from the primary; the shared tier (local
+#: Redis) serves every worker the same public entries, and a menu write
+#: replaces its generation at once and again on commit (intake fd400b73).
+_NAVIGATION_SHARED_CACHE: SharedTTLCache[str, tuple[JsonObject, ...]] = SharedTTLCache(
+    "site-primary-navigation",
+    ttl_seconds=300,
+    invalidated_by_labels=_NAVIGATION_LABELS,
+)
 _NAVIGATION_CACHE: MonotonicTTLCache[str, tuple[JsonObject, ...]] = MonotonicTTLCache(
-    invalidated_by_labels=frozenset({"core.sitenavigationmenu", "core.sitenavigationentry"}),
+    invalidated_by_labels=_NAVIGATION_LABELS,
 )
 
 
 def reset_public_navigation_cache() -> None:
-    """Drop the process-local public navigation cache."""
+    """Drop the public navigation cache, the process-local and the shared tier."""
 
     _NAVIGATION_CACHE.clear()
+    _NAVIGATION_SHARED_CACHE.clear()
 
 
 def _load_public_primary_navigation(*, using: str) -> tuple[JsonObject, ...]:
@@ -491,7 +504,10 @@ def public_primary_navigation(*, using: str = "default") -> tuple[JsonObject, ..
     try:
         public_entries = _NAVIGATION_CACHE.get_or_compute(
             using,
-            lambda: _load_public_primary_navigation(using=using),
+            lambda: _NAVIGATION_SHARED_CACHE.get_or_compute(
+                using,
+                lambda: _load_public_primary_navigation(using=using),
+            ),
         )
     except (DatabaseError, InvalidSiteNavigation) as error:
         logger.warning(
