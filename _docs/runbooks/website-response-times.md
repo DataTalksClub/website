@@ -38,3 +38,20 @@ ssh contabo-a 'bash -s' < scripts/ops/response_times.sh paths 1h     # 25 paths 
 ```
 
 An hourly report can call the `hourly` and `auth` modes with window `1h`.
+
+## Sign-in phases
+
+The password login POST and every `/accounts/<provider>/login/callback/` also
+write one `signin_phases` app log line (`accounts/signin_phases.py`, intake
+9faef1b6). It splits the request into the provider's HTTPS calls
+(`provider_ms`/`provider_n`), password hashing (`hash_ms`), SQL (`db_ms`/`db_n`,
+of which `session_db_*` is `django_session` + `accounts_usersession` and
+`ratelimit_db_*` the login limiter), this site's `user_logged_in` receiver
+(`signal_ms`, overlaps `db_ms`) and the remainder (`other_ms`, including COMMIT
+round trips). Only the route template, method and status are logged. To get
+per-route quantiles of the provider and own shares:
+
+```sh
+printf '%s' '_time:2h label.coolify.projectName:"dtc-prod" "signin_phases route=" | extract "route=<route> method=<m> status=<s> total_ms=<total> provider_ms=<provider> " | extract "hash_ms=<hash> " | extract " db_ms=<db> " | math total-provider as own | stats by (route, m) count() n, quantile(0.5,total) total_p50, quantile(0.95,total) total_p95, quantile(0.5,provider) provider_p50, quantile(0.95,provider) provider_p95, quantile(0.5,own) own_p50, quantile(0.95,own) own_p95, quantile(0.5,db) db_p50, quantile(0.5,hash) hash_p50' |
+  ssh contabo-a 'curl -s http://127.0.0.1:9428/select/logsql/query --data-urlencode query@-'
+```

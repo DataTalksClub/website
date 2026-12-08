@@ -4,11 +4,38 @@ from django.contrib.auth.signals import (
     user_logged_out,
     user_login_failed,
 )
+from django.db import IntegrityError, router, transaction
 from django.db.models.signals import post_save
 from django.dispatch import receiver
 
+from accounts import signin_phases
 from accounts.models import User, UserSession
 from course_management.observability import record_event
+
+
+def _map_session_to_user(session_key: str, user_id: int) -> None:
+    """Record ``session_key -> user_id`` in one statement where possible.
+
+    ``login()`` has just cycled the key, so the row is new: outside a
+    transaction a single autocommitted ``INSERT`` does it (``update_or_create``
+    spent six round trips -- BEGIN, SELECT FOR UPDATE, SAVEPOINT, INSERT,
+    RELEASE, COMMIT -- on the remote primary).  A key that is somehow mapped
+    already is re-pointed by the fallback ``UPDATE``.  Inside a caller's
+    transaction the savepoint-protected ``update_or_create`` is kept, so a
+    conflict cannot abort that transaction.
+    """
+
+    using = router.db_for_write(UserSession)
+    if transaction.get_connection(using).in_atomic_block:
+        UserSession.objects.update_or_create(
+            session_key=session_key,
+            defaults={"user_id": user_id},
+        )
+        return
+    try:
+        UserSession.objects.create(session_key=session_key, user_id=user_id)
+    except IntegrityError:
+        UserSession.objects.filter(session_key=session_key).update(user_id=user_id)
 
 
 def _record_user_session(request, user) -> None:
@@ -21,10 +48,7 @@ def _record_user_session(request, user) -> None:
         session_key = getattr(session, "session_key", None)
     if not session_key:
         return
-    UserSession.objects.update_or_create(
-        session_key=session_key,
-        defaults={"user_id": user.pk},
-    )
+    _map_session_to_user(session_key, user.pk)
 
 
 def _remove_user_session(request) -> None:
@@ -36,22 +60,23 @@ def _remove_user_session(request) -> None:
 
 @receiver(user_logged_in)
 def record_user_logged_in(sender, request, user, **kwargs):
-    _record_user_session(request, user)
-    path = getattr(request, "path", "")
-    event_name = "auth.login_success"
-    if path.startswith("/admin/login/user/"):
-        event_name = "auth.impersonation_started"
+    with signin_phases.timed("signal", exclusive=False):
+        _record_user_session(request, user)
+        path = getattr(request, "path", "")
+        event_name = "auth.login_success"
+        if path.startswith("/admin/login/user/"):
+            event_name = "auth.impersonation_started"
 
-    record_event(
-        event_name,
-        request=request,
-        user=user,
-        properties={
-            "user_id": user.id,
-            "is_staff": user.is_staff,
-            "is_superuser": user.is_superuser,
-        },
-    )
+        record_event(
+            event_name,
+            request=request,
+            user=user,
+            properties={
+                "user_id": user.id,
+                "is_staff": user.is_staff,
+                "is_superuser": user.is_superuser,
+            },
+        )
 
 
 @receiver(user_logged_out)

@@ -4,6 +4,7 @@ from allauth.account.auth_backends import AuthenticationBackend
 from django.conf import settings
 from django.db.models import Q
 
+from accounts import signin_phases
 from accounts.identity_values import normalize_account_email
 from accounts.models import User
 from accounts_ext.models import IdentityState
@@ -98,6 +99,8 @@ class DurableAccountBackend(AuthenticationBackend):
         if user.is_staff and not (
             settings.DEVELOPMENT_OWNER_LOGIN_ENABLED or programmatic_test_fixture
         ):
-            user.check_password(password)
+            with signin_phases.timed("hash"):
+                user.check_password(password)
             return None
-        return self._check_password(user, password)
+        with signin_phases.timed("hash"):
+            return self._check_password(user, password)

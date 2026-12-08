@@ -34,6 +34,7 @@ dependencies = [
     # a 1200 x 630 render (content.social_images; benchmark in its tests).
     "resvg-py==0.3.2",
     "redis>=5.2,<7",
+    "argon2-cffi>=23.1,<26",
 ]
 
 [dependency-groups]
@@ -405,6 +406,9 @@ module = [
     "courses.tests.test_application_status_visibility",
     "courses.tests.test_registration_post_latency",
     "courses.tests.test_leaderboard_build_queries",
+    "accounts.signin_phases",
+    "accounts.session_store",
+    "accounts.tests.test_signin_phases",
     "courses.scoring_jobs",
     "courses.tests.test_scoring_async",
     "courses.genmedia_policy",

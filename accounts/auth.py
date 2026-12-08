@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import functools
 import logging
 import threading
 from collections.abc import Iterable
@@ -19,12 +18,13 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.sessions.models import Session
 from django.db import IntegrityError, transaction
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 from django.db.models.functions import Upper
 from django.http import Http404, HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import render
 from requests.adapters import HTTPAdapter
 
+from accounts import signin_phases
 from accounts.identity_resolution import (
     identity_state_eligible,
     resolve_durable_user,
@@ -415,11 +415,26 @@ def _has_unresolved_email_collision(*, email: str, user_id: int) -> bool:
     )
     if candidates.filter(identity__normalized_email=email).exists():
         return True
-    unnormalized = candidates.filter(
-        Q(identity__normalized_email__isnull=True)
-        | Q(identity__normalized_email="")
-        | Q(identity__isnull=True),
+    # The unnormalized population, as ids only, in one statement: identity
+    # rows with an empty key come from the ``normalized_email`` index, and
+    # row-less accounts from a key-only anti-join.  The single LEFT JOIN with
+    # an OR across both tables it replaces hashed every account row (38 ms
+    # on production for an empty result).
+    empty_key_ids = (
+        IdentityState.objects.filter(Q(normalized_email__isnull=True) | Q(normalized_email=""))
+        .exclude(identity_state=IdentityState.States.ABSORBED)
+        .exclude(user_id=user_id)
+        .values_list("user_id", flat=True)
     )
+    rowless_ids = (
+        User.objects.exclude(pk=user_id)
+        .filter(~Exists(IdentityState.objects.filter(user_id=OuterRef("pk"))))
+        .values_list("pk", flat=True)
+    )
+    unnormalized_ids = set(empty_key_ids.union(rowless_ids))
+    if not unnormalized_ids:
+        return False
+    unnormalized = User.objects.filter(pk__in=unnormalized_ids)
     for candidate in unnormalized.only("email").iterator():
         if normalize_account_email(candidate.email) == email:
             return True
@@ -432,7 +447,7 @@ def _activate_verified_identity(user: Any, email: str) -> Any:
     # transaction: either both commit, or a failed guard rolls both back --
     # the same "nothing moved unless everything matched" contract.
     with transaction.atomic():
-        current = User.objects.get(pk=user.pk)
+        current = User.objects.select_related("identity").get(pk=user.pk)
         current_state = identity_state_row(current)
         if current_state is not None and current_state.identity_state in {
             IdentityState.States.ABSORBED,
@@ -477,17 +492,16 @@ def _provider_uid_conflicts(sociallogin: object, user: Any) -> bool:
     uid = getattr(account, "uid", "")
     if not provider or not uid:
         return True
-    same_uid_elsewhere = SocialAccount.objects.filter(
-        provider=provider,
-        uid=uid,
-    ).exclude(user_id=user.pk)
-    if same_uid_elsewhere.exists():
-        return True
-    different_uid_for_provider = SocialAccount.objects.filter(
-        provider=provider,
-        user_id=user.pk,
-    ).exclude(uid=uid)
-    return different_uid_for_provider.exists()
+    # One round trip for both conflicts: this provider identity held by
+    # another account, or this account holding another identity at the
+    # provider.
+    same_uid_elsewhere = Q(uid=uid) & ~Q(user_id=user.pk)
+    different_uid_for_provider = Q(user_id=user.pk) & ~Q(uid=uid)
+    return (
+        SocialAccount.objects.filter(provider=provider)
+        .filter(same_uid_elsewhere | different_uid_for_provider)
+        .exists()
+    )
 
 
 #: allauth's email templates -> the site's package mail purposes
@@ -638,6 +652,12 @@ class AccountAdapter(DefaultAccountAdapter):
         )
 
     def send_notification_mail(self, template_prefix, user, context=None, email=None):
+        if template_prefix not in ACCOUNT_MAIL_PURPOSES:
+            # No package mail exists for this notice (e.g. a provider was
+            # connected), so ``send_mail`` would drop it; skip the address and
+            # provider-app lookups that building its context costs.
+            logger.info("account_mail_skipped template=%s", template_prefix)
+            return None
         # Imported and one-click accounts often have no ``EmailAddress`` row;
         # the account address is where their notices go.
         if not email and not EmailAddress.objects.filter(user=user, primary=True).exists():
@@ -694,12 +714,37 @@ class AccountAdapter(DefaultAccountAdapter):
 
 
 _provider_http_local = threading.local()
+_provider_adapter_lock = threading.Lock()
+_provider_adapter: HTTPAdapter | None = None
+
+
+def _shared_provider_adapter() -> HTTPAdapter:
+    """One connection pool per process for provider HTTPS.
+
+    A sign-in reaches a provider about once a minute per process, spread over
+    every gunicorn thread.  Per-thread pools were almost always cold by the
+    time a thread saw its next sign-in, so each callback paid a fresh TCP and
+    TLS handshake per provider host.  urllib3 pools are thread-safe; only the
+    pool is shared -- cookies and auth stay on each thread's session.
+    """
+
+    global _provider_adapter
+    with _provider_adapter_lock:
+        if _provider_adapter is None:
+            _provider_adapter = HTTPAdapter(pool_connections=8, pool_maxsize=16)
+        return _provider_adapter
 
 
 class _PooledProviderSession(requests.Session):
-    """Thread-local HTTPS session that keeps provider TLS pools warm across
-    ``with get_adapter().get_requests_session() as sess:`` blocks while
-    clearing per-call cookies and auth state on exit."""
+    """Thread-local HTTPS session over the process-wide provider pool that
+    keeps TLS connections warm across ``with
+    get_adapter().get_requests_session() as sess:`` blocks while clearing
+    per-call cookies and auth state on exit."""
+
+    def request(self, method: Any, url: Any, *args: Any, **kwargs: Any) -> requests.Response:
+        kwargs.setdefault("timeout", socialaccount_app_settings.REQUESTS_TIMEOUT)
+        with signin_phases.timed("provider", exclusive=False):
+            return super().request(method, url, *args, **kwargs)
 
     def __exit__(self, *args: Any) -> None:
         self.cookies.clear()
@@ -710,13 +755,9 @@ def _get_pooled_provider_session() -> _PooledProviderSession:
     session: _PooledProviderSession | None = getattr(_provider_http_local, "session", None)
     if session is None:
         session = _PooledProviderSession()
-        adapter = HTTPAdapter(pool_connections=4, pool_maxsize=8)
+        adapter = _shared_provider_adapter()
         session.mount("https://", adapter)
         session.mount("http://", adapter)
-        session.request = functools.partial(  # type: ignore[method-assign]
-            session.request,
-            timeout=socialaccount_app_settings.REQUESTS_TIMEOUT,
-        )
         _provider_http_local.session = session
     return session
 
