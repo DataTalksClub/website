@@ -88,6 +88,18 @@ class RegistrationContactsTests(RegistrationCampaignBase):
         with self.captureOnCommitCallbacks(execute=True):
             return self.client.post(self.campaign_url(), payload)
 
+    def confirm_and_sync(self, registration):
+        from django.utils import timezone
+
+        registration.email_confirmed = True
+        registration.email_confirmation_confirmed_at = timezone.now()
+        registration.save(update_fields=["email_confirmed", "email_confirmation_confirmed_at"])
+        with self.captureOnCommitCallbacks(execute=True):
+            transaction.on_commit(
+                lambda: queue_registration_contacts(registration.pk, stage="confirmed")
+            )
+        return JobIntent.objects.filter(handler=HANDLER).order_by("-created_at", "-id").first()
+
     @patch("community_base.mail.relay.RequestsTransport.request")
     def test_registration_reaches_relay_contacts_with_newsletter_scope_and_cmp_payload(
         self, request
@@ -97,7 +109,7 @@ class RegistrationContactsTests(RegistrationCampaignBase):
         response = self.submit()
         self.assertIn(response.status_code, {200, 302})
         registration = CourseRegistration.objects.get()
-        intent = JobIntent.objects.get(handler=HANDLER)
+        intent = self.confirm_and_sync(registration)
         self.assertEqual(intent.payload, {"registration_id": registration.pk})
         self.assertEqual(intent.status, JobIntent.Status.SUCCEEDED)
         self.assertEqual(intent.max_attempts, MAX_ATTEMPTS)
@@ -135,9 +147,9 @@ class RegistrationContactsTests(RegistrationCampaignBase):
         request.side_effect = requests.Timeout(private)
         with self.assertLogs("courses.services.registration_contacts", level="ERROR") as logs:
             response = self.submit()
-        registration = CourseRegistration.objects.get()
+            registration = CourseRegistration.objects.get()
+            intent = self.confirm_and_sync(registration)
         self.assertIn(response.status_code, {200, 302})
-        intent = JobIntent.objects.get(handler=HANDLER)
         self.assertEqual(intent.status, JobIntent.Status.FAILED)
         self.assertEqual(intent.last_error, "registration_contacts_failed")
         alert.assert_called_once_with(
@@ -181,8 +193,9 @@ class RegistrationContactsTests(RegistrationCampaignBase):
     def test_missing_config_is_not_silent_or_registration_failure(self, alert):
         with self.assertLogs("courses.services.registration_contacts", level="ERROR"):
             response = self.submit()
+            intent = self.confirm_and_sync(CourseRegistration.objects.get())
         self.assertIn(response.status_code, {200, 302})
-        self.assertEqual(JobIntent.objects.get(handler=HANDLER).status, JobIntent.Status.FAILED)
+        self.assertEqual(intent.status, JobIntent.Status.FAILED)
         alert.assert_called_once()
 
     @patch("courses.services.registration_contacts.notify_operator_alert")
@@ -191,8 +204,9 @@ class RegistrationContactsTests(RegistrationCampaignBase):
     def test_missing_newsletter_key_never_falls_back_to_the_site_key(self, request, alert):
         with self.assertLogs("courses.services.registration_contacts", level="ERROR"):
             response = self.submit()
+            intent = self.confirm_and_sync(CourseRegistration.objects.get())
         self.assertIn(response.status_code, {200, 302})
-        self.assertEqual(JobIntent.objects.get(handler=HANDLER).status, JobIntent.Status.FAILED)
+        self.assertEqual(intent.status, JobIntent.Status.FAILED)
         request.assert_not_called()
         alert.assert_called_once()
 
@@ -212,6 +226,7 @@ class RegistrationContactsTests(RegistrationCampaignBase):
         self.campaign.save(update_fields=["requires_approval"])
         self.submit(experience="Synthetic experience", accepted_nebius_sharing="on")
         registration = CourseRegistration.objects.get()
+        self.confirm_and_sync(registration)
         self.assertEqual(registration.status, CourseRegistration.Status.PENDING)
         self.assertTrue(registration.accepted_newsletter)
         self.assertTrue(registration.accepted_nebius_sharing)
@@ -421,3 +436,10 @@ class TickedRegistrationPushRuleTests(RegistrationCampaignBase):
         self.assertEqual(intent.status, JobIntent.Status.SUCCEEDED)
         # The same click also activates the account's consent, which pushes too.
         self.assertIn(PUSH_TAGS, [call.kwargs["json"]["tags"] for call in _posts(request)])
+
+    @patch("community_base.mail.relay.RequestsTransport.request", side_effect=_relay())
+    def test_missing_registration_is_skipped_without_retrying(self, request):
+        from courses.services.registration_contacts import sync_registration_to_relay
+
+        self.assertEqual(sync_registration_to_relay(999999999), "skipped")
+        request.assert_not_called()

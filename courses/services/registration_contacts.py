@@ -89,9 +89,13 @@ def registration_newsletter_consent(registration) -> bool:
 
 
 def sync_registration_to_relay(registration_id: int) -> str:
-    registration = CourseRegistration.objects.select_related("course__course", "user").get(
-        pk=registration_id
+    registration = (
+        CourseRegistration.objects.select_related("course__course", "user")
+        .filter(pk=registration_id)
+        .first()
     )
+    if registration is None:
+        return "skipped"
     # Imports never enqueue this job; the daily reconciliation
     # (``accounts.services.newsletter_reconcile``) covers imported consent.
     # A member already subscribed on the site was not asked again
