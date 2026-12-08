@@ -160,6 +160,9 @@ HISTORICAL_WORKFLOW_SHA256 = "d6730d36c41866adcfd933ef733132e26ea67d292ddd0334ca
 # Intake 623a5c59 (t1832u follow-up) drops the unused python-json-logger
 # runtime dependency and tqdm dev dependency after retiring
 # course_management/settings.py and scripts/load_project_data.py.
+# Intake f74583be enrolls courses.tests.test_course_family_warmup in strict mypy
+# (configuration only, no dependency change); the pyproject seal moves with
+# that reviewed pyproject.
 # If this seal fails after editing pyproject.toml, review the diff, then reseal:
 #   sha256sum pyproject.toml
 # and update STUDIO_COURSES_PYPROJECT_SHA256 below with the reviewed bytes.
@@ -236,7 +239,7 @@ HISTORICAL_WORKFLOW_SHA256 = "d6730d36c41866adcfd933ef733132e26ea67d292ddd0334ca
 # The newsletter reconcile and sync-health modules join strict mypy
 # (configuration only, no dependency change).
 # Intake beb93767 adds the resvg-py 0.3.2 runtime dependency (in-app social cards).
-STUDIO_COURSES_PYPROJECT_SHA256 = "07b8b4c540ea637acbd42803a829d656ffd894784cbf7f3c1e6d8fdb14d18321"
+STUDIO_COURSES_PYPROJECT_SHA256 = "1c68e0f89101a1209b73e13bd1d16e7ac83150ae67ae189f1eb14fb68b6a6fbb"
 # Issue #456's cb v0.5.28 pin bump moved the lock one advisory step
 # (urllib3 2.7.0 -> 2.8.0). Issue #462's v0.5.29 pin bump changes only the
 # community-base entry (tag and commit 22d5fcd0); the reviewed remediation

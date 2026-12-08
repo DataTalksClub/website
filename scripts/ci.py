@@ -347,6 +347,9 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     # Cohort leaderboard cache-miss build (intake 1c968197): narrow-column
     # build, fixed query count and display-name invalidation; new integration code.
     "courses/tests/test_leaderboard_build_queries.py",
+    # Course family boot warmup (intake f74583be): worker boot builds each visible
+    # family's anonymous page context; new integration code.
+    "courses/tests/test_course_family_warmup.py",
     # Sign-in latency (intake 9faef1b6): phase timing middleware, the
     # fewer-round-trip session store and their budgets; new integration code.
     "accounts/signin_phases.py",
