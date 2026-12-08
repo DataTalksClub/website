@@ -547,7 +547,7 @@
                           <h3>
                             <a class="band-link" href="{{ flow_item.url }}">{{ flow_item.module.title }}</a>
                           </h3>
-                          {% if assignments_visible %}
+                          {% if assignments_visible and flow_item.homework %}
                           <div class="course-flow-terminal">
                             <p class="mono-label">Homework</p>
                             <div

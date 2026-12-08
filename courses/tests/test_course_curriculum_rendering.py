@@ -532,3 +532,76 @@ class CoursePageCurriculumRenderingTests(TestCase):
         self.assertLess(main.index("Placed Project"), main.index('id="projects-heading"'))
         self.assertLess(main.index('id="projects-heading"'), main.index("Unplaced Project"))
         self.assertEqual([p.pk for p in response.context["section_projects"]], [unplaced.pk])
+
+    def test_shared_cohort_renders_no_homework_modules_in_order_with_real_urls(self):
+        cohort = self.make_cohort("2027", CurriculumFormat.SHARED)
+        curriculum = SharedCurriculum.objects.create(course=cohort.course)
+        specs = [
+            (20, "workflow-orchestration", "Workflow Orchestration"),
+            (10, "docker-terraform", "Docker and Terraform"),
+            (30, "data-warehouse", "Data Warehouse"),
+        ]
+        modules_by_slug = {}
+        for pos, slug, title in specs:
+            shared_module = SharedModule.objects.create(
+                curriculum=curriculum,
+                position=pos,
+                slug=slug,
+                title=title,
+            )
+            CohortSharedModule.objects.create(
+                cohort=cohort,
+                shared_module=shared_module,
+                position=pos,
+                terminal_homework=None,
+            )
+            modules_by_slug[slug] = shared_module
+
+        response = self.course_response(cohort)
+        page = response.content.decode("utf-8")
+        main = page[page.index("<main") : page.index("</main>")]
+        flow = response.context["curriculum_flow"]
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.context["is_module_curriculum"])
+        self.assertEqual(
+            [item.module.slug for item in flow],
+            ["docker-terraform", "workflow-orchestration", "data-warehouse"],
+        )
+        self.assertTrue(all(item.homework is None for item in flow))
+        self.assertNotContains(response, ">Homework</p>")
+
+        ordered_titles = (
+            "Docker and Terraform",
+            "Workflow Orchestration",
+            "Data Warehouse",
+        )
+        positions = [main.index(title) for title in ordered_titles]
+        self.assertEqual(positions, sorted(positions))
+
+        for item in flow:
+            expected_path = reverse(
+                "shared_module",
+                kwargs={
+                    "course_slug": cohort.course.slug,
+                    "module_slug": item.module.slug,
+                },
+            )
+            self.assertTrue(item.url.startswith(expected_path))
+            self.assertContains(response, item.url)
+
+        # Authenticated learner with an enrollment also renders cleanly without homework markup.
+        user = User.objects.create_user(
+            username="no-hw-learner@example.invalid",
+            email="no-hw-learner@example.invalid",
+            password="example-password",
+        )
+        Enrollment.objects.create(student=user, course=cohort)
+        self.client.login(
+            username="no-hw-learner@example.invalid",
+            password="example-password",
+        )
+        auth_response = self.course_response(cohort)
+        self.assertEqual(auth_response.status_code, 200)
+        self.assertNotContains(auth_response, ">Homework</p>")
+        self.assertIsNone(auth_response.context["submission_progress"])

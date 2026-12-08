@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Literal, TypeAlias
+from typing import Literal
 
 from django.db.models import Prefetch
 from django.urls import reverse
@@ -33,12 +33,12 @@ from courses.services.course_context import context_query
 
 @dataclass(frozen=True, slots=True)
 class ModuleFlowItem:
-    """One module and its ordered units, ending in terminal homework."""
+    """One module and its ordered units, optionally ending in terminal homework."""
 
     position: int
     module: Module | SharedModule
     units: tuple[Unit, ...]
-    homework: Homework
+    homework: Homework | None
     url: str
     kind: Literal["module"] = "module"
 
@@ -52,7 +52,7 @@ class ProjectFlowItem:
     kind: Literal["project"] = "project"
 
 
-CurriculumFlowEntry: TypeAlias = ModuleFlowItem | ProjectFlowItem
+type CurriculumFlowEntry = ModuleFlowItem | ProjectFlowItem
 
 
 def build_curriculum_flow(
@@ -146,9 +146,10 @@ def _shared_flow(
     A shared module has no cohort-owned units to prefetch here -- its lesson list
     lives on the module's own canonical ``/courses/<family>/<module>`` page, which
     is also where its link points, never the modules-format ``cohort_module`` route
-    that no ``SharedModule`` row resolves against.  A placement with no matching,
-    currently-visible homework (self-paced, or a homework the public list dropped)
-    is omitted rather than rendered with a broken assignment link.
+    that no ``SharedModule`` row resolves against.  When a placement has no
+    matching, currently-visible homework (e.g. an upcoming cohort without
+    assignments yet or a self-paced delivery), the module row and its URL are
+    still preserved with ``homework=None``.
     """
 
     homeworks_by_id = {homework.pk: homework for homework in homeworks}
@@ -160,9 +161,11 @@ def _shared_flow(
 
     flow: list[CurriculumFlowEntry] = []
     for placement in placements:
-        homework = homeworks_by_id.get(placement.terminal_homework_id)
-        if homework is None:
-            continue
+        homework = (
+            homeworks_by_id.get(placement.terminal_homework_id)
+            if placement.terminal_homework_id is not None
+            else None
+        )
         module = placement.shared_module
         flow.append(
             ModuleFlowItem(

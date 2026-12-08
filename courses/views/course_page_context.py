@@ -322,7 +322,9 @@ def listed_modules(
     if not is_module_curriculum:
         return modules
     items = [
-        entry.homework if entry.kind == "module" else entry.project for entry in curriculum_flow
+        entry.homework if entry.kind == "module" else entry.project
+        for entry in curriculum_flow
+        if entry.kind != "module" or entry.homework is not None
     ]
     items.extend(section_projects)
     return tuple(module for module in modules if any(module.item is item for item in items))
