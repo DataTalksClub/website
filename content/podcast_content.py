@@ -127,6 +127,51 @@ def _ordered_published_podcasts(
     )
 
 
+@lru_cache(maxsize=2)
+def _published_detail_navigation(
+    editorial_stamp: tuple[int, str],
+    people_stamp: tuple[int, str],
+) -> tuple[tuple[dict[str, Any], ...], dict[str, int], int]:
+    """Episode-prev/next order, slug positions and latest season, per catalogue stamp.
+
+    The detail page sorts the catalogue and scans it for its position on every
+    request; the inputs move only when the episode catalogue does, so one
+    stamp-keyed pass serves every render with identical values.
+    """
+
+    ordered = _ordered_published_podcasts(editorial_stamp, people_stamp)
+    in_order = tuple(sorted(ordered, key=lambda item: (item["season"], item["episode"])))
+    position_by_slug = {str(item["slug"]): index for index, item in enumerate(in_order)}
+    latest_season = max(item["season"] for item in ordered) if ordered else 0
+    return in_order, position_by_slug, latest_season
+
+
+def detail_navigation(
+    records: tuple[dict[str, Any], ...] | list[dict[str, Any]],
+) -> tuple[tuple[dict[str, Any], ...], dict[str, int], int] | None:
+    """Return the stamp-cached detail navigation when ``records`` is live."""
+
+    if not isinstance(records, tuple):
+        return None
+    try:
+        editorial_stamp = catalogue.synced_stamp(catalogue.EDITORIAL_SOURCE_SLUG)
+        people_stamp = catalogue.synced_stamp(catalogue.PEOPLE_SOURCE_SLUG)
+    except Exception:
+        return None
+    if not editorial_stamp[0]:
+        return None
+    try:
+        live = catalogue._synced_editorial("podcast", editorial_stamp, people_stamp)
+    except Exception:
+        return None
+    if live is not records:
+        return None
+    try:
+        return _published_detail_navigation(editorial_stamp, people_stamp)
+    except Exception:
+        return None
+
+
 def ordered_podcasts(
     records: tuple[dict[str, Any], ...] | None = None,
 ) -> tuple[dict[str, Any], ...]:
@@ -870,20 +915,41 @@ def _transcript(record: dict[str, Any], *, seekable: bool) -> tuple[TranscriptEn
 def _chapter_marker(transcript: tuple[TranscriptEntry, ...], index: int) -> TranscriptEntry | None:
     """The first timed line of the section a header at ``index`` opens."""
 
-    for candidate in transcript[index + 1 :]:
-        if candidate.header:
-            return None
-        if candidate.line and candidate.time and candidate.seconds is not None:
-            return candidate
-    return None
+    markers = _chapter_markers(transcript)
+    return markers.get(index)
+
+
+def _chapter_markers(
+    transcript: tuple[TranscriptEntry, ...],
+) -> dict[int, TranscriptEntry]:
+    """Map each header index to its section's first timed line, in one pass.
+
+    The previous per-header forward scan was quadratic in transcript length;
+    this reverse pass keeps the first timed line seen since the last header,
+    which is exactly what the forward scan returns, with identical values.
+    """
+
+    markers: dict[int, TranscriptEntry] = {}
+    candidate: TranscriptEntry | None = None
+    for index in range(len(transcript) - 1, -1, -1):
+        entry = transcript[index]
+        if entry.header:
+            if candidate is not None:
+                markers[index] = candidate
+            candidate = None
+            continue
+        if entry.line and entry.time and entry.seconds is not None:
+            candidate = entry
+    return markers
 
 
 def _timed_headers(transcript: tuple[TranscriptEntry, ...]) -> tuple[TranscriptEntry, ...]:
     """Give each section header its section's start, so its heading can seek."""
 
+    markers = _chapter_markers(transcript)
     timed: list[TranscriptEntry] = []
     for index, entry in enumerate(transcript):
-        marker = _chapter_marker(transcript, index) if entry.header else None
+        marker = markers.get(index) if entry.header else None
         if marker is not None:
             entry = replace(
                 entry, seconds=marker.seconds, time=marker.time, seek_href=marker.seek_href
@@ -915,11 +981,12 @@ def _timestamp_entries(
     """
 
     chapters: list[TimestampEntry] = []
+    markers = _chapter_markers(transcript)
     for index, entry in enumerate(transcript):
         label = entry.header.strip()
         if not label or len(label) > _TIMESTAMP_LABEL_MAX_LENGTH:
             continue
-        marker = _chapter_marker(transcript, index)
+        marker = markers.get(index)
         if marker is None or marker.seconds is None:
             continue
         chapters.append(

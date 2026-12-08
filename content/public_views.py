@@ -83,6 +83,7 @@ from .person_social import person_card_role, render_person_social_card, social_p
 from .podcast_content import (
     PlatformLink,
     detail_episode,
+    detail_navigation,
     episode_view,
     link_topics,
     podcast_platform_links,
@@ -1805,11 +1806,24 @@ def _render_podcast_detail(request: HttpRequest, episode: dict) -> HttpResponse:
     # Three related episodes, then the way along the catalogue: the episodes
     # either side of this one, in season and episode order.
     related = related_episodes(episode, podcasts, related_matches, limit=3)
-    in_order = sorted(podcasts, key=lambda item: (item["season"], item["episode"]))
-    position = next(index for index, item in enumerate(in_order) if item["slug"] == episode["slug"])
-    previous_episode = in_order[position - 1] if position > 0 else None
-    next_episode = in_order[position + 1] if position + 1 < len(in_order) else None
-    latest_season = max(item["season"] for item in podcasts)
+    navigation = detail_navigation(podcasts) if isinstance(podcasts, tuple) else None
+    if navigation is not None:
+        in_order, position_by_slug, latest_season = navigation
+        position = position_by_slug.get(episode["slug"])
+        if position is None:
+            position = next(
+                index for index, item in enumerate(in_order) if item["slug"] == episode["slug"]
+            )
+        previous_episode = in_order[position - 1] if position > 0 else None
+        next_episode = in_order[position + 1] if position + 1 < len(in_order) else None
+    else:
+        fallback_order = sorted(podcasts, key=lambda item: (item["season"], item["episode"]))
+        position = next(
+            index for index, item in enumerate(fallback_order) if item["slug"] == episode["slug"]
+        )
+        previous_episode = fallback_order[position - 1] if position > 0 else None
+        next_episode = fallback_order[position + 1] if position + 1 < len(fallback_order) else None
+        latest_season = max(item["season"] for item in podcasts)
     try:
         episode_graph = wiki_content.episode_graph(episode)
     except ImproperlyConfigured:

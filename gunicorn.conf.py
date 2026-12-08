@@ -168,8 +168,16 @@ def _warm_worker() -> None:
             wiki_reader.wiki_pages_by_slug()
             podcasts = podcast_content.ordered_podcasts()
             if podcasts:
+                podcast_content.detail_navigation(catalogue.podcasts())
                 wiki_content.episode_graph(podcasts[0])
                 wiki_content.related_episode_matches(podcasts[0])
+                # Pre-build the stamp-cached detail parse, related ranking and
+                # guest index for the newest episode so the first live render
+                # after a rolling restart does not pay the cold miss.
+                try:
+                    podcast_content.detail_episode(podcasts[0])
+                except Exception:
+                    pass
                 podcast_hub.guest_cards(
                     podcast_content.episode_view(
                         podcasts[0],
