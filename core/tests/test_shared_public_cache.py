@@ -1,0 +1,203 @@
+"""Signed-in pages reuse their public parts from the shared cache (intake fd400b73).
+
+Signed-in requests bypass the anonymous page cache, so before this change
+every one of them recomputed the public catalogue, article view and event Q&A
+link.  These tests pin the three properties the intake asks for:
+
+* the public values are built once per page-cache generation and then served
+  from the shared backend, so a repeat signed-in request spends fewer queries;
+* a committed write (the generation bump) and a new release orphan them;
+* no shared entry ever holds per-user content: after two different members
+  load each route, no stored value carries either member's address, name or
+  CSRF token, and each member still sees only their own identity.
+"""
+
+from __future__ import annotations
+
+import base64
+import pickle
+import re
+from unittest import mock
+
+from django.contrib.auth import get_user_model
+from django.db import connection
+from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
+
+from content import catalogue
+from content.tests.test_public_page_query_budgets import _drop_process_caches
+from core.page_cache import (
+    PAGE_CACHE_TABLE,
+    invalidate_anonymous_page_cache,
+    reset_page_cache_state,
+)
+from core.shared_public_cache import shared_public_key, shared_public_value
+from events.queries import published_event_records
+
+_CSRF_VALUES = re.compile(rb'(?:name="csrfmiddlewaretoken"|id="csrf-token") value="([^"]+)"')
+
+
+def _stored_shared_values() -> list[bytes]:
+    """Every shared-public entry in the cache table, as pickled bytes."""
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            f"SELECT value FROM {PAGE_CACHE_TABLE} WHERE cache_key LIKE %s",
+            ["%anon-page:shared:%"],
+        )
+        rows = cursor.fetchall()
+    return [base64.b64decode(value) for (value,) in rows]
+
+
+@override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
+class SharedPublicValueTests(TestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        reset_page_cache_state()
+
+    def tearDown(self) -> None:
+        reset_page_cache_state()
+        super().tearDown()
+
+    def test_builds_once_per_generation(self) -> None:
+        calls: list[int] = []
+
+        def build() -> tuple[str, ...]:
+            calls.append(1)
+            return ("public",)
+
+        self.assertEqual(shared_public_value("probe", build, parts=(1,)), ("public",))
+        self.assertEqual(shared_public_value("probe", build, parts=(1,)), ("public",))
+        self.assertEqual(len(calls), 1)
+        # Different public identifiers and buckets are different entries.
+        shared_public_value("probe", build, parts=(2,))
+        shared_public_value("probe", build, parts=(1,), bucket="tomorrow")
+        self.assertEqual(len(calls), 3)
+        invalidate_anonymous_page_cache()
+        shared_public_value("probe", build, parts=(1,))
+        self.assertEqual(len(calls), 4)
+
+    def test_a_new_release_never_reads_the_previous_release_values(self) -> None:
+        with override_settings(SOURCE_SHA="release-a"):
+            key_a = shared_public_key("probe")
+        with override_settings(SOURCE_SHA="release-b"):
+            key_b = shared_public_key("probe")
+        self.assertNotEqual(key_a, key_b)
+
+    def test_disabled_cache_always_builds(self) -> None:
+        calls: list[int] = []
+        with override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=False):
+            shared_public_value("probe", lambda: calls.append(1))
+            shared_public_value("probe", lambda: calls.append(1))
+        self.assertEqual(len(calls), 2)
+
+    def test_backend_failure_fails_open(self) -> None:
+        broken = mock.Mock()
+        broken.get.side_effect = RuntimeError("down")
+        with (
+            mock.patch("core.shared_public_cache._backend", return_value=broken),
+            self.assertLogs("core.shared_public_cache", level="WARNING"),
+        ):
+            self.assertEqual(shared_public_value("probe", lambda: 7), 7)
+
+    def test_falsy_values_are_cached_too(self) -> None:
+        calls: list[int] = []
+
+        def build() -> None:
+            calls.append(1)
+
+        shared_public_value("probe-none", build)
+        shared_public_value("probe-none", build)
+        self.assertEqual(len(calls), 1)
+
+
+@override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
+class SignedInPublicPartIsolationTests(TestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        _drop_process_caches()
+        reset_page_cache_state()
+        model = get_user_model()
+        self.alice = model.objects.create_user(
+            username="shared-cache-alice",
+            email="shared-cache-alice@example.invalid",
+            first_name="Alicesharedname",
+        )
+        self.bob = model.objects.create_user(
+            username="shared-cache-bob",
+            email="shared-cache-bob@example.invalid",
+            first_name="Bobsharedname",
+        )
+
+    def tearDown(self) -> None:
+        reset_page_cache_state()
+        super().tearDown()
+
+    def _signed_in_paths(self) -> list[str]:
+        paths = ["/"]
+        articles = catalogue.articles()
+        if articles:
+            paths.append(articles[0]["public_path"])
+        events = published_event_records()
+        if events:
+            paths.append(events[0]["public_path"])
+        return paths
+
+    def _get(self, user, path: str):
+        self.client.force_login(user)
+        response = self.client.get(path)
+        self.assertEqual(response.status_code, 200, path)
+        return response
+
+    def test_shared_entries_hold_no_per_user_content(self) -> None:
+        secrets: list[bytes] = []
+        for user in (self.alice, self.bob):
+            secrets.extend(value.encode() for value in (user.email, user.username, user.first_name))
+            for path in self._signed_in_paths():
+                secrets.extend(_CSRF_VALUES.findall(self._get(user, path).content))
+        stored = _stored_shared_values()
+        self.assertTrue(stored, "signed-in pages stored no shared public value")
+        for value in stored:
+            for secret in secrets:
+                self.assertNotIn(secret, value)
+            # A stored value is public data, never a user or request object.
+            self.assertNotIn(b"AnonymousUser", value)
+            self.assertNotIn(b"WSGIRequest", value)
+            pickle.loads(value)
+
+    def test_each_member_sees_only_their_own_identity(self) -> None:
+        for path in self._signed_in_paths():
+            with self.subTest(path=path):
+                self._get(self.alice, path)
+                body = self._get(self.bob, path).content
+                self.assertIn(self.bob.email.encode(), body)
+                self.assertNotIn(self.alice.email.encode(), body)
+                self.assertNotIn(self.alice.first_name.encode(), body)
+
+    def _warm_query_count(self, path: str) -> int:
+        self.client.force_login(self.alice)
+        self.client.get(path)
+        with CaptureQueriesContext(connection) as warm:
+            self.client.get(path)
+        # Production keeps the shared cache in Redis; only the test settings
+        # back it with a database table, so its reads are not page queries.
+        return sum(1 for query in warm if PAGE_CACHE_TABLE not in query["sql"])
+
+    def test_warm_signed_in_request_spends_fewer_queries_with_the_shared_cache(self) -> None:
+        for path in self._signed_in_paths():
+            with self.subTest(path=path):
+                with override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=False):
+                    without = self._warm_query_count(path)
+                with_shared = self._warm_query_count(path)
+                print(f"QUERIES {path} without={without} with={with_shared}")
+                self.assertLess(with_shared, without, path)
+
+    def test_signed_in_body_is_unchanged_by_the_shared_cache(self) -> None:
+        token = re.compile(rb'value="[A-Za-z0-9]{32,}"')
+        for path in self._signed_in_paths():
+            with self.subTest(path=path):
+                with override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=False):
+                    plain = self._get(self.alice, path).content
+                self._get(self.alice, path)
+                cached = self._get(self.alice, path).content
+                self.assertEqual(token.sub(b"", cached), token.sub(b"", plain), path)

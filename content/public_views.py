@@ -38,6 +38,7 @@ from core.home_content import wiki_graph as home_wiki_graph
 from core.runtime_config import get_str_setting
 from core.schema_ids import ALEXEY_PATH, alexey_person_fields
 from core.sensitive_query import has_sensitive_query_key
+from core.shared_public_cache import shared_public_value
 from core.sponsors import public_events_hub_sponsors
 from course_management.observability import record_event
 from courses.models import Cohort, Course, ProjectSubmission, SharedLesson, SharedModule
@@ -698,7 +699,18 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
     # The page's Q&A link: the website's own room -- the cohort's shared one
     # when the event belongs to a cohort that has one, else the event's own
     # (``events.cohorts.public_qna_link``).  Never an external Q&A service.
-    qna_link = public_qna_link(identity)
+    # The link is the same for every viewer but costs two to four queries, so
+    # it comes from the shared cache.  Q&A room writes never bump the page-cache
+    # generation (``event_qna`` is a non-public app there), so the entry lives
+    # one minute, and the minute bucket keeps an event that just ended from
+    # holding its open-room link.
+    qna_link = shared_public_value(
+        "event-qna-link",
+        lambda: public_qna_link(identity),
+        parts=(identity.pk,),
+        bucket=timezone.now().strftime("%Y-%m-%dT%H:%M"),
+        ttl=60,
+    )
     qna_url = qna_link.path if qna_link is not None else ""
     # A signed-in visitor registers in one click with the account's address, so
     # the card needs to know whether that account already holds a seat.
@@ -1679,8 +1691,15 @@ def article_detail(request: HttpRequest, slug: str) -> HttpResponse:
         )
     # The article's FAQ section, if it publishes one, comes from its own
     # document row alongside the body.  An article without one gets `None`, and
-    # the page then draws no FAQ region.
-    faq = article_faq(slug)
+    # the page then draws no FAQ region.  The composed reading view is identical
+    # for every viewer, so signed-in readers (who bypass the anonymous page
+    # cache) take it from the shared cache instead of re-reading the FAQ row and
+    # rebuilding the prose sections on every request.
+    composed_article = shared_public_value(
+        "article-view",
+        lambda: article_view(article, catalogue.people_by_slug(), article_faq(slug)),
+        parts=(slug,),
+    )
     article_trail = trail(("Blog", "/blog"), (article["title"], article["public_path"]))
     if social_subjects.article_uses_in_app_social_card(article):
         og_image = social_subjects.og_image_url(
@@ -1701,7 +1720,7 @@ def article_detail(request: HttpRequest, slug: str) -> HttpResponse:
             # The design system reading page (issue #179) renders this composed value:
             # the byline joined to the people records, the publication date and
             # reading estimate the design writes, and the body as prose sections.
-            "article": article_view(article, catalogue.people_by_slug(), faq),
+            "article": composed_article,
             "og_type": "article",
             # In-app event-style card unless the article carries a real designed landscape image.
             "og_image_url": og_image,
