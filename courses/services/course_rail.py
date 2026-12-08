@@ -22,6 +22,24 @@ from courses.models import (
     SharedModule,
 )
 
+#: Wide module columns (the README overview, its parsed parts and the JSON link
+#: lists) that no rail row draws: the rail shows each module's title, slug and
+#: lesson count.  Leaving them out of the rail query keeps a lesson render from
+#: transferring and decoding every module's overview on each request.
+RAIL_MODULE_DEFERRED_FIELDS = (
+    "overview_markdown",
+    "overview_rendered_html",
+    "overview_intro_markdown",
+    "overview_parts",
+    "overview_sections",
+    "workshop_recordings",
+    "community_notes",
+)
+
+#: Lesson bodies a navigation row never draws (rail rows and previous/next
+#: links use the title and slug only).
+NAVIGATION_LESSON_DEFERRED_FIELDS = ("content_markdown", "rendered_html", "code_sources")
+
 
 @dataclass
 class RailModule:
@@ -55,6 +73,7 @@ def course_rail(user, module: SharedModule, context_q: str = "") -> CourseRail:
             published=True,
             retired_at__isnull=True,
         )
+        .defer(*RAIL_MODULE_DEFERRED_FIELDS)
         .annotate(lesson_count=Count("lessons", filter=published_lessons))
         .order_by("position", "id")
     )

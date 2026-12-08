@@ -22,17 +22,23 @@ from courses.models import (
     SharedLesson,
     SharedModule,
 )
+from courses.services.attempt_flow import LearnerAttempts, attempt_rows
 from courses.services.course_context import (
     context_query,
     delivery_choices,
     remember_cohort,
     resolve_delivery_context,
 )
-from courses.services.attempt_flow import LearnerAttempts, attempt_rows
-from courses.templatetags.attempt_rail import ATTEMPT_STATUS_PILLS, cohort_attempts_for_request
-from courses.services.course_rail import course_rail, lessons_of, rail_placement
+from courses.services.course_rail import (
+    NAVIGATION_LESSON_DEFERRED_FIELDS,
+    RAIL_MODULE_DEFERRED_FIELDS,
+    course_rail,
+    lessons_of,
+    rail_placement,
+)
 from courses.services.module_syllabus import module_syllabus
 from courses.services.registration_campaigns import family_registration
+from courses.templatetags.attempt_rail import ATTEMPT_STATUS_PILLS, cohort_attempts_for_request
 from courses.views.homework_states import learner_homework_state
 
 
@@ -306,14 +312,22 @@ def shared_lesson_view(
             module__curriculum__course__visible=True,
             module__slug=module_slug,
             published=True,
-        ).select_related("module", "module__curriculum", "module__curriculum__course"),
+        )
+        .select_related("module", "module__curriculum", "module__curriculum__course")
+        # The lesson page draws its module's title and slug only; the module's
+        # README overview belongs to the module page.
+        .defer(*(f"module__{name}" for name in RAIL_MODULE_DEFERRED_FIELDS)),
         slug=lesson_slug,
     )
     module = lesson.module
     course = module.curriculum.course
     context = _apply_context(request, course)
+    # Siblings feed the rail rows and the previous/next links (title and slug):
+    # never transfer every lesson body of the module for them.
     siblings = list(
-        SharedLesson.objects.filter(module=module, published=True).order_by("position", "id")
+        SharedLesson.objects.filter(module=module, published=True)
+        .defer(*NAVIGATION_LESSON_DEFERRED_FIELDS)
+        .order_by("position", "id")
     )
     index = next((i for i, item in enumerate(siblings) if item.pk == lesson.pk), 0)
     previous_lesson = siblings[index - 1] if index > 0 else None

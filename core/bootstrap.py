@@ -202,7 +202,7 @@ def parse_database_url(
     *,
     environment: RuntimeEnvironment,
     allow_sqlite: bool = False,
-    conn_max_age: int = 600,
+    conn_max_age: int | None = None,
     conn_health_checks: bool = False,
 ) -> dict[str, Any]:
     """Parse a database URL and require PostgreSQL for deployed environments.
@@ -248,10 +248,19 @@ def database_configuration(
     database_url: object,
     sqlite_fallback: str | Path | None = None,
     name: str = "DATABASE_URL",
-    conn_max_age: int = 600,
+    conn_max_age: int | None = None,
     conn_health_checks: bool = False,
 ) -> dict[str, Any]:
-    """Build a database setting while keeping SQLite an explicit local/test choice."""
+    """Build a database setting while keeping SQLite an explicit local/test choice.
+
+    Connections persist for the worker's lifetime (``CONN_MAX_AGE=None``).  A
+    new connection to the production primary costs ~115 ms at the median and
+    up to ~370 ms (measured 8 Dec 2026 from the web host; the replica ~25 ms),
+    and most requests are replica-routed GETs, so with a 600 s cap the rare
+    write in a thread -- the emailed event confirmation link, a registration
+    POST, a sign-in -- kept paying that reconnect.  TCP keepalives below detect
+    a dead peer, and Django still drops a connection that errored.
+    """
 
     if database_url is not None:
         database = parse_database_url(

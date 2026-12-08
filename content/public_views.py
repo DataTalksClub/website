@@ -1428,9 +1428,13 @@ def event_registration_verify(request: HttpRequest) -> HttpResponse:
             )
         )
     with transaction.atomic():
+        # One locked read brings everything the confirmation needs: the event
+        # (redirect target, mail context), its series (mail sender) and the
+        # account (mail recipient, timezone), instead of a lazy round trip to
+        # the primary for each.  ``of=("self",)`` locks only the seat row.
         registration = (
-            EventRegistration.objects.select_for_update()
-            .select_related("event")
+            EventRegistration.objects.select_for_update(of=("self",))
+            .select_related("event", "event__event_series", "user")
             .filter(pk=payload["registration_id"])
             .first()
         )
@@ -1453,7 +1457,8 @@ def event_registration_verify(request: HttpRequest) -> HttpResponse:
     _remember_email_registration(request, registration)
     if registration.status == EventRegistration.Status.CONFIRMED:
         _grant_quick_account(request, registration)
-    return redirect(canonical_detail_path(registration.event.content_id))
+    # The event row is already loaded with the seat: no second identity read.
+    return redirect(canonical_detail_path(registration.event))
 
 
 #: How long after following the confirmation link this browser may create an
