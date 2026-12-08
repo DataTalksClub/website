@@ -411,6 +411,8 @@ module = [
     "accounts.signin_phases",
     "accounts.session_store",
     "accounts.tests.test_signin_phases",
+    "accounts.github_oauth",
+    "accounts.tests.test_github_oauth",
     "courses.scoring_jobs",
     "courses.tests.test_scoring_async",
     "courses.genmedia_policy",
