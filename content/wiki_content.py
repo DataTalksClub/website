@@ -397,7 +397,12 @@ def _published_episode_graph_index(
     wiki_stamp: tuple[int, str],
     editorial_stamp: tuple[int, str],
     people_stamp: tuple[int, str],
-) -> tuple[dict[str, dict[str, str]], dict[str, tuple[dict[str, Any], ...]]]:
+) -> tuple[
+    dict[str, dict[str, str]],
+    dict[str, tuple[dict[str, Any], ...]],
+    dict[str, tuple[dict[str, str], ...]],
+    dict[str, tuple[dict[str, str], ...]],
+]:
     held_graph = catalogue._synced_records(wiki_stamp, catalogue.WIKI_SOURCE_SLUG, "wiki_graph")
     graph = held_graph[0] if held_graph else {}
     podcasts = catalogue._synced_editorial("podcast", editorial_stamp, people_stamp)
@@ -412,7 +417,20 @@ def _published_episode_graph_index(
             continue
         incident.setdefault(source, []).append(link)
         incident.setdefault(target, []).append(link)
-    return nodes, {node_id: tuple(items) for node_id, items in incident.items()}
+    by_id: dict[str, list[dict[str, str]]] = {}
+    by_url: dict[str, list[dict[str, str]]] = {}
+    for node in nodes.values():
+        if node["type"] != "podcast":
+            continue
+        by_id.setdefault(node["id"], []).append(node)
+        if node["source_url"]:
+            by_url.setdefault(node["source_url"], []).append(node)
+    return (
+        nodes,
+        {node_id: tuple(items) for node_id, items in incident.items()},
+        {key: tuple(items) for key, items in by_id.items()},
+        {key: tuple(items) for key, items in by_url.items()},
+    )
 
 
 def episode_graph(episode: dict[str, Any]) -> EpisodeGraph:
@@ -429,6 +447,8 @@ def episode_graph(episode: dict[str, Any]) -> EpisodeGraph:
     shell = _episode_graph_shell(episode, state="no_data")
     episode_public_path = episode["public_path"]
     incident_by_node: dict[str, tuple[dict[str, Any], ...]] | None = None
+    podcast_by_id: dict[str, tuple[dict[str, str], ...]] | None = None
+    podcast_by_url: dict[str, tuple[dict[str, str], ...]] | None = None
     if isinstance(podcasts, tuple):
         wiki_stamp = catalogue.synced_stamp(catalogue.WIKI_SOURCE_SLUG)
         editorial_stamp = catalogue.synced_stamp(catalogue.EDITORIAL_SOURCE_SLUG)
@@ -443,7 +463,7 @@ def episode_graph(episode: dict[str, Any]) -> EpisodeGraph:
             and held_graph[0] is graph
             and catalogue._synced_editorial("podcast", editorial_stamp, people_stamp) is podcasts
         ):
-            nodes, incident_by_node = _published_episode_graph_index(
+            nodes, incident_by_node, podcast_by_id, podcast_by_url = _published_episode_graph_index(
                 wiki_stamp, editorial_stamp, people_stamp
             )
     if incident_by_node is None:
@@ -454,12 +474,26 @@ def episode_graph(episode: dict[str, Any]) -> EpisodeGraph:
     episode_node_id = (
         f"podcast:{episode_slug}" if isinstance(episode_slug, str) and episode_slug else ""
     )
-    matches = tuple(
-        node
-        for node in nodes.values()
-        if node["type"] == "podcast"
-        and (node["id"] == episode_node_id or node["source_url"] == episode_public_path)
-    )
+    if podcast_by_id is not None and podcast_by_url is not None:
+        matched_by_id = podcast_by_id.get(episode_node_id, ()) if episode_node_id else ()
+        matched_by_url = podcast_by_url.get(episode_public_path, ())
+        if matched_by_id and matched_by_url:
+            seen_ids: set[str] = set()
+            merged: list[dict[str, str]] = []
+            for node in (*matched_by_id, *matched_by_url):
+                if node["id"] not in seen_ids:
+                    seen_ids.add(node["id"])
+                    merged.append(node)
+            matches = tuple(merged)
+        else:
+            matches = matched_by_id or matched_by_url
+    else:
+        matches = tuple(
+            node
+            for node in nodes.values()
+            if node["type"] == "podcast"
+            and (node["id"] == episode_node_id or node["source_url"] == episode_public_path)
+        )
     if not matches:
         return shell
     if len(matches) != 1:
@@ -814,7 +848,12 @@ def episode_connections(
 ) -> EpisodeConnections:
     """Sort an episode's graph neighbours into topics and further reading."""
 
-    by_path = {page["public_path"]: page for page in pages}
+    from . import wiki_reader
+
+    if pages is wiki_reader.wiki_pages():
+        by_path = wiki_reader.wiki_pages_by_path()
+    else:
+        by_path = {page["public_path"]: page for page in pages}
     topics: dict[str, WikiTopicCard] = {}
     reading: dict[str, WikiTopicCard] = {}
     groups = {"wiki": topics, "article": reading, "book": reading, "event": reading}
@@ -881,6 +920,47 @@ def related_episode_matches(
     return _related_episode_matches(episode, limit=limit)
 
 
+@lru_cache(maxsize=2)
+def _published_related_index(
+    wiki_stamp: tuple[int, str],
+    editorial_stamp: tuple[int, str],
+    people_stamp: tuple[int, str],
+) -> tuple[
+    dict[str, dict[str, str]],
+    dict[str, dict[str, int]],
+    dict[str, float],
+    dict[str, tuple[tuple[str, int], ...]],
+    dict[str, int],
+]:
+    """Precomputed IDF weights, inverted concept postings, and newest-first order.
+
+    Built once per synced stamp so every cold episode detail miss ranks only
+    episodes that actually share a concept, without rescanning the full catalogue.
+    """
+
+    nodes, concepts = _published_episode_concepts(wiki_stamp, editorial_stamp, people_stamp)
+    episode_total = len(concepts)
+    reach: dict[str, int] = {}
+    for weights in concepts.values():
+        for concept_id in weights:
+            reach[concept_id] = reach.get(concept_id, 0) + 1
+    idf_by_concept = {
+        concept_id: log(1 + episode_total / count) for concept_id, count in reach.items()
+    }
+    podcasts = catalogue._synced_editorial("podcast", editorial_stamp, people_stamp)
+    newest_first = {
+        record["slug"]: index for index, record in enumerate(ordered_podcasts(podcasts))
+    }
+    postings: dict[str, list[tuple[str, int]]] = {}
+    for slug, weights in concepts.items():
+        if slug not in newest_first:
+            continue
+        for concept_id, weight in weights.items():
+            postings.setdefault(concept_id, []).append((slug, weight))
+    episodes_by_concept = {concept_id: tuple(items) for concept_id, items in postings.items()}
+    return nodes, concepts, idf_by_concept, episodes_by_concept, newest_first
+
+
 @lru_cache(maxsize=512)
 def _cached_related_matches(
     wiki_stamp: tuple[int, str],
@@ -891,21 +971,45 @@ def _cached_related_matches(
 ) -> tuple[RelatedEpisodeMatch, ...]:
     """The related-episode ranking for one slug, keyed by the stamps it reads.
 
-    The ranking scans every published episode's shared concepts per request;
-    the inputs move only when the wiki graph or the episode catalogue does, so
-    a stamp-keyed entry returns the identical ranking with no re-scan on warm
-    hits.
+    Uses the stamp-cached inverted concept index so cold misses touch only
+    episodes sharing at least one concept with ``slug``, returning identical
+    rankings and scores.
     """
 
-    del wiki_stamp, editorial_stamp, people_stamp
-    podcasts = catalogue.podcasts()
-    record = next(
-        (item for item in podcasts if isinstance(item, dict) and item.get("slug") == slug),
-        None,
+    nodes, concepts, idf_by_concept, episodes_by_concept, newest_first = _published_related_index(
+        wiki_stamp, editorial_stamp, people_stamp
     )
-    if record is None:
+    own = concepts.get(slug)
+    if not own:
         return ()
-    return _related_episode_matches(record, limit=limit)
+    shared_by_candidate: dict[str, list[tuple[float, str]]] = {}
+    for concept_id, own_weight in own.items():
+        idf = idf_by_concept[concept_id]
+        for other_slug, other_weight in episodes_by_concept.get(concept_id, ()):
+            if other_slug == slug:
+                continue
+            contribution = min(own_weight, other_weight) * idf
+            shared_by_candidate.setdefault(other_slug, []).append((contribution, concept_id))
+    candidates: list[tuple[float, int, int, str, tuple[SharedConcept, ...]]] = []
+    for other_slug, shared in shared_by_candidate.items():
+        shared.sort(key=lambda item: (-item[0], nodes[item[1]]["label"], item[1]))
+        candidates.append(
+            (
+                sum(contribution for contribution, _ in shared),
+                len(shared),
+                newest_first[other_slug],
+                other_slug,
+                tuple(
+                    SharedConcept(label=nodes[concept_id]["label"], url=nodes[concept_id]["url"])
+                    for _, concept_id in shared
+                ),
+            )
+        )
+    candidates.sort(key=lambda item: (-round(item[0], 9), -item[1], item[2], item[3]))
+    return tuple(
+        RelatedEpisodeMatch(slug=other_slug, score=score, concepts=shared_concepts)
+        for score, _, _, other_slug, shared_concepts in candidates[:limit]
+    )
 
 
 def _related_episode_matches(
@@ -1238,7 +1342,12 @@ def episode_topic_further(
     neighbour of every topic.
     """
 
-    by_path = {page["public_path"]: page for page in pages}
+    from . import wiki_reader
+
+    if pages is wiki_reader.wiki_pages():
+        by_path = wiki_reader.wiki_pages_by_path()
+    else:
+        by_path = {page["public_path"]: page for page in pages}
     kept: dict[str, WikiFurtherReading] = {}
     counts = {"book": 0, "event": 0}
     for topic in topics[:strongest]:

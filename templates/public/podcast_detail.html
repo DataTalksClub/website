@@ -465,7 +465,7 @@
               {% include "public/_podcast_player.html" %}
             </div>
           {% endif %}
-          {% if episode.listener_platform_links or episode.transcript %}
+          {% if episode.listener_platform_links or episode.has_transcript %}
             {% comment %}
               Where else the episode is, as the episode cards list it (each
               platform's mark and name), and the way to the transcript page.
@@ -493,7 +493,7 @@
                   {% endfor %}
                 </span>
               {% endif %}
-              {% if episode.transcript %}
+              {% if episode.has_transcript %}
                 <a class="band-link episode-transcript-link" href="{{ episode.public_path }}/transcript">Read the transcript →</a>
               {% endif %}
             </div>

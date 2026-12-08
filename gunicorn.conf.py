@@ -166,6 +166,7 @@ def _warm_worker() -> None:
             catalogue.chip_people_by_path()
             podcast_hub.event_index()
             wiki_reader.wiki_pages_by_slug()
+            wiki_reader.wiki_pages_by_path()
             podcasts = podcast_content.ordered_podcasts()
             if podcasts:
                 podcast_content.detail_navigation(catalogue.podcasts())

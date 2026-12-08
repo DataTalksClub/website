@@ -129,6 +129,15 @@ def _wiki_by_slug(stamp: tuple[int, str]) -> dict[str, Record]:
     return {str(record["slug"]): record for record in _wiki_state(stamp) if record.get("slug")}
 
 
+@lru_cache(maxsize=2)
+def _wiki_by_path(stamp: tuple[int, str]) -> dict[str, Record]:
+    return {
+        str(record["public_path"]): record
+        for record in _wiki_state(stamp)
+        if record.get("public_path")
+    }
+
+
 def wiki_pages() -> tuple[Record, ...]:
     """The wiki catalogue, in the A-Z order the hub pages through."""
 
@@ -141,10 +150,23 @@ def wiki_pages_by_slug() -> dict[str, Record]:
     return _wiki_by_slug(wiki_sync_stamp())
 
 
+def wiki_pages_by_path() -> dict[str, Record]:
+    """The wiki catalogue indexed by canonical public path for O(1) lookup."""
+
+    return _wiki_by_path(wiki_sync_stamp())
+
+
 def wiki_page(slug: str) -> Record | None:
     """One wiki page, or ``None`` when the wiki does not publish it."""
 
     return wiki_pages_by_slug().get(slug)
 
 
-__all__ = ["Record", "wiki_page", "wiki_pages", "wiki_pages_by_slug", "wiki_sync_stamp"]
+__all__ = [
+    "Record",
+    "wiki_page",
+    "wiki_pages",
+    "wiki_pages_by_path",
+    "wiki_pages_by_slug",
+    "wiki_sync_stamp",
+]

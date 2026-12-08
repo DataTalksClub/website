@@ -412,6 +412,7 @@ class Episode:
     transcript: tuple[TranscriptEntry, ...] = ()
     timestamp_entries: tuple[TimestampEntry, ...] = ()
     summary_paragraphs: tuple[str, ...] = ()
+    has_transcript: bool = False
 
     @property
     def season_episode(self) -> str:
@@ -1015,6 +1016,35 @@ def _timestamp_entries(
     return tuple(timed)
 
 
+def _timestamp_entries_from_chapters(
+    chapters: Any, *, seekable: bool
+) -> tuple[TimestampEntry, ...]:
+    """Reconstruct ``TimestampEntry`` values from precomputed ``catalogue_metadata``."""
+
+    if not isinstance(chapters, (list, tuple)) or not chapters:
+        return ()
+    entries: list[TimestampEntry] = []
+    for item in chapters:
+        if not isinstance(item, dict):
+            continue
+        seconds = item.get("seconds")
+        if seconds is not None and (
+            isinstance(seconds, bool) or not isinstance(seconds, (int, float))
+        ):
+            seconds = None
+        entries.append(
+            TimestampEntry(
+                label=str(item.get("label") or ""),
+                seconds=seconds,
+                time=str(item.get("time") or ""),
+                seek_href=_seek_href(seekable, seconds),
+                duration=str(item.get("duration") or ""),
+                anchor=str(item.get("anchor") or ""),
+            )
+        )
+    return tuple(entries)
+
+
 def _audio_source(record: dict[str, Any]) -> AudioSource | None:
     url = record.get("audio_url")
     if not isinstance(url, str) or not url:
@@ -1024,15 +1054,24 @@ def _audio_source(record: dict[str, Any]) -> AudioSource | None:
         return None
     duration = record.get("duration_seconds")
     duration = duration if isinstance(duration, int) and not isinstance(duration, bool) else None
-    seconds = [
-        entry["sec"]
-        for entry in record.get("transcript") or ()
-        if isinstance(entry, dict)
-        and isinstance(entry.get("sec"), (int, float))
-        and not isinstance(entry.get("sec"), bool)
-    ]
+    if "transcript" in record:
+        seconds = [
+            entry["sec"]
+            for entry in record.get("transcript") or ()
+            if isinstance(entry, dict)
+            and isinstance(entry.get("sec"), (int, float))
+            and not isinstance(entry.get("sec"), bool)
+        ]
+        max_seconds: int | float | None = max(seconds) if seconds else None
+    else:
+        raw_max = record.get("transcript_max_seconds")
+        max_seconds = (
+            raw_max if isinstance(raw_max, (int, float)) and not isinstance(raw_max, bool) else None
+        )
     low, high = AUDIO_CLOCK_SLACK
-    shares_clock = bool(duration and seconds and low <= duration - max(seconds) <= high)
+    shares_clock = bool(
+        duration and max_seconds is not None and low <= duration - max_seconds <= high
+    )
     return AudioSource(url=url, duration_seconds=duration, shares_clock=shares_clock)
 
 
@@ -1048,7 +1087,20 @@ def episode_view(
     published = str(record.get("published") or "")
     watch_url, watch_label = _watch_destination(record)
     video = _video_embed(record)
-    transcript = _transcript(record, seekable=video is not None) if include_transcript else ()
+    if include_transcript and "transcript" in record:
+        transcript = _transcript(record, seekable=video is not None)
+        timestamp_entries = _timestamp_entries(transcript) if transcript else ()
+        has_transcript = bool(transcript)
+    elif include_transcript and isinstance(record.get("transcript_chapters"), (list, tuple)):
+        transcript = ()
+        timestamp_entries = _timestamp_entries_from_chapters(
+            record["transcript_chapters"], seekable=video is not None
+        )
+        has_transcript = bool(record.get("has_transcript"))
+    else:
+        transcript = ()
+        timestamp_entries = ()
+        has_transcript = bool(record.get("transcript") or record.get("has_transcript"))
     return Episode(
         title=_required_text(record, "title"),
         description=_required_text(record, "description"),
@@ -1070,8 +1122,46 @@ def episode_view(
         spotify=_spotify_embed(record),
         audio=_audio_source(record),
         transcript=transcript,
-        timestamp_entries=_timestamp_entries(transcript) if transcript else (),
+        timestamp_entries=timestamp_entries,
         summary_paragraphs=_summary_paragraphs(record),
+        has_transcript=has_transcript,
+    )
+
+
+@lru_cache(maxsize=2)
+def _published_podcasts_by_slug(
+    editorial_stamp: tuple[int, str],
+    people_stamp: tuple[int, str],
+) -> dict[str, dict[str, Any]]:
+    return {
+        str(item["slug"]): item
+        for item in catalogue._synced_editorial("podcast", editorial_stamp, people_stamp)
+        if isinstance(item, dict) and isinstance(item.get("slug"), str)
+    }
+
+
+@lru_cache(maxsize=512)
+def _cached_detail_episode_from_metadata(
+    editorial_stamp: tuple[int, str],
+    people_stamp: tuple[int, str],
+    slug: str,
+) -> Episode | None:
+    """One episode page's ``Episode`` built from in-memory ``catalogue_metadata``.
+
+    Avoids loading or parsing the full ``SyncedDocument.record`` transcript blob
+    on episode detail pages, which only render ``has_transcript``,
+    ``timestamp_entries`` and ``audio.shares_clock``.
+    """
+
+    if not editorial_stamp[0] or not slug:
+        return None
+    record = _published_podcasts_by_slug(editorial_stamp, people_stamp).get(slug)
+    if record is None:
+        return None
+    return episode_view(
+        record,
+        people_by_slug=catalogue.chip_people_by_slug(),
+        resource_podcast_records=catalogue.podcasts(),
     )
 
 
@@ -1083,13 +1173,10 @@ def _cached_detail_episode(
 ) -> Episode | None:
     """One episode page's parsed ``Episode``, keyed by the stamps it depends on.
 
-    The detail template renders the full transcript (entries, chapter markers,
-    durations) and the guest/show-note composition.  Parsing that per request
-    is the dominant warm-hit CPU on episode pages (the transcript scan is
-    quadratic in chapter markers), while the inputs -- the synced editorial and
-    people rows -- move only when their stamps do.  The cached value is the
-    exact ``episode_view`` result, so pages render identical bytes with no
-    database read and no re-parse on warm hits.
+    Fallback path for full-record detail loads (episodes whose metadata lacks
+    precomputed chapters).  The cached value is the exact ``episode_view``
+    result, so pages render identical bytes with no database read and no
+    re-parse on warm hits.
     """
 
     if not editorial_stamp[0] or not slug:
@@ -1130,6 +1217,22 @@ def detail_episode(record: dict[str, Any]) -> Episode:
             resource_podcast_records=catalogue.podcasts(),
         )
     if not editorial_stamp[0]:
+        return episode_view(
+            record,
+            people_by_slug=catalogue.chip_people_by_slug(),
+            resource_podcast_records=catalogue.podcasts(),
+        )
+    if "transcript" not in record and (
+        "transcript_chapters" in record or not record.get("has_transcript")
+    ):
+        try:
+            live_meta = _published_podcasts_by_slug(editorial_stamp, people_stamp).get(slug)
+        except Exception:
+            live_meta = None
+        if live_meta is record:
+            cached = _cached_detail_episode_from_metadata(editorial_stamp, people_stamp, slug)
+            if cached is not None:
+                return cached
         return episode_view(
             record,
             people_by_slug=catalogue.chip_people_by_slug(),
@@ -1220,7 +1323,20 @@ def related_episodes(
     wiki has yet to file a new episode.
     """
 
-    by_slug = {item.get("slug"): item for item in records}
+    by_slug: dict[str, dict[str, Any]] | None = None
+    if isinstance(records, tuple):
+        try:
+            editorial_stamp = catalogue.synced_stamp(catalogue.EDITORIAL_SOURCE_SLUG)
+            people_stamp = catalogue.synced_stamp(catalogue.PEOPLE_SOURCE_SLUG)
+            if (
+                editorial_stamp[0]
+                and catalogue._synced_editorial("podcast", editorial_stamp, people_stamp) is records
+            ):
+                by_slug = _published_podcasts_by_slug(editorial_stamp, people_stamp)
+        except Exception:
+            by_slug = None
+    if by_slug is None:
+        by_slug = {str(item.get("slug")): item for item in records if item.get("slug") is not None}
     kept = tuple(
         by_slug[match.slug]
         for match in matches

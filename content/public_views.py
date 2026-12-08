@@ -1960,7 +1960,11 @@ def podcast_detail(request: HttpRequest, season: str, episode: str, slug: str) -
     record = _podcast_by_number(season, episode)
     if request.path_info != record["public_path"]:
         return permanent_public_redirect(request, target=record["public_path"])
-    if "transcript" not in record and record.get("has_transcript"):
+    if (
+        "transcript" not in record
+        and record.get("has_transcript")
+        and "transcript_chapters" not in record
+    ):
         record = catalogue.podcast(str(record["slug"])) or record
     return _render_podcast_detail(request, record)
 

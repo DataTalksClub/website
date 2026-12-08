@@ -168,6 +168,8 @@ def _resource_url(
     value: Any,
     *,
     records: Sequence[Mapping[str, Any]] | None,
+    episode_index: tuple[dict[str, Mapping[str, Any]], dict[tuple[int, int], Mapping[str, Any]]]
+    | None = None,
 ) -> tuple[str, bool]:
     if not isinstance(value, str) or not value.strip():
         raise PodcastResourceError("podcast resource URL is required")
@@ -202,7 +204,7 @@ def _resource_url(
 
     if not internal_path.startswith("/podcast/"):
         raise PodcastResourceError("podcast internal resource URL must target an episode")
-    by_path, by_number = _episode_index(records)
+    by_path, by_number = episode_index if episode_index is not None else _episode_index(records)
     target = by_path.get(internal_path)
     if target is None:
         numbered = _NUMBERED_FLAT_PATH.fullmatch(internal_path)
@@ -229,6 +231,10 @@ def normalize_podcast_resource(
     value: Mapping[str, Any],
     *,
     records: Sequence[Mapping[str, Any]] | None = None,
+    _episode_index_cache: tuple[
+        dict[str, Mapping[str, Any]], dict[tuple[int, int], Mapping[str, Any]]
+    ]
+    | None = None,
 ) -> NormalizedPodcastResource:
     """Normalize one resource, raising for a value that must not be rendered."""
 
@@ -244,7 +250,9 @@ def normalize_podcast_resource(
     elif label_value is not None and label_value != title_value:
         raise PodcastResourceError("podcast resource title and label disagree")
     title = normalize_resource_title(title_value)
-    url, is_external = _resource_url(value.get("url"), records=records)
+    url, is_external = _resource_url(
+        value.get("url"), records=records, episode_index=_episode_index_cache
+    )
     normalized = NormalizedPodcastResource(
         title=title,
         url=url,
@@ -281,10 +289,24 @@ def normalize_podcast_resources(
         if strict:
             raise PodcastResourceError("podcast resources must be a list")
         return ()
+    episode_index_cache: (
+        tuple[dict[str, Mapping[str, Any]], dict[tuple[int, int], Mapping[str, Any]]] | None
+    ) = None
+    if records is not None and any(
+        isinstance(item, Mapping)
+        and isinstance(item.get("url"), str)
+        and ("/podcast/" in item["url"])
+        for item in value
+    ):
+        episode_index_cache = _episode_index(records)
     prepared: list[NormalizedPodcastResource] = []
     for resource in value:
         try:
-            prepared.append(normalize_podcast_resource(resource, records=records))
+            prepared.append(
+                normalize_podcast_resource(
+                    resource, records=records, _episode_index_cache=episode_index_cache
+                )
+            )
         except PodcastResourceError:
             if strict:
                 raise

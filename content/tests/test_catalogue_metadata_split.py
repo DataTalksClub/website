@@ -9,9 +9,31 @@ from django.db import connection
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 
-from content import catalogue
+from content import catalogue, podcast_content, wiki_content
 from content.catalogue_metadata import METADATA_SPLIT_KINDS
 from content.models import SyncedDocument
+
+
+def _clear_caches() -> None:
+    for fn in (
+        catalogue._synced_records,
+        catalogue._synced_editorial,
+        catalogue._synced_full_record_by_slug,
+        catalogue._synced_full_record_by_path,
+        catalogue._synced_editorial_detail,
+        catalogue._synced_collection_counts,
+        catalogue._people,
+        podcast_content._ordered_published_podcasts,
+        podcast_content._published_detail_navigation,
+        podcast_content._published_podcasts_by_slug,
+        podcast_content._cached_detail_episode_from_metadata,
+        podcast_content._cached_detail_episode,
+        wiki_content._published_episode_graph_index,
+        wiki_content._published_episode_concepts,
+        wiki_content._published_related_index,
+        wiki_content._cached_related_matches,
+    ):
+        fn.cache_clear()
 
 
 def _checksum(seed: str) -> str:
@@ -19,18 +41,13 @@ def _checksum(seed: str) -> str:
 
 
 class SyncedDocumentMetadataSplitTests(TestCase):
+    def tearDown(self) -> None:
+        _clear_caches()
+        super().tearDown()
+
     def setUp(self) -> None:
         super().setUp()
-        for fn in (
-            catalogue._synced_records,
-            catalogue._synced_editorial,
-            catalogue._synced_full_record_by_slug,
-            catalogue._synced_full_record_by_path,
-            catalogue._synced_editorial_detail,
-            catalogue._synced_collection_counts,
-            catalogue._people,
-        ):
-            fn.cache_clear()
+        _clear_caches()
         self.editorial, _ = EngineContentSource.objects.get_or_create(
             slug=catalogue.EDITORIAL_SOURCE_SLUG,
             defaults={
@@ -217,3 +234,99 @@ class SyncedDocumentMetadataSplitTests(TestCase):
                 self.assertTrue(editorial_queries)
                 for sql in editorial_queries:
                     self.assertNotIn('"record"', sql)
+
+    def test_cold_podcast_detail_skips_full_record_and_matches_full_render(self) -> None:
+        SyncedDocument.objects.create(
+            source=self.editorial,
+            content_kind="podcast",
+            stable_key="ep-2",
+            slug="ep-2",
+            title="Episode Two",
+            public_path="/podcast/s99/e02-ep-2",
+            source_path="_podcast/ep-2.md",
+            checksum=_checksum("ep-2"),
+            record={
+                "slug": "ep-2",
+                "title": "Episode Two",
+                "description": "A rich episode description.",
+                "summary": "Paragraph one.\n\nParagraph two.",
+                "season": 99,
+                "episode": 2,
+                "published": "2026-12-03",
+                "public_path": "/podcast/s99/e02-ep-2",
+                "guests": ["alexey"],
+                "video": {"provider": "youtube", "id": "dQw4w9WgXcQ"},
+                "audio_url": "https://anchor.fm/s/1234/podcast/play/5678/ep.mp3",
+                "duration_seconds": 1820,
+                "links": {"youtube": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"},
+                "transcript": [
+                    {"header": "Introduction"},
+                    {"sec": 0, "time": "0:00", "who": "Alexey", "line": "Welcome everyone."},
+                    {"sec": 60, "who": "Guest", "line": "Thanks for having me."},
+                    {"header": "Deep Dive"},
+                    {"sec": 600, "time": "10:00", "who": "Alexey", "line": "Let us dive in."},
+                    {"sec": 1800, "time": "30:00", "who": "Guest", "line": "Wrapping up."},
+                ],
+                "transcript_provenance": {"source": "yt"},
+            },
+            is_published=True,
+        )
+        _clear_caches()
+        # Warm only the catalogue lists and wiki graph (as gunicorn post_worker_init does).
+        podcasts = catalogue.podcasts()
+        catalogue.wiki_graph()
+        meta_record = next(item for item in podcasts if item["slug"] == "ep-2")
+        self.assertIn("transcript_chapters", meta_record)
+        self.assertEqual(meta_record["transcript_max_seconds"], 1800)
+        self.assertEqual(
+            [ch["label"] for ch in meta_record["transcript_chapters"]],
+            ["Introduction", "Deep Dive"],
+        )
+
+        # Compare episode_view from metadata vs full record: identical chapters,
+        # has_transcript, and audio clock alignment.
+        full_record = catalogue.podcast("ep-2")
+        self.assertIsNotNone(full_record)
+        assert full_record is not None
+        meta_view = podcast_content.episode_view(
+            meta_record,
+            people_by_slug=catalogue.chip_people_by_slug(),
+            resource_podcast_records=podcasts,
+        )
+        full_view = podcast_content.episode_view(
+            full_record,
+            people_by_slug=catalogue.chip_people_by_slug(),
+            resource_podcast_records=podcasts,
+        )
+        self.assertEqual(meta_view.has_transcript, full_view.has_transcript)
+        self.assertEqual(meta_view.timestamp_entries, full_view.timestamp_entries)
+        self.assertEqual(meta_view.audio, full_view.audio)
+
+        # Render cold episode detail GET (catalogue warm, detail caches cold):
+        # must issue zero full-record DB queries for podcast.
+        podcast_content._cached_detail_episode_from_metadata.cache_clear()
+        podcast_content._cached_detail_episode.cache_clear()
+        catalogue._synced_full_record_by_slug.cache_clear()
+        catalogue._synced_editorial_detail.cache_clear()
+        with CaptureQueriesContext(connection) as ctx:
+            meta_response = self.client.get("/podcast/s99/e02-ep-2")
+        self.assertEqual(meta_response.status_code, 200)
+        self.assertContains(meta_response, "Read the transcript")
+        self.assertContains(meta_response, "Deep Dive")
+        self.assertContains(meta_response, "10 min")
+        self.assertContains(meta_response, "20 min")
+        podcast_record_queries = [
+            q["sql"] for q in ctx if "content_synceddocument" in q["sql"] and '"record"' in q["sql"]
+        ]
+        self.assertEqual(podcast_record_queries, [])
+
+        # Verify rendered HTML matches rendering with the full record byte-for-byte.
+        from django.test import RequestFactory
+
+        from content.public_views import _render_podcast_detail
+
+        request = RequestFactory().get("/podcast/s99/e02-ep-2")
+        request.user = type("Anon", (), {"is_authenticated": False})()
+        meta_html = _render_podcast_detail(request, meta_record).content
+        full_html = _render_podcast_detail(request, full_record).content
+        self.assertEqual(meta_html, full_html)

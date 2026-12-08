@@ -1,5 +1,6 @@
 """A dedicated worker executes durable jobs without a Relay task round trip."""
 
+import contextlib
 import importlib.util
 import io
 import os
@@ -59,27 +60,34 @@ class WorkerSettingsTests(SimpleTestCase):
 
     def test_gunicorn_warmup_loads_faq_wiki_and_people_catalogues(self):
         config = self._load_gunicorn_config()
-        with (
-            patch("django.urls.get_resolver"),
-            patch("accounts.services.timezones.build_timezone_options"),
-            patch("django.template.loader.get_template"),
-            patch("core.navigation.public_primary_navigation") as warm_nav,
-            patch("content.catalogue.collection_counts"),
-            patch("content.catalogue.wiki_graph"),
-            patch("content.catalogue.people") as warm_people,
-            patch("content.catalogue.articles") as warm_articles,
-            patch("content.catalogue.books") as warm_books,
-            patch("content.catalogue.media_at") as warm_media,
-            patch("content.wiki_reader.wiki_pages_by_slug") as warm_wiki,
-            patch("content.podcast_content.ordered_podcasts", return_value=[]),
-            patch("content.wiki_content.topic_episode_weights") as warm_topic_weights,
-            patch("content.topic_reading.articles_citing") as warm_citations,
-            patch("content.event_content.event_groups"),
-            patch("content.podcast_hub.published_hub_episodes_by_slug") as warm_hub_episodes,
-            patch("content.faq_data.faq_courses") as warm_faq,
-            patch("content.docs_reader.docs_page"),
-            patch("content.tour_content.tour_page"),
-        ):
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(patch("django.urls.get_resolver"))
+            stack.enter_context(patch("accounts.services.timezones.build_timezone_options"))
+            stack.enter_context(patch("django.template.loader.get_template"))
+            warm_nav = stack.enter_context(patch("core.navigation.public_primary_navigation"))
+            stack.enter_context(patch("content.catalogue.collection_counts"))
+            stack.enter_context(patch("content.catalogue.wiki_graph"))
+            warm_people = stack.enter_context(patch("content.catalogue.people"))
+            warm_articles = stack.enter_context(patch("content.catalogue.articles"))
+            warm_books = stack.enter_context(patch("content.catalogue.books"))
+            warm_media = stack.enter_context(patch("content.catalogue.media_at"))
+            warm_chip_slug = stack.enter_context(patch("content.catalogue.chip_people_by_slug"))
+            warm_chip_path = stack.enter_context(patch("content.catalogue.chip_people_by_path"))
+            warm_events = stack.enter_context(patch("content.podcast_hub.event_index"))
+            warm_wiki = stack.enter_context(patch("content.wiki_reader.wiki_pages_by_slug"))
+            warm_wiki_path = stack.enter_context(patch("content.wiki_reader.wiki_pages_by_path"))
+            stack.enter_context(patch("content.podcast_content.ordered_podcasts", return_value=[]))
+            warm_topic_weights = stack.enter_context(
+                patch("content.wiki_content.topic_episode_weights")
+            )
+            warm_citations = stack.enter_context(patch("content.topic_reading.articles_citing"))
+            stack.enter_context(patch("content.event_content.event_groups"))
+            warm_hub_episodes = stack.enter_context(
+                patch("content.podcast_hub.published_hub_episodes_by_slug")
+            )
+            warm_faq = stack.enter_context(patch("content.faq_data.faq_courses"))
+            stack.enter_context(patch("content.docs_reader.docs_page"))
+            stack.enter_context(patch("content.tour_content.tour_page"))
             config.post_worker_init(None)
 
         warm_nav.assert_called_once_with()
@@ -87,7 +95,11 @@ class WorkerSettingsTests(SimpleTestCase):
         warm_articles.assert_called_once_with()
         warm_books.assert_called_once_with()
         warm_media.assert_called_once_with("/images/_warmup")
+        warm_chip_slug.assert_called_once_with()
+        warm_chip_path.assert_called_once_with()
+        warm_events.assert_called_once_with()
         warm_wiki.assert_called_once_with()
+        warm_wiki_path.assert_called_once_with()
         warm_topic_weights.assert_called_once_with("/wiki/_warmup")
         warm_citations.assert_called_once_with("/wiki/_warmup")
         warm_hub_episodes.assert_called_once_with()
