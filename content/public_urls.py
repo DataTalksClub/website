@@ -2,7 +2,7 @@ from django.urls import path, re_path
 
 from event_qna import views as qna_views
 
-from . import legal_views, public_views
+from . import download_views, legal_views, public_views
 from .book_routes import DATED_BOOK_SLUG_PATTERN
 from .podcast_routes import EPISODE_PATTERN, SEASON_PATTERN
 from .social_images import views as social_views
@@ -203,6 +203,11 @@ urlpatterns = [
         "books/<path:slug>",
         public_views.editorial_detail_alias_redirect,
         {"collection": "book"},
+    ),
+    path(
+        "downloads/<slug:slug>.pdf",
+        download_views.worksheet_pdf,
+        name="download-worksheet-pdf",
     ),
     path("people", public_views.collection_hub, {"collection": "people"}, name="people"),
     path("people.html", public_views.permanent_public_redirect, {"target": "/people"}),

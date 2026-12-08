@@ -159,6 +159,8 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     # cache); the bare ``<subject>/social`` is a short-cached 302 to it.
     "content.social_images.views.social_image": STABLE_RELEASE_ASSET,
     # -- Public: editorial detail (canonical path, no query).
+    # A printable worksheet PDF: the same bytes for everyone, no query.
+    "content.download_views.worksheet_pdf": EDITORIAL_DETAIL,
     "content.legal_views.impressum": EDITORIAL_DETAIL,
     "content.legal_views.privacy": EDITORIAL_DETAIL,
     "content.legal_views.terms": EDITORIAL_DETAIL,

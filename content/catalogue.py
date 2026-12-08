@@ -119,12 +119,16 @@ NEWSLETTER_PAGE_KIND = "newsletter_page"
 #: authored under ``academy/`` in the same repository.
 ACADEMY_PAGE_KIND = "academy_page"
 ACADEMY_SHARED_KIND = "academy_shared"
+#: The printable worksheets (one row per ``downloads/<slug>.yaml``) the site
+#: draws as PDFs at ``/downloads/<slug>.pdf``.
+DOWNLOAD_WORKSHEET_KIND = "download_worksheet"
 SITE_PAGE_SYNCED_KINDS = (
     "podcast_platforms",
     SLACK_PAGE_KIND,
     NEWSLETTER_PAGE_KIND,
     ACADEMY_PAGE_KIND,
     ACADEMY_SHARED_KIND,
+    DOWNLOAD_WORKSHEET_KIND,
 )
 
 #: The kind the course catalogue copies are stored under. Each course
@@ -884,6 +888,15 @@ def newsletter_page() -> Record | None:
 
     held = records(NEWSLETTER_PAGE_KIND)
     return held[0] if held else None
+
+
+def download_worksheet(slug: str) -> Record | None:
+    """The printable worksheet published as ``/downloads/<slug>.pdf``, or ``None``."""
+
+    return next(
+        (record for record in records(DOWNLOAD_WORKSHEET_KIND) if record.get("slug") == slug),
+        None,
+    )
 
 
 def academy_pages() -> tuple[Record, ...]:

@@ -14,6 +14,7 @@ profiles (see the last row); its README and PR template say so. `_data/events.ya
 | Articles / blog | PR to `DataTalksClub/content`: `articles/YYYY/yy-mm-dd-slug.md`, images in `images/posts/` | Content Sync |
 | Books (Book of the Week) | PR to `DataTalksClub/content`: `books/YYYY/yy-mm-dd-slug.yaml`, images in `images/books/` | Content Sync |
 | Academy pages and the Hireable With AI landing/sessions page | PR to `DataTalksClub/content`: `academy/*.md` (session dates live in `academy/sessions.md` front matter) | Content Sync |
+| Printable download worksheets (PDF), e.g. the Data Engineering Roadmap Tracker | PR to `DataTalksClub/content`: `downloads/<slug>.yaml` (eyebrow, title, lead, `how_to`, `modules` with `title`/`focus`/`checks`/`task`, closing, `links`; parser `content/sync_parsers/downloads.py`) | Content Sync; the website draws the PDF at request time at `/downloads/<slug>.pdf` (`content/download_documents.py`), so editing the YAML is the only step. Link to it from an article or wiki page as an ordinary link |
 | `/slack` page copy | PR to `DataTalksClub/content`: `slack.yaml` | Content Sync |
 | Sponsors | Website database, Studio `/studio/sponsors/` (staff sign-in) | Live at once |
 | Header announcement banner | Studio `/studio/settings` (`site.announcement.enabled` and `site.announcement.message`, one safe line) | Live at once |

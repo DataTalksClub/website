@@ -233,6 +233,8 @@ def render(
     folio: Folio,
     lang: str,
     subject: str = "",
+    author: str = "Alexey Grigorev, DataTalks.Club Academy",
+    creator: str = "DataTalks.Club Academy",
 ) -> bytes:
     """The blocks as an A4 PDF named after its title, in the page's own language."""
 
@@ -245,9 +247,9 @@ def render(
         topMargin=MARGIN,
         bottomMargin=BOTTOM,
         title=title,
-        author="Alexey Grigorev, DataTalks.Club Academy",
+        author=author,
         subject=subject,
-        creator="DataTalks.Club Academy",
+        creator=creator,
         lang=lang,
         displayDocTitle=1,
     )
