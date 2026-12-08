@@ -257,3 +257,86 @@ def managed_registration(model_class, token):
         .filter(pk=pk, email_normalized=email)
         .first()
     )
+
+
+# -- durable confirmation send (intake 1c6399a0) ------------------------------
+
+#: The job that sends a re-issued confirmation email after the request.
+CONFIRMATION_SEND_HANDLER = "courses.registration_confirmation_send"
+CONFIRMATION_SEND_MAX_ATTEMPTS = 10
+
+
+def confirmation_token_generation(token):
+    """The short token hash the mail idempotency key already carries."""
+
+    import hashlib
+
+    return hashlib.sha256((token or "").encode()).hexdigest()[:24]
+
+
+def queue_confirmation_send(registration):
+    """Hand a re-issued confirmation email to one durable job.
+
+    Resend, fix-email and public recovery used to send in ``on_commit``
+    inside the request: the mail context reads, the ``EmailDelivery`` row,
+    its deliver intent and their own transaction, ~10 sequential primary
+    round trips (intake 1c6399a0). One intent written in the caller's
+    transaction now carries the send: it commits with the new token, so a
+    crash after commit cannot lose the email, and the mail idempotency key
+    (registration + token generation) is unchanged, so a retried job never
+    sends twice.  If the intent cannot be written, the old after-commit send
+    still runs, so the member gets the email either way.
+    """
+
+    from community_base.jobs import dispatch_after_commit
+
+    generation = confirmation_token_generation(registration.email_confirmation_token)
+    # No extra savepoint around the dispatch: its INSERT already runs in
+    # get_or_create's own savepoint, so a failed write leaves the caller's
+    # transaction usable for the fallback below.
+    try:
+        dispatch_after_commit(
+            CONFIRMATION_SEND_HANDLER,
+            f"registration-confirmation-send:{registration.pk}:{generation}",
+            {"registration_id": registration.pk, "generation": generation},
+            max_attempts=CONFIRMATION_SEND_MAX_ATTEMPTS,
+        )
+    except Exception:
+        logger.exception(
+            "registration_confirmation_dispatch_failed",
+            extra={"registration_id": registration.pk},
+        )
+        transaction.on_commit(partial(_send_confirmation_now, registration))
+
+
+def _send_confirmation_now(registration):
+    from course_management.package_mail import send_registration_confirmation_mail
+
+    send_registration_confirmation_mail(registration)
+
+
+def run_confirmation_send(registration_id, generation):
+    """The job half of ``queue_confirmation_send``.
+
+    Sends the confirmation email for the token generation that was issued.
+    Skipped when the registration is gone, already confirmed (the email
+    would ask to confirm what is confirmed), or its token was re-issued
+    again meanwhile: that newer token has its own job, and this one's link
+    would no longer work.
+    """
+
+    from courses.models.cohort import CourseRegistration
+
+    registration = (
+        CourseRegistration.objects.select_related(
+            "campaign__current_course", "course__course", "user"
+        )
+        .filter(pk=registration_id)
+        .first()
+    )
+    if registration is None or registration.email_confirmed:
+        return "skipped"
+    if confirmation_token_generation(registration.email_confirmation_token) != generation:
+        return "superseded"
+    _send_confirmation_now(registration)
+    return "sent"
