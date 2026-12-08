@@ -227,6 +227,45 @@ class HomeworkStepsTests(HomeworkDetailViewTestBase):
             ).exists()
         )
 
+    def test_final_submit_reads_each_row_once_inside_its_transaction(self):
+        """Intake df83d0ef: every submit statement runs on the primary.
+
+        The homework is re-read once (eligibility, reused by the submit), the
+        enrollment once (enroll_learner), and full_clean runs no foreign-key
+        existence queries.
+        """
+
+        self.client.get(self.homework_url())
+        self.save(self.question1, "3", 0)
+        self.save(self.question2, "answer from draft", 1)
+        with CaptureQueriesContext(connection) as submit_queries:
+            response = self.client.post(
+                self.step_url("review"),
+                {
+                    "assignment_key": assignment_key(self.homework),
+                    "draft_token": self.draft_token(),
+                    "homework_step": "review",
+                    "revision": 2,
+                    "intent": "submit",
+                },
+            )
+        self.assertEqual(response.status_code, 302)
+        sql = [query["sql"] for query in submit_queries.captured_queries]
+        homework_reads = [
+            q for q in sql if q.startswith("SELECT") and 'FROM "courses_homework"' in q
+        ]
+        enrollment_reads = [
+            q for q in sql if q.startswith("SELECT") and 'FROM "courses_enrollment"' in q
+        ]
+        # One eligibility read before the draft is locked, one inside the lock.
+        self.assertEqual(len(homework_reads), 2, homework_reads)
+        # One for the page context, one in enroll_learner.
+        self.assertEqual(len(enrollment_reads), 2, enrollment_reads)
+        self.assertFalse([q for q in sql if q.startswith('SELECT 1 AS "a"')])
+        submission = Submission.objects.get(student=self.user, homework=self.homework)
+        self.assertEqual(submission.answer_set.get(question=self.question1).answer_text, "3")
+        self.assertTrue(Enrollment.objects.filter(student=self.user, course=self.course).exists())
+
     def test_blank_required_homework_url_cannot_be_submitted_from_review(self):
         self.homework.homework_url_field = True
         self.homework.save(update_fields=["homework_url_field"])

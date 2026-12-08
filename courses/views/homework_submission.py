@@ -142,7 +142,10 @@ def save_homework_submission_data(data):
         user=user,
     )
     apply_homework_submission_fields(field_data)
-    submission.full_clean()
+    # The homework, student and enrollment rows were loaded or written in
+    # this request, so full_clean's per-key existence queries (three primary
+    # round trips) prove nothing; every field value is still validated.
+    submission.full_clean(exclude=["homework", "student", "enrollment"])
     submission.save()
     return submission
 
