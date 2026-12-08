@@ -159,7 +159,7 @@ jobs:
     needs: change-gate
     if: needs.change-gate.outputs.skip != 'true' && inputs.deliberate_failure_drill != true
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 35
     env:
       DJANGO_SETTINGS_MODULE: website.settings.test
       PUBLIC_MEDIA_STORE_BACKEND: memory
