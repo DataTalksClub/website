@@ -216,6 +216,9 @@ WARMUP_TEMPLATES = (
     "courses/course.html",
     "courses/shared_module.html",
     "courses/shared_lesson.html",
+    # The landing page of every sign-up's confirmation email (intake 8fe34533):
+    # its first render after a rollout compiled the page and its base.
+    "courses/registration_confirm.html",
     "public/podcast_hub.html",
     "public/podcast_detail.html",
     "public/podcast_transcript.html",
