@@ -13,26 +13,26 @@ from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
 
+from core.shared_public_cache import shared_public_value
 from courses.models import (
     Cohort,
     CohortSharedModule,
     Course,
     DeliveryMode,
-    SharedCurriculum,
     SharedLesson,
     SharedModule,
 )
+from courses.services.attempt_flow import LearnerAttempts, attempt_rows
 from courses.services.course_context import (
     context_query,
     delivery_choices,
     remember_cohort,
     resolve_delivery_context,
 )
-from courses.services.attempt_flow import LearnerAttempts, attempt_rows
-from courses.templatetags.attempt_rail import ATTEMPT_STATUS_PILLS, cohort_attempts_for_request
 from courses.services.course_rail import course_rail, lessons_of, rail_placement
 from courses.services.module_syllabus import module_syllabus
 from courses.services.registration_campaigns import family_registration
+from courses.templatetags.attempt_rail import ATTEMPT_STATUS_PILLS, cohort_attempts_for_request
 from courses.views.homework_states import learner_homework_state
 
 
@@ -405,6 +405,22 @@ def dispatch_two_segment_path(request: HttpRequest, course_slug: str, segment: s
     edition-slug shim calls in with no real cohort/module segment to check).
     """
 
+    # Whether the segment names a published module is the same for every
+    # viewer, and it is the question every cohort page asks first; the shared
+    # cache answers it without a query on all but the first request of a
+    # generation (a module or course write bumps the generation).
+    if not shared_public_value(
+        "two-segment-is-module",
+        lambda: SharedModule.objects.filter(
+            curriculum__course__slug=course_slug, slug=segment, published=True
+        ).exists(),
+        parts=(course_slug, segment),
+    ):
+        # Not a module: ``course_view`` renders the cohort page for exactly
+        # this ``(course_slug, segment)``, which is also what a matching
+        # cohort would render, so no course, curriculum or cohort lookup is
+        # needed to decide it.
+        return None
     module = (
         SharedModule.objects.filter(
             curriculum__course__slug=course_slug, slug=segment, published=True
@@ -412,30 +428,21 @@ def dispatch_two_segment_path(request: HttpRequest, course_slug: str, segment: s
         .select_related("curriculum", "curriculum__course")
         .first()
     )
-    if module is not None:
-        course = module.curriculum.course
-        if not course.visible:
-            raise Http404(f"No visible course named {course_slug!r}.")
-        # The registry classifies the page rendered, not this dispatcher: a
-        # clean anonymous module is public; cohort pages stay private.
-        request.cache_view_override = "courses.views.shared_course.shared_module_view"  # type: ignore[attr-defined]
-        return shared_module_view(
-            request,
-            course_slug,
-            segment,
-            course=course,
-            module=module,
-        )
-    course = Course.objects.filter(slug=course_slug).first()
-    if course is None:
+    if module is None:
         return None
-    if SharedCurriculum.objects.filter(course=course).exists():
-        cohort = Cohort.objects.filter(course=course, identifier=segment).first()
-        if cohort is not None:
-            from .course import _render_cohort_page
-
-            return _render_cohort_page(request, course.slug, cohort.identifier)
-    return None
+    course = module.curriculum.course
+    if not course.visible:
+        raise Http404(f"No visible course named {course_slug!r}.")
+    # The registry classifies the page rendered, not this dispatcher: a
+    # clean anonymous module is public; cohort pages stay private.
+    request.cache_view_override = "courses.views.shared_course.shared_module_view"  # type: ignore[attr-defined]
+    return shared_module_view(
+        request,
+        course_slug,
+        segment,
+        course=course,
+        module=module,
+    )
 
 
 def _legacy_two_segment_fallback(request: HttpRequest, course: Course, segment: str):
