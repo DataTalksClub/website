@@ -96,7 +96,11 @@ def _visible_course_title(course_slug: str) -> str | None:
 
     if not course_slug:
         return None
-    return Course.objects.filter(slug=course_slug, visible=True).values_list("title", flat=True).first()
+    return (
+        Course.objects.filter(slug=course_slug, visible=True)
+        .values_list("title", flat=True)
+        .first()
+    )
 
 
 def _download_of(record: dict, course_title: str) -> CourseDownload:
@@ -310,12 +314,13 @@ def course_title_of(row) -> str:
 def confirm(token: object, *, now=None) -> Confirmation:
     """Subscribe and tag the address behind ``token``; a second click changes nothing."""
 
+    from community_base.mail.relay_contacts import RelayContactsError
+
     from accounts.services.newsletter_relay import (
         consent_tags,
         push_consent,
         relay_batch_opt_out_reasons,
     )
-    from community_base.mail.relay_contacts import RelayContactsError
 
     now = now or timezone.now()
     row = pending_row(token, now=now)

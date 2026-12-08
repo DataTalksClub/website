@@ -37,12 +37,12 @@ def course_interest_subscribe(request: HttpRequest, slug: str) -> HttpResponse:
         raise Http404("No course download is offered here.")
     if str(request.POST.get("company") or "").strip():
         # The honeypot: answer like a success, store nothing.
-        return _private(render(request, "account/course_interest_sent.html", {"download": download}))
+        return _private(
+            render(request, "account/course_interest_sent.html", {"download": download})
+        )
     email = request.POST.get("email")
     try:
-        course_interest.submit(
-            download, email=email, consent=request.POST.get("consent") == "yes"
-        )
+        course_interest.submit(download, email=email, consent=request.POST.get("consent") == "yes")
     except course_interest.SignupRefused as refused:
         code = str(refused)
         status = 429 if code == "rate_limited" else 400
@@ -81,6 +81,4 @@ def course_interest_confirm(request: HttpRequest) -> HttpResponse:
         "course_slug": outcome.course_slug,
         "token": token if outcome.state == "failed" else "",
     }
-    return _private(
-        render(request, "account/course_interest_confirm.html", context, status=status)
-    )
+    return _private(render(request, "account/course_interest_confirm.html", context, status=status))

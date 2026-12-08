@@ -48,6 +48,12 @@ def publish(trees: dict[str, dict]) -> None:
             parser.upsert(item, source, media_store())
 
 
+def resolved(slug: str = "ml-zoomcamp-roadmap-tracker") -> course_interest.CourseDownload:
+    download = course_interest.resolve_download(slug)
+    assert download is not None
+    return download
+
+
 def relay(opt_out: dict | None = None, fail: bool = False):
     """A Relay that answers the batch preference read and the contact upsert."""
 
@@ -102,7 +108,7 @@ class CourseInterestBase(TestCase):
 
 class AssociationTests(CourseInterestBase):
     def test_only_a_visible_family_resolves(self):
-        download = course_interest.resolve_download("ml-zoomcamp-roadmap-tracker")
+        download = resolved()
         self.assertEqual(
             (download.course_slug, download.course_title, download.interest_tag),
             ("ml-zoomcamp", "Machine Learning Zoomcamp", "course-interest-ml-zoomcamp"),
@@ -132,10 +138,16 @@ class AssociationTests(CourseInterestBase):
     def test_a_course_without_a_download_draws_no_chapter(self):
         other = Course.objects.create(slug="llm-zoomcamp", title="LLM Zoomcamp")
         make_cohort(other, 2026, project_count=1)
-        self.assertNotIn("family-download", self.client.get("/courses/llm-zoomcamp").content.decode())
+        self.assertNotIn(
+            "family-download", self.client.get("/courses/llm-zoomcamp").content.decode()
+        )
 
     def test_every_worksheet_pdf_still_downloads_directly(self):
-        for slug in ("ml-zoomcamp-roadmap-tracker", "orphan-roadmap-tracker", "data-engineering-roadmap-tracker"):
+        for slug in (
+            "ml-zoomcamp-roadmap-tracker",
+            "orphan-roadmap-tracker",
+            "data-engineering-roadmap-tracker",
+        ):
             with self.subTest(slug):
                 response = self.client.get(f"/downloads/{slug}.pdf")
                 self.assertEqual(response.status_code, 200)
@@ -183,7 +195,9 @@ class SubmitTests(CourseInterestBase):
             with self.subTest(name):
                 response = self.post(**data)
                 self.assertContains(response, text, status_code=status)
-                self.assertContains(response, "Download the PDF without subscribing", status_code=status)
+                self.assertContains(
+                    response, "Download the PDF without subscribing", status_code=status
+                )
         self.assertFalse(CourseInterestSignup.objects.exists())
         send.assert_not_called()
 
@@ -212,7 +226,7 @@ class SubmitTests(CourseInterestBase):
         self.assertEqual(statuses, [200, 200, 429])
 
     def test_a_reserved_test_address_gets_no_mail(self, send):
-        download = course_interest.resolve_download("ml-zoomcamp-roadmap-tracker")
+        download = resolved()
         with self.captureOnCommitCallbacks(execute=True):
             token = course_interest.submit(download, email="probe@example.com", consent=True)
         self.assertTrue(token)
@@ -223,7 +237,7 @@ class SubmitTests(CourseInterestBase):
 class ConfirmTests(CourseInterestBase):
     def setUp(self):
         super().setUp()
-        download = course_interest.resolve_download("ml-zoomcamp-roadmap-tracker")
+        download = resolved()
         with patch(SEND) as send, self.captureOnCommitCallbacks(execute=True):
             course_interest.submit(download, email=READER, consent=True)
         self.token = send.call_args.args[2]
@@ -256,7 +270,8 @@ class ConfirmTests(CourseInterestBase):
         self.assertEqual((payload["audience"], payload["client"]), ("dtc", "dtc-newsletter"))
         self.assertEqual(payload["status"], "subscribed")
         self.assertEqual(
-            payload["tags"], ["consent-site", "consent-course-download", "course-interest-ml-zoomcamp"]
+            payload["tags"],
+            ["consent-site", "consent-course-download", "course-interest-ml-zoomcamp"],
         )
         keys = {call.kwargs["headers"]["Authorization"] for call in request.call_args_list}
         self.assertEqual(keys, {f"Bearer {NEWSLETTER_KEY}"})
@@ -274,23 +289,27 @@ class ConfirmTests(CourseInterestBase):
     def test_an_already_subscribed_address_only_gains_the_tag_after_confirming(self):
         # The form itself never reads or writes Relay, so an anonymous post
         # cannot tag somebody else's subscribed address.
-        download = course_interest.resolve_download("ml-zoomcamp-roadmap-tracker")
+        download = resolved()
         with patch(TRANSPORT) as request, patch(SEND):
             course_interest.submit(download, email="other@learners.example.org.uk", consent=True)
         request.assert_not_called()
 
     def test_any_relay_opt_out_is_never_overridden(self):
-        cases = {
+        cases: dict[str, dict] = {
             "global_unsubscribe": {"global_unsubscribed": True},
             "audience_unsubscribe": {"audience_unsubscribed": True},
             "client_unsubscribe": {"client_unsubscribed": True},
             "hard_bounce": {"suppressed": True, "suppression_reasons": ["hard_bounce"]},
             "complaint": {"suppressed": True, "suppression_reasons": ["complaint"]},
-            "newsletter_category_opt_out": {"categories": [{"tag": "newsletter", "enabled": False}]},
+            "newsletter_category_opt_out": {
+                "categories": [{"tag": "newsletter", "enabled": False}]
+            },
         }
         for reason, state in cases.items():
             with self.subTest(reason):
-                CourseInterestSignup.objects.update(confirmed_at=None, outcome="", opt_out_reason="")
+                CourseInterestSignup.objects.update(
+                    confirmed_at=None, outcome="", opt_out_reason=""
+                )
                 with patch(TRANSPORT, side_effect=relay(state)) as request:
                     response = self.client.post(self.url, {"token": self.token})
                 self.assertContains(response, "We didn't subscribe you")
@@ -304,14 +323,18 @@ class ConfirmTests(CourseInterestBase):
         self.assertContains(response, "Try again", status_code=502)
         self.assertIsNone(CourseInterestSignup.objects.get().confirmed_at)
         with patch(TRANSPORT, side_effect=relay()):
-            self.assertContains(self.client.post(self.url, {"token": self.token}), "You're subscribed")
+            self.assertContains(
+                self.client.post(self.url, {"token": self.token}), "You're subscribed"
+            )
 
     def test_bad_expired_or_orphaned_links_do_nothing(self):
         with patch(TRANSPORT) as request:
             for token in ("", "nope", self.token + "x"):
                 with self.subTest(token=token):
                     self.assertContains(
-                        self.client.post(self.url, {"token": token}), "doesn't work", status_code=400
+                        self.client.post(self.url, {"token": token}),
+                        "doesn't work",
+                        status_code=400,
                     )
             CourseInterestSignup.objects.update(
                 confirmation_sent_at=timezone.now() - timedelta(days=8)
