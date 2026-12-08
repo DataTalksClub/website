@@ -242,6 +242,38 @@ def parse_database_url(
     return database
 
 
+#: ``DATABASE_POOL_MODE`` values: empty for a direct connection, or
+#: ``transaction`` for PgBouncer in transaction pooling mode.
+POOL_MODE_TRANSACTION = "transaction"
+POOL_MODES = ("", POOL_MODE_TRANSACTION)
+#: Seconds a pooled client connection (Django -> local PgBouncer) is reused.
+POOLED_CONN_MAX_AGE = 600
+#: PgBouncer database alias suffix for the session-mode pool that deploy
+#: migrations use, so their longer timeout stays on their own session.
+MIGRATION_POOL_SUFFIX = "_session"
+#: Serving timeouts.  Direct connections send them as startup options;
+#: behind PgBouncer they are role defaults with the same values.
+POOLED_ROLE_TIMEOUTS = {
+    "statement_timeout": "30s",
+    "lock_timeout": "5s",
+    "idle_in_transaction_session_timeout": "1min",
+}
+DIRECT_STARTUP_OPTIONS = (
+    "-c statement_timeout=30000 -c lock_timeout=5000 -c idle_in_transaction_session_timeout=60000"
+)
+
+
+def database_pool_mode(value: object) -> str:
+    """Validate ``DATABASE_POOL_MODE`` (unset or empty means a direct connection)."""
+
+    if value is None:
+        return ""
+    mode = _text("DATABASE_POOL_MODE", value, allow_empty=True).strip()
+    if mode not in POOL_MODES:
+        _fail("DATABASE_POOL_MODE", "invalid-pool-mode")
+    return mode
+
+
 def database_configuration(
     *,
     environment: RuntimeEnvironment,
@@ -250,6 +282,7 @@ def database_configuration(
     name: str = "DATABASE_URL",
     conn_max_age: int | None = None,
     conn_health_checks: bool = False,
+    pool_mode: str = "",
 ) -> dict[str, Any]:
     """Build a database setting while keeping SQLite an explicit local/test choice.
 
@@ -260,8 +293,26 @@ def database_configuration(
     write in a thread -- the emailed event confirmation link, a registration
     POST, a sign-in -- kept paying that reconnect.  TCP keepalives below detect
     a dead peer, and Django still drops a connection that errored.
+
+    ``pool_mode="transaction"`` is for a URL that points at PgBouncer in
+    transaction pooling mode (intake 2c77c9e3).  Consecutive transactions of
+    one Django connection may then run on different server connections, so:
+
+    * server-side cursors are disabled (``QuerySet.iterator()`` would
+      otherwise open a named cursor that outlives its transaction);
+    * no ``options`` startup parameter is sent.  PgBouncer rejects startup
+      parameters it cannot track, and PostgreSQL does not report these
+      timeouts, so it could not re-apply them per client.  The same
+      timeouts are role defaults instead (``ALTER ROLE ... SET``, see
+      ``POOLED_ROLE_TIMEOUTS``), which every server connection receives;
+    * the client connection is local to the web host and cheap to reopen,
+      so it is recycled every ``POOLED_CONN_MAX_AGE`` seconds and checked
+      before reuse.  A PgBouncer restart or a cutover that drops clients
+      then costs a reconnect instead of a failed request.
     """
 
+    if pool_mode not in POOL_MODES:
+        _fail("DATABASE_POOL_MODE", "invalid-pool-mode")
     if database_url is not None:
         database = parse_database_url(
             name,
@@ -283,12 +334,14 @@ def database_configuration(
             options.setdefault("keepalives_idle", 30)
             options.setdefault("keepalives_interval", 10)
             options.setdefault("keepalives_count", 3)
-            options.setdefault(
-                "options",
-                "-c statement_timeout=30000 "
-                "-c lock_timeout=5000 "
-                "-c idle_in_transaction_session_timeout=60000",
-            )
+            if pool_mode == POOL_MODE_TRANSACTION:
+                if "options" in options:
+                    _fail(name, "pooled-database-startup-options")
+                database["DISABLE_SERVER_SIDE_CURSORS"] = True
+                database["CONN_MAX_AGE"] = POOLED_CONN_MAX_AGE
+                database["CONN_HEALTH_CHECKS"] = True
+            else:
+                options.setdefault("options", DIRECT_STARTUP_OPTIONS)
         return database
     if environment not in {RuntimeEnvironment.LOCAL, RuntimeEnvironment.TEST}:
         _fail(name, "missing")

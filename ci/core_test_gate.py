@@ -98,6 +98,7 @@ CORE_POSTGRES_TEST_MODULES: Final[tuple[str, ...]] = (
 CORE_PYTEST_CONTRACT_MODULES: Final[tuple[str, ...]] = (
     "ci/tests/test_deploy_ci_gate.py",
     "ci/tests/test_coolify_token_guard.py",
+    "ci/tests/test_pgbouncer_service.py",
     "ci/tests/test_heavy_failure_alert.py",
     "ci/tests/test_coolify_promote.py",
     "tests_ci/test_prepush_gate.py",

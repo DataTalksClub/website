@@ -7,6 +7,7 @@ from django.core.exceptions import ImproperlyConfigured
 from core.bootstrap import (
     RuntimeEnvironment,
     database_configuration,
+    database_pool_mode,
     parse_bool,
     parse_environment,
     parse_list,
@@ -66,6 +67,7 @@ def database_from_environment(
     return database_configuration(
         environment=environment,
         database_url=os.getenv("DATABASE_URL"),
+        pool_mode=database_pool_mode(os.getenv("DATABASE_POOL_MODE")),
     )
 
 
