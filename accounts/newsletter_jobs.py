@@ -5,6 +5,7 @@ from datetime import timedelta
 from community_base.jobs import dispatch_after_commit, schedule
 from community_base.jobs.registry import JobContext, JobPayload, register_handler
 from community_base.jobs.runner import RetryableJobError
+from django.utils import timezone
 
 from accounts.services.newsletter_relay import (
     CONSENT_HANDLER,
@@ -13,10 +14,7 @@ from accounts.services.newsletter_relay import (
     sync_account_consent,
     sync_account_opt_out,
 )
-from django.utils import timezone
-
 from accounts.services.newsletter_sync_health import HEALTH_HANDLER, RECONCILE_HANDLER
-
 
 MAX_PARTS = 80
 CONTINUE_DELAY = timedelta(seconds=30)
