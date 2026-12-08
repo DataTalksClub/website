@@ -583,3 +583,118 @@ class DurableBackendJoinedUserTests(TestCase):
         self.assertIsNone(learner_profile_for(user))
         profile = ensure_learner_profile(user)
         self.assertEqual(learner_profile_for(user), profile)
+
+
+class ResendConfirmationJobTests(_RegistrationPostCase):
+    """Resend/fix-email/recovery mail leaves the request (intake 1c6399a0)."""
+
+    def _pending(self, email="latfix-resend@example.com"):
+        from courses.registration_confirmation import issue_confirmation_token
+
+        registration = CourseRegistration.objects.create(
+            campaign=self.campaign,
+            course=self.cohort,
+            email=email,
+            email_normalized=email,
+            name="Latfix Resend",
+            country="Germany",
+            region="Europe",
+            role=CourseRegistration.Role.DATA_ENGINEER,
+        )
+        issue_confirmation_token(registration)
+        CourseRegistration.objects.filter(pk=registration.pk).update(
+            email_confirmation_sent_at=timezone.now() - timedelta(minutes=5)
+        )
+        registration.refresh_from_db()
+        return registration
+
+    def _resend(self, registration):
+        from courses.registration_confirmation import management_token
+
+        with (
+            override_settings(COMMUNITY_BASE=self._relay()),
+            patch("community_base.jobs.backends.relay.submit_async", return_value=True),
+        ):
+            with (
+                CaptureQueriesContext(connection) as ctx,
+                self.captureOnCommitCallbacks(execute=True),
+            ):
+                response = Client().post(
+                    reverse("registration_confirmation_resend"),
+                    {"token": management_token(registration)},
+                )
+        return response, ctx
+
+    def test_resend_writes_one_intent_and_the_job_sends_the_same_mail_once(self):
+        from courses.registration_confirmation import (
+            CONFIRMATION_SEND_HANDLER,
+            confirmation_token_generation,
+        )
+
+        registration = self._pending()
+        response, ctx = self._resend(registration)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Check your inbox")
+        sqls = [q["sql"] for q in ctx.captured_queries]
+        # No mail context, delivery row or its deliver intent in the request.
+        self.assertFalse([q for q in sqls if '"cb_mail_emaildelivery"' in q])
+        self.assertFalse([q for q in sqls if '"courses_course"' in q])
+        # The registration lock + token UPDATE, the intent (get_or_create in
+        # its savepoint) and the cold page-chrome reads a warm worker caches.
+        self.assertLessEqual(len(ctx), 11, msg=f"Expected <= 11 queries, got {len(ctx)}")
+        self.assertFalse(EmailDelivery.objects.exists())
+        registration.refresh_from_db()
+        generation = confirmation_token_generation(registration.email_confirmation_token)
+        intent = JobIntent.objects.get(handler=CONFIRMATION_SEND_HANDLER)
+        self.assertEqual(
+            intent.payload, {"registration_id": registration.pk, "generation": generation}
+        )
+        self._run(intent)
+        self._run(intent)  # a retried job reuses the mail key: still one email
+        delivery = EmailDelivery.objects.get()
+        self.assertEqual(delivery.template_key, "course-registration-confirmation")
+        self.assertEqual(delivery.recipient_email, "latfix-resend@example.com")
+        self.assertEqual(
+            delivery.idempotency_key,
+            f"registration-confirmation:{registration.pk}:{generation}",
+        )
+        self.assertIn(
+            registration.email_confirmation_token, delivery.context_data["confirmation_url"]
+        )
+
+    def test_job_skips_superseded_tokens_confirmed_and_missing_rows(self):
+        from courses.registration_confirmation import (
+            CONFIRMATION_SEND_HANDLER,
+            issue_confirmation_token,
+            run_confirmation_send,
+        )
+
+        registration = self._pending(email="latfix-superseded@example.com")
+        self._resend(registration)
+        first = JobIntent.objects.get(handler=CONFIRMATION_SEND_HANDLER)
+        registration.refresh_from_db()
+        issue_confirmation_token(registration)  # a later resend rotated the token
+        self._run(first)
+        self.assertFalse(EmailDelivery.objects.exists())
+        registration.email_confirmed = True
+        registration.save(update_fields=["email_confirmed"])
+        self.assertEqual(run_confirmation_send(registration.pk, "0" * 24), "skipped")
+        self.assertEqual(run_confirmation_send(registration.pk + 999, "0" * 24), "skipped")
+
+    def test_failed_intent_write_falls_back_to_after_commit_send(self):
+        registration = self._pending(email="latfix-resend-fallback@example.com")
+        with (
+            patch(
+                "community_base.jobs.dispatch_after_commit",
+                side_effect=RuntimeError("queue down"),
+            ),
+            self.assertLogs("courses.registration_confirmation", level="ERROR"),
+        ):
+            response, _ = self._resend(registration)
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(
+            EmailDelivery.objects.filter(
+                template_key="course-registration-confirmation",
+                recipient_email="latfix-resend-fallback@example.com",
+            ).exists()
+        )

@@ -26,13 +26,13 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET
 
 from course_management.observability import record_event
-from course_management.package_mail import send_registration_confirmation_mail
 from courses.email_validation import email_domain_has_mx, suggest_email_correction
 from courses.models.cohort import CourseRegistration, RegistrationCampaign
 from courses.registration_confirmation import (
     confirm_registration_by_token,
     issue_confirmation_token,
     managed_registration,
+    queue_confirmation_send,
     resend_allowed,
 )
 from courses.views.registration_form import (
@@ -44,8 +44,9 @@ logger = logging.getLogger(__name__)
 
 
 def _queue_confirmation_send(request, registration):
-    email_callback = lambda: send_registration_confirmation_mail(registration)  # noqa: E731
-    transaction.on_commit(email_callback)
+    # One durable intent in this transaction; the job sends the email after
+    # the response (intake 1c6399a0).
+    queue_confirmation_send(registration)
 
 
 @never_cache

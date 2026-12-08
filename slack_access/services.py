@@ -8,11 +8,14 @@ from urllib.parse import urlsplit
 from allauth.account.models import EmailAddress
 from community_base.curriculum.models import Enrollment
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
+from django.db.models import Exists, OuterRef
 from django.utils import timezone
 
 from accounts.identity_resolution import identity_state_eligible
+from accounts.identity_values import normalize_account_email
 from accounts.services.email_verification import is_account_email_verified
 from accounts.studio_authorization import has_explicit_permission
 from management_auth.models import APIPrincipal
@@ -23,8 +26,13 @@ from .models import Application, Decision, JoinObservation, Membership, MonitorS
 
 # One lock serializes approval/sponsorship/ban/redemption decisions across web workers.
 def _lock():
-    MonitorState.objects.get_or_create(key="graph")
-    MonitorState.objects.select_for_update().get(key="graph")
+    # The row exists after the first decision ever made, so lock it in one
+    # round trip; only an empty table pays for creating it (intake 1c6399a0).
+    try:
+        MonitorState.objects.select_for_update().get(key="graph")
+    except MonitorState.DoesNotExist:
+        MonitorState.objects.get_or_create(key="graph")
+        MonitorState.objects.select_for_update().get(key="graph")
 
 
 def _verified(user):
@@ -34,6 +42,43 @@ def _verified(user):
         or not is_account_email_verified(user, user.email)
     ):
         raise PermissionDenied("A verified active account is required.")
+
+
+def _verified_unbanned(user):
+    """``_verified`` then ``_unbanned`` in one database read.
+
+    Each member POST paid three sequential primary round trips for these
+    checks (verified email, banned membership, banned application); on the
+    WireGuard link to the primary that is ~30 ms per request (intake
+    1c6399a0). Same checks, same order, same errors as the two helpers.
+    """
+
+    if not user.is_active or not identity_state_eligible(user):
+        raise PermissionDenied("A verified active account is required.")
+    # Mirrors accounts.services.email_verification.is_account_email_verified.
+    email = normalize_account_email(user.email) if getattr(user, "pk", None) else None
+    if email is None:
+        raise PermissionDenied("A verified active account is required.")
+    standing = (
+        get_user_model()
+        .objects.filter(pk=user.pk)
+        .values(
+            verified=Exists(
+                EmailAddress.objects.filter(user=OuterRef("pk"), email__iexact=email, verified=True)
+            ),
+            banned_member=Exists(
+                Membership.objects.filter(user=OuterRef("pk"), banned_at__isnull=False)
+            ),
+            banned_application=Exists(
+                Application.objects.filter(user=OuterRef("pk"), state=Application.State.BANNED)
+            ),
+        )
+        .first()
+    )
+    if not standing or not standing["verified"]:
+        raise PermissionDenied("A verified active account is required.")
+    if standing["banned_member"] or standing["banned_application"]:
+        raise PermissionDenied("Slack access has been revoked.")
 
 
 def _unbanned(user):
@@ -70,16 +115,16 @@ def _actor_user(actor):
 
 
 def active_member(user):
-    _verified(user)
-    _unbanned(user)
+    _verified_unbanned(user)
     member = Membership.objects.filter(user=user, banned_at__isnull=True, present=True).first()
     if member is None:
         raise PermissionDenied("Verified Slack membership is required.")
     return member
 
 
-def _approve(application, source, actor=None):
-    _unbanned(application.user)
+def _approve(application, source, actor=None, *, unbanned_checked=False):
+    if not unbanned_checked:
+        _unbanned(application.user)
     if application.state != Application.State.PENDING:
         raise PermissionDenied("This application is no longer pending.")
     if application.sponsor_id and (
@@ -100,8 +145,7 @@ def _approve(application, source, actor=None):
 @transaction.atomic
 def apply(user, *, who, work, what, sponsor=None):
     _lock()
-    _verified(user)
-    _unbanned(user)
+    _verified_unbanned(user)
     if any(not isinstance(v, str) or not v.strip() for v in (who, work, what)):
         raise ValueError("All questionnaire answers are required.")
     if len(who) > 500 or len(work) > 500 or len(what) > 2000:
@@ -110,23 +154,25 @@ def apply(user, *, who, work, what, sponsor=None):
         sponsor = Membership.objects.select_for_update().get(pk=sponsor.pk)
         if sponsor.banned_at or not sponsor.present or sponsor.user_id == user.pk:
             raise PermissionDenied("Invalid sponsor.")
-    application, created = Application.objects.get_or_create(
-        user=user,
-        defaults={
-            "who": who.strip(),
-            "work": work.strip(),
-            "what": what.strip(),
-            "sponsor": sponsor,
-        },
-    )
-    if created:
+    # Every Application is created here, under the graph lock, so a plain
+    # read-then-insert cannot race and needs no savepoint pair.
+    application = Application.objects.filter(user=user).first()
+    if application is None:
+        application = Application.objects.create(
+            user=user,
+            who=who.strip(),
+            work=work.strip(),
+            what=what.strip(),
+            sponsor=sponsor,
+        )
         Decision.objects.create(application=application, actor=user, action="apply")
     # Active current-domain enrollment is authoritative. A pending course application is not.
     if (
         application.state == Application.State.PENDING
         and Enrollment.objects.filter(user=user, unenrolled_at__isnull=True).exists()
     ):
-        return _approve(application, "course")
+        # ``user`` is this application's user and passed _unbanned above, under the lock.
+        return _approve(application, "course", unbanned_checked=True)
     return application
 
 
@@ -134,15 +180,14 @@ def apply(user, *, who, work, what, sponsor=None):
 def refresh_course_approval(user):
     """Reconcile a pending request with current enrollment, including later enrollment."""
     _lock()
-    _verified(user)
-    _unbanned(user)
+    _verified_unbanned(user)
     application = Application.objects.select_for_update().filter(user=user).first()
     if (
         application
         and application.state == Application.State.PENDING
         and Enrollment.objects.filter(user=user, unenrolled_at__isnull=True).exists()
     ):
-        return _approve(application, "course")
+        return _approve(application, "course", unbanned_checked=True)
     return application
 
 
@@ -187,8 +232,7 @@ def review(user, application_id, *, approve):
 @transaction.atomic
 def issue_link(user):
     _lock()
-    _verified(user)
-    _unbanned(user)
+    _verified_unbanned(user)
     application = Application.objects.select_for_update().filter(user=user).first()
     if application is None:
         raise PermissionDenied("No Slack application exists.")
@@ -225,8 +269,7 @@ def destination():
 @transaction.atomic
 def redeem(user, token):
     _lock()
-    _verified(user)
-    _unbanned(user)
+    _verified_unbanned(user)
     application = Application.objects.select_for_update().filter(user=user).first()
     if application is None:
         raise PermissionDenied("No Slack application exists.")
