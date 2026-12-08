@@ -287,6 +287,7 @@ def wait_for_health_convergence(
     streak = 0
     watched_uuids = tuple(deployment_uuids) or ((deployment_uuid,) if deployment_uuid else ())
     finished_uuids: set[str] = set()
+    last_seen = "no probe"
     while monotonic() < deadline:
         polls += 1
         if client is not None and watched_uuids and (polls == 1 or polls % 2 == 0):
@@ -314,7 +315,12 @@ def wait_for_health_convergence(
             or len(finished_uuids) == len(watched_uuids)
         )
         status, payload = probe(health_url)
+        last_seen = f"http={status}"
         if status == 200 and isinstance(payload, dict):
+            last_seen += (
+                f" sha={str(payload.get('source_sha') or '')[:12]}"
+                f" digest={str(payload.get('image_digest') or '')[:19]}"
+            )
             served_sha = str(payload.get("source_sha") or "")
             served_digest = str(payload.get("image_digest") or "")
             if served_sha == expected_sha and (
@@ -333,7 +339,8 @@ def wait_for_health_convergence(
 
     raise TimeoutError(
         f"{health_url} did not converge to sha={expected_sha[:12]} digest={expected_digest[:19]} "
-        f"within {timeout_seconds}s"
+        f"within {timeout_seconds}s (last served {last_seen}; unfinished Coolify deployments: "
+        f"{sorted(set(watched_uuids) - finished_uuids) if require_deployments_finished else []})"
     )
 
 
@@ -660,6 +667,39 @@ def verify_tag_digest_locally_if_available(version: str, expected_digest: str) -
             )
 
 
+COOLIFY_SKIPPED_DEPLOY_MESSAGE = "already queued"
+
+
+def resolve_triggered_deployments(
+    client: CoolifyClient, app_uuid: str, deploy_response: dict[str, Any]
+) -> list[str]:
+    """Return the Coolify deployment uuid(s) that will actually roll ``app_uuid``.
+
+    Coolify 4.4.7 deduplicates ``POST /api/v1/deploy`` while a deployment of the
+    same application/commit is queued or in progress (for example one started a
+    moment earlier by the Hetzner ``coolify-rolling-web`` follower). It then
+    answers ``Deployment already queued for this commit.`` but still returns the
+    freshly generated uuid it never stored, so polling that uuid 404s forever.
+    Watch the in-flight deployment(s) for the application instead.
+    """
+
+    entries = [
+        d for d in (deploy_response.get("deployments") or []) if d.get("resource_uuid") == app_uuid
+    ]
+    skipped = any(
+        COOLIFY_SKIPPED_DEPLOY_MESSAGE in str(d.get("message") or "").lower() for d in entries
+    )
+    if not skipped:
+        return [str(d["deployment_uuid"]) for d in entries if d.get("deployment_uuid")][:1]
+    listing = client.request("GET", f"/api/v1/deployments/applications/{app_uuid}")
+    rows = listing.get("deployments", []) if isinstance(listing, dict) else listing
+    return [
+        str(row["deployment_uuid"])
+        for row in rows or []
+        if row.get("status") in ("queued", "in_progress") and row.get("deployment_uuid")
+    ]
+
+
 def promote_prod(
     client: CoolifyClient,
     release: CertifiedRelease,
@@ -751,17 +791,7 @@ def promote_prod(
         }
         client.request("PATCH", f"/api/v1/applications/{app_uuid}", patch_payload)
         resp = client.request("POST", f"/api/v1/deploy?uuid={app_uuid}")
-        deployments = resp.get("deployments") or []
-        dep_uuid = next(
-            (
-                str(d["deployment_uuid"])
-                for d in deployments
-                if d.get("resource_uuid") == app_uuid and d.get("deployment_uuid")
-            ),
-            "",
-        )
-        if dep_uuid:
-            deployment_uuids.append(dep_uuid)
+        deployment_uuids.extend(resolve_triggered_deployments(client, app_uuid, resp))
 
     # Keep production background worker on the exact same immutable GHCR release digest.
     if worker_service_uuid:

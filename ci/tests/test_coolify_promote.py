@@ -350,3 +350,84 @@ def test_wait_for_health_convergence_tolerates_transient_deployment_404() -> Non
     assert calls[0] == 2
     assert payload["source_sha"] == SHA_B
     assert elapsed >= 0.0
+
+
+class _DedupingCoolify(_FakeCoolify):
+    """Coolify 4.4.7 dedupe: a deploy for an app with an in-flight rollout is skipped.
+
+    The API still returns a freshly generated uuid it never stores, so polling it
+    404s forever (prod promotion runs 47943271285, 47958628383, 47968649509).
+    """
+
+    def __init__(self, busy_app: str) -> None:
+        super().__init__()
+        self.busy_app = busy_app
+        self.inflight = "follower-inflight-dep"
+
+    def request(self, method: str, path: str, payload: Any = None) -> Any:
+        if method == "POST" and path == f"/api/v1/deploy?uuid={self.busy_app}":
+            self.calls.append((method, path, payload))
+            return {
+                "deployments": [
+                    {
+                        "message": "Deployment already queued for this commit.",
+                        "resource_uuid": self.busy_app,
+                        "deployment_uuid": "phantom-never-stored",
+                    }
+                ]
+            }
+        if method == "GET" and path == f"/api/v1/deployments/applications/{self.busy_app}":
+            self.calls.append((method, path, payload))
+            return {
+                "count": 2,
+                "deployments": [
+                    {"deployment_uuid": self.inflight, "status": "in_progress"},
+                    {"deployment_uuid": "older-finished", "status": "finished"},
+                ],
+            }
+        if method == "GET" and path == "/api/v1/deployments/phantom-never-stored":
+            self.calls.append((method, path, payload))
+            raise RuntimeError(f"Coolify GET {path} failed with HTTP 404: Deployment not found.")
+        return super().request(method, path, payload)
+
+
+def test_promote_prod_watches_inflight_deployment_when_coolify_dedupes_deploy() -> None:
+    busy = PROD_APP_UUIDS[0]
+    fake = _DedupingCoolify(busy)
+    rel = _make_release()
+    clock = [0.0]
+    probes = [(200, {"source_sha": SHA_A, "image_digest": DIGEST_A})] + [
+        (200, {"source_sha": SHA_B, "image_digest": DIGEST_B})
+    ]
+
+    def next_probe(_u: str) -> tuple[int, dict[str, Any] | None]:
+        return probes.pop(0) if len(probes) > 1 else probes[0]
+
+    res = promote_prod(
+        fake,  # type: ignore[arg-type]
+        rel,
+        probe=next_probe,
+        sleep=lambda s: clock.__setitem__(0, clock[0] + s),
+        monotonic=lambda: clock[0],
+    )
+    assert res["status"] == "promoted"
+    assert res["prod_image_digest"] == DIGEST_B
+    assert res["deployment_uuids"] == [fake.inflight, f"dep-{PROD_APP_UUIDS[1][:6]}"]
+    # Converges as soon as the real rollouts finish, far inside the 180s budget.
+    assert res["promote_seconds"] < 10
+    polled = [p for m, p, _ in fake.calls if m == "GET" and p.startswith("/api/v1/deployments/")]
+    assert "/api/v1/deployments/phantom-never-stored" not in polled
+    assert f"/api/v1/deployments/{fake.inflight}" in polled
+
+
+def test_promote_prod_still_fails_when_prod_never_serves_certified_digest() -> None:
+    fake = _DedupingCoolify(PROD_APP_UUIDS[0])
+    clock = [0.0]
+    with pytest.raises(TimeoutError, match="last served http=200 sha=aaaaaaaaaaaa"):
+        promote_prod(
+            fake,  # type: ignore[arg-type]
+            _make_release(),
+            probe=lambda _u: (200, {"source_sha": SHA_A, "image_digest": DIGEST_A}),
+            sleep=lambda s: clock.__setitem__(0, clock[0] + s),
+            monotonic=lambda: clock[0],
+        )

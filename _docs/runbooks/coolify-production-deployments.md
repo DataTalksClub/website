@@ -41,6 +41,20 @@ authority: `_docs/ci-cd-release-design.md`. The legacy AWS ECS workflows
    `datatalks.club/health/ready` serves the exact same `source_sha` and
    `image_digest` as `dev`.
 
+### Promotion overlapping the Hetzner follower (issue #608)
+
+The Hetzner `coolify-rolling-web` follower also rolls `website` and
+`website-b` from green `deploy-coolify.yml` runs, one app per minute. When it
+starts one app a few seconds before `promote-prod`, Coolify 4.4.7 skips the
+promote's `POST /api/v1/deploy` for that app ("Deployment already queued for
+this commit.") yet returns a new uuid it never stores. Polling that uuid 404s
+forever, so the first attempt used to time out at 180s although production was
+already serving the certified digest about 100s in (runs 47943271285,
+47958628383, 47968649509). `promote-prod` now watches the app's in-flight
+deployment instead; the exact `source_sha`/`image_digest` readiness check is
+unchanged, and a timeout message names the last served sha/digest and any
+unfinished deployments.
+
 ## Fast-lane hotfix path (AC10)
 
 Never bypass the core tests (`--no-verify` is forbidden). For an urgent hotfix:
