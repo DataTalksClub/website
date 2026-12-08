@@ -47,7 +47,7 @@ CORE_STYLESHEET = "core/css/design-system.css"
 #: and transcript pages; wiki-finder -- the wiki hub and its results page;
 #: course-registration -- the course registration section (a course landing page
 #: and the standalone registration page); course-family -- the course landing
-#: page's certificate preview and chapters.
+#: page's certificate preview and chapters; event-series -- the event series page.
 FEATURE_STYLESHEETS: dict[str, str] = {
     "graph": "core/css/graph.css",
     "graph-explorer": "core/css/graph-explorer.css",
@@ -56,6 +56,7 @@ FEATURE_STYLESHEETS: dict[str, str] = {
     "wiki-finder": "core/css/wiki-finder.css",
     "course-registration": "core/css/course-registration.css",
     "course-family": "core/css/course-family.css",
+    "event-series": "core/css/event-series.css",
 }
 
 

@@ -141,6 +141,10 @@ _MANDATORY_RELATIONS = (
     # audit provenance either way and resolves through merge aliases like
     # the other actor relations, never reparented.
     AccountRelationSpec("cb_device_login.DeviceGrant", "approved_by", "provenance_alias"),
+    # The Studio operator who last saved a cohort's signup events: audit
+    # provenance like the other actor relations, resolved through merge
+    # aliases rather than reparented.
+    AccountRelationSpec("event_registrants.CohortSignupEvents", "updated_by", "provenance_alias"),
     # event_registrants.EventRegistrantIdentity.account is a nullable
     # OneToOne written only by scripts/prod/registrant_import.py and its
     # siblings, which resolve it by ``normalized_email`` against

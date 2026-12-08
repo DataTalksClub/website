@@ -3407,7 +3407,7 @@ html.has-consent-banner body {
 }
 
 .event-series-chip {
-  border-radius: 1rem;
+  border-radius: var(--radius-card);
   letter-spacing: 0.01em;
   line-height: 1.35;
   max-width: 100%;
