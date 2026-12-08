@@ -48,7 +48,7 @@ from django.db.models import (
 )
 
 from content.models import EventSource
-from core.ttl_cache import TieredTTLCache
+from core.ttl_cache import SharedTTLCache, TieredTTLCache
 from event_registrants.models import EventOperatorConfig
 from event_registrants.models import EventRegistration as ProviderRegistration
 
@@ -475,8 +475,23 @@ def _cached_registration_counts(
 ) -> dict[Any, int]:
     """The registration count per event pk, for exactly one pair of stamps."""
 
-    del registration_stamp
-    return _registration_counts_by_event_id([pk for pk, _ in _cached_base_records(base_stamp)])
+    # The answer is a function of exactly these stamps, so one worker computes
+    # it for every worker on both replicas (intake 81894e85: each registration
+    # anywhere used to make every worker re-read all counted registration rows,
+    # ~60 ms CPU plus a 50-100 ms query, on its next event render).
+    return _REGISTRATION_COUNTS_SHARED.get_or_compute(
+        (base_stamp, registration_stamp),
+        lambda: _registration_counts_by_event_id(
+            [pk for pk, _ in _cached_base_records(base_stamp)]
+        ),
+    )
+
+
+#: Keyed by the exact stamps the counts were read under, so it needs no
+#: invalidation; the TTL only bounds how long an unused pair stays in Redis.
+_REGISTRATION_COUNTS_SHARED: SharedTTLCache[
+    tuple[tuple[tuple[int, str], ...], tuple[tuple[int, str], ...]], dict[Any, int]
+] = SharedTTLCache("event-registration-counts", ttl_seconds=600.0)
 
 
 class _PublishedRecords:

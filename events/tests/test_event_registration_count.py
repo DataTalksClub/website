@@ -179,6 +179,34 @@ class RegistrationCountTests(TestCase):
         )
         self.assertEqual(record["registration_count"], 1)
 
+    def test_one_worker_counts_for_every_worker_until_the_stamp_moves(self) -> None:
+        from django.core.cache import caches
+
+        from events import queries
+
+        def listed_count() -> int:
+            wanted = str(self.event.content_id)
+            record = next(r for r in published_event_records() if r["identity_id"] == wanted)
+            return int(record["registration_count"])
+
+        caches["default"].clear()
+        _native(self.event, "shared@example.test")
+        with patch.object(
+            queries,
+            "_registration_counts_by_event_id",
+            wraps=queries._registration_counts_by_event_id,
+        ) as counted:
+            self.assertEqual(listed_count(), 1)
+            # Another worker: no process-local caches, same stamps.
+            _cached_published_records.cache_clear()
+            self.assertEqual(listed_count(), 1)
+            self.assertEqual(counted.call_count, 1)
+            # A new registration moves the stamp, so the pair is counted afresh.
+            _native(self.event, "second@example.test")
+            _cached_published_records.cache_clear()
+            self.assertEqual(listed_count(), 2)
+            self.assertEqual(counted.call_count, 2)
+
 
 class RegistrationCountPageTests(TestCase):
     """The detail page and the hub row print the count, and it is never edge-cached."""
