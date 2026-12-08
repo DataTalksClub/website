@@ -274,6 +274,12 @@ def _warm_worker() -> None:
             tour_content.tour_page()
         finally:
             reset_request_memo(token)
+        # /courses/<slug> was the slowest signed-in route: a fresh worker's
+        # first course page cost 585 ms after the warmup above (intake
+        # f74583be).  Each family gets its own request memo inside the helper.
+        from courses.views.course_page_context import warm_course_family_pages
+
+        warm_course_family_pages()
     except Exception as error:
         logging.getLogger("gunicorn.error").warning(
             "gunicorn_warmup_failed exception_type=%s",

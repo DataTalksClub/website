@@ -88,7 +88,12 @@ class WorkerSettingsTests(SimpleTestCase):
             warm_faq = stack.enter_context(patch("content.faq_data.faq_courses"))
             stack.enter_context(patch("content.docs_reader.docs_page"))
             stack.enter_context(patch("content.tour_content.tour_page"))
+            warm_families = stack.enter_context(
+                patch("courses.views.course_page_context.warm_course_family_pages")
+            )
             config.post_worker_init(None)
+
+        warm_families.assert_called_once_with()
 
         warm_nav.assert_called_once_with()
         warm_people.assert_called_once_with()

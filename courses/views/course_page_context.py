@@ -1,3 +1,4 @@
+import logging
 import re
 from dataclasses import dataclass
 from typing import Any
@@ -74,6 +75,8 @@ from courses.views.project_gallery_groups import family_project_submissions
 from courses.views.registration_marketing import registration_marketing
 from courses.views.site_project_gallery import decorate_gallery_rows
 from courses.views.url_utils import get_cohort_or_404
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -494,6 +497,39 @@ def course_family_page_data(course_slug: str):
     if family is None:
         raise Http404("No Course matches the given query.")
     return family
+
+
+def warm_course_family_pages() -> int:
+    """Build every visible family's anonymous page context once, at worker boot.
+
+    A fresh gunicorn worker otherwise pays the course page's one-off work
+    (synced docs and FAQ parsing, knowledge-base reads, family curriculum and
+    gallery) on its first live ``/courses/<slug>`` request: measured on prod
+    data 585 ms after the generic boot warmup versus 219 ms with this one
+    (intake f74583be).  Rolling deploys restart every worker, so these cold
+    renders sat in the route's p95.  Reads only, anonymous viewer, no request:
+    nothing personal is cached and no analytics event is recorded.  A family
+    that fails is skipped so one bad row never blocks the worker boot.
+    """
+
+    from django.contrib.auth.models import AnonymousUser
+
+    from core.request_cache import bind_request_memo, reset_request_memo
+
+    warmed = 0
+    slugs = list(
+        Course.objects.filter(visible=True).order_by("slug").values_list("slug", flat=True)
+    )
+    for slug in slugs:
+        token = bind_request_memo()
+        try:
+            course_family_page_context(course_family_page_data(slug), AnonymousUser())
+            warmed += 1
+        except Exception:
+            logger.warning("course_family_warmup_failed")
+        finally:
+            reset_request_memo(token)
+    return warmed
 
 
 def visible_course_editions(course: Cohort) -> list[Cohort]:
