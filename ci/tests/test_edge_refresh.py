@@ -282,3 +282,28 @@ def test_callers_pass_the_ranges_that_scope_the_refresh() -> None:
         assert (
             f"needs.sync.outputs.range_{source}" in sync["edge-refresh"]["with"]["content_ranges"]
         )
+
+
+def test_no_other_workflow_or_script_invalidates_the_edge() -> None:
+    """Only edge-refresh.yml may call CreateInvalidation, and never with ``/*``.
+
+    A second caller would bypass the planner and its ``validate_paths`` guard,
+    so a later "just purge everything" step cannot slip back in elsewhere.
+    """
+
+    callers = []
+    for pattern in (
+        ".github/workflows/*.yml",
+        ".github/workflows/*.yaml",
+        "deploy/*.sh",
+        "deploy/*.py",
+        "scripts/**/*.sh",
+        "scripts/**/*.py",
+    ):
+        for path in sorted(ROOT.glob(pattern)):
+            text = path.read_text(encoding="utf-8")
+            if "create-invalidation" in text or "create_invalidation" in text:
+                callers.append(path.relative_to(ROOT).as_posix())
+    assert callers == [".github/workflows/edge-refresh.yml"]
+    text = (ROOT / ".github" / "workflows" / "edge-refresh.yml").read_text(encoding="utf-8")
+    assert "'/*'" not in text and '"/*"' not in text
