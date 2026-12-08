@@ -131,11 +131,12 @@ class PrimaryReplicaRouterTests(SimpleTestCase):
             ReadReplicaMiddleware(lambda _request: HttpResponse("ok"))(self.factory.get("/"))
         self.assertEqual(connections["default"].execute_wrappers, before)
 
-    def test_post_routes_to_primary_and_sets_cookie(self) -> None:
+    def test_post_that_writes_routes_to_primary_and_sets_cookie(self) -> None:
         observed: list[str] = []
 
         def view(_request):
             observed.append(self.router.db_for_read(object))
+            _execute_on_primary('UPDATE "accounts_user" SET "preferred_timezone" = %s')
             return HttpResponse("ok")
 
         middleware = ReadReplicaMiddleware(view)
@@ -145,6 +146,27 @@ class PrimaryReplicaRouterTests(SimpleTestCase):
 
         self.assertEqual(observed, ["default"])
         self.assertIn(READ_YOUR_OWN_WRITES_COOKIE, response.cookies)
+
+    def test_post_that_writes_nothing_reads_primary_but_does_not_pin(self) -> None:
+        """A rejected POST (e.g. a 400 timezone update) has no write to read back.
+
+        Pinning it sent the visitor's next page views to the remote primary
+        for 5 s (intake fd400b73).
+        """
+
+        observed: list[str] = []
+
+        def view(_request):
+            observed.append(self.router.db_for_read(object))
+            _execute_on_primary('SELECT "id" FROM "django_session" LIMIT 21')
+            return HttpResponse("bad", status=400)
+
+        middleware = ReadReplicaMiddleware(view)
+        with override_settings(DATABASES=_databases_with_replica()):
+            response = middleware(self.factory.post("/accounts/settings/timezone/"))
+
+        self.assertEqual(observed, ["default"])
+        self.assertNotIn(READ_YOUR_OWN_WRITES_COOKIE, response.cookies)
 
     def test_get_with_recent_write_cookie_routes_to_primary(self) -> None:
         observed: list[str] = []
@@ -190,7 +212,7 @@ class PrimaryReplicaRouterTests(SimpleTestCase):
             response = middleware(self.factory.post("/submit/"))
 
         self.assertEqual(observed, ["default", "replica", "default"])
-        self.assertIn(READ_YOUR_OWN_WRITES_COOKIE, response.cookies)
+        self.assertNotIn(READ_YOUR_OWN_WRITES_COOKIE, response.cookies)
 
     def test_replica_reads_is_inert_after_a_write(self) -> None:
         observed: list[str] = []

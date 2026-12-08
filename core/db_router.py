@@ -4,6 +4,9 @@ Routes ORM reads to the ``replica`` database alias (e.g. a local streaming
 standby) only inside safe HTTP ``GET``/``HEAD`` requests that have not written
 to the database and do not carry a recent-write cookie.  All writes, unsafe
 HTTP methods, background workers, and management commands stay on ``default``.
+Only a request that actually wrote sets the recent-write cookie; an unsafe
+request that changed nothing reads from ``default`` but does not pin the
+visitor's next requests there.
 
 "Has written" means a data-changing statement actually ran on ``default``
 (seen by an execute wrapper), not that Django asked for the write alias:
@@ -111,7 +114,7 @@ def replica_reads() -> Iterator[None]:
 
 
 class ReadReplicaMiddleware:
-    """Enable replica reads for safe requests and pin recent writers to primary."""
+    """Enable replica reads for safe requests and pin clients that just wrote to primary."""
 
     def __init__(self, get_response: Any) -> None:
         self.get_response = get_response
@@ -132,7 +135,13 @@ class ReadReplicaMiddleware:
             _use_replica.reset(token_use)
             _wrote_in_request.reset(token_wrote)
 
-        if not is_safe or wrote:
+        # Pin only a client whose request actually wrote: an unsafe request
+        # that changed nothing (a rejected form, a 400 from a JSON endpoint,
+        # the OAuth start POST) has no write to read back, and pinning it
+        # sent that visitor's next page views to the remote primary for 5 s
+        # (intake fd400b73: a browser timezone the server rejects re-posted
+        # on every page view and pinned each following navigation).
+        if wrote:
             response.set_cookie(
                 READ_YOUR_OWN_WRITES_COOKIE,
                 "1",
