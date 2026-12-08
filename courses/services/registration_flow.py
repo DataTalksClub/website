@@ -49,6 +49,12 @@ PENDING_PURPOSE = "course-registration-pending"
 REGISTERED_PURPOSE = "course-registered"
 COURSE_REGISTRATION_SOURCE = "course registration"
 
+#: The job that sends a new registration's email and queues its Relay push.
+REGISTRATION_CREATED_HANDLER = "courses.registration_created"
+REGISTRATION_CREATED_MAX_ATTEMPTS = 10
+CONFIRMATION_KIND = "confirmation"
+REGISTERED_KIND = "registered"
+
 #: The answers a new visitor's form submits that a pending row keeps.
 PROFILE_PAYLOAD_KEYS = ("name", "country", "role", "company_name", "ukraine_region")
 PAYLOAD_KEYS = (*PROFILE_PAYLOAD_KEYS, *REGISTRATION_QUESTION_KEYS, "accepted_newsletter")
@@ -151,9 +157,23 @@ def send_registered_mail(registration) -> None:
 
 
 def after_registration_created(registration, *, confirmed: bool) -> None:
-    """Queue the mail and the Relay push for a new registration (on commit)."""
+    """Stamp the registration, then hand its mail and Relay push to one job.
 
-    from course_management.package_mail import send_registration_confirmation_mail
+    The confirmation (or "you're registered") email and the newsletter push
+    used to run in ``on_commit`` inside the request: about twenty sequential
+    primary-database round trips (mail context, delivery row, its deliver
+    intent, the contacts intent and their own transactions), most of the
+    registration POST's ~450 ms on the ~10 ms WireGuard link (intake
+    488a5ac3). One durable intent written in the registration's own
+    transaction now carries them (``run_registration_created``): it commits
+    with the row, so a crash after commit no longer loses the email, and
+    the mail and contacts idempotency keys are unchanged.  If the intent
+    cannot be written, the old after-commit path still runs, so a failed
+    enqueue never invalidates the saved registration.
+    """
+
+    from community_base.jobs import dispatch_after_commit
+
     from courses.registration_confirmation import (
         issue_confirmation_token,
         mark_registration_confirmed,
@@ -161,11 +181,58 @@ def after_registration_created(registration, *, confirmed: bool) -> None:
 
     if confirmed:
         mark_registration_confirmed(registration)
-        transaction.on_commit(partial(send_registered_mail, registration))
     else:
         issue_confirmation_token(registration)
-        transaction.on_commit(partial(send_registration_confirmation_mail, registration))
-    transaction.on_commit(partial(queue_registration_contacts, registration.pk))
+    kind = REGISTERED_KIND if confirmed else CONFIRMATION_KIND
+    try:
+        with transaction.atomic():
+            dispatch_after_commit(
+                REGISTRATION_CREATED_HANDLER,
+                f"registration-created:{registration.pk}",
+                {"registration_id": registration.pk, "kind": kind},
+                max_attempts=REGISTRATION_CREATED_MAX_ATTEMPTS,
+            )
+    except Exception:
+        logger.exception(
+            "registration_created_dispatch_failed",
+            extra={"registration_id": registration.pk},
+        )
+        transaction.on_commit(partial(_send_created_effects, registration, kind))
+
+
+def _send_created_effects(registration, kind: str) -> None:
+    from course_management.package_mail import send_registration_confirmation_mail
+
+    queue_registration_contacts(registration.pk)
+    if kind == REGISTERED_KIND:
+        send_registered_mail(registration)
+    elif not registration.email_confirmed:
+        send_registration_confirmation_mail(registration)
+
+
+def run_registration_created(registration_id: int, kind: str) -> str:
+    """The job half of ``after_registration_created``.
+
+    Queues the newsletter push (it never raises) and sends the email.  A
+    confirmation email is skipped once the address is confirmed meanwhile
+    (a sibling registration's link confirms this one too): it would ask the
+    member to confirm what is already confirmed.  Retries are safe: both the
+    mail and the contacts intent are keyed per registration.
+    """
+
+    if kind not in (CONFIRMATION_KIND, REGISTERED_KIND):
+        raise ValueError("invalid_registration_created_kind")
+    registration = (
+        CourseRegistration.objects.select_related(
+            "campaign__current_course", "course__course", "user"
+        )
+        .filter(pk=registration_id)
+        .first()
+    )
+    if registration is None:
+        return "skipped"
+    _send_created_effects(registration, kind)
+    return "sent"
 
 
 # -- members ----------------------------------------------------------------

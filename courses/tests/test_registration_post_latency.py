@@ -21,6 +21,8 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import dns.resolver
+from community_base.jobs.models import JobIntent
+from community_base.jobs.runner import run_intent
 from community_base.mail.models import EmailDelivery
 from django.conf import settings
 from django.db import connection
@@ -37,6 +39,8 @@ from courses.email_validation import (
 )
 from courses.models import Cohort, Course, CourseRegistration, RegistrationCampaign
 from courses.models.learner_profile import LearnerProfile
+from courses.services.registration_contacts import HANDLER as CONTACTS_HANDLER
+from courses.services.registration_flow import REGISTRATION_CREATED_HANDLER
 
 
 def _fake_mx(host="mx.example.net.", preference=10):
@@ -140,6 +144,17 @@ class RegistrationPostBudgetTests(TestCase):
     def _relay(self):
         return {**settings.COMMUNITY_BASE, "JOBS_BACKEND": "relay", "RELAY_SUBMIT_ASYNC": True}
 
+    def _run(self, intent):
+        """Run a durable intent as the Relay callback would, its own commits included."""
+
+        with (
+            override_settings(COMMUNITY_BASE=self._relay()),
+            patch("community_base.jobs.backends.relay.submit_async", return_value=True),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            JobIntent.objects.filter(pk=intent.pk).update(status=JobIntent.Status.PENDING)
+            run_intent(intent.pk, worker_id="test")
+
     def test_warm_member_post_stays_within_budget_and_sends_confirmation(self):
         account = self._member()
         with (
@@ -154,17 +169,29 @@ class RegistrationPostBudgetTests(TestCase):
             ):
                 response = client.post(self.action, {"page": self.page})
         self.assertEqual(response.status_code, 302)
-        self.assertLessEqual(len(ctx), 45, msg=f"Expected <= 45 queries, got {len(ctx)}")
+        # Mail context, delivery row and the contacts intent left the request
+        # (intake 488a5ac3): it writes one durable intent with the row.
+        self.assertLessEqual(len(ctx), 25, msg=f"Expected <= 25 queries, got {len(ctx)}")
         registration = CourseRegistration.objects.get()
         self.assertEqual(registration.user, account)
         self.assertFalse(registration.email_confirmed)
         self.assertTrue(registration.email_confirmation_token)
-        self.assertTrue(
+        created = JobIntent.objects.get(handler=REGISTRATION_CREATED_HANDLER)
+        self.assertEqual(
+            created.payload, {"registration_id": registration.pk, "kind": "confirmation"}
+        )
+        self.assertFalse(EmailDelivery.objects.exists())
+        # The job sends the same confirmation email and queues the push.
+        self._run(created)
+        self._run(created)  # a Relay retry sends nothing twice
+        self.assertEqual(
             EmailDelivery.objects.filter(
                 template_key="course-registration-confirmation",
                 recipient_email="latfix@example.com",
-            ).exists()
+            ).count(),
+            1,
         )
+        self.assertEqual(JobIntent.objects.filter(handler=CONTACTS_HANDLER).count(), 1)
         # Idempotent repeat: no duplicate, cheap.
         with (
             override_settings(COMMUNITY_BASE=self._relay()),
@@ -235,3 +262,60 @@ class RegistrationPostBudgetTests(TestCase):
         self.assertEqual(response.status_code, 302)
         registration = CourseRegistration.objects.get()
         self.assertEqual(registration.status, CourseRegistration.Status.PENDING)
+        self._run(JobIntent.objects.get(handler=REGISTRATION_CREATED_HANDLER))
+        delivery = EmailDelivery.objects.get(template_key="course-registration-confirmation")
+        self.assertTrue(delivery.context_data.get("requires_approval"))
+        registration.refresh_from_db()
+        self.assertEqual(registration.status, CourseRegistration.Status.PENDING)
+
+    def test_failed_intent_write_falls_back_to_after_commit_send(self):
+        account = self._member(email="latfix-fallback@example.com")
+        with (
+            override_settings(COMMUNITY_BASE=self._relay()),
+            patch("community_base.jobs.backends.relay.submit_async", return_value=True),
+            patch(
+                "community_base.jobs.dispatch_after_commit",
+                side_effect=RuntimeError("queue down"),
+            ),
+        ):
+            client = Client()
+            client.force_login(account)
+            with (
+                self.assertLogs("courses.services.registration_flow", level="ERROR"),
+                self.captureOnCommitCallbacks(execute=True),
+            ):
+                response = client.post(self.action, {"page": self.page})
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(CourseRegistration.objects.count(), 1)
+        self.assertFalse(JobIntent.objects.filter(handler=REGISTRATION_CREATED_HANDLER).exists())
+        self.assertTrue(
+            EmailDelivery.objects.filter(
+                template_key="course-registration-confirmation",
+                recipient_email="latfix-fallback@example.com",
+            ).exists()
+        )
+
+    def test_job_skips_confirmation_once_confirmed_and_missing_rows(self):
+        from courses.services.registration_flow import run_registration_created
+
+        account = self._member(email="latfix-confirmed@example.com")
+        registration = CourseRegistration.objects.create(
+            campaign=self.campaign,
+            course=self.cohort,
+            user=account,
+            email=account.email,
+            email_normalized=account.email,
+            email_confirmed=True,
+        )
+        with (
+            override_settings(COMMUNITY_BASE=self._relay()),
+            patch("community_base.jobs.backends.relay.submit_async", return_value=True),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            self.assertEqual(run_registration_created(registration.pk, "confirmation"), "sent")
+            missing = registration.pk + 999
+            self.assertEqual(run_registration_created(missing, "registered"), "skipped")
+            with self.assertRaises(ValueError):
+                run_registration_created(registration.pk, "other")
+        self.assertFalse(EmailDelivery.objects.exists())
+        self.assertEqual(JobIntent.objects.filter(handler=CONTACTS_HANDLER).count(), 1)

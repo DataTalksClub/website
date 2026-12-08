@@ -182,11 +182,21 @@ class RegistrationContactsTests(RegistrationCampaignBase):
         COMMUNITY_BASE={**RELAY_SETTINGS, "JOBS_BACKEND": "relay", "RELAY_SUBMIT_ASYNC": False}
     )
     def test_scheduler_submission_failure_is_logged_and_alerted(self, scheduler, alert):
+        from courses.services.registration_flow import REGISTRATION_CREATED_HANDLER
+
         scheduler.return_value.submit_webhook.side_effect = RuntimeError("private scheduler data")
-        with self.assertLogs("courses.services.registration_contacts", level="ERROR") as logs:
-            response = self.submit()
+        response = self.submit()
         registration = CourseRegistration.objects.get()
         self.assertIn(response.status_code, {200, 302})
+        # The submit's one durable intent stays pending for the sweeper; when
+        # it runs, the contacts intent it queues fails to submit and alerts.
+        created = JobIntent.objects.get(handler=REGISTRATION_CREATED_HANDLER)
+        self.assertEqual(created.status, JobIntent.Status.PENDING)
+        with (
+            self.assertLogs("courses.services.registration_contacts", level="ERROR") as logs,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            run_intent(created.id, worker_id="test")
         self.assertEqual(JobIntent.objects.get(handler=HANDLER).status, JobIntent.Status.PENDING)
         alert.assert_called_once_with(
             "registration_contacts_failed", {"registration_id": registration.pk}
