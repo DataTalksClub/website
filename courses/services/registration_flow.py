@@ -156,7 +156,9 @@ def send_registered_mail(registration) -> None:
     )
 
 
-def after_registration_created(registration, *, confirmed: bool) -> None:
+def after_registration_created(
+    registration, *, confirmed: bool, token_issued: bool = False
+) -> None:
     """Stamp the registration, then hand its mail and Relay push to one job.
 
     The confirmation (or "you're registered") email and the newsletter push
@@ -181,7 +183,7 @@ def after_registration_created(registration, *, confirmed: bool) -> None:
 
     if confirmed:
         mark_registration_confirmed(registration)
-    else:
+    elif not token_issued:
         issue_confirmation_token(registration)
     kind = REGISTERED_KIND if confirmed else CONFIRMATION_KIND
     try:
@@ -246,14 +248,18 @@ def save_member_registration(form, request=None):
     unconfirmed until its confirmation email link is clicked (t4344u).
     """
 
+    from courses.registration_confirmation import issue_confirmation_token
+
     user = form.user
     previous = existing_registration(form.campaign, user=user)
     if previous is not None:
         return previous, False
     try:
         with transaction.atomic():
-            registration = form.save()
-            after_registration_created(registration, confirmed=False)
+            # The token rides in the INSERT: one primary round trip fewer
+            # than a separate UPDATE (intake 488a5ac3).
+            registration = form.save(before_insert=partial(issue_confirmation_token, save=False))
+            after_registration_created(registration, confirmed=False, token_issued=True)
     except IntegrityError:
         return existing_registration(form.campaign, user=user), False
     record_submitted(registration, request=request, user=user)

@@ -28,6 +28,7 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET
 
 from core.countries import ordered_countries
+from core.db_router import replica_reads
 from courses.course_page_content import registration_course_hero
 from courses.models.cohort import CourseRegistration, RegistrationCampaign
 from courses.models.homework import Homework
@@ -168,10 +169,14 @@ def registration_campaign_view(request: HttpRequest, campaign_slug: str) -> Http
     typed address (see ``courses.views.registration_panel``).
     """
 
-    campaign = _active_registration_campaign(campaign_slug)
     if request.method == "POST":
+        # Campaign and family configuration come from the local standby: the
+        # POST's own reads of the viewer's registration, profile and the
+        # duplicate check stay on the primary (intake 488a5ac3).
+        with replica_reads():
+            campaign = _active_registration_campaign(campaign_slug)
+            host_page = registration_page_path(campaign)
         page_path = request.POST.get("page") or ""
-        host_page = registration_page_path(campaign)
         if page_path not in {host_page, request.path}:
             page_path = host_page
         response = handle_registration_post(request, campaign, page_path=page_path)
@@ -186,6 +191,7 @@ def registration_campaign_view(request: HttpRequest, campaign_slug: str) -> Http
             return render(request, "courses/register.html", _standalone_context(request, campaign))
         return response
 
+    campaign = _active_registration_campaign(campaign_slug)
     cross_sell.remember_click(request, campaign)
     remember_invite_visit(request, campaign)
     family = hosting_family(campaign)

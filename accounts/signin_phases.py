@@ -10,6 +10,7 @@ line per request::
 
     signin_phases route=/accounts/google/login/callback/ method=GET status=302
       total_ms=... provider_ms=... provider_n=... hash_ms=... db_ms=... db_n=...
+      replica_ms=... replica_n=... commit_ms=... commit_n=...
       session_db_ms=... session_db_n=... ratelimit_db_ms=... ratelimit_db_n=...
       signal_ms=... other_ms=...
 
@@ -18,8 +19,15 @@ line per request::
 ``django_session``/``accounts_usersession`` and on the login rate limiter.
 ``hash_ms`` and ``provider_ms`` exclude any SQL issued inside them, and
 ``signal_ms`` is the wall time of this site's ``user_logged_in`` receiver
-(its SQL included, so it overlaps ``db_ms``).  ``other_ms`` is the remainder:
-Python, templates, COMMIT round trips (not visible to execute wrappers).
+(its SQL included, so it overlaps ``db_ms``).  ``commit_ms`` times transaction
+COMMITs, which execute wrappers do not see.  ``other_ms`` is the remainder:
+Python, templates, waiting for the GIL or a CPU.
+
+The course registration POST (``/courses/register/<slug>/``, intake
+488a5ac3) is measured the same way and logged as ``registration_phases``:
+its time is almost all sequential round trips to the primary database over
+WireGuard, and ``replica_ms``/``replica_n`` (the share of ``db_*`` served by
+the local standby) shows which reads no longer make that trip.
 
 Only the URL template, method, status and timings are logged -- never a
 path, query string, code, token, address or user id.
@@ -43,6 +51,7 @@ logger = logging.getLogger(__name__)
 
 _CALLBACK_PATH = re.compile(r"/accounts/[a-z0-9_-]{1,32}/login/callback/")
 _LOGIN_PATH = "/accounts/login/"
+_REGISTRATION_POST_PATH = re.compile(r"/courses/register/[-a-zA-Z0-9_]{1,100}/")
 _SESSION_TABLES = ("django_session", "accounts_usersession")
 _RATELIMIT_TABLES = ("management_auth_apirate",)
 
@@ -66,6 +75,23 @@ def is_signin_request(request: HttpRequest) -> bool:
     if request.method == "POST" and path == _LOGIN_PATH:
         return True
     return request.method == "GET" and _CALLBACK_PATH.fullmatch(path) is not None
+
+
+def is_registration_post(request: HttpRequest) -> bool:
+    return (
+        request.method == "POST"
+        and _REGISTRATION_POST_PATH.fullmatch(request.path_info) is not None
+    )
+
+
+def measured_label(request: HttpRequest) -> str | None:
+    """The log label for a measured request, ``None`` for every other request."""
+
+    if is_signin_request(request):
+        return "signin_phases"
+    if is_registration_post(request):
+        return "registration_phases"
+    return None
 
 
 @contextmanager
@@ -108,6 +134,9 @@ def _db_wrapper(
     finally:
         elapsed = (time.perf_counter() - start) * 1000
         phases.add("db", elapsed)
+        connection = context.get("connection")
+        if connection is not None and connection.alias != "default":
+            phases.add("replica", elapsed)
         lowered = sql.lower() if isinstance(sql, str) else ""
         if any(table in lowered for table in _SESSION_TABLES):
             phases.add("session_db", elapsed)
@@ -115,11 +144,47 @@ def _db_wrapper(
             phases.add("ratelimit_db", elapsed)
 
 
+@contextmanager
+def _timed_commits(connection: Any) -> Iterator[None]:
+    """Time this thread's COMMITs on ``connection`` while a request is measured."""
+
+    original = connection.commit
+
+    def commit() -> None:
+        phases = _current.get()
+        start = time.perf_counter()
+        try:
+            original()
+        finally:
+            if phases is not None:
+                phases.add("commit", (time.perf_counter() - start) * 1000)
+
+    connection.commit = commit
+    try:
+        yield
+    finally:
+        if connection.__dict__.get("commit") is commit:
+            del connection.commit
+
+
 def _format(phases: SignInPhases, total_ms: float) -> str:
     totals, counts = phases.totals, phases.counts
-    accounted = totals.get("db", 0.0) + totals.get("provider", 0.0) + totals.get("hash", 0.0)
+    accounted = (
+        totals.get("db", 0.0)
+        + totals.get("commit", 0.0)
+        + totals.get("provider", 0.0)
+        + totals.get("hash", 0.0)
+    )
     parts = [f"total_ms={total_ms:.1f}"]
-    for phase in ("provider", "hash", "db", "session_db", "ratelimit_db"):
+    for phase in (
+        "provider",
+        "hash",
+        "db",
+        "replica",
+        "commit",
+        "session_db",
+        "ratelimit_db",
+    ):
         parts.append(f"{phase}_ms={totals.get(phase, 0.0):.1f}")
         parts.append(f"{phase}_n={counts.get(phase, 0)}")
     parts.append(f"signal_ms={totals.get('signal', 0.0):.1f}")
@@ -128,13 +193,14 @@ def _format(phases: SignInPhases, total_ms: float) -> str:
 
 
 class SignInPhaseMiddleware:
-    """Measure and log the phases of a sign-in request."""
+    """Measure and log the phases of a sign-in or course registration request."""
 
     def __init__(self, get_response: Callable[[HttpRequest], HttpResponse]) -> None:
         self.get_response = get_response
 
     def __call__(self, request: HttpRequest) -> HttpResponse:
-        if not is_signin_request(request):
+        label = measured_label(request)
+        if label is None:
             return self.get_response(request)
         phases = SignInPhases(started=time.perf_counter())
         token = _current.set(phases)
@@ -143,6 +209,7 @@ class SignInPhaseMiddleware:
             with ExitStack() as stack:
                 for alias in connections:
                     stack.enter_context(connections[alias].execute_wrapper(_db_wrapper))
+                    stack.enter_context(_timed_commits(connections[alias]))
                 response = self.get_response(request)
             status = str(response.status_code)
             return response
@@ -153,7 +220,8 @@ class SignInPhaseMiddleware:
                 match = getattr(request, "resolver_match", None)
                 route = "/" + match.route.lstrip("/") if match is not None else "unmatched"
                 logger.info(
-                    "signin_phases route=%s method=%s status=%s %s",
+                    "%s route=%s method=%s status=%s %s",
+                    label,
                     route,
                     request.method,
                     status,
