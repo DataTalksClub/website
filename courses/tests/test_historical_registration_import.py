@@ -169,3 +169,35 @@ class HistoricalRegistrationImportTests(TestCase):
         deleted, _ = CourseRegistration.objects.filter(source="mc-test-batch").delete()
         self.assertEqual(deleted, 3)
         self.assertEqual(CourseRegistration.objects.count(), 1)
+
+    def test_imports_from_precleanup_zip_archives(self) -> None:
+        import zipfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            export_dir = Path(tmp)
+            zip_path = export_dir / "2022-05-27-members_export.zip"
+            with zipfile.ZipFile(zip_path, "w") as zf:
+                zf.writestr(
+                    "subscribed_members_export.csv",
+                    "Email Address,OPTIN_TIME,TAGS\n"
+                    'early@example.com,2022-01-03 12:00:00,"de-zoomcamp-1"\n',
+                )
+                zf.writestr(
+                    "unsubscribed_members_export.csv",
+                    "Email Address,OPTIN_TIME,TAGS\n"
+                    'early@example.com,2022-01-04 12:00:00,"de-zoomcamp-1"\n'
+                    'unsub@example.com,2022-01-02 09:00:00,"de-zoomcamp-1"\n',
+                )
+
+            report = import_historical_course_registrations(
+                export_dir=export_dir, batch_tag="mc-2022-pre", apply=True
+            )
+
+        self.assertEqual(report.registrations_created_total, 2)
+        self.assertEqual(CourseRegistration.objects.filter(course=self.de_2022).count(), 2)
+        early = CourseRegistration.objects.get(
+            course=self.de_2022, email_normalized="early@example.com"
+        )
+        self.assertTrue(early.accepted_newsletter)
+        self.assertEqual(early.created_at, datetime(2022, 1, 3, 12, 0, 0, tzinfo=UTC))
+        self.assertEqual(early.source, "mc-2022-pre")

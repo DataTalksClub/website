@@ -31,12 +31,15 @@ so every cohort carries its real registration history:
 from __future__ import annotations
 
 import csv
+import io
 import json
-from collections.abc import Iterable, Mapping
+import zipfile
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 from django.db import transaction
 from django.utils import timezone
@@ -185,22 +188,68 @@ def _extract_name(row: Mapping[str, str]) -> str:
     return raw[:255]
 
 
-def _resolve_export_files(export_dir: Path) -> tuple[Path, ...]:
+@dataclass(frozen=True, slots=True)
+class _CsvSource:
+    display_name: str
+    is_subscribed_file: bool
+    path: Path
+    zip_member: str | None = None
+
+    @contextmanager
+    def open_text(self) -> Iterator[TextIO]:
+        if self.zip_member is None:
+            with self.path.open("r", encoding="utf-8-sig", newline="") as handle:
+                yield handle
+            return
+        with zipfile.ZipFile(self.path) as archive:
+            with archive.open(self.zip_member, "r") as raw:
+                with io.TextIOWrapper(raw, encoding="utf-8-sig", newline="") as handle:
+                    yield handle
+
+
+def _is_subscribed_name(name: str) -> bool:
+    lowered = name.lower()
+    return "subscribed" in lowered and "unsubscribed" not in lowered
+
+
+def _resolve_csv_sources(export_dir: Path) -> tuple[_CsvSource, ...]:
     if not export_dir.exists() or not export_dir.is_dir():
         raise HistoricalRegistrationImportError("export-dir-not-found")
     csv_files = sorted(
         p for p in export_dir.iterdir() if p.is_file() and p.suffix.lower() == ".csv"
     )
-    if not csv_files:
+    if csv_files:
+        sources = [
+            _CsvSource(
+                display_name=p.name,
+                is_subscribed_file=_is_subscribed_name(p.name),
+                path=p,
+            )
+            for p in csv_files
+        ]
+    else:
+        sources = []
+        zip_files = sorted(
+            p for p in export_dir.iterdir() if p.is_file() and p.suffix.lower() == ".zip"
+        )
+        for zp in zip_files:
+            with zipfile.ZipFile(zp) as archive:
+                for member in sorted(archive.namelist()):
+                    if member.endswith("/") or not member.lower().endswith(".csv"):
+                        continue
+                    sources.append(
+                        _CsvSource(
+                            display_name=f"{zp.name}:{member}",
+                            is_subscribed_file=_is_subscribed_name(member),
+                            path=zp,
+                            zip_member=member,
+                        )
+                    )
+    if not sources:
         raise HistoricalRegistrationImportError("export-dir-has-no-csv-files")
     # Process subscribed first so accepted_newsletter=True wins on ties.
-    csv_files.sort(
-        key=lambda p: (
-            0 if "subscribed" in p.name.lower() and "unsubscribed" not in p.name.lower() else 1,
-            p.name,
-        )
-    )
-    return tuple(csv_files)
+    sources.sort(key=lambda src: (0 if src.is_subscribed_file else 1, src.display_name))
+    return tuple(sources)
 
 
 def _historical_campaign_slug(cohort: Cohort) -> str:
@@ -240,7 +289,7 @@ def import_historical_course_registrations(
     if not batch_tag or len(batch_tag) > 32:
         raise HistoricalRegistrationImportError("invalid-batch-tag")
 
-    csv_files = _resolve_export_files(export_dir)
+    csv_sources = _resolve_csv_sources(export_dir)
     only_cohorts = set(cohort_slugs) if cohort_slugs else None
 
     cohort_by_key: dict[tuple[str, int], Cohort | None] = {}
@@ -260,11 +309,9 @@ def import_historical_course_registrations(
     source_rows = 0
     rows_with_course_tag = 0
 
-    for csv_path in csv_files:
-        is_subscribed_file = (
-            "subscribed" in csv_path.name.lower() and "unsubscribed" not in csv_path.name.lower()
-        )
-        with csv_path.open("r", encoding="utf-8-sig", newline="") as handle:
+    for csv_source in csv_sources:
+        is_subscribed_file = csv_source.is_subscribed_file
+        with csv_source.open_text() as handle:
             reader = csv.DictReader(handle)
             fieldnames = set(reader.fieldnames or ())
             if not (fieldnames & {"email_address", "Email Address", "email"}):
@@ -404,7 +451,7 @@ def import_historical_course_registrations(
 
     return HistoricalRegistrationImportReport(
         batch_tag=batch_tag,
-        files_read=tuple(p.name for p in csv_files),
+        files_read=tuple(src.display_name for src in csv_sources),
         source_rows=source_rows,
         rows_with_course_tag=rows_with_course_tag,
         tags_missing_cohort=tags_missing_cohort,

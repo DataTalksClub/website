@@ -470,8 +470,11 @@ PRODUCTION_IMPORT_PYTHON: Final = (
     "courses/tests/test_cmp_registration_referral_import.py",
     "scripts/prod/import_cmp_registration_referrals.py",
     # Historical Mailchimp course registrations onto CourseRegistration.
+    "courses/services/historical_certificate_import.py",
     "courses/services/historical_registration_import.py",
+    "courses/tests/test_historical_certificate_import.py",
     "courses/tests/test_historical_registration_import.py",
+    "scripts/prod/import_historical_certificates.py",
     "scripts/prod/import_historical_course_registrations.py",
     # Event-episode link batch repair script.
     "scripts/prod/fix_event_episode_links.py",

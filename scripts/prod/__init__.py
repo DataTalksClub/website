@@ -180,6 +180,11 @@ SCRIPT_COMMAND_EXCLUSIONS: dict[str, str] = {
         "materials) from a reviewed manifest staged outside the repository, so it is "
         "a dry-run-first operator command and never part of a dataset rebuild."
     ),
+    "import_historical_certificates": (
+        "Reads graduate-level zoomcamp-scoring CSVs and restores missing "
+        "Enrollment.certificate_url values on existing cohorts. Deliberate, "
+        "dry-run-first operator command, never part of a local dataset rebuild."
+    ),
     "import_historical_course_registrations": (
         "Reads subscriber-level Mailchimp export data and restores historical "
         "CourseRegistration rows against existing cohorts. Deliberate, "
