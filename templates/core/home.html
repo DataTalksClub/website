@@ -416,6 +416,20 @@
         font-size: clamp(1.4rem, 3vw, 1.87rem);
       }
 
+      #newsletter-heading + p {
+        margin-top: var(--space-3);
+      }
+
+      .newsletter-panel > .newsletter-card {
+        margin-top: 0;
+      }
+
+      @media (max-width: 35.99rem) {
+        .newsletter-panel > .newsletter-card {
+          padding: var(--space-4);
+        }
+      }
+
       /* --- latest ------------------------------------------------------- */
 
       .latest-grid {
