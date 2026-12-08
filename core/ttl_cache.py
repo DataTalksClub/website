@@ -3,7 +3,9 @@
 ``MonotonicTTLCache`` lives in one process.  ``SharedTTLCache`` lives in
 ``CACHES["default"]`` (Redis in production), so every Gunicorn worker on both
 rolling replicas reads the one entry the first of them computed; a model write
-invalidates it for all of them at once.
+invalidates it for all of them at once.  ``TieredTTLCache`` puts a
+process-local copy in front of a shared entry, bounded by the shared entry's
+compute time.
 """
 
 from __future__ import annotations
@@ -13,6 +15,7 @@ import threading
 import uuid
 from collections.abc import Callable, Hashable
 from time import monotonic as _monotonic
+from time import time as _wall_clock
 from typing import Any, Protocol
 
 from django.db.models import Model
@@ -160,6 +163,77 @@ class SharedTTLCache[K: Hashable, V]:
 
     def clear(self) -> None:
         self._backend().set(self._generation_key(), uuid.uuid4().hex, _SHARED_GENERATION_TIMEOUT)
+
+    def matches_model(self, sender: type[Model]) -> bool:
+        return _matches_model(sender, self.invalidated_by_labels, self.invalidated_by_apps)
+
+    def invalidate_for_write(self) -> None:
+        self.clear()
+
+
+class TieredTTLCache[K: Hashable, V]:
+    """A process-local front over one :class:`SharedTTLCache` entry.
+
+    Built for the catalogue's cheap-but-many stamp aggregates (intake 81894e85).
+    With only ``MonotonicTTLCache`` every Gunicorn worker on both replicas
+    re-ran them once its own five seconds lapsed, and a worker serves few enough
+    requests that most renders found its stamps expired: nine aggregates on the
+    standby (12-16 statements instead of 3 for an event page).  Here the first
+    worker to find the shared entry stale computes it and every other worker
+    reads that one entry.
+
+    Freshness is unchanged: the value is never served more than
+    ``ttl_seconds`` after it was *computed* (the shared entry carries its wall
+    clock, and the local copy expires on the remainder), and a write to a
+    listed model clears the local copy and replaces the shared generation, as
+    the two caches it combines already did.  A Redis outage is a shared miss,
+    so the worker computes locally exactly as before.
+    """
+
+    def __init__(
+        self,
+        name: str,
+        *,
+        ttl_seconds: float = DEFAULT_TTL_SECONDS,
+        invalidated_by_labels: frozenset[str] = frozenset(),
+        invalidated_by_apps: frozenset[str] = frozenset(),
+    ) -> None:
+        self.ttl_seconds = ttl_seconds
+        self.invalidated_by_labels = invalidated_by_labels
+        self.invalidated_by_apps = invalidated_by_apps
+        self._lock = threading.Lock()
+        self._entries: dict[K, tuple[float, V]] = {}
+        # Registers itself, so a matching write bumps the shared generation.
+        self._shared: SharedTTLCache[K, tuple[float, V]] = SharedTTLCache(
+            name,
+            ttl_seconds=ttl_seconds,
+            invalidated_by_labels=invalidated_by_labels,
+            invalidated_by_apps=invalidated_by_apps,
+        )
+        with _registry_lock:
+            _registered_caches.append(self)
+
+    def get_or_compute(self, key: K, compute: Callable[[], V]) -> V:
+        with self._lock:
+            entry = self._entries.get(key)
+        if entry is not None and _monotonic() < entry[0]:
+            return entry[1]
+
+        def stamped() -> tuple[float, V]:
+            return (_wall_clock(), compute())
+
+        computed_at, value = self._shared.get_or_compute(key, stamped)
+        remaining = self.ttl_seconds - max(0.0, _wall_clock() - computed_at)
+        if remaining > 0:
+            with self._lock:
+                self._entries[key] = (_monotonic() + remaining, value)
+        return value
+
+    def clear(self) -> None:
+        """Drop this process's copies (the shared tier is registered on its own)."""
+
+        with self._lock:
+            self._entries.clear()
 
     def matches_model(self, sender: type[Model]) -> bool:
         return _matches_model(sender, self.invalidated_by_labels, self.invalidated_by_apps)

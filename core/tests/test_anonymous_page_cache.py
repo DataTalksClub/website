@@ -470,3 +470,184 @@ class AnonymousPageCacheTests(TestCase):
         self.assertIsNotNone(key)
         assert key is not None
         self.assertIn("courses.views.course.course_view", key)
+
+
+@override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
+class SessionCookieVisitorTests(TestCase):
+    """A signed-out visitor carrying a session cookie (intake 81894e85).
+
+    The event page is served from the anonymous entry only when the session
+    holds nothing the page reads; a visitor whose session names this event's
+    pending registration, or any key the page was not reviewed against, still
+    gets a render of their own, and that render never enters the shared entry.
+    """
+
+    def setUp(self) -> None:
+        import uuid
+        from datetime import timedelta
+
+        from community_base.events.models import Event, EventRegistration
+        from django.utils import timezone
+
+        super().setUp()
+        _drop_process_caches()
+        reset_page_cache_state()
+        start = timezone.now() + timedelta(days=5)
+        self.event = Event.objects.create(
+            content_id=uuid.uuid4(),
+            public_id=9481,
+            slug="session-visitor-event",
+            title="Session Visitor Event",
+            status="upcoming",
+            start_datetime=start,
+        )
+        self.other = Event.objects.create(
+            content_id=uuid.uuid4(),
+            public_id=9482,
+            slug="session-visitor-other",
+            title="Session Visitor Other",
+            status="upcoming",
+            start_datetime=start,
+        )
+        self.path = f"/events/{self.event.public_id}/{self.event.slug}"
+        self.registration = EventRegistration.objects.create(
+            event=self.event,
+            original_email="pending-visitor@example.invalid",
+            normalized_email="pending-visitor@example.invalid",
+            status=EventRegistration.Status.PENDING_VERIFICATION,
+        )
+        self.other_registration = EventRegistration.objects.create(
+            event=self.other,
+            original_email="other-visitor@example.invalid",
+            normalized_email="other-visitor@example.invalid",
+            status=EventRegistration.Status.PENDING_VERIFICATION,
+        )
+
+    def tearDown(self) -> None:
+        reset_page_cache_state()
+        super().tearDown()
+
+    def _visitor(self, **values: Any) -> Any:
+        from django.conf import settings
+        from django.test import Client
+
+        client = Client()
+        session = client.session
+        for key, value in values.items():
+            session[key] = value
+        session.save()
+        assert session.session_key is not None
+        client.cookies[settings.SESSION_COOKIE_NAME] = session.session_key
+        return client
+
+    def _remembered(self, registration: Any) -> dict[str, Any]:
+        return {
+            "event_email_registrations": {
+                str(registration.event_id): {
+                    "registration": str(registration.pk),
+                    "email": registration.original_email,
+                }
+            }
+        }
+
+    def _anonymous_page(self) -> bytes:
+        first = self.client.get(self.path)
+        self.assertEqual(first.status_code, 200)
+        second = self.client.get(self.path)
+        self.assertEqual(second.headers.get("X-Page-Cache"), "HIT")
+        return bytes(second.content)
+
+    def test_session_holding_only_unread_keys_is_served_the_anonymous_page(self) -> None:
+        anonymous = self._anonymous_page()
+        visitor = self._visitor(
+            **{"course-context:ml-zoomcamp": "2026", "socialaccount_states": {"x": "y"}},
+            **self._remembered(self.other_registration),
+        )
+        with CaptureQueriesContext(connection) as captured:
+            response = visitor.get(self.path)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers.get("X-Page-Cache"), "HIT")
+        self.assertEqual(response.content, anonymous)
+        # Served to a credentialed request, so never shareable downstream.
+        self.assertIn("private", response.headers.get("Cache-Control", ""))
+        self.assertIn("no-store", response.headers.get("Cache-Control", ""))
+        # Session row, the event row for the other-event check, cache reads.
+        self.assertLessEqual(len(captured), 4, [q["sql"][:80] for q in captured])
+
+    def test_pending_registration_for_this_event_still_sees_its_own_state(self) -> None:
+        anonymous = self._anonymous_page()
+        self.assertNotIn(b"pending-visitor@example.invalid", anonymous)
+        visitor = self._visitor(**self._remembered(self.registration))
+        response = visitor.get(self.path)
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn("X-Page-Cache", response.headers)
+        self.assertContains(response, "pending-visitor@example.invalid")
+        self.assertIn("no-store", response.headers.get("Cache-Control", ""))
+        # Their render never replaced the shared entry.
+        again = self.client.get(self.path)
+        self.assertEqual(again.headers.get("X-Page-Cache"), "HIT")
+        self.assertEqual(again.content, anonymous)
+
+    def test_pending_visitor_render_is_never_stored_for_anyone_else(self) -> None:
+        visitor = self._visitor(**self._remembered(self.registration))
+        own = visitor.get(self.path)
+        self.assertContains(own, "pending-visitor@example.invalid")
+        stranger = self.client.get(self.path)
+        self.assertNotIn("X-Page-Cache", stranger.headers)
+        self.assertNotContains(stranger, "pending-visitor@example.invalid")
+        neutral = self._visitor(**{"course-context:de-zoomcamp": "2027"})
+        self.assertNotContains(neutral.get(self.path), "pending-visitor@example.invalid")
+
+    def test_unreviewed_session_keys_keep_the_full_render(self) -> None:
+        self._anonymous_page()
+        for values in (
+            {"_messages": "[]"},
+            {"loginas_original_user": "1"},
+            {"course-context:ml-zoomcamp": "2026", "someone_new": "1"},
+        ):
+            with self.subTest(keys=sorted(values)):
+                response = self._visitor(**values).get(self.path)
+                self.assertEqual(response.status_code, 200)
+                self.assertNotIn("X-Page-Cache", response.headers)
+
+    def test_session_plus_unknown_cookie_or_signed_in_user_never_hits(self) -> None:
+        self._anonymous_page()
+        visitor = self._visitor(**{"course-context:ml-zoomcamp": "2026"})
+        visitor.cookies["someone_elses_state"] = "1"
+        self.assertNotIn("X-Page-Cache", visitor.get(self.path).headers)
+        member = get_user_model().objects.create_user(
+            username="session-visitor-member", email="session-visitor-member@example.invalid"
+        )
+        self.client.force_login(member)
+        response = self.client.get(self.path)
+        self.assertNotIn("X-Page-Cache", response.headers)
+        self.assertContains(response, "session-visitor-member@example.invalid")
+
+    def test_neutral_session_visitor_miss_stores_the_anonymous_bytes(self) -> None:
+        visitor = self._visitor(**{"course-context:ml-zoomcamp": "2026"})
+        first = visitor.get(self.path)
+        self.assertEqual(first.status_code, 200)
+        self.assertNotIn("X-Page-Cache", first.headers)
+        anonymous = self.client.get(self.path)
+        self.assertEqual(anonymous.headers.get("X-Page-Cache"), "HIT")
+        self.assertEqual(anonymous.content, first.content)
+
+    def test_empty_session_shares_any_cacheable_page_and_drops_the_stale_cookie(self) -> None:
+        from django.conf import settings
+        from django.test import Client
+
+        self._miss_then_hit_anonymous("/blog")
+        stale = Client()
+        stale.cookies[settings.SESSION_COOKIE_NAME] = "expiredsessionkey0000000000000000"
+        response = stale.get("/blog")
+        self.assertEqual(response.headers.get("X-Page-Cache"), "HIT")
+        self.assertEqual(response.cookies[settings.SESSION_COOKIE_NAME].value, "")
+
+    def test_views_without_a_review_keep_non_empty_sessions_on_a_render(self) -> None:
+        self._miss_then_hit_anonymous("/blog")
+        visitor = self._visitor(**{"course-context:ml-zoomcamp": "2026"})
+        self.assertNotIn("X-Page-Cache", visitor.get("/blog").headers)
+
+    def _miss_then_hit_anonymous(self, path: str) -> None:
+        self.client.get(path)
+        self.assertEqual(self.client.get(path).headers.get("X-Page-Cache"), "HIT", path)

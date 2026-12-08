@@ -952,6 +952,67 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
     return response
 
 
+#: Session keys a signed-out browser may carry that the event page never reads
+#: (reviewed for intake 81894e85 against this view, its template chain and the
+#: context processors).  Course pages remember a visitor's cohort per course;
+#: an unfinished OAuth sign-in leaves allauth's state for its callback; the
+#: course registration panel keeps its form, pending, flash and completed
+#: markers; course invite links and cross-sell campaigns remember their source.
+#: The quick-account keys are read only for the event this browser's own email
+#: registration names, or for a signed-in member, and are checked through that.
+_EVENT_PAGE_UNREAD_SESSION_KEYS = frozenset(
+    {
+        "socialaccount_states",
+        "registration_form_data",
+        "registration_pending_new",
+        "registration_flash",
+        "registration_completed",
+        "invite_referrers",
+        "cross_sell_source",
+        "event_quick_account",
+        "event_quick_account_exists",
+        "event_quick_account_ready",
+    }
+)
+_EVENT_PAGE_UNREAD_SESSION_PREFIXES = ("course-context:",)
+
+
+def event_detail_session_is_neutral(request: HttpRequest, session: Any) -> bool:
+    """True when nothing in this signed-out visitor's session changes the event page.
+
+    ``core.page_cache.SESSION_NEUTRAL_VIEWS`` calls this before serving such a
+    visitor the anonymous page.  The page reads exactly one session value for
+    a signed-out visitor: this browser's email registration for *this* event
+    (and, through it, the quick-account offer).  Registrations for other
+    events leave the page unchanged.  Any key not reviewed here keeps the
+    visitor on a full render.
+    """
+
+    remembered: Any = None
+    for key in session.keys():
+        if key == EVENT_REGISTRATION_SESSION_KEY:
+            remembered = session.get(key)
+            continue
+        if key in _EVENT_PAGE_UNREAD_SESSION_KEYS or key.startswith(
+            _EVENT_PAGE_UNREAD_SESSION_PREFIXES
+        ):
+            continue
+        return False
+    if not remembered:
+        return True
+    if not isinstance(remembered, dict):
+        return False
+    match = getattr(request, "resolver_match", None)
+    event_id = match.kwargs.get("event_id") if match is not None else None
+    if not isinstance(event_id, str):
+        return False
+    try:
+        identity = resolve_public_id(event_id)
+    except EventIdentityNotFound:
+        return False
+    return str(identity.pk) not in remembered
+
+
 def event_sign_in_dialog(request: HttpRequest, event_id: str) -> HttpResponse:
     """Uncached lazy-loaded sign-in/sign-up dialog body with a fresh CSRF token."""
 

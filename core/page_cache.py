@@ -540,7 +540,11 @@ def lookup_key(request: HttpRequest) -> str | None:
     # credential cookie shape stays private here automatically.
     from core.middleware import _is_credential_bearing_request, _is_private_surface
 
-    if _is_private_surface(request) or _is_credential_bearing_request(request):
+    if _is_private_surface(request):
+        return None
+    if _is_credential_bearing_request(request) and not session_shares_public_page(
+        request, view_path
+    ):
         return None
     raw_query = request.META.get("QUERY_STRING", "")
     if not _query_is_cacheable(view_path, raw_query):
@@ -559,6 +563,61 @@ def lookup_key(request: HttpRequest) -> str | None:
         f"{_CACHE_KEY_PREFIX}:v{PAGE_CACHE_KEY_VERSION}:{_release_identity()}"
         f":{view_path}:{request.path_info}:{query_hash}"
     )
+
+
+#: Views whose page was reviewed for the session keys it reads (intake
+#: 81894e85).  Each names a predicate ``(request, session) -> bool`` that is
+#: true only when nothing in the visitor's session can change this view's
+#: bytes; such a visitor is served (and may store) the anonymous page.  A view
+#: absent here shares the anonymous page only with an empty session.
+SESSION_NEUTRAL_VIEWS: dict[str, str] = {
+    "content.public_views.event_detail": "content.public_views.event_detail_session_is_neutral",
+}
+
+
+def session_shares_public_page(request: HttpRequest, view_path: str) -> bool:
+    """Whether a visitor whose only credential is a session gets the anonymous page.
+
+    Most session cookies on public pages belong to nobody signed in: course
+    pages remember the visitor's cohort, an abandoned sign-in leaves its OAuth
+    state, an email registration remembers its event.  Treating every one of
+    them as a credential sent those visitors past the page cache to a full
+    render (intake 81894e85: 352 ms median on the event page).  This admits
+    them only when every other signal is anonymous -- no signed-in user, no
+    credential header, no cookie but the session and documented anonymous
+    ones -- and the session is empty or the view's reviewed predicate says it
+    holds nothing the page reads.  Anything unexpected fails closed.
+    """
+
+    from core.middleware import _CREDENTIAL_HEADER_NAMES, _is_anonymous_cookie
+
+    session_cookie_name = getattr(settings, "SESSION_COOKIE_NAME", "sessionid")
+    if session_cookie_name not in request.COOKIES:
+        return False
+    if any(
+        not _is_anonymous_cookie(name) for name in request.COOKIES if name != session_cookie_name
+    ):
+        return False
+    if any(request.headers.get(name) for name in _CREDENTIAL_HEADER_NAMES):
+        return False
+    user = getattr(request, "user", None)
+    if user is None or user.is_authenticated:
+        return False
+    session = getattr(request, "session", None)
+    if session is None:
+        return False
+    try:
+        if not list(session.keys()):
+            return True
+        predicate_path = SESSION_NEUTRAL_VIEWS.get(view_path)
+        if predicate_path is None:
+            return False
+        from django.utils.module_loading import import_string
+
+        return bool(import_string(predicate_path)(request, session))
+    except Exception:  # An unreadable session is never shared.
+        logger.warning("session neutrality check failed", exc_info=True)
+        return False
 
 
 def _release_identity() -> str:
@@ -708,10 +767,16 @@ class AnonymousPageCacheMiddleware:
             return hit
         request.META[PAGE_CACHE_ENVIRON_KEY] = "miss"
         response = self.get_response(request)
-        # The request was anonymous at lookup and Django does not
-        # authenticate mid-view for these routes; re-checking here would only
-        # re-read the same request state, while the outer policy middleware
-        # still forces private on anything credentialed on the way out.
-        if not request.META.get("CSRF_COOKIE_USED"):
+        # The request was anonymous at lookup (or carried a session holding
+        # nothing the page reads) and Django does not authenticate mid-view
+        # for these routes; the outer policy middleware still forces private
+        # on anything credentialed on the way out.  A view that wrote the
+        # session it arrived with rendered for that visitor's state, so it is
+        # never stored.
+        carried_session = getattr(settings, "SESSION_COOKIE_NAME", "sessionid") in request.COOKIES
+        session_written = carried_session and getattr(
+            getattr(request, "session", None), "modified", True
+        )
+        if not request.META.get("CSRF_COOKIE_USED") and not session_written:
             store_response(key, response)
         return response

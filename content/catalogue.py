@@ -36,7 +36,7 @@ from uuid import UUID
 
 from django.db.models import Count, Max, Q
 
-from core.ttl_cache import MonotonicTTLCache
+from core.ttl_cache import TieredTTLCache
 
 from . import wiki_reader
 from .catalogue_metadata import METADATA_SPLIT_KINDS
@@ -216,12 +216,16 @@ def records(kind: str) -> tuple[Record, ...]:
     return _synced_editorial(kind, synced_stamp(source_slug), synced_stamp(PEOPLE_SOURCE_SLUG))
 
 
-_SYNCED_STAMPS_CACHE: MonotonicTTLCache[str, dict[str, tuple[int, str]] | tuple[int, str]] = (
-    MonotonicTTLCache(
+# Shared across workers (intake 81894e85): each worker re-reading these on its
+# own five-second clock put the aggregates on most live renders.
+_SYNCED_STAMPS_CACHE: TieredTTLCache[Any, dict[str, tuple[int, str]] | tuple[int, str]] = (
+    TieredTTLCache(
+        "catalogue-synced-stamps",
         invalidated_by_apps=frozenset({"content", "cb_content_sync"}),
     )
 )
-_EVENT_CREDIT_STAMP_CACHE: MonotonicTTLCache[str, tuple[int, str, int, str]] = MonotonicTTLCache(
+_EVENT_CREDIT_STAMP_CACHE: TieredTTLCache[str, tuple[int, str, int, str]] = TieredTTLCache(
+    "catalogue-event-credit-stamp",
     invalidated_by_apps=frozenset({"cb_events", "events"}),
 )
 

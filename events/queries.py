@@ -48,7 +48,7 @@ from django.db.models import (
 )
 
 from content.models import EventSource
-from core.ttl_cache import MonotonicTTLCache
+from core.ttl_cache import TieredTTLCache
 from event_registrants.models import EventOperatorConfig
 from event_registrants.models import EventRegistration as ProviderRegistration
 
@@ -379,19 +379,21 @@ def _event_stamp() -> tuple[int, str]:
     )
 
 
-_PUBLISHED_RECORDS_STAMP_CACHE: MonotonicTTLCache[str, tuple[tuple[int, str], ...]] = (
-    MonotonicTTLCache(
-        invalidated_by_labels=frozenset({"courses.course"}),
-        invalidated_by_apps=frozenset(
-            {
-                "cb_events",
-                "events",
-                "event_registrants",
-                "content",
-                "cb_content_sync",
-            }
-        ),
-    )
+# Shared across workers (intake 81894e85): seven aggregates, the slowest one
+# 27-37 ms on the production standby, were re-read by every worker on its own
+# five-second clock and so landed on most live event renders.
+_PUBLISHED_RECORDS_STAMP_CACHE: TieredTTLCache[str, tuple[tuple[int, str], ...]] = TieredTTLCache(
+    "event-published-records-stamp",
+    invalidated_by_labels=frozenset({"courses.course"}),
+    invalidated_by_apps=frozenset(
+        {
+            "cb_events",
+            "events",
+            "event_registrants",
+            "content",
+            "cb_content_sync",
+        }
+    ),
 )
 
 
