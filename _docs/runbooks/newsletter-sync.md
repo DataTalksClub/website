@@ -39,20 +39,26 @@ follower does not update it, so move its image to web's after a release that
 changes job code.
 
 **Pacing and halting.** Relay calls in a reconcile run are paced (~1 call/s,
-`NEWSLETTER_RECONCILE_CALL_INTERVAL`), retried with 2/4/8 s backoff on 5xx/timeout (a 429 cools down 20 s, 40 s, then 8 s)
-or timeout, and the run halts (counts `halted=1`, rest `deferred`) on an
-edge/Relay 403, a 429 that survives backoff, or 5 consecutive failed
-candidates. The continuation job is delayed 15 min after a halt (30 s
+`NEWSLETTER_RECONCILE_CALL_INTERVAL`), with at least 3.2 s between preference
+batches to respect Relay's 20-batch-per-minute limit. Transient errors use
+2/4/8 s backoff. A 429 cools down for 20 s, 40 s, then 8 s, or longer if the
+batch response requires it via `Retry-After`. The run halts (counts
+`halted=1`, rest `deferred`) on a 403, a 429 that cannot be retried within
+the run, an unavailable or invalid preference batch, or five consecutive
+failed writes. The continuation job is delayed 15 min after a halt (30 s
 otherwise; up to 80 parts). Pushed addresses are on the list by the next run,
 so the list itself is the checkpoint. The first unpaced run (2026-12-08 04:30
 UTC, >1,100 calls in ~3 min) drew an edge HTTP 403; do not add network or
 CloudFront exceptions for it.
 
-**Opt-outs are never overridden.** Before every push the site reads
-`GET /api/contacts/preferences` as `dtc-newsletter` and skips the address on a
-global unsubscribe, audience unsubscribe, client unsubscribe, hard bounce or
-complaint. A Relay that does not report these flags is treated as unknown
-(the job retries), never as "no opt-out".
+**Opt-out checks.** Reconciliation reads
+`POST /api/contacts/preferences/batch` as `dtc-newsletter` with the `dtc`
+audience and the `newsletter` category. Before applying changes it checks
+up to 10 candidates at a time and skips global, audience and client
+unsubscribes, hard bounces, complaints and newsletter category opt-outs.
+Report-only runs check up to 100 candidates at a time. Missing or
+misaligned results defer writes, and invalid addresses are counted as gaps
+without sending them to Relay.
 
 ## Commands (counts only, never addresses)
 

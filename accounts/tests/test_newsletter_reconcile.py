@@ -20,7 +20,6 @@ from accounts.tests.relay_fixtures import (
     CONTACTS_URL,
     NEWSLETTER_KEY,
     NO_OPT_OUT,
-    PREFERENCES_URL,
     RELAY_SETTINGS,
     TRANSPORT,
 )
@@ -48,16 +47,30 @@ def export_response(rows):
     return response
 
 
+BATCH_URL = f"{CONTACTS_URL}/preferences/batch"
+
+
 def relay(opt_outs=None):
-    """GET preferences: per-address opt-out overrides; POST contacts: ok."""
+    """Batch preference states and successful contact upserts."""
 
     opt_outs = opt_outs or {}
 
     def reply(method, url, **kwargs):
         response = Mock(status_code=200)
-        if url == PREFERENCES_URL:
-            email = kwargs["params"]["email"]
-            response.json.return_value = {**NO_OPT_OUT, **opt_outs.get(email, {})}
+        if url == BATCH_URL:
+            response.json.return_value = {
+                "results": [
+                    {
+                        **NO_OPT_OUT,
+                        "email": email.casefold(),
+                        "audience": "dtc",
+                        "client": "dtc-newsletter",
+                        "categories": [{"tag": "newsletter", "enabled": True}],
+                        **opt_outs.get(email, {}),
+                    }
+                    for email in kwargs["json"]["emails"]
+                ]
+            }
         else:
             response.json.return_value = {
                 "contact_id": 1,
@@ -163,11 +176,19 @@ class NewsletterReconcileTests(RegistrantMailTestCase):
         self.assertEqual(counts["excluded_hard_bounce"], 1)
         self.assertEqual(counts["excluded_audience_unsubscribe"], 1)
         self.assertEqual(counts["excluded_site_opt_out"], 1)
+        self.assertEqual(counts["preference_batches"], 1)
         self.assertEqual(counts["gaps"], 3)
         self.assertEqual(counts["gaps_stale"], 2)
         self.assertEqual(counts["remaining_gaps"], 3)
         self.assertEqual(counts["remaining_stale"], 2)
-        self.assertEqual([c for c in request.call_args_list if c.args[0] == "POST"], [])
+        request.assert_called_once()
+        args, kwargs = request.call_args
+        self.assertEqual(args, ("POST", BATCH_URL))
+        self.assertEqual(kwargs["headers"]["Authorization"], f"Bearer {NEWSLETTER_KEY}")
+        self.assertEqual(kwargs["json"]["audience"], "dtc")
+        self.assertEqual(kwargs["json"]["client"], "dtc-newsletter")
+        self.assertEqual(kwargs["json"]["category_tags"], ["newsletter"])
+        self.assertEqual(len(kwargs["json"]["emails"]), 4)
         self.assertEqual(
             get.call_args.kwargs["headers"]["Authorization"], f"Bearer {NEWSLETTER_KEY}"
         )
@@ -181,7 +202,7 @@ class NewsletterReconcileTests(RegistrantMailTestCase):
         posts = {
             c.kwargs["json"]["email"]: c.kwargs["json"]
             for c in request.call_args_list
-            if c.args[0] == "POST"
+            if c.args[1] == CONTACTS_URL
         }
         self.assertEqual(
             set(posts),
@@ -190,9 +211,6 @@ class NewsletterReconcileTests(RegistrantMailTestCase):
                 "gap-event@example.invalid",
                 "gap-account@example.invalid",
             },
-        )
-        self.assertTrue(
-            all(c.args[1] == CONTACTS_URL for c in request.call_args_list if c.args[0] == "POST")
         )
         course = posts["gap-course@example.invalid"]
         self.assertEqual(course["status"], "subscribed")
@@ -210,7 +228,7 @@ class NewsletterReconcileTests(RegistrantMailTestCase):
 
     def test_push_failure_is_a_remaining_gap(self):
         def failing(method, url, **kwargs):
-            if method == "POST":
+            if url == CONTACTS_URL:
                 raise RuntimeError("private provider text")
             return relay(self.opt_outs)(method, url, **kwargs)
 
@@ -246,7 +264,7 @@ class NewsletterReconcileTests(RegistrantMailTestCase):
 
         def limited(method, url, **kwargs):
             calls.append(method)
-            return Mock(status_code=429, json=Mock(side_effect=ValueError))
+            return Mock(status_code=429, headers={"Retry-After": "55"})
 
         with (
             patch("accounts.services.newsletter_reconcile.requests.get", return_value=self.export),
@@ -255,7 +273,7 @@ class NewsletterReconcileTests(RegistrantMailTestCase):
         ):
             run = reconcile(apply=True)
         self.assertEqual(len(calls), 4)
-        self.assertEqual([c.args[0] for c in sleep.call_args_list][-3:], [20.0, 40.0, 8.0])
+        self.assertEqual([c.args[0] for c in sleep.call_args_list if c.args[0] >= 20], [55.0] * 3)
         self.assertEqual(run.counts["halted"], 1)
         self.assertEqual(run.counts["halt_http_429"], 1)
         self.assertEqual(run.counts["remaining_gaps"], 4)
@@ -267,9 +285,53 @@ class NewsletterReconcileTests(RegistrantMailTestCase):
         ):
             run, _, request = self.run_reconcile(apply=True)
         self.assertEqual(run.counts["pushed"], 3)
-        self.assertEqual(request.call_count, 7)
+        self.assertEqual(request.call_count, 4)
         # Real time barely passes with sleep mocked: every call after the first waits.
-        self.assertGreaterEqual(sleep.call_count, 5)
+        self.assertEqual(sleep.call_count, 3)
+
+    def test_batches_are_bounded_and_category_opt_out_blocks_writes(self):
+        self.opt_outs["gap-event@example.invalid"] = {
+            "categories": [{"tag": "newsletter", "enabled": False}],
+        }
+        with (
+            patch("accounts.services.newsletter_reconcile.APPLY_BATCH_SIZE", 2),
+            patch("accounts.services.newsletter_reconcile.time.sleep") as sleep,
+        ):
+            run, _, request = self.run_reconcile(apply=True)
+        self.assertEqual(run.counts["excluded_newsletter_category_opt_out"], 1)
+        self.assertEqual(run.counts["pushed"], 2)
+        self.assertEqual(run.counts["remaining_gaps"], 0)
+        reads = [
+            c.kwargs["json"]["emails"] for c in request.call_args_list if c.args[1] == BATCH_URL
+        ]
+        self.assertEqual([len(batch) for batch in reads], [2, 2])
+        self.assertGreater(sleep.call_args.args[0], 3)
+
+    def test_incomplete_or_misaligned_batch_never_authorizes_a_write(self):
+        for result in ([], [{"email": "wrong@example.invalid"}] * 4):
+            with (
+                self.subTest(result=result),
+                patch(
+                    "accounts.services.newsletter_reconcile.requests.get", return_value=self.export
+                ),
+                patch(
+                    TRANSPORT,
+                    return_value=Mock(status_code=200, json=Mock(return_value={"results": result})),
+                ) as request,
+            ):
+                run = reconcile(apply=True)
+            request.assert_called_once()
+            self.assertEqual(run.counts["remaining_gaps"], 4)
+            self.assertEqual(run.counts["check_failed"], 4)
+            self.assertNotIn("pushed", run.counts)
+
+    def test_invalid_address_does_not_block_the_batch(self):
+        self.registration("bad@-domain.invalid")
+        run, _, request = self.run_reconcile(apply=True)
+        self.assertEqual(run.counts["invalid_address"], 1)
+        self.assertEqual(run.counts["pushed"], 3)
+        self.assertEqual(run.counts["remaining_gaps"], 1)
+        self.assertNotIn("bad@", str(request.call_args_list))
 
     def test_export_failure_marks_the_run_failed(self):
         self.export = Mock(status_code=503)
