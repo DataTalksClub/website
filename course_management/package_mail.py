@@ -15,7 +15,7 @@ import logging
 import re
 
 from community_base.mail import send as package_send
-from django.db import transaction
+from django.db import DEFAULT_DB_ALIAS, connections, transaction
 
 logger = logging.getLogger(__name__)
 
@@ -67,6 +67,17 @@ def send_package_mail(
     the studio delivery views are the audit surface.
     """
 
+    if connections[DEFAULT_DB_ALIAS].in_atomic_block:
+        return package_send(
+            purpose=purpose,
+            to=to,
+            context=context,
+            idempotency_key=idempotency_key,
+            category=category,
+            user=user,
+            sender=sender,
+            extra=extra,
+        )
     with transaction.atomic():
         return package_send(
             purpose=purpose,

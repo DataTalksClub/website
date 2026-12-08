@@ -17,6 +17,8 @@ from pathlib import Path
 import frontmatter
 from django.conf import settings
 
+from core.ttl_cache import MonotonicTTLCache
+
 PLACEHOLDER = re.compile(r"\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*(?:\|[^}]*)?\}\}")
 
 #: The one call-to-action button every purpose may use (Mailchimp-style
@@ -192,6 +194,19 @@ def required_context(subject: str, body: str) -> tuple[str, ...]:
     return tuple(sorted(_placeholders(subject, body) - set(BUILT_IN_CONTEXT)))
 
 
+_PUBLISHED_VERSION_CACHE: MonotonicTTLCache[str, int] = MonotonicTTLCache(
+    ttl_seconds=60.0,
+    invalidated_by_labels=frozenset({"core.mailtemplatepublication"}),
+)
+
+
+def _fetch_published_version(template_key: str) -> int:
+    from core.models import MailTemplatePublication
+
+    row = MailTemplatePublication.objects.filter(key=template_key).only("version").first()
+    return row.version if row is not None else 1
+
+
 def published_version(template_key: str) -> int:
     """``MAIL_TEMPLATE_VERSION_RESOLVER``: the catalog version to pin.
 
@@ -200,7 +215,6 @@ def published_version(template_key: str) -> int:
     unresolved default 1 instead of guessing.
     """
 
-    from core.models import MailTemplatePublication
-
-    row = MailTemplatePublication.objects.filter(key=template_key).only("version").first()
-    return row.version if row is not None else 1
+    return _PUBLISHED_VERSION_CACHE.get_or_compute(
+        template_key, lambda: _fetch_published_version(template_key)
+    )

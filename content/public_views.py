@@ -988,7 +988,7 @@ def event_register(request: HttpRequest, event_id: str, slug: str) -> HttpRespon
 
     if request.method != "POST":
         try:
-            return redirect(canonical_detail_path(resolve_public_id(event_id).content_id))
+            return redirect(canonical_detail_path(resolve_public_id(event_id)))
         except EventIdentityNotFound as exc:
             merged_path = merged_canonical_path(event_id)
             if merged_path is None:
@@ -1004,7 +1004,7 @@ def event_register(request: HttpRequest, event_id: str, slug: str) -> HttpRespon
         identity = resolve_public_id(event_id)
     except EventIdentityNotFound as exc:
         raise Http404 from exc
-    canonical = canonical_detail_path(identity.content_id)
+    canonical = canonical_detail_path(identity)
     if not accepts_registrations(identity):
         return redirect(f"{canonical}?registered=closed")
 
@@ -1043,18 +1043,11 @@ def event_register(request: HttpRequest, event_id: str, slug: str) -> HttpRespon
     consent_required = asked and agreed
     newsletter_consent: bool | None = True if consent_required else None
     consent_version = settings.EVENT_NEWSLETTER_CONSENT_VERSION if consent_required else ""
-    if account is not None and consent_required:
-        # Owner rule (2026-12-06): a ticked box is an opt-in that our own
-        # confirmation click must confirm, also for a provider-verified
-        # account -- the account gets the newsletter-confirm email (an email +
-        # password account already clicked its verification link and is
-        # active at once).  Never subscribed directly here.
-        from accounts.services.newsletter_consent import record_signup_email_choice
-
-        record_signup_email_choice(account, subscribe=True, source="event registration")
-
     company = str(request.POST.get("company") or "").strip()[:200]
-    config = EventOperatorConfig.objects.filter(event=identity).first()
+    try:
+        config: EventOperatorConfig | None = identity.operator_config
+    except EventOperatorConfig.DoesNotExist:
+        config = None
     sponsor_consent = (
         request.POST.get("sponsor_sharing_consent") in {"on", "true", "1", "yes"}
         if (config is not None and config.sponsor_sharing_enabled)
@@ -1069,9 +1062,16 @@ def event_register(request: HttpRequest, event_id: str, slug: str) -> HttpRespon
     now = timezone.now()
     expires_at = None if account is not None else now + EVENT_VERIFICATION_TTL
     with transaction.atomic():
-        confirmed_before = EventRegistration.objects.filter(
-            event=identity, normalized_email=normalized_email, status=Status.CONFIRMED
-        ).exists()
+        if account is not None and consent_required:
+            # Owner rule (2026-12-06): a ticked box is an opt-in that our own
+            # confirmation click must confirm, also for a provider-verified
+            # account -- the account gets the newsletter-confirm email (an email +
+            # password account already clicked its verification link and is
+            # active at once).  Never subscribed directly here.
+            from accounts.services.newsletter_consent import record_signup_email_choice
+
+            record_signup_email_choice(account, subscribe=True, source="event registration")
+
         registration, created = EventRegistration.objects.select_for_update().get_or_create(
             event=identity,
             normalized_email=normalized_email,
@@ -1086,8 +1086,11 @@ def event_register(request: HttpRequest, event_id: str, slug: str) -> HttpRespon
                 "newsletter_consent_version": consent_version,
                 "newsletter_consent_source": "event-registration" if newsletter_consent else "",
                 "newsletter_consented_at": now if newsletter_consent else None,
+                "abuse_metadata": {"verification_sends": 1} if account is None else {},
             },
         )
+        registration.event = identity
+        confirmed_before = not created and registration.status == Status.CONFIRMED
         if not created and registration.status in {Status.CANCELLED, Status.EXPIRED}:
             registration.version += 1
             registration.status = initial_status
@@ -1122,16 +1125,22 @@ def event_register(request: HttpRequest, event_id: str, slug: str) -> HttpRespon
             registration.user = account
             registration.save(update_fields=["user", "updated_at"])
 
-        EventRegistrationMeta.objects.update_or_create(
-            registration=registration,
-            defaults={
-                "company": company if (config is not None and config.collect_company) else "",
-                "sponsor_sharing_consent": sponsor_consent,
-                "sponsor_sharing_consented_at": now if sponsor_consent is not None else None,
-            },
-        )
+        meta_defaults = {
+            "company": company if (config is not None and config.collect_company) else "",
+            "sponsor_sharing_consent": sponsor_consent,
+            "sponsor_sharing_consented_at": now if sponsor_consent is not None else None,
+        }
+        if created:
+            EventRegistrationMeta.objects.create(registration=registration, **meta_defaults)
+        else:
+            EventRegistrationMeta.objects.update_or_create(
+                registration=registration,
+                defaults=meta_defaults,
+            )
         if account is None and registration.status == Status.PENDING_VERIFICATION:
-            _send_event_registration_verification(registration, identity, canonical)
+            _send_event_registration_verification(
+                registration, identity, canonical, already_counted=created
+            )
         if confirmed_before is not True and registration.status == Status.CONFIRMED:
             send_registration_confirmed(registration)
         # A confirmed seat with the box ticked is newsletter consent; Relay is
@@ -1151,7 +1160,9 @@ EVENT_VERIFICATION_MAX_SENDS = 5
 EVENT_REGISTRATION_SESSION_KEY = "event_email_registrations"
 
 
-def _send_event_registration_verification(registration, identity, canonical: str) -> bool:
+def _send_event_registration_verification(
+    registration, identity, canonical: str, *, already_counted: bool = False
+) -> bool:
     """Queue the "confirm your registration" email; False once the cap is hit."""
 
     from community_base.events.tokens import generate_registration_token
@@ -1159,14 +1170,18 @@ def _send_event_registration_verification(registration, identity, canonical: str
     from course_management.package_mail import mail_idempotency_key, send_package_mail
     from event_registrants.sender import mail_sender_kwargs
 
-    sends = int((registration.abuse_metadata or {}).get("verification_sends", 0))
-    if sends >= EVENT_VERIFICATION_MAX_SENDS:
-        return False
-    registration.abuse_metadata = {
-        **(registration.abuse_metadata or {}),
-        "verification_sends": sends + 1,
-    }
-    registration.save(update_fields=["abuse_metadata", "updated_at"])
+    if already_counted:
+        send_number = int((registration.abuse_metadata or {}).get("verification_sends", 1))
+    else:
+        sends = int((registration.abuse_metadata or {}).get("verification_sends", 0))
+        if sends >= EVENT_VERIFICATION_MAX_SENDS:
+            return False
+        send_number = sends + 1
+        registration.abuse_metadata = {
+            **(registration.abuse_metadata or {}),
+            "verification_sends": send_number,
+        }
+        registration.save(update_fields=["abuse_metadata", "updated_at"])
     site = str(settings.COMMUNITY_BASE["SITE_URL"]).rstrip("/")
     token = generate_registration_token(
         registration,
@@ -1185,11 +1200,11 @@ def _send_event_registration_verification(registration, identity, canonical: str
             "event-registration-verify",
             str(registration.pk),
             str(registration.version),
-            str(sends + 1),
+            str(send_number),
         ),
         category="events",
         user=registration.user,
-        **mail_sender_kwargs(registration.event),
+        **mail_sender_kwargs(identity),
     )
     return True
 
@@ -1232,7 +1247,7 @@ def event_register_resend(request: HttpRequest, event_id: str, slug: str) -> Htt
         identity = resolve_public_id(event_id)
     except EventIdentityNotFound as exc:
         raise Http404 from exc
-    canonical = canonical_detail_path(identity.content_id)
+    canonical = canonical_detail_path(identity)
     if request.method != "POST":
         return redirect(canonical)
     remembered = _remembered_email_registration(request, identity)
@@ -1429,7 +1444,7 @@ def event_quick_account(request: HttpRequest, event_id: str, slug: str) -> HttpR
         identity = resolve_public_id(event_id)
     except EventIdentityNotFound as exc:
         raise Http404 from exc
-    canonical = canonical_detail_path(identity.content_id)
+    canonical = canonical_detail_path(identity)
     if request.method != "POST":
         return redirect(canonical)
     wants_json = "application/json" in request.headers.get("Accept", "")

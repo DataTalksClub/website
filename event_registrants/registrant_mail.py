@@ -130,7 +130,7 @@ def _site_url() -> str:
 def event_page_url(event: Any) -> str:
     from events.identity import canonical_detail_path
 
-    return f"{_site_url()}{canonical_detail_path(event.content_id)}"
+    return f"{_site_url()}{canonical_detail_path(event)}"
 
 
 def join_url_for(registration: Any) -> str:

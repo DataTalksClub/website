@@ -17,11 +17,18 @@ from __future__ import annotations
 
 from typing import Any
 
+from core.ttl_cache import MonotonicTTLCache
+
 ACADEMY_SESSIONS_SENDER_ID = "alexey"
 ACADEMY_SESSIONS_REPLY_TO = "alexey@datatalks.club"
 
+_ACADEMY_SESSIONS_SLUG_CACHE: MonotonicTTLCache[str, str] = MonotonicTTLCache(
+    ttl_seconds=60.0,
+    invalidated_by_labels=frozenset({"content.synceddocument", "cb_content_sync.contentsource"}),
+)
 
-def academy_sessions_series_slug() -> str:
+
+def _compute_academy_sessions_series_slug() -> str:
     from academy import presentation
     from content import catalogue
 
@@ -29,6 +36,12 @@ def academy_sessions_series_slug() -> str:
     if page is None:
         return ""
     return str(((page.get("data") or {}).get("series") or {}).get("calendar_slug") or "")
+
+
+def academy_sessions_series_slug() -> str:
+    return _ACADEMY_SESSIONS_SLUG_CACHE.get_or_compute(
+        "slug", _compute_academy_sessions_series_slug
+    )
 
 
 def is_academy_session_event(event: Any) -> bool:

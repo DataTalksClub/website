@@ -140,3 +140,146 @@ class EventRegisterFormTests(TestCase):
 
         self.assertNotIn('class="band band-lavender event-register-band"', body)
         self.assertNotIn('id="event-register-email-form"', body)
+
+
+class EventRegisterPostQueryBudgetTests(TestCase):
+    """Pin the primary-DB query budget and behavior of POST /events/<id>/<slug>/register."""
+
+    def setUp(self) -> None:
+        import uuid
+        from datetime import timedelta
+
+        from community_base.events.models import Event, EventSeries
+        from django.utils import timezone
+
+        self.series = EventSeries.objects.create(slug="test-register-series", name="Series")
+        self.event = Event.objects.create(
+            content_id=uuid.uuid4(),
+            public_id=9480,
+            slug="query-budget-event",
+            title="Query Budget Event",
+            status="upcoming",
+            start_datetime=timezone.now() + timedelta(days=5),
+            event_series=self.series,
+        )
+        self.url = f"/events/{self.event.public_id}/{self.event.slug}/register"
+
+    def test_warm_anonymous_post_stays_within_query_budget_and_preserves_verification(self) -> None:
+        from unittest.mock import patch
+
+        from community_base.events.models import EventRegistration
+        from community_base.mail.models import EmailDelivery
+        from django.conf import settings
+        from django.db import connection
+        from django.test import Client, override_settings
+        from django.test.utils import CaptureQueriesContext
+
+        from event_registrants.models import EventRegistrationMeta
+
+        relay_cfg = {**settings.COMMUNITY_BASE, "JOBS_BACKEND": "relay", "RELAY_SUBMIT_ASYNC": True}
+        with (
+            override_settings(COMMUNITY_BASE=relay_cfg),
+            patch("community_base.jobs.backends.relay.submit_async", return_value=True),
+        ):
+            # Warm per-process TTL caches (template version, academy slug, operational settings).
+            Client().post(
+                self.url,
+                {"email": "warm@example.com", "display_name": "Warm", "newsletter_consent": "on"},
+            )
+
+            client = Client()
+            with CaptureQueriesContext(connection) as ctx:
+                response = client.post(
+                    self.url,
+                    {
+                        "email": "anon@example.com",
+                        "display_name": "Anon",
+                        "newsletter_consent": "on",
+                    },
+                )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response["Location"], f"/events/{self.event.public_id}/{self.event.slug}")
+        self.assertLessEqual(len(ctx), 20, msg=f"Expected <= 20 queries, got {len(ctx)}")
+
+        reg = EventRegistration.objects.get(event=self.event, normalized_email="anon@example.com")
+        self.assertEqual(reg.status, EventRegistration.Status.PENDING_VERIFICATION)
+        self.assertEqual((reg.abuse_metadata or {}).get("verification_sends"), 1)
+        self.assertTrue(EventRegistrationMeta.objects.filter(registration=reg).exists())
+        self.assertEqual(
+            EmailDelivery.objects.filter(
+                purpose="event-registration-verify", recipient_email="anon@example.com"
+            ).count(),
+            1,
+        )
+
+    def test_warm_authenticated_post_stays_within_query_budget_and_is_idempotent(self) -> None:
+        from unittest.mock import patch
+
+        from community_base.events.models import EventRegistration
+        from community_base.mail.models import EmailDelivery
+        from django.conf import settings
+        from django.db import connection
+        from django.test import Client, override_settings
+        from django.test.utils import CaptureQueriesContext
+
+        from accounts.models import User
+        from event_registrants.models import EventRegistrationMeta
+
+        relay_cfg = {**settings.COMMUNITY_BASE, "JOBS_BACKEND": "relay", "RELAY_SUBMIT_ASYNC": True}
+        warm_user = User.objects.create_user(
+            username="warm_u",
+            email="warm_u@example.com",
+            password="pw",
+            newsletter_subscribed=True,
+        )
+        user = User.objects.create_user(
+            username="auth_u",
+            email="auth_u@example.com",
+            password="pw",
+            newsletter_subscribed=True,
+        )
+        with (
+            override_settings(COMMUNITY_BASE=relay_cfg),
+            patch("community_base.jobs.backends.relay.submit_async", return_value=True),
+        ):
+            warm_client = Client()
+            warm_client.force_login(warm_user)
+            warm_client.post(self.url, {})
+
+            client = Client()
+            client.force_login(user)
+            with CaptureQueriesContext(connection) as ctx:
+                response = client.post(self.url, {})
+
+            # Replay must remain idempotent and send no second confirmation email.
+            replay = client.post(self.url, {})
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(
+            response["Location"], f"/events/{self.event.public_id}/{self.event.slug}?registered=ok"
+        )
+        self.assertEqual(replay.status_code, 302)
+        self.assertLessEqual(len(ctx), 18, msg=f"Expected <= 18 queries, got {len(ctx)}")
+
+        reg = EventRegistration.objects.get(event=self.event, normalized_email="auth_u@example.com")
+        self.assertEqual(reg.status, EventRegistration.Status.CONFIRMED)
+        self.assertEqual(reg.user_id, user.pk)
+        self.assertTrue(EventRegistrationMeta.objects.filter(registration=reg).exists())
+        self.assertEqual(
+            EmailDelivery.objects.filter(
+                purpose="event-registration-confirmed", recipient_email="auth_u@example.com"
+            ).count(),
+            1,
+        )
+
+    def test_published_version_cache_invalidates_on_save(self) -> None:
+        from core.mail_templates import published_version
+        from core.models import MailTemplatePublication
+
+        self.assertEqual(published_version("event-registration-verify"), 1)
+        pub = MailTemplatePublication.objects.create(key="event-registration-verify", version=3)
+        self.assertEqual(published_version("event-registration-verify"), 3)
+        pub.version = 4
+        pub.save(update_fields=["version"])
+        self.assertEqual(published_version("event-registration-verify"), 4)
