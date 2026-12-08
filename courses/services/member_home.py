@@ -15,7 +15,7 @@ owns every query because every model it touches is courses-owned
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import date, timedelta
 
 from django.db.models import Exists, OuterRef, Q
 from django.urls import reverse
@@ -31,6 +31,7 @@ from accounts.home_dismissals import (
 )
 from content.event_content import upcoming_events as next_upcoming_events
 from core.home_content import event_time_display
+from core.shared_public_cache import shared_public_value
 from course_management.mail_payloads import normalized_user_email
 from courses.course_page_content import SubmissionProgress
 from courses.models.cohort import Cohort, CourseRegistration, CurriculumFormat, Enrollment
@@ -271,9 +272,7 @@ def resume_targets_for_cohorts(user, cohorts: list[Cohort]) -> dict[int, tuple[s
     read_cohort_ids: set[int] = set()
     if next_unit_by_cohort:
         read_cohort_ids = set(
-            UnitReadState.objects.filter(
-                user=user, unit__module__cohort_id__in=next_unit_by_cohort
-            )
+            UnitReadState.objects.filter(user=user, unit__module__cohort_id__in=next_unit_by_cohort)
             .values_list("unit__module__cohort_id", flat=True)
             .distinct()
         )
@@ -504,33 +503,71 @@ def _finished_cohort_card(
     )
 
 
-def discover_cards(user, exclude_family_ids: set, limit: int) -> list[DiscoverCard]:
-    """Catalogue cards for families the user has no cohort in (§5): active first, then open."""
+@dataclass(frozen=True)
+class _PublicDiscoverCandidate:
+    """One catalogue family card as every viewer sees it (no viewer state)."""
+
+    family_id: int
+    title: str
+    cohort_year: int
+    start_date: date | None
+    url: str
+
+
+def _public_discover_candidates() -> tuple[_PublicDiscoverCandidate, ...]:
+    """Active, then open-registration family cards, identical for every viewer."""
 
     course_groups = prepare_course_list_courses(
-        user,
+        None,
         prefetch_assignments=False,
         include_user_state=False,
     )
     cards = course_family_cards(course_groups)
     ordered = [card for card in cards if card.status in ("active", "open_registration")]
     ordered.sort(key=lambda card: 0 if card.status == "active" else 1)
+    return tuple(
+        _PublicDiscoverCandidate(
+            family_id=card.family.id,
+            title=card.title,
+            cohort_year=card.cohort.year,
+            start_date=card.cohort.start_date,
+            url=cohort_url(card.cohort),
+        )
+        for card in ordered
+    )
+
+
+def discover_cards(user, exclude_family_ids: set, limit: int) -> list[DiscoverCard]:
+    """Catalogue cards for families the user has no cohort in (§5): active first, then open.
+
+    The catalogue itself is public, so it comes from the shared cache (one
+    entry per page-cache generation and hour, because a cohort's status moves
+    with the clock); only the viewer's own families are filtered out here.
+    """
+
+    del user
+    candidates = shared_public_value(
+        "member-home-discover",
+        _public_discover_candidates,
+        bucket=timezone.now().strftime("%Y-%m-%dT%H"),
+    )
+    today = timezone.localdate()
     results: list[DiscoverCard] = []
-    for card in ordered:
-        if card.family.id in exclude_family_ids:
+    for candidate in candidates:
+        if candidate.family_id in exclude_family_ids:
             continue
         if len(results) >= limit:
             break
         start_display = ""
-        if card.cohort.start_date and card.cohort.start_date > timezone.localdate():
-            start = card.cohort.start_date
+        if candidate.start_date and candidate.start_date > today:
+            start = candidate.start_date
             start_display = f"{start:%B} {start.day}, {start:%Y}"
         results.append(
             DiscoverCard(
-                title=card.title,
-                cohort_label=f"{card.cohort.year} cohort",
+                title=candidate.title,
+                cohort_label=f"{candidate.cohort_year} cohort",
                 start_display=start_display,
-                url=cohort_url(card.cohort),
+                url=candidate.url,
             )
         )
     return results
