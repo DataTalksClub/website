@@ -140,8 +140,15 @@ class SignInRoundTripBudgetTests(TransactionTestCase):
             email="round.trips@example.invalid",
         )
         first_client = Client()
-        first = _finish(first_client, "google", _start(first_client, "google"), routes)
+        first_state = _start(first_client, "google")
+        with count_round_trips() as signup:
+            first = _finish(first_client, "google", first_state, routes)
         self.assertEqual(first.status_code, 302)
+        # Most production callbacks are first sign-ins (a new account): the
+        # three account lookups share one UNION and both "claimed" checks one
+        # EXISTS query (was 24 before the second pass of intake 9faef1b6).
+        self.assertEqual(signup.commits, 0, signup.statements)
+        self.assertLessEqual(signup.total, 20, signup.statements)
 
         client = Client()
         state = _start(client, "google")
@@ -151,8 +158,24 @@ class SignInRoundTripBudgetTests(TransactionTestCase):
         self.assertEqual(response.status_code, 302)
         self.assertIn("_auth_user_id", client.session)
         self.assertEqual(trips.commits, 0, trips.statements)
-        self.assertLessEqual(trips.total, 16, trips.statements)
+        self.assertLessEqual(trips.total, 14, trips.statements)
         self.assertFalse(any("SAVEPOINT" in sql for sql in trips.statements))
+        app_reads = [sql for sql in trips.statements if "socialaccount_socialapp" in sql]
+        self.assertEqual(len(app_reads), 1, app_reads)
+
+    def test_provider_app_is_read_once_per_request_and_again_next_request(self) -> None:
+        routes = ImportedAccountSignInTestCase.google_routes(
+            uid="google-uid-app-memo",
+            email="app.memo@example.invalid",
+        )
+        for _attempt in range(2):
+            client = Client()
+            state = _start(client, "google")
+            with count_round_trips() as trips:
+                response = _finish(client, "google", state, routes)
+            self.assertEqual(response.status_code, 302)
+            app_reads = [sql for sql in trips.statements if "socialaccount_socialapp" in sql]
+            self.assertEqual(len(app_reads), 1, app_reads)
 
     def test_password_login_round_trips(self) -> None:
         user = User.objects.create_user(
