@@ -225,6 +225,9 @@ MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "core.middleware.RequestIdMiddleware",
+    # Splits sign-in requests (password POST, OAuth callbacks) into provider,
+    # hashing, SQL and session phases in one log line; inert elsewhere.
+    "accounts.signin_phases.SignInPhaseMiddleware",
     "core.db_router.ReadReplicaMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "core.middleware.ReadinessProbeCommonMiddleware",
@@ -360,6 +363,20 @@ ACCOUNT_USER_DISPLAY = "accounts.auth.user_display"
 # top, because the default cache is process-local.  Behind a reverse proxy
 # the client IP comes from X-Forwarded-For only when the proxy count is set.
 ALLAUTH_TRUSTED_PROXY_COUNT = int(os.getenv("ALLAUTH_TRUSTED_PROXY_COUNT", "0"))
+# Argon2id (Django's recommended hasher; memory-hard, 100 MiB / t=2 / p=8 by
+# default) replaces PBKDF2-SHA256 at 1.2M iterations, which spent ~450 ms of
+# CPU on every password login (intake 9faef1b6).  Existing PBKDF2 hashes keep
+# verifying and are rehashed to Argon2id on the member's next successful login.
+PASSWORD_HASHERS = [
+    "django.contrib.auth.hashers.Argon2PasswordHasher",
+    "django.contrib.auth.hashers.PBKDF2PasswordHasher",
+    "django.contrib.auth.hashers.PBKDF2SHA1PasswordHasher",
+    "django.contrib.auth.hashers.BCryptSHA256PasswordHasher",
+    "django.contrib.auth.hashers.ScryptPasswordHasher",
+]
+# The stock database session store with fewer primary round trips per write;
+# same table and encoding (see accounts/session_store.py).
+SESSION_ENGINE = "accounts.session_store"
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
     {
