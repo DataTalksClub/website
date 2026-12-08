@@ -85,6 +85,7 @@ def relay(opt_outs=None):
     OPS_ALERT_EMAIL=OPS,
     APPLICATION_NOTIFICATION_OPERATORS=["owner@example.invalid"],
     NEWSLETTER_RECONCILE_APPLY=False,
+    NEWSLETTER_RECONCILE_CALL_INTERVAL=0,
 )
 class NewsletterReconcileTests(RegistrantMailTestCase):
     def setUp(self):
@@ -221,6 +222,53 @@ class NewsletterReconcileTests(RegistrantMailTestCase):
         self.assertEqual(run.counts["push_failed"], 3)
         self.assertEqual(run.counts["remaining_gaps"], 3)
         self.assertEqual(run.counts["remaining_stale"], 2)
+
+    def test_edge_403_halts_the_run_and_defers_the_rest(self):
+        calls = []
+
+        def refused(method, url, **kwargs):
+            calls.append(method)
+            return Mock(status_code=403, json=Mock(side_effect=ValueError))
+
+        with (
+            patch("accounts.services.newsletter_reconcile.requests.get", return_value=self.export),
+            patch(TRANSPORT, side_effect=refused),
+        ):
+            run = reconcile(apply=True)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(run.counts["halted"], 1)
+        self.assertEqual(run.counts["deferred"], 4)
+        self.assertEqual(run.counts["remaining_gaps"], 4)
+        self.assertNotIn("pushed", run.counts)
+
+    def test_429_backs_off_then_halts(self):
+        calls = []
+
+        def limited(method, url, **kwargs):
+            calls.append(method)
+            return Mock(status_code=429, json=Mock(side_effect=ValueError))
+
+        with (
+            patch("accounts.services.newsletter_reconcile.requests.get", return_value=self.export),
+            patch(TRANSPORT, side_effect=limited),
+            patch("accounts.services.newsletter_reconcile.time.sleep") as sleep,
+        ):
+            run = reconcile(apply=True)
+        self.assertEqual(len(calls), 4)
+        self.assertEqual([c.args[0] for c in sleep.call_args_list][-3:], [2.0, 4.0, 8.0])
+        self.assertEqual(run.counts["halted"], 1)
+        self.assertEqual(run.counts["remaining_gaps"], 4)
+
+    def test_calls_are_paced(self):
+        with (
+            override_settings(NEWSLETTER_RECONCILE_CALL_INTERVAL=0.5),
+            patch("accounts.services.newsletter_reconcile.time.sleep") as sleep,
+        ):
+            run, _, request = self.run_reconcile(apply=True)
+        self.assertEqual(run.counts["pushed"], 3)
+        self.assertEqual(request.call_count, 7)
+        # Real time barely passes with sleep mocked: every call after the first waits.
+        self.assertGreaterEqual(sleep.call_count, 5)
 
     def test_export_failure_marks_the_run_failed(self):
         self.export = Mock(status_code=503)
