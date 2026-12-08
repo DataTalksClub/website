@@ -500,6 +500,18 @@ def _query_is_cacheable(view_path: str, raw_query_string: str) -> bool:
     return request_query_keys(raw_query_string) <= allowlist
 
 
+#: Query keys only the browser reads: the view renders the same bytes with or
+#: without them, so a request carrying nothing else is served (and stores) the
+#: canonical page.  The podcast ``?t=<seconds>`` cue is read by the player
+#: script from the address; keying each second separately made every chapter
+#: link a cold render (intake 2a3f03c4: crawlers walking every chapter link
+#: of an episode left 95% of episode requests missing the cache).
+CLIENT_ONLY_QUERY_KEYS: dict[str, frozenset[str]] = {
+    "content.public_views.podcast_detail": frozenset({"t"}),
+    "content.public_views.podcast_transcript": frozenset({"t"}),
+}
+
+
 def lookup_key(request: HttpRequest) -> str | None:
     """The cache key for this request, or ``None`` when it must bypass.
 
@@ -523,6 +535,11 @@ def lookup_key(request: HttpRequest) -> str | None:
     raw_query = request.META.get("QUERY_STRING", "")
     if not _query_is_cacheable(view_path, raw_query):
         return None
+    if raw_query and view_path in CLIENT_ONLY_QUERY_KEYS:
+        if request_query_keys(raw_query) <= CLIENT_ONLY_QUERY_KEYS[view_path]:
+            # The server renders these keys' pages byte-identically with or
+            # without them, so every value shares the canonical entry.
+            raw_query = ""
     query_hash = hashlib.sha256(raw_query.encode("utf-8")).hexdigest()
     # The key carries no generation: invalidation is decided by comparing the
     # entry's stored generation against the shared token, so a bump orphans

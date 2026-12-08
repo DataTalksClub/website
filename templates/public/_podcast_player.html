@@ -3,8 +3,9 @@
   transcript page's way to play from any time.  Audio is the episode's own file
   from the podcast feed; Video is the YouTube recording, opened in place under
   the bar.  Nothing is fetched until the reader presses play (or a time).
-  Without JavaScript the play button is a link to the episode (on YouTube, at
-  ``?t=`` when one was asked for) and the controls stay hidden.  The behaviour
+  Without JavaScript the play button is a link to the episode and the controls
+  stay hidden.  A ``?t=`` cue is read by the script from the address, so the
+  markup is the same for every cue and shares one cached page.  The behaviour
   is `public/_podcast_player_script.html`, the look
   `core/css/podcast-player.css` (the "podcast-player" feature sheet).
 {% endcomment %}
@@ -21,7 +22,6 @@
     data-video-title="Watch {{ episode.title }} on YouTube"
     data-duration="{{ player_duration|default_if_none:'' }}"
     data-default-mode="{{ player_mode }}"
-    data-start="{{ start_seconds|default_if_none:'' }}"
     data-ticks="on"
   >
     <div class="player-bar">

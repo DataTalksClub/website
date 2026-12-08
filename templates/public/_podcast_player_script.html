@@ -577,9 +577,10 @@
         render();
 
         /* ``?t=<seconds>``: the page opens with the player cued there, on the
-           source whose clock the time is. */
-        var start = card.getAttribute('data-start');
-        if (start && Number.isFinite(Number(start))) {
+           source whose clock the time is.  Read from the address, not the
+           markup, so every cue is served the same (cached) page. */
+        var start = (window.location.search.match(/[?&]t=([0-9]{1,6})(?:&|$)/) || [])[1];
+        if (start) {
           state.position = Math.floor(Number(start));
           if (!chaptersHold() && embed) {
             state.mode = 'video';
