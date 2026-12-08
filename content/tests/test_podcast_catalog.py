@@ -1029,7 +1029,7 @@ class PodcastEpisodeParityTests(TestCase):
         The frame carries no picture (the privacy notice names no video
         provider as a recipient), the control's accessible name says what
         pressing it does, and without JavaScript it is a plain link to the
-        YouTube watch page, at ``?t=`` when one was asked for.
+        YouTube watch page.
         """
 
         record = self.representative()
@@ -1050,18 +1050,18 @@ class PodcastEpisodeParityTests(TestCase):
         self.assertIn(f'aria-label="Play {conditional_escape(view.title)}"', markup)
         self.assertNotIn("<img", markup)
         self.assertNotIn("/images/podcast/poster.jpg", body.split("</head>", 1)[1])
-        self.assertIn('data-start=""', body)
+        self.assertNotIn("data-start", body)
         # No YouTube frame, thumbnail host or script is requested before the click.
         self.assertNotIn("<iframe", body)
         for host in ("i.ytimg.com", "img.youtube.com", "youtube.com/iframe_api"):
             self.assertNotIn(host, body)
 
-        cued_body = cued.content.decode()
-        self.assertIn('data-start="95"', cued_body)
-        self.assertIn(f'href="{view.video.watch_url}&amp;t=95"', cued_body)
-        # ``?t=`` is the reviewed player selector: cued renders stay shareable.
+        # ``?t=`` is read by the player script from the address (intake
+        # 2a3f03c4): the server renders the same bytes for every cue, so all
+        # cues share one cached page, and cued renders stay shareable.
+        self.assertEqual(cued.content, response.content)
+        self.assertEqual(junk.content, response.content)
         self.assertEqual(cued.headers["Cache-Control"], "max-age=0")
-        self.assertIn('data-start=""', junk.content.decode())
 
     def test_player_controls_are_revealed_by_script_only(self) -> None:
         """Without JavaScript the bar is a link to the episode, not dead controls."""

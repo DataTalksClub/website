@@ -1888,16 +1888,10 @@ def article_detail(request: HttpRequest, slug: str) -> HttpResponse:
 HEAD_TOPICS = 4
 
 
-def _start_seconds(request: HttpRequest) -> int | None:
-    """The ``?t=`` start an episode link asks for, or None when absent or invalid."""
-
-    raw = request.GET.get("t", "")
-    return int(raw) if re.fullmatch(r"[0-9]{1,6}", raw) else None
-
-
-#: The only reviewed query selector on the podcast pages: ``?t=`` changes just
-#: the player's start offset, so a cued render stays shareable (keyed by the
-#: exact query, as the page cache does).  Any other query keeps the response
+#: The only reviewed query selector on the podcast pages: ``?t=`` cues the
+#: player, which reads it from the address in the browser, so the server
+#: renders the same bytes with or without it and a cued request stays
+#: shareable (the page cache serves it the canonical entry).  Any other query keeps the response
 #: out of every shared store.
 _PLAYER_QUERY_KEYS = frozenset({"t"})
 
@@ -1908,7 +1902,7 @@ def _player_query_is_shareable(request: HttpRequest) -> bool:
     return request_query_keys(request.META.get("QUERY_STRING", "")) <= _PLAYER_QUERY_KEYS
 
 
-def _player_context(record: dict, episode_page, start_seconds: int | None) -> dict:
+def _player_context(record: dict, episode_page) -> dict:
     """What `public/_podcast_player.html` reads, for the episode and its transcript page."""
 
     audio = episode_page.audio
@@ -1918,15 +1912,11 @@ def _player_context(record: dict, episode_page, start_seconds: int | None) -> di
         "audio" if audio and (audio.shares_clock or episode_page.video is None) else "video"
     )
     return {
-        # ``?t=<seconds>``: a chapter or transcript time's own link starts the
-        # player there (and, without JavaScript, the YouTube link).
-        "start_seconds": start_seconds,
-        # Without JavaScript, Play opens the episode on its platform (at the
-        # asked-for second on YouTube).
+        # Without JavaScript, Play opens the episode on its platform.  A
+        # ``?t=`` cue is read by the player script from the address, never
+        # here, so every cue shares one rendered (and cached) page.
         "play_href": (
-            episode_page.video.watch_url + (f"&t={start_seconds}" if start_seconds else "")
-            if episode_page.video
-            else episode_page.watch_url
+            episode_page.video.watch_url if episode_page.video else episode_page.watch_url
         ),
         "player_mode": player_mode,
         "player_duration": (
@@ -1945,9 +1935,6 @@ def _render_podcast_detail(request: HttpRequest, episode: dict) -> HttpResponse:
         "podcast", episode["slug"], social_subjects.episode_card_from_record(episode)
     )
     events = event_index()
-    start_seconds = (
-        _start_seconds(request) if episode.get("video") or episode.get("audio_url") else None
-    )
     try:
         related_matches = wiki_content.related_episode_matches(episode)
     except ImproperlyConfigured:
@@ -2042,7 +2029,7 @@ def _render_podcast_detail(request: HttpRequest, episode: dict) -> HttpResponse:
             ),
             "previous_episode": previous_episode,
             "next_episode": next_episode,
-            **_player_context(episode, episode_page, start_seconds),
+            **_player_context(episode, episode_page),
             "related": related,
             # The head's fact line: the publication date (else the recording
             # day, as the hub card dates it) and the length the transcript runs.
@@ -2142,11 +2129,6 @@ def podcast_transcript(
     episode_page = episode_view(record, people_by_slug=catalogue.chip_people_by_slug())
     if not episode_page.transcript:
         raise Http404
-    # A transcript time's own link (``?t=``) cues the player there, as on the
-    # episode page.
-    start_seconds = (
-        _start_seconds(request) if record.get("video") or record.get("audio_url") else None
-    )
     # "Podcast / Season 25 / <episode>": the trail stops at the episode, the
     # page this one belongs to.
     page_trail = trail(
@@ -2164,7 +2146,7 @@ def podcast_transcript(
         context={
             "record": record,
             "episode": episode_page,
-            **_player_context(record, episode_page, start_seconds),
+            **_player_context(record, episode_page),
             "og_type": "article",
             "structured_data": _json_ld(
                 {

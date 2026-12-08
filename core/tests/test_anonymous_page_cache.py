@@ -177,8 +177,15 @@ class AnonymousPageCacheTests(TestCase):
             self.assertEqual(response.status_code, 200)
             self.assertNotIn("X-Page-Cache", response.headers)
 
-    def test_player_cue_query_hits_but_marketing_query_bypasses(self) -> None:
-        """``?t=`` timestamp links (intake 46b3f9a6) stay shareable; other queries bypass."""
+    def test_player_cue_query_shares_the_canonical_entry_but_marketing_query_bypasses(
+        self,
+    ) -> None:
+        """Every ``?t=`` cue is served the canonical page; other queries bypass.
+
+        The player reads ``?t=`` from the address (intake 2a3f03c4), so the
+        server bytes are the same for every cue and a crawler walking each
+        chapter link of an episode costs one render, not one per second.
+        """
 
         podcasts = catalogue.podcasts()
         self.assertTrue(podcasts)
@@ -191,21 +198,22 @@ class AnonymousPageCacheTests(TestCase):
             ),
             None,
         )
-        cued_paths = [f"{episode_path}?t=95"]
+        canonical_paths = [episode_path]
         if transcript_path is not None:
             probe = self.client.get(transcript_path)
             if probe.status_code == 200:
-                cued_paths.append(f"{transcript_path}?t=95")
-        self.assertTrue(cued_paths)
-        for path in cued_paths:
+                canonical_paths.append(transcript_path)
+                reset_page_cache_state()
+        for path in canonical_paths:
             with self.subTest(path=path):
-                first = self.client.get(path)
+                first = self.client.get(f"{path}?t=95")
                 self.assertEqual(first.status_code, 200, path)
                 self.assertNotIn("X-Page-Cache", first.headers, path)
-                second = self.client.get(path)
-                self.assertEqual(second.headers.get("X-Page-Cache"), "HIT", path)
-                self.assertEqual(second.content, first.content, path)
-        for path in (f"{episode_path}?utm_source=test",):
+                for cued in (path, f"{path}?t=95", f"{path}?t=600", f"{path}?t=x"):
+                    again = self.client.get(cued)
+                    self.assertEqual(again.headers.get("X-Page-Cache"), "HIT", cued)
+                    self.assertEqual(again.content, first.content, cued)
+        for path in (f"{episode_path}?utm_source=test", f"{episode_path}?t=95&utm_source=test"):
             with self.subTest(path=path):
                 for _ in range(2):
                     response = self.client.get(path)
