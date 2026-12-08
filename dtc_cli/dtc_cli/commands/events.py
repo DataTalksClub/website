@@ -852,3 +852,116 @@ def speakers_create(short: str, name: str, title: str, bio: str, photo_url: str)
             },
         )
     )
+
+
+@events.group("series")
+def series() -> None:
+    """Manage event series and attach/detach events."""
+
+
+@series.command("list")
+@click.option("--visibility", type=click.Choice(["public", "hidden"]), default=None)
+def series_list(visibility: str | None) -> None:
+    """List event series."""
+    params = {"visibility": visibility} if visibility else None
+    emit(get_client().get(f"{API}/event-series", params=params))
+
+
+@series.command("get")
+@click.argument("series_ref")
+def series_get(series_ref: str) -> None:
+    """Inspect one event series by id or slug."""
+    emit(get_client().get(f"{API}/event-series/{series_ref}"))
+
+
+@series.command("create")
+@click.option("--name", required=True, help="Series display name.")
+@click.option("--slug", default="", help="Optional URL slug (derived from name if omitted).")
+@click.option("--description", default="", help="Markdown description.")
+@click.option(
+    "--visibility",
+    type=click.Choice(["public", "hidden"]),
+    default="public",
+    show_default=True,
+)
+@click.option(
+    "--cadence",
+    type=click.Choice(["none", "weekly"]),
+    default="none",
+    show_default=True,
+)
+@click.option("--active/--inactive", "is_active", default=True, show_default=True)
+def series_create(
+    name: str,
+    slug: str,
+    description: str,
+    visibility: str,
+    cadence: str,
+    is_active: bool,
+) -> None:
+    """Create an event series."""
+    payload: dict[str, Any] = {
+        "name": name,
+        "description": description,
+        "visibility": visibility,
+        "cadence": cadence,
+        "is_active": is_active,
+    }
+    if slug:
+        payload["slug"] = slug
+    emit(get_client().post(f"{API}/event-series", json_body=payload))
+
+
+@series.command("update")
+@click.argument("series_ref")
+@click.option("--name", default=None, help="Updated display name.")
+@click.option("--slug", default=None, help="Updated URL slug.")
+@click.option("--description", default=None, help="Updated markdown description.")
+@click.option("--visibility", type=click.Choice(["public", "hidden"]), default=None)
+@click.option("--active/--inactive", "is_active", default=None)
+def series_update(
+    series_ref: str,
+    name: str | None,
+    slug: str | None,
+    description: str | None,
+    visibility: str | None,
+    is_active: bool | None,
+) -> None:
+    """Update an event series."""
+    payload: dict[str, Any] = {}
+    if name is not None:
+        payload["name"] = name
+    if slug is not None:
+        payload["slug"] = slug
+    if description is not None:
+        payload["description"] = description
+    if visibility is not None:
+        payload["visibility"] = visibility
+    if is_active is not None:
+        payload["is_active"] = is_active
+    emit(get_client().patch(f"{API}/event-series/{series_ref}", json_body=payload))
+
+
+@series.command("attach")
+@click.argument("series_ref")
+@click.argument("event_ref")
+@click.option("--position", type=int, default=None, help="Optional 1-based position in the series.")
+def series_attach(series_ref: str, event_ref: str, position: int | None) -> None:
+    """Attach an event (public id, UUID, or slug) to a series."""
+    payload: dict[str, Any] = {"event_id": event_ref}
+    if position is not None:
+        payload["position"] = position
+    emit(get_client().post(f"{API}/event-series/{series_ref}/events", json_body=payload))
+
+
+@series.command("detach")
+@click.argument("series_ref")
+@click.argument("event_ref")
+def series_detach(series_ref: str, event_ref: str) -> None:
+    """Detach an event from a series."""
+    emit(
+        get_client().post(
+            f"{API}/event-series/{series_ref}/events/detach",
+            json_body={"event_id": event_ref},
+        )
+    )

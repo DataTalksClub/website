@@ -86,9 +86,11 @@
                     {% if event.has_started %}
                       {% if event.has_youtube_link %}
                         · Recording on YouTube
+                      {% elif show_registration_state %}
+                        · Past
                       {% endif %}
                     {% else %}
-                      · Live online
+                      · Live online{% if show_registration_state %} · Registration open{% endif %}
                     {% endif %}
                   </span>
                 </li>
@@ -138,9 +140,14 @@
                   </li>
                 {% endif %}
               </ul>
-              {% if event.cohort %}
+              {% if event.cohort or event.series and not hide_series_chip %}
                 <p class="event-item-cohort">
-                  {% include "public/_event_cohort_chip.html" with cohort=event.cohort only %}
+                  {% if event.series and not hide_series_chip %}
+                    {% include "public/_event_series_chip.html" with series=event.series only %}
+                  {% endif %}
+                  {% if event.cohort %}
+                    {% include "public/_event_cohort_chip.html" with cohort=event.cohort only %}
+                  {% endif %}
                 </p>
               {% endif %}
             </div>

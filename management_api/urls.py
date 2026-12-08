@@ -274,6 +274,40 @@ speakers_collection.management_capability_views = {  # type: ignore[attr-defined
 }
 
 
+@csrf_exempt
+def event_series_collection(request, *args, **kwargs):
+    if request.method in {"GET", "HEAD"}:
+        return event_views.series_list(request, *args, **kwargs)
+    return event_views.series_create(request, *args, **kwargs)
+
+
+event_series_collection.management_capability_keys = (  # type: ignore[attr-defined]
+    "events.series.list",
+    "events.series.create",
+)
+event_series_collection.management_capability_views = {  # type: ignore[attr-defined]
+    "GET": event_views.series_list,
+    "POST": event_views.series_create,
+}
+
+
+@csrf_exempt
+def event_series_item(request, *args, **kwargs):
+    if request.method in {"GET", "HEAD"}:
+        return event_views.series_detail(request, *args, **kwargs)
+    return event_views.series_update(request, *args, **kwargs)
+
+
+event_series_item.management_capability_keys = (  # type: ignore[attr-defined]
+    "events.series.detail",
+    "events.series.update",
+)
+event_series_item.management_capability_views = {  # type: ignore[attr-defined]
+    "GET": event_views.series_detail,
+    "PATCH": event_views.series_update,
+}
+
+
 urlpatterns = [
     path("slack/applications", slack_api.application_list, name="admin-slack-applications"),
     path(
@@ -284,6 +318,18 @@ urlpatterns = [
     path("slack/members/<uuid:member_id>/ban", slack_member_ban, name="admin-slack-ban"),
     path("slack/joins", slack_api.join_report, name="admin-slack-joins"),
     path("events", events_collection, name="admin-event-list"),
+    path("event-series", event_series_collection, name="admin-event-series-list"),
+    path("event-series/<str:series_ref>", event_series_item, name="admin-event-series-detail"),
+    path(
+        "event-series/<str:series_ref>/events",
+        event_views.series_attach,
+        name="admin-event-series-attach",
+    ),
+    path(
+        "event-series/<str:series_ref>/events/detach",
+        event_views.series_detach,
+        name="admin-event-series-detach",
+    ),
     path("events/speakers", speakers_collection, name="admin-event-speaker-list"),
     path("events/<uuid:event_id>", event_item, name="admin-event-detail"),
     path("events/<uuid:event_id>/publish", event_views.event_publish, name="admin-event-publish"),

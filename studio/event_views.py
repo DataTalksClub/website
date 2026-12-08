@@ -30,6 +30,7 @@ def _run(
     payload: dict[str, Any],
     *,
     event_id: uuid.UUID | None = None,
+    series_ref: str | None = None,
     status: int = 200,
 ) -> JsonResponse:
     capability = CAPABILITY_REGISTRY.require(key)
@@ -37,6 +38,8 @@ def _run(
     try:
         if event_id is not None:
             result = capability.service(payload, event_id=event_id, context=context)
+        elif series_ref is not None:
+            result = capability.service(payload, series_ref=series_ref, context=context)
         else:
             result = capability.service(payload, context=context)
     except EventAdminError as exc:
@@ -157,3 +160,33 @@ def speaker_list(request: Any) -> JsonResponse:
 @capability_required("events.manage.speakers.create")
 def speaker_create(request: Any) -> JsonResponse:
     return _run(request, "events.manage.speakers.create", _payload(request), status=201)
+
+
+@capability_required("events.series.list")
+def series_list(request: Any) -> JsonResponse:
+    return _run(request, "events.series.list", request.GET.dict())
+
+
+@capability_required("events.series.create")
+def series_create(request: Any) -> JsonResponse:
+    return _run(request, "events.series.create", _payload(request), status=201)
+
+
+@capability_required("events.series.detail")
+def series_detail(request: Any, series_ref: str) -> JsonResponse:
+    return _run(request, "events.series.detail", {}, series_ref=series_ref)
+
+
+@capability_required("events.series.update")
+def series_update(request: Any, series_ref: str) -> JsonResponse:
+    return _run(request, "events.series.update", _payload(request), series_ref=series_ref)
+
+
+@capability_required("events.series.attach")
+def series_attach(request: Any, series_ref: str) -> JsonResponse:
+    return _run(request, "events.series.attach", _payload(request), series_ref=series_ref)
+
+
+@capability_required("events.series.detach")
+def series_detach(request: Any, series_ref: str) -> JsonResponse:
+    return _run(request, "events.series.detach", _payload(request), series_ref=series_ref)

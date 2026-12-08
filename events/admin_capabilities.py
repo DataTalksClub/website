@@ -30,6 +30,14 @@ from .admin_services import (
     upload_event_banner,
 )
 from .picture_services import generate_event_pictures
+from .series_admin_services import (
+    attach_event_to_series_admin,
+    create_event_series,
+    detach_event_from_series_admin,
+    get_event_series_detail,
+    list_event_series,
+    update_event_series,
+)
 
 _REDACTED = (
     "authorization",
@@ -47,6 +55,10 @@ def _empty_list() -> dict[str, Any]:
 
 def _empty_event() -> dict[str, Any]:
     return {"event": {}}
+
+
+def _empty_series() -> dict[str, Any]:
+    return {"series": {}}
 
 
 def _cap(
@@ -319,5 +331,98 @@ EVENT_ADMIN_CAPABILITIES = (
         idempotency=IdempotencyPolicy.OPTIONAL,
         rate_class="write",
         success_status=201,
+    ),
+    _cap(
+        key="events.series.list",
+        description="List event series for operators",
+        kind=ServiceKind.QUERY,
+        service=list_event_series,
+        permission="event_registrants.view_event_admin",
+        studio_route="studio:event-series-list",
+        studio_method="GET",
+        api_route="/api/v1/admin/event-series",
+        api_method="GET",
+        schema="EventSeriesAdminList",
+        audit_action="events.series.listed",
+        test_factory=_empty_list,
+    ),
+    _cap(
+        key="events.series.create",
+        description="Create an event series",
+        kind=ServiceKind.COMMAND,
+        service=create_event_series,
+        permission="event_registrants.manage_events",
+        studio_route="studio:event-series-create",
+        studio_method="POST",
+        api_route="/api/v1/admin/event-series",
+        api_method="POST",
+        schema="EventSeriesAdminDetail",
+        audit_action="events.series.created",
+        idempotency=IdempotencyPolicy.OPTIONAL,
+        rate_class="write",
+        success_status=201,
+        test_factory=_empty_series,
+    ),
+    _cap(
+        key="events.series.detail",
+        description="Inspect one event series and its attached events",
+        kind=ServiceKind.QUERY,
+        service=get_event_series_detail,
+        permission="event_registrants.view_event_admin",
+        studio_route="studio:event-series-detail",
+        studio_method="GET",
+        api_route="/api/v1/admin/event-series/{series_ref}",
+        api_method="GET",
+        schema="EventSeriesAdminDetail",
+        audit_action="events.series.viewed",
+        test_factory=_empty_series,
+    ),
+    _cap(
+        key="events.series.update",
+        description="Update an event series",
+        kind=ServiceKind.COMMAND,
+        service=update_event_series,
+        permission="event_registrants.manage_events",
+        studio_route="studio:event-series-update",
+        studio_method="POST",
+        api_route="/api/v1/admin/event-series/{series_ref}",
+        api_method="PATCH",
+        schema="EventSeriesAdminDetail",
+        audit_action="events.series.updated",
+        idempotency=IdempotencyPolicy.OPTIONAL,
+        rate_class="write",
+        test_factory=_empty_series,
+    ),
+    _cap(
+        key="events.series.attach",
+        description="Attach an event to an event series",
+        kind=ServiceKind.COMMAND,
+        service=attach_event_to_series_admin,
+        permission="event_registrants.manage_events",
+        studio_route="studio:event-series-attach",
+        studio_method="POST",
+        api_route="/api/v1/admin/event-series/{series_ref}/events",
+        api_method="POST",
+        schema="EventSeriesAdminDetail",
+        audit_action="events.series.event_attached",
+        idempotency=IdempotencyPolicy.OPTIONAL,
+        rate_class="write",
+        test_factory=_empty_series,
+    ),
+    _cap(
+        key="events.series.detach",
+        description="Detach an event from an event series",
+        kind=ServiceKind.COMMAND,
+        service=detach_event_from_series_admin,
+        permission="event_registrants.manage_events",
+        studio_route="studio:event-series-detach",
+        studio_method="POST",
+        api_route="/api/v1/admin/event-series/{series_ref}/events/detach",
+        api_method="POST",
+        schema="EventSeriesAdminDetail",
+        audit_action="events.series.event_detached",
+        idempotency=IdempotencyPolicy.OPTIONAL,
+        rate_class="write",
+        test_factory=_empty_series,
     ),
 )

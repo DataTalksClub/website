@@ -157,6 +157,9 @@
       /* The course cohort the event is part of: one link chip under the
          title, the same `a.chip-link` a podcast episode's topics wear. */
       .event-cohort {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-2);
         margin: var(--space-2) 0 0;
       }
 
@@ -642,9 +645,14 @@
               {% url 'events' as events_url %}
               {% breadcrumbs "Events" events_url %}
               <h1 id="event-heading">{{ event.title }}</h1>
-              {% if event.cohort %}
+              {% if event.series or event.cohort %}
                 <p class="event-cohort">
-                  {% include "public/_event_cohort_chip.html" with cohort=event.cohort only %}
+                  {% if event.series %}
+                    {% include "public/_event_series_chip.html" with series=event.series only %}
+                  {% endif %}
+                  {% if event.cohort %}
+                    {% include "public/_event_cohort_chip.html" with cohort=event.cohort only %}
+                  {% endif %}
                 </p>
               {% endif %}
             </header>

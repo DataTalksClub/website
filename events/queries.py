@@ -27,7 +27,14 @@ from functools import lru_cache
 from typing import Any
 from urllib.parse import urlsplit
 
-from community_base.events.models import Event, EventHost, Host
+from community_base.events.models import (
+    VISIBILITY_HIDDEN,
+    VISIBILITY_PUBLIC,
+    Event,
+    EventHost,
+    EventSeries,
+    Host,
+)
 from community_base.events.models import EventRegistration as NativeRegistration
 from django.db.models import (
     BooleanField,
@@ -61,6 +68,23 @@ def _operator_config(event: Event) -> EventOperatorConfig | None:
         return event.operator_config
     except EventOperatorConfig.DoesNotExist:
         return None
+
+
+def series_entry(event: Event) -> dict[str, Any] | None:
+    """Public summary of the active EventSeries an event belongs to, or None."""
+
+    series = event.event_series
+    if series is None or not series.is_active:
+        return None
+    return {
+        "id": series.pk,
+        "slug": series.slug,
+        "name": series.name,
+        "path": f"/events/series/{series.slug}",
+        "position": event.series_position,
+        "visibility": series.visibility,
+        "is_hidden": series.visibility == VISIBILITY_HIDDEN,
+    }
 
 
 def _record(event: Event, *, registration_count: int = 0) -> dict[str, Any]:
@@ -107,6 +131,8 @@ def _record(event: Event, *, registration_count: int = 0) -> dict[str, Any]:
         # The course cohort the event is part of (``events.cohorts``): the
         # chip on the card and the page links its public cohort page.
         "cohort": cohort_entry(event),
+        # The EventSeries the event belongs to (``community_base.events.EventSeries``).
+        "series": series_entry(event),
         "speakers": [
             {
                 "key": link.host.external_ref,
@@ -258,7 +284,12 @@ def _records_for_events(events: Iterable[Event]) -> tuple[dict[str, Any], ...]:
 def _published() -> Any:
     return (
         Event.objects.filter(status__in=PUBLISHED_STATUSES)
-        .select_related("source_identity", "operator_config", "cohort_link__cohort__course")
+        .select_related(
+            "source_identity",
+            "operator_config",
+            "cohort_link__cohort__course",
+            "event_series",
+        )
         .annotate(
             has_uploaded_banner=Case(
                 When(
@@ -321,11 +352,14 @@ def _event_stamp() -> tuple[int, str]:
         sponsor_latest=Max("event_sponsors__sponsor__updated_at"),
         cohort_links=Count("cohort_link", distinct=True),
         cohort_latest=Max("cohort_link__updated_at"),
+        series_count=Count("event_series", distinct=True),
+        series_latest=Max("event_series__updated_at"),
     )
     return (
         int(agg["total"] or 0),
         f"{agg['latest'] or ''}|{agg['links']}|{agg['link_latest'] or ''}"
-        f"|{agg['sponsor_latest'] or ''}|{agg['cohort_links']}|{agg['cohort_latest'] or ''}",
+        f"|{agg['sponsor_latest'] or ''}|{agg['cohort_links']}|{agg['cohort_latest'] or ''}"
+        f"|{agg['series_count']}|{agg['series_latest'] or ''}",
     )
 
 
@@ -613,3 +647,59 @@ def published_event_records_by_path(paths: Iterable[str]) -> dict[str, dict[str,
             _by_path_cache.clear()
         _by_path_cache[cache_key] = (time.monotonic() + _SHORT_CACHE_TTL_SECONDS, resolved)
     return dict(resolved)
+
+
+def event_series_public_detail(
+    slug: str,
+) -> tuple[EventSeries, tuple[dict[str, Any], ...]] | None:
+    """Return ``(series, records)`` for a publicly reachable active series, or ``None``.
+
+    An inactive series or a series with no published events returns ``None``
+    (public route answers 404).  A hidden series (``visibility='hidden'``) that
+    is active and has published events is still returned so direct links work;
+    the view marks it ``noindex``.
+    """
+
+    series = EventSeries.objects.filter(slug=slug, is_active=True).first()
+    if series is None:
+        return None
+    records = tuple(
+        record
+        for record in published_event_records()
+        if record.get("series") is not None and record["series"]["id"] == series.pk
+    )
+    if not records:
+        return None
+    # Sort chronologically (oldest first) for the series schedule, breaking ties
+    # by series_position then public_id.
+    ordered = tuple(
+        sorted(
+            records,
+            key=lambda item: (
+                item["starts_at"],
+                item["series"]["position"] if item["series"]["position"] is not None else 10**9,
+                item.get("public_id") or 0,
+            ),
+        )
+    )
+    return series, ordered
+
+
+def public_event_series_for_sitemap() -> tuple[tuple[str, str], ...]:
+    """``(public_path, lastmod_iso_date)`` for every indexable public EventSeries.
+
+    Only active, ``visibility='public'`` series with at least one published
+    event enter the sitemap; hidden (noindex), inactive, and empty series stay out.
+    """
+
+    latest_by_series: dict[str, str] = {}
+    for record in published_event_records():
+        series = record.get("series")
+        if not series or series.get("visibility") != VISIBILITY_PUBLIC:
+            continue
+        path = str(series["path"])
+        day = str(record.get("starts_at") or "")[:10]
+        prev = latest_by_series.get(path, "")
+        if day > prev:
+            latest_by_series[path] = day
+    return tuple(sorted(latest_by_series.items()))

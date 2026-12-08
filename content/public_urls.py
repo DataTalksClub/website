@@ -229,6 +229,16 @@ urlpatterns = [
     path("events/", public_views.legacy_events_redirect),
     path("events/past", public_views.events_past, name="events-past"),
     path("events/past/", public_views.permanent_public_redirect, {"target": "/events/past"}),
+    path(
+        "events/series/<slug:slug>",
+        public_views.event_series_detail,
+        name="event-series-detail",
+    ),
+    path(
+        "events/series/<slug:slug>/",
+        public_views.event_series_slash_redirect,
+        name="event-series-slash-redirect",
+    ),
     # Event-linked Q&A routes must precede the generic event detail route.  The
     # public numeric ID and current title slug remain the only Event lookup
     # inputs; the slug is cosmetic and stale spellings redirect on HTML only.

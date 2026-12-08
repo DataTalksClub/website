@@ -52,7 +52,12 @@ from events.identity import (
     resolve_public_id,
 )
 from events.lifecycle import accepts_registrations
-from events.queries import event_public_record, published_event_records
+from events.queries import (
+    event_public_record,
+    event_series_public_detail,
+    public_event_series_for_sitemap,
+    published_event_records,
+)
 
 from . import catalogue, legacy_redirects, media_variants, wiki_content, wiki_reader
 from . import wiki_hub as wiki_hub_content
@@ -61,7 +66,12 @@ from .article_faq import article_faq
 from .book_content import book_threads
 from .docs_reader import docs_pages
 from .event_banners import event_banner_url
-from .event_content import EventGroups, event_date_groups, event_groups
+from .event_content import (
+    EventGroups,
+    decorate_event_record,
+    event_date_groups,
+    event_groups,
+)
 from .event_speakers import event_speaker_records
 from .faq_data import faq_courses
 from .media_store import (
@@ -613,6 +623,120 @@ def _render_events(
 
 
 @_public_event_route
+def event_series_slash_redirect(request: HttpRequest, slug: str) -> HttpResponse:
+    return permanent_public_redirect(request, target=f"/events/series/{slug}")
+
+
+def _series_seo_description(series: Any, count: int) -> str:
+    raw = str(series.description or "").strip()
+    if raw:
+        plain = re.sub(r"[#*_`>\[\]()]+", " ", raw)
+        plain = re.sub(r"\s+", " ", plain).strip()
+        if len(plain) > 158:
+            plain = plain[:157].rstrip(" ,;:") + "…"
+        if plain:
+            return plain
+    noun = "session" if count == 1 else "sessions"
+    return f"{series.name} — free live event series at DataTalks.Club ({count} {noun})."
+
+
+@_public_event_route
+def event_series_detail(request: HttpRequest, slug: str) -> HttpResponse:
+    resolved = event_series_public_detail(slug)
+    if resolved is None:
+        raise Http404("Event series not found.")
+    series, raw_records = resolved
+
+    current = timezone.now()
+    if timezone.is_naive(current):
+        current = timezone.make_aware(current)
+
+    decorated = [decorate_event_record(raw, now=current) for raw in raw_records]
+    upcoming = [item for item in decorated if not item["has_started"]]
+    past = [item for item in decorated if item["has_started"]]
+    upcoming.sort(key=lambda item: (item["starts_at_value"], item["title"].casefold()))
+    past.sort(key=lambda item: (item["starts_at_value"], item["title"].casefold()), reverse=True)
+
+    upcoming_groups = event_date_groups(upcoming, now=current) if upcoming else ()
+    past_groups = (
+        event_date_groups(_with_episodes(past), descending=True, now=current) if past else ()
+    )
+
+    canonical_path = f"/events/series/{series.slug}"
+    social_card = social_subjects.series_card_from_series(series, raw_records)
+    seo_description = _series_seo_description(series, len(raw_records))
+
+    sub_events = []
+    for item in decorated:
+        sub_event: dict[str, Any] = {
+            "@type": "Event",
+            "name": item["title"],
+            "startDate": item["starts_at"],
+            "url": _canonical(item["public_path"]),
+            "eventAttendanceMode": "https://schema.org/OnlineEventAttendanceMode",
+        }
+        if item.get("ends_at"):
+            sub_event["endDate"] = item["ends_at"]
+        sub_events.append(sub_event)
+
+    structured_data = _json_ld(
+        {
+            "@type": "EventSeries",
+            "name": series.name,
+            "url": _canonical(canonical_path),
+            "description": seo_description,
+            "organizer": {
+                "@type": "Organization",
+                "name": "DataTalks.Club",
+                "url": _canonical("/"),
+            },
+            "subEvent": sub_events,
+        },
+        trail(("Events", "/events"), (series.name, canonical_path)),
+    )
+
+    schedule_label = ""
+    if series.cadence == "weekly" and series.day_of_week is not None and series.start_time:
+        schedule_label = (
+            f"Weekly on {series.get_day_of_week_display()} at "
+            f"{series.start_time.strftime('%H:%M')} {series.timezone}"
+        )
+    elif decorated:
+        noun = "session" if len(decorated) == 1 else "sessions"
+        first_date = decorated[0]["display_date"]
+        last_date = decorated[-1]["display_date"]
+        if len(decorated) == 1 or first_date == last_date:
+            schedule_label = f"{len(decorated)} {noun} · {first_date}"
+        else:
+            schedule_label = f"{len(decorated)} {noun} · {first_date} – {last_date}"
+
+    response = _render(
+        request,
+        "public/event_series.html",
+        path=canonical_path,
+        title=f"{series.name} — DataTalks.Club",
+        description=seo_description,
+        context={
+            "series": series,
+            "schedule_label": schedule_label,
+            "upcoming_groups": upcoming_groups,
+            "past_groups": past_groups,
+            "upcoming_count": len(upcoming),
+            "past_count": len(past),
+            "total_count": len(decorated),
+            "next_upcoming_event": upcoming[0] if upcoming else None,
+            "is_noindex": series.is_hidden,
+            "og_image_url": social_subjects.og_image_url("series", series.slug, social_card),
+            "structured_data": structured_data,
+        },
+    )
+    if series.is_hidden:
+        response["X-Robots-Tag"] = "noindex, nofollow"
+    response["Cache-Control"] = "max-age=0, must-revalidate"
+    return response
+
+
+@_public_event_route
 def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse:
     try:
         identity = resolve_public_id(event_id)
@@ -635,8 +759,10 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
             for item in (*grouped.upcoming, *grouped.recent)
             if item.get("identity_id") == str(identity.content_id)
         ),
-        {**projected, "identity_id": str(identity.content_id)},
+        None,
     )
+    if event is None:
+        event = {**decorate_event_record(projected), "identity_id": str(identity.content_id)}
     # The link preview is the in-app card of the record as the catalogue holds
     # it (before the speaker biographies are joined in below), the same input
     # ``/events/<id>/social`` draws from, so the two name the same digest.
@@ -659,6 +785,8 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
         event_state = "past"
     elif any(item.get("identity_id") == str(identity.content_id) for item in grouped.upcoming):
         event_state = "upcoming"
+    elif "has_started" in event:
+        event_state = "past" if event["has_started"] else "upcoming"
     else:
         event_state = ""
     # A past podcast's next step is the published episode it recorded.
@@ -2790,10 +2918,13 @@ def _section_records(section: str) -> tuple[tuple[str, str], ...]:
             (record["public_path"], "") for record in catalogue.people()
         )
     if section == "events":
-        return (("/events", ""), ("/events/past", "")) + tuple(
+        event_entries = tuple(
             (record["public_path"], record["starts_at"][:10])
             for record in published_event_records()
+            if not (record.get("series") and record["series"].get("is_hidden"))
         )
+        series_entries = public_event_series_for_sitemap()
+        return (("/events", ""), ("/events/past", "")) + series_entries + event_entries
     if section == "courses":
         family_slugs = (
             Cohort.objects.filter(visible=True, course__visible=True)

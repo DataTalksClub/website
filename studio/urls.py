@@ -92,6 +92,28 @@ urlpatterns = [
     path("events/create/", event_views.event_create, name="event-create"),
     path("events/speakers/", event_views.speaker_list, name="event-speaker-list"),
     path("events/speakers/create/", event_views.speaker_create, name="event-speaker-create"),
+    path("event-series/", event_views.series_list, name="event-series-list"),
+    path("event-series/create/", event_views.series_create, name="event-series-create"),
+    path(
+        "event-series/<str:series_ref>/",
+        event_views.series_detail,
+        name="event-series-detail",
+    ),
+    path(
+        "event-series/<str:series_ref>/update/",
+        event_views.series_update,
+        name="event-series-update",
+    ),
+    path(
+        "event-series/<str:series_ref>/attach/",
+        event_views.series_attach,
+        name="event-series-attach",
+    ),
+    path(
+        "event-series/<str:series_ref>/detach/",
+        event_views.series_detach,
+        name="event-series-detach",
+    ),
     path("events/<uuid:event_id>/", event_views.event_detail, name="event-detail"),
     path("events/<uuid:event_id>/update/", event_views.event_update, name="event-update"),
     path("events/<uuid:event_id>/publish/", event_views.event_publish, name="event-publish"),

@@ -527,6 +527,25 @@ class RedesignAndNewKindsTests(SimpleTestCase):
 
 class SeriesAndArticleRouteTests(_ReferenceData):
     def test_series_route_renders_modern_data_engineering(self) -> None:
+        from datetime import UTC, datetime
+
+        from community_base.events.models import Event, EventSeries
+
+        series = EventSeries.objects.create(
+            name="Modern Data Engineering",
+            slug="modern-data-engineering",
+            cadence="none",
+            is_active=True,
+        )
+        Event.objects.create(
+            public_id=9481,
+            slug="what-does-a-data-engineer-do",
+            title="What Does a Data Engineer Do?",
+            start_datetime=datetime(2026, 12, 14, 10, 0, tzinfo=UTC),
+            status="upcoming",
+            event_series=series,
+            series_position=1,
+        )
         card = subjects.card_for("series", "modern-data-engineering")
         assert card is not None
         redirect = self.client.get("/series/modern-data-engineering/social")

@@ -550,3 +550,61 @@ def test_posix_mode_enforcement_preserved(tmp_path, monkeypatch) -> None:
             config.read_profile()
     with patch.object(type(profile_file), "stat", return_value=SimpleNamespace(st_mode=0o100600)):
         assert config.read_profile() == {"url": "https://example.test", "token": "synthetic-posix"}
+
+
+def test_events_series_cli_commands() -> None:
+    runner = CliRunner()
+    client = MagicMock()
+    client.get.return_value = {"items": [], "total_count": 0}
+    client.post.return_value = {"series": {"slug": "modern-data-engineering"}}
+    client.patch.return_value = {"series": {"slug": "modern-data-engineering"}}
+
+    with patch("dtc_cli.commands.events.get_client", return_value=client):
+        res_list = runner.invoke(cli, ["events", "series", "list", "--visibility", "public"])
+        assert res_list.exit_code == 0
+        client.get.assert_called_with("/api/v1/admin/event-series", params={"visibility": "public"})
+
+        res_create = runner.invoke(
+            cli,
+            [
+                "events",
+                "series",
+                "create",
+                "--name",
+                "Modern Data Engineering",
+                "--slug",
+                "modern-data-engineering",
+            ],
+        )
+        assert res_create.exit_code == 0
+        client.post.assert_called_with(
+            "/api/v1/admin/event-series",
+            json_body={
+                "name": "Modern Data Engineering",
+                "slug": "modern-data-engineering",
+                "description": "",
+                "visibility": "public",
+                "cadence": "none",
+                "is_active": True,
+            },
+        )
+
+        res_attach = runner.invoke(
+            cli,
+            ["events", "series", "attach", "modern-data-engineering", "477", "--position", "5"],
+        )
+        assert res_attach.exit_code == 0
+        client.post.assert_called_with(
+            "/api/v1/admin/event-series/modern-data-engineering/events",
+            json_body={"event_id": "477", "position": 5},
+        )
+
+        res_detach = runner.invoke(
+            cli,
+            ["events", "series", "detach", "modern-data-engineering", "477"],
+        )
+        assert res_detach.exit_code == 0
+        client.post.assert_called_with(
+            "/api/v1/admin/event-series/modern-data-engineering/events/detach",
+            json_body={"event_id": "477"},
+        )

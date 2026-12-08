@@ -171,6 +171,20 @@ def _soonest_first(events: list[dict[str, Any]]) -> None:
     events.sort(key=lambda item: item["starts_at_value"])
 
 
+def decorate_event_record(raw: dict[str, Any], now: datetime | None = None) -> dict[str, Any]:
+    """Decorate one published event record with display fields for public templates."""
+
+    current = now or timezone.now()
+    if timezone.is_naive(current):
+        current = timezone.make_aware(current)
+    return _decorated(raw, current)
+
+
+def _is_hidden_series_event(raw: dict[str, Any]) -> bool:
+    series = raw.get("series")
+    return bool(isinstance(series, dict) and series.get("is_hidden"))
+
+
 def _grouped(
     now: datetime | None, *, records: tuple[dict[str, Any], ...] | None = None
 ) -> EventGroups:
@@ -181,6 +195,8 @@ def _grouped(
     upcoming: list[dict[str, Any]] = []
     recent: list[dict[str, Any]] = []
     for raw in published_event_records() if records is None else records:
+        if _is_hidden_series_event(raw):
+            continue
         event = _decorated(raw, current)
         (recent if event["has_started"] else upcoming).append(event)
 
@@ -209,7 +225,9 @@ def upcoming_events(limit: int, now: datetime | None = None) -> tuple[dict[str, 
         current = timezone.make_aware(current)
     upcoming = [
         event
-        for event in (_decorated(raw, current) for raw in upcoming_event_records(current))
+        for raw in upcoming_event_records(current)
+        if not _is_hidden_series_event(raw)
+        for event in (_decorated(raw, current),)
         if not event["has_started"]
     ]
     _soonest_first(upcoming)

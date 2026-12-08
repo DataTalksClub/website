@@ -1,0 +1,197 @@
+{% load breadcrumbs seo static people design_system %}
+<!DOCTYPE html>
+<html lang="en" class="no-js">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <script>
+      document.documentElement.classList.remove("no-js");
+      document.documentElement.classList.add("js");
+    </script>
+    <title>{{ seo_title }}</title>
+    {% canonical_link canonical_url %}
+    <meta name="description" content="{{ seo_description }}">
+    {% if is_noindex %}
+      <meta name="robots" content="noindex, nofollow">
+    {% endif %}
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="DataTalks.Club">
+    <meta property="og:title" content="{{ seo_title }}">
+    <meta property="og:description" content="{{ seo_description }}">
+    <meta property="og:url" content="{{ canonical_url }}">
+    {% social_image og_image_url alt=series.name %}
+    <meta name="twitter:site" content="@DataTalksClub">
+    <meta name="twitter:title" content="{{ seo_title }}">
+    <meta name="twitter:description" content="{{ seo_description }}">
+    {% if structured_data %}
+      <script type="application/ld+json">
+        {{ structured_data|safe }}
+      </script>
+    {% endif %}
+    {% design_system_css "event-art" %}
+    <style>
+      :root {
+        --page: var(--lavender);
+      }
+
+      .series-hero {
+        padding-bottom: var(--space-6);
+      }
+
+      .series-hero .breadcrumbs {
+        margin-bottom: var(--space-3);
+      }
+
+      .series-eyebrow {
+        align-items: center;
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-2) var(--space-3);
+        margin: 0 0 var(--space-3);
+      }
+
+      .series-schedule {
+        color: var(--muted);
+        font-size: 0.92rem;
+        font-weight: 500;
+      }
+
+      .series-description {
+        margin-top: var(--space-4);
+        max-width: 42em;
+      }
+
+      .series-description > :first-child {
+        margin-top: 0;
+      }
+
+      .series-description > :last-child {
+        margin-bottom: 0;
+      }
+
+      .series-actions {
+        align-items: center;
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-3) var(--space-4);
+        margin-top: var(--space-5);
+      }
+
+      .series-summary-meta {
+        color: var(--muted);
+        font-size: 0.92rem;
+        margin: 0;
+      }
+
+      .series-sessions {
+        padding-top: var(--space-6);
+        padding-bottom: var(--space-7);
+      }
+
+      .series-group + .series-group {
+        margin-top: var(--space-7);
+      }
+
+      .series-section-heading {
+        font-size: clamp(1.3rem, 2.2vw, 1.65rem);
+        letter-spacing: -0.02em;
+        margin: 0 0 var(--space-4);
+      }
+
+      .series-count {
+        color: var(--muted);
+        font-weight: 500;
+      }
+
+      @media (max-width: 47.99rem) {
+        .series-actions {
+          align-items: stretch;
+          flex-direction: column;
+        }
+
+        .series-actions .cta {
+          justify-content: center;
+          text-align: center;
+          width: 100%;
+        }
+      }
+    </style>
+  </head>
+  {% url 'update_timezone_preference' as timezone_update_url %}
+  <body
+    class="{{ DARK_MODE|yesno:'dark dark-mode,' }}"
+    data-dark-mode="{{ DARK_MODE|yesno:'true,false' }}"
+    data-authenticated="{{ user.is_authenticated|yesno:'true,false' }}"
+    data-toggle-url="{% url 'toggle_dark_mode' %}"
+    {% if user.is_authenticated %}
+      data-account-id="{{ user.pk }}"
+      data-preferred-timezone="{{ user.preferred_timezone|default:'' }}"
+      data-timezone-update-url="{{ timezone_update_url }}"
+    {% endif %}
+  >
+    {% include "core/_site_shell_head.html" %}
+    <main id="main-content" tabindex="-1">
+      <section class="band band-cream series-hero" aria-labelledby="series-heading">
+        <div class="shell shell-reading">
+          {% url 'events' as events_url %}
+          {% breadcrumbs "Events" events_url %}
+          <p class="series-eyebrow">
+            <span class="status-pill">Event series</span>
+            {% if schedule_label %}
+              <span class="series-schedule">{{ schedule_label }}</span>
+            {% endif %}
+          </p>
+          <h1 class="page-title" id="series-heading">{{ series.name }}</h1>
+          {% if series.description_html %}
+            <div class="prose series-description">
+              {{ series.description_html|safe }}
+            </div>
+          {% endif %}
+          <div class="series-actions">
+            {% if next_upcoming_event %}
+              <a
+                class="cta cta-primary cta-compact interactive-lift"
+                href="{{ next_upcoming_event.public_path }}"
+                data-testid="series-next-cta"
+              >
+                Register for next session
+              </a>
+            {% endif %}
+            <p class="series-summary-meta">
+              {% if upcoming_count and past_count %}
+                {{ upcoming_count }} upcoming · {{ past_count }} past
+              {% elif upcoming_count %}
+                {{ upcoming_count }} upcoming {{ upcoming_count|pluralize:"session,sessions" }} · Free &amp; live online
+              {% else %}
+                {{ past_count }} past {{ past_count|pluralize:"session,sessions" }}
+              {% endif %}
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section class="band band-lavender series-sessions" aria-label="Series sessions">
+        <div class="shell shell-reading">
+          {% if upcoming_groups %}
+            <div class="series-group" data-testid="series-upcoming-section">
+              <h2 class="series-section-heading" id="series-upcoming-heading">
+                Upcoming sessions <span class="series-count">({{ upcoming_count }})</span>
+              </h2>
+              {% include "public/_event_timeline.html" with groups=upcoming_groups event_view="series-upcoming" hide_series_chip=True show_registration_state=True only %}
+            </div>
+          {% endif %}
+
+          {% if past_groups %}
+            <div class="series-group" data-testid="series-past-section">
+              <h2 class="series-section-heading" id="series-past-heading">
+                Past sessions <span class="series-count">({{ past_count }})</span>
+              </h2>
+              {% include "public/_event_timeline.html" with groups=past_groups event_view="series-past" hide_series_chip=True show_registration_state=True only %}
+            </div>
+          {% endif %}
+        </div>
+      </section>
+    </main>
+    {% include "core/_site_shell_foot.html" %}
+  </body>
+</html>
