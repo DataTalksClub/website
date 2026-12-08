@@ -42,6 +42,7 @@ EXPECTED_KEYS = frozenset(
         "application-rejected",
         "certificate-ready",
         "course-announcement",
+        "course-interest-confirm",
         "course-registered",
         "course-registration-confirmation",
         "course-registration-pending",

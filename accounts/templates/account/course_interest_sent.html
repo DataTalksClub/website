@@ -1,0 +1,30 @@
+{% extends "account/auth_page.html" %}
+{% comment %}
+  After the course download's Weekly form: the same page for every valid
+  address, so it says nothing about whether the address is already on the list.
+{% endcomment %}
+
+{% block title %}
+  <title>Check your inbox · DataTalks.Club</title>
+{% endblock %}
+
+{% block metadata %}
+  <meta name="robots" content="noindex">
+{% endblock %}
+
+{% block auth_header %}
+  <h1 id="auth-heading">Check your inbox</h1>
+  <p class="entrance-lede">
+    We sent a confirmation link to the address you entered. Click it to start
+    getting DataTalks.Club Weekly. Nothing is sent until you do.
+  </p>
+{% endblock %}
+
+{% block auth_content %}
+  <div class="entrance-actions">
+    <a class="cta cta-secondary" href="{{ download.pdf_path }}" download>Download the PDF</a>
+  </div>
+  <p class="entrance-alternative">
+    <a class="band-link" href="{% url 'course_family' download.course_slug %}">Back to {{ download.course_title }}</a>
+  </p>
+{% endblock %}

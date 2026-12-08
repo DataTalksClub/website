@@ -1,0 +1,52 @@
+{% comment %}
+  The optional DataTalks.Club Weekly signup beside a course download
+  (accounts.services.course_interest).  It posts to
+  /downloads/<slug>/subscribe without a CSRF token, so the course page around
+  it stays cacheable.  The box is unticked: only a tick plus the emailed link
+  subscribes.  Parameters: download; interest_error, interest_error_field
+  and submitted_email on the retry page.
+{% endcomment %}
+{% with prefix="download-"|add:download.slug %}
+<form class="download-interest-form" method="post" action="{% url 'course_interest_subscribe' download.slug %}">
+  <div class="field">
+    <label class="field-label" for="{{ prefix }}-email">Email</label>
+    <input
+      class="field-input{% if interest_error_field == 'email' %} is-invalid{% endif %}"
+      id="{{ prefix }}-email"
+      type="email"
+      name="email"
+      autocomplete="email"
+      value="{{ submitted_email|default:'' }}"
+      required
+      {% if interest_error_field == 'email' %}aria-invalid="true" aria-describedby="{{ prefix }}-error"{% endif %}
+    >
+    {% if interest_error and interest_error_field == 'email' %}
+      <p id="{{ prefix }}-error" class="a11y-error" role="alert"><span class="sr-only">Error:</span> {{ interest_error }}</p>
+    {% endif %}
+  </div>
+  <div class="newsletter-honeypot" aria-hidden="true">
+    <input type="text" name="company" tabindex="-1" autocomplete="off" value="">
+  </div>
+  <div class="form-check">
+    <input
+      class="form-check-input{% if interest_error_field == 'consent' %} is-invalid{% endif %}"
+      id="{{ prefix }}-consent"
+      type="checkbox"
+      name="consent"
+      value="yes"
+      required
+      {% if interest_error_field == 'consent' %}aria-invalid="true" aria-describedby="{{ prefix }}-error"{% endif %}
+    >
+    <label class="form-check-label" for="{{ prefix }}-consent">
+      Send me DataTalks.Club Weekly and note my interest in {{ download.course_title }}. I can unsubscribe anytime.
+    </label>
+  </div>
+  {% if interest_error and interest_error_field != 'email' %}
+    <p id="{{ prefix }}-error" class="a11y-error" role="alert"><span class="sr-only">Error:</span> {{ interest_error }}</p>
+  {% endif %}
+  <div class="download-interest-actions">
+    <button type="submit" class="cta cta-secondary cta-compact">Subscribe</button>
+    <p class="field-hint">We'll email you a link to confirm. Nothing is sent until you click it.</p>
+  </div>
+</form>
+{% endwith %}

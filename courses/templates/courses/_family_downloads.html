@@ -1,0 +1,28 @@
+{% comment %}
+  The course's printable download(s): the worksheets whose course_slug is
+  this family (accounts.services.course_interest.downloads_for_course).  The
+  PDF is a direct link that needs nothing; the Weekly signup beside it is
+  optional.  Secondary to the page's one primary action (registration), so
+  both buttons are secondary.
+{% endcomment %}
+{% for download in course_downloads %}
+  <section{% if forloop.first %} id="download"{% endif %} class="family-chapter family-download" aria-labelledby="download-heading-{{ download.slug }}">
+    <div class="band-head">
+      <div>
+        <h2 id="download-heading-{{ download.slug }}">{{ download.title }}</h2>
+        <p>{{ download.lead }}</p>
+      </div>
+    </div>
+    <div class="card family-download-card">
+      <div class="family-download-pdf">
+        <a class="cta cta-secondary cta-compact" href="{{ download.pdf_path }}" download>Download the PDF</a>
+        <p class="field-hint">Free and printable. No email needed.</p>
+      </div>
+      <div class="family-download-weekly">
+        <h3>Get DataTalks.Club Weekly</h3>
+        <p>Optional. One email a week with community news, events, and free courses.</p>
+        {% include "account/_course_interest_form.html" with download=download %}
+      </div>
+    </div>
+  </section>
+{% endfor %}

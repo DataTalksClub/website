@@ -894,6 +894,12 @@ def newsletter_page() -> Record | None:
     return held[0] if held else None
 
 
+def download_worksheets() -> tuple[Record, ...]:
+    """Every published printable worksheet."""
+
+    return tuple(records(DOWNLOAD_WORKSHEET_KIND))
+
+
 def download_worksheet(slug: str) -> Record | None:
     """The printable worksheet published as ``/downloads/<slug>.pdf``, or ``None``."""
 

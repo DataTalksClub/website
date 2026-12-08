@@ -603,3 +603,52 @@ a.family-attempt-title:focus-visible {
   }
 
 }
+
+/* --- the course download ------------------------------------------- */
+
+/* The printable worksheet: a direct PDF link that needs nothing, then the
+   optional Weekly signup under a dashed seam.  Both actions are secondary;
+   the page's one primary action stays registration. */
+.family-download-card {
+  gap: var(--space-5);
+}
+
+.family-download-pdf {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+}
+
+.family-download-weekly {
+  border-top: var(--seam);
+  display: grid;
+  gap: var(--space-2);
+  padding-top: var(--space-5);
+}
+
+.family-download-weekly h3 {
+  font-size: 1.1rem;
+  margin: 0;
+}
+
+.download-interest-form {
+  display: grid;
+  gap: var(--space-3);
+  margin-top: var(--space-2);
+  max-width: 34rem;
+}
+
+.download-interest-actions {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+}
+
+@media (max-width: 47.99rem) {
+  .download-interest-actions .cta,
+  .family-download-pdf .cta {
+    width: 100%;
+  }
+}

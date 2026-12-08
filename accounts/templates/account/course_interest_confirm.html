@@ -1,0 +1,76 @@
+{% extends "account/auth_page.html" %}
+{% comment %}
+  The emailed link of the course download's Weekly signup.  Opening it only
+  asks; the button confirms, so a mail scanner that follows links never
+  subscribes anybody.  The page never shows the address.
+{% endcomment %}
+
+{% block title %}
+  {% if state == "ask" %}
+    <title>Confirm your subscription · DataTalks.Club</title>
+  {% elif state == "confirmed" %}
+    <title>You're subscribed · DataTalks.Club</title>
+  {% elif state == "opted_out" %}
+    <title>Not subscribed · DataTalks.Club</title>
+  {% elif state == "failed" %}
+    <title>Try again · DataTalks.Club</title>
+  {% else %}
+    <title>Link not valid · DataTalks.Club</title>
+  {% endif %}
+{% endblock %}
+
+{% block metadata %}
+  <meta name="robots" content="noindex">
+  <meta name="referrer" content="no-referrer">
+{% endblock %}
+
+{% block auth_header %}
+  {% if state == "ask" %}
+    <h1 id="auth-heading">Confirm your subscription</h1>
+    <p class="entrance-lede">
+      You'll get DataTalks.Club Weekly, and we'll note your interest in
+      {{ course_title }}. If you already get the Weekly, nothing else changes.
+    </p>
+  {% elif state == "confirmed" %}
+    <h1 id="auth-heading">You're subscribed</h1>
+    <p class="entrance-lede">
+      DataTalks.Club Weekly is on its way, and we've noted your interest in
+      {{ course_title }}. Every email has an unsubscribe link.
+    </p>
+  {% elif state == "opted_out" %}
+    <h1 id="auth-heading">We didn't subscribe you</h1>
+    <p class="entrance-lede">
+      This address unsubscribed from our emails earlier, so we won't add it
+      again from this link. Email alexey@datatalks.club and we'll sort it out.
+    </p>
+  {% elif state == "failed" %}
+    <h1 id="auth-heading">Something went wrong</h1>
+    <p class="entrance-lede">
+      We couldn't confirm your subscription just now. Please try again in a minute.
+    </p>
+  {% else %}
+    <h1 id="auth-heading">This link doesn't work</h1>
+    <p class="entrance-lede">
+      The confirmation link has expired or is not valid. You can sign up again
+      from the course page.
+    </p>
+  {% endif %}
+{% endblock %}
+
+{% block auth_content %}
+  {% if state == "ask" or state == "failed" %}
+    <form method="post" action="{% url 'course_interest_confirm' %}" class="entrance-actions">
+      {% csrf_token %}
+      <input type="hidden" name="token" value="{{ token }}">
+      <button type="submit" class="cta cta-primary interactive-lift">{% if state == "failed" %}Try again{% else %}Yes, subscribe me{% endif %}</button>
+    </form>
+  {% elif state == "confirmed" and course_slug %}
+    <div class="entrance-actions">
+      <a class="cta cta-primary interactive-lift" href="{% url 'course_family' course_slug %}">Back to {{ course_title }}</a>
+    </div>
+  {% else %}
+    <div class="entrance-actions">
+      <a class="cta cta-primary interactive-lift" href="{% url 'course_list' %}">Browse courses</a>
+    </div>
+  {% endif %}
+{% endblock %}

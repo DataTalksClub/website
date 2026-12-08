@@ -44,6 +44,10 @@ from test_support.safety import (
 PUBLIC_FIXTURE_ROOT = Path(__file__).resolve().parent / "test_support" / "fixtures" / "public"
 OFFLINE_ROUTE_FIXTURES: dict[str, tuple[str, str, str]] = {}
 EXPECTED_LOCAL_RESPONSES: dict[str, tuple[tuple[re.Pattern[str], int], ...]] = {
+    # The course download's Weekly form answers a bad address with its retry page.
+    "test_download_chapter_signup_and_states": (
+        (re.compile(r"^/downloads/ml-zoomcamp-roadmap-tracker/subscribe$"), 400),
+    ),
     "test_unknown_same_origin_image_reaches_the_media_view": (
         (re.compile(r"^/images/not-a-recorded-media-object\.png$"), 404),
     ),

@@ -5,6 +5,7 @@ from django.urls import include, path, re_path
 
 from accounts import api as account_api
 from accounts.views.continuity import explicit_reauthentication
+from accounts.views.course_interest import course_interest_confirm, course_interest_subscribe
 from accounts.views.impersonation import admin_impersonation_exit
 from cadmin.legacy_urls import legacy_course_list_redirect
 from content import public_views, review_views
@@ -147,6 +148,18 @@ urlpatterns = [
         public_views.permanent_public_redirect,
         {"target": "/newsletter"},
         name="newsletter-html-redirect",
+    ),
+    # The optional Weekly signup beside a course's printable download
+    # (accounts.services.course_interest); the PDF itself is content's route.
+    path(
+        "downloads/subscribe/confirm",
+        course_interest_confirm,
+        name="course_interest_confirm",
+    ),
+    path(
+        "downloads/<slug:slug>/subscribe",
+        course_interest_subscribe,
+        name="course_interest_subscribe",
     ),
     path("sponsors", core_views.sponsors, name="sponsors"),
     path(
