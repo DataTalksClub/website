@@ -10,7 +10,7 @@
 # Required environment (Coolify service env; values are never printed):
 #   PGB_UPSTREAM_HOST, PGB_UPSTREAM_PORT  current primary
 #   PGB_DB_NAME, PGB_DB_USER, PGB_DB_PASSWORD  the website database and role
-#   PGB_POOL_SIZE, PGB_MIN_POOL_SIZE, PGB_RESERVE_POOL_SIZE,
+#   PGB_POOL_SIZE, PGB_RESERVE_POOL_SIZE,
 #   PGB_MAX_DB_CONNECTIONS, PGB_MAX_CLIENT_CONN  limits
 #
 # Databases served:
@@ -23,7 +23,7 @@ set -eu
 umask 077
 
 for name in PGB_UPSTREAM_HOST PGB_UPSTREAM_PORT PGB_DB_NAME PGB_DB_USER PGB_DB_PASSWORD \
-  PGB_POOL_SIZE PGB_MIN_POOL_SIZE PGB_RESERVE_POOL_SIZE PGB_MAX_DB_CONNECTIONS \
+  PGB_POOL_SIZE PGB_RESERVE_POOL_SIZE PGB_MAX_DB_CONNECTIONS \
   PGB_MAX_CLIENT_CONN; do
   if ! printenv "$name" >/dev/null 2>&1 || [ -z "$(printenv "$name")" ]; then
     echo "website-pgbouncer: missing required environment $name" >&2
@@ -55,9 +55,14 @@ host $PGB_DB_NAME,$session_db all 0.0.0.0/0 scram-sha-256
 EOF
 
 upstream="host=$PGB_UPSTREAM_HOST port=$PGB_UPSTREAM_PORT dbname=$PGB_DB_NAME"
+# min_pool_size stays 0.  PgBouncer 1.26.1 keeps refilling min_pool_size
+# while a single database is paused (janitor.c check_pool_size only checks
+# the global pause), PAUSE kills that login, and RESUME then fails waiting
+# clients with "server login has been failing, cached error: pause mode"
+# (seen on the 2026-12-08 dev rehearsal).
 cat > "$conf/pgbouncer.ini" <<EOF
 [databases]
-$PGB_DB_NAME = $upstream pool_size=$PGB_POOL_SIZE min_pool_size=$PGB_MIN_POOL_SIZE reserve_pool_size=$PGB_RESERVE_POOL_SIZE
+$PGB_DB_NAME = $upstream pool_size=$PGB_POOL_SIZE min_pool_size=0 reserve_pool_size=$PGB_RESERVE_POOL_SIZE
 $session_db = $upstream pool_mode=session pool_size=2 min_pool_size=0 reserve_pool_size=0
 
 [pgbouncer]

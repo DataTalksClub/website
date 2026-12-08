@@ -10,7 +10,7 @@ Usage (token in a mode-600 file, API reached through the SSH tunnel):
 
     python3 -m deploy.pgbouncer.coolify_service render --name website-pgbouncer-dev
     python3 -m deploy.pgbouncer.coolify_service apply --name website-pgbouncer-dev \\
-        --source-app wodajblzizrjunwme3ossav3 --pool-size 5 --max-db-connections 8
+        --source-app wodajblzizrjunwme3ossav3 --pool-size 6 --max-db-connections 10
     python3 -m deploy.pgbouncer.coolify_service point --app wodajblzizrjunwme3ossav3 \\
         --service-host website-pgbouncer-dev            # or --direct to roll back
 """
@@ -168,6 +168,18 @@ def _database_url(api: Coolify, uuid: str) -> tuple[str, str]:
 
 
 def apply(args: argparse.Namespace, api: Coolify) -> None:
+    compose = base64.b64encode(render_compose(args.name).encode()).decode()
+    existing = [s for s in api("GET", "/services") if s.get("name") == args.name]
+    if args.compose_only:
+        # Config change on a running PgBouncer: keep its env, then restart it
+        # deliberately (see the runbook; prefer RELOAD for upstream changes).
+        if not existing:
+            raise SystemExit(f"no Coolify service named {args.name}")
+        api("PATCH", f"/services/{existing[0]['uuid']}", {"docker_compose_raw": compose})
+        print(json.dumps({"service": existing[0]["uuid"], "name": args.name, "compose": "updated"}))
+        return
+    if not args.source_app:
+        raise SystemExit("--source-app is required unless --compose-only")
     _kind_name, url = _database_url(api, args.source_app)
     parts = urlsplit(url)
     if parts.query:
@@ -183,13 +195,10 @@ def apply(args: argparse.Namespace, api: Coolify) -> None:
         "PGB_DB_USER": unquote(parts.username),
         "PGB_DB_PASSWORD": unquote(parts.password),
         "PGB_POOL_SIZE": str(args.pool_size),
-        "PGB_MIN_POOL_SIZE": str(args.min_pool_size),
         "PGB_RESERVE_POOL_SIZE": str(args.reserve_pool_size),
         "PGB_MAX_DB_CONNECTIONS": str(args.max_db_connections),
         "PGB_MAX_CLIENT_CONN": str(args.max_client_conn),
     }
-    compose = base64.b64encode(render_compose(args.name).encode()).decode()
-    existing = [s for s in api("GET", "/services") if s.get("name") == args.name]
     if existing:
         uuid = existing[0]["uuid"]
         api("PATCH", f"/services/{uuid}", {"docker_compose_raw": compose})
@@ -267,9 +276,9 @@ def main(argv: list[str] | None = None) -> None:
     render.add_argument("--name", required=True)
     apply_parser = commands.add_parser("apply")
     apply_parser.add_argument("--name", required=True)
-    apply_parser.add_argument("--source-app", required=True)
+    apply_parser.add_argument("--source-app")
+    apply_parser.add_argument("--compose-only", action="store_true")
     apply_parser.add_argument("--pool-size", type=int, default=20)
-    apply_parser.add_argument("--min-pool-size", type=int, default=4)
     apply_parser.add_argument("--reserve-pool-size", type=int, default=4)
     apply_parser.add_argument("--max-db-connections", type=int, default=28)
     apply_parser.add_argument("--max-client-conn", type=int, default=400)

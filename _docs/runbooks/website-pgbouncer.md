@@ -13,7 +13,7 @@ the new primary, repoint and `RESUME` with no failed request. Reads
 | --- | --- |
 | PgBouncer image | `edoburu/pgbouncer:v1.26.1-p0`, pinned by digest in `deploy/pgbouncer/coolify_service.py` |
 | Config | rendered at start by `deploy/pgbouncer/start.sh` from the Coolify service env (`PGB_*`) into `/tmp/pgb` |
-| Coolify services (project `dtc-prod`, server contabo-a, network `coolify`) | `website-pgbouncer-prod` (prod web replicas + worker, db `website`), `website-pgbouncer-dev` (staging, db `website_dev`) |
+| Coolify services (project `dtc-prod`, server contabo-a, network `coolify`) | `website-pgbouncer-prod` (prod web replicas + worker, db `website`), `website-pgbouncer-dev` (`i1hqnjp226yezghj85zwaatl`; staging web + worker, db `website_dev`) |
 | Listen | `<service name>:6432` on the `coolify` network only; no published port, Traefik disabled |
 | Limits | 1 CPU, 256 MiB, `max_client_conn` 400, `max_db_connections` 28 (prod; pg-shared has `max_connections=100`) |
 | Health check | `psql -h /tmp -U pgb_stats pgbouncer -c 'SHOW VERSION'` every 10 s (independent of the upstream, so a PAUSE never marks it unhealthy) |
@@ -64,22 +64,57 @@ Admin console (on contabo-a):
 ```bash
 C=$(sudo docker ps -q --filter name=website-pgbouncer-prod)
 sudo docker exec "$C" psql -h /tmp -p 6432 -U pgb_stats pgbouncer -c 'SHOW POOLS'
-sudo docker exec "$C" psql -h /tmp -p 6432 -U pgb_admin pgbouncer -c 'PAUSE website'
-sudo docker exec "$C" psql -h /tmp -p 6432 -U pgb_admin pgbouncer -c 'RESUME website'
+sudo docker exec "$C" psql -h /tmp -p 6432 -U pgb_stats pgbouncer -c 'SHOW STATS'
 ```
 
-`PAUSE website` waits for in-flight transactions and closes the server
-connections. New queries wait (`cl_waiting`) instead of failing, for up to
-`query_wait_timeout = 30` s. `RESUME website` releases them.
+### PAUSE / RESUME (the cutover hold)
 
-Repoint during the cutover (inside one PAUSE): edit `host=`/`port=` in
-`/tmp/pgb/pgbouncer.ini` for both `website` lines, then `RELOAD`, then
-`RESUME website`. Then set `PGB_UPSTREAM_HOST`/`PGB_UPSTREAM_PORT` in the
-Coolify service env, so that a restart keeps the new target.
+Use the **global** `PAUSE;` / `RESUME;` in **one** console session. That
+pauses `website` and `website_session` together, and it avoids the
+`docker exec` start-up cost (~0.3-0.6 s per call) inside the hold:
 
-Do not restart PgBouncer casually. Its SIGTERM shutdown waits for clients,
-and persistent Django clients then fail their next query. Apply config with
-`RELOAD`.
+```bash
+{ echo 'PAUSE;'; sleep 1; echo 'SHOW POOLS;'
+  # ... cutover steps here: wait for replay LSN, promote, edit host=/port= ...
+  echo 'RELOAD;'; echo 'RESUME;'; } |
+  sudo docker exec -i "$C" psql -h /tmp -p 6432 -U pgb_admin pgbouncer -At
+```
+
+`PAUSE` waits for in-flight transactions and closes the server connections.
+New queries wait (`cl_waiting` in `SHOW POOLS`) instead of failing, for up to
+`query_wait_timeout = 30` s. `RESUME` releases them. The PgBouncer log has
+millisecond `PAUSE command issued` / `RESUME command issued` lines that
+measure the hold.
+
+`min_pool_size` must stay 0. PgBouncer 1.26.1 keeps refilling
+`min_pool_size` while a single database is paused, because janitor.c
+`check_pool_size` only checks the global pause mode. The pause kills that
+login, and right after `RESUME` waiting clients fail with
+`server login has been failing, cached error: pause mode (server_login_retry)`.
+The dev rehearsal on 2026-12-08 hit exactly this, with one HTTP 500 at
+RESUME + 80 ms.
+
+Rehearsal on dev (2026-12-08 17:25 UTC, staging web + worker through
+`website-pgbouncer-dev`, a per-second probe of 4 dev pages, pgbench 2 clients
+at 20 tps through the pooler): `PAUSE;` at 17:25:55.497, `RESUME;` at
+17:25:57.367 (hold 1.87 s). pgbench: 785 transactions, 0 failed. Probe:
+every request from PAUSE - 19 s to RESUME + 21 s returned 200, slowest 2.8 s.
+The script is in the intake notes.
+
+### Repoint during the cutover
+
+Inside one PAUSE: edit `host=`/`port=` on both database lines of
+`/tmp/pgb/pgbouncer.ini` in the container, then `RELOAD;` and `RESUME;`. Then
+set `PGB_UPSTREAM_HOST`/`PGB_UPSTREAM_PORT` in the Coolify service env, so
+that a restart keeps the new target.
+
+### Restarts
+
+Do not restart PgBouncer casually. Its persistent Django clients lose their
+connection: the health check reconnects them at the next request, but a
+request already in flight fails. Apply config with `RELOAD`. A compose change
+needs `apply --compose-only` plus a deliberate restart, which on prod belongs
+in a maintenance window.
 
 ## Introducing / removing it (zero downtime)
 
@@ -93,6 +128,6 @@ python3 -m deploy.pgbouncer.coolify_service point --app d18vjytnnuq6xyzi71ulnnhk
 # repeat for nax9srpks6z7w1jgpebiuwuo, then the worker service k7iwuoavkuajhiyhrvpgovr2
 ```
 
-Run a per-second probe (`/health/ready` plus real pages, both anonymous and
-signed-in) during every step, and watch the access log for 5xx.
+Run a per-second probe (`/health/ready` plus cache-busted real pages) during
+every step, and watch the access log (VictoriaLogs, all real traffic) for 5xx.
 Roll back with `point ... --direct` plus a rolling deploy of that app.
