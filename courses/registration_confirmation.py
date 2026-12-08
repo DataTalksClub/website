@@ -170,15 +170,8 @@ def _confirm_seen(model_class, registration, token, now):
 
     The ``UPDATE`` matches only while the row still carries this token and is
     unconfirmed, so a concurrent click or a re-issued token updates nothing
-    and the caller falls back to the locked path.  ``save()`` used to send a
-    ``post_save`` whose only receivers are global: the TTL caches keyed on
-    registrations are cleared here, so the member's next page reads the
-    confirmed row; the public-count mark (a write to the page-cache table,
-    three primary statements after commit; counts may lag up to
-    ``COUNT_FRESHNESS_SECONDS`` by design) is left to the follow-up job.
+    and the caller falls back to the locked path.
     """
-
-    from core.ttl_cache import invalidate_ttl_caches_for_model
 
     with transaction.atomic():
         updated = model_class.objects.filter(
@@ -188,11 +181,27 @@ def _confirm_seen(model_class, registration, token, now):
         ).update(email_confirmed=True, email_confirmation_confirmed_at=now)
         if not updated:
             return False
-        registration.email_confirmed = True
-        registration.email_confirmation_confirmed_at = now
-        invalidate_ttl_caches_for_model(model_class)
-        _after_confirm(registration, now)
+        _confirmed(model_class, registration, now)
     return True
+
+
+def _confirmed(model_class, registration, now):
+    """What both confirm paths do once the row is flipped, in its transaction.
+
+    The flip is a queryset ``UPDATE``, so no ``post_save`` is sent; its only
+    receivers are global.  The TTL caches keyed on registrations are cleared
+    here, so the member's next page reads the confirmed row.  The public-count
+    mark (a write to the page-cache table, three primary statements after
+    commit; counts may lag up to ``COUNT_FRESHNESS_SECONDS`` by design) always
+    goes to the follow-up job, never the request thread.
+    """
+
+    from core.ttl_cache import invalidate_ttl_caches_for_model
+
+    registration.email_confirmed = True
+    registration.email_confirmation_confirmed_at = now
+    invalidate_ttl_caches_for_model(model_class)
+    _after_confirm(registration, now)
 
 
 @transaction.atomic
@@ -215,8 +224,12 @@ def _confirm_locked(model_class, token, now):
         return registration, "already_confirmed"
     if confirmation_token_expired(registration, now=now):
         return registration, "expired"
-    mark_registration_confirmed(registration, now=now)
-    _after_confirm(registration, now)
+    # The row is locked, so the plain UPDATE cannot race; same flip and
+    # follow-ups as the fast path (no save(), so no count mark on the request).
+    model_class.objects.filter(pk=registration.pk).update(
+        email_confirmed=True, email_confirmation_confirmed_at=now
+    )
+    _confirmed(model_class, registration, now)
     return registration, "confirmed"
 
 
@@ -231,7 +244,7 @@ def _after_confirm(registration, now):
     ``courses.registration_confirmed`` job, written in this transaction so a
     crash after commit cannot lose them.  The job also confirms the address
     itself and every other registration waiting on it (intake 196ce58e), so
-    every first click writes one.
+    every first click writes one.  It also carries the public-count mark.
     """
 
     from courses.services.cross_sell import cascade_confirmation

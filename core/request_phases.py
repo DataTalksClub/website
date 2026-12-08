@@ -20,6 +20,13 @@ WSGI environ keys (``%({dtc.<name>}e)s`` atoms, see ``core.source_policy``):
               reached over WireGuard; the rest went to the local replica.
 ``cache_n``/``cache_ms`` Redis round trips (cache, page cache, shared TTL
               cache) and their wall time.
+``render_ms``  wall time inside the outermost Django template render (any
+              SQL or Redis a template triggers is inside it and also in
+              ``db_ms``/``cache_ms``; intake 8fe34533).
+``ext_n``/``ext_ms``  outbound HTTP calls made on the request thread
+              (``requests``/``boto3`` via urllib3, ``urllib.request``,
+              ``http.client``, ``httpx``) and their wall time; a retried or
+              redirected call counts once.
 ``gc_ms``/``gc2_n``   time this process spent in the cyclic garbage collector
               while the request ran (any thread: a collection holds the GIL,
               so it stalls every thread) and the number of full (generation
@@ -33,6 +40,7 @@ logged; no path, query, header or user data.
 from __future__ import annotations
 
 import gc
+import importlib
 import threading
 import time
 from collections.abc import Callable
@@ -53,6 +61,9 @@ DBP_N_KEY = "dtc.dbp_n"
 DBP_MS_KEY = "dtc.dbp_ms"
 CACHE_N_KEY = "dtc.cache_n"
 CACHE_MS_KEY = "dtc.cache_ms"
+RENDER_MS_KEY = "dtc.render_ms"
+EXT_N_KEY = "dtc.ext_n"
+EXT_MS_KEY = "dtc.ext_ms"
 GC_MS_KEY = "dtc.gc_ms"
 GC2_N_KEY = "dtc.gc2_n"
 
@@ -60,7 +71,19 @@ PRIMARY_ALIAS = "default"
 
 
 class _Phases:
-    __slots__ = ("cache_ms", "cache_n", "db_ms", "db_n", "dbp_ms", "dbp_n")
+    __slots__ = (
+        "cache_ms",
+        "cache_n",
+        "db_ms",
+        "db_n",
+        "dbp_ms",
+        "dbp_n",
+        "ext_depth",
+        "ext_ms",
+        "ext_n",
+        "render_depth",
+        "render_ms",
+    )
 
     def __init__(self) -> None:
         self.db_n = 0
@@ -69,6 +92,11 @@ class _Phases:
         self.dbp_ms = 0.0
         self.cache_n = 0
         self.cache_ms = 0.0
+        self.render_depth = 0
+        self.render_ms = 0.0
+        self.ext_depth = 0
+        self.ext_n = 0
+        self.ext_ms = 0.0
 
 
 _current: ContextVar[_Phases | None] = ContextVar("dtc_request_phases", default=None)
@@ -178,6 +206,80 @@ def install_redis_timing() -> bool:
     return True
 
 
+def _timed_outermost(method: Callable[..., Any], *, kind: str) -> Callable[..., Any]:
+    """Time ``method`` once per outermost call (``kind`` is render or ext).
+
+    Templates nest (include, inclusion tags) and HTTP clients stack
+    (requests -> urllib3 -> http.client, retries re-enter ``urlopen``), so
+    only the outermost call on the request adds to the phase.
+    """
+
+    depth_attr = f"{kind}_depth"
+    ms_attr = f"{kind}_ms"
+
+    def wrapper(self: Any, *args: Any, **kwargs: Any) -> Any:
+        phases = _current.get()
+        if phases is None:
+            return method(self, *args, **kwargs)
+        depth = getattr(phases, depth_attr)
+        setattr(phases, depth_attr, depth + 1)
+        started = time.perf_counter()
+        try:
+            return method(self, *args, **kwargs)
+        finally:
+            setattr(phases, depth_attr, depth)
+            if depth == 0:
+                setattr(
+                    phases,
+                    ms_attr,
+                    getattr(phases, ms_attr) + (time.perf_counter() - started) * 1000,
+                )
+                if kind == "ext":
+                    phases.ext_n += 1
+
+    wrapper.__dtc_request_phases__ = True  # type: ignore[attr-defined]
+    wrapper.__wrapped__ = method  # type: ignore[attr-defined]
+    return wrapper
+
+
+def _wrap_method(owner: Any, name: str, *, kind: str) -> None:
+    method = getattr(owner, name, None)
+    if method is None or getattr(method, "__dtc_request_phases__", False):
+        return
+    setattr(owner, name, _timed_outermost(method, kind=kind))
+
+
+def install_render_timing() -> None:
+    """Time Django template renders while a request is measured.  Idempotent."""
+
+    from django.template.base import Template
+
+    _wrap_method(Template, "render", kind="render")
+
+
+def install_outside_call_timing() -> None:
+    """Time outbound HTTP calls while a request is measured.  Idempotent."""
+
+    import http.client
+    import urllib.request
+
+    _wrap_method(http.client.HTTPConnection, "getresponse", kind="ext")
+    _wrap_method(urllib.request.OpenerDirector, "open", kind="ext")
+    try:
+        from urllib3.connectionpool import HTTPConnectionPool
+    except Exception:
+        pass
+    else:
+        _wrap_method(HTTPConnectionPool, "urlopen", kind="ext")
+    try:
+        # Optional dependency (the Relay/Slack helpers import it lazily).
+        httpx = importlib.import_module("httpx")
+    except Exception:
+        pass
+    else:
+        _wrap_method(httpx.Client, "send", kind="ext")
+
+
 def _fmt(value: float) -> str:
     return str(int(round(value)))
 
@@ -189,6 +291,8 @@ class RequestPhaseMiddleware:
         self.get_response = get_response
         install_redis_timing()
         install_gc_timing()
+        install_render_timing()
+        install_outside_call_timing()
 
     def __call__(self, request: HttpRequest) -> HttpResponse:
         global _inflight
@@ -224,6 +328,9 @@ class RequestPhaseMiddleware:
             meta[DBP_MS_KEY] = _fmt(phases.dbp_ms)
             meta[CACHE_N_KEY] = str(phases.cache_n)
             meta[CACHE_MS_KEY] = _fmt(phases.cache_ms)
+            meta[RENDER_MS_KEY] = _fmt(phases.render_ms)
+            meta[EXT_N_KEY] = str(phases.ext_n)
+            meta[EXT_MS_KEY] = _fmt(phases.ext_ms)
             meta[GC_MS_KEY] = _fmt(_gc_state["total_ms"] - gc_ms_started)
             meta[GC2_N_KEY] = str(int(_gc_state["full_n"] - gc_full_started))
 

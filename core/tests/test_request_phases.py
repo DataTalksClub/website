@@ -40,6 +40,9 @@ PHASE_FIELDS = (
     "cache_ms",
     "gc_ms",
     "gc2_n",
+    "render_ms",
+    "ext_n",
+    "ext_ms",
 )
 
 
@@ -138,6 +141,111 @@ class RedisTimingTests(SimpleTestCase):
         RequestPhaseMiddleware(view)(request)
         self.assertEqual(request.META[CACHE_N_KEY], "3")
         self.assertGreaterEqual(int(request.META[CACHE_MS_KEY]), 5)
+
+
+class RenderTimingTests(SimpleTestCase):
+    def test_outermost_template_render_is_timed_once(self) -> None:
+        from django.template import Context, Template
+
+        inner = Template("{% for i in items %}{{ i }}{% endfor %}")
+
+        class Slow:
+            def __str__(self) -> str:
+                time.sleep(0.01)
+                # A nested render (as an include does) must not add twice.
+                return inner.render(Context({"items": range(3)}))
+
+        outer = Template("{{ slow }}{{ slow }}")
+        outer.render(Context({"slow": Slow()}))  # outside a request: not measured
+
+        def view(request):  # type: ignore[no-untyped-def]
+            return HttpResponse(outer.render(Context({"slow": Slow()})))
+
+        request = RequestFactory().get("/")
+        started = time.perf_counter()
+        RequestPhaseMiddleware(view)(request)
+        app_ms = (time.perf_counter() - started) * 1000
+        render_ms = int(request.META["dtc.render_ms"])
+        self.assertGreaterEqual(render_ms, 20)
+        self.assertLessEqual(render_ms, app_ms + 1)
+        self.assertEqual(request.META["dtc.ext_n"], "0")
+        self.assertEqual(request.META["dtc.ext_ms"], "0")
+
+    def test_view_without_templates_logs_zero(self) -> None:
+        request = RequestFactory().get("/")
+        RequestPhaseMiddleware(lambda request: HttpResponse("ok"))(request)
+        self.assertEqual(request.META["dtc.render_ms"], "0")
+
+
+class OutsideCallTimingTests(SimpleTestCase):
+    def test_stacked_client_layers_count_one_call(self) -> None:
+        client = SimpleNamespace()
+        low = request_phases._timed_outermost(lambda self: time.sleep(0.005), kind="ext")
+
+        def high_impl(self):  # type: ignore[no-untyped-def]
+            low(self)  # e.g. requests -> urllib3 -> http.client
+            low(self)  # a retry inside the same logical call
+
+        high = request_phases._timed_outermost(high_impl, kind="ext")
+        high(client)  # outside a request: not measured, no error
+
+        def view(request):  # type: ignore[no-untyped-def]
+            high(client)
+            low(client)
+            return HttpResponse("ok")
+
+        request = RequestFactory().get("/")
+        RequestPhaseMiddleware(view)(request)
+        self.assertEqual(request.META["dtc.ext_n"], "2")
+        self.assertGreaterEqual(int(request.META["dtc.ext_ms"]), 14)
+
+    def test_real_clients_are_wrapped_idempotently(self) -> None:
+        import http.client
+        import urllib.request
+
+        from urllib3.connectionpool import HTTPConnectionPool
+
+        request_phases.install_outside_call_timing()
+        request_phases.install_outside_call_timing()
+        for owner, name in (
+            (http.client.HTTPConnection, "getresponse"),
+            (urllib.request.OpenerDirector, "open"),
+            (HTTPConnectionPool, "urlopen"),
+        ):
+            method = getattr(owner, name)
+            self.assertTrue(getattr(method, "__dtc_request_phases__", False))
+            self.assertFalse(getattr(method.__wrapped__, "__dtc_request_phases__", False))
+
+    def test_local_http_call_is_counted_once(self) -> None:
+        import threading
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+
+        import requests
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:  # noqa: N802
+                self.send_response(200)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"ok")
+
+            def log_message(self, *args: object) -> None:
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        url = f"http://127.0.0.1:{server.server_port}/"
+
+        def view(request):  # type: ignore[no-untyped-def]
+            requests.get(url, timeout=5)
+            return HttpResponse("ok")
+
+        request = RequestFactory().get("/")
+        RequestPhaseMiddleware(view)(request)
+        self.assertEqual(request.META["dtc.ext_n"], "1")
 
 
 class AccessFormatTests(SimpleTestCase):
