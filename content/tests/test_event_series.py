@@ -16,11 +16,15 @@ from community_base.events.models import (
     Host,
 )
 from django.contrib import admin
+from django.contrib.auth import get_user_model
 from django.core.management import call_command
-from django.test import TestCase
+from django.db import connection
+from django.test import RequestFactory, TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from PIL import Image
 
+from core.page_cache import lookup_key, reset_page_cache_state
 from events.queries import _cached_published_records
 from events.series_admin_services import (
     attach_event_to_series_admin,
@@ -311,3 +315,40 @@ class EventSeriesPublicAndAdminTests(TestCase):
         payload2 = json.loads(out2.getvalue())
         self.assertEqual(payload2["attached_count"], 6)
         self.assertFalse(payload2["created"])
+
+    @override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
+    def test_series_page_anonymous_page_cache_miss_then_hit_and_invalidation(self) -> None:
+        reset_page_cache_state()
+        self.addCleanup(reset_page_cache_state)
+
+        path = "/events/series/modern-data-engineering"
+        self.assertIsNotNone(lookup_key(RequestFactory().get(path)))
+
+        first = self.client.get(path)
+        self.assertEqual(first.status_code, 200)
+        self.assertNotIn("X-Page-Cache", first.headers)
+
+        with CaptureQueriesContext(connection) as captured:
+            second = self.client.get(path)
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(second.headers.get("X-Page-Cache"), "HIT")
+        self.assertEqual(second.content, first.content)
+        self.assertLessEqual(len(captured), 2)
+
+        # Authenticated requests bypass the shared anonymous page cache.
+        user = get_user_model().objects.create_user(username="series-cache-reader", password=None)
+        self.client.force_login(user)
+        authed = self.client.get(path)
+        self.assertEqual(authed.status_code, 200)
+        self.assertNotIn("X-Page-Cache", authed.headers)
+        self.client.logout()
+
+        # Editing the series invalidates the cached anonymous page on commit.
+        with self.captureOnCommitCallbacks(execute=True):
+            self.series.name = "Modern Data Engineering: Updated Title"
+            self.series.save(update_fields=["name"])
+
+        refreshed = self.client.get(path)
+        self.assertEqual(refreshed.status_code, 200)
+        self.assertNotIn("X-Page-Cache", refreshed.headers)
+        self.assertContains(refreshed, "Modern Data Engineering: Updated Title")

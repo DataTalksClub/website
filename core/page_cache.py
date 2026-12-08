@@ -134,6 +134,7 @@ CACHEABLE_VIEWS = frozenset(
         "content.public_views.collection_hub",
         "content.public_views.events",
         "content.public_views.events_past",
+        "content.public_views.event_series_detail",
         "content.public_views.event_detail",
         "content.public_views.event_detail_without_slug",
         "content.public_views.podcast_hub",
