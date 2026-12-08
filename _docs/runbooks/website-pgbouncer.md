@@ -13,9 +13,9 @@ the new primary, repoint and `RESUME` with no failed request. Reads
 | --- | --- |
 | PgBouncer image | `edoburu/pgbouncer:v1.26.1-p0`, pinned by digest in `deploy/pgbouncer/coolify_service.py` |
 | Config | rendered at start by `deploy/pgbouncer/start.sh` from the Coolify service env (`PGB_*`) into `/tmp/pgb` |
-| Coolify services (project `dtc-prod`, server contabo-a, network `coolify`) | `website-pgbouncer-prod` (prod web replicas + worker, db `website`), `website-pgbouncer-dev` (`i1hqnjp226yezghj85zwaatl`; staging web + worker, db `website_dev`) |
+| Coolify services (project `dtc-prod`, server contabo-a, network `coolify`) | `website-pgbouncer-prod` (`wktcl8offpggqwei2kqpim0i`; prod web replicas + worker, db `website`), `website-pgbouncer-dev` (`i1hqnjp226yezghj85zwaatl`; staging web + worker, db `website_dev`) |
 | Listen | `<service name>:6432` on the `coolify` network only; no published port, Traefik disabled |
-| Limits | 1 CPU, 256 MiB, `max_client_conn` 400, `max_db_connections` 28 (prod; pg-shared has `max_connections=100`) |
+| Limits | 1 CPU, 256 MiB, nofile 4096, `max_client_conn` 400; prod `pool_size` 16 + reserve 4, `max_db_connections` 24 (pg-shared has `max_connections=100`) |
 | Health check | `psql -h /tmp -U pgb_stats pgbouncer -c 'SHOW VERSION'` every 10 s (independent of the upstream, so a PAUSE never marks it unhealthy) |
 | Databases | `<db>`: transaction pool for serving. `<db>_session`: 2-connection session pool used only by deploy migrations. `pgbouncer`: admin console |
 | Console users | `pgb_admin` (PAUSE/RESUME/RELOAD) and `pgb_stats` (SHOW only), unix socket inside the container only (hba `local ... trust`); TCP is refused |
@@ -118,16 +118,31 @@ in a maintenance window.
 
 ## Introducing / removing it (zero downtime)
 
+Pin production first, so that a CI promote cannot overlap a manual deploy
+(`gh variable set PROD_PIN_VERSION --body <served version>`, and delete it
+afterwards). On 2026-12-08 a manual deploy of the web-migrate app overlapped
+a promote. Coolify skipped the promote's deploy for that app, and website-b
+rolled a release whose migration had not run. Its candidate failed readiness
+until the web-migrate app was deployed. Nothing was routed to it.
+
 ```bash
-python3 -m deploy.pgbouncer.coolify_service apply --name website-pgbouncer-prod \
-  --source-app nax9srpks6z7w1jgpebiuwuo                 # creates the service, copies credentials
-# start it in Coolify, wait for healthy, check SHOW POOLS through a test connection
-python3 -m deploy.pgbouncer.coolify_service point --app d18vjytnnuq6xyzi71ulnnhk \
-  --service-host website-pgbouncer-prod                 # sets DATABASE_URL + DATABASE_POOL_MODE
-# deploy that app (health-gated rolling); old containers drain on their direct connections
-# repeat for nax9srpks6z7w1jgpebiuwuo, then the worker service k7iwuoavkuajhiyhrvpgovr2
+TF=<mode-600 Coolify token file>
+python3 -m deploy.pgbouncer.coolify_service --token-file $TF apply --name website-pgbouncer-prod \
+  --source-app nax9srpks6z7w1jgpebiuwuo --pool-size 16 --reserve-pool-size 4 --max-db-connections 24
+# POST /api/v1/services/<uuid>/start, wait for healthy, test one read-only query through it
+python3 -m deploy.pgbouncer.coolify_service --token-file $TF point \
+  --app d18vjytnnuq6xyzi71ulnnhk --service-host website-pgbouncer-prod
+# POST /api/v1/deploy?uuid=d18vjytnnuq6xyzi71ulnnhk (health-gated rolling); old container drains
+# repeat for nax9srpks6z7w1jgpebiuwuo (web-migrate), then the worker service
+# k7iwuoavkuajhiyhrvpgovr2 (point + POST /api/v1/services/<uuid>/restart)
 ```
 
-Run a per-second probe (`/health/ready` plus cache-busted real pages) during
-every step, and watch the access log (VictoriaLogs, all real traffic) for 5xx.
-Roll back with `point ... --direct` plus a rolling deploy of that app.
+Run a per-second probe (`/health/ready`, whose database and migration checks
+use the default alias, plus real pages) during every step. Watch the access
+log (VictoriaLogs, all real traffic) for 5xx. Roll back with
+`point ... --direct` plus a rolling deploy of that app.
+
+Done on 2026-12-08 17:30-17:35 UTC, in the order website-b, website, worker.
+A probe of 3870 requests and 1010 real origin requests in the access log had
+0 failures. pg-shared `website_app` connections fell from 25 to 7. Evidence is
+in the intake `2c77c9e3` notes.
