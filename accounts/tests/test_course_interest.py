@@ -361,7 +361,7 @@ class ConfirmTests(CourseInterestBase):
 class OverlappingSubmissionTests(TransactionTestCase):
     """Two submissions for one address and course at once issue one token and one email.
 
-    Runs in the ``postgres-confirm-regression`` CI job.  The first submission
+    Runs in the deploy gate's ``core-postgres`` job (``ci.core_test_gate``).  The first submission
     pauses while it holds the row (inside ``submit``'s transaction, just as it
     mints the token) until the second has finished or 3 s have passed.  With
     the row unlocked the second one finishes inside that pause: two tokens,

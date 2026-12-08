@@ -92,6 +92,9 @@ CORE_POSTGRES_TEST_MODULES: Final[tuple[str, ...]] = (
     # The Slack rate counter's raw ON CONFLICT upsert and the one-read
     # standing check run on the deployed engine too (intake 1c6399a0).
     "slack_access.tests.test_post_round_trips",
+    # Overlapping course-download Weekly signups race on the row lock: one
+    # confirmation token and email per cooldown (intake ac98c9c5).
+    "accounts.tests.test_course_interest",
 )
 
 #: Fast offline pytest CI/deploy contract modules run in ``deploy-coolify.yml``'s

@@ -162,7 +162,7 @@ BACKEND_PATTERN_EXCEPTIONS: dict[Path, frozenset[str]] = {
     # one confirmation token and email. PostgreSQL locks the row; SQLite
     # serializes the same transaction at database level. The two-thread
     # regression needs real row locks, so it is skipped off PostgreSQL and the
-    # postgres-confirm-regression CI job runs it.
+    # deploy gate's core-postgres job runs it.
     Path("accounts/services/course_interest.py"): frozenset({"select_for_update"}),
     Path("accounts/tests/test_course_interest.py"): frozenset({"connection.vendor"}),
     # Zero-downtime production index builds use CREATE INDEX CONCURRENTLY on
