@@ -255,8 +255,9 @@ class NewsletterReconcileTests(RegistrantMailTestCase):
         ):
             run = reconcile(apply=True)
         self.assertEqual(len(calls), 4)
-        self.assertEqual([c.args[0] for c in sleep.call_args_list][-3:], [2.0, 4.0, 8.0])
+        self.assertEqual([c.args[0] for c in sleep.call_args_list][-3:], [20.0, 40.0, 8.0])
         self.assertEqual(run.counts["halted"], 1)
+        self.assertEqual(run.counts["halt_http_429"], 1)
         self.assertEqual(run.counts["remaining_gaps"], 4)
 
     def test_calls_are_paced(self):

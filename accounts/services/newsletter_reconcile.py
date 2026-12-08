@@ -51,10 +51,14 @@ TIME_BUDGET_SECONDS = 200
 EXPORT_TIMEOUT_SECONDS = 120
 # Relay calls per run are paced: the unpaced 2026-12-08 04:30 run made >1,100
 # calls in ~3 minutes and the edge answered HTTP 403.  Each candidate costs two
-# calls (opt-out read, push), so 0.5 s between calls is ~2 calls/s.
-CALL_INTERVAL_SECONDS = 0.5
+# calls (opt-out read, push).  A run paced at ~2 calls/s still drew a refusal
+# after ~230 checks, so the default is ~1 call/s.
+CALL_INTERVAL_SECONDS = 1.0
 # A retryable failure (429, 5xx, timeout) backs off 2, 4, 8 s before giving up.
 BACKOFF_SECONDS = (2.0, 4.0, 8.0)
+# A 429 is the edge's per-IP budget (Relay docs: wait, then retry): cool down
+# longer before giving up on it.
+RATE_LIMIT_COOLDOWN_SECONDS = (20.0, 40.0)
 # An edge/rate-limit refusal, or this many failed candidates in a row, halts the
 # run: the rest is deferred to a delayed continuation instead of hammering Relay.
 HALT_STATUSES = frozenset({403, 429})
@@ -214,13 +218,16 @@ class _Pacer:
             except Exception as error:
                 status = getattr(error, "status", None)
                 if status in HALT_STATUSES and status != 429:
-                    raise _Halt from error
+                    raise _Halt(status) from error
                 if not getattr(error, "retryable", False):
                     raise
                 if attempt == len(BACKOFF_SECONDS):
                     if status in HALT_STATUSES:
-                        raise _Halt from error
+                        raise _Halt(status) from error
                     raise
+                if status == 429 and attempt < len(RATE_LIMIT_COOLDOWN_SECONDS):
+                    time.sleep(RATE_LIMIT_COOLDOWN_SECONDS[attempt])
+                    continue
                 time.sleep(BACKOFF_SECONDS[attempt])
         raise AssertionError("unreachable")  # pragma: no cover
 
@@ -271,9 +278,10 @@ def reconcile(*, apply: bool | None = None, now=None, time_budget: float = TIME_
                 continue
             try:
                 reason = pacer.call(relay_opt_out_reason, email)
-            except _Halt:
+            except _Halt as halt:
                 halted = True
                 counts["halted"] = 1
+                counts[f"halt_http_{halt.args[0] if halt.args else 'unknown'}"] = 1
                 counts["deferred"] += 1
                 remaining += 1
                 continue

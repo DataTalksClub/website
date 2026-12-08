@@ -38,8 +38,8 @@ service `website-production-worker`, pinned to an image tag: the web
 follower does not update it, so move its image to web's after a release that
 changes job code.
 
-**Pacing and halting.** Relay calls in a reconcile run are paced (~2 calls/s,
-`NEWSLETTER_RECONCILE_CALL_INTERVAL`), retried with 2/4/8 s backoff on 429/5xx
+**Pacing and halting.** Relay calls in a reconcile run are paced (~1 call/s,
+`NEWSLETTER_RECONCILE_CALL_INTERVAL`), retried with 2/4/8 s backoff on 5xx/timeout (a 429 cools down 20 s, 40 s, then 8 s)
 or timeout, and the run halts (counts `halted=1`, rest `deferred`) on an
 edge/Relay 403, a 429 that survives backoff, or 5 consecutive failed
 candidates. The continuation job is delayed 15 min after a halt (30 s
