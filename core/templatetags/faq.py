@@ -184,6 +184,10 @@ class FaqNode(template.Node):
         request = context.get("request")
         if request is not None:
             render_context["request"] = request
+        elif context.get("faq_page_url"):
+            # A fragment rendered without a request (a shared public cache
+            # entry) still names its page in the structured data.
+            render_context["faq_page_url"] = context["faq_page_url"]
         return render_to_string("core/_faq.html", render_context)
 
 

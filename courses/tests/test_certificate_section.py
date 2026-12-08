@@ -17,6 +17,8 @@ from django.test import SimpleTestCase
 TEMPLATES_DIR = Path(__file__).resolve().parents[1] / "templates/courses"
 COHORT_LANDING = TEMPLATES_DIR / "course.html"
 FAMILY_LANDING = TEMPLATES_DIR / "course_family.html"
+# The family landing's public chapters (intake 912defc0).
+FAMILY_PUBLIC_BODY = TEMPLATES_DIR / "_family_public_body.html"
 # The certificate-preview rules ship in the course landing page's feature sheet
 # (intake 1c968197), not an inline <style> partial.
 STYLES = Path(__file__).resolve().parents[2] / "core/static/core/css/course-family.css"
@@ -43,7 +45,9 @@ class CertificateSectionContractTests(SimpleTestCase):
 
         source = FAMILY_LANDING.read_text()
         self.assertIn('{% design_system_css "course-registration" "course-family" %}', source)
-        self.assertIn('{% include "courses/_certificate_preview.html" %}', source)
+        self.assertIn(
+            '{% include "courses/_certificate_preview.html" %}', FAMILY_PUBLIC_BODY.read_text()
+        )
         cohort = COHORT_LANDING.read_text()
         self.assertNotIn('"course-family"', cohort)
         self.assertNotIn("_certificate_preview.html", cohort)

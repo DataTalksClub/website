@@ -361,8 +361,9 @@ class FamilyPageSharedCacheTests(WarmRenderQueryBudgetTests):
         tables = self._tables(queries)
         for table in ("courses_course_family", "courses_course", "courses_project"):
             self.assertNotIn(table, tables, tables)
-        # The viewer's own project submissions are still read per request.
-        self.assertEqual(tables.count("courses_projectsubmission"), 1, tables)
+        # The family page draws no viewer submission state, so its public half
+        # is built for no viewer and reads none (intake 912defc0).
+        self.assertNotIn("courses_projectsubmission", tables, tables)
         # Cross-sell reuses the page's one load of the active campaigns.
         active_campaign_loads = [
             q
