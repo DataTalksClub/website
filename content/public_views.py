@@ -43,7 +43,10 @@ from core.sponsors import public_events_hub_sponsors
 from course_management.observability import record_event
 from courses.models import Cohort, Course, ProjectSubmission, SharedLesson, SharedModule
 from event_registrants.newsletter_contacts import queue_event_newsletter_consent
-from event_registrants.registrant_mail import send_registration_confirmed
+from event_registrants.registrant_mail import (
+    queue_registration_confirmed,
+    send_registration_confirmed,
+)
 from events.cohorts import public_qna_link
 from events.identity import (
     EventIdentityNotFound,
@@ -1451,9 +1454,10 @@ def event_registration_verify(request: HttpRequest) -> HttpResponse:
             registration.save(
                 update_fields=["status", "verified_at", "verification_expires_at", "updated_at"]
             )
-            send_registration_confirmed(registration)
-            # The click confirmed the address, so its consent now counts.
-            queue_event_newsletter_consent(registration)
+            # One durable intent, committed with the seat: the worker queues
+            # the "you're registered" mail and, the click having confirmed the
+            # address, the newsletter consent (a round trip each saved here).
+            queue_registration_confirmed(registration)
     _remember_email_registration(request, registration)
     if registration.status == EventRegistration.Status.CONFIRMED:
         _grant_quick_account(request, registration)
