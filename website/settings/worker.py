@@ -12,7 +12,9 @@ COMMUNITY_BASE = {**COMMUNITY_BASE, "JOBS_BACKEND": "sync"}  # noqa: F405
 # (entrypoint.sh, RELAY_SYNC_SCHEDULES).  Where it does not (production,
 # staging), the worker fires the allowlisted schedules itself
 # (core.worker_schedules).  Other registered schedules stay off until the
-# owner activates them.
+# owner activates them.  The daily operator registration digest is on
+# (intake f47af4b3: it replaces CMP's digest now that registrations happen
+# here).
 RELAY_SYNC_SCHEDULES = os.getenv("RELAY_SYNC_SCHEDULES", "true").strip() != "false"
 WORKER_LOCAL_SCHEDULES = tuple(
     name.strip()
@@ -22,7 +24,8 @@ WORKER_LOCAL_SCHEDULES = tuple(
             "accounts.newsletter-reconcile,"
             "accounts.newsletter-sync-health,"
             "content.social-images-regenerate,"
-            "content.media-variants-pregenerate"
+            "content.media-variants-pregenerate,"
+            "courses.registration-digest"
         ),
     ).split(",")
     if name.strip()

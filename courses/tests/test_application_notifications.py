@@ -3,7 +3,7 @@
 Mirror of CMP intake 4d0452a8: operator recipients, applicant email on
 operator approve/reject (single and bulk admin actions), idempotent per
 decision, pending vs approved confirmation copy, and a loud Relay failure
-path. The operator side is the daily digest in ``test_application_digest``.
+path. The operator side is the daily digest in ``test_registration_digest``.
 """
 
 from typing import cast

@@ -2,7 +2,6 @@ from .homework_solution import HomeworkSolution
 from django.contrib.auth import get_user_model
 
 from . import (  # noqa: F401
-    application_digest,
     cmp_import,
     cohort,
     curriculum,
@@ -12,11 +11,11 @@ from . import (  # noqa: F401
     pending_registration,
     project,
     project_repo_enrichment,
+    registration_digest,
     shared_curriculum,
     testimonial,
     wrapped,
 )
-from .application_digest import ApplicationDigest
 from .certificate import CertificateTemplate
 from .cmp_import import (
     CmpHistoryClaim,
@@ -80,6 +79,7 @@ from .project import (
     criteria_for_project,
 )
 from .project_repo_enrichment import ProjectRepoEnrichment
+from .registration_digest import RegistrationDigest
 from .shared_curriculum import (
     CohortSharedModule,
     CurriculumRouteAlias,
@@ -97,7 +97,6 @@ User = get_user_model()
 __all__ = (
     "WrappedShare",
     "Answer",
-    "ApplicationDigest",
     "AnswerTypes",
     "CertificateTemplate",
     "CmpHistoryClaim",
@@ -140,6 +139,7 @@ __all__ = (
     "Question",
     "QuestionTypes",
     "RegistrationCampaign",
+    "RegistrationDigest",
     "ReviewCriteria",
     "ReviewCriteriaTypes",
     "LearningFlowItem",

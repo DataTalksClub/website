@@ -1,39 +1,29 @@
-"""Operator and applicant notifications for application-style registration.
+"""Applicant decisions and operator recipients for application-style registration.
 
 Applicant side (mirror of CMP intake 4d0452a8, ``application-approved`` /
 ``application-rejected``): an operator approve/reject decision emails the
 applicant once per decision. Repeated decisions do not enqueue again; a
 changed decision is a different purpose/key and sends anew.
 
-Operator side (mirror of CMP's ``registration-digest-operator``, which
-replaced its per-registration ``application-pending-operator`` notice): a
-new application no longer emails the operators. Once per Europe/Berlin day,
-from 09:00 local time, the scheduled ``courses.application-digest`` job sends
-each operator one digest of the applications that arrived since the previous
-digest, grouped by course with counts and one review link per course. An
-empty period sends nothing. One ``ApplicationDigest`` row per day plus
-per-day, per-recipient idempotency keys make re-runs send nothing new.
-
-Operators are ``alexey@datatalks.club`` plus
-``APPLICATION_NOTIFICATION_OPERATORS`` (normalized, deduplicated, default
-always retained); open campaigns never appear in the digest. Transport is
-the durable package mail path (``community_base.mail.send`` → Relay), so
-every send is replay-safe by its idempotency key and Relay failures stay
-loud (``MailError`` / ``MailConflict`` propagate; the ``cb_mail.deliver``
-worker raises on transport failure). No ``fail_silently`` path exists here.
+Operator side: a new application emails the operators nothing. The daily
+``courses.registration-digest`` (``courses.services.registration_digest``,
+mirror of CMP's ``registration-digest-operator``) counts every new
+registration and links each application campaign's review queue. Operators
+are ``alexey@datatalks.club`` plus ``APPLICATION_NOTIFICATION_OPERATORS``
+(normalized, deduplicated, default always retained). Transport is the durable
+package mail path (``community_base.mail.send`` -> Relay), so every send is
+replay-safe by its idempotency key and Relay failures stay loud
+(``MailError`` / ``MailConflict`` propagate; the ``cb_mail.deliver`` worker
+raises on transport failure). No ``fail_silently`` path exists here.
 """
 
 from __future__ import annotations
 
 import logging
-from datetime import timedelta
-from zoneinfo import ZoneInfo
 
 from community_base.mail.service import MailError
 from django.conf import settings
-from django.db import IntegrityError, transaction
-from django.utils import timezone
-from django.utils.dateformat import format as format_date
+from django.db import transaction
 
 from course_management.mail_payloads import (
     registration_confirmation_course_context,
@@ -42,7 +32,6 @@ from course_management.mail_payloads import (
 )
 from course_management.package_mail import (
     PURPOSE_APPLICATION_APPROVED,
-    PURPOSE_APPLICATION_DIGEST_OPERATOR,
     PURPOSE_APPLICATION_REJECTED,
     mail_idempotency_key,
     send_package_mail,
@@ -59,18 +48,6 @@ DEFAULT_OPERATOR_EMAIL = "alexey@datatalks.club"
 OPERATOR_SETTING_NAME = "APPLICATION_NOTIFICATION_OPERATORS"
 
 APPLICATION_CATEGORY = "email_course_updates"
-
-#: The digest goes out once per Europe/Berlin day from 09:00 local time, the
-#: CMP ``registration-digest-operator`` cadence.
-DIGEST_TIMEZONE = ZoneInfo("Europe/Berlin")
-DIGEST_SEND_HOUR = 9
-#: The first digest (no earlier row) looks back one day, like CMP's window.
-DIGEST_FIRST_WINDOW = timedelta(hours=24)
-#: Each window starts this much before the previous one ended, so an
-#: application whose transaction committed just after the previous digest
-#: read the table is still picked up; the previous digest's
-#: ``application_ids`` keep the overlap from repeating anything.
-DIGEST_WINDOW_OVERLAP = timedelta(minutes=30)
 
 
 def normalize_operator_email(value) -> str:
@@ -103,128 +80,6 @@ def application_review_url(campaign) -> str:
     return f"{base}?status=pending"
 
 
-def digest_day(now=None):
-    return timezone.localtime(now or timezone.now(), DIGEST_TIMEZONE).date()
-
-
-def digest_due(now=None) -> bool:
-    """True from 09:00 Berlin until today's digest is recorded (sent or skipped)."""
-
-    from courses.models import ApplicationDigest
-
-    local = timezone.localtime(now or timezone.now(), DIGEST_TIMEZONE)
-    if local.hour < DIGEST_SEND_HOUR:
-        return False
-    return not ApplicationDigest.objects.filter(date=local.date()).exists()
-
-
-def digest_window(now):
-    """``(start, end, already_included_ids)`` for a digest taken at ``now``."""
-
-    from courses.models import ApplicationDigest
-
-    previous = ApplicationDigest.objects.filter(window_end__lte=now).order_by("-window_end").first()
-    if previous is None:
-        return now - DIGEST_FIRST_WINDOW, now, set()
-    start = previous.window_end - DIGEST_WINDOW_OVERLAP
-    return start, now, set(previous.application_ids or [])
-
-
-def collect_new_applications(start, end, exclude_ids=()):
-    """Pending registrations on approval campaigns created in ``[start, end)``.
-
-    An application an operator already decided before the digest runs needs
-    no review and is left out.
-    """
-
-    from courses.models import CourseRegistration
-
-    return list(
-        CourseRegistration.objects.filter(
-            campaign__requires_approval=True,
-            status=CourseRegistration.Status.PENDING,
-            created_at__gte=start,
-            created_at__lt=end,
-        )
-        .exclude(pk__in=list(exclude_ids))
-        .select_related("campaign", "course", "campaign__current_course")
-        .order_by("created_at", "pk")
-    )
-
-
-def _plural(count: int, singular: str, plural: str | None = None) -> str:
-    return f"{count} {singular if count == 1 else (plural or singular + 's')}"
-
-
-def _unconfirmed_label(count: int) -> str:
-    if not count:
-        return ""
-    verb = "has" if count == 1 else "have"
-    return f"{_plural(count, 'applicant')} {verb} not confirmed their email yet"
-
-
-def group_applications(registrations) -> list[dict]:
-    """One group per campaign (one review queue), in first-arrival order.
-
-    The heading is the course title, or the campaign title when the campaign
-    has no course, never both: the old per-application notice repeated it.
-    """
-
-    from courses.models import CourseRegistration
-
-    groups: dict[int, dict] = {}
-    campaigns = {}
-    for registration in registrations:
-        campaign = registration.campaign
-        group = groups.get(campaign.pk)
-        if group is None:
-            course = registration.course or campaign.current_course
-            title = registration_confirmation_course_context(course)["course_title"]
-            group = {
-                "title": title or campaign.title,
-                "review_url": application_review_url(campaign),
-                "new_count": 0,
-                "unconfirmed_count": 0,
-            }
-            groups[campaign.pk] = group
-            campaigns[campaign.pk] = campaign
-        group["new_count"] += 1
-        group["unconfirmed_count"] += int(not registration.email_confirmed)
-    for campaign_pk, group in groups.items():
-        pending_total = CourseRegistration.objects.filter(
-            campaign=campaigns[campaign_pk],
-            status=CourseRegistration.Status.PENDING,
-        ).count()
-        group["pending_total"] = pending_total
-        group["new_label"] = _plural(group["new_count"], "new application")
-        group["pending_label"] = _plural(pending_total, "application")
-        group["unconfirmed_label"] = _unconfirmed_label(group["unconfirmed_count"])
-    return list(groups.values())
-
-
-def _period_label(start, end) -> str:
-    local_start = timezone.localtime(start, DIGEST_TIMEZONE)
-    local_end = timezone.localtime(end, DIGEST_TIMEZONE)
-    return f"{format_date(local_start, 'M j, H:i')} to {format_date(local_end, 'M j, H:i')}"
-
-
-def digest_context(registrations, start, end) -> dict:
-    """The send context shared by every recipient (no applicant personal data)."""
-
-    groups = group_applications(registrations)
-    return {
-        "application_count_label": _plural(len(registrations), "new application"),
-        "period_label": _period_label(start, end),
-        "digest_courses": groups,
-    }
-
-
-def _recipient_user(email: str):
-    from django.contrib.auth import get_user_model
-
-    return get_user_model().objects.filter(email__iexact=email).order_by("pk").first()
-
-
 def recipient_name(user) -> str:
     """The greeting name of an operator's site account; empty when unknown."""
 
@@ -233,88 +88,16 @@ def recipient_name(user) -> str:
     return (user.get_full_name() or user.first_name or "").strip()
 
 
-def digest_idempotency_key(day, recipient: str) -> str:
-    return mail_idempotency_key("application-digest-operator", day.isoformat(), recipient)
+def validate_operator_recipients(recipients) -> None:
+    """Fail a whole operator send before queueing anything.
 
-
-def _validate_recipients(recipients) -> None:
-    # Fail the whole digest before queueing anything: the same recipient
-    # rule ``community_base.mail.send`` enforces, checked up front so one
-    # bad address can neither half-notify nor fail silently.
-    for recipient in recipients:
-        if not recipient or len(recipient) > 254 or "@" not in recipient:
-            raise MailError(f"invalid operator recipient for application digest: {recipient!r}")
-
-
-def send_application_digest(now=None):
-    """Queue today's operator digest of new applications, at most once per day.
-
-    Returns the day's new ``ApplicationDigest`` row, or ``None`` when the day
-    already has one (nothing is queued again). An empty period records
-    ``skipped_empty`` and sends nothing. The row and the durable deliveries
-    commit together, so a failure records nothing and the next run retries.
+    The same recipient rule ``community_base.mail.send`` enforces, checked up
+    front so one bad address can neither half-notify nor fail silently.
     """
 
-    from courses.models import ApplicationDigest
-
-    moment = now or timezone.now()
-    day = digest_day(moment)
-    recipients = operator_recipients()
-    _validate_recipients(recipients)
-    try:
-        with transaction.atomic():
-            if ApplicationDigest.objects.filter(date=day).exists():
-                return None
-            start, end, included = digest_window(moment)
-            registrations = collect_new_applications(start, end, included)
-            groups_context = digest_context(registrations, start, end) if registrations else {}
-            digest = ApplicationDigest.objects.create(
-                date=day,
-                status=(
-                    ApplicationDigest.Status.SENT
-                    if registrations
-                    else ApplicationDigest.Status.SKIPPED_EMPTY
-                ),
-                window_start=start,
-                window_end=end,
-                application_count=len(registrations),
-                course_count=len(groups_context.get("digest_courses", [])),
-                application_ids=[registration.pk for registration in registrations],
-                recipient_count=len(recipients) if registrations else 0,
-            )
-            for recipient in recipients if registrations else []:
-                user = _recipient_user(recipient)
-                send_package_mail(
-                    purpose=PURPOSE_APPLICATION_DIGEST_OPERATOR,
-                    to=recipient,
-                    context={**groups_context, "recipient_name": recipient_name(user)},
-                    idempotency_key=digest_idempotency_key(day, recipient),
-                    # Operational staff mail: no opt-out category, so an
-                    # operator's newsletter preference never hides it.
-                    category="",
-                    user=user,
-                )
-    except IntegrityError:
-        # A concurrent run recorded the day first; it owns the send.
-        return None
-    logger.info(
-        "application digest %s (%s): %d application(s) across %d course(s) to %d recipient(s)",
-        day,
-        digest.status,
-        digest.application_count,
-        digest.course_count,
-        digest.recipient_count,
-    )
-    return digest
-
-
-def send_scheduled_application_digest(now=None):
-    """The scheduled hook: send only once 09:00 Berlin has passed today."""
-
-    moment = now or timezone.now()
-    if not digest_due(moment):
-        return None
-    return send_application_digest(now=moment)
+    for recipient in recipients:
+        if not recipient or len(recipient) > 254 or "@" not in recipient:
+            raise MailError(f"invalid operator recipient: {recipient!r}")
 
 
 def notify_application_approved(registration):

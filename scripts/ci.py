@@ -330,11 +330,12 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     # notice plus approve/reject applicant mail; new integration code.
     "courses/services/application_notifications.py",
     "courses/tests/test_application_notifications.py",
-    # Daily operator application digest (mirror of CMP's registration digest).
-    "courses/application_digest_jobs.py",
-    "courses/models/application_digest.py",
-    "courses/management/commands/send_application_digest.py",
-    "courses/tests/test_application_digest.py",
+    # Daily operator registration digest (mirror of CMP's registration digest).
+    "courses/registration_digest_jobs.py",
+    "courses/models/registration_digest.py",
+    "courses/services/registration_digest.py",
+    "courses/management/commands/send_registration_digest.py",
+    "courses/tests/test_registration_digest.py",
     # Application status visibility (intake 73dffed9): view tests for the
     # pending/approved/rejected/enrolled states; new integration code.
     "courses/tests/test_application_status_visibility.py",

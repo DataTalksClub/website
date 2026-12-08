@@ -408,11 +408,12 @@ LEGACY_COURSES_HOST_ROUTING_ENABLED = env_flag("LEGACY_COURSES_HOST_ROUTING_ENAB
 LEARNER_PROFILE_CONFIRMATION_MAX_AGE_DAYS = int(
     os.environ.get("LEARNER_PROFILE_CONFIRMATION_MAX_AGE_DAYS", "180")
 )
-# Operator recipients for the daily application digest (mirror of CMP's
-# registration digest): once a day the new pending registrations on campaigns
-# with ``requires_approval`` are summarized to these addresses plus the
-# default below via the ``application-digest-operator`` package mail purpose
-# (``courses.application_digest_jobs``). The service
+# Operator recipients for the daily registration digest (mirror of CMP's
+# registration digest): once a day the new registrations on every campaign are
+# counted (confirmed and unconfirmed; application campaigns add their review
+# link) and sent to these addresses plus the default below via the
+# ``registration-digest-operator`` package mail purpose
+# (``courses.registration_digest_jobs``). The service
 # normalizes, deduplicates and always retains the default. Admin-configurable
 # at runtime through the operator settings surface; the environment is the
 # boot-time value.

@@ -203,7 +203,7 @@ Mounted from `courses.urls`.
 | `seed_local_project_review` | `courses` | Seed a synthetic DE Zoomcamp Project 1 scenario and assign peer reviews in local/test SQLite only. |
 | `seed_local_questions` | `courses` | Seed representative homework questions for a local development form. |
 | `seed_local_social_providers` | `accounts` | Seed the local development database with placeholder Google, GitHub and Slack sign-in apps so /accounts/signup/ and /accounts/login/ render their provider buttons. The credentials are inert placeholders, not secrets. |
-| `send_application_digest` | `courses` | Send today's operator digest of new course applications (once per Berlin day). |
+| `send_registration_digest` | `courses` | Send today's operator digest of new course registrations (once per Berlin day). |
 | `send_deadline_reminders` | `courses` | Send deadline reminders through the package mail app. |
 | `set_project_state` | `courses` | Set a project state (collecting_submissions, peer_reviewing, completed, closed). |
 | `shared_curriculum_inventory` | `courses` | Build the per-cohort shared-curriculum rollout inventory for one course family, optionally validating reviewed keep/archive decisions. |
