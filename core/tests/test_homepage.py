@@ -773,6 +773,57 @@ class MemberStoriesCarouselTests(TestCase):
         # scroller already uses, rather than a second bespoke control.
         self.assertIn('data-scroll-target="catalog-scroller"', body)
 
+    def test_story_controls_sit_below_the_cards_end_aligned(self) -> None:
+        """The stories arrows mirror the Free courses footer placement.
+
+        The pair sits in a footer immediately under #stories-scroller,
+        end-aligned, never in the band head beside the heading.
+        """
+
+        body = self.client.get(reverse("home")).content.decode()
+        heading_index = body.index('id="stories-heading"')
+        section = body[heading_index : body.index("</section>", heading_index)]
+
+        scroller_index = section.index('id="stories-scroller"')
+        head = section[:scroller_index]
+        self.assertNotIn('data-scroll-target="stories-scroller"', head)
+        footer_index = section.index("stories-footer")
+        self.assertLess(scroller_index, footer_index)
+        footer = section[footer_index:]
+        self.assertIn('data-scroll-target="stories-scroller"', footer)
+        # End-aligned like the catalogue footer: the footer pushes its
+        # controls to the inline end rather than floating them beside a link.
+        self.assertIn(".stories-footer", body)
+        self.assertIn("justify-content: flex-end", body)
+
+    def test_homepage_stories_widen_without_touching_family_density(self) -> None:
+        """Homepage cards go wide (phone peek, two-up from tablet).
+
+        The widening is scoped to #stories-scroller so the course family
+        page keeps its own one-up/three-up graduate-stories density and its
+        heading-side controls.
+        """
+
+        body = self.client.get(reverse("home")).content.decode()
+        self.assertIn("#stories-scroller", body)
+        self.assertIn("grid-auto-columns: 90%", body)
+        self.assertIn("calc((100% - var(--space-grid)) / 2)", body)
+        self.assertIn("scroller.id === 'stories-scroller'", body)
+
+        family_template = (
+            Path(__file__).resolve().parents[2]
+            / "courses"
+            / "templates"
+            / "courses"
+            / "course_family.html"
+        ).read_text(encoding="utf-8")
+        self.assertIn('id="family-stories-scroller"', family_template)
+        self.assertNotIn("stories-footer", family_template)
+        # The family band keeps its heading-side controls; only the homepage
+        # moves its pair under the cards.
+        family_head = family_template.split('id="family-stories-scroller"')[0]
+        self.assertIn('data-scroll-target="family-stories-scroller"', family_head)
+
     def test_a_story_without_a_photo_falls_back_to_the_initials_disc(self) -> None:
         Testimonial.objects.filter(placement=TestimonialPlacement.HOMEPAGE).delete()
         Testimonial.objects.create(

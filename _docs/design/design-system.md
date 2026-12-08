@@ -1112,11 +1112,15 @@ event's audience Q&A and a homework's questions are not FAQs either.
 - **`.catalog-scroller`** — a scroll-snap column grid that hides its scrollbar and
   stays a carousel at every width. Pair with `.scroller-controls` / `.scroller-button`
   (hidden without JavaScript via `html.js`); keep `tabindex="0"`, `role="group"` and
-  an `aria-label` on the strip. The homepage course controls sit directly below the
-  cards, opposite the catalogue link. Story controls sit beside their section heading.
+  an `aria-label` on the strip. The homepage course and story controls sit directly
+  below the cards in an end-aligned footer (course controls opposite the catalogue
+  link). Course family story controls sit beside their section heading.
   The arrows are soft discs (see Borders, "Carousel arrow").
 - **Carousels** — `.catalog-scroller` and `.stories-scroller` share one base
   (column-flowing grid, scroll-snap, no scrollbar); each sets only its column math.
+  The homepage stories strip widens its own columns via `#stories-scroller`
+  (one generous card with a peek on phones, two-up from tablet); the family
+  strip keeps its one-up/three-up density.
 - **Line clamp** — a summary or card title that stops after a few lines lists its
   selector in the one clamp rule and sets `--clamp-lines` (default 2).
 - **`.doodle`** — a decorative drawing: `display: block; width: 100%`. Pages constrain

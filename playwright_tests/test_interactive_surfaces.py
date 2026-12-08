@@ -290,6 +290,56 @@ def test_homepage_course_controls_page_only_the_course_row(
     expect(previous).to_be_disabled()
 
 
+def test_homepage_story_controls_page_only_the_story_row(
+    page: Page, live_server, homepage_course_catalog: None
+) -> None:
+    page.set_viewport_size({"width": 360, "height": 800})
+    page.goto(live_server.url)
+    page.get_by_role("button", name="Keep analytics off").click()
+    stories = page.get_by_role("group", name="Member stories")
+    row = stories
+    previous = page.get_by_role("button", name="Scroll member stories left")
+    next_button = page.get_by_role("button", name="Scroll member stories right")
+    courses = page.get_by_role("group", name="Course catalogue")
+
+    assert row.evaluate("row => row.nextElementSibling.classList.contains('stories-footer')")
+    row_box = row.bounding_box()
+    button_box = previous.bounding_box()
+    assert row_box and button_box
+    assert button_box["y"] >= row_box["y"] + row_box["height"]
+    # End-aligned under the cards: the pair sits on the row's right half.
+    assert button_box["x"] > row_box["x"] + row_box["width"] / 2
+    # Widened mobile card: almost the full content width, with a peek of next.
+    card_width = stories.locator("figure.card").first.evaluate(
+        "node => node.getBoundingClientRect().width"
+    )
+    row_width = row.evaluate("node => node.clientWidth")
+    assert card_width >= 0.85 * row_width
+    assert card_width < row_width
+    # Quotes, bylines and links survive the widening.
+    expect(stories.locator("blockquote").first).to_be_visible()
+    expect(stories.locator("figcaption").first).to_be_visible()
+    expect(next_button).to_have_attribute("aria-controls", "stories-scroller")
+    expect(previous).to_be_disabled()
+    expect(next_button).to_be_enabled()
+
+    next_button.focus()
+    page.keyboard.press("Enter")
+    expect(previous).to_be_enabled()
+    assert row.evaluate("node => node.scrollLeft") > 0
+    assert courses.evaluate("node => node.scrollLeft") == 0
+
+    row.evaluate("node => { node.scrollLeft = node.scrollWidth; }")
+    expect(next_button).to_be_disabled()
+    expect(next_button).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(next_button).to_be_disabled()
+    previous.click()
+    expect(next_button).to_be_enabled()
+    row.evaluate("node => { node.scrollLeft = 0; }")
+    expect(previous).to_be_disabled()
+
+
 def test_touch_and_reduced_motion_keep_layout_still_but_keyboard_cue_available(
     browser: Browser,
     live_server,

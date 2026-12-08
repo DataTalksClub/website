@@ -93,8 +93,9 @@
          The member-story card itself (.story-transition/.story-quote/
          .story-person/...) is a shared component, drawn once in
          core/css/design-system.css so a course family page's graduate stories
-         render with the exact same card.  Nothing page-specific is left to
-         say about it here. */
+         render with the exact same card.  Only the homepage strip's shape
+         lives here: its footer controls and its two-up column math, scoped
+         to #stories-scroller so the family page keeps its own density. */
 
       /* --- catalogue ---------------------------------------------------- */
 
@@ -188,6 +189,12 @@
         margin-top: var(--space-2);
       }
 
+      .stories-footer {
+        display: flex;
+        justify-content: flex-end;
+        margin-top: var(--space-2);
+      }
+
       .catalog-footer .band-link {
         align-items: center;
         display: inline-flex;
@@ -198,12 +205,27 @@
         margin-inline-start: auto;
       }
 
-      .catalog-footer .scroller-button[aria-disabled="true"] {
+      .catalog-footer .scroller-button[aria-disabled="true"],
+      .stories-footer .scroller-button[aria-disabled="true"] {
         border: var(--border-soft);
         color: var(--muted);
         cursor: default;
         transform: none;
         translate: none;
+      }
+
+      /* Homepage stories read one generous card at a time: almost the full
+         content width on a phone (a sliver of the next card peeks in), two
+         generous cards from the tablet tier up.  Scoped to the homepage id
+         so a course family page keeps its own one-up/three-up density. */
+      #stories-scroller {
+        grid-auto-columns: 90%;
+      }
+
+      @media (min-width: 48rem) {
+        #stories-scroller {
+          grid-auto-columns: calc((100% - var(--space-grid)) / 2);
+        }
       }
 
       /* Both strips are scroll containers, and `overflow-x: auto` clips on both
@@ -882,7 +904,6 @@
               <div>
                 <h2 id="stories-heading">What people say</h2>
               </div>
-              {% include "core/_scroller_controls.html" with target="stories-scroller" subject="member stories" %}
             </div>
             <div
               class="stories-scroller"
@@ -909,6 +930,9 @@
                   </figcaption>
                 </figure>
               {% endfor %}
+            </div>
+            <div class="band-more stories-footer">
+              {% include "core/_scroller_controls.html" with target="stories-scroller" subject="member stories" %}
             </div>
           </div>
         </section>
@@ -1028,7 +1052,7 @@
               return;
             }
             var direction = Number(button.getAttribute('data-scroll'));
-            if (scroller.id === 'catalog-scroller') {
+            if (scroller.id === 'catalog-scroller' || scroller.id === 'stories-scroller') {
               var updateBoundary = function () {
                 var remaining = scroller.scrollWidth - scroller.clientWidth - scroller.scrollLeft;
                 var atBoundary = direction < 0 ? scroller.scrollLeft <= 1 : remaining <= 1;
