@@ -28,7 +28,9 @@ from courses.models.cohort import CourseRegistration, Enrollment, RegistrationCa
 from test_support.course_catalog import make_cohort, make_family
 
 _CSRF_VALUES = re.compile(rb'(?:name="csrfmiddlewaretoken"|id="csrf-token") value="([^"]+)"')
-_TOKEN = re.compile(rb'value="[A-Za-z0-9]{32,}"')
+# CSRF values, plus the timestamp and signature of any django.core.signing
+# token: two renders a second apart sign the same payload differently.
+_TOKEN = re.compile(rb'value="[A-Za-z0-9]{32,}"|:[0-9A-Za-z]{6}:[A-Za-z0-9_-]{43}')
 
 
 def _stored_shared_values() -> list[bytes]:

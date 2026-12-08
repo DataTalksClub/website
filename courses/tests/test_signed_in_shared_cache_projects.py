@@ -25,7 +25,9 @@ from courses.tests.test_site_project_gallery_query_budget import GalleryDatasetT
 from courses.views.project_gallery_groups import site_project_submissions
 
 _CSRF_VALUES = re.compile(rb'(?:name="csrfmiddlewaretoken"|id="csrf-token") value="([^"]+)"')
-_TOKEN = re.compile(rb'value="[A-Za-z0-9]{32,}"')
+# CSRF values, plus the timestamp and signature of any django.core.signing
+# token: two renders a second apart sign the same payload differently.
+_TOKEN = re.compile(rb'value="[A-Za-z0-9]{32,}"|:[0-9A-Za-z]{6}:[A-Za-z0-9_-]{43}')
 
 
 def _stored_shared_values() -> list[bytes]:
