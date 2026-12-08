@@ -2230,7 +2230,10 @@ There is no shared secret. The workflow presents a GitHub Actions OIDC token for
 audience in `settings.CONTENT_SYNC_CI`; production verifies it against GitHub's signing
 keys and accepts only this repository (name and immutable id), this workflow file on
 `refs/heads/main`, and the three triggers above. Only the sources listed in
-`CONTENT_SYNC_CI["sources"]` (today `dtc-content` and `dtc-main-site`, the latter for people profiles; the workflow runs them one after the other as a matrix) can be synced this way. The content
+`CONTENT_SYNC_CI["sources"]` (today `dtc-content`, `dtc-main-site` for people profiles,
+`dtc-faq` and `dtc-podwiki` for the `/wiki/` pages; the workflow runs them one after the other
+as a matrix, the wiki last because its graph and search corpus resolve podcast, book and
+people paths from the other sources' rows) can be synced this way. The content
 repositories have no webhook to production; to re-publish at once after a push, dispatch the
 workflow (`gh workflow run content-sync.yml -R DataTalksClub/website`, add
 `-f force=true` to re-run the parsers at an already synchronised commit). If the web
@@ -2238,7 +2241,7 @@ process restarts mid-sync, the engine's source lock expires after ten minutes an
 scheduled run converges.
 
 The manual commands below remain for the other sources and for break-glass use; they are
-not how `dtc-content` is published.
+not how the CI sources are published.
 
 To bring the served editorial rows up to the source repository by hand, run the sync itself.
 **On production, sync straight from GitHub — no checkout, no `--from-disk`:**

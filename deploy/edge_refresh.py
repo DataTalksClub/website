@@ -61,6 +61,10 @@ PODCAST_PATHS = ("/podcast*",)
 PEOPLE_PATHS = ("/people*",)
 ACADEMY_PATHS = ("/academy/*",)
 FAQ_PATHS = ("/faq/*",)
+WIKI_PATHS = ("/wiki*",)
+#: Old ``datatalks.club/podwiki/...`` addresses redirect to wiki pages or to
+#: the archive copy (content/public_views.py ``podwiki_redirect``).
+PODWIKI_ARCHIVE_PATHS = ("/podwiki*",)
 HTML_DOCUMENT_PATHS: tuple[str, ...] = (
     HOME_PATH,
     *EDITORIAL_PATHS,
@@ -73,7 +77,7 @@ HTML_DOCUMENT_PATHS: tuple[str, ...] = (
     *FAQ_PATHS,
     *PEOPLE_PATHS,
     *PODCAST_PATHS,
-    "/wiki*",
+    *WIKI_PATHS,
 )
 
 #: Path prefixes an invalidation must never touch: hashed release assets and
@@ -314,6 +318,18 @@ _DTC_FAQ_MAP: dict[str, tuple[str, ...]] = {
     "images": FAQ_PATHS,
     "assets": FAQ_PATHS,
 }
+#: dtc-podwiki (DataTalksClub/podwiki): the parser reads only the wiki pages,
+#: the knowledge graph, the search corpus, the declared assets and the archived
+#: course-wiki and skill notes behind the old ``/podwiki/`` addresses.  The graph
+#: also files episodes under wiki topics, which podcast and people pages show.
+_DTC_PODWIKI_MAP: dict[str, tuple[str, ...]] = {
+    "_wiki": WIKI_PATHS,
+    "graph": (*WIKI_PATHS, *PODCAST_PATHS, *PEOPLE_PATHS),
+    "search": WIKI_PATHS,
+    "assets": WIKI_PATHS,
+    "_course_wiki": PODWIKI_ARCHIVE_PATHS,
+    "skills": PODWIKI_ARCHIVE_PATHS,
+}
 #: dtc-main-site (the old datatalksclub.github.io): people profiles show up on
 #: people, podcast, article, book, course and event pages alike, so any
 #: rendered change there refreshes every HTML family.
@@ -321,6 +337,7 @@ _CONTENT_MAPS: dict[str, dict[str, tuple[str, ...]]] = {
     "dtc-content": _DTC_CONTENT_MAP,
     "dtc-faq": _DTC_FAQ_MAP,
     "dtc-main-site": {},
+    "dtc-podwiki": _DTC_PODWIKI_MAP,
 }
 
 
@@ -420,6 +437,7 @@ CONTENT_REPOSITORIES = {
     "dtc-content": "DataTalksClub/content",
     "dtc-faq": "DataTalksClub/faq",
     "dtc-main-site": "DataTalksClub/datatalksclub.github.io",
+    "dtc-podwiki": "DataTalksClub/podwiki",
 }
 
 
