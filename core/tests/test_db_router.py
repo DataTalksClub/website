@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import subprocess
 import sys
 from types import SimpleNamespace
+from typing import Any
 
+from django.db import connections
 from django.http import HttpResponse
 from django.test import RequestFactory, SimpleTestCase, override_settings
 
@@ -17,6 +20,17 @@ from core.db_router import (
     replica_reads,
 )
 from core.tests.test_settings import sealed_deployed_environment
+
+
+def _execute_on_primary(sql: str) -> None:
+    """Run ``sql`` through ``default``'s execute wrappers, as a cursor would."""
+
+    def executor(sql: str, params: Any, many: bool, context: Any) -> None:
+        return None
+
+    for wrapper in reversed(connections["default"].execute_wrappers):
+        executor = functools.partial(wrapper, executor)
+    executor(sql, None, False, {})
 
 
 def _databases_with_replica() -> dict[str, dict[str, str]]:
@@ -57,6 +71,7 @@ class PrimaryReplicaRouterTests(SimpleTestCase):
         def view(_request):
             observed.append(self.router.db_for_read(object))
             observed.append(self.router.db_for_write(object))
+            _execute_on_primary('INSERT INTO "homework_steps_homeworkdraft" VALUES (1)')
             observed.append(self.router.db_for_read(object))
             return HttpResponse("ok")
 
@@ -68,6 +83,53 @@ class PrimaryReplicaRouterTests(SimpleTestCase):
         self.assertEqual(observed, ["replica", "default", "default"])
         self.assertIn(READ_YOUR_OWN_WRITES_COOKIE, response.cookies)
         self.assertEqual(response.cookies[READ_YOUR_OWN_WRITES_COOKIE].value, "1")
+
+    def test_get_or_create_lookup_that_finds_a_row_keeps_replica_and_no_cookie(self) -> None:
+        """``get_or_create`` asks for the write alias for its lookup; no write ran."""
+
+        observed: list[str] = []
+
+        def view(_request):
+            observed.append(self.router.db_for_write(object))
+            _execute_on_primary('SELECT "id" FROM "homework_steps_homeworkdraft" LIMIT 21')
+            _execute_on_primary('SAVEPOINT "s1"')
+            _execute_on_primary('RELEASE SAVEPOINT "s1"')
+            observed.append(self.router.db_for_read(object))
+            return HttpResponse("ok")
+
+        middleware = ReadReplicaMiddleware(view)
+        with override_settings(DATABASES=_databases_with_replica()):
+            response = middleware(self.factory.get("/"))
+
+        self.assertEqual(observed, ["default", "replica"])
+        self.assertNotIn(READ_YOUR_OWN_WRITES_COOKIE, response.cookies)
+
+    def test_any_data_changing_statement_pins_primary(self) -> None:
+        for sql in (
+            'UPDATE "x" SET "a" = 1',
+            '  delete from "x"',
+            'INSERT INTO "x" VALUES (1)',
+            'WITH t AS (DELETE FROM "x" RETURNING 1) SELECT 1',
+        ):
+            with self.subTest(sql=sql):
+                observed: list[str] = []
+
+                def view(_request, sql=sql, observed=observed):
+                    _execute_on_primary(sql)
+                    observed.append(self.router.db_for_read(object))
+                    return HttpResponse("ok")
+
+                with override_settings(DATABASES=_databases_with_replica()):
+                    response = ReadReplicaMiddleware(view)(self.factory.get("/"))
+
+                self.assertEqual(observed, ["default"])
+                self.assertIn(READ_YOUR_OWN_WRITES_COOKIE, response.cookies)
+
+    def test_execute_wrapper_is_removed_after_the_request(self) -> None:
+        before = list(connections["default"].execute_wrappers)
+        with override_settings(DATABASES=_databases_with_replica()):
+            ReadReplicaMiddleware(lambda _request: HttpResponse("ok"))(self.factory.get("/"))
+        self.assertEqual(connections["default"].execute_wrappers, before)
 
     def test_post_routes_to_primary_and_sets_cookie(self) -> None:
         observed: list[str] = []
@@ -134,7 +196,7 @@ class PrimaryReplicaRouterTests(SimpleTestCase):
         observed: list[str] = []
 
         def view(_request):
-            self.router.db_for_write(object)
+            _execute_on_primary('UPDATE "x" SET "a" = 1')
             with replica_reads():
                 observed.append(self.router.db_for_read(object))
             return HttpResponse("ok")

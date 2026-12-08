@@ -10,6 +10,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
+from core import db_router
 from courses.models import Answer, Enrollment, HomeworkState, Submission
 from courses.models.homework_solution import HomeworkSolution
 from courses.tests.homework_view_base import HomeworkDetailViewTestBase, credentials
@@ -80,6 +81,29 @@ class HomeworkStepsTests(HomeworkDetailViewTestBase):
         self.assertNotContains(question, self.question2.text + "</legend>")
         self.assertEqual(Enrollment.objects.count(), 0)
         self.assertEqual(Submission.objects.count(), 0)
+
+    def test_resuming_an_existing_draft_does_not_pin_the_learner_to_the_primary(self):
+        """Only a GET that really writes (seeds the draft) sets the recent-write pin.
+
+        get_or_create asks the router for the write alias for its lookup too;
+        that alone must not move the page's reads or the next GETs off the
+        standby (intake df83d0ef).
+        """
+
+        databases = {**db_router.settings.DATABASES, "replica": {}}
+        with mock.patch.object(db_router.settings, "DATABASES", databases):
+            first = self.client.get(self.homework_url())
+            resumed = self.client.get(self.step_url(f"q-{self.question1.pk}"))
+
+        self.assertEqual(first.status_code, 200)
+        self.assertIn(db_router.READ_YOUR_OWN_WRITES_COOKIE, first.cookies)
+        self.assertEqual(resumed.status_code, 200)
+        self.assertNotIn(db_router.READ_YOUR_OWN_WRITES_COOKIE, resumed.cookies)
+        self.assertTrue(
+            HomeworkDraft.objects.filter(
+                user=self.user, assignment_key=assignment_key(self.homework)
+            ).exists()
+        )
 
     def test_legacy_query_bookmark_redirects_to_canonical_path_and_keeps_cohort_context(self):
         response = self.client.get(
