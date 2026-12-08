@@ -341,6 +341,9 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     # Course registration POST latency (intake 488a5ac3): MX cache/bound and
     # warm member + visitor query budgets; new integration code.
     "courses/tests/test_registration_post_latency.py",
+    # Shared lesson read shape (intake 2a3f03c4): no sibling bodies or module
+    # overviews on the lesson page; new integration code.
+    "courses/tests/test_shared_lesson_query_shape.py",
     # Cohort leaderboard cache-miss build (intake 1c968197): narrow-column
     # build, fixed query count and display-name invalidation; new integration code.
     "courses/tests/test_leaderboard_build_queries.py",
