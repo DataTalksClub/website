@@ -7,7 +7,9 @@ from community_base.jobs.runner import RetryableJobError
 
 from courses.registration_confirmation import (
     CONFIRMATION_SEND_HANDLER,
+    CONFIRMED_FOLLOWUPS_HANDLER,
     run_confirmation_send,
+    run_confirmed_followups,
 )
 from courses.services.registration_contacts import (
     HANDLER,
@@ -73,3 +75,17 @@ def dispatch_confirmation_send(context: JobContext, payload: JobPayload) -> None
         )
         # No provider text, recipient data or configuration in job diagnostics.
         raise RetryableJobError("registration_confirmation_send_failed") from None
+
+
+@register_handler(CONFIRMED_FOLLOWUPS_HANDLER)
+def dispatch_confirmed_followups(context: JobContext, payload: JobPayload) -> None:
+    del context
+    registration_id = payload["registration_id"]
+    if not isinstance(registration_id, int) or isinstance(registration_id, bool):
+        raise ValueError("invalid_registration_id")
+    try:
+        run_confirmed_followups(registration_id)
+    except Exception:
+        logger.error("registration_confirmed_failed", extra={"registration_id": registration_id})
+        # No provider text, recipient data or configuration in job diagnostics.
+        raise RetryableJobError("registration_confirmed_failed") from None

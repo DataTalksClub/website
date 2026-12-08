@@ -82,6 +82,9 @@ TRANSACTIONAL_LOOKBACK = timedelta(minutes=60)
 TRANSACTIONAL_JOB_HANDLERS = (
     "cb_mail.deliver",
     "courses.registration_created",
+    # The confirm click's follow-ups: the newsletter consent and the
+    # contacts push behind it (intake 8fe34533).
+    "courses.registration_confirmed",
     CONSENT_HANDLER,
     OPT_OUT_HANDLER,
     "courses.registration_contacts",

@@ -123,17 +123,84 @@ def resend_allowed(registration, now=None):
     return True, ""
 
 
-@transaction.atomic
 def confirm_registration_by_token(model_class, token, now=None):
     """Confirm a registration by token.
 
     Returns (registration_or_None, outcome) where outcome is one of
     "confirmed", "already_confirmed", "expired", "invalid".
+
+    The confirm link is a ``GET``, so the plain lookup below reads the local
+    standby.  A repeat click on a confirmed address ends there with no
+    round trip to the primary.  A first click writes only what the page and
+    the enrollment depend on (one conditional ``UPDATE`` per row plus one
+    durable follow-up intent, intake 8fe34533); a click the standby cannot
+    settle (unknown token, expired, or a row that changed under it) takes the
+    locked path on the primary, which decides exactly as before.
     """
+
     now = now or timezone.now()
     token = (token or "").strip()
     if not token:
         return None, "invalid"
+    seen = _standby_lookup(model_class, token)
+    if seen is not None:
+        # A confirmed row never goes back to unconfirmed and keeps its token
+        # (resend and fix-email refuse a confirmed registration).
+        if seen.email_confirmed:
+            return seen, "already_confirmed"
+        if not confirmation_token_expired(seen, now=now) and _confirm_seen(
+            model_class, seen, token, now
+        ):
+            return seen, "confirmed"
+    return _confirm_locked(model_class, token, now)
+
+
+def _standby_lookup(model_class, token):
+    """The row as the standby has it (no lock, no transaction)."""
+
+    return (
+        model_class.objects.select_related("campaign")
+        .filter(email_confirmation_token=token)
+        .first()
+    )
+
+
+def _confirm_seen(model_class, registration, token, now):
+    """Flip the row the standby showed; False when the primary disagrees.
+
+    The ``UPDATE`` matches only while the row still carries this token and is
+    unconfirmed, so a concurrent click or a re-issued token updates nothing
+    and the caller falls back to the locked path.  The ``post_save`` that
+    ``save()`` used to send is sent by hand: the public-count mark and the
+    TTL caches keyed on registrations still see the write.
+    """
+
+    from django.db.models.signals import post_save
+
+    with transaction.atomic():
+        updated = model_class.objects.filter(
+            pk=registration.pk,
+            email_confirmation_token=token,
+            email_confirmed=False,
+        ).update(email_confirmed=True, email_confirmation_confirmed_at=now)
+        if not updated:
+            return False
+        registration.email_confirmed = True
+        registration.email_confirmation_confirmed_at = now
+        post_save.send(
+            sender=model_class,
+            instance=registration,
+            created=False,
+            update_fields=frozenset({"email_confirmed", "email_confirmation_confirmed_at"}),
+            raw=False,
+            using="default",
+        )
+        _after_confirm(registration, now)
+    return True
+
+
+@transaction.atomic
+def _confirm_locked(model_class, token, now):
     try:
         # Lock the row without joining the nullable ``course`` relation:
         # PostgreSQL rejects ``SELECT ... FOR UPDATE`` over the outer join
@@ -153,38 +220,112 @@ def confirm_registration_by_token(model_class, token, now=None):
     if confirmation_token_expired(registration, now=now):
         return registration, "expired"
     mark_registration_confirmed(registration, now=now)
+    _after_confirm(registration, now)
+    return registration, "confirmed"
+
+
+def _after_confirm(registration, now):
+    """What must commit with the confirmation; the rest goes to one job.
+
+    One-click suggestions taken on the success page share this address and
+    send no email of their own: this link confirms them too, in the same
+    transaction.  Event seats, the newsletter consent and the contacts push
+    used to run here as well -- a dozen sequential primary statements and two
+    extra after-commit transactions (intake 8fe34533) -- and now run in the
+    ``courses.registration_confirmed`` job, written in this transaction so a
+    crash after commit cannot lose them.
+    """
+
     from courses.services.cross_sell import cascade_confirmation
+
+    cascaded = cascade_confirmation(registration, now=now)
+    if registration.user_id or registration.accepted_newsletter or cascaded:
+        queue_confirmed_followups(registration)
+
+
+# -- confirmation follow-ups (intake 8fe34533) ---------------------------------
+
+CONFIRMED_FOLLOWUPS_HANDLER = "courses.registration_confirmed"
+CONFIRMED_FOLLOWUPS_MAX_ATTEMPTS = 10
+
+
+def queue_confirmed_followups(registration):
+    """One durable intent for the work the confirmation page does not show.
+
+    No extra savepoint around the dispatch: its INSERT already runs in
+    get_or_create's own savepoint (see ``queue_confirmation_send``).  If the
+    intent cannot be written, the follow-ups run after commit in this
+    process, as they did before, so nothing is lost either way.
+    """
+
+    from community_base.jobs import dispatch_after_commit
+
+    try:
+        dispatch_after_commit(
+            CONFIRMED_FOLLOWUPS_HANDLER,
+            f"registration-confirmed:{registration.pk}",
+            {"registration_id": registration.pk},
+            max_attempts=CONFIRMED_FOLLOWUPS_MAX_ATTEMPTS,
+        )
+    except Exception:
+        logger.exception(
+            "registration_confirmed_dispatch_failed",
+            extra={"registration_id": registration.pk},
+        )
+        transaction.on_commit(partial(run_confirmed_followups, registration.pk))
+
+
+def run_confirmed_followups(registration_id):
+    """The job half of a confirm click; safe to run again.
+
+    Seats the confirmed signup (and the one-click registrations this click
+    cascaded, recognised by the same confirmation time) in its cohort's
+    events, confirms the newsletter box ticked on the registration, and
+    queues the contacts push the submit-time push skipped.  Every step is
+    idempotent: the signup-event and contacts jobs are keyed per stage and
+    the newsletter consent is recorded only while the account has none.
+    """
+
+    from courses.models.cohort import CourseRegistration
+    from courses.services.registration_flow import confirm_registration_newsletter
     from event_registrants.signup_events import (
         queue_signup_events,
         queue_signup_events_for_ids,
     )
 
-    cascaded_ids = list(
-        model_class.objects.filter(
-            referred_by=registration,
-            email_normalized=registration.email_normalized,
-            email_confirmed=False,
-        ).values_list("pk", flat=True)
-    )
-    # One-click suggestions taken on the success page share this address
-    # and send no email of their own: this link confirms them too.
-    cascade_confirmation(registration, now=now)
-    # A confirmed signup joins its cohort's kickoff and series events (an
-    # application only once approved -- see ``review_registration``).
-    queue_signup_events(registration, stage="confirmed")
-    queue_signup_events_for_ids(cascaded_ids, stage="confirmed")
-    from courses.services.registration_flow import confirm_registration_newsletter
-
-    # The same click confirms the newsletter box ticked on that registration.
-    confirm_registration_newsletter(registration, now=now)
-    if registration.accepted_newsletter:
-        from courses.services.registration_contacts import queue_registration_contacts
-
-        # The push queued at submit skipped the unconfirmed address.
-        transaction.on_commit(
-            partial(queue_registration_contacts, registration.pk, stage="confirmed")
+    with transaction.atomic():
+        registration = (
+            CourseRegistration.objects.select_related("user").filter(pk=registration_id).first()
         )
-    return registration, "confirmed"
+        if registration is None or not registration.email_confirmed:
+            return "skipped"
+        confirmed_at = registration.email_confirmation_confirmed_at
+        cascaded_ids = []
+        if confirmed_at is not None:
+            cascaded_ids = list(
+                CourseRegistration.objects.filter(
+                    referred_by=registration,
+                    email_normalized=registration.email_normalized,
+                    email_confirmed=True,
+                    email_confirmation_confirmed_at=confirmed_at,
+                ).values_list("pk", flat=True)
+            )
+        # A confirmed signup joins its cohort's kickoff and series events (an
+        # application only once approved -- see ``review_registration``).
+        queue_signup_events(registration, stage="confirmed")
+        queue_signup_events_for_ids(cascaded_ids, stage="confirmed")
+        # The same click confirms the newsletter box ticked on that registration.
+        confirm_registration_newsletter(registration, now=confirmed_at)
+        if registration.accepted_newsletter:
+            from courses.services.registration_contacts import queue_registration_contacts
+
+            # The push queued at submit skipped the unconfirmed address.  After
+            # commit, behind the consent push above, in the order the request
+            # used to run them.
+            transaction.on_commit(
+                partial(queue_registration_contacts, registration.pk, stage="confirmed")
+            )
+    return "done"
 
 
 def user_unconfirmed_registrations(user, course=None):

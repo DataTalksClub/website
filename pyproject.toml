@@ -397,6 +397,7 @@ module = [
     "courses.registration_confirmation",
     "courses.views.registration_confirmation",
     "courses.tests.test_registration_email_confirmation",
+    "courses.tests.test_registration_confirm_latency",
     "courses.services.application_notifications",
     "courses.tests.test_application_notifications",
     "courses.registration_digest_jobs",

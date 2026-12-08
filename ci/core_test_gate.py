@@ -82,6 +82,9 @@ CORE_DJANGO_TEST_MODULES: Final[tuple[str, ...]] = (
 #: (one seat per event, one mail per course registration).
 CORE_POSTGRES_TEST_MODULES: Final[tuple[str, ...]] = (
     "courses.tests.test_registration_email_confirmation",
+    # The confirm link's conditional UPDATE and its locked fallback
+    # (intake 8fe34533).
+    "courses.tests.test_registration_confirm_latency",
     "courses.tests.test_registration_flow",
     "events.tests.test_event_completeness",
     "event_registrants.tests.test_signup_events",
