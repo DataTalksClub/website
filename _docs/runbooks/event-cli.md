@@ -24,6 +24,12 @@ This document answers all 10 open questions in `bots-management/agents/contracts
   dtc whoami                         # verify active token & server health
   dtc logout                         # remove ~/.config/dtc/credentials.json
   ```
+  Device login is the shared `community_base.device_login` loop (DataTalksClub/auth
+  `dtc_device_login`, the same as `asl`, `dataops` and `dapier`): it prints
+  `Confirm this code:` and `Open in a browser:`, retries dropped connections and
+  5xx answers, and fails with the server's concrete reason (for example an
+  approver without event or launch read access). `dtc-cli` declares
+  `community-base` as a dependency and needs Python 3.13.
   Environment overrides: `DTC_URL`, `DTC_TOKEN`, `DTC_PROFILE_PATH`. Existing
   profiles save their own origin. Run `dtc login --url https://datatalks.club`
   to move a profile still pointing at the old host.

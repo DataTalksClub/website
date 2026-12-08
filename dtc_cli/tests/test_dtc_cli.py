@@ -168,12 +168,8 @@ def test_events_export_registrants_csv(tmp_path) -> None:
     assert json.loads(result.output)["exported"] == 1
 
 
-def test_device_login_uses_server_routes() -> None:
-    """The CLI must hit the community_base device routes (slashless, /token to poll)."""
+def _device_transport(seen: list[str], token_responses: list):
     import httpx
-    from dtc_cli.commands import auth
-
-    seen: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(request.url.path)
@@ -189,20 +185,87 @@ def test_device_login_uses_server_routes() -> None:
                 },
             )
         if request.url.path == "/api/auth/device/token":
-            return httpx.Response(200, json={"token": "tok"})
+            item = token_responses.pop(0)
+            if isinstance(item, Exception):
+                raise item
+            return item
         return httpx.Response(404)
 
+    return httpx.MockTransport(handler)
+
+
+def _patched_httpx(transport):
+    import httpx
+    from dtc_cli.commands import auth
+
     real_client = httpx.Client
+    return patch.object(auth.httpx, "Client", lambda **kw: real_client(transport=transport, **kw))
+
+
+def test_device_login_runs_the_shared_community_base_loop() -> None:
+    """dtc login has no loop of its own: it runs community_base.device_login."""
+    import community_base.device_login as shared
+    import dtc_device_login
+    from dtc_cli.commands import auth
+
+    assert auth.device_login is shared.device_login
+    assert auth.DeviceLoginError is dtc_device_login.DeviceLoginError
+
+
+def test_device_login_uses_server_routes_and_retries_network_errors() -> None:
+    """Shared routes (slashless, /token to poll); a dropped connection is retried."""
+    import httpx
+    from dtc_cli.commands import auth
+
+    seen: list[str] = []
+    transport = _device_transport(
+        seen,
+        [httpx.ConnectError("TLS handshake timeout"), httpx.Response(200, json={"token": "tok"})],
+    )
+    with _patched_httpx(transport):
+        token = auth._device_login("https://x", "t")
+    assert token == "tok"
+    assert seen == ["/api/auth/device", "/api/auth/device/token", "/api/auth/device/token"]
+
+
+def test_device_login_denial_shows_the_shared_concrete_error() -> None:
+    import httpx
+
+    seen: list[str] = []
+    denial = httpx.Response(
+        400,
+        json={
+            "error": "access_denied",
+            "error_description": "The approving account cannot get a CLI credential: "
+            "approver needs course launch or event management read access",
+        },
+    )
+    transport = _device_transport(seen, [denial])
+    with _patched_httpx(transport):
+        result = CliRunner().invoke(cli, ["login", "--url", "https://x", "--label", "t"])
+    assert result.exit_code == 1
+    assert "Confirm this code:  ABCD-EFGH" in result.output
+    assert (
+        "Error: The login was denied in the browser. The approving account cannot get a CLI "
+        "credential: approver needs course launch or event management read access."
+    ) in result.output
+
+
+def test_token_stdin_login_skips_the_device_flow() -> None:
+    fake_client = MagicMock()
+    fake_client.get.return_value = {"status": "ok"}
     with (
-        patch.object(auth.time, "sleep", lambda _s: None),
-        patch.object(
-            auth.httpx,
-            "Client",
-            lambda **kw: real_client(transport=httpx.MockTransport(handler), **kw),
-        ),
+        patch("dtc_cli.commands.auth.get_client", return_value=fake_client) as get_client,
+        patch("dtc_cli.commands.auth.write_profile", return_value="/tmp/p.json") as write,
+        patch("dtc_cli.commands.auth._device_login") as device,
     ):
-        assert auth._poll_device_flow("https://x", "t") == "tok"
-    assert seen == ["/api/auth/device", "/api/auth/device/token"]
+        result = CliRunner().invoke(
+            cli, ["login", "--url", "https://x", "--token-stdin"], input="scoped-token\n"
+        )
+    assert result.exit_code == 0, result.output
+    device.assert_not_called()
+    get_client.assert_called_once_with(url="https://x", token="scoped-token")
+    write.assert_called_once_with({"url": "https://x", "token": "scoped-token"})
 
 
 def test_courses_peer_reviews_and_assign_commands() -> None:

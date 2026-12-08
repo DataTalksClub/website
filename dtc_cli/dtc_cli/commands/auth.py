@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import socket
 import sys
-import time
 from typing import Any
 
 import click
 import httpx
+from community_base.device_login import DeviceLoginError, device_login
 
-from dtc_cli.client import APIError, get_client
+from dtc_cli.client import get_client
 from dtc_cli.config import (
     DEFAULT_URL,
     ConfigError,
@@ -23,36 +23,19 @@ from dtc_cli.config import (
 from dtc_cli.output import emit
 
 
-def _poll_device_flow(base_url: str, label: str) -> str:
-    with httpx.Client(base_url=base_url, timeout=30.0, follow_redirects=False) as http:
-        start_resp = http.post("/api/auth/device", json={"label": label})
-        if start_resp.status_code >= 400:
-            raise APIError(f"Device login start failed (HTTP {start_resp.status_code}).")
-        start = start_resp.json()
-        device_code = start["device_code"]
-        user_code = start["user_code"]
-        verification_uri = start.get("verification_uri_complete") or start.get("verification_uri")
-        interval = max(1, int(start.get("interval") or 5))
-        expires_in = max(60, int(start.get("expires_in") or 600))
-
-        click.echo(f"Open: {verification_uri}", err=True)
-        click.echo(f"Code: {user_code}", err=True)
-
-        deadline = time.monotonic() + expires_in
-        while time.monotonic() < deadline:
-            time.sleep(interval)
-            poll_resp = http.post("/api/auth/device/token", json={"device_code": device_code})
-            data = poll_resp.json()
-            if poll_resp.status_code == 200 and data.get("token"):
-                return str(data["token"])
-            error = data.get("error")
-            if error == "authorization_pending":
-                continue
-            if error == "slow_down":
-                interval += 5
-                continue
-            raise APIError(f"Device login failed: {error or poll_resp.status_code}")
-        raise APIError("Device login timed out waiting for approval.")
+def _device_login(base_url: str, label: str) -> str:
+    """Run the shared community-base device login (same loop as DataOps/Dapier)."""
+    with httpx.Client(timeout=30.0, follow_redirects=False) as http:
+        try:
+            credential = device_login(
+                base_url,
+                label=label,
+                printer=lambda line: click.echo(line, err=True),
+                client=http,
+            )
+        except DeviceLoginError as exc:
+            raise click.ClickException(str(exc)) from exc
+    return str(credential["token"])
 
 
 @click.command("login")
@@ -72,7 +55,7 @@ def login_cmd(url: str | None, token_stdin: bool, label: str | None) -> None:
             raise click.ClickException("No token received on stdin.")
     else:
         device_label = label or f"dtc CLI ({socket.gethostname()})"
-        token = _poll_device_flow(base_url, device_label)
+        token = _device_login(base_url, device_label)
 
     # Verify token against /api/v1/admin/health
     health = get_client(url=base_url, token=token).get("/api/v1/admin/health")

@@ -285,13 +285,14 @@ wheels = [
 
 [[package]]
 name = "community-base"
-version = "0.5.44"
-source = { git = "https://github.com/DataTalksClub/community-base?rev=v0.5.44#fc5ff27971bc55b03e622abeba273b3377f5a9dc" }
+version = "0.5.45"
+source = { git = "https://github.com/DataTalksClub/community-base?rev=v0.5.45#1985049e96f91d3d9f3351d94e043f705eb156ff" }
 dependencies = [
     { name = "apispec" },
     { name = "cryptography" },
     { name = "django" },
     { name = "django-allauth" },
+    { name = "dtc-shared-auth" },
     { name = "markdown" },
     { name = "nh3" },
     { name = "pyjwt" },
@@ -448,6 +449,11 @@ wheels = [
 ]
 
 [[package]]
+name = "dtc-shared-auth"
+version = "0.2.0"
+source = { git = "https://github.com/DataTalksClub/auth?rev=06bee94a266aa4df87ae2f6df6a9fac6108d7859#06bee94a266aa4df87ae2f6df6a9fac6108d7859" }
+
+[[package]]
 name = "dtc-website"
 version = "0.1.0"
 source = { virtual = "." }
@@ -495,7 +501,7 @@ requires-dist = [
     { name = "argon2-cffi", specifier = ">=23.1,<26" },
     { name = "bleach", specifier = ">=6.2,<7" },
     { name = "boto3", specifier = ">=1.43.33,<2" },
-    { name = "community-base", git = "https://github.com/DataTalksClub/community-base?rev=v0.5.44" },
+    { name = "community-base", git = "https://github.com/DataTalksClub/community-base?rev=v0.5.45" },
     { name = "cryptography", specifier = ">=50,<51" },
     { name = "dj-database-url", specifier = ">=3.0,<4" },
     { name = "django", specifier = ">=6.0,<6.1" },
