@@ -459,3 +459,15 @@ class WorkflowContractTests(TestCase):
         marker = ci_trigger.INTERRUPTED_ERROR.split(" ", 1)[0]
         self.assertIn(f'startswith("{marker}")', text)
         self.assertIn("request_sync", text)
+
+    def test_workflow_syncs_every_allowed_source_with_the_wiki_last(self):
+        # A source production allows but the matrix omits is never published
+        # (intake fbbab7f6: dtc-podwiki).  The wiki's graph and search corpus
+        # resolve podcast, book and people paths from the other sources' rows.
+        workflow = yaml.safe_load((ROOT / CONFIG["workflow_path"]).read_text(encoding="utf-8"))
+        sync = workflow["jobs"]["sync"]
+        matrix = [entry["source"] for entry in sync["strategy"]["matrix"]["include"]]
+
+        self.assertEqual(matrix, list(CONFIG["sources"]))
+        self.assertEqual(matrix[-1], "dtc-podwiki")
+        self.assertEqual(sync["strategy"]["max-parallel"], 1)
