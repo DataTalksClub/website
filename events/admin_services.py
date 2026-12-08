@@ -338,6 +338,10 @@ def _enroll_series_registrants_without_outer_join_lock(event: Event) -> Any:
     )
     if series_id is None:
         return _package_registration.SeriesEnrollmentSummary(0, 0, 0, 0, 1)
+    from community_base.events.models import SeriesRegistration
+
+    if not SeriesRegistration.objects.filter(series_id=series_id, status="active").exists():
+        return _package_registration.SeriesEnrollmentSummary(0, 0, 0, 0, 1)
     return _package_registration.enroll_series_registrants_in_event(event)
 
 

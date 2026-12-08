@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 
 from community_base.events.models import VISIBILITY_PUBLIC, Event, EventSeries
-from community_base.events.services import attach_event_to_series
 from django.core.management.base import BaseCommand
 from django.db import transaction
 
@@ -59,10 +58,10 @@ class Command(BaseCommand):
                 if event is None:
                     missing.append({"position": position, "public_id": public_id, "slug": slug})
                     continue
-                attach_event_to_series(event, series)
-                if event.series_position != position:
+                if event.event_series_id != series.pk or event.series_position != position:
+                    event.event_series = series
                     event.series_position = position
-                    event.save(update_fields=["series_position", "updated_at"])
+                    event.save(update_fields=["event_series", "series_position", "updated_at"])
                 attached.append(
                     {
                         "position": position,
