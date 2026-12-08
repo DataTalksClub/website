@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from playwright.sync_api import Browser, Page
+from playwright.sync_api import Browser, Page, expect
 
 pytestmark = [pytest.mark.core]
 SCREENSHOTS = Path(".tmp/screenshots/card-interactions")
@@ -239,6 +239,55 @@ def test_homepage_cards_keep_the_viewport_aligned_and_use_the_static_cue(
         assert state["cueOpacity"] == "1"
         assert state["cueTranslate"] == "none"
         context.close()
+
+
+def test_homepage_course_controls_page_only_the_course_row(
+    page: Page, live_server, homepage_course_catalog: None
+) -> None:
+    page.set_viewport_size({"width": 360, "height": 800})
+    page.goto(live_server.url)
+    page.get_by_role("button", name="Keep analytics off").click()
+    courses = page.locator("#courses")
+    spotlight = courses.locator("[data-featured-course]")
+    row = courses.get_by_role("group", name="Course catalogue")
+    previous = courses.get_by_role("button", name="Scroll catalogue left")
+    next_button = courses.get_by_role("button", name="Scroll catalogue right")
+    catalogue_link = courses.get_by_role("link", name="see all courses")
+    stories = page.get_by_role("group", name="Member stories")
+
+    assert row.evaluate("row => row.nextElementSibling.classList.contains('catalog-footer')")
+    row_box = row.bounding_box()
+    button_box = previous.bounding_box()
+    link_box = catalogue_link.bounding_box()
+    assert row_box and button_box and link_box
+    assert button_box["y"] >= row_box["y"] + row_box["height"]
+    assert link_box["x"] < button_box["x"]
+    expect(spotlight.get_by_role("link", name="View the syllabus")).to_have_attribute(
+        "href", "/courses/ai-dev-tools-zoomcamp/2026"
+    )
+    expect(row.get_by_role("link", name="View course")).to_have_count(5)
+    expect(row.locator('a[href="/courses/de-zoomcamp"]')).to_have_text("View course")
+    expect(next_button).to_have_attribute("aria-controls", "catalog-scroller")
+    expect(previous).to_be_disabled()
+    expect(next_button).to_be_enabled()
+
+    next_button.focus()
+    spotlight_x = spotlight.evaluate("node => node.getBoundingClientRect().x")
+    page.keyboard.press("Enter")
+    expect(previous).to_be_enabled()
+    assert row.evaluate("node => node.scrollLeft") > 0
+    assert spotlight.evaluate("node => node.getBoundingClientRect().x") == spotlight_x
+    assert stories.evaluate("node => node.scrollLeft") == 0
+
+    row.evaluate("node => { node.scrollLeft = node.scrollWidth; }")
+    expect(next_button).to_be_disabled()
+    expect(next_button).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(next_button).to_be_disabled()
+    previous.click()
+    expect(next_button).to_be_enabled()
+    row.evaluate("node => { node.scrollLeft = 0; }")
+    expect(previous).to_be_disabled()
 
 
 def test_touch_and_reduced_motion_keep_layout_still_but_keyboard_cue_available(

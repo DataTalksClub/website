@@ -183,6 +183,29 @@
         margin-top: var(--space-5);
       }
 
+      .catalog-footer {
+        align-items: center;
+        margin-top: var(--space-2);
+      }
+
+      .catalog-footer .band-link {
+        align-items: center;
+        display: inline-flex;
+        min-height: 2.75rem;
+      }
+
+      .catalog-footer .scroller-controls {
+        margin-inline-start: auto;
+      }
+
+      .catalog-footer .scroller-button[aria-disabled="true"] {
+        border: var(--border-soft);
+        color: var(--muted);
+        cursor: default;
+        transform: none;
+        translate: none;
+      }
+
       /* Both strips are scroll containers, and `overflow-x: auto` clips on both
          axes -- a neighbouring `overflow-y: visible` computes to `auto` -- so a
          card that moves left has nowhere to go.  The shared primitive already
@@ -662,9 +685,6 @@
             <div>
               <h2 id="courses-heading">Free courses</h2>
             </div>
-            {% if catalog_courses %}
-            {% include "core/_scroller_controls.html" with target="catalog-scroller" subject="catalogue" label="Course catalogue controls" %}
-            {% endif %}
           </div>
           {% if featured_catalog_entry %}
           {% if featured_build_items %}
@@ -763,9 +783,10 @@
               </article>
             {% endfor %}
           </div>
-          <p class="band-more">
+          <div class="band-more catalog-footer">
             <a class="band-link" href="{% url 'course_list' %}">see all courses →</a>
-          </p>
+            {% include "core/_scroller_controls.html" with target="catalog-scroller" subject="catalogue" %}
+          </div>
           {% elif not featured_catalog_entry %}
             {% comment %}
               The courses index's empty state in this band's own words, so a database
@@ -1006,12 +1027,27 @@
             if (!scroller) {
               return;
             }
+            var direction = Number(button.getAttribute('data-scroll'));
+            if (scroller.id === 'catalog-scroller') {
+              var updateBoundary = function () {
+                var remaining = scroller.scrollWidth - scroller.clientWidth - scroller.scrollLeft;
+                var atBoundary = direction < 0 ? scroller.scrollLeft <= 1 : remaining <= 1;
+                button.setAttribute('aria-disabled', String(atBoundary));
+              };
+              scroller.addEventListener('scroll', updateBoundary, { passive: true });
+              window.addEventListener('resize', updateBoundary);
+              updateBoundary();
+            }
             button.addEventListener('click', function () {
+              if (button.getAttribute('aria-disabled') === 'true') {
+                return;
+              }
               var card = scroller.firstElementChild;
-              var step = card ? card.getBoundingClientRect().width + 20 : 320;
+              var gap = parseFloat(window.getComputedStyle(scroller).columnGap);
+              var step = card ? card.getBoundingClientRect().width + gap : scroller.clientWidth;
               var calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
               scroller.scrollBy({
-                left: step * Number(button.getAttribute('data-scroll')),
+                left: step * direction,
                 behavior: calm ? 'auto' : 'smooth',
               });
             });

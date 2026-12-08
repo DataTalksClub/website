@@ -1112,9 +1112,9 @@ event's audience Q&A and a homework's questions are not FAQs either.
 - **`.catalog-scroller`** — a scroll-snap column grid that hides its scrollbar and
   stays a carousel at every width. Pair with `.scroller-controls` / `.scroller-button`
   (hidden without JavaScript via `html.js`); keep `tabindex="0"`, `role="group"` and
-  an `aria-label` on the strip. The controls always sit in the `.band-head`, at the
-  top right beside the heading (home courses, home stories, course stories), never
-  under the cards. The arrows are soft discs (see Borders, "Carousel arrow").
+  an `aria-label` on the strip. The homepage course controls sit directly below the
+  cards, opposite the catalogue link. Story controls sit beside their section heading.
+  The arrows are soft discs (see Borders, "Carousel arrow").
 - **Carousels** — `.catalog-scroller` and `.stories-scroller` share one base
   (column-flowing grid, scroll-snap, no scrollbar); each sets only its column math.
 - **Line clamp** — a summary or card title that stops after a few lines lists its

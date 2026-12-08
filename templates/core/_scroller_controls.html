@@ -1,5 +1,5 @@
 {% comment %}
-  The previous/next arrow pair under a horizontal scroller. Pass `target` (the
+  The previous/next arrow pair for a horizontal scroller. Pass `target` (the
   scroller's id, read by the scroll script through data-scroll-target),
   `subject` (what the arrows scroll, for their labels: "Scroll <subject> left")
   and, optionally, `label` for the group.
@@ -15,6 +15,7 @@
     type="button"
     data-scroll="-1"
     data-scroll-target="{{ target }}"
+    aria-controls="{{ target }}"
     aria-label="Scroll {{ subject }} left"
   >
     <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
@@ -26,6 +27,7 @@
     type="button"
     data-scroll="1"
     data-scroll-target="{{ target }}"
+    aria-controls="{{ target }}"
     aria-label="Scroll {{ subject }} right"
   >
     <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">

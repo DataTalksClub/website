@@ -2638,8 +2638,7 @@ html.js .scroller-controls {
    reads as unfinished next to the page's heavier strokes.  The arrows page
    through soft cards, so they wear the cards' edge, not the 2px ink of a
    call to action (owner feedback 2026-11-26), and hover the way a soft
-   card does: the edge tints to --indigo-soft.  Every carousel puts them at
-   the top right of its band head, beside the heading. */
+   card does: the edge tints to --indigo-soft. */
 .scroller-button {
   align-items: center;
   background: var(--card);
