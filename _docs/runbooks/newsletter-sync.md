@@ -38,6 +38,16 @@ service `website-production-worker`, pinned to an image tag: the web
 follower does not update it, so move its image to web's after a release that
 changes job code.
 
+**Pacing and halting.** Relay calls in a reconcile run are paced (~2 calls/s,
+`NEWSLETTER_RECONCILE_CALL_INTERVAL`), retried with 2/4/8 s backoff on 429/5xx
+or timeout, and the run halts (counts `halted=1`, rest `deferred`) on an
+edge/Relay 403, a 429 that survives backoff, or 5 consecutive failed
+candidates. The continuation job is delayed 15 min after a halt (30 s
+otherwise; up to 80 parts). Pushed addresses are on the list by the next run,
+so the list itself is the checkpoint. The first unpaced run (2026-12-08 04:30
+UTC, >1,100 calls in ~3 min) drew an edge HTTP 403; do not add network or
+CloudFront exceptions for it.
+
 **Opt-outs are never overridden.** Before every push the site reads
 `GET /api/contacts/preferences` as `dtc-newsletter` and skips the address on a
 global unsubscribe, audience unsubscribe, client unsubscribe, hard bounce or
