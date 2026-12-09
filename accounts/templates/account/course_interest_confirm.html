@@ -89,7 +89,7 @@
       released here, on whichever device opened the link (intake 223bd9d8).
     {% endcomment %}
     <div class="entrance-actions">
-      <a class="cta cta-primary interactive-lift" href="{{ download_url }}" download>Download the PDF</a>
+      <a class="cta cta-primary interactive-lift" href="{{ download_url }}"{% if not custom_resource_target %} download{% endif %}>{% if custom_resource_target %}Get the resource{% else %}Download the PDF{% endif %}</a>
     </div>
   {% elif state != "confirmed" or not course_slug %}
     <div class="entrance-actions">

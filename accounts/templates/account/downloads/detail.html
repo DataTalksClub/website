@@ -4,16 +4,12 @@
   /resources/<slug>: one resource, the same single column for every resource
   at every width (_docs/design/specs/downloads-catalog.md).  The page's one
   primary action is "Send confirmation email", the form's submit: the file
-  comes from the emailed link.  Everything it says comes from the resource's
-  synced content record: the website-only page_lead (else the printed lead),
-  the optional "What's inside" lines and the crop of the real worksheet (a static asset drawn from
-  the PDF; none is shown when there is no crop).
+  comes from the emailed link. The page uses site-managed metadata with
+  defaults from the synced worksheet, plus an optional preview image.
 
-  The contact fields are the course registration form's own
-  (courses/_registration_field.html) when the resource's course has an
-  eligible next cohort, else the email only.  The cohort box is ticked by
-  default and only drawn with an offer; the newsletter box is never ticked by
-  the server.
+  All forms use the course registration contact fields. The cohort offer is
+  selected by default when available. The required newsletter box starts
+  unchecked.
 
   No CSRF token on purpose, like the course page's registration form: this
   render stays cacheable, and the submit only stores pending rows and emails
@@ -39,9 +35,7 @@
 {% endblock %}
 
 {% block page_styles %}
-  {% if offer %}
-    {% include "forms/_country_combobox_styles.html" %}
-  {% endif %}
+  {% include "forms/_country_combobox_styles.html" %}
 {% endblock %}
 
 {% block page_header %}
@@ -49,13 +43,13 @@
     {% url 'resources' as resources_url %}
     {% breadcrumbs "Resources" resources_url resource.category_label resources_url|add:"#"|add:resource.category_anchor %}
     <h1 class="page-title">{{ resource.title }}</h1>
-    <p class="resource-lede">{{ resource.page_lead }}</p>
+    {% if resource.page_lead %}<p class="resource-lede">{{ resource.page_lead }}</p>{% endif %}
   </div>
 {% endblock %}
 
 {% block page_content %}
   <div class="resource-column resource-body">
-    {% if resource.inside or resource.sample %}
+    {% if resource.inside or resource.preview_image or resource.sample %}
       <section class="resource-inside" aria-labelledby="inside-heading">
         <h2 id="inside-heading">What's inside</h2>
         {% if resource.inside %}
@@ -67,13 +61,17 @@
             </ul>
           </div>
         {% endif %}
-        {% if resource.sample %}
+        {% if resource.preview_image %}
+          <figure class="resource-sample">
+            <img src="{{ resource.preview_image }}" alt="{{ resource.preview_alt }}" loading="lazy" decoding="async">
+          </figure>
+        {% elif resource.sample %}
           <figure class="resource-sample">
             <img
               src="{% static resource.sample.path %}"
               width="{{ resource.sample.width }}"
               height="{{ resource.sample.height }}"
-              alt="A detail of the {{ resource.title }}: a module and its first readiness check"
+              alt="{{ resource.preview_alt }}"
               loading="lazy"
               decoding="async"
             >
@@ -84,7 +82,7 @@
     {% endif %}
 
     <section class="resource-get" aria-labelledby="get-heading">
-      <h2 id="get-heading">Get the PDF</h2>
+      <h2 id="get-heading">{% if resource.has_custom_target %}Get the resource{% else %}Get the PDF{% endif %}</h2>
       <form method="post" action="{{ resource.path }}" class="registration-form resource-form" novalidate>
         {% if form_error %}
           <p class="a11y-error" role="alert">
@@ -109,7 +107,7 @@
           {% include "courses/_registration_consent.html" with field=form.newsletter %}
         </div>
         <button class="cta cta-primary resource-submit interactive-lift" type="submit">Send confirmation email</button>
-        <p class="registration-fineprint">Confirm your email to get the PDF.</p>
+        <p class="registration-fineprint">Confirm your email to {% if resource.has_custom_target %}open the resource{% else %}get the PDF{% endif %}.</p>
       </form>
     </section>
   </div>
@@ -117,7 +115,5 @@
 
 {% block page_scripts %}
   {{ block.super }}
-  {% if offer %}
-    {% include "courses/_registration_scripts.html" %}
-  {% endif %}
+  {% include "courses/_registration_scripts.html" %}
 {% endblock %}

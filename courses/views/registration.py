@@ -404,9 +404,9 @@ def registration_pending_confirm_view(request: HttpRequest, token: str) -> HttpR
                 {**context, "outcome": "expired"},
                 status=410,
             )
-        download_url = _pending_download_url(pending)
-        if download_url:
-            context.update(campaign=pending.campaign, download_url=download_url)
+        download_context = _pending_download_context(pending)
+        if download_context:
+            context.update(campaign=pending.campaign, **download_context)
             return render(
                 request,
                 "courses/registration_pending_confirm.html",
@@ -453,11 +453,13 @@ def registration_pending_confirm_view(request: HttpRequest, token: str) -> HttpR
         login(request, completion.user, backend="accounts.backends.DurableAccountBackend")
     set_flash(request, campaign, FLASH_CONFIRMED)
     remember_completed(request, campaign, completion.registration)
-    download_url = _pending_download_url(pending)
-    if download_url:
-        context["download_url"] = download_url
+    download_context = _pending_download_context(pending)
+    if download_context:
+        context.update(download_context)
         return render(
-            request, "courses/registration_pending_confirm.html", {**context, "outcome": "confirmed"}
+            request,
+            "courses/registration_pending_confirm.html",
+            {**context, "outcome": "confirmed"},
         )
     return redirect(f"{page_path}#register")
 
@@ -466,8 +468,12 @@ def _pending_download_slug(pending) -> str:
     return str((pending.payload or {}).get(flow.DOWNLOAD_PAYLOAD_KEY) or "")
 
 
-def _pending_download_url(pending) -> str:
+def _pending_download_context(pending) -> dict[str, str | bool]:
     from accounts.services import downloads_catalog
+    from content.resource_page_settings import download_target
 
     slug = _pending_download_slug(pending)
-    return downloads_catalog.file_url_for_proven_email(slug, pending.email_normalized)
+    url = downloads_catalog.file_url_for_proven_email(slug, pending.email_normalized)
+    if not url:
+        return {}
+    return {"download_url": url, "custom_resource_target": bool(download_target(slug))}

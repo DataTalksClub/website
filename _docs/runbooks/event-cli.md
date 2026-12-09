@@ -446,3 +446,25 @@ dtc courses project-update <family-slug> <cohort> <project-slug> \
 and `courses.project.{read,update}` (Django `courses.view_course`/`change_course`,
 `view_project`/`change_project`); device login grants them to an approver holding
 those permissions.
+## Resource landing pages and delivery
+
+Install or refresh the CLI from the website repository, then use a device credential
+with resource read and update access.
+
+```bash
+uv tool install --reinstall "git+https://github.com/DataTalksClub/website#subdirectory=dtc_cli"
+dtc resources list
+dtc resources show data-engineering-roadmap-tracker
+dtc resources update data-engineering-roadmap-tracker \
+  --description "Check the skills you have and decide what to learn next." \
+  --inside "Practice using NYC taxi data." \
+  --target-url "https://example.org/tracker.pdf" --dry-run
+```
+
+Omit `--dry-run` to apply the edit. Pass `--from-json settings.json` or pipe JSON
+into `--from-json -` to edit several fields. Use `null` to restore a field's
+source default. Give `--course-slug ""` to remove the optional course offer,
+or `--target-url ""` to use the site's printable PDF. A custom destination can be a
+website path beginning with `/` or an HTTP(S) URL. The delivery link still
+requires a confirmed address. The CLI writes website settings independently
+of the printable content, so they persist when the worksheet is synced.

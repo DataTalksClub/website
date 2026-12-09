@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from accounts.capabilities import OAUTH_PROVIDER_CAPABILITIES
+from content.resource_capabilities import RESOURCE_CAPABILITIES
 from core.audit_queries import (
     AUDIT_EXPORT_MAX_ROWS,
     audit_field_policy,
@@ -189,6 +190,7 @@ CAPABILITY_REGISTRY = CapabilityRegistry(
         *COURSE_SPONSOR_CAPABILITIES,
         *CERTIFICATE_TEMPLATE_CAPABILITIES,
         *COURSE_CATALOG_CAPABILITIES,
+        *RESOURCE_CAPABILITIES,
         *CERTIFICATE_GENERATION_CAPABILITIES,
         STUDIO_HOME,
         STUDIO_AUDIT,

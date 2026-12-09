@@ -143,13 +143,26 @@ def resolve_download(download_slug: str) -> CourseDownload | None:
 def downloads_for_course(course_slug: str, course_title: str) -> tuple[CourseDownload, ...]:
     """Every published worksheet naming this (visible) family, in slug order."""
 
-    from content import catalogue
+    from content import catalogue, resource_page_settings
 
+    records = sorted(catalogue.download_worksheets(), key=lambda record: str(record.get("slug")))
+    if getattr(settings, "DOWNLOADS_CATALOG_ENABLED", False):
+        overrides = resource_page_settings.resource_overrides()
+        projected = []
+        for record in records:
+            metadata = resource_page_settings.page_metadata(
+                record, overrides.get(str(record["slug"]), {})
+            )
+            if metadata["course_slug"] == course_slug:
+                projected.append(
+                    _download_of(
+                        {**record, **metadata, "lead": metadata["page_lead"]}, course_title
+                    )
+                )
+        return tuple(projected)
     return tuple(
         _download_of(record, course_title)
-        for record in sorted(
-            catalogue.download_worksheets(), key=lambda record: str(record.get("slug"))
-        )
+        for record in records
         if record.get("course_slug") == course_slug
     )
 
@@ -228,7 +241,13 @@ def _admit(normalized: str) -> None:
 
 
 def submit(
-    download: CourseDownload, *, email: object, consent: bool, now=None, admit: bool = True
+    download: CourseDownload,
+    *,
+    email: object,
+    consent: bool,
+    now=None,
+    admit: bool = True,
+    contact_details: dict[str, str] | None = None,
 ) -> str | None:
     """Store the request and queue its confirmation email.
 
@@ -264,6 +283,8 @@ def submit(
             token = secrets.token_urlsafe(32)
             row.confirmation_token_digest = digest(token)
             row.confirmation_sent_at = now
+            if contact_details is not None:
+                row.contact_details = contact_details
         row.save()
         if send and address.confirmed_at is None:
             email_verification.note_requested(address, now)

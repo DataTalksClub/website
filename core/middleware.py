@@ -42,6 +42,8 @@ PRIVATE_PREFIXES = (
 PRIVATE_ROUTE_NAMES = frozenset(
     {
         "public-event-registration-card",
+        "download_file",
+        "legacy_download_file",
         "dashboard",
         "enrollment",
         "homework_submissions",

@@ -11,6 +11,7 @@ from . import (
     instructor_views,
     launch_views,
     peer_review_views,
+    resource_views,
     self_paced_views,
     views,
 )
@@ -567,6 +568,8 @@ urlpatterns = [
         name="admin-course-catalog",
     ),
     path("course-catalog", catalog_views.course_catalog_list, name="admin-course-catalog-list"),
+    path("resources", resource_views.resource_list, name="admin-resource-list"),
+    path("resources/<slug:slug>", resource_views.resource_detail, name="admin-resource-detail"),
     path(
         "courses/<slug:slug>/cohorts/<slug:cohort>/projects/<slug:project>",
         cohort_project,

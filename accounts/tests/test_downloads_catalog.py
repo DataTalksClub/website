@@ -12,6 +12,7 @@ from accounts.models import CourseInterestSignup
 from accounts.services import course_interest, downloads_catalog
 from accounts.tests.relay_fixtures import NEWSLETTER_KEY, RELAY_SETTINGS
 from accounts.tests.test_course_interest import BATCH_URL, TRANSPORT, publish, relay
+from content.models import ResourcePageSettings
 from content.sync_parsers.downloads import worksheet_record
 from content.tests.test_download_worksheets import REJECTED, _worksheet
 from courses.models import Cohort, Course, CourseRegistration, RegistrationCampaign
@@ -147,7 +148,7 @@ class IndexTests(DownloadsBase):
         self.assertIn('<h1 class="page-title">Resources</h1>', page)
         self.assertIn('<link rel="canonical" href="https://datatalks.club/resources">', page)
         self.assertIn(f'href="/resources/{DE}"', page)
-        self.assertIn("Goes with Data Engineering Zoomcamp", page)
+        self.assertNotIn("Goes with", page)
         # The index never hands out the file.
         self.assertNotIn(".pdf", page)
         self.assertNotIn("/file?", page)
@@ -170,14 +171,14 @@ class DetailTests(DownloadsBase):
         self.assertIn(f'<link rel="canonical" href="https://datatalks.club/resources/{DE}">', page)
         self.assertIn('<button class="cta cta-primary', page)
 
-    def test_no_course_or_no_eligible_cohort_asks_for_the_email_only(self) -> None:
+    def test_no_course_or_no_eligible_cohort_still_asks_for_contact_fields(self) -> None:
         for slug in (STANDALONE, "ml-zoomcamp-roadmap-tracker"):
             with self.subTest(slug):
                 page = self.client.get(f"/resources/{slug}").content.decode()
-                self.assertIn('name="email"', page)
-                self.assertIn('name="newsletter"', page)
-                for name in ("name", "country", "role", "enroll"):
-                    self.assertNotIn(f'name="{name}"', page)
+                for name in ("email", "name", "company_name", "country", "role", "newsletter"):
+                    self.assertIn(f'name="{name}"', page)
+                self.assertNotIn('name="enroll"', page)
+                self.assertNotIn("As it should appear on your certificate.", page)
 
     def test_a_stale_inactive_or_application_cohort_is_never_offered(self) -> None:
         item = downloads_catalog.resource(DE)
@@ -247,7 +248,7 @@ class SubmitTests(DownloadsBase):
         self.assertEqual(PendingCourseRegistration.objects.count(), 1)
 
     def test_a_cleared_cohort_box_registers_nobody_and_asks_for_the_newsletter(self) -> None:
-        response = self.post(DE, self.course_payload(enroll=""))
+        response = self.post(DE, self.course_payload(enroll="", company_name="Reader Company"))
         self.assertEqual(response.status_code, 200)
         self.assertFalse(PendingCourseRegistration.objects.exists())
         self.assertFalse(CourseRegistration.objects.exists())
@@ -257,13 +258,24 @@ class SubmitTests(DownloadsBase):
             (READER, "de-zoomcamp", DE),
         )
         self.assertIsNone(signup.confirmed_at)
+        self.assertEqual(
+            signup.contact_details,
+            {
+                "name": "Reader Person",
+                "country": "Germany",
+                "role": CourseRegistration.Role.DATA_ENGINEER,
+                "company_name": "Reader Company",
+            },
+        )
         page = response.content.decode()
         self.assertIn("confirms your newsletter subscription", page)
         self.assertIn("Confirm your email to download", page)
         self.assertNotIn("/file?token=", page)
 
     def test_forged_course_fields_never_register_where_no_box_was_drawn(self) -> None:
-        forged = self.course_payload(campaign="de-zoomcamp", course_slug="de-zoomcamp")
+        forged = self.course_payload(
+            campaign="de-zoomcamp", course_slug="de-zoomcamp", company_name="Reader Company"
+        )
         for slug in (STANDALONE, "ml-zoomcamp-roadmap-tracker"):
             with self.subTest(slug):
                 self.assertEqual(self.post(slug, forged).status_code, 200)
@@ -271,6 +283,12 @@ class SubmitTests(DownloadsBase):
         self.assertEqual(
             sorted(CourseInterestSignup.objects.values_list("course_slug", flat=True)),
             ["", "ml-zoomcamp"],
+        )
+        self.assertTrue(
+            all(
+                signup.contact_details["company_name"] == "Reader Company"
+                for signup in CourseInterestSignup.objects.all()
+            )
         )
 
     def test_an_address_already_registered_still_gets_the_file(self) -> None:
@@ -598,7 +616,7 @@ class DownloadGateTests(DownloadsBase):
         # Someone else's confirmed address, and their own unconfirmed one.
         for email in (MAILED, "member@example.com"):
             with self.subTest(email):
-                response = self.post(STANDALONE, {"email": email, "newsletter": "on"})
+                response = self.post(STANDALONE, self.course_payload(email=email))
                 self.assertNotIn("/file?token=", response.content.decode())
 
     def test_old_form_reply_links_no_longer_work(self) -> None:
@@ -649,6 +667,24 @@ class DownloadRetryReplayTests(DownloadsBase):
         self.assertEqual(done.status_code, 200)
         self.assertIn("Download the PDF", done.content.decode())
         self.assertEqual(CourseRegistration.objects.count(), 1)
+
+    def test_confirmed_custom_target_opens_without_a_pdf_download_attribute(self) -> None:
+        from django.urls import reverse
+
+        target = "/events"
+        ResourcePageSettings.objects.create(slug=DE, values={"target_url": target})
+        with patch(PENDING_MAIL) as pending_mail:
+            token = self._download_token(pending_mail)
+        path = reverse("registration_pending_confirm", args=[token])
+        asked = self.client.get(path)
+        self.assertNotContains(asked, "Get the resource")
+        with patch(REGISTERED_MAIL):
+            done = self.client.post(path)
+        self.assertContains(done, "Get the resource")
+        self.assertNotContains(done, " download data-registration-download")
+        url = done.context["download_url"]
+        self.assertNotEqual(url, target)
+        self.assertEqual(self.client.get(url)["Location"], target)
 
     def test_a_completed_link_hands_over_the_file_only_until_it_expires(self) -> None:
         from django.urls import reverse

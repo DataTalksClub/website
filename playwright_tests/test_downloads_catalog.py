@@ -211,7 +211,7 @@ def test_catalogue_detail_and_download(
 
 
 @pytest.mark.parametrize("width,height,label", VIEWPORTS)
-def test_a_resource_without_an_eligible_cohort_asks_for_the_email_only(
+def test_a_resource_without_an_eligible_cohort_still_asks_for_contact_fields(
     page: Page, live_server, width, height, label
 ) -> None:
     sheets = _seed()
@@ -222,5 +222,6 @@ def test_a_resource_without_an_eligible_cohort_asks_for_the_email_only(
     expect(page.get_by_role("heading", level=1)).to_have_text(sheets[slug]["title"])
     expect(page.get_by_label("Subscribe to the newsletter")).not_to_be_checked()
     assert page.locator("[name=enroll]").count() == 0
-    assert page.locator("[name=name]").count() == 0
-    _check(page, f"email-only-{label}-light.png")
+    for name in ("email", "name", "company_name", "country", "role"):
+        expect(page.locator(f"[name={name}]")).to_be_visible()
+    _check(page, f"no-cohort-{label}-light.png")

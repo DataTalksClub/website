@@ -149,6 +149,8 @@ BREAKDOWN_VIEW_PATH = "courses.views.course_leaderboard.leaderboard_score_breakd
 CACHEABLE_VIEWS = frozenset(
     {
         "core.views.home",
+        "accounts.views.downloads.downloads_index",
+        "accounts.views.downloads.download_detail",
         "core.views.sponsors",
         "core.views.tour",
         "content.public_views.collection_hub",
@@ -243,10 +245,6 @@ ANONYMOUS_BYPASS_ALLOWED: dict[str, str] = {
     # Pages whose render carries a CSRF form (never storable) or is owned
     # elsewhere; cheap, low-traffic templates.
     "core.views.newsletter": "newsletter form with a CSRF token",
-    "accounts.views.downloads.downloads_index": "Resources catalogue with sign-up forms "
-    "(intake 97facc21, behind DOWNLOADS_CATALOG_ENABLED)",
-    "accounts.views.downloads.download_detail": "Resource page with a sign-up form "
-    "(intake 97facc21)",
     "content.legal_views.impressum": "static legal page, edge-cached, a few requests a day",
     "content.legal_views.privacy": "static legal page, edge-cached, a few requests a day",
     "content.legal_views.terms": "static legal page, edge-cached, a few requests a day",

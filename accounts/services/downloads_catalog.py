@@ -11,12 +11,9 @@ A resource's course (its ``course_slug``) is independent of its category, and
 optional.  Everything the form offers is resolved here, on the server, from
 the resource alone:
 
-* the course fields and the "Add me to the next cohort of <course>" box only
-  while the course's family has an eligible next cohort
-  (:func:`next_cohort_offer`); the box is then ticked by default and may be
-  cleared;
-* otherwise the email address only, the one field the file and the
-  newsletter confirmation need;
+* the course registration contact fields on every resource;
+* the "Add me to the next cohort of <course>" box while the course has
+  an eligible offer (:func:`next_cohort_offer`), ticked by default and optional;
 * "Subscribe to the newsletter", always unticked and required.
 
 Nothing the browser posts names a course, a campaign or a cohort, and a box
@@ -56,8 +53,11 @@ from typing import Any
 
 from django import forms
 from django.core import signing
+from django.db import DEFAULT_DB_ALIAS
 from django.utils import timezone
 from django.utils.text import slugify
+
+from content import resource_page_settings
 
 logger = logging.getLogger(__name__)
 
@@ -89,6 +89,11 @@ class Resource:
     course_slug: str
     course_title: str
     record: dict[str, Any]
+    page_lead: str
+    inside: list[str]
+    preview_image: str | None
+    preview_alt: str
+    has_custom_target: bool
 
     @property
     def category_label(self) -> str:
@@ -107,20 +112,8 @@ class Resource:
         return list(self.record.get("modules") or [])
 
     @property
-    def page_lead(self) -> str:
-        """The page's lede: the website-only ``page_lead``, else the printed lead."""
-
-        return str(self.record.get("page_lead") or "") or self.lead
-
-    @property
-    def inside(self) -> list[str]:
-        """The "What's inside" sentences the content record lists, if any."""
-
-        return [str(line) for line in self.record.get("inside") or []]
-
-    @property
     def sample(self) -> SampleImage | None:
-        return sample_image(self.slug)
+        return sample_image(self.slug) if self.preview_image is None else None
 
 
 @dataclass(frozen=True)
@@ -180,19 +173,28 @@ def _visible_families() -> dict[str, str]:
     return dict(Course.objects.filter(visible=True).values_list("slug", "title"))
 
 
-def _resource(record: dict[str, Any], families: dict[str, str]) -> Resource:
-    course_slug = str(record.get("course_slug") or "")
+def _resource(
+    record: dict[str, Any], families: dict[str, str], overrides: dict[str, Any]
+) -> Resource:
+    page = resource_page_settings.page_metadata(record, overrides)
+    course_slug = str(page["course_slug"])
     course_title = families.get(course_slug, "")
+    title = str(page["title"])
     return Resource(
         slug=str(record["slug"]),
-        title=str(record.get("title") or ""),
+        title=title,
         lead=str(record.get("lead") or ""),
         eyebrow=str(record.get("eyebrow") or ""),
-        category=str(record.get("category") or ""),
+        category=str(page["category"]),
         # An orphan course slug (no visible family) is no course at all.
         course_slug=course_slug if course_title else "",
         course_title=course_title,
         record=record,
+        page_lead=page["page_lead"],
+        inside=page["inside"],
+        preview_image=overrides.get("preview_image"),
+        preview_alt=page["preview_alt"],
+        has_custom_target=bool(page["target_url"]),
     )
 
 
@@ -202,9 +204,13 @@ def resources() -> tuple[Resource, ...]:
     from content import catalogue
 
     families = _visible_families()
+    overlays = resource_page_settings.resource_overrides()
     return tuple(
         sorted(
-            (_resource(dict(record), families) for record in catalogue.download_worksheets()),
+            (
+                _resource(dict(record), families, overlays.get(str(record["slug"]), {}))
+                for record in catalogue.download_worksheets()
+            ),
             key=lambda resource: (resource.title.casefold(), resource.slug),
         )
     )
@@ -216,7 +222,9 @@ def resource(slug: str) -> Resource | None:
     record = catalogue.download_worksheet(slug)
     if record is None:
         return None
-    return _resource(dict(record), _visible_families())
+    return _resource(
+        dict(record), _visible_families(), resource_page_settings.resource_override(slug)
+    )
 
 
 def categories() -> tuple[Category, ...]:
@@ -288,33 +296,6 @@ def _download_fields(form: forms.BaseForm, offer: CohortOffer | None) -> None:
     )
 
 
-class ContactDownloadForm(forms.Form):
-    """A resource without an eligible cohort: the email address only.
-
-    The address is the one thing the newsletter's confirmation needs; nothing
-    else would be used, so nothing else is asked.
-    """
-
-    email = forms.EmailField(
-        label="Email",
-        max_length=254,
-        widget=forms.EmailInput(attrs={"class": "form-control", "autocomplete": "email"}),
-    )
-
-    def __init__(self, *args, offer: CohortOffer | None = None, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.already_registered = False
-        _download_fields(self, None)
-
-    def clean_email(self) -> str:
-        from accounts.services import course_interest
-
-        try:
-            return course_interest.normalized_email(self.cleaned_data["email"])
-        except course_interest.SignupRefused as error:
-            raise forms.ValidationError("Enter a valid email address.") from error
-
-
 def _registration_form_class():
     from courses.views.registration_form import NewVisitorRegistrationForm
 
@@ -328,7 +309,7 @@ def _registration_form_class():
         simply not made again.
         """
 
-        def __init__(self, *args, offer: CohortOffer, **kwargs):
+        def __init__(self, *args, offer: CohortOffer | None, **kwargs):
             data = kwargs.get("data") if "data" in kwargs else (args[0] if args else None)
             if data is not None:
                 data = data.copy()
@@ -337,9 +318,10 @@ def _registration_form_class():
                     kwargs["data"] = data
                 else:
                     args = (data, *args[1:])
-            kwargs["campaign"] = offer.campaign
+            kwargs["campaign"] = offer.campaign if offer is not None else None
             super().__init__(*args, **kwargs)
             self.already_registered = False
+            self.fields["name"].help_text = ""
             self.fields.pop("accepted_nebius_sharing", None)
             # A worksheet has no certificate: the course form's "As it should
             # appear on your certificate." hint does not apply here.
@@ -369,10 +351,8 @@ def _registration_form_class():
 
 
 def download_form(item: Resource, data=None, *, offer: CohortOffer | None = None):
-    """The form for ``item``: the course's registration fields, or the email only."""
+    """Use the course registration contact fields even without a cohort offer."""
 
-    if offer is None:
-        return ContactDownloadForm(data=data)
     return _registration_form_class()(data=data, offer=offer)
 
 
@@ -413,7 +393,7 @@ def _interest_download(item: Resource):
     return CourseDownload(
         slug=item.slug,
         title=item.title,
-        lead=item.lead,
+        lead=item.page_lead,
         pdf_path=item.path,
         course_slug=item.course_slug,
         course_title=item.course_title,
@@ -489,8 +469,18 @@ def submit(item: Resource, form, *, offer: CohortOffer | None, viewer=None, now=
                 # the one this submit sends; its click confirms the address,
                 # completes the registration and hands over the file.
         if newsletter == "pending":
+            from courses.views.registration_form import NEW_VISITOR_PROFILE_FIELDS
+
             course_interest.submit(
-                _interest_download(item), email=email, consent=True, now=now, admit=not admitted
+                _interest_download(item),
+                email=email,
+                consent=True,
+                now=now,
+                admit=not admitted,
+                contact_details={
+                    field: str(form.cleaned_data.get(field) or "")
+                    for field in NEW_VISITOR_PROFILE_FIELDS
+                },
             )
     except course_interest.SignupRefused as refused:
         raise SubmitRefused(str(refused)) from refused
@@ -547,7 +537,12 @@ def address_confirmed(address_id: int | None) -> bool:
 
     if address_id is None:
         return False
-    return EmailVerification.objects.filter(pk=address_id, confirmed_at__isnull=False).exists()
+    # The file can be requested on a different device immediately after confirmation.
+    return (
+        EmailVerification.objects.using(DEFAULT_DB_ALIAS)
+        .filter(pk=address_id, confirmed_at__isnull=False)
+        .exists()
+    )
 
 
 def file_token_for_email(slug: str, email: str) -> str:

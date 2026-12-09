@@ -956,3 +956,38 @@ def test_courses_cohorts_and_set_format_commands() -> None:
         json_body={"curriculum_format": "legacy"},
     )
     assert rejected.exit_code != 0
+
+
+def test_resource_update_passes_selected_landing_fields_and_dry_run() -> None:
+    fake = MagicMock()
+    fake.patch.return_value = {"slug": "tracker"}
+    with patch("dtc_cli.commands.resources.get_client", return_value=fake):
+        result = CliRunner().invoke(
+            cli,
+            [
+                "resources",
+                "update",
+                "tracker",
+                "--description",
+                "Short public description.",
+                "--inside",
+                "One sample task.",
+                "--inside",
+                "One checklist.",
+                "--from-json",
+                "-",
+                "--dry-run",
+            ],
+            input='{"target_url": "https://files.example.org/checklist", "course_slug": ""}',
+        )
+    assert result.exit_code == 0, result.output
+    fake.patch.assert_called_once_with(
+        "/api/v1/admin/resources/tracker",
+        json_body={
+            "page_lead": "Short public description.",
+            "inside": ["One sample task.", "One checklist."],
+            "target_url": "https://files.example.org/checklist",
+            "course_slug": "",
+            "dry_run": True,
+        },
+    )

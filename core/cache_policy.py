@@ -571,6 +571,8 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "studio.course_sponsor_views.course_sponsors_set": PRIVATE_DYNAMIC,
     "management_api.urls.course_catalog": PRIVATE_DYNAMIC,
     "management_api.catalog_views.course_catalog_list": PRIVATE_DYNAMIC,
+    "management_api.resource_views.resource_detail": PRIVATE_DYNAMIC,
+    "management_api.resource_views.resource_list": PRIVATE_DYNAMIC,
     "studio.catalog_views.course_catalog_list": PRIVATE_DYNAMIC,
     "studio.catalog_views.course_catalog": PRIVATE_DYNAMIC,
     "studio.catalog_views.course_catalog_update": PRIVATE_DYNAMIC,

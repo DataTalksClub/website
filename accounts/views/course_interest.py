@@ -8,8 +8,10 @@ whose one button confirms.  The logic is ``accounts.services.course_interest``.
 
 from __future__ import annotations
 
-from django.http import Http404, HttpRequest, HttpResponse
+from django.conf import settings
+from django.http import Http404, HttpRequest, HttpResponse, HttpResponseRedirect
 from django.shortcuts import render
+from django.urls import reverse
 from django.utils.cache import add_never_cache_headers
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods, require_POST
@@ -32,6 +34,13 @@ def _private(response: HttpResponse) -> HttpResponse:
 @csrf_exempt
 @require_POST
 def course_interest_subscribe(request: HttpRequest, slug: str) -> HttpResponse:
+    if getattr(settings, "DOWNLOADS_CATALOG_ENABLED", False):
+        from accounts.services import downloads_catalog
+
+        if downloads_catalog.resource(slug) is not None:
+            response = HttpResponseRedirect(reverse("download_detail", args=[slug]))
+            response.status_code = 303
+            return _private(response)
     download = course_interest.resolve_download(slug)
     if download is None:
         raise Http404("No course download is offered here.")
@@ -87,11 +96,17 @@ def course_interest_confirm(request: HttpRequest) -> HttpResponse:
         )
     outcome = course_interest.confirm(token)
     status = {"confirmed": 200, "opted_out": 200, "failed": 502}.get(outcome.state, 400)
-    context = {
+    from content.resource_page_settings import download_target
+
+    download_url = _download_url(outcome)
+    result_context = {
         "state": outcome.state,
         "course_title": outcome.course_title,
         "course_slug": outcome.course_slug,
         "token": token if outcome.state == "failed" else "",
-        "download_url": _download_url(outcome),
+        "download_url": download_url,
+        "custom_resource_target": bool(download_url and download_target(outcome.download_slug)),
     }
-    return _private(render(request, "account/course_interest_confirm.html", context, status=status))
+    return _private(
+        render(request, "account/course_interest_confirm.html", result_context, status=status)
+    )

@@ -57,6 +57,8 @@ _ROLE_PERMISSIONS: Mapping[str, frozenset[str]] = MappingProxyType(
                 SPONSORS_WRITE,
                 SPONSORS_EXPORT,
                 PARTNER_CODES_MANAGE,
+                "content.view_resourcepagesettings",
+                "content.change_resourcepagesettings",
             }
         ),
         "content_operator": frozenset(

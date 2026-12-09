@@ -200,6 +200,7 @@ class AssociationTests(CourseInterestBase):
                 self.assertEqual(response["Content-Type"], "application/pdf")
 
 
+@override_settings(DOWNLOADS_CATALOG_ENABLED=False)
 @patch(SEND)
 class SubmitTests(CourseInterestBase):
     def test_a_valid_request_stores_one_row_and_sends_one_confirmation(self, send):

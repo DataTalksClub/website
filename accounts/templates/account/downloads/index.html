@@ -28,11 +28,6 @@
 
 {% block page_header %}
   <h1 class="page-title">Resources</h1>
-  <p class="resource-lede">
-    Free printable roadmap trackers for the DataTalks.Club courses. Each one
-    lists the skills of a course with readiness checks and a mini task, so you
-    can see where you are and what to do next.
-  </p>
   {% if categories|length > 1 %}
     <nav aria-label="Categories">
       <div class="filter-pills downloads-jump">
@@ -58,10 +53,7 @@
             <h3 class="archive-title">
               <a href="{{ resource.path }}">{{ resource.title }}</a>
             </h3>
-            <p class="archive-summary">{{ resource.lead }}</p>
-            {% if resource.course_title %}
-              <p class="mono-note">Goes with {{ resource.course_title }}</p>
-            {% endif %}
+            {% if resource.page_lead %}<p class="archive-summary">{{ resource.page_lead }}</p>{% endif %}
           </article>
         {% endfor %}
       </div>
