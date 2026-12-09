@@ -11,6 +11,7 @@ from . import (
     instructor_views,
     launch_views,
     peer_review_views,
+    self_paced_views,
     views,
 )
 
@@ -175,6 +176,23 @@ cohort_project.management_capability_keys = (  # type: ignore[attr-defined]
 cohort_project.management_capability_views = {  # type: ignore[attr-defined]
     "GET": catalog_views.cohort_project_read,
     "PATCH": catalog_views.cohort_project_update,
+}
+
+
+@csrf_exempt
+def course_self_paced(request, *args, **kwargs):
+    if request.method in {"GET", "HEAD"}:
+        return self_paced_views.course_self_paced_read(request, *args, **kwargs)
+    return self_paced_views.course_self_paced_open(request, *args, **kwargs)
+
+
+course_self_paced.management_capability_keys = (  # type: ignore[attr-defined]
+    "courses.self_paced.read",
+    "courses.self_paced.open",
+)
+course_self_paced.management_capability_views = {  # type: ignore[attr-defined]
+    "GET": self_paced_views.course_self_paced_read,
+    "POST": self_paced_views.course_self_paced_open,
 }
 
 
@@ -518,6 +536,11 @@ urlpatterns = [
         "courses/<slug:slug>/instructors",
         course_instructors,
         name="admin-course-instructors",
+    ),
+    path(
+        "courses/<slug:slug>/self-paced",
+        course_self_paced,
+        name="admin-course-self-paced",
     ),
     path("certificates", certificate_list, name="admin-certificate-list"),
     path(

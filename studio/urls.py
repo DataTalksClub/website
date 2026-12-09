@@ -12,6 +12,7 @@ from . import (
     instructor_views,
     launch_views,
     peer_review_views,
+    self_paced_views,
     views,
 )
 
@@ -123,6 +124,16 @@ urlpatterns = [
         "courses/<slug:slug>/instructors/set/",
         instructor_views.course_instructors_set,
         name="course-instructors-set",
+    ),
+    path(
+        "courses/<slug:slug>/self-paced/",
+        self_paced_views.course_self_paced,
+        name="course-self-paced",
+    ),
+    path(
+        "courses/<slug:slug>/self-paced/open/",
+        self_paced_views.course_self_paced_open,
+        name="course-self-paced-open",
     ),
     path(
         "courses/<slug:slug>/sponsors/",

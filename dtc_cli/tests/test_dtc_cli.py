@@ -334,6 +334,28 @@ def test_courses_instructors_show_and_set_commands() -> None:
     )
 
 
+def test_courses_self_paced_show_and_open_commands() -> None:
+    runner = CliRunner()
+    fake_client = MagicMock()
+    fake_client.get.return_value = {"course": "llm-zoomcamp", "changes": []}
+    fake_client.post.return_value = {"course": "mlops-zoomcamp", "changes": ["cohort_created"]}
+    with patch("dtc_cli.commands.courses.get_client", return_value=fake_client):
+        r1 = runner.invoke(cli, ["courses", "self-paced", "show", "llm-zoomcamp"])
+        r2 = runner.invoke(
+            cli, ["courses", "self-paced", "open", "mlops-zoomcamp", "--self-paced-only"]
+        )
+        r3 = runner.invoke(cli, ["courses", "self-paced", "open", "llm-zoomcamp"])
+    assert r1.exit_code == 0, r1.output
+    assert r2.exit_code == 0, r2.output
+    assert r3.exit_code == 0, r3.output
+    fake_client.get.assert_called_once_with("/api/v1/admin/courses/llm-zoomcamp/self-paced")
+    assert fake_client.post.call_args_list[0].args == (
+        "/api/v1/admin/courses/mlops-zoomcamp/self-paced",
+    )
+    assert fake_client.post.call_args_list[0].kwargs == {"json_body": {"self_paced_only": True}}
+    assert fake_client.post.call_args_list[1].kwargs == {"json_body": {}}
+
+
 def test_certificates_preview_and_issue_commands(tmp_path) -> None:
     import base64
 

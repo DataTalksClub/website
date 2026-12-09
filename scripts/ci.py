@@ -86,6 +86,12 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/tests/test_homework_free_form_expected_answer.py",
     "courses/tests/test_module_numbering_and_lesson_meta.py",
     "courses/tests/test_self_paced_rollover.py",
+    # `dtc courses self-paced show|open` (2026-12-09).
+    "courses/self_paced_capabilities.py",
+    "courses/services/self_paced_admin.py",
+    "courses/tests/test_self_paced_admin.py",
+    "management_api/self_paced_views.py",
+    "studio/self_paced_views.py",
     "courses/views/self_paced.py",
     "courses/leaderboard_ranking.py",
     "courses/tests/test_leaderboard_ranks_and_stats_summary.py",

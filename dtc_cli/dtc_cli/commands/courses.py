@@ -322,3 +322,43 @@ def set_format_cmd(cohort_slug: str, curriculum_format: str) -> None:
         json_body={"curriculum_format": curriculum_format},
     )
     emit(data, "json")
+
+
+@courses.group("self-paced")
+def self_paced() -> None:
+    """A course family's self-paced cohort: what "Start self-paced" enrolls learners in.
+
+    With no live cohort the family page registers learners for the next
+    cohort and, with "Start self-paced", also enrolls them in this cohort so
+    they can start at once (ungraded).  Without a self-paced cohort the page
+    can only offer "Just notify me".
+    """
+
+
+@self_paced.command("show")
+@click.argument("course_slug")
+def self_paced_show(course_slug: str) -> None:
+    """Show COURSE_SLUG's self-paced cohort and registration campaign (e.g. llm-zoomcamp)."""
+    emit(get_client().get(f"{API}/courses/{course_slug}/self-paced"), "json")
+
+
+@self_paced.command("open")
+@click.argument("course_slug")
+@click.option(
+    "--self-paced-only",
+    is_flag=True,
+    help=(
+        "No live cohort is planned (e.g. mlops-zoomcamp): the new self-paced cohort sorts "
+        "after the live ones and the form asks 'Tell me if a live cohort is announced'. "
+        "Only used when the cohort is created."
+    ),
+)
+def self_paced_open(course_slug: str, self_paced_only: bool) -> None:
+    """Create or reopen COURSE_SLUG's self-paced cohort; idempotent.
+
+    Also places every published module of the course's shared curriculum in it
+    and, when no registration campaign offers the course, creates one (so the
+    course page shows the registration form) and binds it to the cohort.
+    """
+    body = {"self_paced_only": True} if self_paced_only else {}
+    emit(get_client().post(f"{API}/courses/{course_slug}/self-paced", json_body=body), "json")

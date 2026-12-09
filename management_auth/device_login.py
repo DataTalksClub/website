@@ -65,6 +65,9 @@ EVENT_SCOPES = (
 COURSE_PAGE_SCOPES = (
     "courses.instructors.read",
     "courses.instructors.set",
+    # ``dtc courses self-paced show|open`` (owner decision 2026-12-09).
+    "courses.self_paced.read",
+    "courses.self_paced.open",
 )
 #: Course family catalogue fields and cohort project links (``dtc courses catalog|show|
 #: update|project-show|project-update``); each is granted only to an approver who holds
