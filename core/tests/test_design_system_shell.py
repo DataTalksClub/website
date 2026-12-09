@@ -126,13 +126,13 @@ EXPECTED_NAVIGATION_GROUPS = ("Learn", "Community", "Read")
 EXPECTED_NAVIGATION = (
     ("Courses", "course_list"),
     ("Academy", "academy:home"),
-    ("Docs", "docs-home"),
     ("Events", "events"),
     ("Podcast", "podcast"),
     ("Slack", "slack"),
     ("Blog", "articles"),
     ("Wiki", "wiki-home"),
     ("Books", "books"),
+    ("Docs", "docs-home"),
 )
 
 # The scripts every page in the system runs, in the order the shell loads them.

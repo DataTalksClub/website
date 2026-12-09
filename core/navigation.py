@@ -94,9 +94,9 @@ DEFAULT_PRIMARY_NAVIGATION: tuple[tuple[str, str, str, int, bool], ...] = (
 # by the entry's current key (one per target), so a relabelled or reordered entry
 # stays in its group.
 NAVIGATION_GROUPS: tuple[tuple[str, str, frozenset[str]], ...] = (
-    ("learn", "Learn", frozenset({"courses", "academy", "docs", "faq"})),
+    ("learn", "Learn", frozenset({"courses", "academy", "faq"})),
     ("community", "Community", frozenset({"events", "podcast", "slack"})),
-    ("read", "Read", frozenset({"blog", "wiki", "books"})),
+    ("read", "Read", frozenset({"blog", "wiki", "books", "docs"})),
 )
 _GROUP_BY_CURRENT_KEY = {
     current_key: key for key, _label, members in NAVIGATION_GROUPS for current_key in members
