@@ -87,7 +87,7 @@ def test_desktop_rail_stands_beside_the_syllabus_without_a_fold(
     rail = page.get_by_test_id("course-rail")
     expect(rail.locator("summary")).to_be_hidden()
     expect(rail.get_by_role("link", name="Lesson 1.2")).to_be_visible()
-    expect(rail.get_by_role("link", name="Module 2: Part 2", exact=False)).to_be_visible()
+    expect(rail.get_by_role("link", name="Part 2", exact=False)).to_be_visible()
     rail_box = rail.bounding_box()
     syllabus_box = page.get_by_test_id("module-syllabus").bounding_box()
     assert rail_box is not None and syllabus_box is not None
@@ -105,7 +105,7 @@ def test_phone_and_tablet_fold_the_rail_above_the_content(
     summary = rail.locator("summary")
     expect(summary).to_be_visible()
     expect(summary).to_contain_text("Course contents")
-    expect(summary).to_contain_text("Module 1: Part 1")
+    expect(summary).to_contain_text("Part 1")
     expect(rail.get_by_role("link", name="Lesson 1.2")).to_be_hidden()
     rail_box = rail.bounding_box()
     syllabus_box = page.get_by_test_id("module-syllabus").bounding_box()

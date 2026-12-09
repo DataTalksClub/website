@@ -18,6 +18,7 @@ from django.urls import reverse
 
 from core.shared_public_cache import shared_public_value
 from core.ttl_cache import SharedTTLCache
+from courses.services.module_numbering import module_number
 from courses.models import (
     CohortSharedModule,
     SharedLesson,
@@ -119,7 +120,10 @@ def course_rail(user, module: SharedModule, context_q: str = "") -> CourseRail:
     items = [
         RailModule(
             module=item,
-            number=index,
+            # The course's own module number (the slug prefix), not the
+            # place in this list: ML Zoomcamp has no 07 module folder, and
+            # 08-deep-learning is "Module 8" in its homework and FAQ.
+            number=module_number(item.slug, index) or index,
             url=reverse("shared_module", args=[course_slug, item.slug]) + context_q,
             lesson_count=item.lesson_count,
             read_count=read_by_module.get(item.pk, 0),

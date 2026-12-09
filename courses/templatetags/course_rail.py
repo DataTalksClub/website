@@ -3,6 +3,7 @@
 from django import template
 
 from courses.services.course_rail import course_rail, lesson_window
+from courses.services.module_numbering import module_display_title, module_number
 
 register = template.Library()
 
@@ -55,3 +56,23 @@ def rail_homework_and_cohort(context):
     homework = context.get("rail_homework") or context.get("terminal_homework")
     cohort = context.get("rail_cohort") or context.get("delivery_cohort")
     return {"homework": homework, "cohort": cohort}
+
+
+@register.filter(name="module_number")
+def module_number_filter(slug, fallback=None):
+    """``{{ module.slug|module_number }}``: the course's own module number.
+
+    The slug prefix (``08-deep-learning`` -> 8), else ``fallback``; the same
+    rule as ``SharedModule.number`` and the rail (see
+    ``courses.services.module_numbering``), for templates that hold only a
+    slug.
+    """
+
+    return module_number(str(slug or ""), fallback)
+
+
+@register.filter(name="module_title")
+def module_title_filter(title):
+    """``{{ module.title|module_title }}``: the title without "Module N:"."""
+
+    return module_display_title(title)

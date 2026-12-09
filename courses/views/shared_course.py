@@ -347,9 +347,13 @@ def shared_module_view(
         read_ids=rail.read_lesson_ids,
     )
     syllabus_lessons = [row for part in syllabus.parts for row in part.lessons]
-    current = next((item for item in rail.modules if item.is_current), None)
+    # The rail's module numbers follow the slug prefix and may skip one, so
+    # the next module is the next rail row, not ``modules[number]``.
+    current_index = next((i for i, item in enumerate(rail.modules) if item.is_current), None)
     next_module = (
-        rail.modules[current.number] if current and current.number < len(rail.modules) else None
+        rail.modules[current_index + 1]
+        if current_index is not None and current_index + 1 < len(rail.modules)
+        else None
     )
     placement = _resolve_rail_placement(course, module, panel)
     rail_cohort = placement.cohort if placement else None

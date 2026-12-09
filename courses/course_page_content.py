@@ -18,6 +18,8 @@ from django.utils.html import linebreaks
 from django.utils.safestring import mark_safe
 
 from courses.course_schedule_rows import merged_project_value, tidy_schedule_rows
+from courses.models import SharedModule
+from courses.services.module_numbering import module_number
 
 
 @dataclass(frozen=True, slots=True)
@@ -296,9 +298,13 @@ def family_syllabus_rows(
     destinations = urls or [""] * len(units)
     for position, (unit, url) in enumerate(zip(units, destinations, strict=True), start=1):
         title = _UNIT_TITLE_PREFIX.sub("", unit.title).strip()
+        # A shared module carries the course's own number in its slug
+        # (08-deep-learning is module 8 even with no 07 folder), the number
+        # its homework and FAQ use; other units count in teaching order.
+        number = module_number(unit.slug, position) if isinstance(unit, SharedModule) else None
         rows.append(
             FamilySyllabusRow(
-                index=f"{position:02d}",
+                index=f"{number or position:02d}",
                 title=title,
                 summary=_usable_summary(
                     getattr(unit, "summary", "") or getattr(unit, "description", "") or ""

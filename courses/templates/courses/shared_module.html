@@ -1,11 +1,11 @@
 {% extends "core/content_page.html" %}
 {% load breadcrumbs seo course_rail %}
 
-{% block document_title %}{{ module.title }} — {{ course_family.title }} — DataTalks.Club{% endblock %}
+{% block document_title %}{{ module.display_title }} — {{ course_family.title }} — DataTalks.Club{% endblock %}
 
 {% block metadata %}
     {% canonical_link canonical_url %}
-    <meta name="description" content="{% if module.summary %}{{ module.summary }}{% else %}Lessons for {{ module.title }}, part of the current {{ course_family.title }} curriculum.{% endif %}">
+    <meta name="description" content="{% if module.summary %}{{ module.summary }}{% else %}Lessons for {{ module.display_title }}, part of the current {{ course_family.title }} curriculum.{% endif %}">
 {% endblock %}
 
 {% block page_styles %}
@@ -266,11 +266,12 @@
         {% url 'course_family' course_family.slug as course_family_url %}
         {% breadcrumbs "Courses" course_list_url course_family.title course_family_url %}
         <div class="module-hero-inner">
-          <h1 id="module-heading">{{ module.title }}</h1>
+          <h1 id="module-heading">{{ module.display_title }}</h1>
           {% if module.summary %}
             <p class="module-lede">{{ module.summary }}</p>
           {% endif %}
           <p class="mono-note" data-testid="module-facts">
+            Module {{ module.number }} ·
             {{ lessons|length }} lesson{{ lessons|length|pluralize }}
             {% if syllabus.total_minutes %}
               · {{ syllabus.total_minutes|minutes_label }}
@@ -407,7 +408,7 @@
             <section aria-labelledby="extras-heading" data-testid="module-extras">
               <div class="band-head">
                 <div>
-                  <h2 id="extras-heading">Recordings, code and notes</h2>
+                  <h2 id="extras-heading">{{ syllabus.extras_heading }}</h2>
                 </div>
               </div>
               <dl class="module-extras">

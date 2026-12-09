@@ -75,7 +75,7 @@
         {% url 'course_list' as course_list_url %}
         {% url 'course_family' course_family.slug as course_family_url %}
         {% url 'shared_module' course_family.slug module.slug as module_link %}
-        {% breadcrumbs "Courses" course_list_url course_family.title course_family_url module.title module_link|add:context_q %}
+        {% breadcrumbs "Courses" course_list_url course_family.title course_family_url module.display_title module_link|add:context_q %}
         <div class="unit-hero-inner">
           <h1 id="lesson-heading">{{ lesson.title }}</h1>
         </div>
@@ -96,7 +96,7 @@
                 {% if previous_lesson %}
                   {% include "core/_button.html" with href=previous_lesson_url label="← "|add:previous_lesson.title variant="secondary" compact=True aria_label="Previous lesson: "|add:previous_lesson.title %}
                 {% else %}
-                  {% include "core/_button.html" with href=module_url label="← Module overview" variant="secondary" compact=True aria_label="Back to module overview: "|add:module.title %}
+                  {% include "core/_button.html" with href=module_url label="← Module overview" variant="secondary" compact=True aria_label="Back to module overview: "|add:module.display_title %}
                 {% endif %}
                 {% if next_lesson %}
                   <div class="lesson-nav-next">

@@ -36,7 +36,7 @@ the fold is always open and its summary is not drawn.
     <summary class="course-rail-summary">
       <span class="course-rail-summary-text">
         <span class="course-rail-summary-label">Course contents</span>
-        <span class="course-rail-summary-current">{{ module.title }}</span>
+        <span class="course-rail-summary-current">{{ module.display_title }}</span>
       </span>
       <svg class="course-rail-summary-chevron" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
         <path d="M4 6l4 4 4-4"></path>
@@ -76,7 +76,7 @@ the fold is always open and its summary is not drawn.
               {% if item.is_current and not current_lesson and not current_homework and not current_project %}aria-current="page"{% endif %}
             >
               <span class="read-indicator{% if outline.signed_in and item.lesson_count and item.read_count == item.lesson_count %} is-read{% endif %}" aria-hidden="true">{{ item.number }}</span>
-              <span class="course-rail-module-title">{{ item.module.title }}</span>
+              <span class="course-rail-module-title">{{ item.module.display_title }}</span>
               {% if outline.signed_in and item.read_count %}
                 <span class="course-rail-count" aria-hidden="true">{{ item.read_count }}/{{ item.lesson_count }}</span>
                 <span class="sr-only">, {{ item.read_count }} of {{ item.lesson_count }} lessons read</span>
