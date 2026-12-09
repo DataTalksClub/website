@@ -16,6 +16,12 @@ parser checks only its shape; the site resolves it against the visible
 families at request time, so a slug no family carries is an orphan: its PDF
 still downloads, but no course page lists it and no newsletter signup is
 offered for it.  A record synced before the field existed reads as ``""``.
+
+A worksheet may also name the catalogue ``category`` it is listed under on
+``/downloads`` (a short plain label such as ``Data engineering``).  It is
+independent of ``course_slug``: a resource may have a category and no course,
+or a course from a different category.  A record without one reads as ``""``
+and the catalogue lists it under "Other downloads".
 """
 
 from __future__ import annotations
@@ -42,8 +48,9 @@ SLUG = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 _TEXT_FIELDS = {"eyebrow": 120, "title": 120, "lead": 400, "closing": 400}
 _FIELDS = {*_TEXT_FIELDS, "how_to", "modules", "links"}
 #: Fields a worksheet may leave out.
-_OPTIONAL_FIELDS = {"course_slug"}
+_OPTIONAL_FIELDS = {"course_slug", "category"}
 MAX_COURSE_SLUG = 80
+MAX_CATEGORY = 60
 _MODULE_FIELDS = {"title": 80, "focus": 200, "task": 400}
 #: What fits a one-to-two page A4 worksheet.
 MAX_MODULES = 8
@@ -107,6 +114,7 @@ def worksheet_record(raw: Any, *, slug: str, source_path: str) -> dict[str, Any]
         "modules": [_module(module, source_path) for module in modules],
         "links": [_link(link, source_path) for link in links],
         "course_slug": _course_slug(raw, source_path),
+        "category": _category(raw),
     }
 
 
@@ -119,6 +127,16 @@ def _course_slug(record: dict[str, Any], source_path: str) -> str:
     if not isinstance(raw, str) or len(raw) > MAX_COURSE_SLUG or not SLUG.match(raw):
         base.fail("download worksheet course_slug rejected", source_path)
     return raw
+
+
+def _category(record: dict[str, Any]) -> str:
+    """The optional catalogue category label: ``""`` when the key is absent."""
+
+    if "category" not in record:
+        return ""
+    return builder._string(
+        record["category"], field="download worksheet category", maximum=MAX_CATEGORY
+    )
 
 
 class DownloadWorksheetParser:

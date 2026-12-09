@@ -1,0 +1,315 @@
+"""The categorized Downloads catalogue and its form (intake 97facc21)."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from unittest.mock import patch
+
+from django.test import TestCase, override_settings
+from django.utils import timezone
+
+from accounts.models import CourseInterestSignup
+from accounts.services import course_interest, downloads_catalog
+from accounts.tests.relay_fixtures import NEWSLETTER_KEY, RELAY_SETTINGS
+from accounts.tests.test_course_interest import BATCH_URL, TRANSPORT, publish, relay
+from content.sync_parsers.downloads import worksheet_record
+from content.tests.test_download_worksheets import REJECTED, _worksheet
+from courses.models import Cohort, Course, CourseRegistration, RegistrationCampaign
+from courses.models.pending_registration import PendingCourseRegistration
+
+MX = "courses.email_validation.email_domain_has_mx"
+DE = "data-engineering-roadmap-tracker"
+STANDALONE = "standalone-checklist"
+READER = "reader@example.com"
+
+
+class DownloadsBase(TestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        patcher = patch(MX, return_value=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.family = Course.objects.create(slug="de-zoomcamp", title="Data Engineering Zoomcamp")
+        self.cohort = Cohort.objects.create(
+            course=self.family,
+            slug="de-zoomcamp-2027",
+            title="Data Engineering Zoomcamp 2027",
+            description="x",
+            year=2027,
+            start_date=timezone.localdate() + timedelta(days=40),
+        )
+        self.campaign = RegistrationCampaign.objects.create(
+            slug="de-zoomcamp",
+            title="Data Engineering Zoomcamp",
+            current_course=self.cohort,
+            is_active=True,
+        )
+        Course.objects.create(slug="ml-zoomcamp", title="Machine Learning Zoomcamp")
+        publish(
+            {
+                DE: _worksheet(
+                    title="Data Engineering Roadmap Tracker",
+                    course_slug="de-zoomcamp",
+                    category="Data engineering",
+                ),
+                # A course from a different category, and no eligible cohort.
+                "ml-zoomcamp-roadmap-tracker": _worksheet(
+                    title="ML Zoomcamp Roadmap Tracker",
+                    course_slug="ml-zoomcamp",
+                    category="Machine learning",
+                ),
+                # No course at all, and no category.
+                STANDALONE: _worksheet(title="Standalone Checklist"),
+            }
+        )
+
+    def course_payload(self, **extra) -> dict:
+        return {
+            "email": READER,
+            "name": "Reader Person",
+            "country": "Germany",
+            "role": CourseRegistration.Role.DATA_ENGINEER,
+            "enroll": "on",
+            "newsletter": "on",
+            "company": "",
+            **extra,
+        }
+
+    def post(self, slug: str, payload: dict):
+        return self.client.post(f"/downloads/{slug}", payload)
+
+
+class ParserTests(TestCase):
+    def test_category_is_optional_plain_text(self) -> None:
+        self.assertEqual(worksheet_record(_worksheet(), slug="a", source_path="a")["category"], "")
+        record = worksheet_record(
+            _worksheet(category=" Data engineering "), slug="a", source_path="a"
+        )
+        self.assertEqual(record["category"], "Data engineering")
+        for bad in ({"x": 1}, 3, "x" * 61, ""):
+            with self.subTest(bad=bad), self.assertRaises(REJECTED):
+                worksheet_record(_worksheet(category=bad), slug="a", source_path="a")
+
+
+class FlagTests(DownloadsBase):
+    @override_settings(DOWNLOADS_CATALOG_ENABLED=False)
+    def test_every_route_404s_while_the_catalogue_is_off(self) -> None:
+        token = downloads_catalog.file_token(DE)
+        for path in ("/downloads", f"/downloads/{DE}", f"/downloads/{DE}/file?token={token}"):
+            with self.subTest(path):
+                self.assertEqual(self.client.get(path).status_code, 404)
+        self.assertEqual(self.post(DE, self.course_payload()).status_code, 404)
+        self.assertNotIn('href="/downloads"', self.client.get("/newsletter").content.decode())
+        self.assertNotIn("/downloads", self.client.get("/sitemaps/main.xml").content.decode())
+        # The legacy PDF keeps working, untouched.
+        self.assertEqual(self.client.get(f"/downloads/{DE}.pdf").status_code, 200)
+
+    def test_footer_and_sitemap_list_the_catalogue_while_it_is_on(self) -> None:
+        self.assertIn('href="/downloads"', self.client.get("/newsletter").content.decode())
+        sitemap = self.client.get("/sitemaps/main.xml").content.decode()
+        for path in ("/downloads<", f"/downloads/{DE}<", f"/downloads/{STANDALONE}<"):
+            self.assertIn(f"https://datatalks.club{path}", sitemap)
+
+
+class IndexTests(DownloadsBase):
+    def test_categories_group_the_resources_and_uncategorized_comes_last(self) -> None:
+        labels = [category.label for category in downloads_catalog.categories()]
+        self.assertEqual(labels, ["Data engineering", "Machine learning", "Other downloads"])
+        page = self.client.get("/downloads").content.decode()
+        self.assertIn("<h1>Free downloads</h1>", page)
+        self.assertIn('<link rel="canonical" href="https://datatalks.club/downloads">', page)
+        self.assertIn(f'href="/downloads/{DE}"', page)
+        self.assertIn("Goes with Data Engineering Zoomcamp", page)
+        # The index never hands out the file.
+        self.assertNotIn(".pdf", page)
+        self.assertNotIn("/file?", page)
+
+
+class DetailTests(DownloadsBase):
+    def test_an_eligible_cohort_draws_the_course_fields_and_a_ticked_box(self) -> None:
+        page = self.client.get(f"/downloads/{DE}").content.decode()
+        for name in ("email", "name", "country", "role", "company_name"):
+            self.assertIn(f'name="{name}"', page)
+        self.assertIn("Add me to the next cohort of Data Engineering Zoomcamp", page)
+        enroll = page.split('name="enroll"')[1].split(">")[0]
+        newsletter = page.split('name="newsletter"')[1].split(">")[0]
+        self.assertIn("checked", enroll)
+        self.assertNotIn("checked", newsletter)
+        self.assertIn("required", newsletter)
+        self.assertIn("Subscribe to the newsletter", page)
+        self.assertNotIn("csrfmiddlewaretoken", page)
+        self.assertNotIn('name="accepted_newsletter"', page)
+        self.assertIn(f'<link rel="canonical" href="https://datatalks.club/downloads/{DE}">', page)
+        self.assertIn('<button class="cta cta-primary', page)
+
+    def test_no_course_or_no_eligible_cohort_asks_for_the_email_only(self) -> None:
+        for slug in (STANDALONE, "ml-zoomcamp-roadmap-tracker"):
+            with self.subTest(slug):
+                page = self.client.get(f"/downloads/{slug}").content.decode()
+                self.assertIn('name="email"', page)
+                self.assertIn('name="newsletter"', page)
+                for name in ("name", "country", "role", "enroll"):
+                    self.assertNotIn(f'name="{name}"', page)
+
+    def test_a_stale_inactive_or_application_cohort_is_never_offered(self) -> None:
+        item = downloads_catalog.resource(DE)
+        assert item is not None
+        self.assertIsNotNone(downloads_catalog.next_cohort_offer(item))
+        cases = {
+            "started": ("start_date", timezone.localdate() - timedelta(days=1)),
+            "finished": ("finished", True),
+        }
+        for label, (field, value) in cases.items():
+            with self.subTest(label):
+                original = getattr(self.cohort, field)
+                setattr(self.cohort, field, value)
+                self.cohort.save()
+                self.assertIsNone(downloads_catalog.next_cohort_offer(item))
+                setattr(self.cohort, field, original)
+                self.cohort.save()
+        self.campaign.requires_approval = True
+        self.campaign.save()
+        self.assertIsNone(downloads_catalog.next_cohort_offer(item))
+        self.campaign.requires_approval = False
+        self.campaign.is_active = False
+        self.campaign.save()
+        self.assertIsNone(downloads_catalog.next_cohort_offer(item))
+
+
+class SubmitTests(DownloadsBase):
+    def test_the_newsletter_box_is_required_and_nothing_is_stored_without_it(self) -> None:
+        response = self.post(DE, self.course_payload(newsletter=""))
+        self.assertEqual(response.status_code, 400)
+        page = response.content.decode()
+        self.assertIn(downloads_catalog.NEWSLETTER_REQUIRED, page)
+        # One error for the one box: the course form's own copy stays silent.
+        self.assertNotIn("I agree to be added", page)
+        self.assertIn("private", response["Cache-Control"])
+        self.assertFalse(PendingCourseRegistration.objects.exists())
+        self.assertFalse(CourseInterestSignup.objects.exists())
+        self.assertNotIn("/file?token=", response.content.decode())
+
+    def test_course_fields_are_validated_by_the_registration_form(self) -> None:
+        response = self.post(DE, self.course_payload(country="Atlantis", name=""))
+        self.assertEqual(response.status_code, 400)
+        page = response.content.decode()
+        self.assertIn("Select a valid country.", page)
+        self.assertFalse(PendingCourseRegistration.objects.exists())
+
+    def test_a_kept_cohort_box_registers_through_the_course_service(self) -> None:
+        response = self.post(DE, self.course_payload())
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("private", response["Cache-Control"])
+        pending = PendingCourseRegistration.objects.get()
+        self.assertEqual(pending.campaign, self.campaign)
+        self.assertEqual(pending.email_normalized, READER)
+        self.assertIs(pending.payload["accepted_newsletter"], True)
+        self.assertIsNone(pending.completed_at)
+        # The registration's own confirmation carries the newsletter: one email.
+        self.assertFalse(CourseInterestSignup.objects.exists())
+        self.assertFalse(CourseRegistration.objects.exists())
+        page = response.content.decode()
+        self.assertIn("confirm your registration for the next cohort", page)
+        token = page.split("/file?token=")[1].split('"')[0]
+        pdf = self.client.get(f"/downloads/{DE}/file?token={token}")
+        self.assertEqual(pdf.status_code, 200)
+        self.assertEqual(pdf["Content-Type"], "application/pdf")
+        self.assertIn("no-store", pdf["Cache-Control"])
+        self.assertIn("noindex", pdf["X-Robots-Tag"])
+        # A retry reuses the pending row.
+        self.post(DE, self.course_payload())
+        self.assertEqual(PendingCourseRegistration.objects.count(), 1)
+
+    def test_a_cleared_cohort_box_registers_nobody_and_asks_for_the_newsletter(self) -> None:
+        response = self.post(DE, self.course_payload(enroll=""))
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(PendingCourseRegistration.objects.exists())
+        self.assertFalse(CourseRegistration.objects.exists())
+        signup = CourseInterestSignup.objects.get()
+        self.assertEqual(
+            (signup.normalized_email, signup.course_slug, signup.download_slug),
+            (READER, "de-zoomcamp", DE),
+        )
+        self.assertIsNone(signup.confirmed_at)
+        self.assertIn("confirm the newsletter", response.content.decode())
+
+    def test_forged_course_fields_never_register_where_no_box_was_drawn(self) -> None:
+        forged = self.course_payload(campaign="de-zoomcamp", course_slug="de-zoomcamp")
+        for slug in (STANDALONE, "ml-zoomcamp-roadmap-tracker"):
+            with self.subTest(slug):
+                self.assertEqual(self.post(slug, forged).status_code, 200)
+        self.assertFalse(PendingCourseRegistration.objects.exists())
+        self.assertEqual(
+            sorted(CourseInterestSignup.objects.values_list("course_slug", flat=True)),
+            ["", "ml-zoomcamp"],
+        )
+
+    def test_an_address_already_registered_still_gets_the_file(self) -> None:
+        CourseRegistration.objects.create(
+            campaign=self.campaign,
+            course=self.cohort,
+            email=READER,
+            name="Reader",
+            country="Germany",
+            role=CourseRegistration.Role.DATA_ENGINEER,
+        )
+        response = self.post(DE, self.course_payload())
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("already registered for Data Engineering Zoomcamp", response.content.decode())
+        self.assertFalse(PendingCourseRegistration.objects.exists())
+        self.assertEqual(CourseInterestSignup.objects.get().course_slug, "de-zoomcamp")
+
+    def test_the_honeypot_stores_nothing_and_hands_out_no_file(self) -> None:
+        response = self.post(DE, self.course_payload(company="Bot Inc"))
+        self.assertEqual(response.status_code, 400)
+        self.assertNotIn("/file?token=", response.content.decode())
+        self.assertFalse(PendingCourseRegistration.objects.exists())
+        self.assertFalse(CourseInterestSignup.objects.exists())
+
+    def test_a_rate_limited_address_gets_no_file(self) -> None:
+        with patch(
+            "accounts.services.course_interest._admit",
+            side_effect=course_interest.SignupRefused("rate_limited"),
+        ):
+            response = self.post(DE, self.course_payload(enroll=""))
+        self.assertEqual(response.status_code, 429)
+        self.assertNotIn("/file?token=", response.content.decode())
+
+
+class FileTests(DownloadsBase):
+    def test_the_file_needs_a_fresh_token_for_that_resource(self) -> None:
+        other = downloads_catalog.file_token(STANDALONE)
+        for query in ("", "?token=", "?token=forged", f"?token={other}"):
+            with self.subTest(query):
+                self.assertEqual(self.client.get(f"/downloads/{DE}/file{query}").status_code, 404)
+        token = downloads_catalog.file_token(DE)
+        later = timezone.now() + timedelta(seconds=downloads_catalog.FILE_TOKEN_MAX_AGE + 5)
+        with patch("django.core.signing.time.time", return_value=later.timestamp()):
+            self.assertEqual(downloads_catalog.file_token_slug(token), "")
+        self.assertEqual(downloads_catalog.file_token_slug(token), DE)
+
+    @override_settings(DOWNLOADS_GATE_LEGACY_PDF=True)
+    def test_the_gated_legacy_pdf_redirects_to_the_resource_page(self) -> None:
+        response = self.client.get(f"/downloads/{DE}.pdf")
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response["Location"], f"/downloads/{DE}")
+        self.assertIn("no-store", response["Cache-Control"])
+
+
+@override_settings(COMMUNITY_BASE=RELAY_SETTINGS, RELAY_NEWSLETTER_API_KEY=NEWSLETTER_KEY)
+class CourselessNewsletterTests(DownloadsBase):
+    def test_a_download_without_a_course_subscribes_without_an_interest_tag(self) -> None:
+        item = downloads_catalog.resource(STANDALONE)
+        assert item is not None
+        download = downloads_catalog._interest_download(item)
+        token = course_interest.submit(download, email=READER, consent=True)
+        assert token
+        asked = self.client.get(f"/downloads/subscribe/confirm?token={token}")
+        self.assertContains(asked, "You'll get DataTalks.Club Weekly. If you already get it")
+        with patch(TRANSPORT, side_effect=relay()) as transport:
+            outcome = course_interest.confirm(token)
+        self.assertEqual(outcome.state, "confirmed")
+        [write] = [call for call in transport.call_args_list if call.args[1] != BATCH_URL]
+        tags = write.kwargs["json"]["tags"]
+        self.assertIn("consent-course-download", tags)
+        self.assertFalse([tag for tag in tags if tag.startswith("course-interest-")])

@@ -24,6 +24,9 @@
       <div class="site-footer-aside">
         <nav class="site-footer-nav" aria-label="Footer">
           <a class="site-footer-nav-link app-link" href="/academy/">Academy</a>
+          {% if downloads_catalog_enabled %}
+            <a class="site-footer-nav-link app-link" href="/downloads">Downloads</a>
+          {% endif %}
           {% if site_footer_sponsors_url %}
             {% comment %}The sponsorship article, as a literal path: this footer also renders under the compatibility urlconf.{% endcomment %}
             <a class="site-footer-nav-link app-link" href="/blog/sponsor-datatalks-club.html">Sponsor us</a>

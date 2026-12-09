@@ -3132,6 +3132,17 @@ def _record_media_failure(
     )
 
 
+def _downloads_entries() -> tuple[tuple[str, str], ...]:
+    """/downloads and each resource page, while the catalogue is released."""
+
+    if not getattr(settings, "DOWNLOADS_CATALOG_ENABLED", False):
+        return ()
+    return (
+        ("/downloads", ""),
+        *((f"/downloads/{record['slug']}", "") for record in catalogue.download_worksheets()),
+    )
+
+
 def _section_records(section: str) -> tuple[tuple[str, str], ...]:
     # /slack is a database-owned page: it is listed when a row publishes it and
     # absent when none does, rather than being a permanent entry that 404s.
@@ -3142,6 +3153,7 @@ def _section_records(section: str) -> tuple[tuple[str, str], ...]:
             ("/newsletter", ""),
             # The legal pages (/terms, /privacy, /impressum) carry noindex, so they stay out.
             *slack_entries,
+            *_downloads_entries(),
         ),
     }
     if section in static_sections:

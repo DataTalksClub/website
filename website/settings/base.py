@@ -767,3 +767,10 @@ CERTIFICATE_AWS_REGION = os.getenv("CERTIFICATE_AWS_REGION", "eu-west-1").strip(
 # Optional write-back of issued URLs to the legacy CMP (courses.datatalks.club); CLI-only.
 CMP_BASE_URL = os.getenv("CMP_BASE_URL", "https://courses.datatalks.club").strip().rstrip("/")
 CMP_STAFF_API_TOKEN = os.getenv("CMP_STAFF_API_TOKEN", "").strip()
+# The categorized Downloads catalogue (/downloads, /downloads/<slug>) and its
+# form. Enable with the shared email-confirmation and file-access changes.
+DOWNLOADS_CATALOG_ENABLED = env_flag("DOWNLOADS_CATALOG_ENABLED", default=False)
+# Turn the legacy public /downloads/<slug>.pdf into a redirect to the gated
+# page. Off until the catalogue is live; invalidate /downloads/* at the CDN
+# when switching it on.
+DOWNLOADS_GATE_LEGACY_PDF = env_flag("DOWNLOADS_GATE_LEGACY_PDF", default=False)

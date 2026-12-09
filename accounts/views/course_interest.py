@@ -64,13 +64,15 @@ def course_interest_confirm(request: HttpRequest) -> HttpResponse:
     if request.method != "POST":
         row = course_interest.pending_row(token)
         title = course_interest.course_title_of(row) if row is not None else ""
-        context = {"state": "ask" if title else "invalid", "course_title": title, "token": token}
+        # A download without a course has no title to show, and is still valid.
+        valid = row is not None and bool(title or not row.course_slug)
+        context = {"state": "ask" if valid else "invalid", "course_title": title, "token": token}
         return _private(
             render(
                 request,
                 "account/course_interest_confirm.html",
                 context,
-                status=200 if title else 400,
+                status=200 if valid else 400,
             )
         )
     outcome = course_interest.confirm(token)

@@ -98,3 +98,5 @@ PUBLIC_MEDIA_S3_REGION = ""
 PUBLIC_MEDIA_S3_ENDPOINT_URL = ""
 PUBLIC_MEDIA_S3_TIMEOUT_SECONDS = 5.0
 PUBLIC_MEDIA_MAX_OBJECT_BYTES = 8 * 1024 * 1024
+# The Downloads catalogue is exercised in tests; production keeps it off.
+DOWNLOADS_CATALOG_ENABLED = True

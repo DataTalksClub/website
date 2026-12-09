@@ -219,7 +219,9 @@ def _admit(normalized: str) -> None:
 # --- the form ------------------------------------------------------------------------
 
 
-def submit(download: CourseDownload, *, email: object, consent: bool, now=None) -> str | None:
+def submit(
+    download: CourseDownload, *, email: object, consent: bool, now=None, admit: bool = True
+) -> str | None:
     """Store the request and queue its confirmation email.
 
     Raises :class:`SignupRefused` (``invalid_email``, ``consent_required``,
@@ -233,7 +235,8 @@ def submit(download: CourseDownload, *, email: object, consent: bool, now=None) 
     normalized = normalized_email(email)
     if not consent:
         raise SignupRefused("consent_required")
-    _admit(normalized)
+    if admit:
+        _admit(normalized)
     with transaction.atomic():
         row, created = _request_row(normalized, download, now)
         if not created:
@@ -305,7 +308,11 @@ def send_confirmation_mail(row, download: CourseDownload, token: str):
     return send_package_mail(
         purpose=CONFIRM_PURPOSE,
         to=row.normalized_email,
-        context={"course_title": download.course_title, "confirm_url": confirm_url(token)},
+        context={
+            "course_title": download.course_title,
+            "download_title": download.title,
+            "confirm_url": confirm_url(token),
+        },
         idempotency_key=mail_idempotency_key(CONFIRM_PURPOSE, str(row.pk), digest(token)[:16]),
         category="account",
         sender=COURSES_SENDER,
@@ -351,7 +358,7 @@ def confirm(token: object, *, now=None) -> Confirmation:
     if row is None:
         return Confirmation("invalid")
     title = course_title_of(row)
-    if not title:
+    if row.course_slug and not title:
         # The family was hidden or renamed since the form: no tag to give.
         return Confirmation("invalid")
     result = Confirmation("confirmed", title, row.course_slug)
@@ -360,10 +367,10 @@ def confirm(token: object, *, now=None) -> Confirmation:
     try:
         reason = relay_batch_opt_out_reasons([row.normalized_email])[0]
         if reason is None:
-            push_consent(
-                row.normalized_email,
-                [*consent_tags(CONSENT_SOURCE), f"{INTEREST_TAG_PREFIX}{row.course_slug}"],
-            )
+            # A download without a course (``course_slug == ""``) adds no
+            # interest tag: the address is only subscribed.
+            interest = [f"{INTEREST_TAG_PREFIX}{row.course_slug}"] if row.course_slug else []
+            push_consent(row.normalized_email, [*consent_tags(CONSENT_SOURCE), *interest])
     except (RelayContactsError, OSError):
         logger.warning(
             "course_interest_confirm_failed",

@@ -89,3 +89,5 @@ for _declaration in COMMUNITY_BASE["CONTENT_SOURCES"]:  # noqa: F405
     if not _declaration["webhook_secret"]:
         _declaration["webhook_secret"] = LOCAL_DEVELOPMENT_SECRET_KEY  # noqa: F405
 del _declaration
+# The Downloads catalogue on a workstation (test transports only); production keeps it off.
+DOWNLOADS_CATALOG_ENABLED = env_flag("DOWNLOADS_CATALOG_ENABLED", default=True)  # noqa: F405
