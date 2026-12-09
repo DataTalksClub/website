@@ -70,6 +70,9 @@ import hashlib
 import logging
 import time
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any
 
 from django.conf import settings
@@ -162,6 +165,7 @@ CACHEABLE_VIEWS = frozenset(
         "courses.views.shared_course.shared_lesson_view",
         "courses.views.shared_course.shared_module_view",
         "courses.views.wrapped.wrapped_view",
+        "courses.views.registration.registration_providers_fragment_view",
     }
 )
 
@@ -520,6 +524,7 @@ COUNT_FREE_VIEWS = frozenset(
         "courses.views.site_project_gallery.family_projects_view",
         "courses.views.site_project_gallery.site_project_gallery_view",
         "courses.views.wrapped.wrapped_view",
+        "courses.views.registration.registration_providers_fragment_view",
     }
 )
 
@@ -554,6 +559,30 @@ def mark_public_counts_changed() -> None:
         logger.warning("anonymous page cache count mark failed", exc_info=True)
 
 
+#: Set while a caller saves count-only rows whose count mark it hands to a
+#: durable job (see ``count_mark_deferred``).
+_COUNT_MARK_DEFERRED: ContextVar[bool] = ContextVar("page_cache_count_mark_deferred", default=False)
+
+
+@contextmanager
+def count_mark_deferred() -> Iterator[None]:
+    """Skip the public-count mark for count-only writes inside the block.
+
+    The mark is a write to the cache table (three primary statements after
+    commit).  A request that writes a registration and queues a job in the
+    same transaction leaves the mark to that job (``note_model_write``), as
+    the confirm click does (intake 8fe34533); counts may lag
+    ``COUNT_FRESHNESS_SECONDS`` by design.  Content writes still invalidate.
+    The caller owns the mark: every job it queues must make it.
+    """
+
+    token = _COUNT_MARK_DEFERRED.set(True)
+    try:
+        yield
+    finally:
+        _COUNT_MARK_DEFERRED.reset(token)
+
+
 def _handle_model_write(sender: Any = None, **kwargs: Any) -> None:
     """Bump the generation on any content-affecting database write while enabled.
 
@@ -569,6 +598,8 @@ def _handle_model_write(sender: Any = None, **kwargs: Any) -> None:
         return
     kind = _write_kind(sender)
     if kind == "private":
+        return
+    if kind == "count" and _COUNT_MARK_DEFERRED.get():
         return
     from django.db import transaction
 

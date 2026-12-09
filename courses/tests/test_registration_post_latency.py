@@ -709,3 +709,192 @@ class ResendConfirmationJobTests(_RegistrationPostCase):
                 recipient_email="latfix-resend-fallback@example.com",
             ).exists()
         )
+
+
+@override_settings(REGISTRATION_REQUIRES_ACCOUNT=True)
+class FinishPostBudgetTests(_RegistrationPostCase):
+    """``POST /courses/register/finish/<token>/`` (intake 59a84e14).
+
+    Production logged 61 primary statements for a click that creates the
+    account and 43 for an existing account: the "you're registered" email
+    and the contacts push ran in ``on_commit`` on the request thread.  They
+    now ride in the ``courses.registration_created`` job, as the member
+    path's do, with the same per-registration idempotency keys.
+    """
+
+    def _pending_link(self, email, *, name="Finish Learner"):
+        from courses.models.pending_registration import PendingCourseRegistration
+        from courses.services.registration_flow import PENDING_TTL, _issue_pending_token
+
+        now = timezone.now()
+        pending = PendingCourseRegistration(
+            campaign=self.campaign,
+            email=email,
+            email_normalized=email,
+            payload={
+                "name": name,
+                "country": "Germany",
+                "role": CourseRegistration.Role.DATA_ENGINEER,
+                "accepted_newsletter": True,
+            },
+            expires_at=now + PENDING_TTL,
+        )
+        token = _issue_pending_token(pending, now)
+        pending.save()
+        return reverse("registration_pending_confirm", args=[token])
+
+    def _finish(self, url, client=None):
+        client = client or Client()
+        with (
+            override_settings(COMMUNITY_BASE=self._relay()),
+            patch("community_base.jobs.backends.relay.submit_async", return_value=True),
+        ):
+            with (
+                CaptureQueriesContext(connection) as ctx,
+                self.captureOnCommitCallbacks(execute=True),
+            ):
+                response = client.post(url)
+        return response, ctx
+
+    def _warm(self):
+        """A first finish click fills the shared caches; its rows stay."""
+
+        response, _ = self._finish(self._pending_link("finish-warm@example.com"))
+        self.assertEqual(response.status_code, 302)
+
+    def _assert_effects_once(self, email, registration):
+        """The job sends the "you're registered" email and queues the push, once."""
+
+        self.assertFalse(EmailDelivery.objects.filter(recipient_email=email).exists())
+        self.assertFalse(
+            JobIntent.objects.filter(
+                handler=CONTACTS_HANDLER, payload__registration_id=registration.pk
+            ).exists()
+        )
+        created = JobIntent.objects.get(
+            handler=REGISTRATION_CREATED_HANDLER, payload__registration_id=registration.pk
+        )
+        self.assertEqual(
+            created.payload, {"registration_id": registration.pk, "kind": "registered"}
+        )
+        self._run(created)
+        self._run(created)  # a Relay retry sends nothing twice
+        self.assertEqual(
+            EmailDelivery.objects.filter(
+                template_key="course-registered", recipient_email=email
+            ).count(),
+            1,
+        )
+        self.assertEqual(
+            JobIntent.objects.filter(
+                handler=CONTACTS_HANDLER, payload__registration_id=registration.pk
+            ).count(),
+            1,
+        )
+
+    def _assert_no_request_side_effects(self, ctx):
+        sqls = [q["sql"] for q in ctx.captured_queries]
+        # No mail context, delivery row or family read for the host page.
+        for table in ('"cb_mail_emaildelivery"', '"courses_course_family"'):
+            self.assertFalse([q for q in sqls if f"FROM {table}" in q or f"INTO {table}" in q])
+        self.assertEqual(len([q for q in sqls if 'FROM "courses_learnerprofile"' in q]), 0)
+
+    def test_new_account_click_runs_effects_in_the_job_within_budget(self):
+        self._warm()
+        email = "finish-new@example.com"
+        response, ctx = self._finish(self._pending_link(email))
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response["Location"], f"{self.page}#register")
+        # Before intake 59a84e14: 70 statements here (61 on production).
+        self.assertLessEqual(len(ctx), 55, msg=f"Expected <= 55 queries, got {len(ctx)}")
+        self._assert_no_request_side_effects(ctx)
+        registration = CourseRegistration.objects.get(email_normalized=email)
+        self.assertTrue(registration.email_confirmed)
+        profile = LearnerProfile.objects.get(user=registration.user)
+        self.assertEqual(profile.certificate_name, "Finish Learner")
+        self.assertEqual(profile.country, "Germany")
+        self.assertIsNotNone(profile.profile_confirmed_at)
+        self._assert_effects_once(email, registration)
+
+    def test_existing_account_click_runs_effects_in_the_job_within_budget(self):
+        self._warm()
+        email = "finish-old@example.com"
+        account = self._member(email=email)
+        response, ctx = self._finish(self._pending_link(email, name="Other Name"))
+        self.assertEqual(response.status_code, 302)
+        # Before intake 59a84e14: 43 statements here.
+        self.assertLessEqual(len(ctx), 28, msg=f"Expected <= 28 queries, got {len(ctx)}")
+        self._assert_no_request_side_effects(ctx)
+        registration = CourseRegistration.objects.get(email_normalized=email)
+        self.assertEqual(registration.user, account)
+        # An existing profile is only filled, never overwritten.
+        self.assertEqual(LearnerProfile.objects.get(user=account).certificate_name, "Latfix Member")
+        self._assert_effects_once(email, registration)
+        # A second click on the used link changes nothing and sends nothing.
+        response, _ = self._finish(self._pending_link(email))
+        self.assertEqual(CourseRegistration.objects.filter(email_normalized=email).count(), 1)
+        self.assertEqual(EmailDelivery.objects.filter(recipient_email=email).count(), 1)
+
+    def test_failed_intent_write_falls_back_to_after_commit_effects(self):
+        email = "finish-fallback@example.com"
+        url = self._pending_link(email)
+        with (
+            patch(
+                "community_base.jobs.dispatch_after_commit",
+                side_effect=RuntimeError("queue down"),
+            ),
+            self.assertLogs("courses.services.registration_flow", level="ERROR"),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            response = Client().post(url)
+        self.assertEqual(response.status_code, 302)
+        registration = CourseRegistration.objects.get(email_normalized=email)
+        self.assertEqual(
+            EmailDelivery.objects.filter(
+                template_key="course-registered", recipient_email=email
+            ).count(),
+            1,
+        )
+        self.assertTrue(
+            JobIntent.objects.filter(
+                handler=CONTACTS_HANDLER, payload__registration_id=registration.pk
+            ).exists()
+        )
+
+    def test_recovery_completion_queues_the_push_without_the_registered_email(self):
+        from courses.models.pending_registration import PendingCourseRegistration
+        from courses.services.registration_flow import (
+            AWAITING_KIND,
+            complete_pending_registration,
+        )
+
+        email = "finish-recovery@example.com"
+        self._pending_link(email)
+        pending = PendingCourseRegistration.objects.get(email_normalized=email)
+        with self.captureOnCommitCallbacks(execute=True):
+            completion = complete_pending_registration(pending, send_registered=False)
+        created = JobIntent.objects.get(handler=REGISTRATION_CREATED_HANDLER)
+        self.assertEqual(
+            created.payload, {"registration_id": completion.registration.pk, "kind": AWAITING_KIND}
+        )
+        self._run(created)
+        self.assertFalse(EmailDelivery.objects.filter(recipient_email=email).exists())
+        self.assertTrue(
+            JobIntent.objects.filter(
+                handler=CONTACTS_HANDLER, payload__registration_id=completion.registration.pk
+            ).exists()
+        )
+
+    def test_public_count_mark_moves_from_the_click_to_the_job(self):
+        email = "finish-count@example.com"
+        url = self._pending_link(email)
+        with (
+            patch("core.page_cache._enabled", return_value=True),
+            patch("core.page_cache.invalidate_anonymous_page_cache"),
+            patch("core.page_cache.mark_public_counts_changed") as mark,
+        ):
+            response, _ = self._finish(url)
+            self.assertEqual(response.status_code, 302)
+            mark.assert_not_called()
+            self._run(JobIntent.objects.get(handler=REGISTRATION_CREATED_HANDLER))
+            mark.assert_called()

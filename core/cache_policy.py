@@ -191,6 +191,9 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "core.views.sponsors": EDITORIAL_DETAIL,
     "core.views.tour": EDITORIAL_DETAIL,
     "courses.views.course.course_family_view": EDITORIAL_DETAIL,
+    # The registration section's provider buttons: the provider list and the
+    # campaign's page, no CSRF token or viewer state (intake 59a84e14).
+    "courses.views.registration.registration_providers_fragment_view": PUBLIC_CATALOG_DETAIL,
     # -- Public: hubs, feeds, sitemaps (registered selectors only, via
     # QUERY_ALLOWLISTS).
     "content.feeds.site_feed": PUBLIC_HUB_FEED,
@@ -253,6 +256,9 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "core.views.management_slash_redirect": PERMANENT_REDIRECT,
     "courses.views.course_aliases.legacy_course_redirect": PERMANENT_REDIRECT,
     "courses.views.course_aliases.legacy_cmp_redirect": PERMANENT_REDIRECT,
+    # The old ``/register/<campaign>`` links: a clean one is a shared 301 to
+    # the course page; a tracked (``?src``/``?ref``) one is private.
+    "courses.views.registration.legacy_registration_view": PERMANENT_REDIRECT,
     # Trailing-slash spellings of rendered detail pages: each resolves the record the
     # canonical serves and 301s to that canonical once, so the Location carries only the
     # stable public path plus the raw (credential-free) query.
@@ -400,7 +406,6 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "courses.views.registration.registration_campaign_view": PRIVATE_DYNAMIC,
     "courses.views.registration.registration_csrf_token_view": PRIVATE_DYNAMIC,
     "courses.views.registration.registration_pending_confirm_view": PRIVATE_DYNAMIC,
-    "courses.views.registration.registration_providers_fragment_view": PRIVATE_DYNAMIC,
     "courses.views.registration_confirmation.registration_confirm_view": (PRIVATE_DYNAMIC),
     "courses.views.registration_confirmation."
     "registration_confirmation_resend_view": PRIVATE_DYNAMIC,

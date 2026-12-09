@@ -121,7 +121,17 @@ def _invite_handoff(user, registration, outcome) -> dict:
 
     from courses.models import Cohort
 
-    cohort = Cohort.objects.select_related("course").filter(pk=cohort_id).first()
+    # The confirm lookup joined the campaign's cohort and family (intake
+    # 59a84e14); a registration on another cohort, or a row from the locked
+    # path, reads it as before.
+    current_course = RegistrationCampaign.current_course.field
+    cohort = (
+        campaign.current_course
+        if cohort_id == campaign.current_course_id and current_course.is_cached(campaign)
+        else None
+    )
+    if cohort is None or not Cohort.course.field.is_cached(cohort):
+        cohort = Cohort.objects.select_related("course").filter(pk=cohort_id).first()
     if cohort is None:
         return {}
     return {

@@ -96,6 +96,56 @@ class ConfirmLinkLatencyTests(SignupEventsBase):
         self.assertEqual(self.seat_events(account), {self.kickoff.pk, self.session.pk})
         self.assertEqual(JobIntent.objects.filter(handler=CONFIRMED_FOLLOWUPS_HANDLER).count(), 1)
 
+    def test_signed_in_click_builds_the_invite_link_without_a_cohort_read(self):
+        """Intake 59a84e14: the standby lookup joins the cohort and its family.
+
+        The signed-in owner's page links the cohort's "Invite friends" page;
+        that link used to cost one more primary read of the cohort.
+        """
+
+        _account, registration = self.pending_member_registration()
+        with CaptureQueriesContext(connection) as queries:
+            with self.captureOnCommitCallbacks(execute=True):
+                response = self.client.get(self.confirm_url(registration))
+        self.assertContains(response, "Your email is confirmed")
+        self.assertContains(
+            response, reverse("cohort_referrals", args=[self.family.slug, self.cohort.identifier])
+        )
+        cohort_reads = [
+            q["sql"]
+            for q in queries.captured_queries
+            if q["sql"].startswith("SELECT") and 'FROM "courses_cohort"' in q["sql"]
+        ]
+        self.assertEqual(cohort_reads, [])
+
+        # A repeat click (settled by the standby read alone) links it too.
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.get(self.confirm_url(registration))
+        self.assertContains(
+            response, reverse("cohort_referrals", args=[self.family.slug, self.cohort.identifier])
+        )
+        self.assertFalse(
+            [q for q in queries.captured_queries if 'FROM "courses_cohort"' in q["sql"]]
+        )
+
+    def test_registration_on_another_cohort_still_links_its_own_cohort(self):
+        from courses.models import Cohort
+
+        _account, registration = self.pending_member_registration()
+        other = Cohort.objects.create(
+            course=self.family,
+            slug="flow-zoomcamp-2026",
+            title="Flow Zoomcamp 2026",
+            description="x",
+            year=2026,
+        )
+        CourseRegistration.objects.filter(pk=registration.pk).update(course=other)
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.get(self.confirm_url(registration))
+        self.assertContains(
+            response, reverse("cohort_referrals", args=[self.family.slug, other.identifier])
+        )
+
     def test_stale_standby_row_falls_back_to_the_locked_decision(self):
         _account, registration = self.pending_member_registration()
         stale = CourseRegistration.objects.get(pk=registration.pk)

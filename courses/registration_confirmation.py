@@ -156,10 +156,14 @@ def confirm_registration_by_token(model_class, token, now=None):
 
 
 def _standby_lookup(model_class, token):
-    """The row as the standby has it (no lock, no transaction)."""
+    """The row as the standby has it (no lock, no transaction).
+
+    The campaign's current cohort and its family ride in the same read: the
+    signed-in confirm page builds its invite link from them (intake 59a84e14).
+    """
 
     return (
-        model_class.objects.select_related("campaign")
+        model_class.objects.select_related("campaign__current_course__course")
         .filter(email_confirmation_token=token)
         .first()
     )

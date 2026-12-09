@@ -15,6 +15,7 @@ from content_sync import ci_trigger as content_sync_ci_trigger
 from core import views as core_views
 from courses import urls as course_urls
 from courses.views import course_aliases, course_list, site_project_gallery
+from courses.views import registration as registration_views
 from courses.views.shared_course_assets import shared_course_asset
 from studio_courses import urls as studio_course_urls
 
@@ -353,8 +354,8 @@ urlpatterns = [
     *(
         path(
             f"register/{campaign_slug}",
-            public_views.permanent_public_redirect,
-            {"target": f"/courses/register/{campaign_slug}/"},
+            registration_views.legacy_registration_view,
+            {"campaign_slug": campaign_slug},
             name=f"legacy-register-slashless-{campaign_slug}",
         )
         for campaign_slug in (

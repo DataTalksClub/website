@@ -15,7 +15,9 @@ from unittest.mock import patch
 
 from allauth.account.models import EmailAddress
 from community_base.mail.models import EmailDelivery
+from django.db import connection
 from django.test import Client, TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
@@ -402,6 +404,142 @@ class RedirectTests(RegistrationFlowBase):
         response = self.client.get(reverse("registration_campaign", args=[orphan.slug]))
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'id="register"')
+
+
+class LegacyRegisterLinkTests(RegistrationFlowBase):
+    """``/register/<campaign>`` reaches the course page in one hop (intake 59a84e14)."""
+
+    def setUp(self):
+        super().setUp()
+        # The slashless aliases exist for these slugs only.
+        self.campaign.slug = "de-zoomcamp"
+        self.campaign.save(update_fields=["slug"])
+
+    def test_both_legacy_spellings_redirect_once_keeping_the_query(self):
+        for path in ("/register/de-zoomcamp", "/register/de-zoomcamp/"):
+            with self.subTest(path=path):
+                response = self.client.get(f"{path}?utm_source=x")
+                self.assertEqual(response.status_code, 301)
+                self.assertEqual(response["Location"], f"{self.page}?utm_source=x#register")
+                self.assertIn("no-store", response["Cache-Control"])
+                clean = self.client.get(path)
+                self.assertEqual(clean["Location"], f"{self.page}#register")
+                self.assertIn("public", clean["Cache-Control"])
+                # The course page answers the target itself: no second hop.
+                self.assertEqual(self.client.get(self.page).status_code, 200)
+
+    def test_src_click_and_ref_visit_are_remembered_on_the_one_hop(self):
+        from courses.services import cross_sell
+        from courses.services.invite_links import SESSION_KEY
+
+        inviter = self.member("inviter@example.com")
+        CourseRegistration.objects.create(
+            campaign=self.campaign,
+            course=self.cohort,
+            user=inviter,
+            email=inviter.email,
+            email_confirmed=True,
+        )
+        from courses.models.invite import InviteCode
+
+        code = InviteCode.objects.create(user=inviter, code="abc23def")
+        src = next(iter(cross_sell.LINK_SOURCES))
+        for path in ("/register/de-zoomcamp", "/register/de-zoomcamp/"):
+            with self.subTest(path=path):
+                client = Client()
+                with patch("courses.services.cross_sell.record_event") as event:
+                    response = client.get(f"{path}?src={src}&ref={code.code}")
+                self.assertEqual(response.status_code, 301)
+                self.assertEqual(
+                    response["Location"], f"{self.page}?src={src}&ref={code.code}#register"
+                )
+                event.assert_called_once()
+                session = client.session
+                self.assertIn(str(self.campaign.pk), session[cross_sell.SESSION_SOURCE_KEY])
+                self.assertIn(str(self.campaign.pk), session[SESSION_KEY])
+
+    def test_inactive_campaign_keeps_the_old_hop(self):
+        self.campaign.is_active = False
+        self.campaign.save(update_fields=["is_active"])
+        response = self.client.get("/register/de-zoomcamp")
+        self.assertEqual(response.status_code, 301)
+        self.assertEqual(response["Location"], "/courses/register/de-zoomcamp/")
+
+
+@override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
+class ProvidersFragmentCacheTests(RegistrationFlowBase):
+    """The provider buttons are shared by every clean anonymous fetch (intake 59a84e14)."""
+
+    PROVIDERS = [{"id": "google", "name": "Google", "login_url": "/accounts/google/login/"}]
+
+    def setUp(self):
+        from core.page_cache import reset_page_cache_state
+
+        super().setUp()
+        reset_page_cache_state()
+        self.addCleanup(reset_page_cache_state)
+        self.url = reverse("registration_providers_fragment", args=[self.campaign.slug])
+        providers = patch(
+            "accounts.views.login.get_available_providers",
+            side_effect=lambda safe_next: [
+                {**p, "login_url": f"{p['login_url']}?next={safe_next}"} for p in self.PROVIDERS
+            ],
+        )
+        providers.start()
+        self.addCleanup(providers.stop)
+
+    def get(self, client=None, **extra):
+        return (client or Client()).get(self.url, **extra)
+
+    def test_clean_anonymous_fetch_is_public_and_the_second_is_a_page_cache_hit(self):
+        first = self.get()
+        self.assertEqual(first.status_code, 200)
+        directives = first["Cache-Control"]
+        self.assertIn("public", directives)
+        self.assertIn("max-age=300", directives)
+        self.assertNotIn("private", directives)
+        self.assertNotIn("csrftoken", first.cookies)
+        self.assertNotIn("csrfmiddlewaretoken", first.content.decode())
+        with CaptureQueriesContext(connection) as queries:
+            second = self.get()
+        self.assertEqual(second.headers.get("X-Page-Cache"), "HIT")
+        self.assertEqual(second.content, first.content)
+        self.assertLessEqual(len(queries), 2)
+
+    def test_body_holds_no_viewer_state(self):
+        anonymous = self.get().content
+        member = self.member()
+        client = Client()
+        client.force_login(member)
+        signed_in = self.get(client)
+        # Same bytes for a member: nothing in the fragment reads the viewer.
+        self.assertEqual(signed_in.content, anonymous)
+        self.assertNotIn(member.email.encode(), signed_in.content)
+
+    def test_signed_in_and_cookie_bearing_fetches_stay_private_and_uncached(self):
+        self.get()  # store the anonymous fragment
+        member = self.member()
+        client = Client()
+        client.force_login(member)
+        signed_in = self.get(client)
+        self.assertNotIn("X-Page-Cache", signed_in.headers)
+        self.assertIn("no-store", signed_in["Cache-Control"])
+        cookie_client = Client()
+        cookie_client.cookies["sessionid_unknown"] = "x"
+        with_cookie = self.get(cookie_client)
+        self.assertNotIn("X-Page-Cache", with_cookie.headers)
+        self.assertIn("no-store", with_cookie["Cache-Control"])
+
+    def test_missing_providers_are_never_shared(self):
+        self.PROVIDERS = []
+        response = self.get()
+        self.assertIn("no-store", response["Cache-Control"])
+        self.assertNotIn("X-Page-Cache", self.get().headers)
+
+    def test_inactive_campaign_is_not_found(self):
+        self.campaign.is_active = False
+        self.campaign.save(update_fields=["is_active"])
+        self.assertEqual(self.get().status_code, 404)
 
 
 class OAuthFirstRegistrationTests(RegistrationFlowBase):

@@ -40,6 +40,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from core.countries import region_for_country
+from core.page_cache import count_mark_deferred
 from course_management.observability import record_event
 from courses.models.cohort import CourseRegistration, RegistrationCampaign
 from courses.models.pending_registration import PendingCourseRegistration
@@ -184,8 +185,6 @@ def after_registration_created(
     enqueue never invalidates the saved registration.
     """
 
-    from community_base.jobs import dispatch_after_commit
-
     from courses.registration_confirmation import (
         issue_confirmation_token,
         mark_registration_confirmed,
@@ -201,6 +200,18 @@ def after_registration_created(
         kind = AWAITING_KIND
     else:
         kind = CONFIRMATION_KIND
+    dispatch_registration_created(registration, kind)
+
+
+def dispatch_registration_created(registration, kind: str) -> None:
+    """Write the ``courses.registration_created`` intent in this transaction.
+
+    If the intent cannot be written, the effects run after commit in this
+    process instead, so a failed enqueue never loses the email or the push.
+    """
+
+    from community_base.jobs import dispatch_after_commit
+
     try:
         with transaction.atomic():
             dispatch_after_commit(
@@ -218,8 +229,12 @@ def after_registration_created(
 
 
 def _send_created_effects(registration, kind: str) -> None:
+    from core.page_cache import note_model_write
     from course_management.package_mail import send_registration_confirmation_mail
 
+    # The public-count mark a finish click leaves to this job (intake
+    # 59a84e14); a timestamp, so marking again for a member's save is harmless.
+    note_model_write(CourseRegistration)
     queue_registration_contacts(registration.pk)
     if kind == REGISTERED_KIND:
         send_registered_mail(registration)
@@ -563,12 +578,18 @@ def _account_for_email(email: str):
     from allauth.account.models import EmailAddress
     from django.contrib.auth import get_user_model
 
-    address = EmailAddress.objects.filter(email__iexact=email).select_related("user").first()
+    # The learner profile rides in the same read: the click fills it next.
+    address = (
+        EmailAddress.objects.filter(email__iexact=email)
+        .select_related("user", "user__learner_profile")
+        .first()
+    )
     if address is not None:
         return address.user
     return (
         get_user_model()
         .objects.filter(Q(email__iexact=email) | Q(identity__normalized_email=email))
+        .select_related("learner_profile")
         .order_by("pk")
         .first()
     )
@@ -609,10 +630,16 @@ def _create_account(email: str, name: str):
     return user
 
 
-def _apply_profile(user, payload: dict, *, overwrite: bool, now) -> None:
-    from courses.models.learner_profile import ensure_learner_profile
+def _apply_profile(user, payload: dict, *, overwrite: bool, now, new_account: bool) -> None:
+    """Fill the learner profile without reading it again (intake 59a84e14).
 
-    profile = ensure_learner_profile(user)
+    A new account was made in this transaction, so it has no row: one INSERT
+    carries the values.  An existing account arrives with its row (or its
+    absence) joined by ``_account_for_email``; anything else reads it as before.
+    """
+
+    from courses.models.learner_profile import LearnerProfile, ensure_learner_profile
+
     values = {
         "certificate_name": (payload.get("name") or "").strip(),
         "country": payload.get("country") or "",
@@ -620,6 +647,18 @@ def _apply_profile(user, payload: dict, *, overwrite: bool, now) -> None:
         "registration_role": payload.get("role") or "",
         "company_name": (payload.get("company_name") or "").strip(),
     }
+    reverse = LearnerProfile.user.field.remote_field
+    if new_account:
+        fields = {field: value for field, value in values.items() if value}
+        if overwrite:
+            fields["profile_confirmed_at"] = now
+        created = LearnerProfile.objects.create(user=user, **fields)
+        reverse.set_cached_value(user, created)
+        return
+    cached = reverse.get_cached_value(user, default=None) if reverse.is_cached(user) else None
+    profile: LearnerProfile = (
+        cached if isinstance(cached, LearnerProfile) else ensure_learner_profile(user)
+    )
     changed = []
     for field, value in values.items():
         if not value:
@@ -703,7 +742,13 @@ def complete_pending_registration(
         created_account = user is None
         if created_account:
             user = _create_account(email, payload.get("name", ""))
-        _apply_profile(user, payload, overwrite=created_account and proven, now=now)
+        _apply_profile(
+            user,
+            payload,
+            overwrite=created_account and proven,
+            now=now,
+            new_account=created_account,
+        )
         newsletter_ticked = _apply_newsletter(user, payload, now)
 
         registration = existing_registration(campaign, user=user, email=email)
@@ -712,10 +757,17 @@ def complete_pending_registration(
             registration = _build_registration(campaign, user, pending, payload, newsletter_ticked)
             registration.email_confirmed = True
             registration.email_confirmation_confirmed_at = now
-            registration.save()
-            if send_registered:
-                transaction.on_commit(partial(send_registered_mail, registration))
-            transaction.on_commit(partial(queue_registration_contacts, registration.pk))
+            # The email, the contacts push and the public-count mark ride in
+            # one durable intent written with the row, as the member path's
+            # do (intake 59a84e14): about twenty primary statements used to
+            # run after commit on the request thread.  The mail and contacts
+            # idempotency keys are unchanged, and a failed enqueue still runs
+            # them after commit.
+            with count_mark_deferred():
+                registration.save()
+            dispatch_registration_created(
+                registration, REGISTERED_KIND if send_registered else AWAITING_KIND
+            )
             from event_registrants.signup_events import queue_signup_events
 
             queue_signup_events(registration, stage="confirmed")

@@ -253,6 +253,18 @@ def _replace_segment_after(path: str, marker: str, old_value: str, new_value: st
 def legacy_cmp_redirect(request: HttpRequest, **route_kwargs: object) -> HttpResponse:
     """Answer one of the exact CMP root URL shapes built by :func:`legacy_cmp_url_patterns`."""
 
+    if (
+        getattr(request.resolver_match, "url_name", None) == "legacy-registration_campaign"
+        and "campaign_slug" in route_kwargs
+    ):
+        # ``/register/<campaign>/``: straight to the course page, tracking
+        # included (intake 59a84e14); anything else keeps the hop below.
+        from courses.views.registration import legacy_registration_redirect
+
+        one_hop = legacy_registration_redirect(request, str(route_kwargs["campaign_slug"]))
+        if one_hop is not None:
+            return one_hop
+
     path_info = request.path_info.lstrip("/")
     course_slug = route_kwargs.get("course_slug")
     cohort_identifier = route_kwargs.get("cohort_identifier")

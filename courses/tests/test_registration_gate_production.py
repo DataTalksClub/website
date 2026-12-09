@@ -45,7 +45,9 @@ class ProductionRegistrationGateTests(RegistrationCampaignBase):
         self.assertContains(fragment, "Continue with Google")
         self.assertNotContains(fragment, '<input type="hidden" name="csrfmiddlewaretoken"')
         self.assertNotIn("csrftoken", fragment.cookies)
-        self.assertIn("no-store", fragment["Cache-Control"])
+        # No token and no viewer state: shared by clean anonymous fetches
+        # (intake 59a84e14); the token comes from the lazy endpoint below.
+        self.assertEqual(fragment["Cache-Control"], "public, max-age=300")
 
         csrf_client = self.client_class(enforce_csrf_checks=True)
         csrf_response = csrf_client.get(reverse("registration_csrf_token"))
