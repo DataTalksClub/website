@@ -82,6 +82,8 @@ def route_template(request: HttpRequest) -> str:
     """The matched URL pattern, with a leading slash; no concrete values."""
 
     match = getattr(request, "resolver_match", None)
+    if match is None and request.META.get("dtc.unresolved"):
+        return UNMATCHED_ROUTE  # core.page_cache already failed to resolve it
     if match is None:
         # A page-cache hit answers before URL resolution; resolve for the label.
         try:

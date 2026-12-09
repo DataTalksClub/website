@@ -141,6 +141,8 @@ PAGE_CACHE_TABLE = "django_anonymous_page_cache"
 #: ``/`` branch (public home) is covered by ``core.views.home``; the
 #: authenticated branch never reaches lookup or store because its requests
 #: are credential-bearing.
+BREAKDOWN_VIEW_PATH = "courses.views.course_leaderboard.leaderboard_score_breakdown_view"
+
 CACHEABLE_VIEWS = frozenset(
     {
         "core.views.home",
@@ -183,6 +185,12 @@ CACHEABLE_VIEWS = frozenset(
         # drops the cohort's stored pages instead (intake 633ca85c).  Only the
         # canonical path is stored: ``?page=`` is in no query grammar.
         "courses.views.course_leaderboard.leaderboard_view",
+        # One learner's score breakdown (intake 9da950e8: a crawler walks
+        # thousands of them).  Its data lives in learner rows that never bump
+        # the generation; the stored page names the leaderboard version keys
+        # it was rendered under (PAGE_DEPENDENCIES_ATTR) and a hit re-checks
+        # them, so a score, enrollment or profile change shows at once.
+        BREAKDOWN_VIEW_PATH,
     }
 )
 
@@ -633,6 +641,7 @@ COUNT_FRESHNESS_SECONDS = 300
 #: unreviewed view is count-sensitive by default.
 COUNT_FREE_VIEWS = frozenset(
     {
+        BREAKDOWN_VIEW_PATH,
         "content.public_views.article_detail",
         "content.public_views.book_detail",
         "content.public_views.collection_hub",
@@ -679,6 +688,17 @@ RELEASE_STABLE_VIEWS = COUNT_FREE_VIEWS | {"content.public_views.person_detail"}
 #: past event; ``website.cutover._QUIET_EDGE_VIEWS``).  A stored entry keeps
 #: the mark so a page-cache hit is retained the same way.
 QUIET_RESPONSE_ATTR = "dtc_quiet_edge_page"
+
+#: Request attribute a view sets to ``{default-cache key: value}``: the version
+#: keys its page was rendered under.  The stored entry keeps them and a hit is
+#: served only while every key still holds the same value, for pages whose
+#: data never bumps the generation (one extra cache read, no database).
+PAGE_DEPENDENCIES_ATTR = "page_cache_dependencies"
+
+#: Per-view TTL overrides, seconds.  The score breakdown also renders a few
+#: enrollment fields (display name) that bump no version key; ten minutes
+#: bounds how long such an edit can lag.
+VIEW_TTL_SECONDS: dict[str, int] = {BREAKDOWN_VIEW_PATH: 600}
 
 
 def _write_kind(sender: Any) -> str:
@@ -793,6 +813,10 @@ def note_model_write(model: Any) -> None:
     _handle_model_write(sender=model)
 
 
+#: Set when the path resolved to no URL pattern (an unmatched 404).
+UNRESOLVED_ENVIRON_KEY = "dtc.unresolved"
+
+
 def _resolved_view_path(request: HttpRequest) -> str | None:
     """Resolve the view that will serve this request, without raising.
 
@@ -807,6 +831,8 @@ def _resolved_view_path(request: HttpRequest) -> str | None:
     try:
         match = resolve(request.path_info)
     except Resolver404:
+        # The access log's route label reads this instead of resolving again.
+        request.META[UNRESOLVED_ENVIRON_KEY] = "1"
         return None
     if getattr(request, "resolver_match", None) is None:
         request.resolver_match = match
@@ -891,7 +917,28 @@ QUERY_READ_KEYS: dict[str, frozenset[str]] = {
     "courses.views.shared_course.shared_lesson_view": frozenset({"cohort"}),
     "courses.views.shared_course.shared_module_view": frozenset({"cohort"}),
     "courses.views.course_leaderboard.leaderboard_view": frozenset({"page"}),
+    BREAKDOWN_VIEW_PATH: frozenset(),
 }
+
+#: Views on a private route name (``core.middleware.PRIVATE_ROUTE_NAMES``:
+#: never shared at the edge, ``private, no-store`` on the way out) whose
+#: *anonymous* rendering is still the same bytes for every anonymous visitor.
+#: The origin page cache may share it among anonymous visitors only; the outer
+#: response policy keeps the edge directive private.  The score breakdown
+#: shows what the learner chose to publish on the public leaderboard; only
+#: its owner and staff see more, and they are never anonymous.
+ORIGIN_SHARED_PRIVATE_VIEWS = frozenset({BREAKDOWN_VIEW_PATH})
+
+
+def _origin_shares_private_route(request: HttpRequest, view_path: str) -> bool:
+    from core.middleware import PRIVATE_PREFIXES
+
+    return (
+        view_path in ORIGIN_SHARED_PRIVATE_VIEWS
+        and not getattr(request, "private_response_required", False)
+        and not any(request.path.startswith(prefix) for prefix in PRIVATE_PREFIXES)
+    )
+
 
 #: A longer raw query is never canonicalised; it bypasses as before.
 MAX_IGNORED_QUERY_LENGTH = 1024
@@ -944,7 +991,7 @@ def lookup_key(request: HttpRequest) -> str | None:
     # credential cookie shape stays private here automatically.
     from core.middleware import _is_credential_bearing_request, _is_private_surface
 
-    if _is_private_surface(request):
+    if _is_private_surface(request) and not _origin_shares_private_route(request, view_path):
         return None
     if _is_credential_bearing_request(request) and not session_shares_public_page(
         request, view_path
@@ -1114,13 +1161,20 @@ def _storable_response(response: HttpResponse) -> bool:
 
 
 def store_response(
-    key: str, response: HttpResponse, *, families: tuple[str, ...] = FAMILIES
+    key: str,
+    response: HttpResponse,
+    *,
+    families: tuple[str, ...] = FAMILIES,
+    dependencies: dict[str, Any] | None = None,
+    ttl: int | None = None,
 ) -> None:
     """Store a freshly rendered anonymous page under its lookup key.
 
     ``families`` are the content families the page reads (``view_families``);
     the entry carries their tokens and the global one, and stops matching once
-    any of them is bumped.
+    any of them is bumped.  ``dependencies`` (``PAGE_DEPENDENCIES_ATTR``) are
+    default-cache version keys re-checked on every hit; ``ttl`` overrides the
+    default lifetime.
     """
 
     if not _enabled() or not _storable_response(response):
@@ -1145,11 +1199,14 @@ def store_response(
         "release": _release_identity(),
         "keep_noindex": bool(getattr(response, KEEP_NOINDEX_ATTR, False)),
     }
-    ttl = (
-        RELEASE_STABLE_PAGE_TTL_SECONDS
-        if f":{RENDER_SCOPE_PREFIX}" in key
-        else PAGE_CACHE_TTL_SECONDS
-    )
+    if dependencies:
+        entry["dependencies"] = dict(dependencies)
+    if ttl is None:
+        ttl = (
+            RELEASE_STABLE_PAGE_TTL_SECONDS
+            if f":{RENDER_SCOPE_PREFIX}" in key
+            else PAGE_CACHE_TTL_SECONDS
+        )
     try:
         _backend().set(key, entry, ttl)
     except Exception:  # A cache backend outage must never fail a page.
@@ -1210,6 +1267,8 @@ def cached_response(
             return None
     if count_sensitive and _counts_are_stale(entry, found.get(_COUNTS_CHANGED_KEY)):
         return None
+    if not _dependencies_hold(entry.get("dependencies")):
+        return None
     try:
         body = entry["body"]
         status = entry["status"]
@@ -1233,6 +1292,21 @@ def cached_response(
         _mark_last_modified(response, float(entry["stored_at"]))
     response["X-Page-Cache"] = "HIT"
     return response
+
+
+def _dependencies_hold(dependencies: Any) -> bool:
+    """Whether every version key the page was rendered under is unchanged."""
+
+    if not dependencies:
+        return True
+    if not isinstance(dependencies, dict):
+        return False
+    try:
+        current = caches["default"].get_many(list(dependencies))
+    except Exception:  # Unknown freshness renders normally.
+        logger.warning("anonymous page dependency check failed", exc_info=True)
+        return False
+    return all(current.get(name) == value for name, value in dependencies.items())
 
 
 def _counts_are_stale(entry: dict[str, Any], counts_changed_at: Any) -> bool:
@@ -1289,7 +1363,13 @@ class AnonymousPageCacheMiddleware:
             getattr(request, "session", None), "modified", True
         )
         if not request.META.get("CSRF_COOKIE_USED") and not session_written:
-            store_response(key, response, families=families)
+            store_response(
+                key,
+                response,
+                families=families,
+                dependencies=getattr(request, PAGE_DEPENDENCIES_ATTR, None),
+                ttl=VIEW_TTL_SECONDS.get(_resolved_view_path(request) or ""),
+            )
         return response
 
     def _render_canonical(self, request: HttpRequest) -> HttpResponse:

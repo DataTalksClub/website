@@ -612,6 +612,69 @@ def page_not_found(request: HttpRequest, exception: Exception | None = None) -> 
         )
         return response
 
+    if _anonymous_404_cacheable(request):
+        body = _cached_anonymous_404_body(request)
+        if body is not None:
+            response = HttpResponse(body, status=404, content_type="text/html; charset=utf-8")
+            response["Cache-Control"] = PUBLIC_SHORT_CACHE_CONTROL
+            return response
+    return _render_404(request)
+
+
+#: The anonymous 404 page is the same for every path except the sign-in and
+#: create-account links, whose ``next=`` carries the path.  It is rendered
+#: once per process (per release, at most every ``_ANONYMOUS_404_TTL_SECONDS``)
+#: for a sentinel path and each request swaps its own ``next=`` in, so a
+#: crawler walking thousands of missing URLs costs a string replace instead of
+#: a template render (intake 9da950e8: leaderboard enumeration).
+_ANONYMOUS_404_SENTINEL_PATH = "/dtc-404-sentinel-path"
+_ANONYMOUS_404_TTL_SECONDS = 60.0
+#: (key, rendered at, body, sentinel next query); replaced whole, never mutated,
+#: so the two gunicorn threads never see a half-built entry.  The key holds the
+#: release and the navigation and announcement the body was rendered with.
+_anonymous_404_memo: tuple[tuple[Any, ...], float, str, str] | None = None
+
+
+def _anonymous_404_cacheable(request: HttpRequest) -> bool:
+    from core.middleware import _is_credential_bearing_request, _is_private_surface
+
+    return (
+        request.method in {"GET", "HEAD"}
+        and not request.META.get("QUERY_STRING")
+        and not request.COOKIES
+        and not _is_private_surface(request)
+        and not _is_credential_bearing_request(request)
+    )
+
+
+def _next_query(path: str) -> str:
+    return login_url_for_path(path).split("?", 1)[1]
+
+
+def _cached_anonymous_404_body(request: HttpRequest) -> str | None:
+    global _anonymous_404_memo
+    try:
+        chrome: tuple[Any, ...] = (public_primary_navigation(), public_announcement())
+    except (DatabaseError, InvalidOperationalSetting):
+        return None
+    key = (settings.VERSION, settings.SOURCE_SHA, *chrome)
+    now = time.monotonic()
+    memo = _anonymous_404_memo
+    if memo is None or memo[0] != key or now - memo[1] > _ANONYMOUS_404_TTL_SECONDS:
+        import copy
+
+        sentinel = copy.copy(request)
+        sentinel.path = sentinel.path_info = _ANONYMOUS_404_SENTINEL_PATH
+        body = _render_404(sentinel).content.decode("utf-8")
+        marker = _next_query(_ANONYMOUS_404_SENTINEL_PATH)
+        if marker not in body:
+            return None
+        memo = (key, now, body, marker)
+        _anonymous_404_memo = memo
+    return memo[2].replace(memo[3], _next_query(safe_next_path(request)))
+
+
+def _render_404(request: HttpRequest) -> HttpResponse:
     try:
         primary_navigation = public_primary_navigation()
     except DatabaseError:

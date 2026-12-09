@@ -244,6 +244,9 @@ MIDDLEWARE = [
     # requests bypass) and inside ResponsePolicyMiddleware (so the outer
     # privacy policy still classifies served hits against the live request).
     # Disabled by default; production opts in explicitly.
+    # Caps anonymous leaderboard URLs per client with 429 + Retry-After;
+    # credentialed requests pass untouched (intake 9da950e8).
+    "core.anonymous_rate_limit.AnonymousLeaderboardRateLimitMiddleware",
     "core.page_cache.AnonymousPageCacheMiddleware",
     "accounts.middleware.DurableAccountSessionMiddleware",
     # BE-01: production /admin/ passes only for a break-glass principal.

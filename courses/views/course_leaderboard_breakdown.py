@@ -101,6 +101,26 @@ def _breakdown_cache_key(enrollment) -> str:
     )
 
 
+def breakdown_page_dependencies(enrollment) -> dict:
+    """The version keys an anonymous breakdown page is rendered under.
+
+    ``core.page_cache`` stores them with the page and serves a hit only while
+    each still holds the same value, so the page drops with the leaderboard
+    (cohort version), the learner's record (enrollment version) and their
+    public profile (profile version), exactly like the breakdown data cache.
+    Read before the data so a concurrent bump can only make the page stale
+    on arrival, never keep it.
+    """
+
+    keys = [
+        _course_version_key(enrollment.course_id),
+        _enrollment_version_key(enrollment.id),
+        _profile_version_key(enrollment.student_id),
+    ]
+    versions = cache.get_many(keys)
+    return {key: versions.get(key) for key in keys}
+
+
 def _cached_enrollment_breakdown(enrollment) -> dict:
     cache_key = _breakdown_cache_key(enrollment)
     cached = cache.get(cache_key)

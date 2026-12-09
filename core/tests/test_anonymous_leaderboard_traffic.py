@@ -1,0 +1,162 @@
+"""Leaderboard enumeration costs almost nothing (intake 9da950e8).
+
+A crawler opens every learner's score breakdown and the same URLs without the
+trailing slash.  Three things keep that cheap:
+
+* the anonymous breakdown page is page-cached and re-checked against the
+  leaderboard version keys, so a repeat is a hit and a score change shows;
+* an unmatched leaderboard URL (a 404) runs no database statement and no
+  template render;
+* one anonymous client over its budget gets 429 with ``Retry-After`` while a
+  signed-in learner is never limited.
+"""
+
+from __future__ import annotations
+
+from django.contrib.auth import get_user_model
+from django.core.cache import cache
+from django.db import connection
+from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
+from django.urls import reverse
+
+from core.page_cache import reset_page_cache_state
+from courses.models import Course, Enrollment
+from courses.views.course_leaderboard_breakdown import invalidate_enrollment_breakdown_cache
+from courses.views.course_leaderboard_data import invalidate_leaderboard_cache
+from test_support.course_catalog import make_cohort
+
+VIEWER = {"HTTP_X_FORWARDED_FOR": "203.0.113.7, 198.51.100.20"}
+
+
+class LeaderboardFixture(TestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        reset_page_cache_state()
+        self.addCleanup(reset_page_cache_state)
+        cache.clear()
+        self.family = Course.objects.create(slug="crawl-family", title="Crawl Zoomcamp")
+        self.cohort = make_cohort(self.family, 2026)
+        users = get_user_model()
+        self.learner = users.objects.create_user(
+            username="crawl-learner", email="crawl-learner@example.invalid"
+        )
+        self.enrollment = Enrollment.objects.create(
+            student=self.learner, course=self.cohort, display_name="Quiet Otter", total_score=42
+        )
+        self.breakdown = reverse(
+            "cohort_leaderboard_score_breakdown",
+            kwargs={
+                "course_slug": self.family.slug,
+                "cohort_identifier": self.cohort.identifier,
+                "enrollment_id": self.enrollment.id,
+            },
+        )
+
+
+@override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
+class BreakdownPageCacheTests(LeaderboardFixture):
+    def test_repeat_anonymous_breakdown_is_a_hit_without_database(self) -> None:
+        first = self.client.get(self.breakdown, **VIEWER)
+        self.assertEqual(first.status_code, 200)
+        self.assertNotEqual(first.headers.get("X-Page-Cache"), "HIT")
+        self.assertNotIn(b"csrfmiddlewaretoken", first.content)
+        with CaptureQueriesContext(connection) as captured:
+            second = self.client.get(self.breakdown, **VIEWER)
+        self.assertEqual(second.headers.get("X-Page-Cache"), "HIT")
+        self.assertContains(second, "Quiet Otter")
+        self.assertLessEqual(len(captured), 2, [q["sql"] for q in captured.captured_queries])
+
+    def test_score_and_record_changes_drop_the_stored_breakdown(self) -> None:
+        self.client.get(self.breakdown, **VIEWER)
+        Enrollment.objects.filter(pk=self.enrollment.pk).update(display_name="Loud Heron")
+        invalidate_leaderboard_cache(self.cohort.id)
+        fresh = self.client.get(self.breakdown, **VIEWER)
+        self.assertNotEqual(fresh.headers.get("X-Page-Cache"), "HIT")
+        self.assertContains(fresh, "Loud Heron")
+
+        self.assertEqual(
+            self.client.get(self.breakdown, **VIEWER).headers.get("X-Page-Cache"), "HIT"
+        )
+        Enrollment.objects.filter(pk=self.enrollment.pk).update(display_name="Calm Lynx")
+        invalidate_enrollment_breakdown_cache(self.enrollment.id)
+        self.assertContains(self.client.get(self.breakdown, **VIEWER), "Calm Lynx")
+
+    def test_signed_in_reader_gets_the_flag_dialog_and_never_the_stored_page(self) -> None:
+        self.client.get(self.breakdown, **VIEWER)
+        self.client.force_login(self.learner)
+        response = self.client.get(self.breakdown, **VIEWER)
+        self.assertNotEqual(response.headers.get("X-Page-Cache"), "HIT")
+        self.assertContains(response, 'id="leaderboard-flag-dialog"')
+
+    def test_anonymous_flag_link_leads_to_sign_in(self) -> None:
+        response = self.client.get(self.breakdown, **VIEWER)
+        complaint = reverse(
+            "cohort_leaderboard_complaint",
+            kwargs={
+                "course_slug": self.family.slug,
+                "cohort_identifier": self.cohort.identifier,
+                "enrollment_id": self.enrollment.id,
+            },
+        )
+        self.assertContains(response, "Flag this record")
+        self.assertNotContains(response, 'id="leaderboard-flag-dialog"')
+        self.assertContains(response, f"/accounts/login/?next={complaint}")
+
+
+class UnmatchedLeaderboardNotFoundTests(LeaderboardFixture):
+    def test_slashless_numeric_leaderboard_404_runs_no_database_statement(self) -> None:
+        base = f"/courses/{self.family.slug}/2026/leaderboard/"
+        self.client.get(f"{base}1")  # The first 404 of a process renders once.
+        with CaptureQueriesContext(connection) as captured:
+            response = self.client.get(f"{base}{self.enrollment.id}", **VIEWER)
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(captured.captured_queries, [])
+        self.assertIn("public", response.headers.get("Cache-Control", ""))
+        # The page's own sign-in link still returns to the requested path.
+        self.assertContains(
+            response,
+            f"next=%2Fcourses%2F{self.family.slug}%2F2026%2Fleaderboard%2F{self.enrollment.id}",
+            status_code=404,
+        )
+        self.assertNotContains(response, "dtc-404-sentinel", status_code=404)
+
+    def test_cached_404_body_matches_a_fresh_render(self) -> None:
+        from core import views
+
+        path = f"/courses/{self.family.slug}/2026/leaderboard/77"
+        cached = self.client.get(path)
+        views._anonymous_404_memo = None
+        response = self.client.get(path, HTTP_COOKIE="theme=dark")  # a cookie skips the memo
+        self.assertEqual(cached.status_code, 404)
+        self.assertEqual(cached.content, response.content)
+
+
+@override_settings(ANONYMOUS_LEADERBOARD_RATE=(5, 60))
+class AnonymousLeaderboardRateLimitTests(LeaderboardFixture):
+    def test_client_over_the_limit_gets_429_with_retry_after(self) -> None:
+        statuses = [self.client.get(self.breakdown, **VIEWER).status_code for _ in range(6)]
+        self.assertEqual(statuses[:5], [200] * 5)
+        self.assertEqual(statuses[5], 429)
+        refused = self.client.get(self.breakdown, **VIEWER)
+        self.assertEqual(refused.status_code, 429)
+        self.assertGreaterEqual(int(refused["Retry-After"]), 1)
+        self.assertLessEqual(int(refused["Retry-After"]), 61)
+        self.assertEqual(refused["Cache-Control"], "no-store")
+        # Another visitor (a different viewer hop) has its own budget.
+        other = {"HTTP_X_FORWARDED_FOR": "192.0.2.44, 198.51.100.20"}
+        self.assertEqual(self.client.get(self.breakdown, **other).status_code, 200)
+
+    def test_signed_in_learner_is_never_limited(self) -> None:
+        self.client.force_login(self.learner)
+        leaderboard = reverse(
+            "cohort_leaderboard",
+            kwargs={"course_slug": self.family.slug, "cohort_identifier": self.cohort.identifier},
+        )
+        for _ in range(8):
+            self.assertEqual(self.client.get(leaderboard, **VIEWER).status_code, 200)
+            self.assertEqual(self.client.get(self.breakdown, **VIEWER).status_code, 200)
+
+    def test_other_paths_are_never_counted(self) -> None:
+        for _ in range(8):
+            self.assertNotEqual(self.client.get("/sponsors", **VIEWER).status_code, 429)

@@ -253,12 +253,22 @@
               {% url 'cohort_enrollment' enrollment.course.course.slug enrollment.course.identifier as public_profile_url %}
               {% include "core/_button.html" with href=public_profile_url label="Show public profile" variant="secondary" compact=True %}
             {% endif %}
+            {% url 'cohort_leaderboard_complaint' course_slug=enrollment.course.course.slug cohort_identifier=enrollment.course.identifier enrollment_id=enrollment.id as flag_url %}
+            {% if user.is_authenticated %}
             <button
               class="leaderboard-flag-button cta cta-compact cta-secondary interactive-lift"
               type="button"
-              data-flag-url="{% url 'cohort_leaderboard_complaint' course_slug=enrollment.course.course.slug cohort_identifier=enrollment.course.identifier enrollment_id=enrollment.id %}"
+              data-flag-url="{{ flag_url }}"
               data-flag-name="{{ enrollment.display_name }}"
             >Flag this record</button>
+            {% else %}
+            {# Flagging needs an account; the anonymous page carries no CSRF token, so it stays in the page cache (intake 9da950e8). #}
+            <a
+              class="leaderboard-flag-button cta cta-compact cta-secondary interactive-lift"
+              href="{% url 'login' %}?next={{ flag_url|urlencode }}"
+              rel="nofollow"
+            >Flag this record</a>
+            {% endif %}
           </div>
         </div>
 {% endblock %}
@@ -383,6 +393,7 @@
           </div>
       </section>
 
+    {% if user.is_authenticated %}
     <dialog id="leaderboard-flag-dialog" class="flag-dialog" aria-labelledby="leaderboard-flag-heading">
       <form method="post" id="leaderboard-flag-form">
         {% csrf_token %}
@@ -418,6 +429,7 @@
         </div>
       </form>
     </dialog>
+    {% endif %}
 {% endblock %}
 
 {% block page_scripts %}
@@ -428,7 +440,10 @@
         var record = document.getElementById('leaderboard-flag-record');
         var description = document.getElementById('flag-description');
         var closeButton = document.querySelector('[data-flag-close]');
-        var button = document.querySelector('.leaderboard-flag-button');
+        var button = document.querySelector('button.leaderboard-flag-button');
+        if (!dialog || !button) {
+          return;
+        }
 
         button.addEventListener('click', function() {
           form.action = button.dataset.flagUrl;

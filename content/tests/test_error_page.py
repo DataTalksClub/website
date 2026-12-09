@@ -41,6 +41,12 @@ HEADING = re.compile(r'<h1\s+id="text-page-heading"\s*>\s*Page not found\s*</h1>
 
 class MissingPageTests(TestCase):
     def setUp(self) -> None:
+        # The anonymous 404 body is rendered once per process and reused
+        # (core.views._cached_anonymous_404_body); start from a render so the
+        # template assertions see the templates this request rendered.
+        from core import views
+
+        views._anonymous_404_memo = None
         self.response = self.client.get("/not-a-public-route")
         self.assertEqual(self.response.status_code, 404)
         self.body = self.response.content.decode()
