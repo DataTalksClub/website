@@ -242,9 +242,9 @@ class DtcAnnouncementAdapter:
                 else f"{cohort.course.title} - {cohort.title}"
             ),
             audience_mode=mode,
-            audience_label=f"Enrolled in {cohort.title}",
+            audience_label="Enrolled or approved learners",
             options=(
-                AudienceOption("enrolled_cohort", f"Enrolled in {cohort.title}", len(recipients)),
+                AudienceOption("enrolled_cohort", "Enrolled or approved learners", len(recipients)),
             ),
             recipients=recipients,
             back_url=reverse("studio_courses_course", kwargs={"course_slug": cohort.slug}),

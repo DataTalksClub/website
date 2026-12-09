@@ -109,7 +109,7 @@ class DtcServiceAnnouncementAdapterTests(TestCase):
         self.assertTemplateUsed(resp, "studio/base.html")
         self.assertContains(resp, 'class="field-input" id="announcement-subject"')
         self.assertContains(
-            resp, 'class="cta cta-primary" data-testid="announcement-preview-submit"'
+            resp, 'class="cta cta-compact cta-primary" data-testid="announcement-preview-submit"'
         )
 
         with self.captureOnCommitCallbacks(execute=True):
@@ -147,6 +147,23 @@ class DtcServiceAnnouncementAdapterTests(TestCase):
         )
         self.assertEqual(preview.status_code, 200)
         self.assertContains(preview, "Send to 1 recipient")
+
+        # A draft is sent only through the preview's explicit confirm.
+        saved = self.client.post(
+            event_url,
+            {
+                "audience_mode": "attended",
+                "subject": "Slides draft",
+                "body": "Draft body.",
+                "action": "draft",
+            },
+        )
+        self.assertEqual(saved.status_code, 302)
+        draft_page = self.client.get(saved["Location"])
+        self.assertEqual(draft_page.status_code, 200)
+        self.assertContains(draft_page, 'data-testid="announcement-review-draft"')
+        self.assertNotContains(draft_page, 'value="send"')
+        self.assertNotContains(draft_page, 'data-testid="announcement-count-recipients"')
 
     @override_settings(
         COMMUNITY_BASE={

@@ -5,8 +5,8 @@
   DTC override of the community-base service-announcement compose page
   (intake 5e92fca7).  The package template is styled with Studio's Tailwind
   utilities, which DTC does not load, so this page renders the same context on
-  the site's design system: .admin-section slabs, the .field primitives,
-  .stat-tile for the audience count, .row-list for history and .cta buttons.
+  the site's design system: .admin-section slabs, the .field primitives
+  (the audience count lives in the select and the send button), .row-list for history and .cta buttons.
   One primary action per state: "Preview" while composing, "Send to N" once a
   preview exists.  Every form field name and POST action is the package's.
 {% endcomment %}
@@ -46,19 +46,6 @@
       </section>
     {% endif %}
 
-    <section class="admin-section" aria-labelledby="audience-summary-heading" data-testid="announcement-audience-summary">
-      <div class="admin-section-head">
-        <h2 id="audience-summary-heading">Audience</h2>
-      </div>
-      <p class="admin-note">{{ resolved.audience_label }}</p>
-      <div class="stat-tiles">
-        <div class="stat-tile">
-          <strong data-testid="announcement-recipient-count">{{ resolved.recipients|length }}</strong>
-          <span>Eligible recipient{{ resolved.recipients|length|pluralize }}</span>
-        </div>
-      </div>
-    </section>
-
     {% if preview %}
       <section class="admin-section" aria-labelledby="preview-heading" data-testid="announcement-preview-panel">
         <div class="admin-section-head">
@@ -83,11 +70,8 @@
           <input type="hidden" name="audience_mode" value="{{ preview.audience_mode }}">
           <input type="hidden" name="subject" value="{{ preview.subject }}">
           <input type="hidden" name="body" value="{{ preview.body }}">
-          <button type="submit" name="action" value="send" class="cta cta-primary" {% if not preview.can_send %}disabled{% endif %} data-testid="announcement-confirm-send">
+          <button type="submit" name="action" value="send" class="cta cta-primary cta-compact" {% if not preview.can_send %}disabled{% endif %} data-testid="announcement-confirm-send">
             Send to {{ preview.recipient_count }} recipient{{ preview.recipient_count|pluralize }}
-          </button>
-          <button type="submit" name="action" value="draft" class="cta cta-secondary" data-testid="announcement-save-draft-from-preview">
-            Save draft
           </button>
         </form>
       </section>
@@ -120,10 +104,10 @@
           Sent through Relay once per recipient. Unsubscribed and suppressed addresses are skipped; marketing preferences are unchanged.
         </p>
         <div class="admin-toolbar">
-          <button type="submit" name="action" value="preview" class="cta {% if preview %}cta-secondary{% else %}cta-primary{% endif %}" data-testid="announcement-preview-submit">
+          <button type="submit" name="action" value="preview" class="cta cta-compact {% if preview %}cta-secondary{% else %}cta-primary{% endif %}" data-testid="announcement-preview-submit">
             {% if preview %}Update preview{% else %}Preview{% endif %}
           </button>
-          <button type="submit" name="action" value="draft" class="cta cta-secondary" data-testid="announcement-draft-submit">
+          <button type="submit" name="action" value="draft" class="cta cta-secondary cta-compact" data-testid="announcement-draft-submit">
             Save draft
           </button>
         </div>
@@ -150,7 +134,7 @@
                   </div>
                   <div>
                     <dt>Sent</dt>
-                    <dd>{{ summary.sent_count }}/{{ summary.recipient_count }}{% if summary.suppressed_count %} ({{ summary.suppressed_count }} suppressed){% endif %}</dd>
+                    <dd>{% if item.status == "draft" %}—{% else %}{{ summary.sent_count }}/{{ summary.recipient_count }}{% if summary.suppressed_count %} ({{ summary.suppressed_count }} suppressed){% endif %}{% endif %}</dd>
                   </div>
                 </dl>
               </article>

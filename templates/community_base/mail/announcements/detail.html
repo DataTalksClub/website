@@ -14,7 +14,7 @@
 {% block breadcrumbs_nav %}
   {% url 'studio:home' as studio_home_url %}
   {% url 'community_base_mail_announcement_compose' scope_type=announcement.scope_type scope_id=announcement.scope_id as compose_url %}
-  {% breadcrumbs "Studio" studio_home_url "Send announcement" compose_url %}
+  {% breadcrumbs "Studio" studio_home_url announcement.scope_label|default:"Announcement" compose_url %}
 {% endblock %}
 
 {% block page_head %}
@@ -26,11 +26,14 @@
 
 {% block content %}
   {% url 'community_base_mail_announcement_compose' scope_type=announcement.scope_type scope_id=announcement.scope_id as compose_url %}
+  {# A draft is sent only through the compose preview, which shows the live #}
+  {# audience and the explicit "Send to N recipients" confirm. #}
   <section class="admin-section" aria-labelledby="delivery-summary-heading" data-testid="announcement-delivery-summary">
     <div class="admin-section-head">
       <h2 id="delivery-summary-heading">Delivery</h2>
       <span class="status-pill{% if summary.status == 'sent' or summary.status == 'delivered' %} status-pill-live{% elif summary.status == 'draft' or summary.status == 'queued' or summary.status == 'sending' %} status-pill-wait{% endif %}">{{ summary.status_label }}</span>
     </div>
+    {% if announcement.status != "draft" %}
     <p class="admin-note" data-testid="announcement-relay-status">
       {% if submission.state == "accepted" %}
         Relay accepted the whole audience as one batch on {{ submission.at|date:"j M Y, H:i" }}. The counts below are Relay's reports.
@@ -44,20 +47,21 @@
         Not queued yet.
       {% endif %}
     </p>
-    <div class="stat-tiles workspace-tiles">
-      <div class="stat-tile"><strong data-testid="announcement-count-recipients">{{ summary.recipient_count }}</strong><span>Recipients</span></div>
-      <div class="stat-tile"><strong data-testid="announcement-count-sent">{{ summary.sent_count }}</strong><span>Sent</span></div>
-      <div class="stat-tile"><strong data-testid="announcement-count-delivered">{{ summary.delivered_count }}</strong><span>Delivered</span></div>
-      <div class="stat-tile"><strong data-testid="announcement-count-suppressed">{{ summary.suppressed_count }}</strong><span>Suppressed</span></div>
-      <div class="stat-tile"><strong data-testid="announcement-count-failed">{{ summary.failed_count }}</strong><span>Failed</span></div>
-      <div class="stat-tile"><strong data-testid="announcement-count-pending">{{ summary.pending_count }}</strong><span>Not accepted</span></div>
-    </div>
+    {% endif %}
     {% if announcement.status == "draft" %}
-      <form method="post" class="admin-toolbar">
-        {% csrf_token %}
-        <button type="submit" name="action" value="send" class="cta cta-primary" data-testid="announcement-detail-send">Send now</button>
-        <a href="{{ compose_url }}?draft={{ announcement.pk }}" class="cta cta-secondary">Edit draft</a>
-      </form>
+      <p class="admin-note">Draft: nobody has been sent anything. Review it to see the current audience and send.</p>
+      <div class="admin-toolbar">
+        <a href="{{ compose_url }}?draft={{ announcement.pk }}" class="cta cta-primary cta-compact" data-testid="announcement-review-draft">Review and send</a>
+      </div>
+    {% else %}
+      <div class="stat-tiles workspace-tiles">
+        <div class="stat-tile"><strong data-testid="announcement-count-recipients">{{ summary.recipient_count }}</strong><span>Recipients</span></div>
+        <div class="stat-tile"><strong data-testid="announcement-count-sent">{{ summary.sent_count }}</strong><span>Sent</span></div>
+        <div class="stat-tile"><strong data-testid="announcement-count-delivered">{{ summary.delivered_count }}</strong><span>Delivered</span></div>
+        <div class="stat-tile"><strong data-testid="announcement-count-suppressed">{{ summary.suppressed_count }}</strong><span>Suppressed</span></div>
+        <div class="stat-tile"><strong data-testid="announcement-count-failed">{{ summary.failed_count }}</strong><span>Failed</span></div>
+        <div class="stat-tile"><strong data-testid="announcement-count-pending">{{ summary.pending_count }}</strong><span>Not accepted</span></div>
+      </div>
     {% endif %}
   </section>
 
@@ -66,6 +70,7 @@
     <div data-testid="announcement-detail-body">{{ announcement.body_html|safe }}</div>
   </section>
 
+  {% if announcement.status != "draft" %}
   <section class="admin-section" aria-labelledby="recipient-statuses-heading">
     <div class="admin-section-head"><h2 id="recipient-statuses-heading">Recipients</h2></div>
     {% if recipient_rows %}
@@ -84,4 +89,5 @@
       <p class="admin-note">No recipients recorded yet.</p>
     {% endif %}
   </section>
+  {% endif %}
 {% endblock %}
