@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 from django.core.cache import caches
@@ -351,3 +352,30 @@ class VariantViewTests(TestCase):
                 with self.subTest(header=header):
                     response = self.client.get(self.url, HTTP_IF_NONE_MATCH=header)
                     self.assertEqual(response.status_code, 200)
+
+
+class WebpDimensionsTests(SimpleTestCase):
+    """An article's WebP figure gets its pixel size, so the page reserves its box."""
+
+    def test_reads_the_size_of_every_webp_image_chunk(self) -> None:
+        import tempfile
+        from pathlib import Path
+
+        from content.projection_helpers import _image_dimensions
+
+        cases: dict[str, tuple[dict[str, Any], str, bytes]] = {
+            "lossy": ({"quality": 82}, "RGB", b"VP8 "),
+            "lossless": ({"lossless": True}, "RGB", b"VP8L"),
+            "extended": ({"quality": 82}, "RGBA", b"VP8X"),
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            for name, (options, mode, chunk) in cases.items():
+                with self.subTest(name):
+                    out = io.BytesIO()
+                    Image.new(mode, (1536, 1024), (40, 120, 200, 128)[: len(mode)]).save(
+                        out, "WEBP", **options
+                    )
+                    self.assertEqual(out.getvalue()[12:16], chunk)
+                    path = Path(directory) / f"{name}.webp"
+                    path.write_bytes(out.getvalue())
+                    self.assertEqual(_image_dimensions(path), (1536, 1024))
