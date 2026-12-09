@@ -1175,7 +1175,7 @@ database); only the markup is shared. Pages use the block tag from
 ```django
 {% load steps %}
 {% steps %}
-  {% step title="Register, free" %}
+  {% step title="Register" %}
     One form gets you the schedule, the Slack channel and homework reminders.
   {% endstep %}
 {% endsteps %}
