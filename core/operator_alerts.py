@@ -9,9 +9,10 @@ millisecond as the failure it reported (intake a7543ac4, 9 Dec 2026).
 Deduplication: one mail per event per UTC hour, keyed by the mail idempotency
 key, carrying the first occurrence's identifiers; every occurrence is still
 logged with its id by the caller.  A notice that went dead (for example the
-Relay edge refusing the worker's IP during the very burst being reported)
-does not silence the rest of the hour: the next occurrence queues a fresh
-notice, up to ``NOTICES_PER_EVENT_HOUR``.
+Relay edge refusing the worker's IP during the very burst being reported) or
+was suppressed (transactional dry run) does not silence the rest of the
+hour: the next occurrence queues a fresh notice, up to
+``NOTICES_PER_EVENT_HOUR``.
 """
 
 import re
@@ -136,7 +137,8 @@ def notify_operator_alert(event: str, identifiers: Mapping, *, now=None) -> None
             .values_list("state", flat=True)
             .first()
         )
-        if state == EmailDelivery.State.DEAD:
+        if state in (EmailDelivery.State.DEAD, EmailDelivery.State.SUPPRESSED):
+            # Never reached the mailbox: the next occurrence tries again.
             continue
         if state is not None:
             return

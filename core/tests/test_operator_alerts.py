@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime, timedelta
 from typing import cast
+from unittest.mock import patch
 from uuid import UUID
 
 from community_base.mail.models import EmailDelivery
@@ -28,6 +29,7 @@ NOW = datetime(2026, 12, 9, 6, 15, tzinfo=UTC)
         "RELAY_API_KEY": "synthetic-key",
         "SITE_KEY": "dtc",
         "SITE_URL": "https://datatalks.club",
+        "MAIL_PREFERENCE_RESOLVER": "course_management.mail_preferences.resolve_mail_preference",
     },
     OPS_ALERT_EMAIL=OPS,
     APPLICATION_NOTIFICATION_OPERATORS=[PERSONAL],
@@ -79,6 +81,19 @@ class OperatorAlertsTests(TestCase):
         self.assertEqual(alerts[1].idempotency_key.rsplit(":", 1)[1], "2026120906-2")
         self.assertIn("registration_id: 2", alerts[1].context_data["alert_summary"])
 
+    def test_a_suppressed_notice_is_not_counted_as_sent(self):
+        with patch("course_management.mail_preferences.get_bool_setting", return_value=True):
+            with self.assertRaises(OperatorAlertError) as caught:
+                notify_operator_alert(
+                    "registration_contacts_failed", {"registration_id": 1}, now=NOW
+                )
+        self.assertEqual(caught.exception.code, "suppressed")
+        notify_operator_alert("registration_contacts_failed", {"registration_id": 2}, now=NOW)
+        self.assertEqual(
+            list(self.alerts().values_list("state", flat=True)),
+            [EmailDelivery.State.SUPPRESSED, EmailDelivery.State.PENDING],
+        )
+
     def test_every_slot_dead_raises_a_fixed_code(self):
         for _ in range(NOTICES_PER_EVENT_HOUR):
             notify_operator_alert("registration_contacts_failed", {"registration_id": 1}, now=NOW)
@@ -88,8 +103,6 @@ class OperatorAlertsTests(TestCase):
         self.assertEqual(caught.exception.code, "hourly_budget_exhausted")
 
     def test_a_concurrent_first_notice_counts_as_delivered(self):
-        from unittest.mock import patch
-
         from community_base.mail.service import MailConflict
 
         with patch(
