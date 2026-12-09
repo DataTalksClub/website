@@ -21,6 +21,14 @@ from courses.views.project_gallery_groups import site_project_submissions
 PRIVATE = {"private", "no-store"}
 
 
+def _cache_keys():
+    from core.page_cache import PAGE_CACHE_TABLE
+
+    with connection.cursor() as cursor:
+        cursor.execute(f"SELECT cache_key FROM {PAGE_CACHE_TABLE}")
+        return [key for (key,) in cursor.fetchall()]
+
+
 def _directives(response):
     return {part.strip().casefold() for part in response.get("Cache-Control", "").split(",")}
 
@@ -76,7 +84,9 @@ class SiteGalleryAnonymousPageCacheTests(GalleryDatasetTestBase):
         for query in (
             "?course=de-zoomcamp",
             "?course=de-zoomcamp&year=2025",
-            "?sort=votes",
+            "?sort=bogus",
+            "?sort=votes&sort=recent",
+            "?year=2025",
             "?hide_unavailable=on",
             "?page=abc",
             "?page=0",
@@ -91,6 +101,52 @@ class SiteGalleryAnonymousPageCacheTests(GalleryDatasetTestBase):
                     self.assertEqual(response.status_code, 200)
                     self.assertNotIn("X-Page-Cache", response.headers)
                     self.assertTrue(PRIVATE <= _directives(response), response["Cache-Control"])
+
+    def _assert_shared(self, url):
+        first = self.client.get(url)
+        self.assertEqual(first.status_code, 200, url)
+        self.assertNotIn("X-Page-Cache", first.headers)
+        self.assertFalse(PRIVATE & _directives(first), first.get("Cache-Control"))
+        with CaptureQueriesContext(connection) as captured:
+            second = self.client.get(url)
+        self.assertEqual(second.headers.get("X-Page-Cache"), "HIT", url)
+        self.assertLessEqual(len(captured), 2)
+        self.assertEqual(second.content, first.content)
+
+    def test_bounded_gallery_filters_are_served_from_the_page_cache(self):
+        # Intake 949f18e6: ?year= / ?assignment= / ?sort= always bypassed.
+        family = reverse("family_projects", args=["de-zoomcamp"])
+        for url in (
+            f"{family}?year=2025",
+            f"{family}?year=2025&assignment=capstone",
+            f"{family}?sort=votes",
+            f"{family}?year=2025&sort=recent&page=1",
+            self._url("?sort=recent"),
+        ):
+            with self.subTest(url=url):
+                self._assert_shared(url)
+
+    def test_an_unknown_filter_value_never_becomes_a_stored_page(self):
+        family = reverse("family_projects", args=["de-zoomcamp"])
+        for query in (
+            "?assignment=nope",  # an assignment without a year is dropped
+            "?year=2025&assignment=nope",
+            "?sort=bogus",
+            "?sort=votes&sort=recent",
+        ):
+            with self.subTest(query=query):
+                for _ in range(2):
+                    response = self.client.get(family + query)
+                    self.assertEqual(response.status_code, 200)
+                    self.assertNotIn("X-Page-Cache", response.headers)
+                    self.assertTrue(PRIVATE <= _directives(response))
+        # An unknown or repeated cohort is a 404, which is never stored.
+        for query in ("?year=1999", "?year=2025&year=2024"):
+            self.assertEqual(self.client.get(family + query).status_code, 404, query)
+        self.assertEqual(
+            [key for key in _cache_keys() if "family_projects_view" in key and "zzz" not in key],
+            [],
+        )
 
     def test_signed_in_staff_bypass_the_cache_and_never_see_review_notes(self):
         anonymous = self.client.get(self._url())

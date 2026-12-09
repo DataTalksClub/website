@@ -22,6 +22,9 @@ GUNICORN_ACCESS_LOG_FORMAT = (
     "gc_ms=%({dtc.gc_ms}e)s gc2_n=%({dtc.gc2_n}e)s "
     # Template render and outbound HTTP phases (intake 8fe34533).
     "render_ms=%({dtc.render_ms}e)s ext_n=%({dtc.ext_n}e)s ext_ms=%({dtc.ext_ms}e)s "
+    # Shared public values and the view's own time (intake 949f18e6).
+    "spc_hit=%({dtc.spc_hit}e)s spc_miss=%({dtc.spc_miss}e)s spc_bytes=%({dtc.spc_bytes}e)s "
+    "view_ms=%({dtc.view_ms}e)s "
     # Query parameter names, never values (intake 9da950e8).
     "qk=%({dtc.qk}e)s "
     # Which header gave the rate limiter the client address (intake 9da950e8).

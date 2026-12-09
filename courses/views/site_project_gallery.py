@@ -285,6 +285,30 @@ def _gallery_filters(request, rows, family=None, cohort=None, project=None):
     return filters, courses
 
 
+#: Filters a shared gallery page may carry (``core.cache_policy.QUERY_ALLOWLISTS``).
+_SHARED_FILTER_KEYS = ("year", "assignment", "sort")
+
+
+def _keep_unbounded_filters_private(request, filters) -> None:
+    """Make a filtered page private unless every filter it carries was accepted as-is.
+
+    The galleries' filters are page-cache keys (intake 949f18e6).  An unknown
+    assignment or sort renders an empty, invalid form and a stale filter is
+    dropped silently -- both are 200s whose value is arbitrary text, so storing
+    them would let any visitor mint new cache entries.  Only a valid form whose
+    cleaned value equals every supplied value (a real cohort, assignment or
+    sort) may be shared.
+    """
+
+    supplied = {key: request.GET.getlist(key) for key in _SHARED_FILTER_KEYS if key in request.GET}
+    if not supplied:
+        return
+    if not filters.is_valid() or any(
+        values != [str(filters.cleaned_data.get(key) or "")] for key, values in supplied.items()
+    ):
+        request.private_response_required = True
+
+
 def _apply_filters(submissions, filters):
     if not filters.is_valid():
         return submissions.none()
@@ -505,6 +529,7 @@ def _render_gallery(
         )
     )
     filters, courses = _gallery_filters(request, facet_rows, family, cohort, project)
+    _keep_unbounded_filters_private(request, filters)
     year_picked = bool(filters.is_valid() and filters.cleaned_data.get("year"))
 
     context = {}

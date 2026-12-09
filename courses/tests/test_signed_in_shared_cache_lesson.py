@@ -20,6 +20,7 @@ from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
+from content.tests.test_public_page_query_budgets import _drop_process_caches
 from core import page_cache
 from core.db_router import _is_write_sql
 from core.page_cache import PAGE_CACHE_TABLE, reset_page_cache_state
@@ -222,3 +223,89 @@ class SignedInLessonSharedCacheTests(SharedWorldTestCase):
         self.client.force_login(self.alice)
         self.assertEqual(self.client.get(missing).status_code, 404)
         self.assertEqual(self.client.get(missing).status_code, 404)
+
+
+class _CountingBackend:
+    """Every call a request makes on the shared (anonymous_pages) backend."""
+
+    def __init__(self, real) -> None:
+        self.real = real
+        self.calls: list[str] = []
+
+    def __getattr__(self, name):
+        attribute = getattr(self.real, name)
+        if name not in {"get", "get_many", "set", "add", "delete", "set_many", "delete_many"}:
+            return attribute
+
+        def counted(*args, **kwargs):
+            self.calls.append(name)
+            return attribute(*args, **kwargs)
+
+        return counted
+
+
+@override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
+class SharedCacheRoundTripTests(SharedWorldTestCase):
+    """Intake 949f18e6: course, cohort and lesson pages make at most 3 round trips."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        _drop_process_caches()
+        reset_page_cache_state()
+        self.member = get_user_model().objects.create_user(
+            username="round-trip-member", email="round-trip-member@example.invalid"
+        )
+        Enrollment.objects.create(student=self.member, course=self.cohort_2026)
+        self.client.force_login(self.member)
+
+    def tearDown(self) -> None:
+        reset_page_cache_state()
+        super().tearDown()
+
+    def _round_trips(self, path: str) -> tuple[list[str], bytes]:
+        counting = _CountingBackend(page_cache._backend())
+        with (
+            mock.patch.object(page_cache, "_backend", lambda: counting),
+            mock.patch("core.shared_public_cache._backend", lambda: counting),
+        ):
+            response = self.client.get(path)
+        self.assertEqual(response.status_code, 200, path)
+        return counting.calls, response.content
+
+    def test_warm_course_cohort_and_lesson_pages_make_at_most_three_round_trips(self) -> None:
+        cohort = reverse(
+            "cohort",
+            kwargs={"course_slug": self.course.slug, "cohort_identifier": "2026"},
+        )
+        family = reverse("course_family", kwargs={"course_slug": self.course.slug})
+        for path in (family, cohort, self.lesson_url(), self.module_url()):
+            with self.subTest(path=path):
+                cold, _ = self._round_trips(path)
+                self._round_trips(path)  # the manifest learnt on the cold render
+                warm, body = self._round_trips(path)
+                self.assertLessEqual(len(warm), 3, (path, warm, cold))
+                self.assertNotIn("set", warm)
+                self.assertTrue(body)
+
+    def test_prefetched_pages_render_the_same_bytes(self) -> None:
+        cohort = reverse(
+            "cohort",
+            kwargs={"course_slug": self.course.slug, "cohort_identifier": "2026"},
+        )
+        token = re.compile(rb'value="[A-Za-z0-9]{32,}"|:[0-9A-Za-z]{6}:[A-Za-z0-9_-]{43}')
+        for path in (cohort, self.lesson_url()):
+            with self.subTest(path=path):
+                _, cold = self._round_trips(path)
+                self._round_trips(path)
+                _, warm = self._round_trips(path)
+                self.assertEqual(token.sub(b"", warm), token.sub(b"", cold))
+
+    def test_access_log_fields_count_shared_hits_and_misses(self) -> None:
+        from core.request_phases import SPC_HIT_KEY, SPC_MISS_KEY, VIEW_MS_KEY
+
+        cold = self.client.get(self.lesson_url())
+        warm = self.client.get(self.lesson_url())
+        self.assertGreater(int(cold.wsgi_request.META[SPC_MISS_KEY]), 0)
+        self.assertEqual(int(warm.wsgi_request.META[SPC_MISS_KEY]), 0)
+        self.assertGreater(int(warm.wsgi_request.META[SPC_HIT_KEY]), 0)
+        self.assertGreaterEqual(int(warm.wsgi_request.META[VIEW_MS_KEY]), 0)

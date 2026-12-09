@@ -83,11 +83,17 @@ QUERY_ALLOWLISTS: dict[str, frozenset[str]] = {
     # stays uncacheable (the canonical path is the whole contract otherwise).
     "content.public_views.podcast_detail": frozenset({"t"}),
     "content.public_views.podcast_transcript": frozenset({"t"}),
-    # The site-wide project gallery shares its pagination only; course,
-    # cohort, assignment and sort filters stay private (spec 02: arbitrary
-    # filters are not cached).
-    "courses.views.site_project_gallery.site_project_gallery_view": frozenset({"page"}),
-    "courses.views.site_project_gallery.family_projects_view": frozenset({"page"}),
+    # The project galleries share their pagination and their bounded filters
+    # (intake 949f18e6): a course gallery's ``year`` (a visible cohort, else
+    # 404), ``assignment`` (one of that cohort's projects) and ``sort`` (three
+    # values); the site gallery's ``sort``.  A value the view does not accept
+    # as-is makes the response private (``site_project_gallery.
+    # _keep_unbounded_filters_private``), so an unknown value never becomes a
+    # stored page and the key space stays bounded by the catalogue.
+    "courses.views.site_project_gallery.site_project_gallery_view": frozenset({"page", "sort"}),
+    "courses.views.site_project_gallery.family_projects_view": frozenset(
+        {"page", "year", "assignment", "sort"}
+    ),
 }
 
 #: Every resolved Django view, classified.  Views join the registry at review

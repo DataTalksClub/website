@@ -31,6 +31,15 @@ id) as key parts.  Values must be plain picklable data or public model
 instances; anything derived from the viewer is applied per request on top of
 the cached value.
 
+Round trips (intake 949f18e6): a course, cohort or lesson page reads 9-11
+shared values, and each used to be its own ``GET``.  Every ``GET``/``HEAD``
+page now remembers the keys it read in a small per-page list (the prefetch
+manifest, keyed by the generation and the path), and the first shared read of
+the next request fetches that list and then every key on it with one
+``get_many``: with the generation token read that is three round trips for a
+warm page, however many values it reads.  A key the list does not name yet is
+read on its own and added to the list.
+
 Every backend failure -- a value that no longer unpickles included -- fails
 open to calling the builder directly.
 """
@@ -57,8 +66,14 @@ SHARED_PUBLIC_CACHE_VERSION = 1
 SHARED_PUBLIC_CACHE_TTL_SECONDS = 3600
 
 _KEY_PREFIX = "anon-page:shared"
+_MANIFEST_PREFIX = "anon-page:shared-manifest"
+
+#: Most keys one page's prefetch list may hold; a page reading more only
+#: prefetches the first ones.
+MANIFEST_MAX_KEYS = 48
 
 _MISSING = object()
+_PREFETCH_MEMO_KEY = ("core.shared_public_cache", "prefetch")
 
 
 def _enabled() -> bool:
@@ -146,6 +161,79 @@ def shared_public_key(
     )
 
 
+def _manifest_key(generation: str, path: str) -> str:
+    digest = hashlib.sha256(path.encode("utf-8")).hexdigest()[:32]
+    return f"{_MANIFEST_PREFIX}:v{SHARED_PUBLIC_CACHE_VERSION}:{generation}:{digest}"
+
+
+class _Prefetch:
+    """One request's prefetched shared values and its page's manifest."""
+
+    __slots__ = ("consumed", "manifest", "manifest_key", "values")
+
+    def __init__(self, manifest_key: str | None) -> None:
+        self.manifest_key = manifest_key
+        self.manifest: list[str] = []
+        # Each prefetched value is handed out once: callers may mutate their
+        # copy, so a second read of the same key in this request reads again.
+        self.values: dict[str, Any] = {}
+        self.consumed: set[str] = set()
+
+
+def _prefetch(backend: Any) -> _Prefetch | None:
+    """This request's prefetch, loading the page's manifest and its values once."""
+
+    from core.request_cache import READ_PATH_MEMO_KEY, current_memo
+
+    memo = current_memo()
+    if memo is None:
+        return None
+    state = memo.get(_PREFETCH_MEMO_KEY)
+    if isinstance(state, _Prefetch):
+        return state
+    path = memo.get(READ_PATH_MEMO_KEY)
+    generation = cache_generation() if path else None
+    state = _Prefetch(_manifest_key(generation, str(path)) if generation else None)
+    memo[_PREFETCH_MEMO_KEY] = state
+    if state.manifest_key is None:
+        return state
+    from core.request_phases import shared_read
+
+    try:
+        manifest = backend.get(state.manifest_key)
+        if isinstance(manifest, list) and manifest:
+            state.manifest = [str(key) for key in manifest[:MANIFEST_MAX_KEYS]]
+            with shared_read():
+                state.values = backend.get_many(state.manifest)
+    except Exception:  # An outage or an unreadable value: read one by one.
+        logger.warning("shared public cache prefetch failed", exc_info=True)
+        state.values = {}
+    return state
+
+
+def _remember_key(backend: Any, state: _Prefetch | None, key: str) -> None:
+    """Add ``key`` to the page's manifest so the next request prefetches it."""
+
+    if (
+        state is None
+        or state.manifest_key is None
+        or key in state.manifest
+        or len(state.manifest) >= MANIFEST_MAX_KEYS
+    ):
+        return
+    state.manifest.append(key)
+    try:
+        backend.set(state.manifest_key, list(state.manifest), SHARED_PUBLIC_CACHE_TTL_SECONDS)
+    except Exception:
+        logger.warning("shared public cache manifest store failed", exc_info=True)
+
+
+def _note(outcome: str) -> None:
+    from core.request_phases import note_shared_value
+
+    note_shared_value(hit=outcome == "hit")
+
+
 def shared_public_value[T](
     name: str,
     builder: Callable[[], T],
@@ -166,18 +254,33 @@ def shared_public_value[T](
     if key is None:
         return builder()
     backend = _backend()
-    try:
-        found = backend.get(key, _MISSING)
-    except Exception:  # An outage or a value that no longer unpickles: a miss.
-        logger.warning("shared public cache lookup failed name=%s", name, exc_info=True)
-        found = _MISSING
+    state = _prefetch(backend)
+    if state is not None and key in state.values:
+        _note("hit")
+        state.consumed.add(key)
+        return state.values.pop(key)  # type: ignore[no-any-return]
+    found: Any = _MISSING
+    if state is None or key not in state.manifest or key in state.consumed:
+        try:
+            from core.request_phases import shared_read
+
+            with shared_read():
+                found = backend.get(key, _MISSING)
+        except Exception:  # An outage or a value that no longer unpickles: a miss.
+            logger.warning("shared public cache lookup failed name=%s", name, exc_info=True)
+            found = _MISSING
+        _remember_key(backend, state, key)
     if found is not _MISSING:
-        return found
+        _note("hit")
+        return found  # type: ignore[no-any-return]
+    _note("miss")
     value = builder()
     try:
         backend.set(key, value, ttl)
     except Exception:  # A cache backend outage must never fail a page.
         logger.warning("shared public cache store failed name=%s", name, exc_info=True)
+    if state is not None:
+        state.consumed.add(key)
     return value
 
 
