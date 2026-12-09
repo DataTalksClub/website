@@ -6,6 +6,7 @@ import json
 import re
 from collections import defaultdict
 from datetime import timedelta
+from uuid import UUID
 
 from community_base.events.models import Event
 from community_base.events.series_sync import reconcile_package_cohort_events
@@ -75,9 +76,9 @@ def _discover_cohort_for_event(
     *,
     courses_by_slug: dict[str, Course],
     cohorts_by_key: dict[tuple[str, str], Cohort],
-    cohorts_by_course: dict[int, list[Cohort]],
+    cohorts_by_course: dict[UUID, list[Cohort]],
     campaigns_by_slug: dict[str, RegistrationCampaign],
-    course_aliases: dict[int, tuple[str, ...]],
+    course_aliases: dict[UUID, tuple[str, ...]],
 ) -> tuple[Cohort | None, str]:
     """Return (cohort, status) where status is 'matched', 'ambiguous', or 'unmatched'."""
     blob = _event_search_blob(event)
@@ -99,7 +100,7 @@ def _discover_cohort_for_event(
         return None, "ambiguous"
 
     # 2. Match Course via URL, campaign URL, or title/slug aliases
-    matched_course_ids: set[int] = set()
+    matched_course_ids: set[UUID] = set()
     for c_slug in _COURSE_URL_RE.findall(blob):
         course = courses_by_slug.get(c_slug.lower())
         if course is not None:
@@ -107,9 +108,10 @@ def _discover_cohort_for_event(
     campaign_cohort_hints: set[int] = set()
     for camp_slug in _CAMPAIGN_URL_RE.findall(blob):
         camp = campaigns_by_slug.get(camp_slug.lower())
-        if camp is not None and camp.current_course_id is not None:
-            matched_course_ids.add(camp.current_course.course_id)
-            campaign_cohort_hints.add(camp.current_course_id)
+        current = camp.current_course if camp is not None else None
+        if current is not None:
+            matched_course_ids.add(current.course_id)
+            campaign_cohort_hints.add(current.pk)
     for course_id, aliases in course_aliases.items():
         if any(alias in lower_title_slug for alias in aliases):
             matched_course_ids.add(course_id)
@@ -205,7 +207,7 @@ def backfill_course_event_series(*, dry_run: bool = False, cohort_ref: str = "")
     all_cohorts = list(Cohort.objects.select_related("course").all())
     courses_by_slug = {c.slug.lower(): c for c in all_courses if c.slug}
     cohorts_by_key = {(c.course.slug.lower(), c.identifier.lower()): c for c in all_cohorts}
-    cohorts_by_course: dict[int, list[Cohort]] = defaultdict(list)
+    cohorts_by_course: dict[UUID, list[Cohort]] = defaultdict(list)
     for c in all_cohorts:
         cohorts_by_course[c.course_id].append(c)
     campaigns_by_slug = {
