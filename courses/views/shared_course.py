@@ -219,16 +219,24 @@ def _delivery_panel(request: HttpRequest, course: Course, context) -> dict[str, 
     }
 
 
-def _registration_action(course: Course) -> dict[str, str] | None:
-    """Where a visitor who is not signed in starts: the family's open registration."""
+def _registration_action(user, course: Course) -> dict[str, str] | None:
+    """The module page's secondary action for a visitor who is not signed in.
 
+    Lessons are open to everyone, so the primary action always opens lesson
+    1; the family's open registration (homework, projects, the certificate)
+    sits beside it as the secondary action.  It used to be the primary one,
+    labelled "Register to start lesson 1", which sent a reader who only
+    wanted to read lesson 1 into a registration form.
+    """
+
+    if getattr(user, "is_authenticated", False):
+        return None
     registration = family_registration(course)
     if not registration:
         return None
     return {
-        "label": "Register to start lesson 1",
-        "note": "",
-        "aria": "Register for the course to start lesson 1",
+        "label": "Register for the course",
+        "aria": "Register for the course: homework, projects and the certificate",
         "url": reverse("registration_campaign", args=[registration.campaign.slug]),
     }
 
@@ -236,7 +244,6 @@ def _registration_action(course: Course) -> dict[str, str] | None:
 def _module_action(
     *,
     user,
-    course: Course,
     syllabus_lessons,
     next_module,
     next_module_url: str,
@@ -246,8 +253,8 @@ def _module_action(
     """The module page's one primary action, from the reader's own progress.
 
     Start lesson 1, continue with the first unread lesson, then go on to the
-    next module.  A visitor who is not signed in is sent into registration
-    while the course has one open.
+    next module.  A visitor who is not signed in starts lesson 1 (the
+    lessons need no account); registration is the secondary action.
     """
 
     if not syllabus_lessons:
@@ -263,7 +270,7 @@ def _module_action(
         }
 
     if not getattr(user, "is_authenticated", False):
-        return _registration_action(course) or lesson_action("Start lesson 1", first)
+        return lesson_action("Start lesson 1", first)
     unread = next((row for row in syllabus_lessons if not row.is_read), None)
     if unread is first:
         return lesson_action("Start lesson 1", first)
@@ -413,9 +420,9 @@ def shared_module_view(
             "project_rows": project_rows,
             "read_count": read_count,
             "read_percent": round(100 * read_count / len(lessons)) if lessons else 0,
+            "registration_action": _registration_action(request.user, course),
             "primary_action": _module_action(
                 user=request.user,
-                course=course,
                 syllabus_lessons=syllabus_lessons,
                 next_module=next_module,
                 next_module_url=next_module.url if next_module else "",

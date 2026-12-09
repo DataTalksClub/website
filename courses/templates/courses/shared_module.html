@@ -292,6 +292,9 @@
               {% if primary_action.note %}
                 <span class="mono-note">{{ primary_action.note }}</span>
               {% endif %}
+              {% if registration_action %}
+                {% include "core/_button.html" with href=registration_action.url label=registration_action.label aria_label=registration_action.aria variant="secondary" %}
+              {% endif %}
             </div>
           {% endif %}
         </div>

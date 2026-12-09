@@ -545,7 +545,10 @@ class ModulePageCourseRailTests(SharedWorldTestCase):
         self.assertEqual(response.context["primary_action"]["url"], self.lesson_path(self.lesson))
         self.assertContains(response, 'class="cta cta-primary', count=1)
 
-    def test_anonymous_visitor_is_sent_to_an_open_registration(self) -> None:
+    def test_open_registration_is_secondary_and_lesson_one_stays_primary(self) -> None:
+        """Lessons need no account: the primary action opens lesson 1 even while
+        registration is open, and registration is the secondary action."""
+
         from courses.models import RegistrationCampaign
 
         RegistrationCampaign.objects.create(
@@ -555,8 +558,27 @@ class ModulePageCourseRailTests(SharedWorldTestCase):
         response = self.client.get(self.module_url())
 
         action = response.context["primary_action"]
-        self.assertEqual(action["label"], "Register to start lesson 1")
-        self.assertEqual(action["url"], reverse("registration_campaign", args=["llm-2026"]))
+        self.assertEqual(action["label"], "Start lesson 1")
+        self.assertEqual(action["url"], self.lesson_path(self.lesson))
+        registration = response.context["registration_action"]
+        registration_url = reverse("registration_campaign", args=["llm-2026"])
+        self.assertEqual(registration["url"], registration_url)
+        self.assertContains(response, 'class="cta cta-primary', count=1)
+        self.assertContains(response, 'class="cta cta-secondary')
+        self.assertContains(response, f'href="{registration_url}"')
+        self.assertNotContains(response, "Register to start lesson 1")
+
+    def test_signed_in_learner_gets_no_registration_action(self) -> None:
+        from courses.models import RegistrationCampaign
+
+        RegistrationCampaign.objects.create(
+            slug="llm-2026", title="LLM Zoomcamp", current_course=self.cohort_2026
+        )
+        self.sign_in()
+
+        response = self.client.get(self.module_url())
+
+        self.assertIsNone(response.context["registration_action"])
 
     def test_signed_in_learner_continues_with_the_first_unread_lesson(self) -> None:
         self.sign_in(self.lesson)
