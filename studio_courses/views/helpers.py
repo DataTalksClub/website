@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.core.paginator import Paginator
 from django.db.models import Count
 from django.shortcuts import redirect
@@ -6,6 +7,15 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from accounts.navigation import can_access_course_studio, course_studio_required
 
 STUDIO_COURSES_PAGE_SIZE = 25
+
+
+def login_as_enabled():
+    """Whether the loginas impersonation routes are mounted (website/urls.py).
+
+    Production mounts them only in break-glass mode, so Studio must not
+    reverse ``loginas-user-login`` unless this is true.
+    """
+    return bool(settings.ADMIN_BREAK_GLASS)
 
 
 def paginate_queryset(request, queryset, per_page=STUDIO_COURSES_PAGE_SIZE):
