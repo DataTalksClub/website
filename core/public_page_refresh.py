@@ -31,7 +31,13 @@ freshness the anonymous page promised before.
 
 Replicas run one refresher each; a short claim in the shared backend makes
 one of them do each refresh, and the shared state records what was refreshed
-for which generation.
+for which generation.  The claim is one for the whole site, not one per
+release: during a rolling release the draining container of the previous
+release and the new one never render the same pages side by side.  The first
+refresh of a release also takes the release over (``_owner_key``); from then
+on a refresher of any other release yields, so a release is refreshed by one
+container at a time, not by every container that boots or drains
+(intake 0f5c8c4d).
 """
 
 from __future__ import annotations
@@ -77,8 +83,14 @@ def _state_key(release: str) -> str:
     return f"{page_cache._CACHE_KEY_PREFIX}:zzz-refresh:{release}"
 
 
-def _claim_key(release: str) -> str:
-    return f"{page_cache._CACHE_KEY_PREFIX}:zzz-refresh-claim:{release}"
+def _claim_key() -> str:
+    """One refresh at a time for the whole site, whichever release runs it."""
+    return f"{page_cache._CACHE_KEY_PREFIX}:zzz-refresh-claim"
+
+
+def _owner_key() -> str:
+    """The release whose refresher runs the age refreshes now (the newest booted)."""
+    return f"{page_cache._CACHE_KEY_PREFIX}:zzz-refresh-owner"
 
 
 def refresh_due(state: Any, *, generation: str, day: str, now: float) -> str:
@@ -156,7 +168,12 @@ def refresh_once(*, force: bool = False) -> RefreshResult:
     if not reason:
         return result
     try:
-        if not backend.add(_claim_key(release), now, CLAIM_TTL_SECONDS):
+        # A release's first refresh takes the site over; any other refresh
+        # yields to a newer release that has done so (an old container
+        # still draining during a rollout).
+        if reason not in ("first", "forced") and backend.get(_owner_key()) not in (None, release):
+            return result
+        if not backend.add(_claim_key(), now, CLAIM_TTL_SECONDS):
             return result
     except Exception:
         return result
@@ -164,6 +181,8 @@ def refresh_once(*, force: bool = False) -> RefreshResult:
     result.refreshed = True
     result.reason = reason
     try:
+        if reason in ("first", "forced"):
+            backend.set(_owner_key(), release, _STATE_TTL_SECONDS)
         # Public rows only, read like an anonymous GET would read them.
         with replica_reads():
             paths = refresh_course_family_public_entries()
@@ -188,7 +207,7 @@ def refresh_once(*, force: bool = False) -> RefreshResult:
         logger.warning("public_page_refresh_failed", exc_info=True)
     finally:
         try:
-            backend.delete(_claim_key(release))
+            backend.delete(_claim_key())
         except Exception:
             pass
     result.seconds = round(time.monotonic() - started, 2)

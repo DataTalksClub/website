@@ -22,6 +22,14 @@ here.
   (no hook args: it gates HEAD as a push to main and never reads stdin, so it
   never blocks on a tty and an empty stdin never silently passes); `--help`
   prints usage.
+- Production releases are batched: a pushed fix is live on dev.datatalks.club
+  within minutes and reaches production within 30 minutes of its
+  certification, when the 30-minute schedule of `deploy-coolify-prod.yml`
+  promotes the newest certified release in one rollout. To release at once
+  (once `Certify Green Release Digest` is green for your commit), run
+  `gh workflow run deploy-coolify-prod.yml --ref main`; for an exact release
+  or a rollback add `-f target_version=<YYYYMMDD-HHMMSS-sha7>`. Details:
+  `_docs/runbooks/coolify-production-deployments.md`.
 - Screenshots, downloads, previews and scratch data go in the project-local
   `.tmp/`.
 - For illustration generation, use the `imagegen` skill and its built-in tool.

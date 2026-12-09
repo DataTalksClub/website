@@ -59,7 +59,7 @@ Adopt **Option (b) + (d): Newest-Green-Image Digest Promotion with `main` as Tru
 - **Scheduled heavy suite + immediate `dev@` email + lag alert (`AC3`, `AC4`, `AC19`):**
   - `.github/workflows/scheduled-heavy.yml` runs every 3 hours (skip-if-unchanged, plus on-demand `workflow_dispatch` for post-hotfix verification on an exact SHA): full sharded Django (`6,200+` tests), full sharded Playwright (`440+` tests), quality/seal/adoption contracts, screenshots, and container checks.
   - Any heavy failure immediately emails `dev@dtcdev.click` (via Relay/SMTP alert transport) **and** creates/updates one deduplicated GitHub issue (`[CI] Scheduled heavy regression suite failing`), auto-closing on recovery.
-  - A lag guard alerts `dev@dtcdev.click` whenever `datatalks.club/health/ready` lags the newest certified green `main` release by `> 15 minutes` while unpinned.
+  - A lag guard alerts `dev@dtcdev.click` whenever `datatalks.club/health/ready` lags the newest certified green `main` release by `> 45 minutes` (15 until 9 Dec 2026, when production moved to a 30-minute promotion schedule) while unpinned.
 
 ---
 
@@ -98,7 +98,7 @@ flowchart LR
 4. **Instant Same-Digest Production Promote, Rollback, Pin & Lag Alert (`AC10`, `AC15`, `AC18`, `AC19`):**
    - Implement `deploy/coolify_promote.py` (`deploy-dev`, `certify`, `reconcile-dev`, `promote-prod`, `check-lag`) and `.github/workflows/deploy-coolify-prod.yml` (`workflow_run` post-certification + `workflow_dispatch` rollback + `*/15 * * * *` lag guard).
    - Transition `website-production-rolling-web` (`nax9srpks6z7w1jgpebiuwuo`), `website-production-rolling-web-b` (`d18vjytnnuq6xyzi71ulnnhk`), and `/home/alexey/.config/coolify-rolling-web.json` from `dockerfile` (`git-commit` host rebuild) to `dockerimage` (`ghcr.io/datatalksclub/website:<dated-tag>`), gated strictly on certified green releases so `prod` runs the **exact same `image_digest`** as `dev` in seconds.
-   - Alert `dev@dtcdev.click` if unpinned production lags the newest certified green release by `> 15 minutes`.
+   - Alert `dev@dtcdev.click` if unpinned production lags the newest certified green release by `> 45 minutes` (production promotes every 30 minutes since 9 Dec 2026).
    - Document the trunk release flow, fast-lane hotfix path (`core` gate -> instant promote -> `scheduled-heavy.yml` dispatch on same SHA), pin, and rollback in `_docs/runbooks/coolify-production-deployments.md`.
 5. **Scheduled Heavy Suite & Immediate `dev@` Alerting (`AC3`, `AC4`, `AC10`):**
    - Add `.github/workflows/scheduled-heavy.yml` (every 3h + `workflow_dispatch` with `target_sha` and `deliberate_failure_drill` inputs) and `ci/heavy_failure_alert.py`.
