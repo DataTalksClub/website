@@ -31,6 +31,8 @@ import mistune
 from django.core.exceptions import ImproperlyConfigured
 from django.db import DatabaseError
 
+from core.db_router import replica_reads
+
 from .article_faq_format import faq_anchor_id
 from .catalogue import EDITORIAL_SOURCE_SLUG
 from .models import SyncedDocument
@@ -146,17 +148,21 @@ def article_faq(slug: str, *, using: str | None = None) -> ArticleFaq | None:
 
     documents = SyncedDocument.objects.using(using) if using else SyncedDocument.objects
     try:
-        record = (
-            documents.filter(
-                source__slug=EDITORIAL_SOURCE_SLUG,
-                source__is_enabled=True,
-                content_kind="article",
-                stable_key=slug,
-                is_published=True,
+        # Synced editorial rows are never written by the visitor's own
+        # request, so the read takes the standby even when a recent write
+        # pinned the rest of the request to the primary (intake 3503a4c2).
+        with replica_reads():
+            record = (
+                documents.filter(
+                    source__slug=EDITORIAL_SOURCE_SLUG,
+                    source__is_enabled=True,
+                    content_kind="article",
+                    stable_key=slug,
+                    is_published=True,
+                )
+                .values_list("record", flat=True)
+                .first()
             )
-            .values_list("record", flat=True)
-            .first()
-        )
     except DatabaseError:
         return None
     if not isinstance(record, dict):
