@@ -62,7 +62,7 @@ def has_joined_or_requested_slack(user) -> bool:
 
 
 def slack_join_url() -> str:
-    """The website's Slack join flow: questionnaire, course auto-approval, invite."""
+    """The website's Slack join flow: request, staff approval, then the invite."""
 
     return reverse("slack-access:application")
 
