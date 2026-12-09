@@ -8,7 +8,7 @@ class Migration(migrations.Migration):
 
     dependencies = [
         ('core', '0012_indexnow_ping_state'),
-        ('courses', '0063_project_repo_enrichment_title'),
+        ('courses', '0064_embedded_homework'),
     ]
 
     operations = [
