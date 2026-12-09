@@ -130,6 +130,7 @@ from .sitemap_contract import EXPECTED_SITEMAP_LOCATIONS
 from .social_images import subjects as social_subjects
 from .topic_reading import articles_citing, topic_reading
 from .wiki_content import WIKI_ASSET_ROOT
+from .wiki_person_links import wiki_person_links
 
 WIKI_SPECIAL_CATEGORIES = {
     "guides": "guide",
@@ -2804,6 +2805,8 @@ def wiki_detail(request: HttpRequest, slug: str) -> HttpResponse:
         )
         blocks, closing = blocks[:start], blocks[end:]
     citations = wiki_content.wiki_citations(blocks, closing)
+    # Guests and speakers the prose names link to their person pages, in a new tab.
+    people_linked = wiki_person_links(page, citations.body, citations.closing)
     further = wiki_content.wiki_relation_groups(page).further
     return _render(
         request,
@@ -2813,8 +2816,8 @@ def wiki_detail(request: HttpRequest, slug: str) -> HttpResponse:
         description=page["summary"],
         context={
             "record": page,
-            "body_blocks": citations.body,
-            "closing_blocks": citations.closing,
+            "body_blocks": people_linked.body,
+            "closing_blocks": people_linked.closing,
             "wiki_sources": citations.sources,
             "related_cards": related_cards,
             "topic_chips": related_cards[:WIKI_TOPIC_CHIPS],
