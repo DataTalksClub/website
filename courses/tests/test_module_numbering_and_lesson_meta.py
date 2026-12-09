@@ -181,8 +181,9 @@ class SharedPagesNumberingTests(SharedWorldTestCase):
         self.assertNotContains(response, "Recordings, code and notes")
 
     def test_continue_to_next_module_uses_the_next_rail_row(self) -> None:
-        from courses.models import SharedLessonReadState
         from django.contrib.auth import get_user_model
+
+        from courses.models import SharedLessonReadState
 
         user = get_user_model().objects.create_user(username="numbering-learner")
         SharedLessonReadState.objects.create(user=user, shared_lesson=self.lesson)
@@ -210,3 +211,50 @@ class SharedPagesNumberingTests(SharedWorldTestCase):
         self.assertNotContains(response, "<h2>Introduction</h2>")
         self.assertContains(response, "<h2>Setup</h2>")
         self.assertNotContains(response, "in the current LLM Zoomcamp curriculum")
+
+
+class LessonTitlesAreUniqueTests(SharedWorldTestCase):
+    """Crawl, 9 Dec: "Summary — Machine Learning Zoomcamp" was the <title> of 16
+    lesson pages, one per module.  The module in the title tells them apart."""
+
+    def test_no_two_lesson_pages_of_a_course_share_a_title(self) -> None:
+        import re
+
+        modules = [self.module]
+        for number, title in ((2, "Regression"), (3, "Classification")):
+            modules.append(
+                SharedModule.objects.create(
+                    curriculum=self.shared,
+                    position=number - 1,
+                    slug=f"0{number}-module",
+                    title=title,
+                    **provenance(
+                        f"2{number}{number}00000-0000-4000-8000-000000000000", f"0{number}/m.yaml"
+                    ),
+                )
+            )
+        lessons = []
+        for index, module in enumerate(modules):
+            for position, title in enumerate(("Summary", "Explore more"), start=5):
+                lessons.append(
+                    SharedLesson.objects.create(
+                        module=module,
+                        position=position,
+                        slug=f"0{position}-{title.lower().replace(' ', '-')}",
+                        title=title,
+                        rendered_html=f"<p>{title} of module {index}.</p>",
+                        **provenance(
+                            f"3{index}{position}00000-0000-4000-8000-000000000000",
+                            f"{module.slug}/{position}.md",
+                        ),
+                    )
+                )
+
+        titles = []
+        for lesson in SharedLesson.objects.filter(module__curriculum=self.shared):
+            url = reverse("shared_lesson", args=[self.course.slug, lesson.module.slug, lesson.slug])
+            body = self.client.get(url).content.decode()
+            titles.append(re.search(r"<title>(.*?)</title>", body, re.DOTALL).group(1).strip())
+
+        self.assertEqual(len(titles), 7)
+        self.assertEqual(len(set(titles)), len(titles), titles)
