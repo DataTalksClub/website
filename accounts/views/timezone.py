@@ -74,6 +74,34 @@ def _timezone_preference_response(timezone_name):
     return response
 
 
+def passive_rejection_response(request):
+    """The ``ignored`` answer for a passive save of a zone this server rejects, else ``None``.
+
+    Runs from ``PassiveTimezoneRejectionMiddleware`` before the session and
+    the user are resolved, so the answer costs no database statement at all,
+    on the standby or the primary, whatever the visitor's read-your-own-writes
+    pin (intake 3503a4c2).  Nothing is read or stored for such a request, so it
+    needs no account: the same body from a signed-out visitor changes nothing.
+    """
+
+    if request.method != "POST":
+        return None
+    data, error = _parse_timezone_request(request)
+    if error or not data.get("passive"):
+        return None
+    _timezone_name, error = _validated_timezone_name(data)
+    if error != INVALID_TIMEZONE_ERROR:
+        return None
+    # The browser reported a zone this server cannot load.  Its script posts
+    # the detected zone without asking the learner, so a 400 only made it
+    # retry on every page view; leave the name for the zone audit.
+    logger.info(
+        "timezone_passive_rejected",
+        extra={"timezone_name": _loggable_zone_name(data.get("timezone"))},
+    )
+    return JsonResponse({"status": "ignored"})
+
+
 @login_required
 @require_POST
 def update_timezone_preference(request):
@@ -83,18 +111,11 @@ def update_timezone_preference(request):
         response = JsonResponse(payload, status=400)
         return response
 
+    ignored = passive_rejection_response(request)
+    if ignored is not None:
+        return ignored
     timezone_name, error = _validated_timezone_name(data)
     passive_update = data.get("passive")
-    if error == INVALID_TIMEZONE_ERROR and passive_update:
-        # The browser reported a zone this server cannot load.  Its script
-        # posts the detected zone without asking the learner, so a 400 only
-        # made it retry on every page view (intake 3503a4c2); answer before
-        # touching the account, and leave the name for the zone audit.
-        logger.info(
-            "timezone_passive_rejected",
-            extra={"timezone_name": _loggable_zone_name(data.get("timezone"))},
-        )
-        return JsonResponse({"status": "ignored"})
     if error:
         payload = {"error": error}
         response = JsonResponse(payload, status=400)

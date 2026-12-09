@@ -227,6 +227,10 @@ MIDDLEWARE = [
     # Splits sign-in requests (password POST, OAuth callbacks) into provider,
     # hashing, SQL and session phases in one log line; inert elsewhere.
     "accounts.signin_phases.SignInPhaseMiddleware",
+    # A passive timezone save of a zone the server rejects is answered here,
+    # before the read-your-own-writes pin and the session lookup can cost a
+    # primary statement (intake 3503a4c2).
+    "accounts.middleware.PassiveTimezoneRejectionMiddleware",
     "core.db_router.ReadReplicaMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "core.middleware.ReadinessProbeCommonMiddleware",
