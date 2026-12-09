@@ -326,6 +326,55 @@ class AnonymousPageCacheTests(TestCase):
         self.assertEqual(set(_NON_PUBLIC_CACHE_MODELS) - model_labels, set())
         self.assertEqual(set(_COUNT_ONLY_CACHE_MODELS) - model_labels, set())
 
+    def test_every_installed_model_is_classified_for_the_page_cache(self) -> None:
+        # An unclassified model invalidates every stored page on each write.
+        # On 9 Dec 2026 the new per-address courses.emailverification did that
+        # about every 3 minutes, so a new model must be put on one list.
+        from django.apps import apps
+
+        from core.page_cache import (
+            _COUNT_ONLY_CACHE_MODELS,
+            _NON_PUBLIC_CACHE_APPS,
+            _NON_PUBLIC_CACHE_MODELS,
+            _PUBLIC_CACHE_MODELS,
+        )
+
+        model_labels = {model._meta.label_lower for model in apps.get_models()}
+        self.assertEqual(set(_PUBLIC_CACHE_MODELS) - model_labels, set())
+        unclassified = []
+        doubly_classified = []
+        for model in apps.get_models():
+            meta = model._meta
+            hits = [
+                meta.app_label in _NON_PUBLIC_CACHE_APPS
+                or meta.label_lower in _NON_PUBLIC_CACHE_MODELS,
+                meta.label_lower in _COUNT_ONLY_CACHE_MODELS,
+                meta.label_lower in _PUBLIC_CACHE_MODELS,
+            ]
+            if not any(hits):
+                unclassified.append(meta.label_lower)
+            elif sum(hits) > 1:
+                doubly_classified.append(meta.label_lower)
+        self.assertEqual(
+            sorted(unclassified),
+            [],
+            "list each model in _PUBLIC_CACHE_MODELS (changes public pages) or "
+            "_NON_PUBLIC_CACHE_MODELS (per-user/operational) in core/page_cache.py",
+        )
+        self.assertEqual(sorted(doubly_classified), [])
+
+    def test_email_verification_writes_do_not_invalidate_anonymous_page_cache(self) -> None:
+        from django.apps import apps
+
+        from core.page_cache import _handle_model_write
+
+        self._miss_then_hit("/sponsors")
+        generation_before = cache_generation()
+        with self.captureOnCommitCallbacks(execute=True):
+            _handle_model_write(sender=apps.get_model("courses", "EmailVerification"))
+        self.assertEqual(cache_generation(), generation_before)
+        self.assertEqual(self.client.get("/sponsors").headers.get("X-Page-Cache"), "HIT")
+
     def test_background_job_writes_do_not_invalidate_anonymous_page_cache(self) -> None:
         from django.apps import apps
 
