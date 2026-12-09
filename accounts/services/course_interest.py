@@ -89,6 +89,10 @@ class Confirmation:
     state: str  # "confirmed", "opted_out", "invalid", "failed"
     course_title: str = ""
     course_slug: str = ""
+    #: The download the form was for and the address the click proved, so
+    #: the page can hand over the file (never rendered as such).
+    download_slug: str = ""
+    address: str = ""
 
 
 def _visible_course_title(course_slug: str) -> str | None:
@@ -361,9 +365,14 @@ def confirm(token: object, *, now=None) -> Confirmation:
     if row.course_slug and not title:
         # The family was hidden or renamed since the form: no tag to give.
         return Confirmation("invalid")
-    result = Confirmation("confirmed", title, row.course_slug)
+    result = Confirmation(
+        "confirmed", title, row.course_slug, row.download_slug, row.normalized_email
+    )
+    opted_out = Confirmation(
+        "opted_out", title, download_slug=row.download_slug, address=row.normalized_email
+    )
     if row.confirmed_at is not None and row.confirmed_at >= row.confirmation_sent_at:
-        return result if row.outcome == row.Outcome.SYNCED else Confirmation("opted_out", title)
+        return result if row.outcome == row.Outcome.SYNCED else opted_out
     try:
         reason = relay_batch_opt_out_reasons([row.normalized_email])[0]
         if reason is None:
@@ -381,8 +390,19 @@ def confirm(token: object, *, now=None) -> Confirmation:
     row.outcome = row.Outcome.SYNCED if reason is None else row.Outcome.OPTED_OUT
     row.opt_out_reason = reason or ""
     row.save(update_fields=["confirmed_at", "outcome", "opt_out_reason", "updated_at"])
+    # The click proves the address for every first touch (intake 223bd9d8):
+    # the download's file, and whatever else waits on the address (event
+    # seats, course registrations), is released with it.  An opt-out held in
+    # Relay still blocks the newsletter above; it does not unprove the click.
+    from courses.services import email_verification
+
+    email_verification.confirm_address(
+        row.normalized_email,
+        method=email_verification.EmailVerification.Method.DOWNLOAD_LINK,
+        now=now,
+    )
     logger.info(
         "course_interest_confirmed",
         extra={"signup_id": row.pk, "course_slug": row.course_slug, "outcome": row.outcome},
     )
-    return result if reason is None else Confirmation("opted_out", title)
+    return result if reason is None else opted_out

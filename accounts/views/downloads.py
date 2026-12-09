@@ -94,22 +94,45 @@ def download_detail(request: HttpRequest, slug: str) -> HttpResponse:
     except downloads_catalog.SubmitRefused:
         context = {**_detail_context(item, form, offer), "form_error": RATE_LIMITED}
         return _private(render(request, "account/downloads/detail.html", context, status=429))
-    context = {"resource": item, "offer": offer, "outcome": outcome}
+    context = {
+        "resource": item,
+        "offer": offer,
+        "outcome": outcome,
+        "file_token": outcome.file_token,
+    }
     return _private(render(request, "account/downloads/ready.html", context))
 
 
 @require_safe
 def download_file(request: HttpRequest, slug: str) -> HttpResponse:
-    """The PDF behind a fresh token from the ready page; 404 otherwise."""
+    """The PDF behind a fresh token, once its address is confirmed; 404 otherwise.
+
+    Before the confirmation click the same link answers with the "confirm
+    your email first" page (intake 223bd9d8): no file before the click.
+    """
 
     _enabled()
-    if downloads_catalog.file_token_slug(request.GET.get("token")) != slug:
+    token = request.GET.get("token")
+    token_slug, address_id = downloads_catalog.file_token_payload(token)
+    if token_slug != slug:
         raise Http404
     from content import catalogue, download_documents
 
     record = catalogue.download_worksheet(slug)
     if record is None:
         raise Http404
+    if not downloads_catalog.address_confirmed(address_id):
+        item = downloads_catalog.resource(slug)
+        if item is None:
+            raise Http404
+        context = {
+            "resource": item,
+            "offer": None,
+            "outcome": None,
+            "file_token": token,
+            "waiting": True,
+        }
+        return _private(render(request, "account/downloads/ready.html", context, status=403))
     response = HttpResponse(download_documents.worksheet(record), content_type="application/pdf")
     response["Content-Disposition"] = f'attachment; filename="{slug}.pdf"'
     response["X-Content-Type-Options"] = "nosniff"

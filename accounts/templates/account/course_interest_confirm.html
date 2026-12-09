@@ -83,6 +83,14 @@
         {% endif %}
       </button>
     </form>
+  {% elif download_url %}
+    {% comment %}
+      The click proved the address: the download the form was for is
+      released here, on whichever device opened the link (intake 223bd9d8).
+    {% endcomment %}
+    <div class="entrance-actions">
+      <a class="cta cta-primary interactive-lift" href="{{ download_url }}" download>Download the PDF</a>
+    </div>
   {% elif state != "confirmed" or not course_slug %}
     <div class="entrance-actions">
       <a class="cta cta-primary interactive-lift" href="{% url 'course_list' %}">Browse courses</a>

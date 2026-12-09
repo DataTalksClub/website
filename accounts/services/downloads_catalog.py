@@ -26,8 +26,16 @@ A valid submit registers only through the course form's own service
 pending registration completed by the emailed confirmation link.  The
 newsletter goes through the existing double opt-in
 (``accounts.services.course_interest``) unless that registration's own
-confirmation already carries it.  The reply holds a signed link to the file
-that expires after :data:`FILE_TOKEN_MAX_AGE` seconds.
+confirmation already carries it.
+
+First touch (intake 223bd9d8, ``courses.services.email_verification``): the
+file waits for the address's confirmation click like an event seat or a
+course registration.  The reply's signed link names the resource and the
+address's verification row (never the address itself) and serves the file
+only once that address is confirmed -- at once for an address confirmed
+before, otherwise after the click in the one email this form sends (the
+registration's link, or the newsletter's, which confirms the address too).
+The link expires after :data:`FILE_TOKEN_MAX_AGE` seconds.
 """
 
 from __future__ import annotations
@@ -43,9 +51,10 @@ from django.utils.text import slugify
 
 logger = logging.getLogger(__name__)
 
-#: How long a "Download the PDF" link from the ready page works.
-FILE_TOKEN_MAX_AGE = 30 * 60
-FILE_TOKEN_SALT = "dtc.downloads.file.v1"
+#: How long a "Download the PDF" link works: as long as the confirmation
+#: links the form sends (the pending registration's and the newsletter's).
+FILE_TOKEN_MAX_AGE = 7 * 24 * 60 * 60
+FILE_TOKEN_SALT = "dtc.downloads.file.v2"
 OTHER_CATEGORY = "Other downloads"
 NEWSLETTER_LABEL = "Subscribe to the newsletter"
 NEWSLETTER_HELP = "DataTalks.Club Weekly: one email a week. You can unsubscribe anytime."
@@ -321,6 +330,8 @@ class SubmitRefused(ValueError):
 @dataclass(frozen=True)
 class Outcome:
     file_token: str
+    #: Whether the address is confirmed, so the link serves the file now.
+    file_ready: bool
     #: ``pending`` (a confirmation email is on its way), ``registered``
     #: (the address was confirmed before), ``already`` or ``""`` (not asked).
     registration: str
@@ -390,21 +401,53 @@ def submit(item: Resource, form, *, offer: CohortOffer | None, now=None) -> Outc
             "email_ref": course_interest.email_ref(email),
         },
     )
-    return Outcome(file_token(item.slug), registration, newsletter)
+    address_id, ready = _address_state(email)
+    return Outcome(file_token(item.slug, address_id), ready, registration, newsletter)
 
 
-def file_token(slug: str) -> str:
-    return signing.dumps({"s": slug}, salt=FILE_TOKEN_SALT, compress=True)
+def _address_state(email: str) -> tuple[int, bool]:
+    """The address's verification row id and whether it is confirmed."""
+
+    from django.db import transaction
+
+    from courses.services import email_verification
+
+    with transaction.atomic():
+        row = email_verification.lock_address(email)
+    return row.pk, row.confirmed_at is not None
 
 
-def file_token_slug(token: object) -> str:
-    """The slug a fresh token was issued for, else ``""``."""
+def file_token(slug: str, address_id: int) -> str:
+    return signing.dumps({"s": slug, "a": address_id}, salt=FILE_TOKEN_SALT, compress=True)
+
+
+def file_token_payload(token: object) -> tuple[str, int | None]:
+    """``(slug, address id)`` of a fresh token, else ``("", None)``."""
 
     if not isinstance(token, str) or not token or len(token) > 200:
-        return ""
+        return "", None
     try:
         payload = signing.loads(token, salt=FILE_TOKEN_SALT, max_age=FILE_TOKEN_MAX_AGE)
     except signing.BadSignature:
-        return ""
-    slug = payload.get("s") if isinstance(payload, dict) else None
-    return slug if isinstance(slug, str) else ""
+        return "", None
+    if not isinstance(payload, dict):
+        return "", None
+    slug, address_id = payload.get("s"), payload.get("a")
+    if not isinstance(slug, str) or not isinstance(address_id, int):
+        return "", None
+    return slug, address_id
+
+
+def address_confirmed(address_id: int | None) -> bool:
+    from courses.models.email_verification import EmailVerification
+
+    if address_id is None:
+        return False
+    return EmailVerification.objects.filter(pk=address_id, confirmed_at__isnull=False).exists()
+
+
+def file_token_for_email(slug: str, email: str) -> str:
+    """A link for an address its confirmation click just proved."""
+
+    address_id, _ready = _address_state(email)
+    return file_token(slug, address_id)

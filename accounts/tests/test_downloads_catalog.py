@@ -94,7 +94,7 @@ class ParserTests(TestCase):
 class FlagTests(DownloadsBase):
     @override_settings(DOWNLOADS_CATALOG_ENABLED=False)
     def test_every_route_404s_while_the_catalogue_is_off(self) -> None:
-        token = downloads_catalog.file_token(DE)
+        token = downloads_catalog.file_token(DE, 1)
         for path in ("/downloads", f"/downloads/{DE}", f"/downloads/{DE}/file?token={token}"):
             with self.subTest(path):
                 self.assertEqual(self.client.get(path).status_code, 404)
@@ -209,8 +209,17 @@ class SubmitTests(DownloadsBase):
         self.assertFalse(CourseInterestSignup.objects.exists())
         self.assertFalse(CourseRegistration.objects.exists())
         page = response.content.decode()
-        self.assertIn("confirm your registration for the next cohort", page)
+        self.assertIn("Confirm your email to download", page)
+        self.assertIn("confirms your registration for the next cohort", page)
         token = page.split("/file?token=")[1].split('"')[0]
+        # First touch (intake 223bd9d8): no file before the confirmation click.
+        early = self.client.get(f"/downloads/{DE}/file?token={token}")
+        self.assertEqual(early.status_code, 403)
+        self.assertNotEqual(early["Content-Type"], "application/pdf")
+        self.assertIn("isn't confirmed yet", early.content.decode())
+        from courses.services.registration_flow import complete_pending_registration
+
+        complete_pending_registration(pending)
         pdf = self.client.get(f"/downloads/{DE}/file?token={token}")
         self.assertEqual(pdf.status_code, 200)
         self.assertEqual(pdf["Content-Type"], "application/pdf")
@@ -231,7 +240,21 @@ class SubmitTests(DownloadsBase):
             (READER, "de-zoomcamp", DE),
         )
         self.assertIsNone(signup.confirmed_at)
-        self.assertIn("confirm the newsletter", response.content.decode())
+        page = response.content.decode()
+        self.assertIn("confirms your newsletter subscription", page)
+        self.assertIn("Confirm your email to download", page)
+        token = page.split("/file?token=")[1].split('"')[0]
+        self.assertEqual(self.client.get(f"/downloads/{DE}/file?token={token}").status_code, 403)
+
+    def test_a_confirmed_address_gets_the_file_at_once(self) -> None:
+        from courses.models.email_verification import EmailVerification
+
+        EmailVerification.objects.create(email_normalized=READER, confirmed_at=timezone.now())
+        response = self.post(DE, self.course_payload(enroll=""))
+        page = response.content.decode()
+        self.assertIn("Your download is ready", page)
+        token = page.split("/file?token=")[1].split('"')[0]
+        self.assertEqual(self.client.get(f"/downloads/{DE}/file?token={token}").status_code, 200)
 
     def test_forged_course_fields_never_register_where_no_box_was_drawn(self) -> None:
         forged = self.course_payload(campaign="de-zoomcamp", course_slug="de-zoomcamp")
@@ -278,15 +301,21 @@ class SubmitTests(DownloadsBase):
 
 class FileTests(DownloadsBase):
     def test_the_file_needs_a_fresh_token_for_that_resource(self) -> None:
-        other = downloads_catalog.file_token(STANDALONE)
+        from courses.models.email_verification import EmailVerification
+
+        address = EmailVerification.objects.create(
+            email_normalized=READER, confirmed_at=timezone.now()
+        )
+        other = downloads_catalog.file_token(STANDALONE, address.pk)
         for query in ("", "?token=", "?token=forged", f"?token={other}"):
             with self.subTest(query):
                 self.assertEqual(self.client.get(f"/downloads/{DE}/file{query}").status_code, 404)
-        token = downloads_catalog.file_token(DE)
+        token = downloads_catalog.file_token(DE, address.pk)
         later = timezone.now() + timedelta(seconds=downloads_catalog.FILE_TOKEN_MAX_AGE + 5)
         with patch("django.core.signing.time.time", return_value=later.timestamp()):
-            self.assertEqual(downloads_catalog.file_token_slug(token), "")
-        self.assertEqual(downloads_catalog.file_token_slug(token), DE)
+            self.assertEqual(downloads_catalog.file_token_payload(token), ("", None))
+        self.assertEqual(downloads_catalog.file_token_payload(token), (DE, address.pk))
+        self.assertEqual(self.client.get(f"/downloads/{DE}/file?token={token}").status_code, 200)
 
     @override_settings(DOWNLOADS_GATE_LEGACY_PDF=True)
     def test_the_gated_legacy_pdf_redirects_to_the_resource_page(self) -> None:
@@ -313,3 +342,54 @@ class CourselessNewsletterTests(DownloadsBase):
         tags = write.kwargs["json"]["tags"]
         self.assertIn("consent-course-download", tags)
         self.assertFalse([tag for tag in tags if tag.startswith("course-interest-")])
+
+
+MAILED = "reader@learners.example.org.uk"
+
+
+@override_settings(COMMUNITY_BASE=RELAY_SETTINGS, RELAY_NEWSLETTER_API_KEY=NEWSLETTER_KEY)
+class FirstTouchReleaseTests(DownloadsBase):
+    """The download's own confirmation link releases the file (intake 223bd9d8)."""
+
+    # Not a reserved test domain, so the confirmation mail is built (and
+    # captured by the patch; nothing is sent).
+
+    def test_the_newsletter_link_confirms_the_address_and_hands_over_the_file(self) -> None:
+        from accounts.tests.test_course_interest import SEND
+        from courses.models.email_verification import EmailVerification
+        from courses.services import email_verification
+
+        with patch(SEND) as send, self.captureOnCommitCallbacks(execute=True):
+            response = self.post(DE, self.course_payload(enroll="", email=MAILED))
+            # Retry: still one email (cooldown), still no file.
+            self.post(DE, self.course_payload(enroll="", email=MAILED))
+        self.assertEqual(send.call_count, 1)
+        page = response.content.decode()
+        file_token = page.split("/file?token=")[1].split('"')[0]
+        self.assertEqual(
+            self.client.get(f"/downloads/{DE}/file?token={file_token}").status_code, 403
+        )
+        self.assertFalse(email_verification.is_confirmed(MAILED))
+
+        with patch(TRANSPORT, side_effect=relay()):
+            confirmed = self.client.post(
+                "/downloads/subscribe/confirm", {"token": send.call_args.args[2]}
+            )
+            replay = self.client.post(
+                "/downloads/subscribe/confirm", {"token": send.call_args.args[2]}
+            )
+        self.assertEqual(confirmed.status_code, 200)
+        self.assertEqual(replay.status_code, 200)
+        body = confirmed.content.decode()
+        self.assertIn("Download the PDF", body)
+        link = body.split(f'href="/downloads/{DE}/file?')[1].split('"')[0]
+        self.assertEqual(self.client.get(f"/downloads/{DE}/file?{link}").status_code, 200)
+        # The ready page's link works now too, and the address is confirmed
+        # for every other first touch.
+        self.assertEqual(
+            self.client.get(f"/downloads/{DE}/file?token={file_token}").status_code, 200
+        )
+        self.assertEqual(
+            EmailVerification.objects.get(email_normalized=MAILED).confirmed_by,
+            EmailVerification.Method.DOWNLOAD_LINK,
+        )

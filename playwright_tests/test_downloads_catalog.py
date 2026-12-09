@@ -149,11 +149,20 @@ def test_catalogue_detail_and_download(
 
     page.get_by_label("Subscribe to the newsletter").check()
     page.get_by_role("button", name="Download").click()
-    expect(page.get_by_role("heading", level=1)).to_have_text("Your download is ready")
+    # First touch (intake 223bd9d8): an unconfirmed address is asked to
+    # confirm; the file waits for the click in the one email sent.
+    expect(page.get_by_role("heading", level=1)).to_have_text("Confirm your email to download")
     expect(page.locator("body")).not_to_contain_text("reader@example.com")
+    assert page.locator(".cta-primary").count() == 0
     _check(page, f"ready-{label}-{theme}.png")
-    link = page.get_by_role("link", name="Download the PDF")
-    fetched = page.request.get(f"{live_server.url}{link.get_attribute('href')}")
+    link = page.get_by_role("link", name="I've confirmed: download the PDF")
+    href = f"{live_server.url}{link.get_attribute('href')}"
+    early = page.request.get(href)
+    assert early.status == 403 and not early.body().startswith(b"%PDF")
+    from courses.services.registration_flow import complete_pending_registration
+
+    complete_pending_registration(PendingCourseRegistration.objects.get())
+    fetched = page.request.get(href)
     assert fetched.status == 200 and fetched.body().startswith(b"%PDF")
     assert "no-store" in fetched.headers["cache-control"]
     pending = PendingCourseRegistration.objects.get()

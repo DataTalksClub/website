@@ -768,9 +768,10 @@ CERTIFICATE_AWS_REGION = os.getenv("CERTIFICATE_AWS_REGION", "eu-west-1").strip(
 CMP_BASE_URL = os.getenv("CMP_BASE_URL", "https://courses.datatalks.club").strip().rstrip("/")
 CMP_STAFF_API_TOKEN = os.getenv("CMP_STAFF_API_TOKEN", "").strip()
 # The categorized Downloads catalogue (/downloads, /downloads/<slug>) and its
-# form. Enable with the shared email-confirmation and file-access changes.
-DOWNLOADS_CATALOG_ENABLED = env_flag("DOWNLOADS_CATALOG_ENABLED", default=False)
-# Turn the legacy public /downloads/<slug>.pdf into a redirect to the gated
-# page. Off until the catalogue is live; invalidate /downloads/* at the CDN
-# when switching it on.
-DOWNLOADS_GATE_LEGACY_PDF = env_flag("DOWNLOADS_GATE_LEGACY_PDF", default=False)
+# form: live, with the file released only after the address's confirmation
+# click (intake 223bd9d8; the owner withdrew the preview hold).
+DOWNLOADS_CATALOG_ENABLED = env_flag("DOWNLOADS_CATALOG_ENABLED", default=True)
+# The legacy public /downloads/<slug>.pdf redirects to the gated page, so no
+# file is served before confirmation.  Invalidate /downloads/* at the CDN
+# after the release that switches it on.
+DOWNLOADS_GATE_LEGACY_PDF = env_flag("DOWNLOADS_GATE_LEGACY_PDF", default=True)

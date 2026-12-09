@@ -27,6 +27,7 @@ class EmailVerification(models.Model):
         ACCOUNT_LINK = "account_link", "Account email confirmation link"
         BACKFILL = "backfill", "Earlier confirmation click (backfilled)"
         EVENT_LINK = "event_link", "Event registration link"
+        DOWNLOAD_LINK = "download_link", "Download confirmation link"
 
     email_normalized = models.EmailField(unique=True)
     requested_at = models.DateTimeField(
