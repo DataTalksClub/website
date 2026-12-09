@@ -827,6 +827,17 @@ class CourseFamilyProjectGalleryTests(TestCase):
         self.assertNotIn(">Passed<", section)
         self.assertNotIn(">Not passed<", section)
 
+    def test_a_tree_path_submission_card_names_the_repository_not_tree(self):
+        submission = self.add_submission()
+        submission.github_link = "https://github.com/example/ml-capstone/tree/main/projects/final"
+        submission.save(update_fields=["github_link"])
+
+        section = self.proof_section(self.client.get(self.url))
+
+        self.assertIn(">ml-\u200bcapstone</a>", section)
+        self.assertNotIn(">tree</a>", section)
+        self.assertNotIn(">main</a>", section)
+
     def enrich(self, submission, **fields):
         repo = submission.github_link.removeprefix("https://github.com/")
         defaults = {"card_summary": "Batch pipeline for taxi trips.", "confidence": "high"}

@@ -71,26 +71,37 @@ def _repository_identity(raw_url: str) -> tuple[str, str]:
     return f"{parsed.hostname}/{path}".rstrip("/"), raw_url
 
 
-def _github_repo_slug(raw_url: str) -> str:
-    """Return the lowercased 'owner/name' slug of a GitHub repository URL."""
+def github_owner_name(raw_url: str) -> tuple[str, str] | None:
+    """Return the ``(owner, name)`` of a GitHub repository URL, case kept.
+
+    Only the first two path segments name the repository: a ``/tree/<branch>``
+    or ``/blob/...`` suffix is a location inside it, never part of its name.
+    """
 
     try:
         parsed = urlsplit(raw_url)
     except ValueError:
-        return ""
+        return None
     if parsed.scheme not in {"http", "https"} or parsed.hostname not in {
         "github.com",
         "www.github.com",
     }:
-        return ""
+        return None
     parts = [part for part in unquote(parsed.path).strip("/").split("/") if part]
     if len(parts) < 2:
-        return ""
-    name = parts[1].lower().removesuffix(".git")
-    if not name:
-        return ""
+        return None
     # A clone URL ("…/name.git") names the same repository as its page URL.
-    return f"{parts[0]}/{name}".lower()
+    name = parts[1].removesuffix(".git").removesuffix(".GIT")
+    if not name:
+        return None
+    return parts[0], name
+
+
+def _github_repo_slug(raw_url: str) -> str:
+    """Return the lowercased 'owner/name' slug of a GitHub repository URL."""
+
+    identity = github_owner_name(raw_url)
+    return f"{identity[0]}/{identity[1]}".lower() if identity else ""
 
 
 def optional_all_projects_url() -> str | None:
@@ -278,13 +289,19 @@ def decorate_gallery_rows(submissions, family=None, cohort=None, project=None):
         submission.repository_label, submission.repository_url = _repository_identity(
             submission.github_link
         )
-        # A card names the repository, not the host it lives on. A path has
-        # no spaces to wrap at; a zero-width break after each separator lets
-        # a long one wrap at "/" or "_" rather than mid-word.
-        submission.repository_label = (
-            submission.repository_label.removeprefix("github.com/")
-            .replace("/", "/\u200b")
-            .replace("_", "_\u200b")
+        # A row names the repository by its ``owner/name`` slug -- never the
+        # host, and never a ``/tree/<branch>/<dir>`` path inside it.
+        identity = github_owner_name(submission.github_link)
+        if identity is not None:
+            submission.repository_label = f"{identity[0]}/{identity[1]}"
+        else:
+            submission.repository_label = submission.repository_label.removeprefix("github.com/")
+        # The bare repository name, for a card whose byline names the owner.
+        submission.repository_name = identity[1] if identity else submission.repository_label
+        # A slug has no spaces to wrap at; a zero-width break after each
+        # separator lets a long one wrap at "/" or "_" rather than mid-word.
+        submission.repository_label = submission.repository_label.replace("/", "/\u200b").replace(
+            "_", "_\u200b"
         )
         slug = _github_repo_slug(submission.github_link)
         submission.repo_slug = slug

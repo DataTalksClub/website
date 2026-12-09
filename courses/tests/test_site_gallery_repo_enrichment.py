@@ -206,6 +206,19 @@ class RepoEnrichmentGalleryTests(TestCase):
 
         self.assertEqual(row.repo_enrichment, pages)
 
+    def test_a_tree_path_url_is_labelled_by_its_owner_name_slug(self):
+        submission = self._submission(
+            "https://github.com/Learner/deep_project/tree/main/projects/capstone"
+        )
+
+        response = self.gallery()
+        row = self.submission_by_repo(response, submission)
+
+        self.assertEqual(row.repository_label, "Learner/\u200bdeep_\u200bproject")
+        self.assertEqual(row.repository_name, "deep_project")
+        self.assertContains(response, "Learner/\u200bdeep_\u200bproject ↗")
+        self.assertNotContains(response, "tree/\u200bmain")
+
     def test_reviewer_note_is_staff_only(self):
         anonymous = self.gallery()
         self.assertNotContains(anonymous, "Documents throughput but never states")

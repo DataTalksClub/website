@@ -837,15 +837,13 @@ def _enrolled_in(user, cohort: Cohort | None) -> bool:
     )
 
 
-def repository_name(label: str) -> str:
-    """The repository's own name from a ``host/owner/name/...`` label.
+def repository_name(name: str) -> str:
+    """A repository name with zero-width breaks so a long one can wrap.
 
     A long name has no spaces to wrap at, so a zero-width break after each
     "-" or "_" lets it wrap there rather than mid-word.
     """
 
-    parts = [part for part in label.split("/") if part]
-    name = parts[2] if len(parts) >= 3 else parts[-1] if parts else ""
     return name.replace("-", "-\u200b").replace("_", "_\u200b")
 
 
@@ -978,12 +976,9 @@ def _family_gallery_preview(
             gallery_submissions = (available + unavailable)[:FAMILY_GALLERY_PREVIEW_LIMIT]
         for submission in gallery_submissions:
             # The card names the repository itself -- not the host, the
-            # owner (the byline names the learner) or a /tree/<branch> path.
-            # decorate_gallery_rows already broke the label for the table;
-            # name it from the unbroken path.
-            submission.repository_label = repository_name(
-                submission.repository_label.replace("\u200b", "")
-            )
+            # owner (the byline names the learner) or a /tree/<branch> path:
+            # decorate_gallery_rows reads the name from the owner/name slug.
+            submission.repository_label = repository_name(submission.repository_name)
         return (submission_count, gallery_submissions)
 
     return _GALLERY_PREVIEW_CACHE.get_or_compute(
