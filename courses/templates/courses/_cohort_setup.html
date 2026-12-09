@@ -1,60 +1,76 @@
 {% comment %}
-  "Get set up": the setup steps a learner in this cohort has left, drawn with
-  the member home's Getting started checklist card (`core/_checklist_styles.html`).
+  "Your first steps": the setup steps a learner in this cohort has left, one
+  card styled by `core/_checklist_styles.html`.
   Context: `cohort_setup` from `courses.views.cohort_setup` (None when there is
-  nothing to draw), optional `invite_link` (courses.services.invite_links) whose
-  personal link is the list's last row.
+  nothing to draw), optional `invite_link` (courses.services.invite_links).
+
+  Every step is one row pattern: the state mark (an empty drawn circle while
+  open, a filled check once done), the title and its one-line description, and
+  a fixed action column (the step's one action, then "Mark done") that lines up
+  from row to row.  A done row keeps its place and drops to a quiet title; it
+  has no actions, because a mark cannot be taken back.  Inviting a friend is not
+  a step (it never finishes, so "1 of 3" does not count it): it is its own
+  block under the list, the personal link in a copy field.
+
   Every control is a real form POST to the dismissal endpoint, which returns
   the reader to this page.
 {% endcomment %}
 {% if cohort_setup %}
   <section class="cohort-setup" aria-labelledby="cohort-setup-heading">
     <div class="card checklist-card">
-      <div>
-        <div>
-          <h2 id="cohort-setup-heading">Get set up</h2>
-          <p class="mono-note">{{ cohort_setup.done_count }} of {{ cohort_setup.total }} done</p>
-        </div>
+      <div class="checklist-card-head">
+        <h2 id="cohort-setup-heading">Your first steps</h2>
         <form method="post" action="{% url 'dismiss_home_item' %}">
           {% csrf_token %}
           <input type="hidden" name="key" value="{{ cohort_setup.dismiss_key }}">
           <input type="hidden" name="return_to" value="{{ request.path }}">
-          <button class="checklist-dismiss interactive-lift" type="submit" aria-label="Dismiss the get set up list">×</button>
+          <button class="checklist-dismiss interactive-lift" type="submit" aria-label="Dismiss your first steps">
+            <span aria-hidden="true">×</span>
+          </button>
         </form>
       </div>
-      <div class="row-list">
+      <div class="checklist-progress">
+        <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="{{ cohort_setup.total }}" aria-valuenow="{{ cohort_setup.done_count }}" aria-label="First steps done">
+          <div class="progress-fill" style="width: {{ cohort_setup.done_percent }}%"></div>
+        </div>
+        <p class="mono-note">{{ cohort_setup.done_count }} of {{ cohort_setup.total }} done</p>
+      </div>
+      <ol class="row-list checklist-list">
         {% for step in cohort_setup.steps %}
-          <div class="list-row checklist-row{% if step.complete %} is-done{% endif %}" data-setup-step="{{ step.key }}">
-            <div>
+          <li class="list-row checklist-row{% if step.complete %} is-done{% endif %}" data-setup-step="{{ step.key }}">
+            <span class="checklist-mark">
+              {% if step.complete %}
+                <span aria-hidden="true">✓</span>
+                <span class="sr-only">Done:</span>
+              {% else %}
+                <span class="sr-only">To do:</span>
+              {% endif %}
+            </span>
+            <div class="checklist-row-text">
               <p class="checklist-item-title">{{ step.title }}</p>
               <p class="checklist-item-description">{{ step.description }}</p>
             </div>
-            <div class="checklist-row-actions">
-              {% if step.complete %}
-                <span class="mono-note">Done</span>
-              {% elif step.key == "slack" %}
-                {% comment %}As on the member home: the click records the step and opens Slack.{% endcomment %}
-                <form method="post" action="{% url 'dismiss_home_item' %}">
-                  {% csrf_token %}
-                  <input type="hidden" name="key" value="{{ step.done_key }}">
-                  <input type="hidden" name="redirect_to" value="slack">
-                  <button class="cta cta-compact cta-secondary interactive-lift" type="submit">{{ step.action_label }}</button>
-                </form>
-              {% else %}
-                <a class="cta cta-compact cta-secondary interactive-lift" href="{{ step.action_url }}" target="_blank" rel="noopener noreferrer">{{ step.action_label }}</a>
+            {% if not step.complete %}
+              <div class="checklist-row-actions">
+                {% comment %}Slack opens the site's own join flow in this tab; it is done once the learner is in Slack or has asked to join, never on the click.{% endcomment %}
+                <a class="cta cta-compact cta-secondary checklist-primary interactive-lift" href="{{ step.action_url }}"{% if step.external %} target="_blank" rel="noopener noreferrer"{% endif %}>{{ step.action_label }}</a>
                 <form method="post" action="{% url 'dismiss_home_item' %}">
                   {% csrf_token %}
                   <input type="hidden" name="key" value="{{ step.done_key }}">
                   <input type="hidden" name="return_to" value="{{ request.path }}">
-                  <button class="checklist-skip interactive-lift" type="submit">Mark done</button>
+                  <button class="checklist-skip interactive-lift" type="submit" aria-label="Mark done: {{ step.title }}">Mark done</button>
                 </form>
-              {% endif %}
-            </div>
-          </div>
+              </div>
+            {% endif %}
+          </li>
         {% endfor %}
-        {% url 'cohort_referrals' course.course.slug course.identifier as invite_page_url %}
-        {% include "courses/_invite_link.html" with invite_page_url=invite_page_url %}
-      </div>
+      </ol>
+      {% if invite_link %}
+        <div class="panel panel-lavender checklist-invite">
+          {% url 'cohort_referrals' course.course.slug course.identifier as invite_page_url %}
+          {% include "courses/_invite_link.html" with invite_page_url=invite_page_url %}
+        </div>
+      {% endif %}
     </div>
   </section>
 {% endif %}

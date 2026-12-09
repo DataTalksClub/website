@@ -93,7 +93,10 @@ class CourseProjectSubmissionsViewBase(TestCase):
         self.create_project_submissions()
 
     def submissions_url(self):
-        return reverse("cohort_projects", args=[self.course.course.slug, self.course.identifier])
+        return (
+            reverse("family_projects", args=[self.course.course.slug])
+            + f"?year={self.course.identifier}"
+        )
 
     def get_submissions_response(self, login=False):
         if login:
@@ -193,7 +196,7 @@ class CourseProjectSubmissionsLinkTestCase(CourseProjectSubmissionsViewBase):
         self.assertEqual(response.status_code, 200)
         self.assert_leaderboard_link(response)
         self.assertContains(response, self.completed_submission.github_link)
-        self.assertContains(response, 'aria-label="Open repository"')
+        self.assertContains(response, 'target="_blank" rel="noopener noreferrer"')
 
     def test_list_all_submissions_offers_each_project_as_a_filter(self):
         response = self.get_submissions_response()

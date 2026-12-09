@@ -107,6 +107,19 @@ def calculate_raw_homework_statistics(homework):
     )
 
 
+def _stats_are_stale(stats, submissions):
+    """A stored summary that no longer counts the submissions it describes.
+
+    The summary row is computed once and kept; a row written before the
+    submissions arrived (a homework scored or imported before its
+    submissions were copied in) said "0 submissions" forever while the
+    question breakdown, read live from the same submissions, counted
+    hundreds. Recomputing whenever the counts disagree keeps the two halves
+    of the statistics page reading the same data.
+    """
+    return stats.total_submissions != submissions.count()
+
+
 def calculate_homework_statistics(homework, force=False):
     if homework.state != HomeworkState.SCORED.value:
         raise ValueError(
@@ -117,14 +130,16 @@ def calculate_homework_statistics(homework, force=False):
         # A page view reads the stored row from the standby; only the first
         # view of a freshly scored homework goes to the primary to create it.
         stats = HomeworkStatistics.objects.filter(homework=homework).first()
-        if stats is not None:
+        submissions = Submission.objects.filter(homework=homework)
+        if stats is not None and not _stats_are_stale(stats, submissions):
             return stats
 
     stats, created = HomeworkStatistics.objects.get_or_create(
         homework=homework
     )
+    submissions = Submission.objects.filter(homework=homework)
 
-    if force or created:
+    if force or created or _stats_are_stale(stats, submissions):
         calculated_stats = calculate_raw_homework_statistics(homework)
         _persist_field_stats(
             stats, calculated_stats, HOMEWORK_STAT_FIELDS
@@ -162,8 +177,9 @@ def calculate_project_statistics(project, force=False):
     stats, created = ProjectStatistics.objects.get_or_create(
         project=project
     )
+    submissions = ProjectSubmission.objects.filter(project=project)
 
-    if force or created:
+    if force or created or _stats_are_stale(stats, submissions):
         calculated_stats = calculate_raw_project_statistics(project)
         _persist_field_stats(
             stats, calculated_stats, PROJECT_STAT_FIELDS

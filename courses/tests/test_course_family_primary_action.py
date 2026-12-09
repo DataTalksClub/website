@@ -14,6 +14,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from courses.course_page_content import course_state_line
+from courses.course_state import course_date
 from courses.models import (
     Course,
     CourseRegistration,
@@ -94,7 +95,7 @@ class FamilyPrimaryActionTests(TestCase):
         response = self.client.get(self.url)
         hero = self.hero(response)
 
-        self.assertIn("You&#x27;re registered for the 2027 cohort", hero)
+        self.assertIn("You're registered</span>", hero)
         self.assertIn("Course materials", hero)
         self.assertIn('href="https://github.com/example/de-zoomcamp"', hero)
         self.assertNotIn("Register for the 2027 cohort", hero)
@@ -106,7 +107,7 @@ class FamilyPrimaryActionTests(TestCase):
 
         hero = self.hero(self.client.get(self.url))
 
-        self.assertIn("You&#x27;re registered for the 2027 cohort", hero)
+        self.assertIn("You're registered</span>", hero)
 
     def test_a_waiting_list_row_from_before_the_last_cohort_does_not_count(self):
         # One row per address per campaign: a row made before the 2024 cohort
@@ -179,7 +180,7 @@ class FamilyPrimaryActionTests(TestCase):
 
         hero = self.hero(self.client.get(self.url))
 
-        self.assertIn("You&#x27;re registered for the next cohort", hero)
+        self.assertIn("You're registered</span>", hero)
 
     def test_the_join_card_draws_the_same_action(self):
         # Hero and join card; the closing panel is gone (design review D5).
@@ -187,7 +188,9 @@ class FamilyPrimaryActionTests(TestCase):
 
         response = self.client.get(self.url)
 
-        self.assertContains(response, "Register for the 2027 cohort", count=2)
+        # The hero button, the live-cohort card's button and the registration
+        # section's heading: one decision, one wording.
+        self.assertContains(response, "Register for the 2027 cohort", count=3)
         self.assertNotContains(response, 'id="close-heading"')
 
 
@@ -217,11 +220,13 @@ class FamilyHeroStateLineTests(TestCase):
         response = self.client.get(self.url)
         hero = self.hero(response)
 
+        # The state's hero line carries the date (courses/course_state.py);
+        # the quiet line keeps the length, the weekly time and the price.
         self.assertIn(
-            f'<p class="course-hero-state">Starts {start.strftime("%b %-d, %Y")}'
-            " · 10 weeks · 10–15 h/week · free</p>",
+            f"Next cohort starts {course_date(start)}. Registration is open.",
             hero,
         )
+        self.assertIn('<p class="course-hero-state">10 weeks · 10–15 h/week · Free</p>', hero)
         # One line, not a grid, and never the weekly_commitment prose.
         self.assertNotContains(response, "family-facts")
         self.assertNotContains(response, "Plan for 10 to 15 hours")
@@ -235,11 +240,9 @@ class FamilyHeroStateLineTests(TestCase):
 
         hero = self.hero(self.client.get(self.url))
 
-        self.assertIn(
-            # Its own span (65 days, 9 weeks), not the catalogue's 10.
-            f"Running now · ends {cohort.end_date.strftime('%b %-d, %Y')} · 9 weeks",
-            hero,
-        )
+        self.assertIn("The 2026 cohort is running. Week 1 of 9. You can still join.", hero)
+        # Its own span (65 days, 9 weeks), not the catalogue's 10.
+        self.assertIn('<p class="course-hero-state">9 weeks', hero)
         self.assertNotIn("Starts", hero)
 
 
@@ -250,7 +253,8 @@ class CourseStateLineUnitTests(SimpleTestCase):
 
         self.assertEqual(
             course_state_line(next_cohort=cohort, duration_weeks=17),
-            "Starts Jan 18, 2027 · 12 weeks · free",
+            # The schedule's own date format, so the hero and the program agree.
+            "Starts Mon 18 Jan 2027 · 12 weeks · free",
         )
 
     def test_only_backed_parts_are_said(self):

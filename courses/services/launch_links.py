@@ -3,8 +3,6 @@
 from django.conf import settings
 from django.urls import reverse
 
-from courses.services.course_context import context_query
-
 
 def absolute_route(name, **kwargs):
     return settings.CANONICAL_ORIGIN.rstrip("/") + reverse(name, kwargs=kwargs)
@@ -22,7 +20,7 @@ def module_url(kind, row, cohort):
     if kind == "shared_module_placement":
         return absolute_route(
             "shared_module", course_slug=cohort.course.slug, module_slug=row.shared_module.slug
-        ) + context_query(cohort)
+        )
     return absolute_route("cohort_module", **cohort_kwargs(cohort), module_slug=row.slug)
 
 

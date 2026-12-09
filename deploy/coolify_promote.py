@@ -13,14 +13,15 @@ AC16, AC17, AC19):
 - ``reconcile-dev``: if a push failed a core gate after landing on ``dev``,
   automatically restores ``dev`` to the newest certified green digest.
 - ``promote-prod``: promotes the exact certified ``image_digest`` to Coolify
-  rolling production applications ``nax9srpks6z7w1jgpebiuwuo`` and
-  ``d18vjytnnuq6xyzi71ulnnhk`` (``build_pack="dockerimage"``, zero rebuild, zero
-  re-test, zero downtime) and ``website-production-worker``
-  (``k7iwuoavkuajhiyhrvpgovr2``), verifying digest equality on
+  rolling production applications ``nax9srpks6z7w1jgpebiuwuo`` (web-migrate,
+  rolled first and awaited until ready) and then ``d18vjytnnuq6xyzi71ulnnhk``
+  (``build_pack="dockerimage"``, zero rebuild, zero re-test, zero downtime)
+  and ``website-production-worker`` (``k7iwuoavkuajhiyhrvpgovr2``), verifying digest equality on
   ``https://datatalks.club/health/ready``. Supports ``--target-version`` for
   instant rollback.
 - ``check-lag``: alerts ``dev@dtcdev.click`` if unpinned production lags the
-  newest certified green release by more than ``--max-lag-minutes`` (default 15).
+  newest certified green release by more than ``--max-lag-minutes`` (default 45;
+  production promotes on a 30-minute schedule).
 """
 
 from __future__ import annotations
@@ -48,6 +49,9 @@ PROD_APP_UUIDS: tuple[str, ...] = (
     "d18vjytnnuq6xyzi71ulnnhk",
 )
 PROD_WORKER_SERVICE_UUID = "k7iwuoavkuajhiyhrvpgovr2"
+#: Production promotes every 30 minutes (deploy-coolify-prod.yml schedule), so
+#: a certified release waits up to 30 minutes plus the rollout; alert after 45.
+DEFAULT_MAX_LAG_MINUTES = 45.0
 
 DEV_HEALTH_URL = "https://dev.datatalks.club/health/ready"
 PROD_HEALTH_URL = "https://datatalks.club/health/ready"
@@ -700,6 +704,41 @@ def resolve_triggered_deployments(
     ]
 
 
+def _restart_worker(
+    client: CoolifyClient, release: CertifiedRelease, worker_service_uuid: str
+) -> None:
+    """Keep the production background worker on the exact same immutable GHCR release digest."""
+
+    if not worker_service_uuid:
+        return
+    svc = client.request("GET", f"/api/v1/services/{worker_service_uuid}")
+    raw_compose = str(svc.get("docker_compose_raw") or "")
+    if not raw_compose:
+        return
+    pinned_worker_image = f"{IMAGE_REPO}:{release.version}@{release.image_digest}"
+    updated_compose = re.sub(
+        r"(^\s*image:\s*)\S+",
+        rf"\1{pinned_worker_image}",
+        raw_compose,
+        count=1,
+        flags=re.MULTILINE,
+    )
+    updated_compose = re.sub(
+        r"(^\s*pull_policy:\s*)never\b",
+        r"\1if_not_present",
+        updated_compose,
+        flags=re.MULTILINE,
+    )
+    if updated_compose != raw_compose:
+        encoded = base64.b64encode(updated_compose.encode("utf-8")).decode("ascii")
+        client.request(
+            "PATCH",
+            f"/api/v1/services/{worker_service_uuid}",
+            {"docker_compose_raw": encoded},
+        )
+        client.request("POST", f"/api/v1/services/{worker_service_uuid}/restart")
+
+
 def promote_prod(
     client: CoolifyClient,
     release: CertifiedRelease,
@@ -711,7 +750,7 @@ def promote_prod(
     prod_uuids: Sequence[str] = PROD_APP_UUIDS,
     worker_service_uuid: str = PROD_WORKER_SERVICE_UUID,
     health_url: str = PROD_HEALTH_URL,
-    timeout_seconds: float = 180.0,
+    timeout_seconds: float = 300.0,
     probe: Callable[[str], tuple[int, dict[str, Any] | None]] = probe_health,
     sleep: Callable[[float], None] = time.sleep,
     monotonic: Callable[[], float] = time.monotonic,
@@ -759,10 +798,12 @@ def promote_prod(
                 }
 
     t0 = monotonic()
-    deployment_uuids: list[str] = []
-    for idx, app_uuid in enumerate(prod_uuids):
-        app = client.request("GET", f"/api/v1/applications/{app_uuid}")
-        verify_rolling_guard(app)
+    # Check every application before the first write, so a guard failure on B
+    # never leaves A half-promoted.
+    for app_uuid in prod_uuids:
+        verify_rolling_guard(client.request("GET", f"/api/v1/applications/{app_uuid}"))
+
+    def _roll(idx: int, app_uuid: str) -> list[str]:
         rolling_cmd = '["web-migrate"]' if idx == 0 else '["web"]'
         client.request(
             "PATCH",
@@ -791,35 +832,39 @@ def promote_prod(
         }
         client.request("PATCH", f"/api/v1/applications/{app_uuid}", patch_payload)
         resp = client.request("POST", f"/api/v1/deploy?uuid={app_uuid}")
-        deployment_uuids.extend(resolve_triggered_deployments(client, app_uuid, resp))
+        return resolve_triggered_deployments(client, app_uuid, resp)
 
-    # Keep production background worker on the exact same immutable GHCR release digest.
-    if worker_service_uuid:
-        svc = client.request("GET", f"/api/v1/services/{worker_service_uuid}")
-        raw_compose = str(svc.get("docker_compose_raw") or "")
-        if raw_compose:
-            pinned_worker_image = f"{IMAGE_REPO}:{release.version}@{release.image_digest}"
-            updated_compose = re.sub(
-                r"(^\s*image:\s*)\S+",
-                rf"\1{pinned_worker_image}",
-                raw_compose,
-                count=1,
-                flags=re.MULTILINE,
+    # The first application runs web-migrate (web_bootstrap + migrations); the
+    # others run plain web and stay not-ready until the release's migrations
+    # are applied.  Roll the migrating replica alone and wait until its
+    # rollout finished (Coolify finishes it once the new container passed its
+    # health check) and production served the release from it, then roll the
+    # rest.  Started together, a B container booted before A migrated and
+    # answered 503 on /health/ready for up to 22 minutes (9 Dec 2026, intake
+    # 0f5c8c4d).
+    deployment_uuids: list[str] = []
+    migrating_ready_seconds = 0.0
+    for idx, app_uuid in enumerate(prod_uuids):
+        triggered = _roll(idx, app_uuid)
+        deployment_uuids.extend(triggered)
+        if idx == 0 and len(prod_uuids) > 1:
+            migrating_ready_seconds, _payload = wait_for_health_convergence(
+                health_url=health_url,
+                expected_sha=release.source_sha,
+                expected_digest=release.image_digest,
+                client=client,
+                deployment_uuids=triggered,
+                require_deployments_finished=True,
+                consecutive_matches=1,
+                timeout_seconds=timeout_seconds,
+                probe=probe,
+                sleep=sleep,
+                monotonic=monotonic,
             )
-            updated_compose = re.sub(
-                r"(^\s*pull_policy:\s*)never\b",
-                r"\1if_not_present",
-                updated_compose,
-                flags=re.MULTILINE,
-            )
-            if updated_compose != raw_compose:
-                encoded = base64.b64encode(updated_compose.encode("utf-8")).decode("ascii")
-                client.request(
-                    "PATCH",
-                    f"/api/v1/services/{worker_service_uuid}",
-                    {"docker_compose_raw": encoded},
-                )
-                client.request("POST", f"/api/v1/services/{worker_service_uuid}/restart")
+            _restart_worker(client, release, worker_service_uuid)
+
+    if len(prod_uuids) <= 1:
+        _restart_worker(client, release, worker_service_uuid)
 
     _wait_s, prod_health = wait_for_health_convergence(
         health_url=health_url,
@@ -848,8 +893,60 @@ def promote_prod(
         "prod_image_digest": prod_digest,
         "digest_equal": prod_digest == release.image_digest,
         "deployment_uuids": deployment_uuids,
+        "migrating_ready_seconds": migrating_ready_seconds,
         "promote_seconds": total_s,
     }
+
+
+def main_head_supersedes(source_sha: str, *, main_head: str, head_has_deploy_run: bool) -> bool:
+    """True when a staging deploy run for ``source_sha`` should end without building.
+
+    A newer commit is the head of ``main`` and has its own deploy run, which
+    will build, deploy and certify it.  Without that run (for example a head
+    commit that only touched paths the deploy workflow ignores) the older
+    commit still deploys, so staging and certification never stall.
+    """
+
+    return bool(
+        SHA_RE.fullmatch(main_head or "") and main_head != source_sha and head_has_deploy_run
+    )
+
+
+def _main_head_from_origin(cwd: Path | None = None) -> str:
+    proc = subprocess.run(
+        ["git", "ls-remote", "origin", "refs/heads/main"],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    head = proc.stdout.split("\t", 1)[0].strip() if proc.returncode == 0 else ""
+    return head if SHA_RE.fullmatch(head) else ""
+
+
+def _sha_has_deploy_run(
+    repository: str,
+    sha: str,
+    *,
+    workflow_file: str = "deploy-coolify.yml",
+    gh_runner: Callable[[list[str]], str] | None = None,
+) -> bool:
+    args = [
+        "api",
+        f"repos/{repository}/actions/workflows/{workflow_file}/runs?head_sha={sha}&per_page=1",
+    ]
+    try:
+        if gh_runner is not None:
+            raw = gh_runner(args)
+        else:
+            raw = subprocess.run(
+                ["gh", *args], check=True, capture_output=True, text=True, timeout=30
+            ).stdout
+        return int(json.loads(raw or "{}").get("total_count") or 0) > 0
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ValueError, OSError):
+        # Unknown: deploy rather than risk a commit nobody builds.
+        return False
 
 
 def check_prod_lag(
@@ -857,7 +954,7 @@ def check_prod_lag(
     newest_green: CertifiedRelease,
     prod_health_payload: dict[str, Any] | None,
     pin_version: str = "",
-    max_lag_minutes: float = 15.0,
+    max_lag_minutes: float = DEFAULT_MAX_LAG_MINUTES,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Evaluate whether unpinned prod lags the newest certified green release > N minutes."""
@@ -913,14 +1010,40 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     p_prom.add_argument("--target-version", default="")
     p_prom.add_argument("--ignore-pin", action="store_true")
+    p_prom.add_argument(
+        "--selected-output",
+        default="",
+        help="Write the selected release here before promoting (read even if promotion fails).",
+    )
+
+    p_sup = sub.add_parser(
+        "superseded-check",
+        help="superseded=true when main moved past --sha and the head has its own deploy run.",
+    )
+    p_sup.add_argument("--sha", required=True)
+    p_sup.add_argument(
+        "--repository", default=os.environ.get("GITHUB_REPOSITORY", "DataTalksClub/website")
+    )
 
     p_lag = sub.add_parser("check-lag")
     p_lag.add_argument(
         "--repository", default=os.environ.get("GITHUB_REPOSITORY", "DataTalksClub/website")
     )
-    p_lag.add_argument("--max-lag-minutes", type=float, default=15.0)
+    p_lag.add_argument("--max-lag-minutes", type=float, default=DEFAULT_MAX_LAG_MINUTES)
 
     args = parser.parse_args(argv)
+
+    if args.cmd == "superseded-check":
+        head = _main_head_from_origin()
+        superseded = main_head_supersedes(
+            args.sha,
+            main_head=head,
+            head_has_deploy_run=bool(head)
+            and head != args.sha
+            and _sha_has_deploy_run(args.repository, head),
+        )
+        print(json.dumps({"superseded": superseded, "sha": args.sha, "main_head": head}))
+        return 0
 
     if args.cmd == "certify":
         rel = CertifiedRelease(
@@ -1023,6 +1146,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             release = select_release_for_promotion(
                 certified_list, target_version=args.target_version
+            )
+        if args.selected_output:
+            Path(args.selected_output).write_text(
+                json.dumps(release.to_dict()) + "\n", encoding="utf-8"
             )
         client = CoolifyClient(os.environ["COOLIFY_URL"], os.environ["COOLIFY_TOKEN"])
         res = promote_prod(

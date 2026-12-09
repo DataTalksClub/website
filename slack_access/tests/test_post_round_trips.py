@@ -3,9 +3,14 @@
 Prod access-log phases showed ``POST /community/slack/`` and
 ``POST /community/slack/vouch/<key>/`` spending nearly all their time in
 14-23 sequential primary-database round trips (no Slack API or mail call
-runs in either request).  The per-user rate counter is two autocommit statements, the
+runs in either request).  The per-user rate counter is one autocommit statement, the
 graph lock one read, and the verified/unbanned checks one read; the
 decisions themselves are unchanged.
+
+Intake 7e1c92f6: the counter's retention delete moved to the worker's hourly
+``slack_access.rate-limit-purge`` schedule, and the application page's two
+button posts (``redeem``, ``reissue``) branch before the page reads the
+Application or builds the questionnaire form.
 """
 
 from datetime import timedelta
@@ -21,7 +26,14 @@ from django.utils import timezone
 
 from slack_access import services
 from slack_access.models import ActionBucket, Application, Decision, Membership, MonitorState
-from slack_access.rate_limits import LIMIT, AdmissionDenied, admit
+from slack_access.rate_limits import (
+    LIMIT,
+    PURGE_HANDLER,
+    PURGE_SCHEDULE,
+    AdmissionDenied,
+    admit,
+    purge_expired,
+)
 
 #: Page-chrome settings a warm worker serves from the shared cache tier.
 _CHROME = ('"cb_config_setting"', '"core_operationalsetting"', '"core_sitenavigationmenu"')
@@ -58,10 +70,14 @@ class SlackPostRoundTripTests(TestCase):
         with CaptureQueriesContext(connection) as ctx:
             response = self.client.post(url, {"who": "a", "work": "b", "what": "c"})
         self.assertEqual(response.status_code, 302)
-        # Session, user, rate counter (plus its retention DELETE outside
-        # PostgreSQL), current application, the transaction, lock, standing,
-        # application read + insert, decision, enrollment check.  Was 29.
-        self.assertLessEqual(len(ctx), 13, msg=f"Expected <= 13 queries, got {len(ctx)}")
+        # Session, user, rate counter, the transaction, lock, standing,
+        # application read + insert, decision.  Was 29, then 13 with the
+        # in-request retention DELETE, then 12 with the view's own Application
+        # read before the service's locked one (intake 7e1c92f6), then 11 with
+        # course eligibility still checked here (removed by #670).
+        self.assertLessEqual(len(ctx), 10, msg=f"Expected <= 10 queries, got {len(ctx)}")
+        self.assertEqual(len(self._application_reads(ctx)), 1)
+        self.assertFalse(any(q["sql"].startswith("DELETE") for q in ctx.captured_queries))
         application = Application.objects.get(user=self.applicant)
         self.assertEqual(application.state, Application.State.PENDING)
         self.assertEqual(
@@ -105,7 +121,7 @@ class SlackPostRoundTripTests(TestCase):
         banned = self.person("banned")
         Application.objects.create(user=banned, who="a", work="b", what="c", state="banned")
         with self.assertRaisesMessage(Exception, "Slack access has been revoked."):
-            services.issue_link(banned)
+            services.reissue(banned)
         # Email matching stays case-insensitive.
         get_user_model().objects.filter(pk=self.applicant.pk).update(
             email=self.applicant.email.upper()
@@ -115,11 +131,15 @@ class SlackPostRoundTripTests(TestCase):
 
     def test_rate_counter_is_one_statement_and_keeps_window_semantics(self):
         now = timezone.now()
+        admit(self.sponsor.pk, now=now - timedelta(days=2))
         with CaptureQueriesContext(connection) as ctx:
             admit(self.applicant.pk, now=now)
-        # The retention delete and the upsert; no transaction around them.
-        self.assertEqual(len(_writes(ctx)), 2)
-        self.assertEqual(len(ctx), 2)
+        # Only the upsert: no retention delete, no transaction around it.
+        self.assertEqual(len(_writes(ctx)), 1)
+        self.assertEqual(len(ctx), 1)
+        self.assertTrue(ctx.captured_queries[0]["sql"].startswith("INSERT"))
+        # The other subject's stale row waits for the worker's purge.
+        self.assertEqual(ActionBucket.objects.count(), 2)
         with patch("slack_access.rate_limits.LIMIT", 2):
             admit(self.applicant.pk, now=now + timedelta(seconds=1))
             with self.assertRaises(AdmissionDenied) as denied:
@@ -129,18 +149,158 @@ class SlackPostRoundTripTests(TestCase):
             with self.assertRaises(AdmissionDenied):
                 admit(self.applicant.pk, now=now + timedelta(seconds=59))
             admit(self.applicant.pk, now=now + timedelta(seconds=60))
-        bucket = ActionBucket.objects.get()
+        bucket = ActionBucket.objects.get(window_started_at__gte=now)
         self.assertEqual(bucket.hits, 1)
         self.assertEqual(bucket.window_started_at, now + timedelta(seconds=60))
 
-    def test_rate_counter_purges_other_stale_rows_and_restarts_its_own(self):
+    def test_stale_own_window_restarts_without_the_purge(self):
         now = timezone.now()
         admit(self.applicant.pk, now=now - timedelta(days=2))
-        admit(self.sponsor.pk, now=now - timedelta(days=2))
         admit(self.applicant.pk, now=now)
-        self.assertEqual(ActionBucket.objects.count(), 1)
         bucket = ActionBucket.objects.get()
         self.assertEqual((bucket.hits, bucket.window_started_at), (1, now))
+
+    def test_purge_deletes_only_counters_idle_for_a_day(self):
+        now = timezone.now()
+        admit(self.applicant.pk, now=now - timedelta(days=2))
+        admit(self.sponsor.pk, now=now - timedelta(hours=23))
+        with CaptureQueriesContext(connection) as ctx:
+            self.assertEqual(purge_expired(now=now), 1)
+        self.assertEqual(len(ctx), 1)
+        self.assertEqual(ActionBucket.objects.count(), 1)
+        self.assertEqual(purge_expired(now=now), 0)
+
+    def test_purge_runs_as_a_worker_schedule(self):
+        from community_base.jobs.registry import registered_schedules
+
+        from core.tests import test_bootstrap_context
+
+        definition = next(d for d in registered_schedules() if d.name == PURGE_SCHEDULE)
+        self.assertEqual(definition.handler, PURGE_HANDLER)
+        # Production fires only the worker's allowlist (core.worker_schedules).
+        result = test_bootstrap_context.BootstrapParserTests().import_deployed_settings(
+            "production",
+            command=(
+                "from website.settings import worker; "
+                f"assert {PURGE_SCHEDULE!r} in worker.WORKER_LOCAL_SCHEDULES"
+            ),
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def _approved(self):
+        application = services.apply(self.applicant, who="a", work="b", what="c")
+        Application.objects.filter(pk=application.pk).update(state=Application.State.APPROVED)
+        return application
+
+    def _application_reads(self, ctx):
+        table = f'"{Application._meta.db_table}"'
+        return [
+            q["sql"]
+            for q in ctx.captured_queries
+            # Rows of the Application itself (the standing check's EXISTS
+            # subquery names the table too, but selects from accounts).
+            if q["sql"].startswith(f"SELECT {table}.")
+        ]
+
+    def test_redeem_branch_reads_the_application_once_and_builds_no_form(self):
+        application = self._approved()
+        services._mint(application)
+        self.client.force_login(self.applicant)
+        url = reverse("slack-access:application")
+        with (
+            patch("slack_access.views.ApplicationForm") as form,
+            CaptureQueriesContext(connection) as ctx,
+        ):
+            response = self.client.post(url, {"action": "redeem"})
+        self.assertEqual(response.status_code, 302)
+        form.assert_not_called()
+        # Only the locked read inside the service.
+        reads = self._application_reads(ctx)
+        self.assertEqual(len(reads), 1, reads)
+        self.assertTrue(Application.objects.get(user=self.applicant).redirect_consumed_at)
+
+    def test_redeem_branch_error_still_renders_the_application(self):
+        self._approved()
+        self.client.force_login(self.applicant)
+        url = reverse("slack-access:application")
+        with patch("slack_access.views.ApplicationForm") as form:
+            response = self.client.post(url, {"action": "redeem"})
+        self.assertEqual(response.status_code, 403)
+        self.assertContains(response, "Your invitation could not be used", status_code=403)
+        self.assertContains(response, "Status: Approved", status_code=403)
+        form.assert_not_called()
+
+    def test_reissue_branch_reads_the_application_once_and_builds_no_form(self):
+        self._approved()
+        self.client.force_login(self.applicant)
+        url = reverse("slack-access:application")
+        with (
+            patch("slack_access.views.ApplicationForm") as form,
+            CaptureQueriesContext(connection) as ctx,
+        ):
+            response = self.client.post(url, {"action": "reissue"})
+        self.assertEqual(response.status_code, 302)
+        form.assert_not_called()
+        self.assertEqual(len(self._application_reads(ctx)), 1)
+        self.assertTrue(Application.objects.get(user=self.applicant).redirect_digest)
+
+    def test_apply_branch_and_get_still_show_the_questionnaire(self):
+        self.client.force_login(self.applicant)
+        url = reverse("slack-access:application")
+        page = self.client.get(url)
+        self.assertContains(page, "Request access")
+        invalid = self.client.post(url, {"who": "", "work": "", "what": ""})
+        self.assertEqual(invalid.status_code, 200)
+        self.assertContains(invalid, "Request access")
+        self.assertFalse(Application.objects.filter(user=self.applicant).exists())
+        applied = self.client.post(url, {"who": "a", "work": "b", "what": "c"})
+        self.assertEqual(applied.status_code, 302)
+        pending = self.client.get(url)
+        self.assertContains(pending, "Ask someone you know to vouch")
+        self.assertNotContains(pending, "Request access")
+
+    def test_questionnaire_post_with_an_application_keeps_it(self):
+        application = services.apply(self.applicant, who="a", work="b", what="c")
+        self.client.force_login(self.applicant)
+        url = reverse("slack-access:application")
+        response = self.client.post(url, {"who": "x", "work": "y", "what": "z"})
+        self.assertRedirects(response, url, fetch_redirect_response=False)
+        self.assertEqual(Application.objects.filter(user=self.applicant).count(), 1)
+        application.refresh_from_db()
+        self.assertEqual((application.who, application.work, application.what), ("a", "b", "c"))
+        invalid = self.client.post(url, {"who": "", "work": "", "what": ""})
+        self.assertEqual(invalid.status_code, 200)
+        self.assertContains(invalid, "Ask someone you know to vouch")
+        self.assertNotContains(invalid, "Request access")
+
+    def test_refused_applicant_posting_the_questionnaire_sees_the_status_page(self):
+        Application.objects.create(
+            user=self.applicant, who="a", work="b", what="c", state=Application.State.BANNED
+        )
+        self.client.force_login(self.applicant)
+        url = reverse("slack-access:application")
+        response = self.client.post(url, {"who": "x", "work": "y", "what": "z"})
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, "Request access")
+        self.assertEqual(Application.objects.filter(user=self.applicant).count(), 1)
+
+    def test_unverified_account_without_application_is_still_refused(self):
+        unverified = self.person("unverified", verified=False)
+        self.client.force_login(unverified)
+        url = reverse("slack-access:application")
+        response = self.client.post(url, {"who": "x", "work": "y", "what": "z"})
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(Application.objects.filter(user=unverified).exists())
+
+    def test_limiter_still_guards_the_button_posts(self):
+        self._approved()
+        self.client.force_login(self.applicant)
+        url = reverse("slack-access:application")
+        with patch("slack_access.rate_limits.LIMIT", 1):
+            self.client.post(url, {"action": "reissue"})
+            denied = self.client.post(url, {"action": "redeem"})
+        self.assertEqual(denied.status_code, 429)
+        self.assertTrue(denied.has_header("Retry-After"))
 
     def test_limit_constant_unchanged(self):
         self.assertEqual(LIMIT, 30)

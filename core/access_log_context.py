@@ -46,11 +46,20 @@ Three more make crawler traffic measurable (intake a76a3764):
 ``qs``:
     ``1`` when the request carried a query string, else ``0`` -- never the
     query itself.
+``qk`` (intake 9da950e8):
+    the query parameter *names*, sorted and comma-joined (``cohort,utm_source``),
+    never a value; ``-`` without a query.  A name that could itself carry data
+    (a bare ``?token``, too long, digit-heavy, anything but letters, digits
+    and ``_``) is logged as ``?``, and more than
+    eight names end in ``+``.  It shows which parameters push anonymous
+    requests past the page cache and the edge.
 """
 
 from __future__ import annotations
 
+import re
 from typing import Any
+from urllib.parse import unquote_plus
 
 from django.conf import settings
 from django.http import HttpRequest, HttpResponse
@@ -63,6 +72,9 @@ AUTHENTICATED_ENVIRON_KEY = "dtc.authenticated"
 USER_AGENT_FAMILY_ENVIRON_KEY = "dtc.ua"
 EDGE_PARTITION_ENVIRON_KEY = "dtc.edge"
 QUERY_PRESENT_ENVIRON_KEY = "dtc.qs"
+QUERY_NAMES_ENVIRON_KEY = "dtc.qk"
+QUERY_NAMES_LIMIT = 8
+_SAFE_QUERY_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,23}")
 UNMATCHED_ROUTE = "unmatched"
 
 
@@ -70,6 +82,8 @@ def route_template(request: HttpRequest) -> str:
     """The matched URL pattern, with a leading slash; no concrete values."""
 
     match = getattr(request, "resolver_match", None)
+    if match is None and request.META.get("dtc.unresolved"):
+        return UNMATCHED_ROUTE  # core.page_cache already failed to resolve it
     if match is None:
         # A page-cache hit answers before URL resolution; resolve for the label.
         try:
@@ -107,8 +121,35 @@ def edge_partition(request: HttpRequest) -> str:
     return "other"
 
 
+def _loggable_name(raw: str) -> str:
+    name = unquote_plus(raw)
+    if _SAFE_QUERY_NAME.fullmatch(name) and sum(char.isdigit() for char in name) < 4:
+        return name
+    return "?"
+
+
+def query_names(query_string: str) -> str:
+    """The parameter names of ``query_string`` for the ``qk`` label; never values."""
+
+    if not query_string:
+        return "-"
+    # A bare ``?token`` has no ``=``: its "name" is data, so it is masked.
+    names = sorted(
+        {
+            _loggable_name(pair.split("=", 1)[0]) if "=" in pair else "?"
+            for pair in query_string.replace(";", "&").split("&")
+            if pair
+        }
+    )
+    if not names:
+        return "?"
+    if len(names) > QUERY_NAMES_LIMIT:
+        return ",".join(names[:QUERY_NAMES_LIMIT]) + ",+"
+    return ",".join(names)
+
+
 def crawler_labels(request: HttpRequest) -> dict[str, str]:
-    """The ``ua``, ``edge`` and ``qs`` labels; coarse and non-identifying."""
+    """The ``ua``, ``edge``, ``qs`` and ``qk`` labels; coarse and non-identifying."""
 
     from core.redirect_usage import classify_user_agent
 
@@ -117,6 +158,7 @@ def crawler_labels(request: HttpRequest) -> dict[str, str]:
         USER_AGENT_FAMILY_ENVIRON_KEY: family,
         EDGE_PARTITION_ENVIRON_KEY: edge_partition(request),
         QUERY_PRESENT_ENVIRON_KEY: "1" if request.META.get("QUERY_STRING") else "0",
+        QUERY_NAMES_ENVIRON_KEY: query_names(request.META.get("QUERY_STRING", "")),
     }
 
 

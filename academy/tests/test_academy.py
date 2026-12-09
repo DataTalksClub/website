@@ -957,6 +957,16 @@ class AcademyPageTests(TestCase):
         )
         self.assertNotIn("syllabus", response.content.decode())
         self.assertEqual(self.client.get("/sitemaps/academy.xml").content, response.content)
+        # Every page and overview PDF carries its synced row's last change
+        # (intake a76a3764).
+        entries = re.findall(
+            r"<url><loc>([^<]+)</loc>(?:<lastmod>([^<]+)</lastmod>)?</url>",
+            response.content.decode(),
+        )
+        self.assertEqual(len(entries), len(locations))
+        for location, lastmod in entries:
+            with self.subTest(location=location):
+                self.assertRegex(lastmod, r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+00:00$")
 
     def test_calendars_and_the_historical_redirect(self) -> None:
         one = self.client.get("/academy/sessions/session-2.ics")

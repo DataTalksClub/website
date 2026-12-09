@@ -5,6 +5,7 @@ from community_base.coursework.answer_crypto import HomeworkAnswerCryptoError
 
 from courses.models.homework import (
     Answer,
+    AnswerTypes,
     Homework,
     HomeworkState,
     Question,
@@ -52,11 +53,32 @@ def free_form_answer_missing(answer: Answer | None) -> bool:
     )
 
 
+ANY_ANSWER_NOTE = "Any answer counts for this question."
+NO_EXPECTED_ANSWER_NOTE = "No expected answer is published for this question."
+
+
 def process_missing_scored_free_form_answer(question: Question):
-    return {
-        "text": question.correct_answer,
+    """The expected answer, shown in place of an answer nobody gave.
+
+    It is read through ``resolved_correct_answer``: a source-managed
+    question keeps its answer in the encrypted envelope and its raw
+    ``correct_answer`` column is empty, so reading the column drew an empty
+    grey field where the answer belonged.  A question with no expected value
+    (any answer counts) says so in words rather than as an empty field.
+    """
+
+    expected = question.resolved_correct_answer() or ""
+    result = {
+        "text": expected,
         "no_answer_submitted": True,
     }
+    if not expected.strip():
+        result["expected_note"] = (
+            ANY_ANSWER_NOTE
+            if question.answer_type == AnswerTypes.ANY.value
+            else NO_EXPECTED_ANSWER_NOTE
+        )
+    return result
 
 
 def process_scored_free_form_answer(

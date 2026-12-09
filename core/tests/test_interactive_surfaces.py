@@ -43,7 +43,7 @@ TEXT_LINK_BUTTON_CLASSES = {
     "chapters-more",
     "rail-more",
     "summary-more",
-    # The member home's quiet "Copy your invite link" line under a course row.
+    # The member home's quiet inline control under a course row (self-paced "Change").
     "your-course-invite-copy",
 }
 

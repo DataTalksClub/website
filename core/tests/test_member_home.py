@@ -12,7 +12,7 @@ from datetime import UTC, date, datetime, timedelta
 
 from django.contrib.auth import get_user_model
 from django.template.defaultfilters import date as date_filter
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
@@ -176,7 +176,7 @@ class MemberHomeStateTests(TestCase):
         self.assertLess(body.index('id="checklist-heading"'), body.index("Your courses"))
 
         self.member.home_dismissals = {
-            "getting_started_slack_done": True,
+            "getting_started_skip_slack": True,
             "getting_started_skip_profile": True,
         }
         self.member.save(update_fields=["home_dismissals"])
@@ -184,8 +184,64 @@ class MemberHomeStateTests(TestCase):
         self.assertIn("You're ready to go", body)
         self.assertGreater(body.index('id="checklist-heading"'), body.index("Your courses"))
 
-    def test_the_checklist_marks_done_items_and_leaves_one_action_per_open_item(self):
+    def test_a_slack_click_without_joining_keeps_the_unfinished_checklist_on_top(self):
+        """Owner 2026-12-09: the checklist left the home though Slack was never joined.
+
+        Clicking "Join Slack" on the home or the cohort page used to store
+        ``getting_started_slack_done``; with a course and a profile that made
+        the checklist "complete", so it dropped below the courses as the ready
+        card.  Slack is now done only when the member is in Slack or has asked
+        to join, and it is the last item, linking to the Slack join flow.
+        """
+
+        from django.apps import apps
+
+        cohort = _module_cohort(slug="zoomcamp-slack", year=2026, title="Zoomcamp Slack")
+        Enrollment.objects.create(student=self.member, course=cohort)
+        LearnerProfile.objects.update_or_create(
+            user=self.member,
+            defaults={
+                "certificate_name": "Ada Lovelace",
+                "country": "Germany",
+                "registration_role": "data_engineer",
+            },
+        )
+        # What an account carries after the old click-to-complete link.
         self.member.home_dismissals = {"getting_started_slack_done": True}
+        self.member.save(update_fields=["home_dismissals"])
+
+        body = self.client.get(reverse("home")).content.decode()
+        start = body.index('id="checklist-heading"')
+        card = body[start : body.index("</section>", start)]
+        self.assertNotIn("You're ready to go", body)
+        self.assertLess(start, body.index("Your courses"))
+        self.assertIn("2 of 3 done", card)
+        rows = card.split('class="list-row checklist-row')[1:]
+        self.assertEqual(len(rows), 3)
+        self.assertIn("Join the DataTalks.Club Slack", rows[-1])
+        self.assertIn(f'href="{reverse("slack-access:application")}"', rows[-1])
+        self.assertNotIn(f'href="{reverse("slack")}"', card)
+        self.assertNotIn('name="redirect_to"', card)
+
+        application = apps.get_model("slack_access", "Application")
+        request = application.objects.create(user=self.member, who="w", work="w", what="w")
+        body = self.client.get(reverse("home")).content.decode()
+        self.assertIn("You're ready to go", body)
+
+        request.state = "rejected"
+        request.save(update_fields=["state"])
+        body = self.client.get(reverse("home")).content.decode()
+        self.assertNotIn("You're ready to go", body)
+
+        request.delete()
+        apps.get_model("slack_access", "Membership").objects.create(
+            user=self.member, slack_user_id="U0SLACK"
+        )
+        body = self.client.get(reverse("home")).content.decode()
+        self.assertIn("You're ready to go", body)
+
+    def test_the_checklist_marks_done_items_and_leaves_one_action_per_open_item(self):
+        self.member.home_dismissals = {"getting_started_skip_slack": True}
         self.member.save(update_fields=["home_dismissals"])
 
         body = self.client.get(reverse("home")).content.decode()
@@ -202,6 +258,9 @@ class MemberHomeStateTests(TestCase):
         self.assertNotIn('role="progressbar"', card)
         self.assertNotIn("mono-", card)
 
+    # An editor's homework state change reaches members through the ~45 s
+    # member-home entry's TTL; this test is about the builder, so it is off.
+    @override_settings(MEMBER_HOME_CONTEXT_TTL=0)
     def test_an_open_homework_deadline_reaches_the_card_and_a_submitted_one_does_not(self):
         cohort = _module_cohort(slug="ml-zoomcamp", year=2026, title="ML Zoomcamp")
         Enrollment.objects.create(student=self.member, course=cohort)
@@ -297,8 +356,13 @@ class MemberHomeStateTests(TestCase):
         self.assertIn("https://example.invalid/cert.pdf", body)
 
 
+@override_settings(MEMBER_HOME_CONTEXT_TTL=0)
 class MemberHomeQueryBudgetTests(TestCase):
-    """The member home reads a fixed number of queries per cohort, not per item."""
+    """The member home reads a fixed number of queries per cohort, not per item.
+
+    These budgets are for building the context (a cold request); the per-member
+    cache in front of it is ``MemberHomeContextCacheTests``.
+    """
 
     def test_more_homework_in_a_cohort_does_not_cost_more_queries(self):
         member = _member()
@@ -448,6 +512,268 @@ class MemberHomeQueryBudgetTests(TestCase):
         return len(captured)
 
 
+def pickle_error() -> Exception:
+    import pickle
+
+    return pickle.UnpicklingError("truncated entry")
+
+
+class MemberHomeContextCacheTests(TestCase):
+    """Intake 7e1c92f6: the built context is cached per member (15 min since 949f18e6).
+
+    A warm request reads at most five statements (it was 13-15), the member's
+    own enrolment, submission, registration, lesson-read and account writes
+    clear it (registration confirm paths by hand: see
+    courses.tests.test_registration_confirm_latency),
+    and one member's entry is never served to another.
+    """
+
+    WARM_STATEMENT_BUDGET = 5
+
+    def setUp(self):
+        from courses.services.member_home_cache import _backend
+
+        _backend().clear()
+        self.member = _member()
+        self.client.force_login(self.member)
+        self.cohort = make_cohort(
+            make_family("cache-zoomcamp", "Cache Zoomcamp"),
+            2026,
+            start_date=date(2026, 1, 6),
+            homework_count=2,
+        )
+        Homework.objects.filter(course=self.cohort).update(
+            state=HomeworkState.OPEN.value, due_date=timezone.now() + timedelta(days=3)
+        )
+        self.enrollment = Enrollment.objects.create(student=self.member, course=self.cohort)
+
+    def _get(self, client=None):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        with CaptureQueriesContext(connection) as captured:
+            response = (client or self.client).get(reverse("home"))
+        self.assertEqual(response.status_code, 200)
+        # The test settings keep the page-cache generation in a database
+        # table; production keeps it in Redis, so it is no statement there.
+        statements = [
+            q["sql"]
+            for q in captured.captured_queries
+            if "django_anonymous_page_cache" not in q["sql"]
+        ]
+        return response.content.decode(), statements
+
+    def test_ttl_is_fifteen_minutes(self):
+        # Intake 949f18e6: 45 s meant a repeat visit almost never hit.
+        from unittest.mock import patch
+
+        from courses.services import member_home_cache
+
+        self.assertEqual(member_home_cache.MEMBER_HOME_CONTEXT_TTL, 15 * 60)
+        backend = member_home_cache._backend()
+        with patch.object(backend, "set", wraps=backend.set) as stored:
+            self.client.get(reverse("home"))
+        key = member_home_cache.member_home_key(self.member.pk)
+        ttls = [call.args[2] for call in stored.call_args_list if call.args[0] == key]
+        self.assertEqual(ttls, [member_home_cache.MEMBER_HOME_CONTEXT_TTL])
+
+    def test_a_repeat_visit_ten_minutes_later_is_served_from_the_entry(self):
+        from unittest.mock import patch
+
+        self._get()
+        later = timezone.now() + timedelta(minutes=10)
+        with (
+            patch("django.core.cache.backends.locmem.time.time", return_value=later.timestamp()),
+            self.assertLogs("courses.services.member_home_cache", "INFO") as logs,
+        ):
+            _, statements = self._get()
+        self.assertLessEqual(len(statements), self.WARM_STATEMENT_BUDGET)
+        self.assertIn("hit", [getattr(r, "member_home_cache", None) for r in logs.records])
+
+    def test_a_release_that_keeps_the_context_shape_keeps_the_entry(self):
+        with override_settings(SOURCE_SHA="a" * 40):
+            self._get()
+        with (
+            override_settings(SOURCE_SHA="b" * 40),
+            self.assertLogs("courses.services.member_home_cache", "INFO") as logs,
+        ):
+            _, statements = self._get()
+        self.assertEqual(
+            [
+                getattr(r, "member_home_cache", None)
+                for r in logs.records
+                if r.msg == "member_home_context"
+            ],
+            ["hit"],
+        )
+        self.assertLessEqual(len(statements), self.WARM_STATEMENT_BUDGET)
+
+    def test_a_release_that_changes_the_context_shape_misses(self):
+        from unittest.mock import patch
+
+        self._get()
+        for target in (
+            "core.shared_public_cache.migration_fingerprint",
+            "core.shared_public_cache.source_digest",
+        ):
+            with (
+                self.subTest(target=target),
+                patch(target, return_value=f"changed-{target}"),
+                self.assertLogs("courses.services.member_home_cache", "INFO") as logs,
+            ):
+                self._get()
+            outcomes = [
+                getattr(r, "member_home_cache", None)
+                for r in logs.records
+                if r.msg == "member_home_context"
+            ]
+            self.assertEqual(outcomes, ["miss"])
+
+    def test_an_entry_that_does_not_unpickle_is_a_miss(self):
+        from unittest.mock import patch
+
+        from courses.services import member_home_cache
+
+        self._get()
+        backend = member_home_cache._backend()
+        with patch.object(backend, "get", side_effect=pickle_error()):
+            with self.assertLogs("courses.services.member_home_cache", "INFO") as logs:
+                body, _ = self._get()
+        self.assertIn("Cache Zoomcamp", body)
+        self.assertIn("miss", [getattr(r, "member_home_cache", None) for r in logs.records])
+
+    def test_the_members_profile_change_clears_the_entry(self):
+        from courses.services.member_home_cache import _backend, member_home_key
+
+        key = member_home_key(self.member.pk)
+        self._get()
+        self.assertIsNotNone(_backend().get(key))
+        LearnerProfile.objects.update_or_create(user=self.member, defaults={"role": "student"})
+        self.assertIsNone(_backend().get(key))
+
+    def test_a_warm_request_runs_at_most_five_statements_and_renders_the_same_page(self):
+        cold_body, cold = self._get()
+        warm_body, warm = self._get()
+
+        self.assertGreater(len(cold), self.WARM_STATEMENT_BUDGET, cold)
+        self.assertLessEqual(len(warm), self.WARM_STATEMENT_BUDGET, warm)
+        self.assertFalse(any(sql.startswith('SELECT "courses_') for sql in warm), warm)
+        # Same page, up to the per-response CSRF token.
+        import re
+
+        def unmasked(body):
+            return re.sub(r'value="[A-Za-z0-9]{64}"', 'value="csrf"', body)
+
+        self.assertEqual(unmasked(warm_body), unmasked(cold_body))
+        self.assertIn("Cache Zoomcamp", warm_body)
+
+    def test_the_members_submission_clears_the_entry(self):
+        body, _ = self._get()
+        self.assertIn("0 of 2 modules submitted", body)
+        self._get()
+
+        Submission.objects.create(
+            homework=Homework.objects.filter(course=self.cohort).earliest("id"),
+            student=self.member,
+            enrollment=self.enrollment,
+        )
+
+        body, statements = self._get()
+        self.assertIn("1 of 2 modules submitted", body)
+        self.assertGreater(len(statements), self.WARM_STATEMENT_BUDGET)
+
+    def test_the_members_enrolment_clears_the_entry(self):
+        self._get()
+        other = make_cohort(
+            make_family("second-zoomcamp", "Second Zoomcamp"), 2026, start_date=date(2026, 1, 6)
+        )
+        self.assertNotIn("Second Zoomcamp", self._get()[0].split("Your courses", 1)[-1][:4000])
+
+        Enrollment.objects.create(student=self.member, course=other)
+
+        body, _ = self._get()
+        start = body.index("Your courses")
+        self.assertIn("Second Zoomcamp", body[start:])
+
+    def test_unenrolment_and_account_writes_clear_the_entry(self):
+        from courses.services.member_home_cache import _backend, member_home_key
+
+        backend = _backend()
+        key = member_home_key(self.member.pk)
+        self._get()
+        self.assertIsNotNone(backend.get(key))
+        self.enrollment.delete()
+        self.assertIsNone(backend.get(key))
+        body, _ = self._get()
+        self.assertNotIn("Your courses", body)
+        self.assertIsNotNone(backend.get(key))
+        self.member.home_dismissals = {"getting_started_skip_slack": True}
+        self.member.save(update_fields=["home_dismissals"])
+        self.assertIsNone(backend.get(key))
+
+    def test_a_slack_join_request_clears_the_entry(self):
+        from django.apps import apps
+
+        from courses.services.member_home_cache import _backend, member_home_key
+
+        key = member_home_key(self.member.pk)
+        self._get()
+        self.assertIsNotNone(_backend().get(key))
+        apps.get_model("slack_access", "Application").objects.create(
+            user=self.member, who="w", work="w", what="w"
+        )
+        self.assertIsNone(_backend().get(key))
+
+    def test_another_members_write_keeps_this_members_entry(self):
+        from courses.services.member_home_cache import _backend, member_home_key
+
+        self._get()
+        stranger = _member("stranger@example.invalid")
+        Enrollment.objects.create(student=stranger, course=self.cohort)
+        self.assertIsNotNone(_backend().get(member_home_key(self.member.pk)))
+        _, statements = self._get()
+        self.assertLessEqual(len(statements), self.WARM_STATEMENT_BUDGET)
+
+    def test_each_render_logs_whether_the_entry_was_served(self):
+        with self.assertLogs("courses.services.member_home_cache", "INFO") as logs:
+            self._get()
+            self._get()
+        outcomes = [
+            getattr(r, "member_home_cache", None)
+            for r in logs.records
+            if r.msg == "member_home_context"
+        ]
+        self.assertEqual(outcomes, ["miss", "hit"])
+        # The line names no member.
+        self.assertFalse(any(str(self.member.pk) in r.getMessage() for r in logs.records))
+
+    def test_one_members_entry_is_never_served_to_another(self):
+        from django.test import Client
+
+        from courses.services.member_home_cache import _backend, member_home_key
+
+        mine, _ = self._get()
+        self._get()
+        stranger = _member("stranger@example.invalid")
+        other_client = Client()
+        other_client.force_login(stranger)
+
+        theirs, statements = self._get(other_client)
+
+        self.assertIn("Cache Zoomcamp", mine)
+        self.assertNotIn("Your courses", theirs)
+        self.assertIn("Getting started", theirs)
+        self.assertGreater(len(statements), self.WARM_STATEMENT_BUDGET)
+        # An entry under the stranger's key that names someone else (a key
+        # collision, a bad write) is refused, never rendered.
+        backend = _backend()
+        forged = dict(backend.get(member_home_key(self.member.pk)))
+        backend.set(member_home_key(stranger.pk), forged, 45)
+        theirs, _ = self._get(other_client)
+        self.assertNotIn("Your courses", theirs)
+        self.assertEqual(backend.get(member_home_key(stranger.pk))["user"], stranger.pk)
+
+
 class HomeDismissalTests(TestCase):
     """§7.2: skips are remembered server-side, for this member and no other."""
 
@@ -483,7 +809,6 @@ class HomeDismissalTests(TestCase):
             frozenset(
                 {
                     "getting_started_skip_course",
-                    "getting_started_slack_done",
                     "getting_started_skip_slack",
                     "getting_started_skip_profile",
                     "getting_started_checklist",
@@ -529,16 +854,18 @@ class HomeDismissalTests(TestCase):
         self.assertEqual(self.other.home_dismissals, {})
         self.assertEqual(self.member.home_dismissals, {"getting_started_skip_slack": True})
 
-    def test_the_slack_row_records_the_click_and_still_goes_to_slack(self):
-        response = self.client.post(
-            self.url,
-            {"key": "getting_started_slack_done", "redirect_to": "slack"},
-        )
+    def test_slack_is_no_dismissal_and_no_redirect_target(self):
+        """Joining Slack is read from the join flow, never recorded on a click."""
 
-        self.assertEqual(response.status_code, 302)
-        self.assertEqual(response.headers["Location"], reverse("slack"))
-        self.member.refresh_from_db()
-        self.assertEqual(self.member.home_dismissals, {"getting_started_slack_done": True})
+        refused = self.client.post(
+            self.url, {"key": "getting_started_slack_done", "redirect_to": "slack"}
+        )
+        self.assertEqual(refused.status_code, 400)
+
+        response = self.client.post(
+            self.url, {"key": "getting_started_skip_slack", "redirect_to": "slack"}
+        )
+        self.assertRedirects(response, reverse("home"))
 
     def test_an_unknown_destination_falls_back_to_the_home_page(self):
         response = self.client.post(

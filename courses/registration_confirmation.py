@@ -194,17 +194,22 @@ def _confirmed(model_class, registration, now):
 
     The flip is a queryset ``UPDATE``, so no ``post_save`` is sent; its only
     receivers are global.  The TTL caches keyed on registrations are cleared
-    here, so the member's next page reads the confirmed row.  The public-count
+    here, as is the member's cached home, so the member's next page reads the
+    confirmed row.  The public-count
     mark (a write to the page-cache table, three primary statements after
     commit; counts may lag up to ``COUNT_FRESHNESS_SECONDS`` by design) always
     goes to the follow-up job, never the request thread.
     """
 
     from core.ttl_cache import invalidate_ttl_caches_for_model
+    from courses.services.member_home_cache import forget_member_home
 
     registration.email_confirmed = True
     registration.email_confirmation_confirmed_at = now
     invalidate_ttl_caches_for_model(model_class)
+    # The member's cached home (intake 7e1c92f6): now and after commit.  The
+    # cross-sell cascade below flips rows of the same address and account.
+    forget_member_home(registration.user_id)
     _after_confirm(registration, now)
 
 

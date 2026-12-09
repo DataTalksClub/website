@@ -48,7 +48,8 @@ CORE_STYLESHEET = "core/css/design-system.css"
 #: course-registration -- the course registration section (a course landing page
 #: and the standalone registration page); course-family -- the course landing
 #: page's certificate preview and chapters; course-download -- the worksheet
-#: chapter and Weekly signup retry; event-series -- the event series page.
+#: chapter and Weekly signup retry; event-series -- the event series page;
+#: downloads -- the downloads catalogue, a resource's page and its form's reply.
 FEATURE_STYLESHEETS: dict[str, str] = {
     "graph": "core/css/graph.css",
     "graph-explorer": "core/css/graph-explorer.css",
@@ -60,6 +61,8 @@ FEATURE_STYLESHEETS: dict[str, str] = {
     "course-download": "core/css/course-download.css",
     "event-series": "core/css/event-series.css",
     "course-referrals": "core/css/course-referrals.css",
+    "embedded-homework": "core/css/embedded-homework.css",
+    "downloads": "core/css/downloads.css",
 }
 
 

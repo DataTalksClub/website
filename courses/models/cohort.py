@@ -194,6 +194,16 @@ class Course(SourceProvenanceModel):
         help_text="The hashtag associated with the course family.",
     )
     visible = models.BooleanField(default=True)
+    embedded_homework = models.BooleanField(
+        default=False,
+        db_default=False,
+        help_text=(
+            "Serve homework questions on the cohort-free module homework page "
+            "(/courses/<course>/<module>/homework) and on anchored lessons, with "
+            "inline autosave, one review-and-submit and practice mode. Off keeps "
+            "the cohort homework pages as the only homework surface."
+        ),
+    )
     source_stable_id = models.CharField(  # noqa: DJ001 -- null identifies DB-managed rows.
         max_length=128,
         null=True,
@@ -205,6 +215,17 @@ class Course(SourceProvenanceModel):
 
     def __str__(self):
         return self.title
+
+    @property
+    def short_title(self) -> str:
+        """The family's short name ("ML Zoomcamp"): its SEO heading without the year.
+
+        Used where the full title does not fit (a lesson's ``<title>``, the
+        homework page's four-level trail on a phone); falls back to ``title``.
+        """
+
+        heading = re.sub(r"\s+\d{4}\s*$", "", self.seo_heading or "").strip()
+        return heading or self.title
 
     class Meta:
         db_table = "courses_course_family"
@@ -484,6 +505,18 @@ class Cohort(TimingOwner, SourceProvenanceModel):
     @property
     def canonical_url_path(self) -> str:
         return f"/courses/{self.course.slug}/{self.identifier}"
+
+    @property
+    def legacy_workspace(self) -> bool:
+        """A closed shared-curriculum cohort: its own classic pages, no current rail.
+
+        The cohort-free module and lesson pages are the current edition; a
+        finished cohort's homework and project pages keep the classic
+        one-page form and link to the current edition instead of drawing its
+        lesson rail.  Cohorts of any other curriculum format render as before.
+        """
+
+        return self.finished and self.curriculum_format == CurriculumFormat.SHARED
 
     def save(self, *args, **kwargs):
         # Existing copied fixtures create Cohort rows directly.  Keep that
@@ -766,9 +799,14 @@ class RegistrationCampaign(models.Model):
 
         from courses.services.registration_attach import attach_unlinked_registrations
 
+        from courses.services.self_paced import queue_rollover
+
         with transaction.atomic(using=using):
             super().save(*args, **kwargs)
             attach_unlinked_registrations(self, newly_promoted, apply=True, using=using)
+            # The rolled-over rows get their live enrollment and "the cohort
+            # is announced" email in one durable job (owner decision 2026-12-09).
+            queue_rollover(self, newly_promoted, using=using)
 
 
 class CourseRegistration(models.Model):
@@ -937,6 +975,21 @@ class CourseRegistration(models.Model):
         help_text="The registration whose success page suggested this one.",
     )
 
+    rollover = models.BooleanField(
+        default=True,
+        help_text=(
+            "For a registration made while the campaign promotes no cohort "
+            "(course empty): move it into the next live cohort when one is "
+            "opened (courses.services.self_paced). Only confirmed rows are "
+            "enrolled and emailed."
+        ),
+    )
+    rolled_over_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When opening a cohort rolled this confirmed registration into it.",
+    )
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -960,7 +1013,10 @@ class CourseRegistration(models.Model):
         raw_email = self.email or ""
         email_stripped = raw_email.strip()
         self.email_normalized = email_stripped.lower()
-        if self.campaign and self.course_id is None:
+        # Only a new row takes the campaign's cohort: a saved row with no
+        # cohort is a "next cohort" registration, which only the rollover job
+        # (or the learner) moves into a cohort.
+        if self._state.adding and self.campaign and self.course_id is None:
             self.course = self.campaign.current_course
         super().save(*args, **kwargs)
 

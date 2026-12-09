@@ -125,8 +125,16 @@ def test_graph_is_valid_deterministic_and_preserves_reviewed_closures() -> None:
     assert application_test_labels(graph) == {
         "api": ("api",),
         "academy": ("academy", "content.tests", "core"),
-        "slack_access": ("accounts", "core", "management_api", "slack_access", "studio"),
+        "slack_access": (
+            "accounts",
+            "core",
+            "management_api",
+            "partners",
+            "slack_access",
+            "studio",
+        ),
         "surveys": ("core", "studio", "surveys"),
+        "partners": ("accounts", "core", "partners", "studio"),
         "studio_courses": ("studio", "studio_courses"),
         "content": (
             "academy",

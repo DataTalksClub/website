@@ -43,10 +43,10 @@
   {% endcomment %}
   {% if shared_homework_module %}
     {% url 'shared_module' course_family.slug shared_homework_module.slug as shared_homework_module_url %}
-    {% breadcrumbs "Courses" course_list_url course_family.title course_family_url course.identifier cohort_url shared_homework_module.title shared_homework_module_url|add:context_q %}
+    {% breadcrumbs "Courses" course_list_url course_family.short_title course_family_url course.identifier cohort_url shared_homework_module.display_title shared_homework_module_url %}
   {% else %}
     {% url 'cohort_module' course.course.slug course.identifier homework_module.slug as homework_module_url %}
-    {% breadcrumbs "Courses" course_list_url course_family.title course_family_url course.identifier cohort_url homework_module.title homework_module_url %}
+    {% breadcrumbs "Courses" course_list_url course_family.short_title course_family_url course.identifier cohort_url homework_module.title homework_module_url %}
   {% endif %}
 {% endblock %}
 
@@ -62,49 +62,42 @@
 
 {% block hero_specs %}
   {% comment %}
-    What, when, then act.  The instructions button rides in this block rather
-    than the shell's `hero_instructions` slot so this page can put the deadline
-    above its only call to action without reordering the project page's hero
-    too.  The timezone note is a hint about the line above it, so it is drawn
-    at hint scale instead of as body copy.
+    One facts line under the title: the deadline in the site's schedule voice
+    ("Due Tue 15 Dec 2026, 00:59"), the live countdown, the learner's own
+    status pill and the timezone note, wrapping as one line.  The instructions
+    and the published solution sit below it as small secondary links.  State
+    notices stay in the content band (layout law above).
   {% endcomment %}
   <div class="homework-facts">
-    {% if solution_url %}
-      {% include "core/_button.html" with href=solution_url label="View solution and answers" variant="secondary" compact=True %}
-    {% endif %}
-    <div class="homework-deadline">
-      <span class="mono-label">deadline</span>
-      <strong>{{ homework.due_date|user_datetime:request }}</strong>
+    <p class="submission-meta" data-testid="homework-meta">
+      <span class="submission-meta-due homework-deadline">Due <time datetime="{{ homework.due_date|date:"c" }}">{{ homework.due_date|user_deadline:request }}</time></span>
       <span class="time-left" data-deadline="{{ homework.due_date|date:"c" }}" data-prefix="false"></span>
-    </div>
-    {% comment %}
-      The student's own state, said once, above the fold -- a form that can
-      run past 3,000px used to say this only next to the button at the very
-      end of it (fixes issue #237 finding 1).  The words are the shared
-      homework status (community_base.homework_steps.state): the stepper's
-      own state when the page is the stepper, the same calculation otherwise.
-    {% endcomment %}
-    {% if not registration_wall_blocked %}
-      {% if stepper.homework_state %}
-        {% include "homework/_fact_status.html" with learner_state=stepper.homework_state %}
-      {% elif homework_state %}
-        {% include "homework/_fact_status.html" with learner_state=homework_state %}
+      {% if not registration_wall_blocked %}
+        {% if stepper.homework_state %}
+          {% include "homework/_fact_status.html" with learner_state=stepper.homework_state %}
+        {% elif homework_state %}
+          {% include "homework/_fact_status.html" with learner_state=homework_state %}
+        {% endif %}
       {% endif %}
-    {% endif %}
-    <p class="field-hint">
       {% if is_authenticated %}
-        Deadlines are shown in your
-        <a class="band-link" href="{% url 'account_settings' %}#display-preferences-section">account timezone</a>.
+        <span class="submission-meta-note" title="Deadlines are shown in your account timezone.">in your <a class="band-link" href="{% url 'account_settings' %}#display-preferences-section">account timezone</a></span>
       {% else %}
-        Deadlines are shown in your timezone.
+        <span class="submission-meta-note" title="Deadlines are shown in your timezone.">in your timezone</span>
       {% endif %}
     </p>
-    {% if instructions_url %}
-      {% if "github.com" in instructions_url %}
-        {% include "core/_button.html" with href=instructions_url label="Instructions on GitHub" variant="secondary" compact=True target="_blank" rel="noopener noreferrer" %}
-      {% else %}
-        {% include "core/_button.html" with href=instructions_url label="Instructions" variant="secondary" compact=True target="_blank" rel="noopener noreferrer" %}
-      {% endif %}
+    {% if instructions_url or solution_url %}
+      <div class="submission-meta-links">
+        {% if instructions_url %}
+          {% if "github.com" in instructions_url %}
+            {% include "core/_button.html" with href=instructions_url label="Instructions on GitHub" variant="subtle" compact=True target="_blank" rel="noopener noreferrer" %}
+          {% else %}
+            {% include "core/_button.html" with href=instructions_url label="Instructions" variant="subtle" compact=True target="_blank" rel="noopener noreferrer" %}
+          {% endif %}
+        {% endif %}
+        {% if solution_url %}
+          {% include "core/_button.html" with href=solution_url label="View solution and answers" variant="subtle" compact=True %}
+        {% endif %}
+      </div>
     {% endif %}
   </div>
 {% endblock %}
@@ -152,13 +145,11 @@
       unlinked surface at the top of the band.
     {% endcomment %}
     {% login_next_url as login_url %}
-    {% if homework.is_scored %}
+    {% if practice_notice %}
+      {% include "core/_callout.html" with tone="info" role="status" message=practice_notice classes="practice-mode" %}
+    {% elif homework.is_scored %}
       {% if not is_authenticated %}
-        {% if question_answers %}
-          {% include "core/_callout.html" with tone="info" title="Correct answers are shown below." message="Log in to see your own submission, score, and feedback." button_url=login_url button_label="Log in to view my results" button_variant="primary" %}
-        {% else %}
-          {% include "core/_callout.html" with tone="info" title="This homework has been scored." message="Log in to see your own submission, score, and feedback." button_url=login_url button_label="Log in to view my results" button_variant="primary" %}
-        {% endif %}
+        {% include "core/_callout.html" with tone="info" title="This homework has been scored." message="Log in to see the correct answers and your own submission, score, and feedback." button_url=login_url button_label="Log in to view my results" button_variant="primary" %}
       {% elif submission.pk %}
         {% include "core/_callout.html" with tone="info" title="Your submission has been graded." score_label="Score" score=submission.total_score %}
       {% else %}
@@ -256,6 +247,15 @@
     justify-items: start;
   }
 
+  /* The trail is the site's deepest (Courses / family / cohort / module):
+     at 360px the cohort shrank to "2…".  The cohort is a short identifier,
+     so it keeps its full width and the module crumb gives way instead. */
+  @media (max-width: 47.99rem) {
+    .submission-hero .breadcrumbs li:nth-last-child(2):not(:first-child) {
+      flex-shrink: 0;
+    }
+  }
+
   .time-left {
     display: block;
     font-family: var(--font-sans);
@@ -279,13 +279,6 @@
   .time-left--overdue {
     color: var(--ink);
     font-weight: 700;
-  }
-
-  .homework-deadline {
-    align-items: baseline;
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-2) var(--space-3);
   }
 
   /* Questions read as units through space, never through boxes. */
@@ -498,10 +491,9 @@
      3,000px (finding 1). */
   .fact-status {
     align-items: center;
-    display: flex;
+    display: inline-flex;
     flex-wrap: wrap;
     gap: var(--space-2);
-    margin: 0;
   }
 
   .fact-status-when {
@@ -727,7 +719,7 @@
 {% block page_content %}
   {% if shared_homework_module and legacy_workspace %}
     {% comment %}
-      A closed cohort of a path-only family (courses.services.cohort_url_policy)
+      A closed shared-curriculum cohort (Cohort.legacy_workspace)
       is a legacy workspace: its own classic form, no current-edition rail,
       and one way to the current edition's lessons at the clean module path.
     {% endcomment %}
@@ -751,14 +743,14 @@
           {% with previous_lesson=shared_homework_module_lessons|last %}
             {% if previous_lesson %}
               {% url 'shared_lesson' course_family.slug shared_homework_module.slug previous_lesson.slug as previous_lesson_url %}
-              {% include "core/_button.html" with href=previous_lesson_url|add:context_q label="← "|add:previous_lesson.title variant="secondary" compact=True aria_label="Previous lesson: "|add:previous_lesson.title %}
+              {% include "core/_button.html" with href=previous_lesson_url label="← "|add:previous_lesson.title variant="secondary" compact=True aria_label="Previous lesson: "|add:previous_lesson.title %}
             {% endif %}
           {% endwith %}
           {% url 'shared_module' course_family.slug shared_homework_module.slug as shared_module_url %}
-          {% include "core/_button.html" with href=shared_module_url|add:context_q label="Module overview" variant="secondary" compact=True aria_label="Back to module overview: "|add:shared_homework_module.title %}
+          {% include "core/_button.html" with href=shared_module_url label="Module overview" variant="secondary" compact=True aria_label="Back to module overview: "|add:shared_homework_module.display_title %}
         </nav>
       </div>
-      {% include "courses/_shared_module_rail.html" with module=shared_homework_module lessons=shared_homework_module_lessons course_family=course_family context_q=context_q delivery_cohort=course terminal_homework=homework current_homework=homework %}
+      {% include "courses/_shared_module_rail.html" with module=shared_homework_module lessons=shared_homework_module_lessons course_family=course_family delivery_cohort=course terminal_homework=homework current_homework=homework %}
     </div>
   {% else %}
     {{ block.super }}

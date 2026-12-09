@@ -117,12 +117,14 @@ class GalleryDatasetTestBase(TestCase):
 
 class GalleryQueryBudgetTests(GalleryDatasetTestBase):
     def _queries(self, query):
-        # The course and cohort are the path; the rest stays a query.
+        # The course is the path; the rest stays a query.
         query = dict(query)
-        course, cohort = query.pop("course", None), query.pop("cohort", None)
-        if course and cohort:
-            url = reverse("cohort_projects", args=[course, cohort])
-        elif course:
+        course = query.pop("course", None)
+        if "cohort" in query:
+            query["year"] = query.pop("cohort")
+        if "project" in query:
+            query["assignment"] = query.pop("project")
+        if course:
             url = reverse("family_projects", args=[course])
         else:
             url = reverse("all_projects")

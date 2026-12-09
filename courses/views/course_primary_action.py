@@ -19,6 +19,7 @@ from django.urls import reverse
 
 APPROVAL = "approval"
 REGISTER = "register"
+JOIN = "join"
 NEXT_EDITION = "next_edition"
 MATERIALS = "materials"
 HOMEWORK = "homework"
@@ -51,6 +52,9 @@ def cohort_primary_action(
     materials_url: str,
     materials_on_platform: bool,
     current_homework_url: str = "",
+    cohort_running: bool = False,
+    cohort_year: str = "",
+    next_edition_label: str = "",
 ) -> CohortPrimaryAction | None:
     """Return the cohort's single primary action for this reader, or nothing.
 
@@ -61,6 +65,12 @@ def cohort_primary_action(
     its materials in a repository continues on the homework open for them
     (``current_homework_url``) before being sent off the site.  A cohort with no
     materials at all offers nothing rather than a link off this site.
+
+    A cohort that is running now (``cohort_running``: started, a graded item
+    still open) is never "closed": with only the course's campaign to register
+    through, the reader joins it (``JOIN``).  A cohort that is over offers the
+    family's next step in the family state's own words (``next_edition_label``,
+    from ``courses.course_state``).
     """
 
     if registration_wall_blocked:
@@ -71,10 +81,16 @@ def cohort_primary_action(
             label="Register for the cohort",
             href=reverse("registration_campaign", args=[registration_campaign.slug]),
         )
+    if next_edition_campaign is not None and not has_enrollment and cohort_running:
+        return CohortPrimaryAction(
+            kind=JOIN,
+            label=f"Join the {cohort_year} cohort" if cohort_year else "Join the cohort",
+            href=reverse("registration_campaign", args=[next_edition_campaign.slug]),
+        )
     if next_edition_campaign is not None and not has_enrollment:
         return CohortPrimaryAction(
             kind=NEXT_EDITION,
-            label="Register for the next edition",
+            label=next_edition_label or "Register for the next edition",
             href=reverse("registration_campaign", args=[next_edition_campaign.slug]),
         )
     if materials_on_platform:

@@ -47,7 +47,10 @@ class SharedLessonQueryShapeTests(SharedWorldTestCase):
 
         self.assertEqual(response.status_code, 200)
         body = response.content.decode()
-        self.assertIn("<h2>Introduction</h2>", body)
+        # The current lesson's body is drawn (its opening "Introduction"
+        # heading repeats the h1, so the page draws the h1 only).
+        self.assertIn('<h1 id="lesson-heading">Introduction</h1>', body)
+        self.assertNotIn("<h2>Introduction</h2>", body)
         self.assertIn("Second lesson title", body)
         self.assertIn("Next module title", body)
         self.assertNotIn("SECOND-LESSON-BODY", body)

@@ -218,14 +218,28 @@
         translate: none;
       }
 
-      /* Homepage stories read one generous card at a time: almost the full
-         content width on a phone (a sliver of the next card peeks in), two
-         generous cards from the tablet tier up.  Scoped to the homepage id
-         so a course family page keeps its own one-up/three-up density. */
-      #stories-scroller {
-        grid-auto-columns: 90%;
+      /* On a phone the three homepage rows -- free courses, events, member
+         stories -- are one swipe pattern: each card almost the full content
+         width (a sliver of the next one peeks in as the swipe cue) and no
+         arrows, since a thumb already pages the row (owner feedback
+         2026-12-06; `html.js` outranks the shared rule that shows them).  From the tablet tier up the rows keep their own column
+         math and the arrow pair under them.  Scoped to the homepage ids so a
+         course family page keeps its own density. */
+      @media (max-width: 47.99rem) {
+        #catalog-scroller,
+        #events-scroller,
+        #stories-scroller {
+          grid-auto-columns: 90%;
+        }
+
+        html.js .catalog-footer .scroller-controls,
+        html.js .events-footer .scroller-controls,
+        .stories-footer {
+          display: none;
+        }
       }
 
+      /* Homepage stories read two generous cards from the tablet tier up. */
       @media (min-width: 48rem) {
         #stories-scroller {
           grid-auto-columns: calc((100% - var(--space-grid)) / 2);
@@ -385,13 +399,9 @@
         width: 1rem;
       }
 
-      /* Homepage events read one generous card at a time on a phone (90% with
-         a modest swipe cue of the next card), two cards on tablets, and three
-         whole cards with the fourth reachable by scrolling on wide desktop. */
-      #events-scroller {
-        grid-auto-columns: 90%;
-      }
-
+      /* Homepage events read two cards on tablets, and three whole cards
+         with the fourth reachable by scrolling on wide desktop (the phone
+         width is the shared swipe rule above). */
       @media (min-width: 48rem) {
         #events-scroller {
           grid-auto-columns: calc((100% - var(--space-grid)) / 2);
@@ -951,8 +961,7 @@
             <div>
               <h2 id="wiki-heading">Wiki</h2>
               <p>
-                {{ counts.wiki }} topics written from our podcast episodes and community
-                knowledge, linked to each other so one question leads you to the next.
+                {{ counts.wiki }} topics created from our podcast episodes and community knowledge.
               </p>
             </div>
           </div>

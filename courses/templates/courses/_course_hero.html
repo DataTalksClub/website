@@ -46,7 +46,11 @@
     {% if hero.count_line %}
       <p class="registration-count">{{ hero.count_line }}</p>
     {% endif %}
-    <div class="registration-state">
+    {% comment %}
+      A family hero drawn from the course state (courses/course_state.py) is
+      one sentence, one meta line and one action row on the system's rhythm.
+    {% endcomment %}
+    <div class="registration-state{% if family_state_driven %} is-course-state{% endif %}">
       {% if hero.state_title %}
         <p class="registration-state-title">{{ hero.state_title }}</p>
       {% endif %}

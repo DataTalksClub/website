@@ -79,25 +79,72 @@ def claim(email: str, now=None) -> tuple[EmailVerification, str]:
     """Lock the address and decide what a new registration does about its email.
 
     Returns ``(row, decision)``.  A ``REQUEST`` decision is already stamped on
-    the row (the caller sends the email in the same transaction).  A first
-    contact costs two statements: the insert carries the stamp, and the
-    locked read shows it back unchanged.
+    the row (the caller sends the email in the same transaction).  One
+    statement whatever the state (intake 921b7eb3): an ``INSERT ... ON
+    CONFLICT DO UPDATE ... RETURNING`` creates the row with the stamp, or
+    locks the known row and stamps it only when it is unconfirmed and its
+    last request is older than ``REQUEST_WINDOW``.  The upsert takes the same
+    row lock the locked read did (a concurrent first insert is waited out),
+    so two registrations for one address still never both mail: the second
+    sees the first one's stamp and waits on its email.
     """
+
+    from django.db import connection
 
     now = now or timezone.now()
     email = normalized(email)
-    EmailVerification.objects.bulk_create(
-        [EmailVerification(email_normalized=email, requested_at=now)], ignore_conflicts=True
+    ops = connection.ops
+    table = ops.quote_name(EmailVerification._meta.db_table)
+    stamped = ops.adapt_datetimefield_value(now)
+    stale_before = ops.adapt_datetimefield_value(now - REQUEST_WINDOW)
+    stale = (
+        f"{table}.confirmed_at IS NULL AND "
+        f"({table}.requested_at IS NULL OR {table}.requested_at <= %s)"
     )
-    row = EmailVerification.objects.select_for_update().get(email_normalized=email)
+    upsert = (
+        f"INSERT INTO {table} "
+        "(email_normalized, requested_at, confirmed_at, confirmed_by, created_at, updated_at) "
+        "VALUES (%s, %s, NULL, '', %s, %s) "
+        "ON CONFLICT (email_normalized) DO UPDATE SET "
+        f"requested_at = CASE WHEN {stale} THEN excluded.requested_at "
+        f"ELSE {table}.requested_at END, "
+        f"updated_at = CASE WHEN {stale} THEN excluded.updated_at "
+        f"ELSE {table}.updated_at END "
+        "RETURNING id, requested_at, confirmed_at, confirmed_by, created_at, updated_at"
+    )
+    params = [email, stamped, stamped, stamped, stale_before, stale_before]
+    with connection.cursor() as cursor:
+        cursor.execute(upsert, params)
+        pk, requested_at, confirmed_at, confirmed_by, created_at, updated_at = cursor.fetchone()
+    row = EmailVerification(
+        id=pk,
+        email_normalized=email,
+        requested_at=_aware(requested_at),
+        confirmed_at=_aware(confirmed_at),
+        confirmed_by=confirmed_by or "",
+        created_at=_aware(created_at),
+        updated_at=_aware(updated_at),
+    )
+    row._state.adding = False
+    row._state.db = "default"
     if row.confirmed_at is not None:
         return row, CONFIRMED
     if row.requested_at == now:
         return row, REQUEST
-    if row.requested_at is not None and now - row.requested_at < REQUEST_WINDOW:
-        return row, AWAITING
-    note_requested(row, now)
-    return row, REQUEST
+    return row, AWAITING
+
+
+def _aware(value):
+    # SQLite hands RETURNING datetimes back as text; PostgreSQL as datetimes.
+    from datetime import UTC
+
+    from django.utils.dateparse import parse_datetime
+
+    if isinstance(value, str):
+        value = parse_datetime(value)
+    if value is not None and timezone.is_naive(value):
+        value = timezone.make_aware(value, UTC)
+    return value
 
 
 def note_requested(row: EmailVerification, now=None) -> None:
@@ -148,6 +195,7 @@ def confirm_address(
         EMAIL_CONFIRMATION_TOKEN_TTL_DAYS,
         queue_confirmed_followups,
     )
+    from courses.services.member_home_cache import forget_member_home
 
     now = now or timezone.now()
     email = normalized(email)
@@ -175,6 +223,9 @@ def confirm_address(
                 continue
             registration.email_confirmed = True
             registration.email_confirmation_confirmed_at = now
+            # No post_save on a queryset UPDATE: drop the member's cached
+            # home here, now and after commit (intake 7e1c92f6).
+            forget_member_home(registration.user_id)
             queue_confirmed_followups(registration)
             done["registrations"].append(registration.pk)
         pendings = PendingCourseRegistration.objects.filter(

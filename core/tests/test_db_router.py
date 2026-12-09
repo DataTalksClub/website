@@ -154,10 +154,12 @@ class PrimaryReplicaRouterTests(SimpleTestCase):
         self.assertIn(READ_YOUR_OWN_WRITES_COOKIE, response.cookies)
 
     def test_post_that_writes_nothing_reads_primary_but_does_not_pin(self) -> None:
-        """A rejected POST (e.g. a 400 timezone update) has no write to read back.
+        """A rejected POST (e.g. a 400 settings form) has no write to read back.
 
         Pinning it sent the visitor's next page views to the remote primary
-        for 5 s (intake fd400b73).
+        for 5 s (intake fd400b73).  The timezone update, the original example,
+        now reads the standby until it writes (``DB_REPLICA_UNTIL_WRITE_URL_NAMES``,
+        intake 3503a4c2), so the case is held by a route that reads the primary.
         """
 
         observed: list[str] = []
@@ -169,7 +171,7 @@ class PrimaryReplicaRouterTests(SimpleTestCase):
 
         middleware = ReadReplicaMiddleware(view)
         with override_settings(DATABASES=_databases_with_replica()):
-            response = middleware(self.factory.post("/accounts/settings/timezone/"))
+            response = middleware(self.factory.post("/accounts/settings/"))
 
         self.assertEqual(observed, ["default"])
         self.assertNotIn(READ_YOUR_OWN_WRITES_COOKIE, response.cookies)
@@ -291,7 +293,6 @@ class PrimaryReplicaRouterTests(SimpleTestCase):
     def test_other_posts_stay_on_primary(self) -> None:
         for path in (
             "/courses/llm-zoomcamp/2026/homework/hw1",
-            "/courses/register/llm-zoomcamp/",
             "/accounts/login/",
             "/no/such/route/at/all/here/x",
         ):

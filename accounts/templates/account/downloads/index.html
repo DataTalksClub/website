@@ -1,0 +1,75 @@
+{% extends "core/content_page.html" %}
+{% load seo design_system %}
+{% comment %}
+  /downloads: every published worksheet, one section per category
+  (accounts.services.downloads_catalog.categories).  The page's goal is to
+  pick a resource, so each card is a whole-card link to the resource page,
+  where the form and the file are; nothing downloads from here
+  (_docs/design/specs/downloads-catalog.md).
+{% endcomment %}
+
+{% block document_title %}
+  {{ seo_title }} · DataTalks.Club
+{% endblock %}
+
+{% block metadata %}
+  {{ block.super }}
+  <meta name="description" content="{{ seo_description }}">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="DataTalks.Club">
+  <meta property="og:title" content="{{ seo_title }}">
+  <meta property="og:description" content="{{ seo_description }}">
+  <meta property="og:url" content="{{ canonical_url }}">
+{% endblock %}
+
+{% block design_system_css %}
+  {% design_system_css "downloads" %}
+{% endblock %}
+
+{% block page_header %}
+  <h1>Free downloads</h1>
+  <p class="download-lede">
+    Printable roadmap trackers for the DataTalks.Club courses. Each one lists
+    the modules of a course with checks and a mini task, so you can see where
+    you are and what to do next. They are free.
+  </p>
+  {% if categories|length > 1 %}
+    <nav aria-label="Categories">
+      <div class="filter-pills downloads-jump">
+        {% for category in categories %}
+          <a class="filter-pill interactive-lift" href="#{{ category.anchor }}">{{ category.label }}</a>
+        {% endfor %}
+      </div>
+    </nav>
+  {% endif %}
+{% endblock %}
+
+{% block page_content %}
+  {% for category in categories %}
+    <section class="page-chapter" id="{{ category.anchor }}" aria-labelledby="{{ category.anchor }}-heading">
+      <div class="band-head">
+        <div>
+          <h2 id="{{ category.anchor }}-heading">{{ category.label }}</h2>
+        </div>
+      </div>
+      <div class="card-grid card-grid-3">
+        {% for resource in category.resources %}
+          <article class="card downloads-card stretched-card-link interactive-card interactive-lift">
+            <h3 class="archive-title">
+              <a href="{{ resource.path }}">{{ resource.title }}</a>
+            </h3>
+            <p class="archive-summary">{{ resource.lead }}</p>
+            {% if resource.course_title %}
+              <p class="mono-note">Goes with {{ resource.course_title }}</p>
+            {% endif %}
+          </article>
+        {% endfor %}
+      </div>
+    </section>
+  {% empty %}
+    <div class="empty-state">
+      <p>No downloads are published yet.</p>
+      <a class="band-link" href="{% url 'course_list' %}">Browse the free courses</a>
+    </div>
+  {% endfor %}
+{% endblock %}

@@ -469,10 +469,14 @@ class HomepageCourseStateTests(TestCase):
 
         self.assertEqual(
             self._entry("full-zoomcamp").facts,
-            (CatalogLevel.choices[0][1], "9 weeks", "Live cohort"),
+            (CatalogLevel.choices[0][1], "9 weeks", "Live cohort running"),
         )
-        self.assertEqual(self._entry("partial-zoomcamp").facts, ("1 week", "Live cohort"))
-        self.assertEqual(self._entry("bare-zoomcamp").facts, ("Live cohort",))
+        # A finished live cohort and none announced: the family's state
+        # (courses/course_state.py) is "between cohorts".
+        self.assertEqual(
+            self._entry("partial-zoomcamp").facts, ("1 week", "Self-paced until the next cohort")
+        )
+        self.assertEqual(self._entry("bare-zoomcamp").facts, ("Self-paced until the next cohort",))
 
         body = self.client.get(reverse("home")).content.decode()
         cards = {
@@ -483,12 +487,12 @@ class HomepageCourseStateTests(TestCase):
         full_card = " ".join(cards["Full Zoomcamp"].split("</article>")[0].split())
         self.assertIn(
             f"<span>{CatalogLevel.choices[0][1]}</span> <span>9 weeks</span> "
-            "<span>Live cohort</span>",
+            "<span>Live cohort running</span>",
             full_card,
         )
         self.assertIn('<p class="course-cohort">Running now</p>', full_card)
         bare_card = cards["Bare Zoomcamp"].split("</article>")[0]
-        self.assertIn("<span>Live cohort</span>", " ".join(bare_card.split()))
+        self.assertIn("<span>Self-paced until the next cohort</span>", " ".join(bare_card.split()))
         self.assertNotIn("weeks", bare_card)
         self.assertNotIn("None", bare_card)
 
@@ -678,8 +682,8 @@ class HomepageCourseOrderTests(TestCase):
             make_cohort(family, self.today.year - 1)
             make_cohort(family, self.today.year)
 
-        # Cohorts, their build items, every family's campaigns, and which families
-        # publish modules: four reads, none of them per family.
+        # Cohorts, their build items, every family's campaigns, and every
+        # cohort's last deadline: four reads, none of them per family.
         self.assertEqual(before, 4)
         self.assertEqual(queries(), before)
 

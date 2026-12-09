@@ -89,6 +89,10 @@ class Confirmation:
     state: str  # "confirmed", "opted_out", "invalid", "failed"
     course_title: str = ""
     course_slug: str = ""
+    #: The download the form was for and the address the click proved, so
+    #: the page can hand over the file (never rendered as such).
+    download_slug: str = ""
+    address: str = ""
 
 
 def _visible_course_title(course_slug: str) -> str | None:
@@ -219,7 +223,9 @@ def _admit(normalized: str) -> None:
 # --- the form ------------------------------------------------------------------------
 
 
-def submit(download: CourseDownload, *, email: object, consent: bool, now=None) -> str | None:
+def submit(
+    download: CourseDownload, *, email: object, consent: bool, now=None, admit: bool = True
+) -> str | None:
     """Store the request and queue its confirmation email.
 
     Raises :class:`SignupRefused` (``invalid_email``, ``consent_required``,
@@ -233,8 +239,15 @@ def submit(download: CourseDownload, *, email: object, consent: bool, now=None) 
     normalized = normalized_email(email)
     if not consent:
         raise SignupRefused("consent_required")
-    _admit(normalized)
+    if admit:
+        _admit(normalized)
+    from courses.services import email_verification
+
     with transaction.atomic():
+        # The address first, then the signup row: the confirm click's lock
+        # order (intake 223bd9d8).  The email below is a confirmation request
+        # for the address like a registration's, so it is stamped on it.
+        address = email_verification.lock_address(normalized)
         row, created = _request_row(normalized, download, now)
         if not created:
             row.submissions += 1
@@ -248,6 +261,8 @@ def submit(download: CourseDownload, *, email: object, consent: bool, now=None) 
             row.confirmation_token_digest = digest(token)
             row.confirmation_sent_at = now
         row.save()
+        if send and address.confirmed_at is None:
+            email_verification.note_requested(address, now)
         if send and not is_test_address(normalized):
             transaction.on_commit(lambda: send_confirmation_mail(row, download, token))
     logger.info(
@@ -305,7 +320,11 @@ def send_confirmation_mail(row, download: CourseDownload, token: str):
     return send_package_mail(
         purpose=CONFIRM_PURPOSE,
         to=row.normalized_email,
-        context={"course_title": download.course_title, "confirm_url": confirm_url(token)},
+        context={
+            "course_title": download.course_title,
+            "download_title": download.title,
+            "confirm_url": confirm_url(token),
+        },
         idempotency_key=mail_idempotency_key(CONFIRM_PURPOSE, str(row.pk), digest(token)[:16]),
         category="account",
         sender=COURSES_SENDER,
@@ -351,19 +370,24 @@ def confirm(token: object, *, now=None) -> Confirmation:
     if row is None:
         return Confirmation("invalid")
     title = course_title_of(row)
-    if not title:
+    if row.course_slug and not title:
         # The family was hidden or renamed since the form: no tag to give.
         return Confirmation("invalid")
-    result = Confirmation("confirmed", title, row.course_slug)
+    result = Confirmation(
+        "confirmed", title, row.course_slug, row.download_slug, row.normalized_email
+    )
+    opted_out = Confirmation(
+        "opted_out", title, download_slug=row.download_slug, address=row.normalized_email
+    )
     if row.confirmed_at is not None and row.confirmed_at >= row.confirmation_sent_at:
-        return result if row.outcome == row.Outcome.SYNCED else Confirmation("opted_out", title)
+        return result if row.outcome == row.Outcome.SYNCED else opted_out
     try:
         reason = relay_batch_opt_out_reasons([row.normalized_email])[0]
         if reason is None:
-            push_consent(
-                row.normalized_email,
-                [*consent_tags(CONSENT_SOURCE), f"{INTEREST_TAG_PREFIX}{row.course_slug}"],
-            )
+            # A download without a course (``course_slug == ""``) adds no
+            # interest tag: the address is only subscribed.
+            interest = [f"{INTEREST_TAG_PREFIX}{row.course_slug}"] if row.course_slug else []
+            push_consent(row.normalized_email, [*consent_tags(CONSENT_SOURCE), *interest])
     except (RelayContactsError, OSError):
         logger.warning(
             "course_interest_confirm_failed",
@@ -374,8 +398,19 @@ def confirm(token: object, *, now=None) -> Confirmation:
     row.outcome = row.Outcome.SYNCED if reason is None else row.Outcome.OPTED_OUT
     row.opt_out_reason = reason or ""
     row.save(update_fields=["confirmed_at", "outcome", "opt_out_reason", "updated_at"])
+    # The click proves the address for every first touch (intake 223bd9d8):
+    # the download's file, and whatever else waits on the address (event
+    # seats, course registrations), is released with it.  An opt-out held in
+    # Relay still blocks the newsletter above; it does not unprove the click.
+    from courses.services import email_verification
+
+    email_verification.confirm_address(
+        row.normalized_email,
+        method=email_verification.EmailVerification.Method.DOWNLOAD_LINK,
+        now=now,
+    )
     logger.info(
         "course_interest_confirmed",
         extra={"signup_id": row.pk, "course_slug": row.course_slug, "outcome": row.outcome},
     )
-    return result if reason is None else Confirmation("opted_out", title)
+    return result if reason is None else opted_out

@@ -45,6 +45,7 @@ from courses.models import (
     QuestionTypes,
     Submission,
 )
+from courses.services.curriculum_import import derived_cohort_description
 
 from .editions import EditionSource, HomeworkSource, ProjectSource
 from .email_recovery import build_hash_to_email_map
@@ -52,10 +53,20 @@ from .homework_content import TopicContent, load_homework_topics
 from .identity import get_or_create_enrollment, get_or_create_learner, sha1_hex
 from .project_urls import load_learner_project_links
 
-IMPORTED_NOTE = (
-    "Imported from the archived DataTalksClub/zoomcamp-scoring history. "
-    "Learner identity is anonymized; scores are as graded at the time."
-)
+
+def cohort_description(course_title: str, year: int) -> str:
+    """The plain cohort description: the schema-2 placeholder the course page skips."""
+
+    return derived_cohort_description(
+        course_title=course_title, identifier=str(year), self_paced=False
+    )
+
+
+def homework_description(cohort_title: str, homework_title: str) -> str:
+    """One factual line for the homework page lede and meta description."""
+
+    return f"{cohort_title} homework: {homework_title}."
+
 
 _WEEK_SPACING = timedelta(days=7)
 _PROJECT_SPACING = timedelta(days=21)
@@ -121,7 +132,7 @@ def ensure_cohort(edition: EditionSource) -> Cohort:
         slug=edition.cohort_slug,
         defaults={
             "title": f"{edition.course_title} {edition.year}",
-            "description": (f"{edition.course_title}, {edition.year} cohort. {IMPORTED_NOTE}"),
+            "description": cohort_description(edition.course_title, edition.year),
             "start_date": start_date,
             "end_date": end_date,
             "finished": True,
@@ -346,7 +357,7 @@ def _import_homework(
         slug=f"homework-{source.slug_part}",
         defaults={
             "title": title,
-            "description": IMPORTED_NOTE,
+            "description": homework_description(cohort.title, title),
             "instructions_markdown": instructions_markdown,
             "due_date": _aware(due_date),
             "state": HomeworkState.SCORED.value,
@@ -477,7 +488,7 @@ def _import_project(
         slug=f"project-{source.slug_part}",
         defaults={
             "title": source.title,
-            "description": IMPORTED_NOTE,
+            "description": "",
             "submission_due_date": _aware(due_date),
             "peer_review_due_date": _aware(due_date + timedelta(days=7)),
             "state": ProjectState.COMPLETED.value,

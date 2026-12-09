@@ -885,6 +885,19 @@ class ReturningCallbackStatementTests(TransactionTestCase):
         assert refreshed is not None
         self.assertGreaterEqual(refreshed, before)
 
+    def test_an_impersonation_does_not_restore_the_stock_receiver(self) -> None:
+        # django-loginas wraps "log in as" in no_update_last_login(), which
+        # removed this receiver by its dispatch_uid and reconnected Django's
+        # stock one: every later social sign-in in the process wrote last_login.
+        from loginas.utils import no_update_last_login
+
+        with no_update_last_login():
+            pass
+        recent = timezone.now() - timedelta(minutes=10)
+        User.objects.filter(pk=self.user.pk).update(last_login=recent)
+        self._returning("google", self.google)
+        self.assertEqual(User.objects.get(pk=self.user.pk).last_login, recent)
+
     def test_password_login_still_updates_last_login_every_time(self) -> None:
         member = User.objects.create_user(
             username="password-last-login", email="pw.last@example.invalid", password=PASSWORD

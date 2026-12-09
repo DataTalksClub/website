@@ -1,0 +1,111 @@
+{% extends "studio/base.html" %}
+{% load breadcrumbs %}
+
+{% block title %}
+  {{ code.code }} · Partner codes · Studio · {{ brand_name }}
+{% endblock %}
+
+{% block breadcrumbs_nav %}
+  {% url 'studio:home' as studio_home_url %}
+  {% url 'studio:partner-code-list' as partner_code_list_url %}
+  {% breadcrumbs "Studio" studio_home_url "Partner codes" partner_code_list_url %}
+{% endblock %}
+{% block page_head %}
+  <div class="admin-head">
+    <p class="mono-label mono-label-indigo">
+      Studio · Partner codes
+    </p>
+    <h1>
+      {{ code.code }}
+    </h1>
+    <p class="admin-lede">
+      {{ code.partner_name }}. Attribution and routing only: this code never approves Slack
+      access or skips a check.
+    </p>
+  </div>
+{% endblock %}
+
+{% block content %}
+  {% if saved == "created" %}
+    {% include "studio/_saved_notice.html" with message="Partner code created." %}
+  {% elif saved == "updated" %}
+    {% include "studio/_saved_notice.html" with message="Partner code saved." %}
+  {% elif saved == "disabled" %}
+    {% include "studio/_saved_notice.html" with message="Partner code disabled. Its link now shows the neutral unavailable page." %}
+  {% elif saved == "enabled" %}
+    {% include "studio/_saved_notice.html" with message="Partner code enabled." %}
+  {% endif %}
+
+  {% if field_errors %}
+    {% include "partners/_errors.html" %}
+  {% endif %}
+
+  <section class="admin-section" aria-labelledby="partner-code-facts-heading">
+    <div class="admin-section-head">
+      <h2 id="partner-code-facts-heading">Record</h2>
+    </div>
+    <dl class="admin-facts">
+      <div>
+        <dt>Status</dt>
+        <dd>
+          <span class="status-pill{% if status == 'active' %} status-pill-live{% endif %}">{{ status|capfirst }}</span>
+        </dd>
+      </div>
+      <div>
+        <dt>Redemptions</dt>
+        <dd>
+          {{ code.redemption_count }}{% if code.max_redemptions %} of {{ code.max_redemptions }}{% else %} (unlimited){% endif %}
+        </dd>
+      </div>
+      <div>
+        <dt>Partner link</dt>
+        <dd><code>{{ partner_link }}</code></dd>
+      </div>
+      <div>
+        <dt>Expires (UTC)</dt>
+        <dd>{{ code.expires_at|date:"Y-m-d H:i" }}</dd>
+      </div>
+      <div>
+        <dt>Email domain rule</dt>
+        <dd>{{ code.email_domain|default:"None" }}</dd>
+      </div>
+      <div>
+        <dt>Created</dt>
+        <dd>{{ code.created_at|date:"Y-m-d" }}{% if code.created_by_id %} by user #{{ code.created_by_id }}{% endif %}</dd>
+      </div>
+    </dl>
+  </section>
+
+  <section class="admin-section" id="edit-partner-code" aria-labelledby="edit-partner-code-heading">
+    <div class="admin-section-head">
+      <h2 id="edit-partner-code-heading">Edit code</h2>
+    </div>
+    <form class="admin-form" method="post" action="{% url 'studio:partner-code-detail' code.public_id %}">
+      {% csrf_token %}
+      {% include "partners/_fields.html" %}
+      <div class="admin-form-actions">
+        <button class="cta cta-primary" type="submit">Save code</button>
+      </div>
+    </form>
+  </section>
+
+  <section class="admin-section" aria-labelledby="partner-code-disable-heading">
+    <div class="admin-section-head">
+      <h2 id="partner-code-disable-heading">{% if code.is_disabled %}Enable{% else %}Disable{% endif %}</h2>
+    </div>
+    <form class="admin-form" method="post" action="{% url 'studio:partner-code-disable' code.public_id %}">
+      {% csrf_token %}
+      {% if code.is_disabled %}
+        <p>Disabled {{ code.disabled_at|date:"Y-m-d H:i" }} UTC. Enabling lets the link attribute signups again while the code is unexpired and under its limit.</p>
+        <div class="admin-form-actions">
+          <button class="cta cta-secondary" type="submit" name="action" value="enable">Enable code</button>
+        </div>
+      {% else %}
+        <p>Disabling stops new redemptions at once. Existing redemptions stay recorded.</p>
+        <div class="admin-form-actions">
+          <button class="cta cta-secondary" type="submit" name="action" value="disable">Disable code</button>
+        </div>
+      {% endif %}
+    </form>
+  </section>
+{% endblock %}

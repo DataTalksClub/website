@@ -1230,6 +1230,7 @@ class _Parser:
                         "points",
                         "answer_type",
                         "answer",
+                        "lesson",
                     }
                 ),
                 required=frozenset({"content_id", "id", "type", "prompt", "points"}),
@@ -1355,6 +1356,11 @@ class _Parser:
                     options=tuple(options),
                     answer_type=answer_type,  # type: ignore[arg-type]
                     answer=answer,
+                    lesson=(
+                        _slug(question["lesson"], path=path, pointer=f"{pointer}/lesson")
+                        if "lesson" in question
+                        else None
+                    ),
                 )
             )
         instructions_path = _relative_source_path(

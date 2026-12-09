@@ -1,0 +1,42 @@
+{% extends "public/text_page.html" %}
+{% load breadcrumbs %}
+{% block breadcrumbs %}{% url 'studio:home' as studio_home_url %}{% breadcrumbs "Studio" studio_home_url %}{% endblock %}
+{% block title %}Upstream Slack invite{% endblock %}
+{% block content %}
+<p>The shared Slack invitation link that approved members reach after using their single-use DataTalks.Club invite. It is stored encrypted and is never shown again, here or anywhere else. Its lifetime is managed in Slack; the 24-hour limit applies only to the site invite.</p>
+{% if saved %}<p role="status">The upstream Slack invite was saved.</p>{% endif %}
+{% if error %}
+  <section class="a11y-error-summary" role="alert" aria-labelledby="slack-destination-error-title" tabindex="-1" data-focus-error-summary>
+    <h2 id="slack-destination-error-title">The link was not saved</h2>
+    <p>{{ error }}</p>
+  </section>
+{% endif %}
+<h2>Current state</h2>
+<dl>
+  <dt>Status</dt>
+  <dd>
+    {% if destination.source == 'studio' %}Configured in Studio
+    {% elif destination.source == 'environment' %}Configured by the deployment environment (no Studio value yet)
+    {% elif destination.source == 'unreadable' %}Set in Studio but cannot be read; set it again
+    {% else %}Not configured: approved members cannot continue to Slack{% endif %}
+  </dd>
+  {% if destination.rotated_at %}
+    <dt>Last rotated</dt>
+    <dd>{{ destination.rotated_at|date:"j F Y, H:i e" }} by {% if destination.rotated_by_id %}user #{{ destination.rotated_by_id }}{% else %}an API credential{% endif %}</dd>
+  {% endif %}
+</dl>
+<h2>{% if destination.source == 'missing' %}Set the invite{% else %}Rotate the invite{% endif %}</h2>
+<form method="post" action="{% url 'studio:slack-destination-rotate' %}" class="cmp-form" autocomplete="off">
+  {% csrf_token %}
+  <input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">
+  <p class="fineprint"><span class="a11y-required" aria-hidden="true">*</span> Required fields.</p>
+  <div class="cmp-form-fields">
+    <div class="field">
+      <label class="field-label" for="slack-invite-url">New Slack invitation link <span class="a11y-required" aria-hidden="true">*</span><span class="sr-only">(required)</span></label>
+      <input class="field-input" id="slack-invite-url" name="invite_url" type="password" required autocomplete="off" spellcheck="false" aria-describedby="slack-invite-url-help">
+      <p class="a11y-help" id="slack-invite-url-help">Paste an https://join.slack.com/t/... link. Saving replaces the current value at once, without a deploy. Deactivate the previous link in Slack separately.</p>
+    </div>
+  </div>
+  <div class="cmp-form-actions"><button class="cta cta-primary interactive-lift" type="submit">Save the new invite</button></div>
+</form>
+{% endblock %}

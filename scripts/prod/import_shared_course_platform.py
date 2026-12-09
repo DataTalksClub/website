@@ -467,6 +467,9 @@ def _mapping() -> dict[
             # SEO overrides for course family pages stay on the site side.
             "seo_title": _STAYS,
             "seo_heading": _STAYS,
+            # The embedded-homework rollout flag gates a site page surface;
+            # the package course has no corresponding column.
+            "embedded_homework": _STAYS,
         },
         frozenset(
             {
@@ -769,9 +772,12 @@ def _mapping() -> dict[
             "source_option_ids": _COPIED,
             "answer_envelope": _COPIED,
             "scores_for_correct_answer": _COPIED,
+            # The lesson anchor points at the site's SharedLesson rows (the
+            # site curriculum), which the package question has no column for.
+            "lesson": _STAYS,
             **prov,
         },
-        written(site.Question, set()),
+        written(site.Question, {"lesson"}),
         frozenset({"authored_position", "step_label"}),
     )
 
@@ -1050,6 +1056,10 @@ def _mapping() -> dict[
             # state with no shared-package columns.
             "auto_approved_at": _STAYS,
             "ukraine_region": _STAYS,
+            # Self-paced rollover into the next live cohort is site
+            # registration workflow state with no package columns.
+            "rollover": _STAYS,
+            "rolled_over_at": _STAYS,
             "created_at": "copied verbatim (decision 13)",
             "updated_at": "copied verbatim (decision 13)",
         },

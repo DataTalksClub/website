@@ -7,7 +7,12 @@ from types import SimpleNamespace
 
 from django.test import SimpleTestCase
 
-from courses.course_page_content import FamilySyllabusRow, family_course_sections
+from courses.course_page_content import (
+    FamilyProjectAttempt,
+    FamilySyllabusRow,
+    ProgramUnit,
+    family_course_sections,
+)
 from courses.course_schedule_rows import module_titles, tidy_schedule_rows
 from courses.views.registration_marketing import registration_marketing
 
@@ -93,26 +98,43 @@ class CampaignScheduleTests(SimpleTestCase):
 
 
 class RecordScheduleTests(SimpleTestCase):
-    def test_a_project_row_carries_its_peer_review_deadline(self):
+    """The same rules hold for the family page's record-built program list."""
+
+    def test_modules_are_named_and_a_project_merges_submit_and_review(self):
         cohort = SimpleNamespace(
             identifier="2027", start_date=date(2027, 1, 18), end_date=date(2027, 4, 12)
+        )
+        project = FamilySyllabusRow(
+            index="",
+            title="Project",
+            is_project=True,
+            attempts=(
+                FamilyProjectAttempt(
+                    title="Project Attempt 1",
+                    url="/p/1",
+                    submission_due=datetime(2027, 3, 22, 23),
+                    peer_review_due=datetime(2027, 3, 29, 23),
+                ),
+            ),
         )
 
         built = family_course_sections(
             schedule_cohort=cohort,
-            schedule_items=[
-                ("Homework 1: Docker", date(2027, 1, 25)),
-                ("Project Attempt 1", datetime(2027, 3, 22, 23), datetime(2027, 3, 29, 23)),
-            ],
-            syllabus_rows=(FamilySyllabusRow(index="01", title="Docker", summary="", url=""),),
+            today=date(2027, 1, 1),
+            modules=(ProgramUnit("Docker", due=date(2027, 1, 25)),),
+            projects=(project,),
         )
 
+        rows = built.sections[0].rows
+        # The module's own title, never "Homework 1: Docker"; no "Teaching
+        # ends"; one project row whose attempt carries both of its dates.
         self.assertEqual(
-            _rows(built.sections[0]),
-            [
-                ("Course starts", "Mon 18 Jan 2027"),
-                ("Homework 1: Docker", "Mon 25 Jan 2027"),
-                ("Project Attempt 1", CLAUSES % ("Mon 22 Mar 2027", "Mon 29 Mar 2027")),
-                ("Course ends", "Mon 12 Apr 2027"),
-            ],
+            [row.title for row in rows], ["Course starts", "Docker", "Project", "Course ends"]
         )
+        (attempt,) = rows[2].attempts
+        self.assertEqual(
+            [(chip.label, chip.text) for chip in attempt.dates],
+            [("Submit", "Mon 22 Mar"), ("Peer review", "Mon 29 Mar")],
+        )
+        # One attempt: its title would only repeat the project's.
+        self.assertEqual(attempt.title, "")

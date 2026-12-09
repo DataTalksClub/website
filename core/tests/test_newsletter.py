@@ -3,13 +3,21 @@
 from __future__ import annotations
 
 import json
+import shutil
+import subprocess
 from datetime import timedelta
+from pathlib import Path
+from typing import Any
+from unittest import skipIf
 from unittest.mock import Mock, patch
 
 import requests
 from community_base.jobs.models import JobIntent
 from community_base.jobs.operations import run_due
-from django.test import TestCase, override_settings
+from django.conf import settings
+from django.core import signing
+from django.core.cache import cache
+from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.html import escape
@@ -19,6 +27,7 @@ from core.newsletter import (
     MESSAGES,
     NEWSLETTER_REQUEUE_AFTER,
     NEWSLETTER_SUBSCRIBE_HANDLER,
+    run_newsletter_subscription,
     subscribe_to_newsletter,
 )
 
@@ -33,6 +42,9 @@ RELAY_SETTINGS = {
 
 @override_settings(COMMUNITY_BASE=RELAY_SETTINGS)
 class NewsletterSignupTests(TestCase):
+    def setUp(self) -> None:
+        cache.clear()
+
     def test_home_renders_newsletter_signup_form_and_stays_cacheable(self) -> None:
         response = self.client.get(reverse("home"))
         self.assertEqual(response.status_code, 200)
@@ -95,7 +107,9 @@ class NewsletterSignupTests(TestCase):
 
     def _run_due_jobs(self) -> None:
         JobIntent.objects.update(available_at=timezone.now())
-        run_due()
+        # The worker's outcome is cached on commit; TestCase never commits.
+        with self.captureOnCommitCallbacks(execute=True):
+            run_due()
 
     @patch("requests.Session.request")
     @patch("community_base.mail.relay.RequestsTransport.request")
@@ -105,10 +119,13 @@ class NewsletterSignupTests(TestCase):
         response = self._post_json(page="https://datatalks.club/")
 
         self.assertEqual(response.status_code, 200)
+        body = response.json()
         self.assertEqual(
-            response.json(),
+            {key: body[key] for key in ("ok", "status", "message")},
             {"ok": True, "status": "subscribed", "message": MESSAGES["subscribed"]},
         )
+        self.assertTrue(body["status_token"])
+        self.assertNotIn("subscriber", body["status_token"])
         self.assertIn("no-store", response.headers["Cache-Control"])
         mock_request.assert_not_called()
         session_request.assert_not_called()
@@ -116,7 +133,7 @@ class NewsletterSignupTests(TestCase):
         self.assertEqual(row.normalized_email, "subscriber@example.invalid")
         intent = JobIntent.objects.get()
         self.assertEqual(intent.handler, NEWSLETTER_SUBSCRIBE_HANDLER)
-        self.assertEqual(intent.payload, {"signup_id": row.pk})
+        self.assertEqual(intent.payload, {"signup_id": row.pk, "dispatch": 1})
         # A future due time keeps the commit hook from submitting it over HTTP.
         self.assertGreater(intent.available_at, timezone.now())
 
@@ -177,6 +194,101 @@ class NewsletterSignupTests(TestCase):
         self.assertEqual(PendingNewsletterSignup.objects.get().dispatches, 2)
         self.assertEqual(JobIntent.objects.count(), 2)
         mock_request.assert_not_called()
+
+    def _status(self, token: object):
+        return self.client.post(
+            reverse("newsletter-status"),
+            data=json.dumps({"status_token": token}),
+            content_type="application/json",
+        )
+
+    @patch("community_base.mail.relay.RequestsTransport.request")
+    def test_the_page_reads_relay_s_actual_outcome_with_its_token(self, mock_request: Mock) -> None:
+        # The POST answers before Relay decides; the outcomes it used to show
+        # (already subscribed, unsubscribed earlier) reach the page afterwards.
+        for relay_status, ok in (
+            ("subscribed", True),
+            ("already_subscribed", True),
+            ("not_resubscribed", False),
+        ):
+            with self.subTest(relay_status=relay_status):
+                mock_request.return_value = Mock(status_code=200)
+                mock_request.return_value.json.return_value = {"status": relay_status}
+                token = self._post_json(email=f"{relay_status}@example.invalid").json()[
+                    "status_token"
+                ]
+                with self.assertNumQueries(0):
+                    pending = self._status(token)
+                self.assertEqual(pending.json(), {"status": "pending"})
+
+                self._run_due_jobs()
+
+                with self.assertNumQueries(0):
+                    answered = self._status(token)
+                self.assertEqual(
+                    answered.json(),
+                    {"ok": ok, "status": relay_status, "message": MESSAGES[relay_status]},
+                )
+                self.assertIn("no-store", answered.headers["Cache-Control"])
+
+    def test_a_forged_or_malformed_token_reads_as_pending(self) -> None:
+        for token in ("forged", 7, None, "x" * 600, signing.dumps([1, 1], salt="other")):
+            with self.subTest(token=token):
+                response = self._status(token)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json(), {"status": "pending"})
+        self.assertEqual(self.client.get(reverse("newsletter-status")).status_code, 405)
+
+    @patch("community_base.mail.relay.RequestsTransport.request")
+    def test_a_double_submit_shares_one_token_and_one_relay_call(self, mock_request: Mock) -> None:
+        mock_request.return_value = Mock(status_code=200)
+        mock_request.return_value.json.return_value = {"status": "subscribed"}
+
+        first = self._post_json().json()["status_token"]
+        second = self._post_json().json()["status_token"]
+        self._run_due_jobs()
+
+        self.assertEqual(self._status(first).json()["status"], "subscribed")
+        self.assertEqual(self._status(second).json()["status"], "subscribed")
+        mock_request.assert_called_once()
+
+    @patch("community_base.mail.relay.RequestsTransport.request")
+    def test_only_the_newest_job_of_a_requeued_signup_calls_relay(self, mock_request: Mock) -> None:
+        # The first job is still retrying when a later submission re-queues
+        # the stale row: the older job must not submit it as well.
+        mock_request.side_effect = requests.Timeout("timed out")
+        self._post_json()
+        self._run_due_jobs()
+        self.assertEqual(mock_request.call_count, 1)
+        PendingNewsletterSignup.objects.update(
+            queued_at=timezone.now() - NEWSLETTER_REQUEUE_AFTER - timedelta(minutes=1)
+        )
+        self._post_json()
+        mock_request.reset_mock()
+        mock_request.side_effect = None
+        mock_request.return_value = Mock(status_code=200)
+        mock_request.return_value.json.return_value = {"status": "subscribed"}
+
+        stale_job = {"signup_id": PendingNewsletterSignup.objects.get().pk, "dispatch": 1}
+        run_newsletter_subscription(Mock(), stale_job)
+        mock_request.assert_not_called()
+        self._run_due_jobs()
+        self._run_due_jobs()
+
+        mock_request.assert_called_once()
+        self.assertFalse(PendingNewsletterSignup.objects.exists())
+
+    @patch("community_base.mail.relay.RequestsTransport.request")
+    def test_a_job_queued_before_dispatch_numbers_still_submits(self, mock_request: Mock) -> None:
+        mock_request.return_value = Mock(status_code=200)
+        mock_request.return_value.json.return_value = {"status": "subscribed"}
+        self._post_json()
+        row = PendingNewsletterSignup.objects.get()
+
+        run_newsletter_subscription(Mock(), {"signup_id": row.pk})
+
+        mock_request.assert_called_once()
+        self.assertFalse(PendingNewsletterSignup.objects.exists())
 
     @patch("community_base.mail.relay.RequestsTransport.request")
     def test_html_form_post_works_without_javascript(self, mock_request: Mock) -> None:
@@ -258,3 +370,97 @@ class NewsletterSignupTests(TestCase):
         response = self.client.put(reverse("newsletter"))
         self.assertEqual(response.status_code, 405)
         self.assertIn("no-store", response.headers["Cache-Control"])
+
+
+NEWSLETTER_SCRIPT = Path(settings.BASE_DIR) / "core" / "static" / "core" / "newsletter_signup.js"
+NEWSLETTER_HARNESS = r"""
+const [scriptPath, scenarioJson] = process.argv.slice(1);
+const scenario = JSON.parse(scenarioJson);
+const signup = require(scriptPath);
+const calls = [];
+const answers = scenario.answers.slice();
+const status = {textContent: '', className: '', hidden: true};
+const input = {value: 'someone@example.invalid', focus() {}};
+const button = {disabled: false};
+let submit = null;
+const form = {
+  parentNode: {querySelector() { return status; }},
+  querySelector(sel) {
+    if (sel.indexOf('button') === 0) { return button; }
+    return sel.indexOf('[type=email]') > 0 ? input : null;
+  },
+  getAttribute() { return '/newsletter'; },
+  addEventListener(_name, handler) { submit = handler; },
+};
+const shown = [];
+const deps = {
+  fetch(url, init) {
+    calls.push({url, body: JSON.parse(init.body)});
+    const answer = answers.length ? answers.shift() : {status: 'pending'};
+    return Promise.resolve({json() { return Promise.resolve(answer); }});
+  },
+  AbortController: function () { this.signal = null; this.abort = function () {}; },
+  setTimeout(fn) { return setImmediate(() => { fn(); shown.push(status.textContent); }); },
+  clearTimeout() {},
+  page() { return 'https://datatalks.club/'; },
+};
+signup.attach(form, deps);
+submit({preventDefault() {}});
+setTimeout(() => {
+  process.stdout.write(JSON.stringify({calls, text: status.textContent, shown}));
+}, 200);
+"""
+
+
+@skipIf(shutil.which("node") is None, "node is not installed")
+class NewsletterScriptTests(SimpleTestCase):
+    """Runs the shipped signup script in node with a stubbed form and fetch."""
+
+    def run_submit(self, answers: list[dict[str, object]]) -> dict[str, Any]:
+        completed = subprocess.run(
+            [
+                "node",
+                "-e",
+                NEWSLETTER_HARNESS,
+                str(NEWSLETTER_SCRIPT),
+                json.dumps({"answers": answers}),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=True,
+        )
+        return json.loads(completed.stdout)
+
+    def queued(self) -> dict[str, object]:
+        return {"ok": True, "status": "subscribed", "message": "QUEUED", "status_token": "tok"}
+
+    def test_relay_s_different_outcome_replaces_the_immediate_message(self) -> None:
+        result = self.run_submit(
+            [
+                self.queued(),
+                {"status": "pending"},
+                {"ok": False, "status": "not_resubscribed", "message": "UNSUBSCRIBED EARLIER"},
+            ]
+        )
+
+        self.assertEqual(result["text"], "UNSUBSCRIBED EARLIER")
+        self.assertEqual(
+            [call["url"] for call in result["calls"]],
+            ["/newsletter", "/newsletter/status", "/newsletter/status"],
+        )
+        self.assertEqual(result["calls"][1]["body"], {"status_token": "tok"})
+
+    def test_a_confirmed_subscription_keeps_the_message_and_stops_asking(self) -> None:
+        result = self.run_submit(
+            [self.queued(), {"ok": True, "status": "subscribed", "message": "OTHER"}]
+        )
+
+        self.assertEqual(result["text"], "QUEUED")
+        self.assertEqual(len(result["calls"]), 2)
+
+    def test_an_outcome_that_never_arrives_stops_after_the_poll_limit(self) -> None:
+        result = self.run_submit([self.queued()])
+
+        self.assertEqual(result["text"], "QUEUED")
+        self.assertEqual(len(result["calls"]), 1 + 15)

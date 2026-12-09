@@ -48,6 +48,10 @@ EXPECTED_LOCAL_RESPONSES: dict[str, tuple[tuple[re.Pattern[str], int], ...]] = {
     "test_download_chapter_signup_and_states": (
         (re.compile(r"^/downloads/ml-zoomcamp-roadmap-tracker/subscribe$"), 400),
     ),
+    # The Downloads form answers a missing newsletter box with its own page, 400.
+    "test_catalogue_detail_and_download": (
+        (re.compile(r"^/downloads/data-engineering-roadmap-tracker$"), 400),
+    ),
     "test_unknown_same_origin_image_reaches_the_media_view": (
         (re.compile(r"^/images/not-a-recorded-media-object\.png$"), 404),
     ),
@@ -104,6 +108,10 @@ EXPECTED_LOCAL_RESPONSES: dict[str, tuple[tuple[re.Pattern[str], int], ...]] = {
     ),
     "test_staff_preview_combobox_opens_when_typed_before_scripts_finish": (
         (re.compile(r"^/studio/surveys/browser-draft-race/preview/$"), 400),
+    ),
+    # The partner-code form deliberately submits an off-site destination first.
+    "test_operator_creates_and_disables_a_code_and_the_link_routes": (
+        (re.compile(r"^/studio/partners/$"), 400),
     ),
     "test_preview_token_and_response_matrix_are_safe": (
         (re.compile(r"^/private/preview/$"), 400),
@@ -512,13 +520,15 @@ def pytest_runtest_makereport(item: pytest.Item, call):
 def _fresh_public_media_store() -> Generator[None]:
     """Drop the process-cached media stores so an upload never leaks into the next test."""
 
-    from content.media_store import _build_media_store
+    from content.media_store import _build_media_store, clear_original_cache
     from core.ttl_cache import clear_all_ttl_caches
 
     _build_media_store.cache_clear()
+    clear_original_cache()
     clear_all_ttl_caches()
     yield
     _build_media_store.cache_clear()
+    clear_original_cache()
     clear_all_ttl_caches()
 
 

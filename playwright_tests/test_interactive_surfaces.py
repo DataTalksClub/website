@@ -91,6 +91,23 @@ def _assert_strip_has_room_for_the_lift(strip: dict[str, object], expected_axis:
     )
 
 
+def _assert_phone_row_swipes_without_arrows(page, row, card_selector: str, subject: str) -> None:
+    """On a phone a homepage row is a plain swipe: one wide card, a peek, no arrows."""
+    assert page.evaluate("document.documentElement.scrollWidth") == page.viewport_size["width"]
+    assert row.evaluate("node => getComputedStyle(node).overflowX") == "auto"
+    assert row.evaluate("node => node.scrollWidth > node.clientWidth")
+    card_width = row.locator(card_selector).first.evaluate(
+        "node => node.getBoundingClientRect().width"
+    )
+    row_width = row.evaluate("node => node.clientWidth")
+    assert 0.85 * row_width <= card_width < row_width
+    expect(page.get_by_role("button", name=f"Scroll {subject} left")).to_be_hidden()
+    expect(page.get_by_role("button", name=f"Scroll {subject} right")).to_be_hidden()
+    row.evaluate("node => { node.scrollLeft = node.clientWidth; }")
+    assert row.evaluate("node => node.scrollLeft") > 0
+    row.evaluate("node => { node.scrollLeft = 0; }")
+
+
 def _state(locator) -> dict[str, object]:
     return locator.evaluate(
         """(node) => {
@@ -253,6 +270,12 @@ def test_homepage_course_controls_page_only_the_course_row(
     page.set_viewport_size({"width": 360, "height": 800})
     page.goto(live_server.url)
     page.get_by_role("button", name="Keep analytics off").click()
+    _assert_phone_row_swipes_without_arrows(
+        page, page.get_by_role("group", name="Course catalogue"), ".course-card", "catalogue"
+    )
+    expect(page.locator("#courses").get_by_role("link", name="see all courses")).to_be_visible()
+    # From the tablet tier up the row pages with the arrow pair under it.
+    page.set_viewport_size({"width": 1024, "height": 800})
     courses = page.locator("#courses")
     spotlight = courses.locator("[data-featured-course]")
     row = courses.get_by_role("group", name="Course catalogue")
@@ -304,6 +327,13 @@ def test_homepage_story_controls_page_only_the_story_row(
     page.get_by_role("button", name="Keep analytics off").click()
     stories = page.get_by_role("group", name="Member stories")
     row = stories
+    # Widened mobile card: almost the full content width, with a peek of next.
+    _assert_phone_row_swipes_without_arrows(page, row, "figure.card", "member stories")
+    # Quotes, bylines and links survive the widening.
+    expect(stories.locator("blockquote").first).to_be_visible()
+    expect(stories.locator("figcaption").first).to_be_visible()
+    # From the tablet tier up the row pages with the arrow pair under it.
+    page.set_viewport_size({"width": 1024, "height": 800})
     previous = page.get_by_role("button", name="Scroll member stories left")
     next_button = page.get_by_role("button", name="Scroll member stories right")
     courses = page.get_by_role("group", name="Course catalogue")
@@ -315,16 +345,6 @@ def test_homepage_story_controls_page_only_the_story_row(
     assert button_box["y"] >= row_box["y"] + row_box["height"]
     # End-aligned under the cards: the pair sits on the row's right half.
     assert button_box["x"] > row_box["x"] + row_box["width"] / 2
-    # Widened mobile card: almost the full content width, with a peek of next.
-    card_width = stories.locator("figure.card").first.evaluate(
-        "node => node.getBoundingClientRect().width"
-    )
-    row_width = row.evaluate("node => node.clientWidth")
-    assert card_width >= 0.85 * row_width
-    assert card_width < row_width
-    # Quotes, bylines and links survive the widening.
-    expect(stories.locator("blockquote").first).to_be_visible()
-    expect(stories.locator("figcaption").first).to_be_visible()
     expect(next_button).to_have_attribute("aria-controls", "stories-scroller")
     expect(previous).to_be_disabled()
     expect(next_button).to_be_enabled()
@@ -370,6 +390,10 @@ def test_homepage_event_controls_page_only_the_event_row(
     page.get_by_role("button", name="Keep analytics off").click()
     events = page.locator("#events")
     row = events.get_by_role("group", name="Upcoming events")
+    _assert_phone_row_swipes_without_arrows(page, row, "article.home-event", "events")
+    expect(events.get_by_role("link", name="see all events")).to_be_visible()
+    # From the tablet tier up the row pages with the arrow pair under it.
+    page.set_viewport_size({"width": 1024, "height": 800})
     previous = events.get_by_role("button", name="Scroll events left")
     next_button = events.get_by_role("button", name="Scroll events right")
     events_link = events.get_by_role("link", name="see all events")
@@ -387,12 +411,6 @@ def test_homepage_event_controls_page_only_the_event_row(
     expect(next_button).to_have_attribute("aria-controls", "events-scroller")
     expect(previous).to_be_disabled()
     expect(next_button).to_be_enabled()
-
-    card_width = row.locator("article.home-event").first.evaluate(
-        "node => node.getBoundingClientRect().width"
-    )
-    row_width = row.evaluate("node => node.clientWidth")
-    assert 0.85 * row_width <= card_width < row_width
 
     next_button.focus()
     page.keyboard.press("Enter")

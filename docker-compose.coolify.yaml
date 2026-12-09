@@ -1,5 +1,7 @@
 # Coolify supplies VERSION, SOURCE_SHA, IMAGE_DIGEST and the runtime .env to both services.
 # Built once in CI and pushed to GHCR; never rebuilt on the Coolify host (AC14, AC15).
+# Only the staging application (website-staging, dev.datatalks.club) deploys this
+# file; production web runs as native Coolify Applications with their own limits.
 x-website: &website
   image: ghcr.io/datatalksclub/website:${VERSION:?Set the immutable release version}@${IMAGE_DIGEST:?Set the immutable sha256 image digest}
   pull_policy: missing
@@ -17,6 +19,17 @@ services:
     <<: *website
     command: [web-migrate]
     expose: ["8000"]
+    # Staging shares contabo-a with production web. Rendering the whole page
+    # cache on every staging deploy and refreshing family pages every two
+    # minutes used 0.3-0.45 cores there on 9 Dec 2026 (intake 0f5c8c4d);
+    # staging has almost no visitors, so it needs neither. These override the
+    # same keys in the Coolify .env.
+    environment:
+      PAGE_CACHE_WARM_ON_BOOT: "false"
+      PAGE_CACHE_REFRESH: "false"
+    # Capped, and the lowest CPU weight on the host when production is busy.
+    cpus: "1.5"
+    cpu_shares: 256
     stop_grace_period: 40s
     healthcheck:
       test:

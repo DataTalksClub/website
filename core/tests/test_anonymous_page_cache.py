@@ -177,10 +177,10 @@ class AnonymousPageCacheTests(TestCase):
             self.assertEqual(response.status_code, 200)
             self.assertNotIn("X-Page-Cache", response.headers)
 
-    def test_player_cue_query_shares_the_canonical_entry_but_marketing_query_bypasses(
+    def test_player_cue_and_marketing_queries_share_the_canonical_entry(
         self,
     ) -> None:
-        """Every ``?t=`` cue is served the canonical page; other queries bypass.
+        """Every ``?t=`` cue and campaign tag is served the canonical page.
 
         The player reads ``?t=`` from the address (intake 2a3f03c4), so the
         server bytes are the same for every cue and a crawler walking each
@@ -213,12 +213,13 @@ class AnonymousPageCacheTests(TestCase):
                     again = self.client.get(cued)
                     self.assertEqual(again.headers.get("X-Page-Cache"), "HIT", cued)
                     self.assertEqual(again.content, first.content, cued)
+        # A campaign tag is never read by the episode view either, so it shares
+        # the canonical entry too (intake 9da950e8, core.page_cache.QUERY_READ_KEYS).
         for path in (f"{episode_path}?utm_source=test", f"{episode_path}?t=95&utm_source=test"):
             with self.subTest(path=path):
-                for _ in range(2):
-                    response = self.client.get(path)
-                    self.assertEqual(response.status_code, 200, path)
-                    self.assertNotIn("X-Page-Cache", response.headers, path)
+                response = self.client.get(path)
+                self.assertEqual(response.status_code, 200, path)
+                self.assertEqual(response.headers.get("X-Page-Cache"), "HIT", path)
 
     def test_uncacheable_statuses_are_never_stored(self) -> None:
         response = self.client.get("/no-such-page-here")
@@ -308,6 +309,46 @@ class AnonymousPageCacheTests(TestCase):
         after = self.client.get("/sponsors")
         self.assertEqual(after.headers.get("X-Page-Cache"), "HIT")
 
+    def test_deploy_boot_bookkeeping_writes_do_not_invalidate_anonymous_page_cache(self) -> None:
+        # A deploy that applies a migration or ships a mail template change
+        # writes these rows at boot; before intake a76a3764 each one orphaned
+        # every stored page right after the boot warm-up had filled them.
+        from django.db import connection
+        from django.db.migrations.recorder import MigrationRecorder
+
+        from core.models import MailTemplatePublication
+
+        self._miss_then_hit("/sponsors")
+        generation_before = cache_generation()
+        with self.captureOnCommitCallbacks(execute=True):
+            MigrationRecorder(connection).record_applied("core", "9999_page_cache_probe")
+            MailTemplatePublication.objects.update_or_create(
+                key="page-cache-probe", defaults={"version": 7}
+            )
+        self.assertEqual(cache_generation(), generation_before)
+        after = self.client.get("/sponsors")
+        self.assertEqual(after.headers.get("X-Page-Cache"), "HIT")
+
+    def test_stored_page_body_is_compressed_and_older_raw_entries_still_serve(self) -> None:
+        from core import page_cache
+
+        first, _ = self._miss_then_hit("/sponsors")
+        backend = page_cache._backend()
+        key = page_cache.lookup_key(first.wsgi_request)
+        entry = backend.get(key)
+        self.assertNotIn("body", entry)
+        self.assertLess(len(entry["body_z"]), len(first.content))
+        hit = self.client.get("/sponsors")
+        self.assertEqual(hit.headers.get("X-Page-Cache"), "HIT")
+        self.assertEqual(hit.content, first.content)
+        # An entry a previous release stored uncompressed keeps serving.
+        raw = dict(entry)
+        raw["body"] = page_cache.zlib.decompress(raw.pop("body_z"))
+        backend.set(key, raw, 600)
+        older = self.client.get("/sponsors")
+        self.assertEqual(older.headers.get("X-Page-Cache"), "HIT")
+        self.assertEqual(older.content, first.content)
+
     def test_every_cache_exclusion_label_names_a_real_app_or_model(self) -> None:
         # A label that matches nothing is silently ignored and lets write
         # churn back in (7 Dec 2026: "community_base.jobintent" instead of
@@ -395,7 +436,7 @@ class AnonymousPageCacheTests(TestCase):
                     _handle_model_write(sender=asset)
                 _handle_model_write(sender=run)
             self.assertEqual(invalidate.call_count, 1)
-            invalidate.assert_called_once_with(reason="courses.sharedlesson")
+            invalidate.assert_called_once_with(reason="courses.sharedlesson", family="courses")
             # The run row alone is bookkeeping and never invalidates.
             with self.captureOnCommitCallbacks(execute=True):
                 _handle_model_write(sender=run)
@@ -459,6 +500,38 @@ class AnonymousPageCacheTests(TestCase):
                 with mock.patch.object(page_cache.time, "time", return_value=later):
                     self.assertEqual(self.client.get(path).headers.get("X-Page-Cache"), "HIT")
 
+    def test_person_page_without_an_upcoming_event_ignores_count_only_writes(self) -> None:
+        # Intake a76a3764: every registration re-rendered every person page
+        # older than five minutes, so warmed person pages rarely hit.
+        from unittest import mock
+
+        from django.apps import apps
+
+        from content.person_content import person_view
+        from core import page_cache
+
+        def has_upcoming(record: dict[str, Any]) -> bool:
+            profile = person_view(record)
+            return any(item.state_label for group in profile.groups for item in group.items)
+
+        people = catalogue.people()
+        past_only = next(record for record in people if not has_upcoming(record))
+        upcoming = next((record for record in people if has_upcoming(record)), None)
+        expected = {str(past_only["public_path"]): True}
+        if upcoming is not None:
+            expected[str(upcoming["public_path"])] = False
+        for path, count_free in expected.items():
+            with self.subTest(page=path):
+                self._miss_then_hit(path)
+                with self.captureOnCommitCallbacks(execute=True):
+                    page_cache._handle_model_write(
+                        sender=apps.get_model("events.eventregistration")
+                    )
+                later = page_cache.time.time() + page_cache.COUNT_FRESHNESS_SECONDS + 1
+                with mock.patch.object(page_cache.time, "time", return_value=later):
+                    hit = self.client.get(path).headers.get("X-Page-Cache") == "HIT"
+                self.assertEqual(hit, count_free)
+
     def test_learner_answers_and_operational_records_do_not_invalidate(self) -> None:
         from django.apps import apps
 
@@ -514,20 +587,61 @@ class AnonymousPageCacheTests(TestCase):
 
         self.assertEqual(set(COUNT_FREE_VIEWS) - set(CACHEABLE_VIEWS), set())
 
-    def test_a_new_release_never_serves_the_previous_release_pages(self) -> None:
-        # A deploy writes nothing to the database, so the generation never
-        # bumps; the release identity in the key is what keeps the new code
-        # from serving templates rendered by the old one.  Pages with live
-        # registration state (here /events) keep that key.
+    def test_a_release_keeps_every_page_unless_its_render_inputs_change(self) -> None:
+        # Intake 949f18e6: pages with live registration state (here /events)
+        # are keyed by the render fingerprint too, not the release; a release
+        # that changes templates or the static manifest (the fingerprint)
+        # misses, so an older page never names an asset that no longer exists.
+        from unittest import mock
+
+        from core import render_fingerprint
         from core.page_cache import RELEASE_STABLE_VIEWS
 
         self.assertNotIn("content.public_views.events", RELEASE_STABLE_VIEWS)
-        with override_settings(SOURCE_SHA="a" * 40):
-            self._miss_then_hit("/events")
-        with override_settings(SOURCE_SHA="b" * 40):
+        with mock.patch.object(render_fingerprint, "render_fingerprint", return_value="f1"):
+            with override_settings(SOURCE_SHA="a" * 40):
+                self._miss_then_hit("/events")
+            with override_settings(SOURCE_SHA="b" * 40):
+                kept = self.client.get("/events")
+            self.assertEqual(kept.headers.get("X-Page-Cache"), "HIT")
+        with mock.patch.object(render_fingerprint, "render_fingerprint", return_value="f2"):
+            with override_settings(SOURCE_SHA="b" * 40):
+                fresh = self.client.get("/events")
+        self.assertEqual(fresh.status_code, 200)
+        self.assertNotIn("X-Page-Cache", fresh.headers)
+
+    def test_a_key_version_bump_misses(self) -> None:
+        from unittest import mock
+
+        self._miss_then_hit("/events")
+        with mock.patch("core.page_cache.PAGE_CACHE_KEY_VERSION", 99):
+            fresh = self.client.get("/events")
+        self.assertNotIn("X-Page-Cache", fresh.headers)
+
+    def test_an_entry_that_does_not_unpickle_is_a_miss_not_a_5xx(self) -> None:
+        import base64
+
+        from django.db import connection
+
+        from core.page_cache import PAGE_CACHE_TABLE
+
+        self._miss_then_hit("/events")
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f"UPDATE {PAGE_CACHE_TABLE} SET value = %s "
+                "WHERE cache_key LIKE %s AND cache_key NOT LIKE %s",
+                [
+                    base64.b64encode(b"\x80\x05garbage").decode(),
+                    "%anon-page:v%/events:%",
+                    "%zzz-%",
+                ],
+            )
+            self.assertGreater(cursor.rowcount, 0)
+        with self.assertLogs("core.page_cache", level="WARNING"):
             fresh = self.client.get("/events")
         self.assertEqual(fresh.status_code, 200)
         self.assertNotIn("X-Page-Cache", fresh.headers)
+        self.assertEqual(self.client.get("/events").headers.get("X-Page-Cache"), "HIT")
 
     def test_content_only_pages_survive_a_release_with_the_same_render_inputs(self) -> None:
         # Intake a76a3764: a release that changes no template, tag, setting or
@@ -683,29 +797,127 @@ class SessionCookieVisitorTests(TestCase):
         # Session row, the event row for the other-event check, cache reads.
         self.assertLessEqual(len(captured), 4, [q["sql"][:80] for q in captured])
 
-    def test_pending_registration_for_this_event_still_sees_its_own_state(self) -> None:
+    def _card(self, client: Any, **query: str) -> Any:
+        return client.get(f"/events/{self.event.public_id}/registration-card", query)
+
+    def test_pending_registration_for_this_event_gets_the_shared_page_and_its_own_card(
+        self,
+    ) -> None:
+        """Intake 7e1c92f6: the page is shared, the card is the browser's own."""
+
         anonymous = self._anonymous_page()
         self.assertNotIn(b"pending-visitor@example.invalid", anonymous)
+        self.assertIn(b"data-registration-card-url=", anonymous)
         visitor = self._visitor(**self._remembered(self.registration))
-        response = visitor.get(self.path)
-        self.assertEqual(response.status_code, 200)
-        self.assertNotIn("X-Page-Cache", response.headers)
-        self.assertContains(response, "pending-visitor@example.invalid")
+        with CaptureQueriesContext(connection) as captured:
+            response = visitor.get(self.path)
+        self.assertEqual(response.headers.get("X-Page-Cache"), "HIT")
+        self.assertEqual(response.content, anonymous)
         self.assertIn("no-store", response.headers.get("Cache-Control", ""))
-        # Their render never replaced the shared entry.
-        again = self.client.get(self.path)
-        self.assertEqual(again.headers.get("X-Page-Cache"), "HIT")
-        self.assertEqual(again.content, anonymous)
+        # Session row, the shared entry; no registration or event read.
+        self.assertLessEqual(len(captured), 4, [q["sql"][:80] for q in captured])
+        card = self._card(visitor)
+        self.assertEqual(card.status_code, 200)
+        self.assertContains(card, "pending-visitor@example.invalid")
+        self.assertContains(card, "One last step")
+        self.assertEqual(card.headers["Cache-Control"], "private, no-store, max-age=0")
+        resent = self._card(visitor, registered="resent")
+        self.assertContains(resent, "We sent it again.")
 
-    def test_pending_visitor_render_is_never_stored_for_anyone_else(self) -> None:
+    def test_pending_visitor_miss_stores_only_the_anonymous_page(self) -> None:
         visitor = self._visitor(**self._remembered(self.registration))
         own = visitor.get(self.path)
-        self.assertContains(own, "pending-visitor@example.invalid")
+        self.assertEqual(own.status_code, 200)
+        self.assertNotContains(own, "pending-visitor@example.invalid")
         stranger = self.client.get(self.path)
-        self.assertNotIn("X-Page-Cache", stranger.headers)
+        self.assertEqual(stranger.headers.get("X-Page-Cache"), "HIT")
+        self.assertEqual(stranger.content, own.content)
         self.assertNotContains(stranger, "pending-visitor@example.invalid")
+        self.assertNotContains(self._card(self.client), "pending-visitor@example.invalid")
         neutral = self._visitor(**{"course-context:de-zoomcamp": "2027"})
-        self.assertNotContains(neutral.get(self.path), "pending-visitor@example.invalid")
+        self.assertNotContains(self._card(neutral), "pending-visitor@example.invalid")
+
+    def test_card_states_for_registered_unregistered_and_anonymous_visitors(self) -> None:
+        from community_base.events.models import EventRegistration
+        from django.utils import timezone
+
+        anonymous = self._card(self.client)
+        self.assertEqual(anonymous.status_code, 200)
+        self.assertContains(anonymous, "Register to join the event")
+        self.assertContains(anonymous, "Log in to register")
+        self.assertNotContains(anonymous, "You&#x27;re registered")
+        self.assertNotContains(anonymous, "@example.invalid")
+
+        # Registered by email, link followed: confirmed, with the one-click
+        # account offer this browser earned by following it.
+        self.registration.status = EventRegistration.Status.CONFIRMED
+        self.registration.save(update_fields=["status"])
+        confirmed = self._visitor(
+            **self._remembered(self.registration),
+            event_quick_account={
+                "email": self.registration.normalized_email,
+                "event": str(self.event.pk),
+                "registration": str(self.registration.pk),
+                "at": timezone.now().isoformat(),
+            },
+        )
+        card = self._card(confirmed)
+        self.assertContains(card, "registered for this event.")
+        self.assertContains(card, "Create my free account")
+        self.assertContains(card, "pending-visitor@example.invalid")
+        self.assertNotContains(card, "One last step")
+
+        member = get_user_model().objects.create_user(
+            username="card-member", email="card-member@example.invalid", first_name="Card"
+        )
+        member_client = self.client_class()
+        member_client.force_login(member)
+        unregistered = self._card(member_client)
+        self.assertContains(unregistered, "Welcome, Card!")
+        self.assertContains(unregistered, "card-member@example.invalid")
+        self.assertContains(unregistered, "event-register-one-click")
+        EventRegistration.objects.create(
+            event=self.event,
+            user=member,
+            original_email=member.email,
+            normalized_email=member.email,
+            status=EventRegistration.Status.CONFIRMED,
+        )
+        registered = self._card(member_client)
+        self.assertContains(registered, "registered for this event.")
+        self.assertNotContains(registered, "event-register-one-click")
+        # The member's own page still renders the card inline.
+        page = member_client.get(self.path)
+        self.assertNotIn("X-Page-Cache", page.headers)
+        self.assertContains(page, "registered for this event.")
+        self.assertNotContains(page, "data-registration-card-url")
+
+    def test_card_for_a_past_event_is_empty_and_never_cached(self) -> None:
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        self.event.start_datetime = timezone.now() - timedelta(days=3)
+        self.event.status = "completed"
+        self.event.save(update_fields=["start_datetime", "status"])
+        _drop_process_caches()
+        response = self._card(self.client)
+        self.assertIn(response.status_code, {200, 204})
+        self.assertIn("no-store", response.headers["Cache-Control"])
+        self.assertEqual(
+            self.client.post(f"/events/{self.event.public_id}/registration-card").status_code, 405
+        )
+
+    def test_registration_marker_cookie_alone_shares_the_anonymous_page(self) -> None:
+        anonymous = self._anonymous_page()
+        marked = self.client_class()
+        marked.cookies["dtc_event_reg"] = "1"
+        response = marked.get(self.path)
+        self.assertEqual(response.headers.get("X-Page-Cache"), "HIT")
+        self.assertEqual(response.content, anonymous)
+        # A browser whose session no longer remembers a registration stops asking.
+        card = self._card(marked)
+        self.assertEqual(card.cookies["dtc_event_reg"].value, "")
 
     def test_unreviewed_session_keys_keep_the_full_render(self) -> None:
         self._anonymous_page()
@@ -782,3 +994,187 @@ class SessionCookieVisitorTests(TestCase):
     def _miss_then_hit_anonymous(self, path: str) -> None:
         self.client.get(path)
         self.assertEqual(self.client.get(path).headers.get("X-Page-Cache"), "HIT", path)
+
+
+@override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
+class ContentFamilyInvalidationTests(TestCase):
+    """Event and course writes orphan only the pages that read them (intake ba090043).
+
+    On 9 Dec 2026 every non-private write replaced one global generation, so
+    an event edit or an address confirmation re-rendered every podcast
+    transcript and event page.  A write now bumps only its family's token
+    when it has one, and a page checks the global token plus the tokens of
+    the families it reads.
+    """
+
+    def setUp(self) -> None:
+        super().setUp()
+        _drop_process_caches()
+        reset_page_cache_state()
+        from events.queries import published_event_records
+
+        transcripts = [
+            record
+            for record in catalogue.podcasts()
+            if record.get("has_transcript") or record.get("transcript")
+        ]
+        self.assertTrue(transcripts, "fixture catalogue needs a podcast with a transcript")
+        self.transcript_path = f"{transcripts[0]['public_path']}/transcript"
+        events = published_event_records()
+        self.assertTrue(events, "fixture needs a published event")
+        self.event_path = str(events[0]["public_path"])
+
+    def tearDown(self) -> None:
+        reset_page_cache_state()
+        super().tearDown()
+
+    def _store(self, *paths: str) -> None:
+        for path in paths:
+            self.client.get(path)
+            hit = self.client.get(path)
+            self.assertEqual(hit.headers.get("X-Page-Cache"), "HIT", path)
+
+    def _commit_write(self, label: str) -> None:
+        from django.apps import apps
+
+        from core.page_cache import _handle_model_write
+
+        with self.captureOnCommitCallbacks(execute=True):
+            _handle_model_write(sender=apps.get_model(label))
+
+    def _is_hit(self, path: str) -> bool:
+        return self.client.get(path).headers.get("X-Page-Cache") == "HIT"
+
+    def test_event_write_invalidates_event_pages_but_not_transcripts(self) -> None:
+        self._store(self.transcript_path, self.event_path, "/events")
+        self._commit_write("events.event")
+        self.assertTrue(self._is_hit(self.transcript_path))
+        self.assertFalse(self._is_hit(self.event_path))
+        self.assertFalse(self._is_hit("/events"))
+
+    def test_course_material_write_leaves_transcript_and_event_pages(self) -> None:
+        self._store(self.transcript_path, self.event_path, "/courses")
+        for label in ("courses.homework", "courses.sharedlesson", "cb_curriculum.unit"):
+            self._commit_write(label)
+        self.assertTrue(self._is_hit(self.transcript_path))
+        self.assertTrue(self._is_hit(self.event_path))
+        # The course list reads every family, so it still re-renders.
+        self.assertFalse(self._is_hit("/courses"))
+
+    def test_books_people_and_wiki_pages_survive_writes_of_families_they_do_not_read(
+        self,
+    ) -> None:
+        # Intake a76a3764: unlisted, they were orphaned by every course
+        # project or curriculum write and an anonymous visit rarely hit.
+        key_pages = dict(_key_pages())
+        book, person, wiki = key_pages["book"], key_pages["person"], key_pages["wiki_page"]
+        self._store(book, person, wiki, "/wiki")
+        for label in ("courses.project", "courses.sharedcurriculum"):
+            self._commit_write(label)
+        for path in (book, person, wiki, "/wiki"):
+            self.assertTrue(self._is_hit(path), path)
+        # Person and wiki pages credit event speakers, so an event edit re-renders them.
+        self._commit_write("events.event")
+        self.assertTrue(self._is_hit(book))
+        self.assertTrue(self._is_hit("/wiki"))
+        self.assertFalse(self._is_hit(person))
+        self.assertFalse(self._is_hit(wiki))
+
+    def test_cohort_write_invalidates_event_pages_that_show_cohort_chips(self) -> None:
+        self._store(self.transcript_path, self.event_path)
+        self._commit_write("courses.cohort")
+        self.assertTrue(self._is_hit(self.transcript_path))
+        self.assertFalse(self._is_hit(self.event_path))
+
+    def test_global_write_still_invalidates_every_page(self) -> None:
+        self._store(self.transcript_path, self.event_path)
+        for label in ("content.synceddocument", "core.operationalsetting"):
+            with self.subTest(model=label):
+                self._commit_write(label)
+                self.assertFalse(self._is_hit(self.transcript_path))
+                self.assertFalse(self._is_hit(self.event_path))
+                self._store(self.transcript_path, self.event_path)
+
+    def test_email_verification_writes_invalidate_nothing(self) -> None:
+        self._store(self.transcript_path, self.event_path, "/courses")
+        generation = cache_generation()
+        self._commit_write("courses.emailverification")
+        self.assertEqual(cache_generation(), generation)
+        self.assertTrue(self._is_hit(self.transcript_path))
+        self.assertTrue(self._is_hit(self.event_path))
+        self.assertTrue(self._is_hit("/courses"))
+
+    def test_combined_generation_moves_on_a_family_write(self) -> None:
+        # core.shared_public_cache keys signed-in public values on it and is
+        # not scoped, so a family bump must still orphan those values.
+        generation = cache_generation()
+        self._commit_write("courses.homework")
+        self.assertNotEqual(cache_generation(), generation)
+
+    def test_family_labels_name_real_apps_and_models(self) -> None:
+        from django.apps import apps
+
+        from core.page_cache import (
+            _FAMILY_BY_APP,
+            _FAMILY_BY_MODEL,
+            CACHEABLE_VIEWS,
+            FAMILIES,
+            VIEW_FAMILIES,
+        )
+
+        app_labels = {config.label for config in apps.get_app_configs()}
+        model_labels = {model._meta.label_lower for model in apps.get_models()}
+        self.assertEqual(set(_FAMILY_BY_APP) - app_labels, set())
+        self.assertEqual(set(_FAMILY_BY_MODEL) - model_labels, set())
+        self.assertEqual(set(VIEW_FAMILIES) - set(CACHEABLE_VIEWS), set())
+        for family in (*_FAMILY_BY_APP.values(), *_FAMILY_BY_MODEL.values()):
+            self.assertIn(family, FAMILIES)
+        for families in VIEW_FAMILIES.values():
+            self.assertEqual(set(families) - set(FAMILIES), set())
+
+    def test_scoped_views_read_no_table_of_a_family_they_do_not_declare(self) -> None:
+        """A cold render's SQL proves the view's declared families are complete.
+
+        Every table a scoped view reads must belong to a model that is
+        private, global, or of a family the view lists in ``VIEW_FAMILIES``;
+        otherwise a write to that table would leave the page stale.
+        """
+
+        import re
+
+        from django.apps import apps
+        from django.core.cache import caches
+
+        from core.page_cache import _write_family, _write_kind, view_families
+        from test_support.cache_clearing import clear_all_read_caches
+
+        family_by_table: dict[str, str] = {}
+        for model in apps.get_models(include_auto_created=True):
+            family = _write_family(model)
+            if family is not None and _write_kind(model) != "private":
+                family_by_table[model._meta.db_table] = family
+        key_pages = dict(_key_pages())
+        pages = {
+            "content.public_views.podcast_transcript": self.transcript_path,
+            "content.public_views.event_detail": self.event_path,
+            "content.public_views.events": "/events",
+            "content.public_views.events_past": "/events/past",
+            "content.public_views.book_detail": key_pages["book"],
+            "content.public_views.person_detail": key_pages["person"],
+            "content.public_views.wiki_detail": key_pages["wiki_page"],
+            "content.public_views.wiki_hub": "/wiki",
+        }
+        for view_path, path in pages.items():
+            with self.subTest(view=view_path):
+                _drop_process_caches()
+                clear_all_read_caches()
+                caches["default"].clear()
+                reset_page_cache_state()
+                with CaptureQueriesContext(connection) as captured:
+                    response = self.client.get(path)
+                self.assertEqual(response.status_code, 200, path)
+                tables: set[str] = set()
+                for query in captured.captured_queries:
+                    tables.update(re.findall(r'(?:FROM|JOIN)\s+"([a-z0-9_]+)"', query["sql"]))
+                read_families = {family_by_table[t] for t in tables if t in family_by_table}
+                self.assertLessEqual(read_families, set(view_families(view_path)), tables)

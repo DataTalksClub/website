@@ -58,19 +58,31 @@ def course_interest_subscribe(request: HttpRequest, slug: str) -> HttpResponse:
     return _private(render(request, "account/course_interest_sent.html", {"download": download}))
 
 
+def _download_url(outcome) -> str:
+    """The file, now that the click proved the address (intake 223bd9d8)."""
+
+    if outcome.state not in {"confirmed", "opted_out"} or not outcome.address:
+        return ""
+    from accounts.services import downloads_catalog
+
+    return downloads_catalog.file_url_for_proven_email(outcome.download_slug, outcome.address)
+
+
 @require_http_methods(["GET", "HEAD", "POST"])
 def course_interest_confirm(request: HttpRequest) -> HttpResponse:
     token = request.POST.get("token") if request.method == "POST" else request.GET.get("token")
     if request.method != "POST":
         row = course_interest.pending_row(token)
         title = course_interest.course_title_of(row) if row is not None else ""
-        context = {"state": "ask" if title else "invalid", "course_title": title, "token": token}
+        # A download without a course has no title to show, and is still valid.
+        valid = row is not None and bool(title or not row.course_slug)
+        context = {"state": "ask" if valid else "invalid", "course_title": title, "token": token}
         return _private(
             render(
                 request,
                 "account/course_interest_confirm.html",
                 context,
-                status=200 if title else 400,
+                status=200 if valid else 400,
             )
         )
     outcome = course_interest.confirm(token)
@@ -80,5 +92,6 @@ def course_interest_confirm(request: HttpRequest) -> HttpResponse:
         "course_title": outcome.course_title,
         "course_slug": outcome.course_slug,
         "token": token if outcome.state == "failed" else "",
+        "download_url": _download_url(outcome),
     }
     return _private(render(request, "account/course_interest_confirm.html", context, status=status))

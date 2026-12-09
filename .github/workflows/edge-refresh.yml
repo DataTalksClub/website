@@ -12,8 +12,9 @@ name: Refresh Website Edge
 # the release changes templates, static asset inputs, the lock, settings or the
 # image build; a content sync refreshes only the URL families its changed files
 # render.  An empty plan creates no invalidation.  After an invalidation the
-# sitemap warm (sitemap-warm.yml) fetches every sitemap URL again, so the long
-# tail a crawler walks is an edge hit rather than a cold miss (intake a76a3764).
+# sitemap warm (sitemap-warm.yml) fetches the sitemap URLs the invalidated
+# paths cover, so the pages it dropped are an edge hit rather than a cold miss
+# (intakes a76a3764, 949f18e6); the full sitemap stays with its twice-daily run.
 #
 # Credentials are short-lived GitHub OIDC only: the role named by
 # `vars.WEBSITE_EDGE_PURGE_ROLE_ARN` (aws-infra main/edge-live) may only create
@@ -78,6 +79,7 @@ jobs:
     timeout-minutes: 25
     outputs:
       invalidated: ${{ steps.invalidation.outputs.invalidated }}
+      paths: ${{ steps.plan.outputs.paths }}
     env:
       ROLE_ARN: ${{ vars.WEBSITE_EDGE_PURGE_ROLE_ARN }}
       DISTRIBUTION_ID: ${{ vars.WEBSITE_EDGE_DISTRIBUTION_ID || 'E1VNMGFFIXBOXX' }}
@@ -206,3 +208,5 @@ jobs:
     uses: ./.github/workflows/sitemap-warm.yml
     with:
       reason: ${{ inputs.reason }}
+      # Only the pages this invalidation dropped are cold (intake 949f18e6).
+      paths: ${{ needs.invalidate.outputs.paths }}

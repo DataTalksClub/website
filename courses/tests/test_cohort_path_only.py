@@ -1,32 +1,28 @@
-"""The cohort-param pilot: a path-only family never carries ``?cohort=``.
+"""A cohort lives only in the URL path; a ``?cohort=`` query is ignored.
 
-See courses/services/cohort_url_policy.py.  The pilot family here is the
-shared test world's ``llm-zoomcamp``, switched on per test class through
-``COHORT_PATH_ONLY_COURSES``; other families keep the query (the existing
-shared-route tests cover them unchanged).
+One behavior for every course (courses/services/course_context.py): the
+delivery context comes from enrollment and the session, cohort sub-pages are
+self-canonical, and a closed shared-curriculum cohort is a legacy workspace
+(``Cohort.legacy_workspace``).  Cohorts of other curriculum formats keep
+their pages as they were.
 """
 
 from __future__ import annotations
 
 from django.contrib.auth import get_user_model
 from django.template import Context, Template
-from django.test import override_settings
 from django.urls import reverse
 
-from courses.course_page_content import FamilySyllabusRow, family_course_sections
+from courses.course_page_content import ProgramUnit, family_course_sections
 from courses.models import Enrollment, Question
 from courses.models.homework import QuestionTypes
 from courses.services.course_context import (
     COHORT_SESSION_KEY_PREFIX,
-    context_query,
     resolve_delivery_context,
 )
 from courses.tests.test_shared_course_routes import SharedWorldTestCase
 
-PILOT = override_settings(COHORT_PATH_ONLY_COURSES=frozenset({"llm-zoomcamp"}))
 
-
-@PILOT
 class PathOnlyWorld(SharedWorldTestCase):
     def setUp(self) -> None:
         super().setUp()
@@ -79,9 +75,6 @@ class PathOnlyWorld(SharedWorldTestCase):
 
 
 class PrecedenceTests(PathOnlyWorld):
-    def test_context_query_is_empty_for_the_pilot_family(self) -> None:
-        self.assertEqual(context_query(self.cohort_2026), "")
-
     def test_sole_enrollment_beats_the_session_cohort(self) -> None:
         user = self.user("solo", self.cohort_2026)
         context = self.resolve(user, remembered=self.cohort_self_paced.identifier)
@@ -107,7 +100,7 @@ class PrecedenceTests(PathOnlyWorld):
     def test_anonymous_reader_stays_cache_eligible(self) -> None:
         context = self.resolve()
 
-        self.assertEqual(context.source, "chooser")
+        self.assertEqual(context.source, "none")
         self.assertFalse(context.varies_response)
 
     def test_cohort_path_visit_sets_the_session_cohort(self) -> None:
@@ -126,38 +119,48 @@ class PrecedenceTests(PathOnlyWorld):
 
         self.assertEqual(self.client.session[self.session_key], self.cohort_2026.identifier)
 
+    def test_single_enrollment_cohort_path_visit_leaves_the_session_alone(self) -> None:
+        self.client.force_login(self.user("single-visitor", self.cohort_2026))
+
+        self.client.get(self.homework_url())
+
+        self.assertNotIn(self.session_key, self.client.session)
+
     def test_anonymous_cohort_path_visit_sets_no_session(self) -> None:
         self.client.get(self.homework_url())
 
         self.assertNotIn(self.session_key, self.client.session)
 
 
-class CohortQueryRedirectTests(PathOnlyWorld):
-    def test_module_query_redirects_to_the_clean_path_and_remembers(self) -> None:
+class CohortQueryIgnoredTests(PathOnlyWorld):
+    def test_module_query_renders_the_clean_page_and_remembers_nothing(self) -> None:
         response = self.client.get(self.module_url(), {"cohort": "2026"})
 
-        self.assertEqual(response.status_code, 302)
-        self.assertEqual(response["Location"], self.module_url())
-        self.assertEqual(self.client.session[self.session_key], "2026")
-
-    def test_lesson_query_redirect_keeps_other_parameters(self) -> None:
-        response = self.client.get(self.lesson_url(), {"cohort": "2026", "utm_source": "mail"})
-
-        self.assertEqual(response.status_code, 302)
-        self.assertEqual(response["Location"], f"{self.lesson_url()}?utm_source=mail")
-
-    def test_unknown_cohort_query_still_redirects_without_remembering(self) -> None:
-        response = self.client.get(self.module_url(), {"cohort": "1999"})
-
-        self.assertEqual(response.status_code, 302)
-        self.assertEqual(response["Location"], self.module_url())
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(
+            response, f'<link rel="canonical" href="https://datatalks.club{self.module_url()}">'
+        )
         self.assertNotIn(self.session_key, self.client.session)
+        self.assertNotIn("cohort=", response.content.decode())
 
-    def test_other_families_keep_the_query(self) -> None:
-        with override_settings(COHORT_PATH_ONLY_COURSES=frozenset()):
-            response = self.client.get(self.module_url(), {"cohort": "2026"})
+    def test_lesson_query_renders_the_clean_page(self) -> None:
+        response = self.client.get(self.lesson_url(), {"cohort": "1999"})
 
         self.assertEqual(response.status_code, 200)
+        self.assertContains(
+            response, f'<link rel="canonical" href="https://datatalks.club{self.lesson_url()}">'
+        )
+
+    def test_query_never_overrides_the_learner_context(self) -> None:
+        user = self.user("solo-query", self.cohort_2026)
+        request = self.client.get(
+            self.module_url(), {"cohort": self.cohort_self_paced.identifier}
+        ).wsgi_request
+        request.user = user
+
+        context = resolve_delivery_context(request, self.course)
+
+        self.assertEqual(context.cohort, self.cohort_2026)
 
 
 class NoCohortQueryInPagesTests(PathOnlyWorld):
@@ -174,6 +177,17 @@ class NoCohortQueryInPagesTests(PathOnlyWorld):
         self.client.force_login(self.user("learner", self.cohort_2026))
         for url in (self.module_url(), self.lesson_url(), self.cohort_url(), self.homework_url()):
             self.assert_no_cohort_query(url)
+
+    def test_multi_enrolled_lesson_and_neighbours_carry_no_cohort_query(self) -> None:
+        self.client.force_login(self.user("neighbours", self.cohort_2026, self.cohort_self_paced))
+        self.client.get(self.cohort_url())
+
+        response = self.client.get(self.lesson_url())
+
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn("cohort=", response.content.decode())
+        for key in ("previous_lesson_url", "next_lesson_url", "module_url"):
+            self.assertNotIn("cohort=", response.context[key])
 
     def test_homework_page_is_self_canonical(self) -> None:
         response = self.client.get(self.homework_url())
@@ -222,12 +236,13 @@ class ViewingAsTests(PathOnlyWorld):
 
 
 class LegacyWorkspaceTests(PathOnlyWorld):
-    def test_open_cohort_homework_uses_the_stepper_and_the_rail(self) -> None:
+    def test_open_cohort_homework_is_the_one_page_form(self) -> None:
         self.client.force_login(self.user("current", self.cohort_2026))
 
         response = self.client.get(self.homework_url())
 
-        self.assertTemplateUsed(response, "homework/steps.html")
+        self.assertTemplateNotUsed(response, "homework/steps.html")
+        self.assertTemplateUsed(response, "homework/homework.html")
 
     def test_closed_cohort_homework_is_the_classic_form_without_the_rail(self) -> None:
         self.cohort_2026.finished = True
@@ -242,6 +257,16 @@ class LegacyWorkspaceTests(PathOnlyWorld):
         self.assertNotContains(response, 'data-testid="course-rail"')
         self.assertContains(response, "Lessons: current edition")
         self.assertContains(response, f'href="{self.module_url()}"')
+
+    def test_closed_cohort_of_another_format_keeps_its_pages(self) -> None:
+        self.cohort_2026.finished = True
+        self.cohort_2026.curriculum_format = "legacy"
+        self.cohort_2026.save()
+        self.client.force_login(self.user("legacy-format", self.cohort_2026))
+
+        response = self.client.get(self.homework_url())
+
+        self.assertTemplateUsed(response, "homework/homework.html")
 
     def test_closed_cohort_step_url_lands_on_the_homework_page(self) -> None:
         self.cohort_2026.finished = True
@@ -270,20 +295,20 @@ class SitemapAndFamilyTests(PathOnlyWorld):
             body,
         )
 
-    def test_family_program_links_every_module_when_asked(self) -> None:
-        rows = (
-            FamilySyllabusRow(index="01", title="Intro", url="/courses/x/01-intro"),
-            FamilySyllabusRow(index="02", title="Regression", url="/courses/x/02-regression"),
+    def test_family_program_links_every_module(self) -> None:
+        # The merged "Program and schedule" list links every module to its
+        # cohort-free public page, for every family.
+        built = family_course_sections(
+            modules=(
+                ProgramUnit("Intro", url="/courses/x/01-intro"),
+                ProgramUnit("Regression", url="/courses/x/02-regression"),
+            )
         )
-        linked = family_course_sections(syllabus_rows=rows, link_program=True)
-        plain = family_course_sections(syllabus_rows=rows)
         template = Template(
             '{% include "courses/_course_sections.html" with marketing=marketing %}'
         )
 
-        linked_html = template.render(Context({"marketing": linked}))
-        plain_html = template.render(Context({"marketing": plain}))
+        html = template.render(Context({"marketing": built}))
 
-        self.assertIn('<a href="/courses/x/01-intro">Intro</a>', linked_html)
-        self.assertIn('<a href="/courses/x/02-regression">Regression</a>', linked_html)
-        self.assertNotIn("/courses/x/02-regression", plain_html)
+        self.assertIn('<a href="/courses/x/01-intro">Intro</a>', html)
+        self.assertIn('<a href="/courses/x/02-regression">Regression</a>', html)

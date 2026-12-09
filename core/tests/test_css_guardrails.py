@@ -69,9 +69,9 @@ DUPLICATE_BLOCKS: dict[str, int] = {
     "accounts/templates/account/_auth_card_styles.html": 1,
     "accounts/templates/account/_entrance_styles.html": 3,
     "content/faq_assets/css/main.css": 1,
-    "core/static/core/css/course-family.css": 7,
+    "core/static/core/css/course-family.css": 6,
     "core/static/core/css/course-registration.css": 6,
-    "core/static/core/css/design-system.css": 36,
+    "core/static/core/css/design-system.css": 37,
     "core/static/core/css/event-art.css": 1,
     "core/static/core/css/graph.css": 2,
     "core/static/core/css/podcast-player.css": 4,
@@ -105,16 +105,15 @@ DUPLICATE_BLOCKS: dict[str, int] = {
     "courses/templates/projects/_base.html": 10,
     "event_qna/static/events/qna/qna.css": 2,
     "surveys/templates/surveys/take.html": 2,
-    "templates/core/_checklist_styles.html": 5,
     "templates/core/home.html": 5,
-    "templates/core/member_home.html": 8,
+    "templates/core/member_home.html": 4,
     "templates/core/newsletter.html": 3,
     "templates/core/sponsors.html": 2,
     "templates/core/tour.html": 3,
     "templates/public/article_detail.html": 6,
     "templates/public/book_detail.html": 3,
     "templates/public/collection_hub.html": 1,
-    "templates/public/event_detail.html": 6,
+    "templates/public/event_detail.html": 5,
     "templates/public/events.html": 2,
     "templates/public/person_detail.html": 1,
     "templates/public/podcast_detail.html": 3,
@@ -136,18 +135,34 @@ DUPLICATE_BLOCKS: dict[str, int] = {
 BUNDLE_BUDGETS: dict[str, tuple[int, int]] = {
     # The course landing page's and registration section's rules, moved out of
     # the page <style> (intake 1c968197).
-    "course-family.css": (8100, 2100),
+    # The journey as stacked stage rows, the intro in two columns and space
+    # instead of dashed seams between chapters, the intro's facts card (owner,
+    # 2026-12-09).  The proof cards' repository line and topic tags (4f5593d5,
+    # human project titles: +114 B minified, ~+3 B gzipped).
+    "course-family.css": (8790, 2290),
     # The worksheet chapter and the optional Weekly signup's retry form.
     "course-download.css": (640, 320),
     "course-registration.css": (7200, 1800),
-    # The cohort "Invite friends" page (intake 8c371ed0).
-    "course-referrals.css": (1500, 600),
+    # The cohort "Invite friends" page (intake 8c371ed0); its redesign with the
+    # milestone track, grouped rewards and the separate invite leaderboard page
+    # (2026-12-09: +1229 B minified, +235 B gzipped).
+    "course-referrals.css": (2800, 860),
     # EventSeries chips on every event card (89f09cbb, 4c89a7b8, intake 4a32dad2);
     # public spacing audit 3eb2b389 fixes for tour, docs, gallery and wiki search
-    # (eb329919, intake 05b8f58d: +197 B minified, +12 B gzipped); the FAQ list
-    # folding again in two independent stacks (owner, 2026-12-09: +332 B
-    # minified, +54 B gzipped).
-    "design-system.css": (79_600, 15_250),
+    # (eb329919, intake 05b8f58d: +197 B minified, +12 B gzipped).
+    # The copy field and invite-link block, shared by the cohort page's first
+    # steps, the Invite friends page and a referral-gated event (owner,
+    # 2026-12-09: +857 B minified, +87 B gzipped).  The numbered steps' schedule
+    # variant, the course family's merged "Program and schedule" (+1.5 kB
+    # minified, +0.17 kB gzipped).  The sponsor block (.event-sponsors) moved
+    # out of the event page's <style> so course landings draw it too
+    # (2026-12-09: +544 B minified, +~40 B gzipped).
+    "design-system.css": (83_000, 15_750),
+    # Module homework page and anchored lesson questions (embedded homework).
+    "embedded-homework.css": (1820, 590),
+    # The downloads catalogue, resource and reply pages' rules, moved out of
+    # their page <style> blocks (intake 223bd9d8).
+    "downloads.css": (2170, 770),
     "event-art.css": (4800, 1050),
     # The event series page's rules, moved out of its page <style> (intake 4a32dad2).
     "event-series.css": (1300, 500),

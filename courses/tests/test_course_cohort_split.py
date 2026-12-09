@@ -174,7 +174,6 @@ class CanonicalCourseRouteTests(TestCase):
             "cohort_dashboard": "/courses/de-zoomcamp/2026/dashboard",
             "cohort_enrollment": "/courses/de-zoomcamp/2026/enrollment",
             "cohort_leaderboard": "/courses/de-zoomcamp/2026/leaderboard",
-            "cohort_projects": "/courses/de-zoomcamp/2026/projects",
             "cohort_homework": "/courses/de-zoomcamp/2026/homework/hw-01",
             "cohort_project": "/courses/de-zoomcamp/2026/project/project-01",
         }
@@ -188,7 +187,6 @@ class CanonicalCourseRouteTests(TestCase):
             "cohort_dashboard",
             "cohort_enrollment",
             "cohort_leaderboard",
-            "cohort_projects",
         ):
             with self.subTest(route=name):
                 self.assertEqual(reverse(name, kwargs=cohort_kwargs), expected[name])
@@ -218,19 +216,6 @@ class CanonicalCourseRouteTests(TestCase):
             family_response,
             '<link rel="canonical" href="https://datatalks.club/courses/de-zoomcamp">',
         )
-        # Signed-in learners see the canonical cohort link in Cohort editions.
-        from django.contrib.auth import get_user_model
-
-        user = get_user_model().objects.create_user(
-            username="canonical-cohort-viewer",
-            email="canonical-cohort-viewer@example.invalid",
-            password="test-password-123!",
-        )
-        self.client.force_login(user)
-        signed_in_family_response = self.client.get("/courses/de-zoomcamp")
-        self.assertEqual(signed_in_family_response.status_code, 200)
-        self.assertContains(signed_in_family_response, "/courses/de-zoomcamp/2026")
-        self.client.logout()
 
         cohort_response = self.client.get("/courses/de-zoomcamp/2026")
         self.assertEqual(cohort_response.status_code, 200)
@@ -281,13 +266,13 @@ class CanonicalCourseRouteTests(TestCase):
         facts = course_card[facts_start : course_card.index("</p>", facts_start)]
         self.assertEqual(
             [part.strip() for part in facts.split("<span>")[1:]],
-            ["Beginner</span>", "10 weeks</span>", "Live cohort or self-paced</span>"],
+            ["Beginner</span>", "10 weeks</span>", "Self-paced until the next cohort</span>"],
         )
         # The catalogue draws the courses once: no other band lists them again.
         self.assertEqual(content.count('class="course-link" href="/courses/de-zoomcamp"'), 1)
 
     def test_course_catalog_card_says_self_paced_when_the_newest_edition_is_self_paced(self):
-        # Between cohorts a live family still reads as running cohorts (above);
+        # Between cohorts a live family reads as self-paced until the next one (above);
         # only a family whose newest edition is the self-paced one -- MLOps
         # Zoomcamp today -- reads as self-paced, and "experienced" reads as
         # "Intermediate".
@@ -323,5 +308,5 @@ class CanonicalCourseRouteTests(TestCase):
         facts = content[facts_start : content.index("</p>", facts_start)]
         self.assertEqual(
             [part.strip() for part in facts.split("<span>")[1:]],
-            ["Live cohort</span>"],
+            ["Self-paced until the next cohort</span>"],
         )

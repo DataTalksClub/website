@@ -28,7 +28,6 @@ OPERATION_ROUTE_NAMES = {
     "cohort_enrollment",
     "cohort_update_enrollment_toggle",
     "cohort_dashboard",
-    "cohort_projects",
     "cohort_project",
     "cohort_project_list",
     "cohort_projects_eval",

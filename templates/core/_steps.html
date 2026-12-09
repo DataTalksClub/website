@@ -10,7 +10,50 @@
   whose items already carry title and body.  A real <ol>: the order is the
   content, and role="list" keeps that after the markers are removed.  The
   badge digit is decoration on top of the list's own numbering.
+
+  variant="schedule" draws a dated program (the course family's "Program
+  and schedule", courses.course_page_content.ProgramScheduleRow): a module
+  row's badge is its own number, a project's a green diamond, a milestone
+  and a homework no module carries have an empty badge; each row may carry
+  a "Next deadline" pill, its date (a chip on a phone, a date column from
+  36rem) and a project's per-attempt date chips.  It never goes abreast.
 {% endcomment %}
+{% if variant == "schedule" %}
+<div class="steps-frame">
+  <ol class="steps steps-schedule" role="list">
+    {% for step in steps %}
+      <li class="steps-item steps-{{ step.kind }}{% if step.is_next %} is-next{% endif %}{% if step.done %} is-past{% endif %}">
+        <span class="steps-badge" aria-hidden="true">{% if step.kind == "project" %}◆{% else %}{{ step.number }}{% endif %}</span>
+        <h{{ heading_level|default:3 }} class="steps-title">{% if step.url %}<a href="{{ step.url }}">{{ step.title }}</a>{% else %}{{ step.title }}{% endif %}</h{{ heading_level|default:3 }}>
+        {% if step.summary %}
+          <p class="steps-body">{{ step.summary }}</p>
+        {% endif %}
+        {% if step.is_next %}
+          <p class="steps-next"><span class="status-pill status-pill-live">Next deadline</span></p>
+        {% endif %}
+        {% for attempt in step.attempts %}
+          <p class="steps-attempt">
+            {% if attempt.title %}
+              {% if attempt.url %}<a class="steps-attempt-title" href="{{ attempt.url }}">{{ attempt.title }}</a>{% else %}<span class="steps-attempt-title">{{ attempt.title }}</span>{% endif %}
+            {% endif %}
+            {% for chip in attempt.dates %}
+              <span class="chip chip-plain{% if chip.past %} is-past{% endif %}"><span>{{ chip.label }}</span> {% if chip.past %}<span aria-hidden="true">✓</span><span class="sr-only">passed</span> {% endif %}<span>{{ chip.text }}</span></span>
+            {% endfor %}
+          </p>
+        {% endfor %}
+        {% if step.brief_url %}
+          <p class="steps-attempt"><a class="steps-brief" href="{{ step.brief_url }}" target="_blank" rel="noopener noreferrer">Read the project brief →<span class="sr-only"> (opens in a new tab)</span></a></p>
+        {% endif %}
+        {% if step.when %}
+          <p class="steps-when{% if step.when.past %} is-past{% endif %}"{% if step.kind == "project" %} aria-hidden="true"{% endif %}>
+            <span class="chip chip-plain">{% if step.when.label %}<span class="steps-when-label">{{ step.when.label }}</span> {% endif %}<span class="steps-when-date">{% if step.when.past %}<span aria-hidden="true">✓&nbsp;</span><span class="sr-only">passed </span>{% endif %}{{ step.when.text }}</span></span>
+          </p>
+        {% endif %}
+      </li>
+    {% endfor %}
+  </ol>
+</div>
+{% else %}
 <div class="steps-frame">
   <ol class="steps steps-count-{{ steps|length }}" role="list">
     {% for step in steps %}
@@ -26,3 +69,4 @@
     {% endfor %}
   </ol>
 </div>
+{% endif %}

@@ -95,6 +95,10 @@ CORE_POSTGRES_TEST_MODULES: Final[tuple[str, ...]] = (
     # Overlapping course-download Weekly signups race on the row lock: one
     # confirmation token and email per cooldown (intake ac98c9c5).
     "accounts.tests.test_course_interest",
+    # The registration POST's one-statement address claim, job intent and
+    # profile upserts, and two simultaneous claims for one address (intake
+    # 921b7eb3).
+    "courses.tests.test_registration_primary_statements",
 )
 
 #: Fast offline pytest CI/deploy contract modules run in ``deploy-coolify.yml``'s

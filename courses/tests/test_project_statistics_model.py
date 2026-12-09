@@ -26,8 +26,10 @@ class ProjectStatisticsModelTestCase(ProjectStatisticsTestBase):
             self.users[3], self.enrollments[3]
         )
 
+        # A stored row that no longer counts the project's submissions is
+        # stale and recomputes even without force.
         stats2 = calculate_project_statistics(self.project, force=False)
-        self.assertEqual(stats2.total_submissions, initial_count)
+        self.assertEqual(stats2.total_submissions, initial_count + 1)
 
         stats3 = calculate_project_statistics(self.project, force=True)
         self.assertEqual(stats3.total_submissions, initial_count + 1)

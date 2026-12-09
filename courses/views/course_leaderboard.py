@@ -9,6 +9,7 @@ from courses.models.cohort import (
     Enrollment,
 )
 from courses.views.course_leaderboard_breakdown import (
+    breakdown_page_dependencies,
     leaderboard_score_breakdown_context,
 )
 from courses.views.course_leaderboard_data import leaderboard_context
@@ -41,6 +42,9 @@ def leaderboard_score_breakdown_view(
         cohort_identifier,
     )
     request._resolved_cohort = enrollment.course  # type: ignore[attr-defined]
+    # core.page_cache.PAGE_DEPENDENCIES_ATTR: an anonymous copy of this page is
+    # served only while these leaderboard versions are unchanged.
+    request.page_cache_dependencies = breakdown_page_dependencies(enrollment)  # type: ignore[attr-defined]
     context = leaderboard_score_breakdown_context(enrollment, request.user)
 
     response = render(

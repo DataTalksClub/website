@@ -56,7 +56,7 @@ class SourcePolicyRouteTests(SharedWorldTestCase):
             second_path,
         )
 
-    def test_neighbors_stay_within_the_module_and_keep_cohort_context(self) -> None:
+    def test_neighbors_stay_within_the_module_and_ignore_a_cohort_query(self) -> None:
         self._add_practice()
         self._add_other_module()
         first_path = "/courses/llm-zoomcamp/01-agentic-rag/01-lesson"
@@ -66,6 +66,6 @@ class SourcePolicyRouteTests(SharedWorldTestCase):
         self.assertEqual(first.status_code, 200)
         self.assertEqual(second.status_code, 200)
         self.assertEqual(first.context["previous_lesson_url"], "")
-        self.assertEqual(first.context["next_lesson_url"], second_path + "?cohort=2026")
-        self.assertEqual(second.context["previous_lesson_url"], first_path + "?cohort=2026")
+        self.assertEqual(first.context["next_lesson_url"], second_path)
+        self.assertEqual(second.context["previous_lesson_url"], first_path)
         self.assertEqual(second.context["next_lesson_url"], "")

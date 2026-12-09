@@ -3,9 +3,8 @@ from dataclasses import dataclass
 
 from django.core.cache import cache
 from django.core.paginator import Paginator
-from django.db.models import Value
-from django.db.models.functions import Coalesce
 
+from courses.leaderboard_ranking import competition_ranks, rank_among
 from courses.models.cohort import Enrollment
 from courses.models.project import Project, ProjectState, ProjectSubmission
 
@@ -53,8 +52,16 @@ def leaderboard_context(course, user, page_number):
         enrollments_data,
         current_student,
     )
+    leaderboard_started = any(
+        row["position_on_leaderboard"] is not None for row in enrollments_data
+    )
 
     return {
+        "leaderboard_started": leaderboard_started,
+        "current_student_position": current_student_position(
+            enrollments_data,
+            current_student,
+        ),
         "enrollments": enrollments_page,
         "page_obj": page_obj,
         "page_range": page_range,
@@ -216,39 +223,42 @@ def passed_projects_by_enrollment(course, project_positions_by_id):
 def leaderboard_enrollment_rows(course):
     """The cohort's visible learners in leaderboard order, four columns each.
 
-    Ranked learners first by position, then everyone not yet ranked, ties by
-    id.  Only the columns the leaderboard draws are read: a cohort has
-    thousands of learners, and loading whole ``Enrollment`` rows (and the
-    joined account rows nothing here reads) made every cache miss cost a
-    second or more on the production link.
+    Highest score first, ties by id.  Only the columns the leaderboard draws
+    are read: a cohort has thousands of learners, and loading whole
+    ``Enrollment`` rows (and the joined account rows nothing here reads)
+    made every cache miss cost a second or more on the production link.
     """
     enrollments = Enrollment.objects.filter(
         course=course,
         display_on_leaderboard=True,
     )
-    unranked_position = Value(999999)
-    leaderboard_position = Coalesce(
-        "position_on_leaderboard",
-        unranked_position,
-    )
-    enrollments = enrollments.order_by(leaderboard_position, "id")
+    enrollments = enrollments.order_by("-total_score", "id")
     return enrollments.values_list(
         "id",
         "display_name",
         "total_score",
-        "position_on_leaderboard",
     )
 
 
 def build_leaderboard_data(course, cache_key):
+    """The rows the leaderboard draws, each with the position it shows.
+
+    Positions are numbered here, over exactly the rows the page lists, with
+    the shared competition rule (``courses.leaderboard_ranking``): a hidden
+    record or a learner who enrolled after the last scoring run can never
+    leave a gap or a blank in the numbering, and before anyone has a score
+    every position is ``None`` and the page shows its empty state instead.
+    """
     logger.info(f"Cache miss for leaderboard of course {course.slug}")
     project_positions_by_id = project_positions(course)
     passed_by_enrollment = passed_projects_by_enrollment(
         course,
         project_positions_by_id,
     )
+    rows = list(leaderboard_enrollment_rows(course))
+    ranks = competition_ranks([total_score for _, _, total_score in rows])
     enrollments_data = []
-    for enrollment_id, display_name, total_score, position in leaderboard_enrollment_rows(course):
+    for (enrollment_id, display_name, total_score), position in zip(rows, ranks, strict=True):
         enrollment_data = {
             "id": enrollment_id,
             "display_name": display_name,
@@ -259,6 +269,24 @@ def build_leaderboard_data(course, cache_key):
         enrollments_data.append(enrollment_data)
     cache.set(cache_key, enrollments_data, LEADERBOARD_CACHE_TTL_SECONDS)
     return enrollments_data
+
+
+def current_student_position(
+    enrollments_data,
+    current_student: CurrentLeaderboardStudent,
+):
+    """The position the "Your record" panel shows, on the page's own numbering.
+
+    A visible learner reads their row's position; a hidden one the position
+    their score would take among the visible rows.
+    """
+    if current_student.enrollment is None:
+        return None
+    for row in enrollments_data:
+        if row["id"] == current_student.enrollment_id:
+            return row["position_on_leaderboard"]
+    scores = [row["total_score"] for row in enrollments_data]
+    return rank_among(current_student.enrollment.total_score, scores)
 
 
 def leaderboard_cache_missing_current_student(
@@ -293,8 +321,28 @@ def get_leaderboard_data(
         current_student,
     ):
         return build_leaderboard_data(course, cache_key)
+    if not leaderboard_rows_ranked(enrollments_data):
+        # An entry stored before positions were numbered over the visible
+        # rows (or in another order) carries the old numbering for up to its
+        # whole TTL; rebuild it rather than draw gaps.
+        return build_leaderboard_data(course, cache_key)
 
     return enrollments_data
+
+
+def leaderboard_rows_ranked(enrollments_data) -> bool:
+    """Whether cached rows carry the positions the shared rule gives them."""
+
+    if not isinstance(enrollments_data, list):
+        return False
+    try:
+        scores = [row["total_score"] for row in enrollments_data]
+        positions = [row["position_on_leaderboard"] for row in enrollments_data]
+    except (KeyError, TypeError):
+        return False
+    if scores != sorted(scores, key=lambda score: -(score or 0)):
+        return False
+    return positions == competition_ranks(scores)
 
 
 def current_student_page_number_for_leaderboard(

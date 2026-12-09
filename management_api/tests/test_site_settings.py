@@ -19,6 +19,7 @@ from core.models import AuditEvent, OperationalSetting
 from core.site_settings import ANNOUNCEMENT_ENABLED_KEY, ANNOUNCEMENT_MESSAGE_KEY
 from management_api.openapi import generate_document
 from management_auth.models import APICredential, APIPrincipal, APIRateAdmission
+from management_auth.rate_counters import clear_all as clear_management_rate_counters
 from management_auth.services import issue_credential_once
 
 OWNER_EMAIL = "settings-api-owner@example.test"
@@ -83,6 +84,7 @@ class AdminSiteSettingsTests(TestCase):
 
     def clear_rate_admissions(self) -> None:
         APIRateAdmission.objects.all().delete()
+        clear_management_rate_counters()
 
     def test_get_and_post_exact_contract_replay_and_public_safe_evidence(self) -> None:
         defaults = self.get()

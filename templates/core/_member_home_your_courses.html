@@ -1,4 +1,4 @@
-{% load custom_filters static %}
+{% load custom_filters %}
 {% comment %}
   "Your courses" (§5, state 2): one full-width row per active or upcoming
   cohort, between the row-list's rules.  The whole row is the link (the
@@ -9,9 +9,9 @@
   enrolled/registered label: that split is internal), the progress bar when there is progress to show,
   one quiet line of facts (modules submitted, next deadline; or the start
   date for a cohort that has not opened), and the card cue's arrow, which
-  these rows keep in view at the right edge.  A course the member can invite
-  to adds one more quiet line, a "Copy your invite link" control raised above
-  the row's overlay (courses/services/invite_links.py).
+  these rows keep in view at the right edge.  No invite line: inviting
+  friends lives on the cohort page and its invite page, not on every row
+  (owner 2026-12-09, "let's not make invite intrusive").
 
   Applications (courses/services/member_home.py course_applications): an
   application under review or not accepted is not a course the member is in,
@@ -32,7 +32,7 @@
         <article class="list-row your-course-row interactive-card interactive-lift stretched-card-link">
           <div class="your-course-body">
             <h3>
-              <a class="course-link" href="{% if card.kind == "active" %}{{ card.cta_url }}{% else %}{{ card.course_url }}{% endif %}">{{ card.cohort.title }}</a>
+              <a class="course-link" href="{% if card.kind == "active" %}{{ card.cta_url }}{% else %}{{ card.course_url }}{% endif %}">{% if card.self_paced %}{{ card.cohort.course.title }} · Self-paced{% else %}{{ card.cohort.title }}{% endif %}</a>
             </h3>
             {% if card.progress %}
               <div
@@ -46,7 +46,24 @@
                 <div class="progress-fill" style="width: {{ card.progress.percent }}%"></div>
               </div>
             {% endif %}
-            {% if card.kind == "upcoming" %}
+            {% if card.self_paced %}
+              <p class="mono-note" data-self-paced-card>
+                {% if card.self_paced.modules_total %}{{ card.self_paced.modules_done }} of {{ card.self_paced.modules_total }} modules · {% endif %}{% if card.self_paced.rolled_into %}In the {{ card.self_paced.rolled_into.year }} cohort{% elif card.self_paced.rollover %}On the list for the next cohort{% else %}Not joining the next cohort{% endif %}
+              </p>
+              {% if card.self_paced.registration_id %}
+                <form method="post" action="{% url 'self_paced_rollover' card.self_paced.registration_id %}" class="mono-note your-course-invite">
+                  {% csrf_token %}
+                  <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                  {% if card.self_paced.rolled_into %}
+                    <button type="submit" name="action" value="stay" class="your-course-invite-copy" aria-label="Stay self-paced in {{ card.cohort.course.title }}">Stay self-paced</button>
+                  {% elif card.self_paced.rollover %}
+                    <button type="submit" name="action" value="off" class="your-course-invite-copy" aria-label="Change: don't move me into the next {{ card.cohort.course.title }} cohort">Change</button>
+                  {% else %}
+                    <button type="submit" name="action" value="on" class="your-course-invite-copy" aria-label="Change: move me into the next {{ card.cohort.course.title }} cohort">Change</button>
+                  {% endif %}
+                </form>
+              {% endif %}
+            {% elif card.kind == "upcoming" %}
               <p class="mono-note">
                 Starts {{ card.cohort.start_date|date }} · Materials aren't published yet. We'll email you when the course opens.
               </p>
@@ -54,14 +71,6 @@
               <p class="mono-note">
                 {% if card.progress %}{{ card.progress.submitted }} of {{ card.progress.total }} modules submitted{% endif %}{% if card.progress and card.next_deadline %} · {% endif %}{% if card.next_deadline %}Next deadline {{ card.next_deadline.due|user_datetime:request }}
                   <span class="time-left" data-deadline="{{ card.next_deadline.due|date:"c" }}" data-past-tone="muted"></span>{% endif %}
-              </p>
-            {% endif %}
-            {% if card.invite_link %}
-              <p class="mono-note your-course-invite" data-invite-link>
-                Invite a friend:
-                <button type="button" class="your-course-invite-copy" data-invite-copy="{{ card.invite_link.url }}" aria-label="Copy your invite link to {{ card.invite_link.course_title }}">Copy your invite link</button>
-                <span class="sr-only" data-invite-url>{{ card.invite_link.url }}</span>
-                <span class="sr-only" role="status" aria-live="polite" data-invite-copy-status></span>
               </p>
             {% endif %}
           </div>
@@ -93,6 +102,5 @@
         {% endfor %}
       </div>
     {% endif %}
-    <script src="{% static 'courses/invite_link.js' %}" defer></script>
   </section>
 {% endif %}

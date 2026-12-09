@@ -19,7 +19,7 @@ from django.test import SimpleTestCase
 from scripts import build_project_repo_enrichment as enrich
 from scripts.prod.import_project_repo_enrichment import INTERNAL_OWNERS
 
-PROSE: dict[str, str] = {
+PROSE: dict[str, Any] = {
     "what_it_is": "Batch pipeline loading NYC taxi trips into BigQuery with dbt models.",
     "interesting": "Partitions trips by pickup day before the dbt models run.",
     "why_check": "A compact reference for a Kestra plus dbt layout.",
@@ -27,6 +27,8 @@ PROSE: dict[str, str] = {
     "topics": "kestra,dbt,bigquery,taxi",
     "card_summary": "Taxi trips pipeline with Kestra, dbt and BigQuery",
     "confidence": "high",
+    "title": "NYC Taxi Trips Pipeline",
+    "is_coursework": False,
 }
 
 
@@ -254,3 +256,121 @@ class RowShapeTests(SimpleTestCase):
     def test_a_live_repository_without_prose_is_refused(self) -> None:
         with self.assertRaises(enrich.EnrichmentFailure):
             enrich.assemble_row(_target(), _snapshot(), None)
+
+
+class TitleAndCourseworkTests(SimpleTestCase):
+    def test_the_prompt_asks_for_a_title_and_coursework_flag(self) -> None:
+        for prompt in (enrich.PROMPT, enrich.REFRESH_PROMPT):
+            with self.subTest(prompt=prompt[:20]):
+                self.assertIn('"title"', prompt)
+                self.assertIn('"is_coursework"', prompt)
+
+    def test_the_top_level_file_list_reaches_the_model(self) -> None:
+        snapshot = {**_snapshot(), "files": ["README.md", "notebooks/", "train.py"]}
+
+        user = enrich.build_messages(_target(), snapshot)[1]["content"]
+
+        self.assertIn("top_level_files: README.md, notebooks/, train.py", user)
+
+    def test_course_words_and_path_words_fail_the_title(self) -> None:
+        for title in ("ML Zoomcamp Capstone", "tree", "Learner Taxi Pipeline", "Midterm Project 1"):
+            with self.subTest(title=title):
+                errors = enrich.validate_prose({**PROSE, "title": title}, "Learner/taxi")
+                self.assertTrue(any(error.startswith("title") for error in errors))
+
+    def test_assessment_language_fails_the_summary_even_when_the_readme_uses_it(self) -> None:
+        record = {**PROSE, "card_summary": "Capstone that passed with a certificate"}
+
+        errors = enrich.validate_prose(record, "Learner/taxi", "passed certificate")
+
+        self.assertTrue(any(error.startswith("card_summary") for error in errors))
+
+    def test_coursework_has_no_summary(self) -> None:
+        coursework = {**PROSE, "is_coursework": True, "card_summary": ""}
+        self.assertEqual(enrich.validate_prose(coursework, "Learner/taxi"), [])
+        self.assertTrue(enrich.validate_prose({**coursework, "card_summary": "x"}, "Learner/t"))
+
+        row = enrich.assemble_row(_target(), _snapshot(), coursework)
+
+        self.assertTrue(row["is_coursework"])
+        self.assertEqual(row["card_summary"], "")
+        self.assertEqual(enrich.validate_row(row), [])
+
+    def test_a_live_row_carries_its_model_title(self) -> None:
+        row = enrich.assemble_row(_target(), _snapshot(), dict(PROSE))
+
+        self.assertEqual(row["title"], "NYC Taxi Trips Pipeline")
+        self.assertEqual(row["title_source"], "model")
+
+
+class RefreshTests(SimpleTestCase):
+    def test_rows_needing_a_title_or_summary_are_selected(self) -> None:
+        good = {
+            "repo": "a/taxi",
+            "title": "NYC Taxi Trips Pipeline",
+            "card_summary": "Taxi trips pipeline with Kestra and dbt",
+            "confidence": "high",
+        }
+        self.assertEqual(enrich.needs_refresh(good), [])
+        self.assertEqual(
+            enrich.needs_refresh({**good, "title": "", "readme_title": "Taxi Trips Pipeline"}), []
+        )
+        self.assertEqual(enrich.needs_refresh({**good, "title": ""}), ["no_title"])
+        self.assertEqual(
+            enrich.needs_refresh({**good, "card_summary": "Midterm (21, pass)"}),
+            ["summary_fails_rules"],
+        )
+        self.assertEqual(
+            enrich.needs_refresh({**good, "confidence": "baseline"}), ["low_or_blank_confidence"]
+        )
+        self.assertEqual(enrich.needs_refresh({**good, "title": "", "is_unavailable": True}), [])
+
+    def test_a_refresh_reply_becomes_an_importer_titles_record(self) -> None:
+        reply = {
+            "title": "taxi trips pipeline",
+            "card_summary": "Taxi trips pipeline with Kestra and dbt",
+            "is_coursework": False,
+        }
+
+        self.assertEqual(enrich.validate_refresh(reply, "a/taxi"), [])
+        record = enrich.title_record("a/taxi", reply)
+
+        self.assertEqual(set(record), set(enrich.TITLE_RECORD_KEYS) - {"confidence"})
+        self.assertEqual(record["title"], "Taxi Trips Pipeline")
+        self.assertEqual(record["title_source"], "model")
+
+    def test_a_cached_reply_for_the_same_prompt_costs_no_request(self) -> None:
+        import tempfile
+        from pathlib import Path
+
+        reply = {
+            "title": "Taxi Trips Pipeline",
+            "card_summary": "Taxi trips pipeline with Kestra and dbt",
+            "is_coursework": False,
+        }
+        with tempfile.TemporaryDirectory(dir=Path(enrich.PROJECT_ROOT) / ".tmp") as tmp:
+            client = mock.Mock()
+            client.complete.return_value = __import__("json").dumps(reply)
+            row = {"repo": "Learner/taxi-pipeline"}
+
+            first, _ = enrich.refresh_one(client, row, _snapshot(), Path(tmp))
+            second, _ = enrich.refresh_one(client, row, _snapshot(), Path(tmp))
+
+        self.assertEqual(first, second)
+        self.assertEqual(client.complete.call_count, 1)
+
+    def test_a_batch_record_carries_the_readme_files_and_existing_text_only(self) -> None:
+        snapshot = {
+            **_snapshot(description="Taxi trips"),
+            "files": ["README.md"],
+            "readme_text": "# Taxi\nMail me at jane@example.com",
+        }
+        row = {"repo": "Learner/taxi-pipeline", "card_summary": "Old line", "confidence": "low"}
+
+        record = enrich.batch_record(row, snapshot, ["no_title"])
+
+        self.assertEqual(record["repo"], "Learner/taxi-pipeline")
+        self.assertEqual(record["top_level_files"], ["README.md"])
+        self.assertNotIn("jane@example.com", record["readme_excerpt"])
+        self.assertEqual(record["existing"]["card_summary"], "Old line")
+        self.assertEqual(record["needs"], ["no_title"])

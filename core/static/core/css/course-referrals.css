@@ -1,9 +1,10 @@
-/* The cohort "Invite friends" page (courses/referrals.html): the learner's link
-   card, the milestone rewards and the invite leaderboard.  Loaded only by that
-   page.  Built on the shared .card / .row-list / .list-row / .cta primitives;
-   these rules only lay out the page's own pieces.  Tokens only, so dark mode
-   is the token remap with no override here.  Mobile first: one column, rows
-   stack; from 48rem the rows lay out to their --row-cols like every row list. */
+/* The cohort "Invite friends" page (courses/referrals.html) and its invite
+   leaderboard (courses/referral_leaderboard.html).  Loaded only by those two
+   pages.  Built on the shared .card / .row-list / .list-row / .progress /
+   .status-pill / .copy-field primitives; these rules only lay out the pages'
+   own pieces.  Tokens only, so dark mode is the token remap with no override
+   here.  Mobile first: one column; from 48rem a reward row puts its status
+   in a fixed column on the right. */
 
 .referral-hero-inner {
   display: grid;
@@ -20,32 +21,157 @@
   gap: var(--space-6);
 }
 
-.referral-progress {
-  display: grid;
-  gap: var(--space-2);
-}
-
 .referral-note {
   color: var(--body-text);
   font-size: 0.92rem;
 }
 
-/* A reward row: threshold pill and title on one line, the description under
-   them, the state or action at the end. */
-.referral-reward-head,
-.referral-reward-state {
-  align-items: center;
-  display: flex;
-  flex-wrap: wrap;
-  /* Tight between wrapped lines, wider between the pill and the title. */
-  gap: var(--space-1) var(--space-3);
+/* The hero card: the link field, then the progress under it. */
+.referral-link-card {
+  gap: var(--space-4);
 }
 
-.referral-reward-head h3 {
+.referral-progress {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.referral-progress-line {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+/* The milestone track: one bar scaled to the highest threshold, and under it
+   one tick per distinct threshold at its share of the bar (--at, set by the
+   template).  The last tick right-aligns to the bar's end so its label never
+   leaves the card at 360px. */
+.referral-track {
+  display: grid;
+  gap: var(--space-1);
+}
+
+/* ol has no marker, margin or padding in the shared reset. */
+.referral-milestones {
+  height: 2.5rem;
+  position: relative;
+}
+
+.referral-milestone {
+  display: grid;
+  gap: var(--space-1);
+  justify-items: center;
+  left: var(--at);
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+}
+
+.referral-milestone.is-last {
+  justify-items: end;
+  transform: translateX(-100%);
+}
+
+.referral-milestone-dot {
+  background: var(--card);
+  border: var(--border-strong);
+  border-radius: 50%;
+  height: 0.75rem;
+  width: 0.75rem;
+}
+
+.referral-milestone.is-reached .referral-milestone-dot {
+  background: var(--green-bright);
+}
+
+.referral-milestone-label {
+  color: var(--muted);
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
+.referral-milestone.is-reached .referral-milestone-label {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+/* Rewards, one group per threshold, the group head written once. */
+.referral-groups {
+  display: grid;
+  gap: var(--space-5);
+}
+
+.referral-group-head {
+  font-size: 1rem;
+}
+
+.referral-reward-title {
   font-size: 1.05rem;
 }
 
-/* Rank, name, verified invites: the course leaderboard's columns. */
+.referral-reward-state {
+  align-items: flex-start;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+@media (min-width: 48rem) {
+  /* Title and description left, a fixed status column right, both top
+     aligned, so every status starts on the same vertical line. */
+  .referral-reward {
+    --row-cols: minmax(0, 1fr) 15rem;
+    align-items: start;
+  }
+}
+
+@media (max-width: 35.99rem) {
+  .referral-reward-state .cta {
+    width: 100%;
+  }
+}
+
+.referral-standing {
+  color: var(--body-text);
+}
+
+.referral-staff-body {
+  display: grid;
+  gap: var(--space-2);
+  padding-bottom: var(--space-3);
+}
+
+/* --- the invite leaderboard page -------------------------------------- */
+
+.referral-board-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-5);
+}
+
+.referral-board {
+  display: grid;
+  gap: var(--space-4);
+  max-width: 32rem;
+}
+
+.referral-row,
+.referral-gap {
+  border-bottom: var(--rule);
+  padding-block: var(--space-3);
+}
+
+.referral-row {
+  align-items: center;
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: 2.5rem minmax(0, 1fr) auto;
+}
+
+.referral-gap {
+  color: var(--muted);
+  padding-inline-start: var(--space-2);
+}
+
 .referral-rank,
 .referral-count {
   font-variant-numeric: tabular-nums;
@@ -55,12 +181,8 @@
   color: var(--muted);
 }
 
-.referral-count {
-  color: var(--ink);
-  font-weight: 700;
-}
-
 .referral-name {
+  align-items: center;
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
@@ -68,10 +190,26 @@
   overflow-wrap: anywhere;
 }
 
-/* The reader's own row: a card-white slab on the lavender band.  The slab
-   only reinforces it; the "you" pill is what says which row it is.  It
-   bleeds into the gutter by its own padding, so its columns stay on the same
-   axis as every other row. */
+.referral-count {
+  align-items: baseline;
+  color: var(--ink);
+  display: flex;
+  font-weight: 700;
+  gap: var(--space-1);
+  justify-content: flex-end;
+}
+
+.referral-count-label {
+  color: var(--muted);
+  font-size: 0.7rem;
+  font-weight: 400;
+  text-transform: uppercase;
+}
+
+/* The reader's own row: a card-white slab.  The slab only reinforces it;
+   the "You" pill is what says which row it is.  It bleeds into the gutter
+   by its own padding, so its columns stay on the same axis as every other
+   row. */
 .referral-row-you {
   background: var(--card);
   border-radius: var(--radius-control);
@@ -79,31 +217,7 @@
   padding-inline: var(--space-2);
 }
 
-@media (max-width: 47.99rem) {
-  .referral-board-head {
-    display: none;
-  }
-
-  .referral-row {
-    align-items: baseline;
-    grid-template-columns: 2.75rem minmax(0, 1fr);
-  }
-
-  .referral-rank::before {
-    content: "#" / "";
-  }
-
-  .referral-name,
-  .referral-count {
-    grid-column: 2;
-  }
-
-  .referral-count::after {
-    content: " verified" / "";
-    font-weight: 400;
-  }
-
-  .referral-reward-state .cta {
-    width: 100%;
-  }
+.referral-empty {
+  display: grid;
+  gap: var(--space-3);
 }

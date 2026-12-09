@@ -126,19 +126,60 @@ class FamilyProjectGalleryTestBase(TestCase):
 
 
 class FamilyProjectGallerySubmissionListTests(FamilyProjectGalleryTestBase):
-    def test_old_family_routes_redirect_to_the_canonical_gallery(self):
-        for old in (
-            reverse("family_projects_all", kwargs={"course_slug": self.family.slug}),
-            f"{reverse('all_projects')}?course={self.family.slug}",
-        ):
-            with self.subTest(old=old):
-                response = self.client.get(old)
-                self.assertRedirects(
-                    response,
-                    self.gallery_url(),
-                    status_code=301,
-                    fetch_redirect_response=False,
-                )
+    def test_the_old_family_path_redirects_to_the_canonical_gallery(self):
+        response = self.client.get(
+            reverse("family_projects_all", kwargs={"course_slug": self.family.slug})
+        )
+
+        self.assertRedirects(
+            response, self.gallery_url(), status_code=301, fetch_redirect_response=False
+        )
+
+    def test_a_course_query_on_the_site_gallery_filters_in_place(self):
+        response = self.client.get(reverse("all_projects"), {"course": self.family.slug})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.request["PATH_INFO"], reverse("all_projects"))
+        self.assertEqual(
+            [row.id for row in response.context["submissions"]],
+            [self.submission.id, self.submission_2023.id],
+        )
+
+    def test_a_cohort_slug_path_redirects_to_the_course_gallery_filtered_by_year(self):
+        response = self.client.get(
+            reverse("family_projects", kwargs={"course_slug": self.cohort_2025.slug})
+        )
+
+        self.assertRedirects(
+            response,
+            f"{self.gallery_url()}?year=2025",
+            status_code=301,
+            fetch_redirect_response=False,
+        )
+
+    def test_a_hidden_cohorts_slug_path_and_year_404(self):
+        hidden_slug = reverse("family_projects", kwargs={"course_slug": self.cohort_hidden.slug})
+        self.assertEqual(self.client.get(hidden_slug).status_code, 404)
+        self.assertEqual(self.client.get(self.gallery_url(), {"year": "2026"}).status_code, 404)
+
+    def test_the_removed_cohort_gallery_path_404s(self):
+        response = self.client.get(f"/courses/{self.family.slug}/2025/projects")
+
+        self.assertEqual(response.status_code, 404)
+
+    def test_a_picked_year_narrows_the_list_and_keeps_the_table_columns(self):
+        response = self.client.get(self.gallery_url(), {"year": "2023"})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            [row.id for row in response.context["submissions"]], [self.submission_2023.id]
+        )
+        # A course page has no Course column; Cohort goes only on an
+        # assignment's own list page.
+        self.assertNotContains(response, '<th scope="col">Course</th>')
+        for header in ("Cohort", "Project", "Author", "Status"):
+            self.assertContains(response, f'<th scope="col">{header}</th>')
+        self.assertNotContains(response, '<th scope="col">Reviews</th>')
 
     def test_lists_individual_submissions_newest_cohort_first(self):
         response = self.client.get(self.gallery_url())

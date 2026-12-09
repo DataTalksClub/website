@@ -242,10 +242,18 @@ def queue_registration_confirmed(registration: Any) -> None:
 
 
 def send_registration_confirmed_followups(registration_id: str, version: int) -> str:
-    """The confirmed seat's mail and newsletter consent; return a reason code."""
+    """The confirmed seat's address, mail and newsletter consent; return a reason code.
+
+    A seat is confirmed only by a confirmation click (its own event link, or
+    another link's cascade), so the click proved the address: it is confirmed
+    here, and every other event seat, course registration and sign-up still
+    waiting on it with it (intake 223bd9d8).  Idempotent, and a no-op for a
+    seat that a cascade confirmed (its address is already confirmed).
+    """
 
     from community_base.events.models import EventRegistration
 
+    from courses.services import email_verification
     from event_registrants.newsletter_contacts import queue_event_newsletter_consent
 
     with transaction.atomic():
@@ -256,6 +264,11 @@ def send_registration_confirmed_followups(registration_id: str, version: int) ->
         )
         if registration is None:
             return "not_found"
+        email_verification.confirm_address(
+            registration.normalized_email,
+            method=email_verification.EmailVerification.Method.EVENT_LINK,
+            exclude_seat_id=registration.pk,
+        )
         if registration.version != version:
             # Cancelled or re-registered since: that version owns its own mail.
             return "registration_changed"

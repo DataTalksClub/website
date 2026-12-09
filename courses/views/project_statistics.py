@@ -1,7 +1,9 @@
 from community_base.coursework.stat_display import project_stat_sections
 from django.contrib import messages
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 
+from core.seo import PRODUCTION_CANONICAL_HOST
 from courses.assignment_statistics import calculate_project_statistics
 from courses.models.project import Project, ProjectState
 from courses.views.url_utils import canonical_cohort_url_kwargs, get_cohort_or_404
@@ -83,6 +85,12 @@ def project_statistics(request, course_slug, project_slug, cohort_identifier=Non
         "project": project,
         "stats": stats,
         "stat_sections": project_statistics_sections(stats),
+        # Self-canonical on the cohort path; the page stays ``noindex`` (its template).
+        "canonical_url": f"https://{PRODUCTION_CANONICAL_HOST}"
+        + reverse(
+            "cohort_project_statistics",
+            kwargs={**canonical_cohort_url_kwargs(course), "project_slug": project.slug},
+        ),
     }
 
     response = render(request, "projects/stats.html", context)

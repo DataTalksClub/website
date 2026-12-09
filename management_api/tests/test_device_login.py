@@ -7,7 +7,11 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.test import TestCase
 
-from management_auth.device_login import LAUNCH_SCOPES, is_device_login_admin
+from management_auth.device_login import (
+    COURSE_PAGE_SCOPES,
+    LAUNCH_SCOPES,
+    is_device_login_admin,
+)
 
 User = get_user_model()
 
@@ -99,7 +103,8 @@ class DeviceLoginFlowTests(TestCase):
             HTTP_AUTHORIZATION=f"Bearer {credential['token']}",
         )
         self.assertEqual(identity.status_code, 200)
-        self.assertEqual(identity.json()["scopes"], sorted(LAUNCH_SCOPES))
+        # A launch manager also edits the course page's own data (`dtc courses instructors`).
+        self.assertEqual(identity.json()["scopes"], sorted((*LAUNCH_SCOPES, *COURSE_PAGE_SCOPES)))
 
         from core.models import AuditEvent
 

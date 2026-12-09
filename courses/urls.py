@@ -14,6 +14,7 @@ from .views import (
     homework_statistics,
     homework_submissions,
     module,
+    module_homework,
     project,
     project_criteria,
     project_eval,
@@ -25,6 +26,7 @@ from .views import (
     referrals,
     registration,
     registration_confirmation,
+    self_paced,
     shared_course,
     site_project_gallery,
     unit,
@@ -62,6 +64,11 @@ urlpatterns = [
         name="cohort_referrals",
     ),
     path(
+        "<slug:course_slug>/<slug:cohort_identifier>/invite/leaderboard",
+        referrals.referral_leaderboard_view,
+        name="cohort_referral_leaderboard",
+    ),
+    path(
         "<slug:course_slug>/<slug:cohort_identifier>/invite/rewards/<int:reward_id>/download",
         referrals.referral_reward_download_view,
         name="cohort_referral_reward_download",
@@ -70,11 +77,6 @@ urlpatterns = [
         "<slug:course_slug>/<slug:cohort_identifier>/dashboard",
         dashboard.dashboard_view,
         name="cohort_dashboard",
-    ),
-    path(
-        "<slug:course_slug>/<slug:cohort_identifier>/projects",
-        site_project_gallery.cohort_projects_view,
-        name="cohort_projects",
     ),
     path(
         "<slug:course_slug>/<slug:cohort_identifier>/enrollment",
@@ -186,6 +188,14 @@ urlpatterns = [
         shared_course.shared_module_view,
         name="shared_module",
     ),
+    # The cohort-free module homework page (``Course.embedded_homework``).
+    # Its literal ``homework`` segment ranks it ahead of the generic lesson
+    # shape, so a lesson can never be routed at this path.
+    path(
+        "<slug:course_slug>/<slug:module_slug>/homework",
+        module_homework.module_homework_view,
+        name="shared_module_homework",
+    ),
     path(
         "<slug:course_slug>/<slug:module_slug>/<slug:lesson_slug>",
         shared_course.shared_lesson_view,
@@ -210,6 +220,21 @@ urlpatterns = [
         "register/finish/<str:token>/",
         registration.registration_pending_confirm_view,
         name="registration_pending_confirm",
+    ),
+    path(
+        "self-paced/stay/<str:token>/",
+        self_paced.self_paced_stay_view,
+        name="self_paced_stay",
+    ),
+    path(
+        "self-paced/registration/<int:registration_id>/",
+        self_paced.self_paced_rollover_view,
+        name="self_paced_rollover",
+    ),
+    path(
+        "self-paced/continue/<int:cohort_id>/",
+        self_paced.continue_self_paced_view,
+        name="continue_self_paced",
     ),
     path(
         "register/csrf/",

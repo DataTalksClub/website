@@ -431,3 +431,196 @@ def test_promote_prod_still_fails_when_prod_never_serves_certified_digest() -> N
             sleep=lambda s: clock.__setitem__(0, clock[0] + s),
             monotonic=lambda: clock[0],
         )
+
+
+class _SequencedRolloutCoolify(_FakeCoolify):
+    """Each rollout stays in progress for a few polls; records the order of events."""
+
+    def __init__(self, polls_until_finished: int = 3) -> None:
+        super().__init__()
+        self.polls_until_finished = polls_until_finished
+        self.polls: dict[str, int] = {}
+        self.events: list[str] = []
+        self.serving_new: set[str] = set()
+
+    def request(self, method: str, path: str, payload: Any = None) -> Any:
+        if method == "POST" and path.startswith("/api/v1/deploy?uuid="):
+            self.events.append(f"deploy:{path.split('uuid=', 1)[1]}")
+        if method == "POST" and path.endswith("/restart"):
+            self.events.append("worker-restart")
+        if method == "GET" and path.startswith("/api/v1/deployments/dep-"):
+            dep = path.rsplit("/", 1)[1]
+            self.calls.append((method, path, payload))
+            self.polls[dep] = self.polls.get(dep, 0) + 1
+            if self.polls[dep] < self.polls_until_finished:
+                return {"status": "in_progress"}
+            if dep not in self.serving_new:
+                self.serving_new.add(dep)
+                self.events.append(f"finished:{dep}")
+            return {"status": "finished"}
+        return super().request(method, path, payload)
+
+    def probe(self, _url: str) -> tuple[int, dict[str, Any] | None]:
+        # Production serves the release only from replicas whose rollout finished.
+        if self.serving_new:
+            return 200, {"source_sha": SHA_B, "image_digest": DIGEST_B}
+        return 200, {"source_sha": SHA_A, "image_digest": DIGEST_A}
+
+
+def test_promote_prod_rolls_the_migrating_replica_first_and_waits_until_it_is_ready() -> None:
+    """Replica B (plain web) starts only after replica A (web-migrate) is ready (intake 0f5c8c4d).
+
+    Started together, a B container booted on a release whose migration A had
+    not applied yet and answered 503 on /health/ready for 22 minutes (9 Dec 2026).
+    """
+
+    migrating, other = PROD_APP_UUIDS
+    fake = _SequencedRolloutCoolify()
+    clock = [0.0]
+
+    res = promote_prod(
+        fake,  # type: ignore[arg-type]
+        _make_release(),
+        probe=fake.probe,
+        sleep=lambda s: clock.__setitem__(0, clock[0] + s),
+        monotonic=lambda: clock[0],
+    )
+
+    assert res["status"] == "promoted"
+    assert fake.events == [
+        f"deploy:{migrating}",
+        f"finished:dep-{migrating[:6]}",
+        "worker-restart",
+        f"deploy:{other}",
+        f"finished:dep-{other[:6]}",
+    ]
+    commands = {
+        path.split("/")[4]: {item["key"]: item["value"] for item in payload["data"]}[
+            "ROLLING_ORIGINAL_COMMAND"
+        ]
+        for method, path, payload in fake.calls
+        if method == "PATCH" and path.endswith("/envs/bulk")
+    }
+    assert commands == {migrating: '["web-migrate"]', other: '["web"]'}
+    # B's image and environment stay untouched until A is ready.
+    first_b_write = next(
+        i
+        for i, (method, path, _p) in enumerate(fake.calls)
+        if method == "PATCH" and path.startswith(f"/api/v1/applications/{other}")
+    )
+    a_finished = next(
+        i
+        for i, (method, path, _p) in enumerate(fake.calls)
+        if method == "GET"
+        and path == f"/api/v1/deployments/dep-{migrating[:6]}"
+        and fake.polls[f"dep-{migrating[:6]}"] >= fake.polls_until_finished
+    )
+    assert first_b_write > a_finished
+    assert res["migrating_ready_seconds"] > 0
+
+
+def test_promote_prod_never_starts_the_other_replica_when_the_migrating_one_fails() -> None:
+    migrating, other = PROD_APP_UUIDS
+
+    class _FailingMigrationCoolify(_SequencedRolloutCoolify):
+        def request(self, method: str, path: str, payload: Any = None) -> Any:
+            if method == "GET" and path == f"/api/v1/deployments/dep-{migrating[:6]}":
+                self.calls.append((method, path, payload))
+                return {"status": "failed"}
+            return super().request(method, path, payload)
+
+    fake = _FailingMigrationCoolify()
+    clock = [0.0]
+    with pytest.raises(RuntimeError, match="status='failed'"):
+        promote_prod(
+            fake,  # type: ignore[arg-type]
+            _make_release(),
+            probe=fake.probe,
+            sleep=lambda s: clock.__setitem__(0, clock[0] + s),
+            monotonic=lambda: clock[0],
+        )
+    assert f"deploy:{other}" not in fake.events
+    assert not any(
+        method == "PATCH" and path.startswith(f"/api/v1/applications/{other}")
+        for method, path, _p in fake.calls
+    )
+
+
+def test_promote_prod_checks_every_rolling_guard_before_the_first_write() -> None:
+    _migrating, other = PROD_APP_UUIDS
+
+    class _BrokenGuardCoolify(_FakeCoolify):
+        def request(self, method: str, path: str, payload: Any = None) -> Any:
+            if method == "GET" and path == f"/api/v1/applications/{other}":
+                self.calls.append((method, path, payload))
+                return {**_valid_rolling_app(other), "health_check_enabled": False}
+            return super().request(method, path, payload)
+
+    fake = _BrokenGuardCoolify()
+    with pytest.raises(RuntimeError, match="rolling guard"):
+        promote_prod(
+            fake,  # type: ignore[arg-type]
+            _make_release(),
+            probe=lambda _u: (200, {"source_sha": SHA_A, "image_digest": DIGEST_A}),
+            sleep=lambda s: None,
+            monotonic=lambda: 0.0,
+        )
+    assert [m for m, _p, _x in fake.calls if m != "GET"] == []
+
+
+def test_a_run_is_superseded_only_when_the_head_of_main_has_its_own_deploy_run() -> None:
+    from deploy.coolify_promote import main_head_supersedes
+
+    assert main_head_supersedes(SHA_A, main_head=SHA_B, head_has_deploy_run=True)
+    # The head is this commit: build and deploy it.
+    assert not main_head_supersedes(SHA_A, main_head=SHA_A, head_has_deploy_run=True)
+    # A head without a deploy run (it only touched ignored paths) builds nothing,
+    # so the older commit must still deploy.
+    assert not main_head_supersedes(SHA_A, main_head=SHA_B, head_has_deploy_run=False)
+    # The head of main could not be read: deploy.
+    assert not main_head_supersedes(SHA_A, main_head="", head_has_deploy_run=True)
+
+
+def test_superseded_check_asks_github_for_the_head_commit_run() -> None:
+    from deploy.coolify_promote import _sha_has_deploy_run
+
+    asked: list[list[str]] = []
+
+    def gh(args: list[str]) -> str:
+        asked.append(args)
+        return '{"total_count": 1, "workflow_runs": [{}]}'
+
+    assert _sha_has_deploy_run("DataTalksClub/website", SHA_B, gh_runner=gh)
+    assert asked == [
+        [
+            "api",
+            "repos/DataTalksClub/website/actions/workflows/deploy-coolify.yml/runs"
+            f"?head_sha={SHA_B}&per_page=1",
+        ]
+    ]
+    assert not _sha_has_deploy_run(
+        "DataTalksClub/website", SHA_B, gh_runner=lambda _a: '{"total_count": 0}'
+    )
+    assert not _sha_has_deploy_run("DataTalksClub/website", SHA_B, gh_runner=lambda _a: "not json")
+
+
+def test_promote_prod_writes_the_selected_release_before_promoting(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The edge refresh of a scheduled promotion needs the release even if the rollout times out."""
+
+    import deploy.coolify_promote as promote_module
+
+    rel = _make_release()
+    monkeypatch.setattr(promote_module, "fetch_certified_releases", lambda *a, **k: [rel])
+    monkeypatch.setenv("COOLIFY_URL", "https://coolify.invalid")
+    monkeypatch.setenv("COOLIFY_TOKEN", "t")
+
+    def failing_promote(*_a: Any, **_k: Any) -> dict[str, Any]:
+        raise TimeoutError("rollout outlived the wait")
+
+    monkeypatch.setattr(promote_module, "promote_prod", failing_promote)
+    out = tmp_path / "selected.json"
+    with pytest.raises(TimeoutError):
+        promote_module.main(["promote-prod", "--selected-output", str(out)])
+    assert CertifiedRelease.from_dict(__import__("json").loads(out.read_text())) == rel

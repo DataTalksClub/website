@@ -29,6 +29,7 @@ from courses.models import (
     Enrollment,
     Homework,
     Project,
+    ProjectRepoEnrichment,
     ProjectSubmission,
     RegistrationCampaign,
 )
@@ -101,6 +102,9 @@ class WarmRenderQueryBudgetTests(TestCase):
             course=self.cohorts[0],
             display_name="Budget Learner",
             certificate_url="https://example.com/cert/1",
+            # A scored learner: before any score the leaderboard shows its
+            # empty state instead of student rows.
+            total_score=10,
         )
         past_project = Project.objects.get(course=self.cohorts[0])
         for i in range(6):
@@ -112,6 +116,16 @@ class WarmRenderQueryBudgetTests(TestCase):
                 commit_id=f"abc{i}",
                 passed=True,
             )
+        # The family page showcases only well-described projects (68ea9375):
+        # one is, so the proof gallery draws its card and nofollow byline.
+        ProjectRepoEnrichment.objects.create(
+            repo="example/project-0",
+            repo_lower="example/project-0",
+            card_summary="A budget learner's capstone.",
+            confidence="high",
+            availability="live",
+            showcase_ok=True,
+        )
         CourseRegistration.objects.create(
             campaign=self.campaign,
             course=self.latest_cohort,

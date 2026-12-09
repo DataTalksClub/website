@@ -6,6 +6,7 @@ from django.urls import include, path, re_path
 from accounts import api as account_api
 from accounts.views.continuity import explicit_reauthentication
 from accounts.views.course_interest import course_interest_confirm, course_interest_subscribe
+from accounts.views.downloads import download_detail, download_file, downloads_index
 from accounts.views.impersonation import admin_impersonation_exit
 from cadmin.legacy_urls import legacy_course_list_redirect
 from content import public_views, review_views
@@ -16,6 +17,7 @@ from core import views as core_views
 from courses import urls as course_urls
 from courses.views import course_aliases, course_list, site_project_gallery
 from courses.views import registration as registration_views
+from courses.views.module_homework import save_embedded_answer
 from courses.views.shared_course_assets import shared_course_asset
 from studio_courses import urls as studio_course_urls
 
@@ -104,6 +106,7 @@ urlpatterns = [
         name="surveys-2025-2026-ai-engineering-redirect",
     ),
     path("surveys/", include("surveys.urls")),
+    path("p/", include("partners.urls")),
     path("sitemaps/academy.xml", include("academy.sitemap_urls")),
     path("feed.xml", site_feed, name="site-feed"),
     path(
@@ -138,6 +141,7 @@ urlpatterns = [
     ),
     path("", core_views.home, name="home"),
     path("newsletter", core_views.newsletter, name="newsletter"),
+    path("newsletter/status", core_views.newsletter_status, name="newsletter-status"),
     path(
         "newsletter/",
         public_views.permanent_public_redirect,
@@ -162,6 +166,11 @@ urlpatterns = [
         course_interest_subscribe,
         name="course_interest_subscribe",
     ),
+    # The categorized Downloads catalogue (accounts.services.downloads_catalog),
+    # 404 while DOWNLOADS_CATALOG_ENABLED is off.
+    path("downloads", downloads_index, name="downloads"),
+    path("downloads/<slug:slug>", download_detail, name="download_detail"),
+    path("downloads/<slug:slug>/file", download_file, name="download_file"),
     path("sponsors", core_views.sponsors, name="sponsors"),
     path(
         "sponsors/",
@@ -319,6 +328,12 @@ urlpatterns = [
     # (GitHub Actions OIDC; content_sync/ci_trigger.py).
     path("api/content-sync/ci/", content_sync_ci_trigger.content_sync, name="content-sync-ci"),
     path("api/content-sync/", include("community_base.content_sync.urls")),
+    # Autosave of one embedded homework answer (courses.views.module_homework).
+    path(
+        "api/homework-drafts/<int:homework_id>/questions/<slug:question_key>",
+        save_embedded_answer,
+        name="embedded_homework_answer",
+    ),
     path("api/", include("api.urls")),
     path(
         "cadmin",

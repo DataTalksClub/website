@@ -52,7 +52,7 @@
           The one course hero this page shares with the registration page
           (courses/_course_hero.html): title, lede and drawing, the edition
           and application pills, the registered count, one state line
-          ("Starts Jan 18, 2027 · 17 weeks · free") and the single primary
+          ("Starts Mon 18 Jan 2027 · 17 weeks · free") and the single primary
           action from courses/_family_primary_action.html.
         {% endcomment %}
         {% include "courses/_course_hero.html" with hero=family_hero actions_template="courses/_family_primary_action.html" %}
@@ -70,7 +70,9 @@
       {% endcomment %}
       {{ family_public_body }}
 
-      {% if family_registration %}
+      {% if family_registration and family_state_driven %}
+        {% include "courses/_family_join_cards.html" %}
+      {% elif family_registration %}
         <section class="family-chapter family-register" aria-labelledby="register-heading">
           <div class="band-head">
             <div>
@@ -98,7 +100,7 @@
                   <li>Weekly schedule, deadlines, and cohort leaderboard</li>
                   <li>Graded homework and a peer-reviewed final project</li>
                   <li>Certificate of completion when you pass the project</li>
-                  <li>Dedicated cohort Slack channel and community support</li>
+                  <li>Cohort Slack channel and community support, once your Slack request is approved</li>
                 </ul>
                 {% if registration_specs %}
                   <dl class="family-spec-rows">
@@ -182,7 +184,33 @@
 
       {% include "courses/_family_downloads.html" %}
 
-      {% if is_authenticated and current_edition_row or is_authenticated and previous_edition_rows %}
+      {% if family_state_driven %}
+        {% if family_course_state.past_editions %}
+          {% comment %}
+            The past live cohorts as one row of year pills (the cohort page's
+            "Other editions" component): each opens the cohort page, its
+            archive of homework and answers, projects and leaderboard (noindex).
+          {% endcomment %}
+          <section class="family-chapter family-editions" aria-labelledby="editions-heading">
+            <div class="band-head">
+              <div>
+                <h2 id="editions-heading">Previous cohorts</h2>
+              </div>
+            </div>
+            <ul class="filter-pills family-past-cohorts" role="list" aria-labelledby="editions-heading">
+              {% for edition in family_course_state.past_editions %}
+                <li>
+                  <a
+                    class="filter-pill interactive-lift"
+                    href="{% url 'cohort' course_family.slug edition.cohort.identifier %}"
+                    title="{{ edition.cohort.title }}, {{ edition.ended_words }}"
+                  >{{ edition.year }}</a>
+                </li>
+              {% endfor %}
+            </ul>
+          </section>
+        {% endif %}
+      {% elif is_authenticated and current_edition_row or is_authenticated and previous_edition_rows %}
         <section class="family-chapter family-editions" aria-labelledby="editions-heading">
           <div class="band-head">
             <div>

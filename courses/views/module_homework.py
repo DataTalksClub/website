@@ -1,0 +1,610 @@
+"""The cohort-free module homework page and its per-question draft endpoint.
+
+``/courses/<course>/<module>/homework`` is the one canonical, indexable page
+of a shared module's homework on a course with ``Course.embedded_homework``
+on.  Which cohort's homework it shows and what the reader may do with it are
+decided in :mod:`courses.services.module_homework`; this module renders and
+accepts the inline answers, the review-and-submit, and the practice drafts.
+
+An anonymous response is the same for every visitor and carries only the
+public question serializer's output, so it is page-cacheable.  Anything a
+signed-in reader sees is private.
+"""
+
+from __future__ import annotations
+
+import uuid
+from dataclasses import dataclass, field, replace
+
+from community_base.homework_steps.models import HomeworkDraft
+from community_base.homework_steps.services import (
+    DraftConflict,
+    get_or_seed_draft,
+    save_answer,
+    save_final_fields,
+    submit_draft,
+)
+from community_base.homework_steps.types import Assignment, FinalField, QuestionResult
+from django.contrib import messages
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.http import Http404, HttpRequest, HttpResponse, JsonResponse
+from django.shortcuts import redirect, render
+from django.urls import reverse
+from django.utils.html import escape
+from django.utils.http import url_has_allowed_host_and_scheme
+from django.views.decorators.http import require_POST
+
+from courses.models import CohortSharedModule, Course, SharedLesson, SharedModule
+from courses.models.homework import Answer, Homework, Question, Submission
+from courses.registration_wall import registration_wall_blocks_user
+from courses.services.enrollment_flags import learning_in_public_disabled
+from courses.services.module_homework import (
+    BLOCKED,
+    LIVE,
+    PRACTICE,
+    PUBLIC,
+    SUBMITTED,
+    HomeworkSections,
+    PublicQuestion,
+    ReaderEnrollments,
+    answer_mode,
+    archive_placement,
+    embedded_homework_enabled,
+    homework_sections,
+    module_homework_path,
+    module_homework_placement,
+    next_cohort_start,
+    practice_assignment,
+    public_questions,
+    reader_enrollments,
+)
+from courses.views.homework_steps import (
+    LEARNING_IN_PUBLIC_KEY,
+    DtcHomeworkStepsAdapter,
+    build_state_assignment,
+    learning_in_public_cap,
+    question_result,
+)
+
+#: Modes in which the reader's inputs are live and autosave.
+EDITABLE_MODES = frozenset({LIVE, PRACTICE})
+
+
+@dataclass
+class QuestionRow:
+    question: PublicQuestion
+    value: str = ""
+    selected: frozenset[str] = frozenset()
+    result: QuestionResult | None = None
+    save_url: str = ""
+    #: The authored ``Question N`` section of the instructions, rendered,
+    #: and its heading, which labels the question.
+    prompt_html: str = ""
+    prompt_label: str = ""
+    #: Authored text between the previous question and this one.
+    lead_html: str = ""
+    #: The authored section already lists every option, so the public view
+    #: draws no second list.
+    options_in_prompt: bool = False
+
+
+@dataclass
+class EmbeddedHomework:
+    """Everything one reader's render of one module's homework needs."""
+
+    course: Course
+    module: SharedModule
+    placement: CohortSharedModule
+    mode: str
+    rows: list[QuestionRow]
+    draft: HomeworkDraft | None = None
+    assignment: Assignment | None = None
+    final_fields: list[dict[str, object]] = field(default_factory=list)
+    learning_in_public: dict[str, object] | None = None
+    submission: Submission | None = None
+    sections: HomeworkSections = field(default_factory=HomeworkSections)
+
+    @property
+    def cohort(self):
+        return self.placement.cohort
+
+    @property
+    def homework(self) -> Homework:
+        homework = self.placement.terminal_homework
+        assert homework is not None
+        return homework
+
+    @property
+    def editable(self) -> bool:
+        return self.mode in EDITABLE_MODES
+
+
+def _signed_in_rows(
+    questions: list[PublicQuestion],
+    answers: dict[str, object],
+    *,
+    save_url,
+    results: dict[str, QuestionResult] | None = None,
+) -> list[QuestionRow]:
+    rows = []
+    for question in questions:
+        value = answers.get(question.key, [] if question.kind == "checkbox" else "")
+        if isinstance(value, list):
+            selected = frozenset(str(item) for item in value)
+            text = ""
+        else:
+            text = str(value or "")
+            selected = frozenset({text}) if question.kind == "choice" and text else frozenset()
+        rows.append(
+            QuestionRow(
+                question=question,
+                value=text,
+                selected=selected,
+                result=(results or {}).get(question.key),
+                save_url=save_url(question.key) if save_url else "",
+            )
+        )
+    return rows
+
+
+def _full_questions(homework: Homework) -> list[Question]:
+    return list(Question.objects.filter(homework=homework).order_by("id"))
+
+
+def _live_assignment(placement, homework, questions, submission, enrollment) -> Assignment:
+    answers = list(Answer.objects.filter(submission=submission)) if submission else []
+    lip_cap = learning_in_public_cap(homework, learning_in_public_disabled(enrollment))
+    state = build_state_assignment(
+        course=placement.cohort,
+        homework=homework,
+        questions=questions,
+        submission=submission,
+        answers=answers,
+        lip_cap=lip_cap,
+    )
+    return replace(state, context={"learning_in_public_cap": lip_cap})
+
+
+def _draft_save_url(homework: Homework):
+    return lambda key: reverse(
+        "embedded_homework_answer",
+        kwargs={"homework_id": homework.pk, "question_key": key},
+    )
+
+
+def embedded_homework(
+    request: HttpRequest,
+    course: Course,
+    module: SharedModule,
+) -> EmbeddedHomework | None:
+    """Resolve the reader's homework for ``module``; ``None`` when there is none."""
+
+    found = _embedded_homework(request, course, module)
+    if found is None:
+        return None
+    found.sections = homework_sections(found.homework)
+    for row in found.rows:
+        row.prompt_html = found.sections.prompts.get(row.question.key, "")
+        row.prompt_label = found.sections.labels.get(row.question.key, "")
+        row.lead_html = found.sections.leads.get(row.question.key, "")
+        row.options_in_prompt = bool(row.prompt_html) and all(
+            escape(option.label) in row.prompt_html for option in row.question.options
+        )
+    return found
+
+
+def _embedded_homework(
+    request: HttpRequest,
+    course: Course,
+    module: SharedModule,
+) -> EmbeddedHomework | None:
+    user = request.user
+    enrollments = reader_enrollments(user, course)
+    placement = module_homework_placement(course, module, enrollments)
+    if placement is None:
+        return None
+    homework = placement.terminal_homework
+    assert homework is not None
+    questions = public_questions(homework)
+    if not user.is_authenticated:
+        return EmbeddedHomework(
+            course=course,
+            module=module,
+            placement=placement,
+            mode=PUBLIC,
+            rows=[QuestionRow(question=question) for question in questions],
+        )
+    submission = Submission.objects.filter(homework=homework, student=user).first()
+    mode = answer_mode(
+        user,
+        placement.cohort,
+        homework,
+        enrollments,
+        submission=submission,
+        wall_blocked=registration_wall_blocks_user(placement.cohort, user),
+    )
+    found = EmbeddedHomework(
+        course=course,
+        module=module,
+        placement=placement,
+        mode=mode,
+        rows=[QuestionRow(question=question) for question in questions],
+        submission=submission,
+    )
+    if mode == PRACTICE:
+        assignment = practice_assignment(module, questions)
+        draft = get_or_seed_draft(user, assignment)
+        found.assignment = assignment
+        found.draft = draft
+        found.rows = _signed_in_rows(
+            questions, dict(draft.answers), save_url=_draft_save_url(homework)
+        )
+    elif mode in {LIVE, SUBMITTED}:
+        full = _full_questions(homework)
+        enrollment = enrollments.by_cohort.get(placement.cohort_id)
+        assignment = _live_assignment(placement, homework, full, submission, enrollment)
+        found.assignment = assignment
+        if mode == LIVE:
+            draft = get_or_seed_draft(user, assignment)
+            found.draft = draft
+            answers = dict(draft.answers)
+            fields = dict(draft.final_fields)
+            found.rows = _signed_in_rows(questions, answers, save_url=_draft_save_url(homework))
+        else:
+            answers = dict(assignment.existing_answers)
+            fields = dict(assignment.existing_final_fields)
+            results = None
+            if homework.is_scored() and submission is not None:
+                by_question = {
+                    answer.question_id: answer
+                    for answer in Answer.objects.filter(submission=submission)
+                }
+                results = {
+                    row.key: question_result(row_question, by_question.get(row_question.pk))
+                    for row, row_question in zip(questions, full, strict=True)
+                }
+            found.rows = _signed_in_rows(questions, answers, save_url=None, results=results)
+        found.final_fields = [
+            {"field": final_field, "value": fields.get(final_field.key, "")}
+            for final_field in assignment.final_fields
+        ]
+        context = assignment.context if isinstance(assignment.context, dict) else {}
+        if context.get("learning_in_public_cap"):
+            found.learning_in_public = {
+                "cap": context["learning_in_public_cap"],
+                "value": answers.get(LEARNING_IN_PUBLIC_KEY, ""),
+                "save_url": (
+                    _draft_save_url(homework)(LEARNING_IN_PUBLIC_KEY) if mode == LIVE else ""
+                ),
+            }
+    return found
+
+
+def _module_or_404(course_slug: str, module_slug: str) -> tuple[Course, SharedModule]:
+    from courses.views.shared_course import _course_or_404, _published_module
+
+    course = _course_or_404(course_slug)
+    if not embedded_homework_enabled(course):
+        raise Http404("This course serves homework on its cohort pages.")
+    module = _published_module(course, module_slug)
+    if module is None:
+        raise Http404(f"No shared module named {module_slug!r}.")
+    return course, module
+
+
+def _practice_context(found: EmbeddedHomework) -> dict[str, object]:
+    if found.mode != PRACTICE:
+        return {}
+    archive = archive_placement(found.module)
+    return {
+        "next_cohort_start": next_cohort_start(found.course),
+        "archive_cohort": archive.cohort if archive else None,
+        "archive_homework": archive.terminal_homework if archive else None,
+    }
+
+
+def embedded_questions_context(found: EmbeddedHomework, rows=None) -> dict[str, object]:
+    """The template context of the shared questions partial."""
+
+    return {
+        "embedded": found,
+        "embedded_rows": found.rows if rows is None else rows,
+        "embedded_mode": found.mode,
+        "embedded_editable": found.editable,
+        "embedded_draft": found.draft,
+        "embedded_answered": sum(
+            1 for row in (found.rows if rows is None else rows) if row.value or row.selected
+        ),
+        "embedded_homework_url": module_homework_path(found.course, found.module),
+        **_practice_context(found),
+    }
+
+
+def module_homework_view(request: HttpRequest, course_slug: str, module_slug: str) -> HttpResponse:
+    course, module = _module_or_404(course_slug, module_slug)
+    if request.user.is_authenticated:
+        request.private_response_required = True  # type: ignore[attr-defined]
+    found = embedded_homework(request, course, module)
+    if found is None:
+        raise Http404("This module sets no homework.")
+    if request.method == "POST":
+        return _submit(request, found)
+
+    from courses.services.course_rail import course_rail, lessons_of
+    from courses.views.homework_states import learner_homework_state
+
+    lessons = lessons_of(module)
+    canonical_path = module_homework_path(course, module)
+    canonical_url = f"https://datatalks.club{canonical_path}"
+    request._resolved_canonical_url = canonical_url  # type: ignore[attr-defined]
+    homework = found.homework
+    previous_lesson = lessons[-1] if lessons else None
+    return render(
+        request,
+        "courses/module_homework.html",
+        {
+            "course_family": course,
+            "module": module,
+            "lessons": lessons,
+            "rail": course_rail(request.user, module),
+            "rail_cohort": found.cohort,
+            "rail_homework": homework,
+            "current_homework": homework,
+            "rail_homework_state": (
+                learner_homework_state(request.user, homework, course=found.cohort)
+                if request.user.is_authenticated
+                else None
+            ),
+            "homework": homework,
+            "module_url": reverse("shared_module", args=[course.slug, module.slug]),
+            "previous_lesson": previous_lesson,
+            "previous_lesson_url": (
+                reverse("shared_lesson", args=[course.slug, module.slug, previous_lesson.slug])
+                if previous_lesson
+                else ""
+            ),
+            "cohort_homework_url": reverse(
+                "cohort_homework", args=[course.slug, found.cohort.identifier, homework.slug]
+            ),
+            "canonical_url": canonical_url,
+            "final_fields": found.final_fields,
+            "learning_in_public": found.learning_in_public,
+            "submission": found.submission,
+            **embedded_questions_context(found),
+        },
+    )
+
+
+def _posted_answer(request: HttpRequest, row: QuestionRow):
+    name = f"answer-{row.question.key}"
+    if row.question.kind == "checkbox":
+        return [value for value in request.POST.getlist(name) if value]
+    return request.POST.get(name, "")
+
+
+def _return_path(request: HttpRequest, fallback: str) -> str:
+    target = request.POST.get("next", "")
+    if target and url_has_allowed_host_and_scheme(
+        target, allowed_hosts={request.get_host()}, require_https=request.is_secure()
+    ):
+        return target
+    return fallback
+
+
+def _save_posted(request: HttpRequest, found: EmbeddedHomework, draft: HomeworkDraft):
+    """Save every answer the form posted (a ``present-<key>`` marker) into the draft.
+
+    A form that draws only some questions (a lesson's anchored ones) leaves the
+    others alone; an unanswered radio or checkbox group posts nothing but its
+    marker, which clears that answer.
+    """
+
+    assert found.assignment is not None
+    for row in found.rows:
+        if f"present-{row.question.key}" not in request.POST:
+            continue
+        draft = save_answer(
+            request.user,
+            found.assignment,
+            question_key=row.question.key,
+            answer=_posted_answer(request, row),
+            revision=draft.revision,
+            token=draft.token,
+            draft=draft,
+        )
+    if found.mode == LIVE and found.learning_in_public is not None:
+        if LEARNING_IN_PUBLIC_KEY in request.POST:
+            draft = save_answer(
+                request.user,
+                found.assignment,
+                question_key=LEARNING_IN_PUBLIC_KEY,
+                answer=request.POST.get(LEARNING_IN_PUBLIC_KEY, ""),
+                revision=draft.revision,
+                token=draft.token,
+                draft=draft,
+            )
+    final_fields: tuple[FinalField, ...] = found.assignment.final_fields
+    if (
+        found.mode == LIVE
+        and final_fields
+        and all(item.key in request.POST for item in final_fields)
+    ):
+        draft = save_final_fields(
+            request.user,
+            found.assignment,
+            values={item.key: request.POST.get(item.key, "").strip() for item in final_fields},
+            revision=draft.revision,
+            token=draft.token,
+            draft=draft,
+        )
+    return draft
+
+
+def _changed_elsewhere(request: HttpRequest, destination: str) -> HttpResponse:
+    messages.error(
+        request,
+        "Your answers changed in another tab. Check them and save again.",
+        extra_tags="homework",
+    )
+    return redirect(destination)
+
+
+def _submit(request: HttpRequest, found: EmbeddedHomework) -> HttpResponse:
+    """Save the posted answers; with ``intent=submit``, then submit the draft once."""
+
+    page = module_homework_path(found.course, found.module)
+    intent = request.POST.get("intent", "submit")
+    if found.mode == BLOCKED:
+        raise PermissionDenied("Registration approval is required before submitting.")
+    if found.mode not in EDITABLE_MODES or found.draft is None or found.assignment is None:
+        messages.error(request, "This homework is not open for submissions.", extra_tags="homework")
+        return redirect(page)
+    if intent == "submit" and found.mode != LIVE:
+        messages.error(
+            request, "Practice answers are saved, never submitted.", extra_tags="homework"
+        )
+        return redirect(page)
+    if request.POST.get("draft_token", "") != str(found.draft.token):
+        return _changed_elsewhere(request, page)
+    try:
+        draft = _save_posted(request, found, found.draft)
+        if intent != "submit":
+            messages.success(request, "Your answers are saved.", extra_tags="homework")
+            return redirect(_return_path(request, page))
+        adapter = DtcHomeworkStepsAdapter(
+            found.cohort, found.homework, _full_questions(found.homework)
+        )
+        result = submit_draft(
+            request, found.assignment, adapter, revision=draft.revision, token=draft.token
+        )
+    except DraftConflict:
+        return _changed_elsewhere(request, page)
+    except ValidationError as error:
+        for message in error.messages:
+            messages.error(request, message, extra_tags="homework")
+        return redirect(page)
+    if isinstance(result, HttpResponse) and result.status_code not in (301, 302, 303):
+        return result
+    return redirect(page)
+
+
+@require_POST
+def save_embedded_answer(request: HttpRequest, homework_id: int, question_key: str):
+    """Autosave exactly one answer at the caller's draft revision (AISL's endpoint)."""
+
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Authentication required"}, status=401)
+    placement = (
+        CohortSharedModule.objects.filter(terminal_homework_id=homework_id)
+        .select_related(
+            "cohort",
+            "terminal_homework",
+            "shared_module",
+            "shared_module__curriculum__course",
+        )
+        .first()
+    )
+    if placement is None or not embedded_homework_enabled(
+        placement.shared_module.curriculum.course
+    ):
+        return JsonResponse({"error": "Homework not found"}, status=404)
+    course = placement.shared_module.curriculum.course
+    module = placement.shared_module
+    homework = placement.terminal_homework
+    assert homework is not None
+    enrollments: ReaderEnrollments = reader_enrollments(request.user, course)
+    submission = Submission.objects.filter(homework=homework, student=request.user).first()
+    mode = answer_mode(
+        request.user,
+        placement.cohort,
+        homework,
+        enrollments,
+        submission=submission,
+        wall_blocked=registration_wall_blocks_user(placement.cohort, request.user),
+    )
+    if mode == LIVE:
+        enrollment = enrollments.by_cohort.get(placement.cohort_id)
+        assignment = _live_assignment(
+            placement, homework, _full_questions(homework), submission, enrollment
+        )
+    elif mode == PRACTICE:
+        assignment = practice_assignment(module, public_questions(homework))
+    else:
+        return JsonResponse({"error": "This homework is not open for answers."}, status=403)
+    question = next((item for item in assignment.questions if item.key == question_key), None)
+    if question is None:
+        return JsonResponse({"error": "Question does not belong to this homework"}, status=404)
+    try:
+        token = uuid.UUID(request.POST.get("draft_token", ""))
+    except (TypeError, ValueError, AttributeError):
+        return JsonResponse({"error": "Draft changed. Reload and try again."}, status=409)
+    if not HomeworkDraft.objects.filter(
+        user=request.user, assignment_key=assignment.key, token=token
+    ).exists():
+        return JsonResponse({"error": "Draft changed. Reload and try again."}, status=409)
+    try:
+        revision = int(request.POST.get("revision", ""))
+        if revision < 0:
+            raise ValueError
+    except ValueError:
+        return JsonResponse({"error": "Invalid revision"}, status=400)
+    answer = (
+        request.POST.getlist("answer")
+        if question.type == "checkbox"
+        else request.POST.get("answer", "")
+    )
+    try:
+        draft = save_answer(
+            request.user,
+            assignment,
+            question_key=question.key,
+            answer=answer,
+            revision=revision,
+            token=token,
+        )
+    except DraftConflict:
+        return JsonResponse({"error": "Draft changed. Reload and try again."}, status=409)
+    except ValidationError as error:
+        return JsonResponse({"error": " ".join(error.messages)}, status=400)
+    return JsonResponse({"revision": draft.revision, "saved": True})
+
+
+def lesson_embedded_questions(
+    request: HttpRequest, course: Course, module: SharedModule, lesson: SharedLesson
+) -> dict[str, object]:
+    """The anchored-question block of one lesson page, or nothing.
+
+    Only on a course with embedded homework, and only the questions of the
+    reader's homework that the course repository anchored to this lesson.
+    """
+
+    if not embedded_homework_enabled(course):
+        return {}
+    # A cheap check first (the placement and the cached public questions),
+    # so a lesson with no anchored question never seeds a draft or reads the
+    # reader's submission.
+    placement = module_homework_placement(course, module, reader_enrollments(request.user, course))
+    if placement is None or placement.terminal_homework is None:
+        return {}
+    if not any(
+        question.lesson_id == lesson.pk
+        for question in public_questions(placement.terminal_homework)
+    ):
+        return {}
+    found = embedded_homework(request, course, module)
+    if found is None:
+        return {}
+    rows = [row for row in found.rows if row.question.lesson_id == lesson.pk]
+    if not rows:
+        return {}
+    return embedded_questions_context(found, rows)
+
+
+__all__ = (
+    "PUBLIC",
+    "embedded_homework",
+    "embedded_questions_context",
+    "lesson_embedded_questions",
+    "module_homework_view",
+    "save_embedded_answer",
+)

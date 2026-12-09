@@ -1,0 +1,90 @@
+{% comment %}
+  Homework questions embedded in the course content (courses.views.module_homework),
+  drawn inside the caller's one prose content block: each question is its
+  authored "Question N" section of the homework text (heading, explanation,
+  code) with the answer right below it.  A question with no authored section
+  shows its own text under a "Question N" heading.  The module homework page
+  draws every question, a lesson page the ones anchored to it.
+
+  The rows come from the public serializer (text, options, points; never an
+  answer key).  What the reader may do is `embedded_mode`:
+
+    public     signed out: the text and options only, no inputs
+    live       open homework of a live cohort: inputs autosave to the draft
+    practice   ungraded practice: inputs autosave to the practice draft
+    blocked    registration approval pending: the text and options only
+    submitted  closed with the learner's submission: their answers, read-only,
+               with each question's result once the homework is scored
+
+  The caller owns the surrounding <form> (and its CSRF token) when inputs are
+  drawn; `[data-embedded-homework]` carries the draft token and revision the
+  autosave script (embedded_homework.js) sends with every save.
+{% endcomment %}
+{% for row in embedded_rows %}
+  {% if row.lead_html %}
+    <div class="eh-lead">
+      {{ row.lead_html|safe }}
+    </div>
+  {% endif %}
+  <section class="eh-q" id="question-{{ row.question.key }}" data-question-key="{{ row.question.key }}" data-question-kind="{{ row.question.kind }}"{% if embedded_editable %} data-save-url="{{ row.save_url }}" data-answered="{% if row.value or row.selected %}true{% else %}false{% endif %}"{% endif %} aria-labelledby="eh-label-{{ row.question.pk }}">
+    {% if row.prompt_label %}
+      <h3 id="eh-label-{{ row.question.pk }}">{{ row.prompt_label }}</h3>
+      {{ row.prompt_html|safe }}
+    {% else %}
+      <h3 id="eh-label-{{ row.question.pk }}">Question {{ row.question.number }}</h3>
+      <p class="eh-text">{{ row.question.text }}</p>
+    {% endif %}
+    {% if embedded_mode == "public" or embedded_mode == "blocked" %}
+      {% if row.question.options and not row.options_in_prompt %}
+        <ul>
+          {% for option in row.question.options %}
+            <li>{{ option.label }}</li>
+          {% endfor %}
+        </ul>
+      {% endif %}
+    {% else %}
+      <fieldset class="eh-answer">
+        <legend class="eh-answer-head">
+          <span>Your answer</span>
+          {% if row.question.points %}
+            <span class="mono-note">{{ row.question.points }} point{{ row.question.points|pluralize }}</span>
+          {% else %}
+            <span class="mono-note">not graded</span>
+          {% endif %}
+          {% if embedded_editable %}
+            <span class="mono-note eh-status" data-question-status aria-live="polite">{% if row.value or row.selected %}Saved{% else %}Not answered yet{% endif %}</span>
+          {% endif %}
+        </legend>
+        {% if row.question.kind == "choice" or row.question.kind == "checkbox" %}
+          <div class="eh-options">
+            {% for option in row.question.options %}
+              <label class="eh-option">
+                <input type="{% if row.question.kind == 'choice' %}radio{% else %}checkbox{% endif %}" name="answer-{{ row.question.key }}" value="{{ option.key }}" data-answer-input{% if option.key in row.selected %} checked{% endif %}{% if not embedded_editable %} disabled{% endif %}>
+                <span>{{ option.label }}</span>
+              </label>
+            {% endfor %}
+          </div>
+        {% elif row.question.kind == "short_text" %}
+          <input class="field-input eh-short" type="{{ row.question.input_type }}"{% if row.question.input_step %} step="{{ row.question.input_step }}"{% endif %} name="answer-{{ row.question.key }}" value="{{ row.value }}" data-answer-input aria-labelledby="eh-label-{{ row.question.pk }}"{% if not embedded_editable %} disabled{% endif %}>
+        {% else %}
+          <textarea class="field-input" rows="4" name="answer-{{ row.question.key }}" data-answer-input aria-labelledby="eh-label-{{ row.question.pk }}"{% if not embedded_editable %} disabled{% endif %}>{{ row.value }}</textarea>
+        {% endif %}
+        {% if embedded_editable %}
+          <input type="hidden" name="present-{{ row.question.key }}" value="1">
+        {% endif %}
+        {% if row.result %}
+          <p class="eh-result">
+            {% if row.result.correct %}
+              <span class="status-pill status-pill-mint">Correct</span>
+            {% else %}
+              <span class="status-pill status-pill-wait">Incorrect</span>
+            {% endif %}
+            {% if row.result.correct_answer %}
+              <span class="mono-note">Correct answer: {{ row.result.correct_answer }}</span>
+            {% endif %}
+          </p>
+        {% endif %}
+      </fieldset>
+    {% endif %}
+  </section>
+{% endfor %}

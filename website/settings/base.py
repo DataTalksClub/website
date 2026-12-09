@@ -120,10 +120,6 @@ CANONICAL_ORIGIN = os.getenv("CANONICAL_ORIGIN", "https://datatalks.club").rstri
 INDEXNOW_KEY = os.getenv("INDEXNOW_KEY", "").strip()
 INDEXNOW_ENDPOINT = os.getenv("INDEXNOW_ENDPOINT", "https://api.indexnow.org/indexnow").strip()
 INDEXNOW_PING_ON_BOOT = env_flag("INDEXNOW_PING_ON_BOOT", default=True)
-# Course families whose cohort lives only in the URL path, never in a
-# ``?cohort=`` query (the cohort-param SEO/UX pilot; see
-# courses/services/cohort_url_policy.py).  Other families keep the query.
-COHORT_PATH_ONLY_COURSES = frozenset(env_list("COHORT_PATH_ONLY_COURSES", "ml-zoomcamp"))
 # Source-managed homework answer keys are injected by the runtime secret boundary.  An empty
 # value deliberately fails closed when encrypted curriculum is used without configuration.
 COURSE_HOMEWORK_ANSWER_KEYRING = os.getenv("COURSE_HOMEWORK_ANSWER_KEYRING", "")
@@ -170,6 +166,7 @@ INSTALLED_APPS = [
     "community_base.homework_steps",
     "event_qna",
     "surveys.apps.SurveysConfig",
+    "partners.apps.PartnersConfig",
     "event_registrants",
     "studio.apps.StudioConfig",
     "management_api.apps.ManagementAPIConfig",
@@ -231,6 +228,10 @@ MIDDLEWARE = [
     # Splits sign-in requests (password POST, OAuth callbacks) into provider,
     # hashing, SQL and session phases in one log line; inert elsewhere.
     "accounts.signin_phases.SignInPhaseMiddleware",
+    # A passive timezone save of a zone the server rejects is answered here,
+    # before the read-your-own-writes pin and the session lookup can cost a
+    # primary statement (intake 3503a4c2).
+    "accounts.middleware.PassiveTimezoneRejectionMiddleware",
     "core.db_router.ReadReplicaMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "core.middleware.ReadinessProbeCommonMiddleware",
@@ -244,6 +245,9 @@ MIDDLEWARE = [
     # requests bypass) and inside ResponsePolicyMiddleware (so the outer
     # privacy policy still classifies served hits against the live request).
     # Disabled by default; production opts in explicitly.
+    # Caps anonymous leaderboard URLs per client with 429 + Retry-After;
+    # credentialed requests pass untouched (intake 9da950e8).
+    "core.anonymous_rate_limit.AnonymousLeaderboardRateLimitMiddleware",
     "core.page_cache.AnonymousPageCacheMiddleware",
     "accounts.middleware.DurableAccountSessionMiddleware",
     # BE-01: production /admin/ passes only for a break-glass principal.
@@ -251,8 +255,8 @@ MIDDLEWARE = [
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     "allauth.account.middleware.AccountMiddleware",
-    # Path-only course families (COHORT_PATH_ONLY_COURSES): a signed-in
-    # learner's /courses/<family>/<cohort>/... visit sets their session cohort.
+    # A signed-in learner's /courses/<family>/<cohort>/... visit sets their
+    # session cohort (courses.middleware).
     "courses.middleware.CohortPathContextMiddleware",
 ]
 
@@ -264,9 +268,14 @@ MIDDLEWARE = [
 # the session and user before its one UPDATE, and its passive calls usually
 # write nothing at all (intake 3503a4c2).  The provider sign-in start POSTs
 # read only the session and the provider app before they write the OAuth
-# state into the session (intake f4482c77).
+# state into the session (intake f4482c77).  The course registration POST
+# reads the session, the member and their registrations before its first
+# write; a duplicate that slips past a lagging read loses on the unique
+# (campaign, address) pair and answers with the existing row, and the
+# browser's own previous write pins it to the primary (intake 921b7eb3).
 DB_REPLICA_UNTIL_WRITE_URL_NAMES = frozenset(
     {
+        "registration_campaign",
         "cohort_homework_step",
         "homework_step",
         "update_timezone_preference",
@@ -767,3 +776,11 @@ CERTIFICATE_AWS_REGION = os.getenv("CERTIFICATE_AWS_REGION", "eu-west-1").strip(
 # Optional write-back of issued URLs to the legacy CMP (courses.datatalks.club); CLI-only.
 CMP_BASE_URL = os.getenv("CMP_BASE_URL", "https://courses.datatalks.club").strip().rstrip("/")
 CMP_STAFF_API_TOKEN = os.getenv("CMP_STAFF_API_TOKEN", "").strip()
+# The categorized Downloads catalogue (/downloads, /downloads/<slug>) and its
+# form: live, with the file released only after the address's confirmation
+# click (intake 223bd9d8; the owner withdrew the preview hold).
+DOWNLOADS_CATALOG_ENABLED = env_flag("DOWNLOADS_CATALOG_ENABLED", default=True)
+# The legacy public /downloads/<slug>.pdf redirects to the gated page, so no
+# file is served before confirmation.  Invalidate /downloads/* at the CDN
+# after the release that switches it on.
+DOWNLOADS_GATE_LEGACY_PDF = env_flag("DOWNLOADS_GATE_LEGACY_PDF", default=True)

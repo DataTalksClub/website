@@ -15,6 +15,10 @@ class APIError(RuntimeError):
     """HTTP or API error returned by the management server."""
 
 
+class EdgeBlockedError(APIError):
+    """CloudFront/WAF refused the request before it reached the server."""
+
+
 def _is_cloudfront_block(response: httpx.Response) -> bool:
     if response.status_code != 403:
         return False
@@ -111,7 +115,7 @@ class DtcClient:
             if _is_cloudfront_block(response):
                 cf_id = response.headers.get("x-amz-cf-id", "")
                 suffix = f" (cf_id={cf_id})" if cf_id else ""
-                raise APIError(
+                raise EdgeBlockedError(
                     f"HTTP 403 (CloudFront/WAF blocked request{suffix}): "
                     "check request body size (edge WAF caps single bodies at 8 KB) "
                     "or IPv4/IPv6 routing."
@@ -140,6 +144,16 @@ class DtcClient:
         if extra_headers:
             headers.update(extra_headers)
         return self._request("POST", path, json=json_body or {}, headers=headers)
+
+    def put(
+        self,
+        path: str,
+        *,
+        json_body: dict[str, Any] | None = None,
+        idempotency_key: str | None = None,
+    ) -> dict[str, Any]:
+        headers = {"Idempotency-Key": idempotency_key or str(uuid.uuid4())}
+        return self._request("PUT", path, json=json_body or {}, headers=headers)
 
     def patch(
         self,

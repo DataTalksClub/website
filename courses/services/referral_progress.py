@@ -24,7 +24,9 @@ code.
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any
 
 from django.db.models import Count
@@ -34,26 +36,38 @@ from courses.models import Cohort, CourseRegistration, Enrollment, RegistrationC
 from courses.models.referral_rewards import ReferralReward, ReferralRewardSet
 from courses.random_names import stable_random_name
 from courses.services.invite_links import (
-    cohort_invite_counts,
+    cohort_invite_standings,
     confirmed_invite_counts,
     inviter_registration,
+    pending_invite_count,
 )
 
 __all__ = [
     "LEADERBOARD_SIZE",
     "HIDDEN_NAME",
+    "InviterStanding",
     "LeaderboardRow",
+    "Milestone",
+    "ReferralLeaderboard",
     "ReferralScope",
+    "RewardGroup",
     "RewardState",
+    "inviter_standing",
+    "milestones",
+    "next_group",
+    "reward_noun",
+    "pending_invites",
     "referral_leaderboard",
     "referral_scope",
+    "reward_groups",
     "reward_states",
+    "staff_reward_issues",
     "scope_for_campaign",
     "verified_invite_count",
     "verified_invites",
 ]
 
-LEADERBOARD_SIZE = 50
+LEADERBOARD_SIZE = 25
 HIDDEN_NAME = "Hidden participant"
 
 
@@ -131,10 +145,38 @@ def verified_invite_count(user: Any, scope: ReferralScope) -> int:
 
 @dataclass(frozen=True, slots=True)
 class LeaderboardRow:
+    """One inviter on the board.
+
+    ``rank`` is competition ranking (1, 1, 1, 4). ``tied_above`` marks a row
+    that shares its rank with the row before it, so the board prints the
+    number once per tie group and "=" on the rest.
+    """
+
     rank: int
     name: str
     verified: int
     is_you: bool = False
+    tied_above: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ReferralLeaderboard:
+    """The ranked board, the viewer's own row when it is outside the top, and the totals."""
+
+    rows: list[LeaderboardRow]
+    you: LeaderboardRow | None
+    total: int
+    has_ties: bool
+    viewer_rank: int | None = None
+    viewer_verified: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class InviterStanding:
+    """Where the viewer stands, without loading any names: the invite page's teaser."""
+
+    total: int
+    rank: int | None
 
 
 def _display_names(cohort: Cohort, registrations: list[CourseRegistration]) -> dict[int, str]:
@@ -157,25 +199,51 @@ def _display_names(cohort: Cohort, registrations: list[CourseRegistration]) -> d
     return names
 
 
-def referral_leaderboard(
-    scope: ReferralScope, *, viewer_inviter_id: int | None = None, limit: int = LEADERBOARD_SIZE
-) -> tuple[list[LeaderboardRow], LeaderboardRow | None]:
-    """The top ``limit`` inviters and, when outside them, the viewer's own row.
+def _ranked(scope: ReferralScope) -> tuple[list[tuple[int, int]], dict[int, int]]:
+    """Every inviter with a verified invite, best first, and each one's competition rank.
 
-    Ranked by verified invites, most first. Equal counts share a rank and keep
-    a stable order (the earlier registration first). Inviters with no verified
-    invite are not listed.
+    Most verified invites first. Within equal counts, whoever reached the count
+    first comes first (the latest confirmation among their counted invitees),
+    then the earlier registration.
     """
 
-    counts = cohort_invite_counts(scope.campaign, scope.cohort.pk)
-    ordered = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+    standings = cohort_invite_standings(scope.campaign, scope.cohort.pk)
+    far_future = datetime.max.replace(tzinfo=UTC)
+    ordered = sorted(
+        standings.items(),
+        key=lambda item: (-item[1][0], item[1][1] or far_future, item[0]),
+    )
     ranks: dict[int, int] = {}
     previous = None
-    for index, (pk, count) in enumerate(ordered, 1):
+    rank = 0
+    for index, (pk, (count, _reached)) in enumerate(ordered, 1):
         if count != previous:
             rank = index
             previous = count
         ranks[pk] = rank
+    return [(pk, count) for pk, (count, _reached) in ordered], ranks
+
+
+def inviter_standing(scope: ReferralScope, viewer_inviter_id: int | None) -> InviterStanding:
+    ordered, ranks = _ranked(scope)
+    rank = ranks.get(viewer_inviter_id) if viewer_inviter_id is not None else None
+    return InviterStanding(total=len(ordered), rank=rank)
+
+
+def referral_leaderboard(
+    scope: ReferralScope, *, viewer_inviter_id: int | None = None, limit: int | None = None
+) -> ReferralLeaderboard:
+    """The top ``limit`` inviters and, when outside them, the viewer's own row.
+
+    ``limit`` defaults to :data:`LEADERBOARD_SIZE`.
+
+    Ranked by :func:`_ranked`. Inviters with no verified invite are not listed.
+    """
+
+    if limit is None:
+        limit = LEADERBOARD_SIZE
+    ordered, ranks = _ranked(scope)
+    counts = dict(ordered)
     top = ordered[:limit]
     wanted = [pk for pk, _ in top]
     viewer_outside = (
@@ -187,15 +255,19 @@ def referral_leaderboard(
         wanted.append(viewer_inviter_id)  # type: ignore[arg-type]
     registrations = list(CourseRegistration.objects.filter(pk__in=wanted).only("pk", "user_id"))
     names = _display_names(scope.cohort, registrations)
-    rows = [
-        LeaderboardRow(
-            rank=ranks[pk],
-            name=names.get(pk, HIDDEN_NAME),
-            verified=count,
-            is_you=pk == viewer_inviter_id,
+    rows = []
+    previous_rank = None
+    for pk, count in top:
+        rows.append(
+            LeaderboardRow(
+                rank=ranks[pk],
+                name=names.get(pk, HIDDEN_NAME),
+                verified=count,
+                is_you=pk == viewer_inviter_id,
+                tied_above=ranks[pk] == previous_rank,
+            )
         )
-        for pk, count in top
-    ]
+        previous_rank = ranks[pk]
     you = None
     if viewer_outside:
         you = LeaderboardRow(
@@ -204,7 +276,15 @@ def referral_leaderboard(
             verified=counts[viewer_inviter_id],  # type: ignore[index]
             is_you=True,
         )
-    return rows, you
+    rank_counts = Counter(ranks.values())
+    return ReferralLeaderboard(
+        rows=rows,
+        you=you,
+        total=len(ordered),
+        has_ties=any(rank_counts[row.rank] > 1 for row in [*rows, *([you] if you else [])]),
+        viewer_rank=ranks.get(viewer_inviter_id) if viewer_inviter_id is not None else None,
+        viewer_verified=counts.get(viewer_inviter_id, 0) if viewer_inviter_id is not None else 0,
+    )
 
 
 # --- rewards ---------------------------------------------------------------
@@ -274,6 +354,21 @@ def reward_readiness(reward: ReferralReward, scope: ReferralScope) -> tuple[tupl
     return tuple(issues), url
 
 
+def _event_noun(reward: ReferralReward) -> str:
+    """How the page names an event reward in a sentence: "the workshop" or "the event"."""
+
+    text = f"{reward.title} {reward.description}".lower()
+    return "the workshop" if "workshop" in text else "the event"
+
+
+def reward_noun(reward: ReferralReward) -> str:
+    """A reward named inside "1 more for …": the event's kind, or a download's title."""
+
+    if reward.kind == ReferralReward.Kind.EVENT:
+        return _event_noun(reward)
+    return reward.title
+
+
 def reward_states(scope: ReferralScope, verified: int) -> list[RewardState]:
     if scope.reward_set is None:
         return []
@@ -290,7 +385,9 @@ def reward_states(scope: ReferralScope, verified: int) -> list[RewardState]:
         label = ""
         if ready:
             label = (
-                "Register for the event" if reward.kind == ReferralReward.Kind.EVENT else "Download"
+                f"Register for {_event_noun(reward)}"
+                if reward.kind == ReferralReward.Kind.EVENT
+                else "Download"
             )
         states.append(
             RewardState(
@@ -306,5 +403,80 @@ def reward_states(scope: ReferralScope, verified: int) -> list[RewardState]:
     return states
 
 
-def next_milestone(states: list[RewardState]) -> RewardState | None:
-    return next((state for state in states if not state.unlocked), None)
+@dataclass(frozen=True, slots=True)
+class RewardGroup:
+    """Every reward at one threshold: the page heads the group once ("10 invites · 2 rewards")."""
+
+    threshold: int
+    states: list[RewardState]
+    unlocked: bool
+    remaining: int
+
+    @property
+    def target(self) -> str:
+        """What reaching this threshold earns, inside "1 more for …"."""
+
+        if len(self.states) == 1:
+            return reward_noun(self.states[0].reward)
+        return f"{len(self.states)} rewards"
+
+
+def reward_groups(states: list[RewardState]) -> list[RewardGroup]:
+    groups: dict[int, list[RewardState]] = {}
+    for state in states:
+        groups.setdefault(state.reward.threshold, []).append(state)
+    return [
+        RewardGroup(
+            threshold=threshold,
+            states=members,
+            unlocked=members[0].unlocked,
+            remaining=members[0].remaining,
+        )
+        for threshold, members in sorted(groups.items())
+    ]
+
+
+@dataclass(frozen=True, slots=True)
+class Milestone:
+    """One node on the invite page's milestone track."""
+
+    threshold: int
+    rewards: int
+    reached: bool
+    percent: int
+
+
+def milestones(groups: list[RewardGroup]) -> tuple[list[Milestone], int]:
+    """One node per distinct threshold on a track scaled to the highest one, and that maximum."""
+
+    if not groups:
+        return [], 0
+    top = groups[-1].threshold
+    nodes = [
+        Milestone(
+            threshold=group.threshold,
+            rewards=len(group.states),
+            reached=group.unlocked,
+            percent=round(group.threshold * 100 / top) if top else 100,
+        )
+        for group in groups
+    ]
+    return nodes, top
+
+
+def next_group(groups: list[RewardGroup]) -> RewardGroup | None:
+    return next((group for group in groups if not group.unlocked), None)
+
+
+def staff_reward_issues(states: list[RewardState]) -> list[RewardState]:
+    """The rewards that are not deliverable yet, with what blocks each: staff only."""
+
+    return [state for state in states if state.issues]
+
+
+def pending_invites(inviter: CourseRegistration | None, scope: ReferralScope) -> int:
+    """How many friends registered through the member's link and still have to confirm."""
+
+    if inviter is None:
+        return 0
+    return pending_invite_count(inviter, scope.cohort.pk)

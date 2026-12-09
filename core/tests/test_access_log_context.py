@@ -211,3 +211,37 @@ class CrawlerLabelTests(TestCase):
     def test_requests_answered_before_django_log_dashes(self) -> None:
         line = _render({}, path="/static/app.css")
         self.assertIn(" ua=- edge=- qs=- ", line)
+
+
+class QueryNamesLabelTests(TestCase):
+    """qk= names the query parameters, never their values (intake 9da950e8)."""
+
+    def test_names_are_sorted_and_values_never_logged(self) -> None:
+        from core.access_log_context import QUERY_NAMES_ENVIRON_KEY
+
+        response = self.client.get(
+            "/sponsors?utm_source=newsletter-canary&cohort=2025&fbclid=secret-canary"
+        )
+        label = response.wsgi_request.META[QUERY_NAMES_ENVIRON_KEY]
+        self.assertEqual(label, "cohort,fbclid,utm_source")
+        line = _render({QUERY_NAMES_ENVIRON_KEY: label}, path="/sponsors")
+        self.assertIn(" qk=cohort,fbclid,utm_source", line)
+        self.assertNotIn("canary", line)
+
+    def test_no_query_logs_a_dash(self) -> None:
+        from core.access_log_context import QUERY_NAMES_ENVIRON_KEY
+
+        response = self.client.get("/sponsors")
+        self.assertEqual(response.wsgi_request.META[QUERY_NAMES_ENVIRON_KEY], "-")
+        self.assertIn(" qk=-", _render({}, path="/sponsors"))
+
+    def test_names_that_could_carry_data_are_masked_and_long_lists_capped(self) -> None:
+        from core.access_log_context import query_names
+
+        self.assertEqual(query_names("a1b2c3d4e5=1&page=2"), "?,page")
+        self.assertEqual(query_names("x" * 40 + "=1"), "?")
+        self.assertEqual(query_names("bare-token-canary"), "?")
+        self.assertEqual(query_names("plain"), "?")
+        self.assertEqual(query_names("user%40example.invalid=1"), "?")
+        many = "&".join(f"p{letter}=1" for letter in "abcdefghij")
+        self.assertEqual(query_names(many), "pa,pb,pc,pd,pe,pf,pg,ph,+")

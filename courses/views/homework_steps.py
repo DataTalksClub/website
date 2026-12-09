@@ -35,7 +35,6 @@ from courses.models.homework import (
 )
 from courses.registration import render_markdown
 from courses.registration_wall import registration_wall_blocks_user, require_registration_approval
-from courses.services.cohort_url_policy import cohort_path_only
 from courses.views.homework_context import homework_detail_build_context_authenticated
 from courses.views.homework_submission import HomeworkPostData, process_homework_submission
 from courses.views.url_utils import canonical_cohort_url_kwargs
@@ -60,21 +59,6 @@ def homework_step_url(course, homework, step):
             "homework_step": step,
         },
     )
-
-
-def step_context_query_params(request, course):
-    """Keep only a valid explicit cohort context on child-step URLs.
-
-    A path-only family never carries the cohort in a query: the step path
-    already names it.
-    """
-
-    if cohort_path_only(course):
-        return {}
-    values = request.GET.getlist("cohort")
-    if values == [str(course.identifier)]:
-        return {"cohort": course.identifier}
-    return {}
 
 
 def question_key(question):

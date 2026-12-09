@@ -213,6 +213,13 @@ A choice question (`multiple_choice`, `checkboxes`) may declare `answer_type: an
 and no `answer`: an ungraded survey choice, as CMP ran MediaGen Homework 1's
 "Which GPU did you run on?".
 
+A question may declare `lesson: <lesson-slug>`: the slug of a lesson in the module
+the homework closes. On a course with `Course.embedded_homework` on, the question then
+also renders on that lesson page (the text stays on the one `Question` row); every
+question renders on the cohort-free `/courses/<course>/<module>/homework` page. An
+anchor naming no lesson of that module rejects the pull (`question_lesson_unknown`);
+archive and legacy-modules homework import anchors as unset.
+
 A `projects:` entry with only `slug` and `module` is a *placement*: the attempt was
 created by the CMP content import, which keeps owning its title, deadlines, peers and
 criteria, and the repository only places it in a shared module (`Project.shared_module`).
@@ -383,7 +390,7 @@ by this application** from that projection — `content/public_urls.py:213-228` 
 hub, detail, search corpus, graph, special pages, feed, sitemap, robots and assets.
 Owner ruling: **the wiki source stays in podwiki.** The serving stays ours.
 
-**4 — `DataTalksClub/faq`** @ `08b3d702…`. `scripts/prod/import_faq.py`, which used to
+**4 — `DataTalksClub/faq`** @ `b87a7cd8…`. `scripts/prod/import_faq.py`, which used to
 import a reviewed `faq_projection.json` snapshot into `ContentDocument`, is gone:
 `content/faq_data.py` reads `content.models.SyncedDocument` rows now, written by the
 live `community_base.content_sync` engine's `dtc-faq` parser (`manage.py sync_content`
@@ -1128,6 +1135,20 @@ deploy/oneoff.sh run --name legacy-project-url-repair --input <pruned zoomcamp-s
     -- python scripts/prod/import_legacy_project_url_repair.py \
        --deployment-target website-production --allow-production-write website-production \
        --source-repo /oneoff/input/zoomcamp-scoring [--apply]
+```
+
+Until 2026-12-09 the importer also wrote "Imported from the archived
+DataTalksClub/zoomcamp-scoring history. …" as every historical cohort, homework and
+project description, so it became the homework page lede and meta description. It now
+writes plain descriptions (cohort: "<course> <year> cohort.", homework: "<cohort>
+homework: <title>.", project: empty). `scripts/prod/import_legacy_note_repair.py`
+rewrites the rows that still carry the note to those values and leaves any other text
+alone. It needs no source checkout; dry run unless `--apply`:
+
+```
+deploy/oneoff.sh run --name legacy-note-repair \
+    -- python scripts/prod/import_legacy_note_repair.py \
+       --deployment-target website-production --allow-production-write website-production [--apply]
 ```
 
 ### 14 — Event identity manifest

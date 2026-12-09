@@ -26,7 +26,6 @@ from accounts.home_dismissals import (
     CHECKLIST_SKIP_COURSE,
     CHECKLIST_SKIP_PROFILE,
     CHECKLIST_SKIP_SLACK,
-    CHECKLIST_SLACK_DONE,
     HOME_DISMISSAL_KEYS,
 )
 from content.event_content import upcoming_events as next_upcoming_events
@@ -40,7 +39,6 @@ from courses.models.homework import Homework, HomeworkState, Submission
 from courses.models.project import Project, ProjectState, ProjectSubmission
 from courses.registration_wall import application_status
 from courses.services.course_catalog_cards import course_family_cards
-from courses.services.invite_links import invite_links_for_families
 from courses.services.registration_campaigns import next_edition_campaigns_for_cohorts
 from courses.services.viewer_state import viewer_enrollments, viewer_registrations
 from courses.views.course_list import prepare_course_list_courses
@@ -52,11 +50,11 @@ from courses.views.url_utils import canonical_cohort_url_kwargs, cohort_url
 __all__ = [
     "HOME_DISMISSAL_KEYS",
     "CHECKLIST_SKIP_COURSE",
-    "CHECKLIST_SLACK_DONE",
     "CHECKLIST_SKIP_SLACK",
     "CHECKLIST_SKIP_PROFILE",
     "CHECKLIST_DISMISSED",
     "build_member_home_context",
+    "member_home_context",
     "profile_is_complete",
 ]
 
@@ -103,7 +101,12 @@ class CohortCard:
     total_score: int | None = None
     certificate_url: str | None = None
     next_edition_campaign: object | None = None
-    invite_link: object | None = None
+    #: A self-paced edition: modules read and the "next cohort" choice
+    #: (``courses.services.self_paced.SelfPacedCard``).
+    self_paced: object | None = None
+    #: A finished, uncertified edition whose family runs self-paced while the
+    #: next cohort is not open: offer "Continue self-paced and join the next cohort".
+    offers_self_paced: bool = False
 
 
 @dataclass
@@ -510,6 +513,35 @@ def _finished_cohort_card(
     )
 
 
+def _attach_self_paced(user, active_cards, finished_cards, cohorts) -> None:
+    """Self-paced rows and the finished cards' "continue self-paced" offer (2026-12-09)."""
+
+    from courses.models.cohort import DeliveryMode
+    from courses.services import self_paced
+
+    self_paced_families = set()
+    for card in active_cards:
+        if card.cohort.delivery_mode == DeliveryMode.SELF_PACED:
+            card.self_paced = self_paced.self_paced_card(user, card.cohort)
+            self_paced_families.add(card.cohort.course_id)
+    candidates = [
+        card
+        for card in finished_cards
+        if card.next_edition_campaign is not None
+        and card.next_edition_campaign.current_course_id is None
+        and not card.certificate_url
+        and card.cohort.course_id not in self_paced_families
+    ]
+    if not candidates:
+        return
+    # One read for every candidate family, whatever the member holds.
+    offering = self_paced.families_with_self_paced_cohort(
+        {card.cohort.course_id for card in candidates}
+    )
+    for card in candidates:
+        card.offers_self_paced = card.cohort.course_id in offering
+
+
 @dataclass(frozen=True)
 class _PublicDiscoverCandidate:
     """One catalogue family card as every viewer sees it (no viewer state)."""
@@ -604,12 +636,18 @@ def checklist_items(
     *,
     has_cohorts: bool | None = None,
 ) -> list[ChecklistItem]:
+    from courses.views.cohort_setup import has_joined_or_requested_slack, slack_join_url
+
     course_complete = bool(my_cohorts(user)) if has_cohorts is None else has_cohorts
-    slack_complete = bool(
-        dismissals.get(CHECKLIST_SLACK_DONE) or dismissals.get(CHECKLIST_SKIP_SLACK)
+    # Done when the member is in Slack or has asked to join through the site's
+    # join flow -- never on the click of the link (owner 2026-12-09) -- or
+    # when they skip it.
+    slack_complete = bool(dismissals.get(CHECKLIST_SKIP_SLACK)) or has_joined_or_requested_slack(
+        user
     )
     profile_complete = profile_is_complete(user)
 
+    # Slack is the last item (owner 2026-12-09).
     items = [
         ChecklistItem(
             key="course",
@@ -623,15 +661,6 @@ def checklist_items(
             skip_key=CHECKLIST_SKIP_COURSE,
         ),
         ChecklistItem(
-            key="slack",
-            title="Join the DataTalks.Club Slack",
-            description="Where course questions get asked and answered.",
-            action_label="Join Slack",
-            action_url=reverse("slack"),
-            complete=slack_complete,
-            skip_key=CHECKLIST_SKIP_SLACK,
-        ),
-        ChecklistItem(
             key="profile",
             title="Tell us about you",
             description=(
@@ -641,6 +670,15 @@ def checklist_items(
             action_url=reverse("account_welcome"),
             complete=profile_complete or bool(dismissals.get(CHECKLIST_SKIP_PROFILE)),
             skip_key=CHECKLIST_SKIP_PROFILE,
+        ),
+        ChecklistItem(
+            key="slack",
+            title="Join the DataTalks.Club Slack",
+            description="Where course questions get asked and answered.",
+            action_label="Join Slack",
+            action_url=slack_join_url(),
+            complete=slack_complete,
+            skip_key=CHECKLIST_SKIP_SLACK,
         ),
     ]
     return items
@@ -670,7 +708,26 @@ def _unconfirmed_registrations(user) -> list[CourseRegistration]:
     )
 
 
+def member_home_context(request) -> dict:
+    """The signed-in home's context, the member's own part cached for ~45 s.
+
+    ``courses.services.member_home_cache`` keeps the per-member part and drops
+    it on the member's own writes; the upcoming-events strip is public and is
+    read fresh (from its shared cache) on every request.
+    """
+
+    from courses.services.member_home_cache import cached_member_home_context
+
+    context = cached_member_home_context(request.user, lambda: _member_context(request))
+    context["upcoming_events"] = upcoming_events()
+    return context
+
+
 def build_member_home_context(request) -> dict:
+    return {**_member_context(request), "upcoming_events": upcoming_events()}
+
+
+def _member_context(request) -> dict:
     user = request.user
     now = timezone.now()
     today = timezone.localdate(now)
@@ -728,23 +785,9 @@ def build_member_home_context(request) -> dict:
                 _finished_cohort_card(cohort, enrollment, campaigns.get(cohort.id))
             )
 
-    # One quiet invite line per course the member is in now or about to start
-    # (courses/services/invite_links.py), read for every listed course at once.
-    cohorts_by_family: dict = {}
-    for cohort in cohorts:
-        if cohort.visible:
-            cohorts_by_family.setdefault(cohort.course_id, []).append(cohort)
-    invite_links = invite_links_for_families(
-        user,
-        [card.cohort.course for card in active_cards + upcoming_cards],
-        cohorts_by_family=cohorts_by_family if cohorts_by_family else None,
-    )
-    for card in active_cards + upcoming_cards:
-        # A course listed twice (a running and an upcoming edition) gets one line.
-        card.invite_link = invite_links.pop(card.cohort.course_id, None)
-
     # Newest first, matching the cohort page's own recency ordering.
     finished_cards.sort(key=lambda card: card.cohort.year, reverse=True)
+    _attach_self_paced(user, active_cards, finished_cards, cohorts)
 
     due_soon: list[DeadlineItem] = []
     if len(active_cards) >= 2:
@@ -788,7 +831,6 @@ def build_member_home_context(request) -> dict:
         "discover_heading": (
             "Courses you can join today" if state == "state_1" else "More free courses"
         ),
-        "upcoming_events": upcoming_events(),
         "checklist_items": checklist,
         "checklist_complete": checklist_complete,
         "checklist_dismissed": checklist_dismissed,

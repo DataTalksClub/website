@@ -319,13 +319,22 @@ class InviteSurfaceTests(InviteLinkTestBase):
         self.assertIn("https://x.com/intent/post?", html)
         self.assertIn("Share on X", html)
         self.assertIn("courses/invite_link.js", html)
+        # The link sits in a read-only copy field, the Copy button attached to it.
+        field = html[html.index('<div class="copy-field">') :]
+        self.assertIn(f'value="{link.url}"', field[: field.index("</div>")])
+        self.assertIn("readonly", field[: field.index("</div>")])
+        self.assertIn(">Copy link</button>", field[: field.index("</div>")])
         self.assertEqual(render_to_string("courses/_invite_link.html", {}).strip(), "")
 
-    def test_the_member_home_has_one_quiet_line_per_course(self):
+    def test_the_member_home_course_rows_carry_no_invite(self):
+        """Owner 2026-12-09: "let's not make invite intrusive"; it lives on the cohort page."""
+
         self.client.force_login(self.inviter)
         response = self.client.get(reverse("home"))
-        self.assertContains(response, "data-invite-copy=", count=1)
-        self.assertContains(response, f"?ref={self.code}")
+        self.assertContains(response, "Your courses")
+        self.assertNotContains(response, "data-invite-copy")
+        self.assertNotContains(response, "Invite a friend")
+        self.assertNotContains(response, f"?ref={self.code}")
 
     def test_the_registration_done_state_offers_no_invite(self):
         self.client.get(self.invite_url())

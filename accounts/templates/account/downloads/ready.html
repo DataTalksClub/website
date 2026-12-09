@@ -1,0 +1,75 @@
+{% extends "core/content_page.html" %}
+{% load breadcrumbs design_system %}
+{% comment %}
+  The reply to a valid download form (accounts.views.downloads).  Only a
+  signed-in member whose own address is already confirmed gets the file here,
+  behind a signed link that works for 7 days; every other submit, even for an
+  address confirmed on another visit, is asked to click the emailed link,
+  whose page hands over the file.  Private and never cached.  It says nothing
+  about the address beyond what the visitor chose on the form.
+{% endcomment %}
+
+{% block document_title %}
+  {% if outcome.file_ready %}
+    Your download is ready
+  {% else %}
+    Confirm your email to download
+  {% endif %}
+  · DataTalks.Club
+{% endblock %}
+
+{% block metadata %}
+  <meta name="robots" content="noindex">
+  <meta name="referrer" content="no-referrer">
+{% endblock %}
+
+{% block design_system_css %}
+  {% design_system_css "downloads" %}
+{% endblock %}
+
+{% block page_header %}
+  {% url 'downloads' as downloads_url %}
+  {% breadcrumbs "Downloads" downloads_url resource.title resource.path %}
+  {% if outcome.file_ready %}
+    <h1>Your download is ready</h1>
+  {% else %}
+    <h1>Confirm your email to download</h1>
+  {% endif %}
+{% endblock %}
+
+{% block page_content %}
+  {% comment %}
+    First touch (intake 223bd9d8): one email, and the file waits for its
+    click; the page that click opens has the download button.
+  {% endcomment %}
+  <section class="card ready-card" aria-labelledby="next-heading">
+    {% if outcome.file_ready %}
+      <a class="cta cta-primary ready-action interactive-lift" href="{% url 'download_file' resource.slug %}?token={{ file_token|urlencode }}" download>Download the PDF</a>
+      <p class="mono-note">The link works for 7 days.</p>
+      <h2 id="next-heading">What happens next</h2>
+    {% else %}
+      <h2 id="next-heading">Check your inbox</h2>
+      <p>We sent you one email with a confirmation link. Click it to get the PDF. We send nothing else until you do.</p>
+    {% endif %}
+    {% if outcome.registration or outcome.newsletter %}
+      <ul>
+        {% if outcome.registration == "pending" %}
+          <li>The link also confirms your registration for the next cohort of {{ offer.course_title }} and your newsletter subscription.</li>
+        {% elif outcome.registration == "registered" %}
+          <li>You're registered for the next cohort of {{ offer.course_title }}.</li>
+        {% elif outcome.registration == "already" %}
+          <li>You're already registered for {{ offer.course_title }}.</li>
+        {% endif %}
+        {% if outcome.newsletter == "pending" and outcome.registration != "pending" %}
+          <li>
+            {% if outcome.file_ready %}
+              We sent you a link to confirm the newsletter. Nothing is sent until you click it.
+            {% else %}
+              The link also confirms your newsletter subscription.
+            {% endif %}
+          </li>
+        {% endif %}
+      </ul>
+    {% endif %}
+  </section>
+{% endblock %}

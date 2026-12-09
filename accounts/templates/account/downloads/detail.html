@@ -1,0 +1,115 @@
+{% extends "core/content_page.html" %}
+{% load seo design_system breadcrumbs accessibility static %}
+{% comment %}
+  /downloads/<slug>: one resource.  Its one primary action is Download, the
+  form's submit (_docs/design/specs/downloads-catalog.md).  The contact fields
+  are the course registration form's own (courses/_registration_field.html)
+  when the resource's course has an eligible next cohort, else the email
+  only.  The cohort box is ticked by default and only drawn with an offer;
+  the newsletter box is never ticked by the server.
+
+  No CSRF token on purpose, like the course page's registration form: this
+  render stays cacheable, and the submit only stores pending rows and emails
+  the typed address (accounts.views.downloads).
+{% endcomment %}
+
+{% block document_title %}
+  {{ seo_title }} · DataTalks.Club
+{% endblock %}
+
+{% block metadata %}
+  {{ block.super }}
+  <meta name="description" content="{{ seo_description }}">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="DataTalks.Club">
+  <meta property="og:title" content="{{ seo_title }}">
+  <meta property="og:description" content="{{ seo_description }}">
+  <meta property="og:url" content="{{ canonical_url }}">
+{% endblock %}
+
+{% block design_system_css %}
+  {% design_system_css "course-registration" "downloads" %}
+{% endblock %}
+
+{% block page_header %}
+  {% url 'downloads' as downloads_url %}
+  {% breadcrumbs "Downloads" downloads_url resource.category_label downloads_url|add:"#"|add:resource.category_anchor %}
+  <h1>{{ resource.title }}</h1>
+  <p class="download-lede">{{ resource.lead }}</p>
+  <p class="mono-note">
+    Free PDF, {{ resource.modules|length }} modules
+    {% if resource.course_title %}
+      for {{ resource.course_title }}
+    {% endif %}
+  </p>
+{% endblock %}
+
+{% block page_content %}
+  <div class="download-layout">
+    <section class="download-preview" aria-labelledby="preview-heading">
+      <h2 id="preview-heading" class="sr-only">Preview</h2>
+      <div class="download-sheet">
+        {% if resource.eyebrow %}
+          <p class="download-sheet-kicker">{{ resource.eyebrow }}</p>
+        {% endif %}
+        <p class="download-sheet-title">
+          <strong>{{ resource.title }}</strong>
+        </p>
+        <p>{{ resource.lead }}</p>
+        <ol>
+          {% for module in resource.modules %}
+            <li>
+              <strong>{{ module.title }}</strong>
+              <span>{{ module.focus }}</span>
+            </li>
+          {% endfor %}
+        </ol>
+      </div>
+    </section>
+
+    <section class="card download-form-card" aria-labelledby="get-heading">
+      <h2 id="get-heading">Get the PDF</h2>
+      <form method="post" action="{{ resource.path }}" class="registration-form" novalidate>
+        {% if form_error %}
+          <p class="a11y-error" role="alert">
+            <span class="sr-only">Error:</span>
+            {{ form_error }}
+          </p>
+        {% endif %}
+        {% accessibility_error_summary form %}
+        <p class="registration-fineprint">
+          Fields marked <span class="a11y-required" aria-hidden="true">*</span> are required.
+        </p>
+        {% for field in contact_fields %}
+          {% include "courses/_registration_field.html" %}
+        {% endfor %}
+        <div class="download-honeypot" aria-hidden="true">
+          <input type="text" name="company" tabindex="-1" autocomplete="off" value="">
+        </div>
+        <div class="download-boxes">
+          {% if form.enroll %}
+            {% include "courses/_registration_consent.html" with field=form.enroll %}
+          {% endif %}
+          {% include "courses/_registration_consent.html" with field=form.newsletter %}
+        </div>
+        <p class="registration-fineprint">
+          {% if offer %}
+            These are the course registration details. We use them only to
+            register you, and only while the cohort box is ticked.
+          {% else %}
+            We only ask for your email, to confirm the newsletter.
+          {% endif %}
+          We email you a link to confirm; nothing starts until you click it.
+        </p>
+        <button class="cta cta-primary download-submit interactive-lift" type="submit">Download</button>
+      </form>
+    </section>
+  </div>
+{% endblock %}
+
+{% block page_scripts %}
+  {{ block.super }}
+  {% if offer %}
+    {% include "courses/_registration_scripts.html" %}
+  {% endif %}
+{% endblock %}

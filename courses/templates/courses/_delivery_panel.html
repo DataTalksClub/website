@@ -1,9 +1,9 @@
 {% comment %}
 One delivery notice for the shared current-curriculum pages.
 
-Precedence (courses/services/course_context.py): explicit ?cohort=, remembered
-preference, sole enrollment, chooser.  The notice never changes the lesson body
-or the canonical path.
+Precedence (courses/services/course_context.py): sole enrollment, session
+cohort, newest own cohort.  The notice never changes the lesson body or the
+canonical path.
 
 It is drawn for the one case that does real work: an archived delivery whose
 lessons live on GitHub, which the reader should be warned off.  There is no

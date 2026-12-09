@@ -43,7 +43,9 @@
           Fields marked <span class="a11y-required" aria-hidden="true">*</span> are required.
         </p>
         {% for field in form %}
-          {% if field.name != "accepted_newsletter" and field.name != "accepted_nebius_sharing" %}
+          {% if field.is_hidden %}
+            {{ field }}
+          {% elif field.name != "accepted_newsletter" and field.name != "accepted_nebius_sharing" %}
             {% if field.field.widget.input_type == 'checkbox' %}
               {% include "courses/_registration_consent.html" %}
             {% else %}
@@ -71,7 +73,7 @@
             type="submit"
             data-busy-label="Sending…"
             data-registration-submit
-          >{% if registration_requires_approval %}Send application{% else %}Register{% endif %}</button>
+          >{% if registration_requires_approval %}Send application{% elif form.intent and form.intent.value == "notify" %}Notify me about the next cohort{% elif form.intent and form.intent.value == "self_paced" %}Start self-paced{% else %}Register{% endif %}</button>
         </div>
       </form>
     </div>
@@ -84,7 +86,9 @@
       Fields marked <span class="a11y-required" aria-hidden="true">*</span> are required.
     </p>
     {% for field in form %}
-      {% if field.name != "accepted_newsletter" and field.name != "accepted_nebius_sharing" %}
+      {% if field.is_hidden %}
+        {{ field }}
+      {% elif field.name != "accepted_newsletter" and field.name != "accepted_nebius_sharing" %}
         {% if field.field.widget.input_type == 'checkbox' %}
           {% include "courses/_registration_consent.html" %}
         {% else %}
@@ -107,7 +111,7 @@
         type="submit"
         data-busy-label="Sending…"
         data-registration-submit
-      >{% if registration_requires_approval %}Send application{% else %}Register{% endif %}</button>
+      >{% if registration_requires_approval %}Send application{% elif form.intent and form.intent.value == "notify" %}Notify me about the next cohort{% elif form.intent and form.intent.value == "self_paced" %}Start self-paced{% else %}Register{% endif %}</button>
     </div>
   </form>
 {% endif %}

@@ -2,14 +2,27 @@
 
 Every cohort that takes registrations has an **Invite friends** page at
 `/courses/<family>/<cohort>/invite`. Learners reach it from the cohort page nav,
-from the "Get set up" invite row, from the registration done state and from
+from the "Your first steps" invite block, from the registration done state and from
 the email confirmation page. The page shows:
 
 - the learner's personal invite link (`courses.services.invite_links`);
 - their verified invites for that exact cohort;
-- the cohort's milestone rewards, when it has a published reward set;
-- an invite leaderboard. This is separate from the course (score)
-  leaderboard and shows display names only.
+- how many friends are still waiting to confirm their email (a count, never
+  names);
+- the cohort's milestone rewards, grouped by threshold, when it has a
+  published reward set;
+- one line on where the learner stands, linking the invite leaderboard.
+
+The invite leaderboard is its own public, noindex page at
+`/courses/<family>/<cohort>/invite/leaderboard`. It is separate from the
+course (score) leaderboard and shows display names only. It uses competition
+ranking (1, 1, 1, 4); inside a tie, whoever reached the count first (the
+latest confirmation among their counted invitees) is listed first. It shows
+the top 25 and, below them, the viewer's own row.
+
+Staff see one folded "Staff: reward setup" panel at the bottom of the invite
+page listing what still blocks each reward, with a link to the reward set in
+the admin. Learners never receive it.
 
 One function counts verified invites:
 `courses.services.referral_progress.verified_invites`. The page, the

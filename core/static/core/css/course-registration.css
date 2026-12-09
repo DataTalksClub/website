@@ -562,3 +562,18 @@
   font-size: 0.9rem;
   margin: 0;
 }
+
+/* The family hero drawn from the course state (courses/course_state.py):
+   the state's sentence, one quiet meta line under it (the join cards'
+   fact line is set the same), then one action row on the spacing roles
+   (the frame's own gap is --space-tight, its offset --space-head). */
+.is-course-state .course-hero-state,
+.family-way-facts {
+  color: var(--body-text);
+  font-weight: 400;
+}
+
+.is-course-state .registration-hero-actions {
+  align-items: center;
+  margin-top: var(--space-stack);
+}

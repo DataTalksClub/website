@@ -34,7 +34,9 @@ import binascii
 import hashlib
 import os
 import tempfile
+import threading
 import zlib
+from collections import OrderedDict
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from functools import lru_cache
@@ -282,6 +284,87 @@ def read_media_object(store: MediaStore, record: Mapping[str, Any]) -> bytes:
     if obtained.attested_checksum is not None and obtained.attested_checksum != computed:
         raise MediaChecksumMismatch("store attested a different digest than it returned")
     return obtained.payload
+
+
+#: Verified original bytes kept per process, keyed by store and checksum, so a
+#: repeat request for a popular original costs no object-store GET and no
+#: sha256 (intake ba090043: ~140 ms of S3 GET per ``/images/...`` request).
+ORIGINAL_CACHE_MAX_BYTES = 16 * 1024 * 1024
+ORIGINAL_CACHE_MAX_OBJECT_BYTES = 2 * 1024 * 1024
+#: Originals up to this size are also shared across workers through the
+#: default Django cache (Redis in production) for a day.
+ORIGINAL_SHARED_MAX_OBJECT_BYTES = 1024 * 1024
+ORIGINAL_SHARED_TTL_SECONDS = 86400
+ORIGINAL_SHARED_KEY_PREFIX = "media_original:v1:"
+
+_original_cache: OrderedDict[tuple[str, str], bytes] = OrderedDict()
+_original_cache_bytes = 0
+_original_cache_lock = threading.Lock()
+
+
+def clear_original_cache() -> None:
+    """Drop the per-process original cache (tests and tooling)."""
+
+    global _original_cache_bytes
+    with _original_cache_lock:
+        _original_cache.clear()
+        _original_cache_bytes = 0
+
+
+def _original_local_put(key: tuple[str, str], payload: bytes) -> None:
+    global _original_cache_bytes
+    if len(payload) > ORIGINAL_CACHE_MAX_OBJECT_BYTES:
+        return
+    with _original_cache_lock:
+        previous = _original_cache.pop(key, None)
+        if previous is not None:
+            _original_cache_bytes -= len(previous)
+        _original_cache[key] = payload
+        _original_cache_bytes += len(payload)
+        while _original_cache_bytes > ORIGINAL_CACHE_MAX_BYTES and len(_original_cache) > 1:
+            _, evicted = _original_cache.popitem(last=False)
+            _original_cache_bytes -= len(evicted)
+
+
+def _original_shared_key(store: MediaStore, checksum: str) -> str:
+    return f"{ORIGINAL_SHARED_KEY_PREFIX}{store.name}:{checksum}"
+
+
+def read_media_object_cached(store: MediaStore, record: Mapping[str, Any]) -> bytes:
+    """``read_media_object`` behind a process LRU and the shared Django cache.
+
+    Both tiers are keyed by the checksum the bytes were verified against when
+    they were first read, so an entry can only ever hold the record's exact
+    bytes and a hit needs neither the store nor a re-hash.  A changed original
+    has a new checksum and therefore a new key.  Shared-cache failures fall
+    through to the store.
+    """
+
+    checksum = store.expected_checksum(record)
+    key = (str(store.name), checksum)
+    with _original_cache_lock:
+        cached = _original_cache.get(key)
+        if cached is not None:
+            _original_cache.move_to_end(key)
+            return cached
+    from django.core.cache import caches
+
+    shared_key = _original_shared_key(store, checksum)
+    try:
+        shared = caches["default"].get(shared_key)
+    except Exception:
+        shared = None
+    if isinstance(shared, bytes):
+        _original_local_put(key, shared)
+        return shared
+    payload = read_media_object(store, record)
+    if len(payload) <= ORIGINAL_SHARED_MAX_OBJECT_BYTES:
+        try:
+            caches["default"].set(shared_key, payload, timeout=ORIGINAL_SHARED_TTL_SECONDS)
+        except Exception:
+            pass
+    _original_local_put(key, payload)
+    return payload
 
 
 class LocalMediaStore(MediaStore):

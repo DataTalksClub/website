@@ -12,10 +12,18 @@ from django.test import SimpleTestCase, TestCase
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
+from slack_access import roster
 from slack_access.models import Application, JoinObservation, Membership, MonitorState
-from slack_access.monitoring import poll_joins
+from slack_access.monitoring import BaselineRequired, poll_joins
 from slack_access.services import active_member
-from slack_access.slack_api import SlackMember, SlackReadClient, SlackReadError
+from slack_access.slack_api import (
+    ACTIVE,
+    RosterAccount,
+    RosterExport,
+    SlackMember,
+    SlackReadClient,
+    SlackReadError,
+)
 
 
 def response(body, status=200, headers=None):
@@ -117,13 +125,19 @@ class MonitoringTests(TestCase):
     def poll(self, *members):
         return poll_joins(SimpleNamespace(members=lambda: list(members)))
 
+    def baseline(self, *members):
+        """The roster import is the monitor's only baseline (slack_access/roster.py)."""
+        return roster.import_roster(
+            RosterExport("TTEST01", [RosterAccount(member, ACTIVE) for member in members], {})
+        )
+
     def test_bulk_baseline_binds_unique_verified_identities_without_per_member_queries(self):
         user = self.user("baseline")
         members = [SlackMember(f"UBASE{i:05}") for i in range(1200)]
         members[0] = SlackMember(members[0].slack_user_id, user.email.upper())
         with CaptureQueriesContext(connection) as queries:
-            counts = self.poll(*members)
-        self.assertEqual(counts["historical"], 1200)
+            snapshot, _ = self.baseline(*members)
+        self.assertEqual(snapshot.counts["historical_observations"], 1200)
         self.assertLess(len(queries), 50)
         self.assertEqual(Membership.objects.get(slack_user_id=members[0].slack_user_id).user, user)
         self.assertEqual(JoinObservation.objects.filter(classification="historical").count(), 1200)
@@ -134,7 +148,7 @@ class MonitoringTests(TestCase):
     def test_ambiguous_case_insensitive_email_does_not_bind_membership(self):
         user = self.user("ambiguous")
         self.user("other", email=user.email.upper())
-        self.poll(SlackMember("UAMBIG1", user.email))
+        self.baseline(SlackMember("UAMBIG1", user.email))
         self.assertIsNone(Membership.objects.get(slack_user_id="UAMBIG1").user_id)
 
     def test_two_slack_accounts_matching_verified_aliases_do_not_pick_an_arbitrary_account(self):
@@ -142,12 +156,12 @@ class MonitoringTests(TestCase):
         alias = "dev+aliases-second@dtcdev.click"
         EmailAddress.objects.create(user=user, email=alias, verified=True)
         members = [SlackMember("UALIAS1", user.email), SlackMember("UALIAS2", alias)]
-        self.poll(*members)
+        self.baseline(*members)
         self.poll(*members)
         self.assertFalse(Membership.objects.filter(user=user).exists())
 
     def test_two_new_members_matching_verified_aliases_remain_unknown_and_unbound(self):
-        self.poll(SlackMember("UBASE01"))
+        self.baseline(SlackMember("UBASE01"))
         user = self.user("newaliases")
         alias = "dev+newaliases-second@dtcdev.click"
         EmailAddress.objects.create(user=user, email=alias, verified=True)
@@ -162,10 +176,11 @@ class MonitoringTests(TestCase):
     def test_failed_snapshot_never_establishes_baseline_or_advances_watermark(self):
         client = Mock()
         client.members.side_effect = SlackReadError("incomplete_pagination")
-        with self.assertRaisesMessage(SlackReadError, "incomplete_pagination"):
+        with self.assertRaises(BaselineRequired):
             poll_joins(client)
+        client.members.assert_not_called()
         self.assertFalse(MonitorState.objects.filter(key="slack-joins").exists())
-        self.poll(SlackMember("UBASE01"))
+        self.baseline(SlackMember("UBASE01"))
         before = MonitorState.objects.get(key="slack-joins").last_success_at
         with self.assertRaises(SlackReadError):
             poll_joins(client)
@@ -173,7 +188,7 @@ class MonitoringTests(TestCase):
         self.assertEqual(JoinObservation.objects.count(), 1)
 
     def test_late_account_binding_preserves_historical_classification(self):
-        self.poll(SlackMember("ULATER1", "dev+later@dtcdev.click"))
+        self.baseline(SlackMember("ULATER1", "dev+later@dtcdev.click"))
         user = self.user("later")
         self.assertEqual(sum(self.poll(SlackMember("ULATER1", user.email)).values()), 0)
         self.assertEqual(Membership.objects.get(slack_user_id="ULATER1").user, user)
@@ -182,7 +197,7 @@ class MonitoringTests(TestCase):
         )
 
     def test_new_outside_join_is_reported_without_automatic_moderation(self):
-        self.poll(SlackMember("UBASE01"))
+        self.baseline(SlackMember("UBASE01"))
         counts = self.poll(
             SlackMember("UBASE01"),
             SlackMember("UOUT001", "dev+outside@dtcdev.click", inviter_slack_id="USPON01"),
@@ -195,7 +210,7 @@ class MonitoringTests(TestCase):
 
     def test_member_absence_denies_sponsorship_without_provider_ban(self):
         user = self.user("present")
-        self.poll(SlackMember("UPRES01", user.email))
+        self.baseline(SlackMember("UPRES01", user.email))
         self.assertEqual(active_member(user).slack_user_id, "UPRES01")
         failing = Mock()
         failing.members.side_effect = SlackReadError("transport_failed")
@@ -213,7 +228,7 @@ class MonitoringTests(TestCase):
 
     def test_approved_account_without_reliable_join_time_is_unknown_and_redirect_revoked(self):
         user = self.user("approved")
-        self.poll(SlackMember("UBASE01"))
+        self.baseline(SlackMember("UBASE01"))
         application = Application.objects.create(
             user=user,
             who="Synthetic",
@@ -231,7 +246,7 @@ class MonitoringTests(TestCase):
 
     def test_timestamped_join_proves_approval_preceded_join(self):
         user = self.user("timestamp")
-        self.poll(SlackMember("UBASE01"))
+        self.baseline(SlackMember("UBASE01"))
         approved_at = timezone.now() - timedelta(minutes=2)
         Application.objects.create(
             user=user,

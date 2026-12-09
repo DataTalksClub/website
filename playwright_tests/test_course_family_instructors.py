@@ -1,11 +1,11 @@
-"""A course family's instructors, drawn as an event page draws its speakers.
+"""A course family's instructors, as the compact shared people block.
 
-Owner feedback 2026-12-09: the Instructors chapter must be "the usual way we
-include people to events", not a row of its own.  What only a browser can
-answer: the events' people block (``public/_event_speaker.html`` in a
-``.person-about-list``) renders with the profile's portrait, role, bio and own
-links, an instructor without a profile keeps the initials fallback, and a
-360px phone gets no horizontal scroll.
+Owner feedback 2026-12-09: the Instructors chapter is "the usual way we
+include people to events" (``public/_person_about.html``), but compact -- a
+face, the linked name, a role and at most one short sentence, in a grid.
+What only a browser can answer: the grid sets them side by side on a desktop
+and one a row on a 360px phone with no horizontal scroll, and an instructor
+without a profile keeps the initials fallback.
 """
 
 from __future__ import annotations
@@ -62,7 +62,7 @@ def test_instructors_use_the_event_speakers_people_block(
 
     section = page.locator('section[aria-labelledby="instructors-heading"]')
     expect(section).to_be_visible()
-    people = section.locator(".person-about-list > article.person-about")
+    people = section.locator(".family-instructor-grid > article.person-about")
     expect(people).to_have_count(2)
 
     profile = people.filter(has_text=PROFILE_NAME)
@@ -71,12 +71,16 @@ def test_instructors_use_the_event_speakers_people_block(
     )
     expect(profile.locator("img.person-chip-portrait")).to_have_count(1)
     expect(profile.locator(".person-about-bio")).to_have_text(PROFILE_BIO)
-    expect(profile.locator(".person-about-links a").first).to_be_visible()
+    expect(profile.locator(".person-about-links")).to_have_count(0)
 
     bare = people.filter(has_text="Nadia Noprofile")
     expect(bare.locator(".person-chip-initials")).to_have_text("NN")
     expect(bare.get_by_role("link")).to_have_count(0)
 
+    first, second = (people.nth(index).bounding_box() for index in range(2))
+    assert first is not None and second is not None
+    side_by_side = abs(first["y"] - second["y"]) < 1
+    assert side_by_side == (suffix == "desktop")
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
     SCREENSHOTS.mkdir(parents=True, exist_ok=True)
     section.scroll_into_view_if_needed()

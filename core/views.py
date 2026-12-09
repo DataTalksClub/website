@@ -1,6 +1,10 @@
 import json
+import logging
+import mimetypes
+import re
 import time
 from datetime import date, timedelta
+from pathlib import Path
 from typing import Any
 
 from django.conf import settings
@@ -19,7 +23,7 @@ from django.template.loader import render_to_string
 from django.utils import timezone
 from django.utils.cache import add_never_cache_headers
 from django.views.decorators.csrf import csrf_exempt
-from django.views.decorators.http import require_GET, require_safe
+from django.views.decorators.http import require_GET, require_POST, require_safe
 
 from accounts.account_entry import AccountEntry
 from accounts.navigation import login_url_for_path, safe_next_path
@@ -42,10 +46,10 @@ from core.home_content import (
     wiki_topics,
 )
 from core.navigation import group_primary_navigation, public_primary_navigation
-from core.newsletter import queue_newsletter_subscription
+from core.newsletter import newsletter_outcome, queue_newsletter_subscription
 from core.site_settings import public_announcement
 from core.sponsors import public_home_sponsors, public_sponsors, public_supporter_history
-from courses.services.member_home import build_member_home_context
+from courses.services.member_home import member_home_context
 from courses.services.testimonials import homepage_testimonials, tour_testimonials
 
 DEVELOPMENT_ROBOTS_BODY = "User-agent: *\nDisallow: /\n"
@@ -133,7 +137,7 @@ def home(request: HttpRequest):
         # (`core.middleware.ResponsePolicyMiddleware` already forces
         # `Cache-Control: private, no-store` on every credential-bearing
         # request, `/` included).
-        return render(request, "core/member_home.html", build_member_home_context(request))
+        return render(request, "core/member_home.html", member_home_context(request))
     events_unavailable = False
     try:
         events = event_groups()
@@ -527,10 +531,10 @@ def newsletter(request: HttpRequest) -> HttpResponse:
 
     result = queue_newsletter_subscription(email, company=company, page=page)
     if wants_json:
-        return JsonResponse(
-            {"ok": result.ok, "status": result.status, "message": result.message},
-            status=result.http_status,
-        )
+        body: dict[str, Any] = {"ok": result.ok, "status": result.status, "message": result.message}
+        if result.status_token:
+            body["status_token"] = result.status_token
+        return JsonResponse(body, status=result.http_status)
 
     context = _newsletter_context()
     context["newsletter_result"] = result
@@ -538,7 +542,72 @@ def newsletter(request: HttpRequest) -> HttpResponse:
     return render(request, "core/newsletter.html", context, status=result.http_status)
 
 
+@csrf_exempt
+@require_POST
+def newsletter_status(request: HttpRequest) -> JsonResponse:
+    """Relay's outcome for a queued newsletter signup, from the cache only.
+
+    The signup page posts the signed token its ``POST /newsletter`` answer
+    carried; the worker leaves the outcome under it once Relay answered
+    (intake 3503a4c2).  No database statement, no outbound call.
+    """
+
+    try:
+        payload = json.loads(request.body.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        payload = None
+    token = payload.get("status_token") if isinstance(payload, dict) else None
+    outcome = newsletter_outcome(token) if isinstance(token, str) and len(token) < 512 else None
+    if outcome is None:
+        response = JsonResponse({"status": "pending"})
+    else:
+        response = JsonResponse(
+            {"ok": outcome.ok, "status": outcome.status, "message": outcome.message}
+        )
+    response["Cache-Control"] = "private, no-store, max-age=0"
+    return response
+
+
 RELEASE_ASSET_MISS_CACHE_CONTROL = "no-store"
+
+_HASHED_STATIC_NAME = re.compile(r"^(?P<stem>.+)\.[0-9a-f]{12}(?P<suffix>\.[A-Za-z0-9]+)$")
+
+
+def _current_release_asset(path: str) -> HttpResponse | None:
+    """This release's copy of a hashed asset this image does not have, or ``None``.
+
+    WhiteNoise serves every hashed file the image carries, including earlier
+    releases' files (``core/static_archive.py``), so a hashed name reaches
+    this handler only when it is newer than this replica -- during a rolling
+    deploy a page rendered by the new replica asks the old one for its
+    stylesheet -- or older than the carried archive.  Answering with this
+    release's file of the same name keeps the page styled instead of bare;
+    ``no-store`` keeps the edge and the browser from holding bytes that do
+    not match the hash (intake 9da950e8).
+    """
+
+    match = _HASHED_STATIC_NAME.match(path[len(settings.STATIC_URL) :])
+    if match is None:
+        return None
+    original = f"{match['stem']}{match['suffix']}"
+    try:
+        from django.contrib.staticfiles.storage import staticfiles_storage
+
+        current = getattr(staticfiles_storage, "hashed_files", {}).get(original)
+    except Exception:
+        return None
+    if not isinstance(current, str):
+        return None
+    root = Path(settings.STATIC_ROOT).resolve()
+    candidate = (root / current).resolve()
+    if not candidate.is_relative_to(root) or not candidate.is_file():
+        return None
+    content_type = mimetypes.guess_type(original)[0] or "application/octet-stream"
+    response = HttpResponse(candidate.read_bytes(), content_type=content_type)
+    response["Cache-Control"] = RELEASE_ASSET_MISS_CACHE_CONTROL
+    response["X-Static-Substitute"] = "current-release"
+    return response
+
 
 _FAST_404_PLAIN_PREFIXES = (
     "/.well-known/",
@@ -596,6 +665,10 @@ def page_not_found(request: HttpRequest, exception: Exception | None = None) -> 
     lowered = path.lower()
     if lowered == "/api" or lowered.startswith("/api/"):
         return JsonResponse({"error": "Not found."}, status=404)
+    if lowered.startswith(settings.STATIC_URL.lower()):
+        substitute = _current_release_asset(path)
+        if substitute is not None:
+            return substitute
     if lowered.startswith(_FAST_404_PLAIN_PREFIXES) or lowered.endswith(_FAST_404_PLAIN_EXTENSIONS):
         response = HttpResponse(
             "Not found.\n", status=404, content_type="text/plain; charset=utf-8"
@@ -612,6 +685,116 @@ def page_not_found(request: HttpRequest, exception: Exception | None = None) -> 
         )
         return response
 
+    if _anonymous_404_cacheable(request):
+        body = _cached_anonymous_404_body(request)
+        if body is not None:
+            response = HttpResponse(body, status=404, content_type="text/html; charset=utf-8")
+            response["Cache-Control"] = PUBLIC_SHORT_CACHE_CONTROL
+            return response
+    return _render_404(request)
+
+
+#: The anonymous 404 page is the same for every path except the sign-in and
+#: create-account links, whose ``next=`` carries the path.  It is rendered
+#: once per process (per release, at most every ``_ANONYMOUS_404_TTL_SECONDS``)
+#: for a sentinel path and each request swaps its own ``next=`` in, so a
+#: crawler walking thousands of missing URLs costs a string replace instead of
+#: a template render (intake 9da950e8: leaderboard enumeration).  The key
+#: already changes with the release, navigation and announcement, so the TTL
+#: only bounds anything else the template reads.  At 60 s each of the eight
+#: production processes saw well under one 404 a minute, so nearly every 404
+#: rendered the template again (median cpu_ms 10-16 instead of a few).
+_ANONYMOUS_404_SENTINEL_PATH = "/dtc-404-sentinel-path"
+_ANONYMOUS_404_TTL_SECONDS = 900.0
+#: (key, rendered at, body, sentinel next query); replaced whole, never mutated,
+#: so the two gunicorn threads never see a half-built entry.  The key holds the
+#: release and the navigation and announcement the body was rendered with.
+_anonymous_404_memo: tuple[tuple[Any, ...], float, str, str] | None = None
+
+
+def warm_not_found() -> None:
+    """Pay a fresh worker's first-404 costs before it serves (intake 9da950e8).
+
+    An unmatched path walks every URL pattern, and each pattern compiles its
+    regex on first use; the anonymous 404 body is memoised per process.  With
+    a deploy every 10-20 minutes most production 404s otherwise landed on a
+    process doing one or both for the first time (median cpu_ms 20-50).
+    """
+
+    from io import BytesIO
+
+    from django.core.handlers.wsgi import WSGIRequest
+    from django.urls import Resolver404, resolve
+
+    path = "/dtc-warmup/missing/page"
+    try:
+        resolve(path)
+    except Resolver404:
+        pass
+    request = WSGIRequest(
+        {
+            "REQUEST_METHOD": "GET",
+            "PATH_INFO": path,
+            "SCRIPT_NAME": "",
+            "QUERY_STRING": "",
+            "SERVER_NAME": "datatalks.club",
+            "SERVER_PORT": "443",
+            "HTTP_HOST": next(
+                (h.lstrip(".") for h in settings.ALLOWED_HOSTS if h.lstrip(".") not in {"*", ""}),
+                "localhost",
+            ),
+            "wsgi.url_scheme": "https",
+            "wsgi.input": BytesIO(b""),
+        }
+    )
+    try:
+        page_not_found(request)
+    except Exception as error:  # Best effort: a warmup miss never stops a worker boot.
+        logging.getLogger(__name__).warning(
+            "not_found_warmup_failed exception_type=%s", type(error).__name__
+        )
+
+
+def _anonymous_404_cacheable(request: HttpRequest) -> bool:
+    from core.middleware import _is_credential_bearing_request, _is_private_surface
+
+    return (
+        request.method in {"GET", "HEAD"}
+        and not request.META.get("QUERY_STRING")
+        and not request.COOKIES
+        and not _is_private_surface(request)
+        and not _is_credential_bearing_request(request)
+    )
+
+
+def _next_query(path: str) -> str:
+    return login_url_for_path(path).split("?", 1)[1]
+
+
+def _cached_anonymous_404_body(request: HttpRequest) -> str | None:
+    global _anonymous_404_memo
+    try:
+        chrome: tuple[Any, ...] = (public_primary_navigation(), public_announcement())
+    except (DatabaseError, InvalidOperationalSetting):
+        return None
+    key = (settings.VERSION, settings.SOURCE_SHA, *chrome)
+    now = time.monotonic()
+    memo = _anonymous_404_memo
+    if memo is None or memo[0] != key or now - memo[1] > _ANONYMOUS_404_TTL_SECONDS:
+        import copy
+
+        sentinel = copy.copy(request)
+        sentinel.path = sentinel.path_info = _ANONYMOUS_404_SENTINEL_PATH
+        body = _render_404(sentinel).content.decode("utf-8")
+        marker = _next_query(_ANONYMOUS_404_SENTINEL_PATH)
+        if marker not in body:
+            return None
+        memo = (key, now, body, marker)
+        _anonymous_404_memo = memo
+    return memo[2].replace(memo[3], _next_query(safe_next_path(request)))
+
+
+def _render_404(request: HttpRequest) -> HttpResponse:
     try:
         primary_navigation = public_primary_navigation()
     except DatabaseError:
@@ -636,6 +819,8 @@ def page_not_found(request: HttpRequest, exception: Exception | None = None) -> 
         "primary_navigation": primary_navigation,
         "primary_navigation_groups": primary_navigation_groups,
         "primary_navigation_loose": primary_navigation_loose,
+        # The footer's Downloads link, as core.context_processors draws it.
+        "downloads_catalog_enabled": bool(getattr(settings, "DOWNLOADS_CATALOG_ENABLED", False)),
         "site_announcement": site_announcement,
         "account_login_url": login_url_for_path(safe_next_path(request)),
         "account_entry": AccountEntry(request),

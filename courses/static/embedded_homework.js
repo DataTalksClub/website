@@ -1,0 +1,148 @@
+// Inline homework answers: autosave one question at a time to the learner's
+// draft (courses.views.module_homework.save_embedded_answer).
+//
+// The draft carries a token and a revision; every save sends both and the
+// server answers with the next revision, so saves are sent one after another
+// and a save from a stale tab is refused (409) instead of overwriting newer
+// answers.  Without this script the page still works: the form posts every
+// answer with "Save answers" or "Submit homework".
+(function () {
+  "use strict";
+
+  function setStatus(root, text) {
+    var status = root.querySelector("[data-autosave-status]");
+    if (status) {
+      status.textContent = text;
+    }
+  }
+
+  function answerOf(item) {
+    var kind = item.getAttribute("data-question-kind");
+    var inputs = item.querySelectorAll("[data-answer-input]");
+    if (kind === "checkbox") {
+      var values = [];
+      inputs.forEach(function (input) {
+        if (input.checked) {
+          values.push(input.value);
+        }
+      });
+      return values;
+    }
+    if (kind === "choice") {
+      var picked = "";
+      inputs.forEach(function (input) {
+        if (input.checked) {
+          picked = input.value;
+        }
+      });
+      return picked;
+    }
+    return inputs.length ? inputs[0].value : "";
+  }
+
+  function markAnswered(root, item, answer) {
+    var answered = Array.isArray(answer) ? answer.length > 0 : answer.trim() !== "";
+    item.setAttribute("data-answered", answered ? "true" : "false");
+    var count = root.querySelector("[data-answered-count]");
+    if (count) {
+      count.textContent = String(root.querySelectorAll('.eh-q[data-answered="true"]').length);
+    }
+  }
+
+  function setItemStatus(item, text) {
+    var status = item.querySelector("[data-question-status]");
+    if (status) {
+      status.textContent = text;
+    }
+  }
+
+  function setup(root) {
+    var token = root.getAttribute("data-draft-token");
+    var revision = parseInt(root.getAttribute("data-revision"), 10);
+    var csrf = root.querySelector("input[name=csrfmiddlewaretoken]");
+    if (!token || isNaN(revision) || !csrf || !window.fetch) {
+      return;
+    }
+    var queue = Promise.resolve();
+    var stopped = false;
+
+    function save(item) {
+      var url = item.getAttribute("data-save-url");
+      if (!url || stopped) {
+        return;
+      }
+      var answer = answerOf(item);
+      markAnswered(root, item, answer);
+      setItemStatus(item, "Unsaved changes");
+      queue = queue.then(function () {
+        if (stopped) {
+          return null;
+        }
+        var body = new FormData();
+        body.append("csrfmiddlewaretoken", csrf.value);
+        body.append("draft_token", token);
+        body.append("revision", String(revision));
+        if (Array.isArray(answer)) {
+          answer.forEach(function (value) {
+            body.append("answer", value);
+          });
+        } else {
+          body.append("answer", answer);
+        }
+        setItemStatus(item, "Saving…");
+        return fetch(url, {
+          method: "POST",
+          body: body,
+          credentials: "same-origin",
+          headers: { "X-Requested-With": "fetch" },
+        })
+          .then(function (response) {
+            return response.json().then(function (data) {
+              return { status: response.status, data: data };
+            });
+          })
+          .then(function (result) {
+            if (result.status === 200 && result.data.saved) {
+              revision = result.data.revision;
+              var field = root.querySelector("input[name=revision]");
+              if (field) {
+                field.value = String(revision);
+              }
+              setItemStatus(item, "Saved");
+              setStatus(root, "all answers saved");
+            } else if (result.status === 409) {
+              stopped = true;
+              setItemStatus(item, "Not saved");
+              setStatus(root, "your answers changed in another tab: reload the page to continue");
+            } else {
+              setItemStatus(item, (result.data && result.data.error) || "Not saved: try again");
+            }
+          })
+          .catch(function () {
+            setItemStatus(item, "Not saved: check your connection");
+          });
+      });
+    }
+
+    var timers = new WeakMap();
+    root.querySelectorAll("[data-question-key]").forEach(function (item) {
+      item.addEventListener("change", function () {
+        save(item);
+      });
+      item.addEventListener("input", function (event) {
+        if (event.target.type === "radio" || event.target.type === "checkbox") {
+          return;
+        }
+        clearTimeout(timers.get(item));
+        timers.set(
+          item,
+          setTimeout(function () {
+            save(item);
+          }, 800)
+        );
+      });
+    });
+  }
+
+  document.querySelectorAll("[data-embedded-homework][data-draft-token]").forEach(setup);
+})();

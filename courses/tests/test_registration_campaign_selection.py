@@ -7,6 +7,8 @@ offers nothing at all rather than a link to the platform this site replaces.
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
@@ -128,7 +130,13 @@ class RegistrationSurfaceTests(TestCase):
 
     def setUp(self) -> None:
         self.open_family = make_family("ai-dev-tools", "AI Dev Tools Zoomcamp")
-        self.open_cohort = make_cohort(self.open_family, 2026, homework_count=1)
+        # An announced cohort: its start is ahead (courses/course_state.py).
+        self.open_cohort = make_cohort(
+            self.open_family,
+            2026,
+            homework_count=1,
+            start_date=timezone.localdate() + timedelta(days=30),
+        )
         self.open_campaign = RegistrationCampaign.objects.create(
             slug="ai-dev-tools",
             title="AI Dev Tools Zoomcamp",
@@ -161,7 +169,10 @@ class RegistrationSurfaceTests(TestCase):
         response = self.client.get("/courses/de-zoomcamp/2026")
 
         self.assertContains(response, 'href="/courses/register/de-zoomcamp/"')
-        self.assertContains(response, "Register for the next edition")
+        # Between cohorts the family's next step is the self-paced start
+        # (courses/course_state.py), never "this edition".
+        self.assertContains(response, "This edition is closed.")
+        self.assertContains(response, "Start self-paced")
         self.assertNotContains(response, "Register for Data Engineering Zoomcamp 2026")
 
     def test_a_closed_cohort_with_no_successor_offers_no_registration(self) -> None:
@@ -198,10 +209,12 @@ class RegistrationSurfaceTests(TestCase):
     def test_the_family_page_of_a_closed_course_offers_the_next_edition(self) -> None:
         response = self.client.get("/courses/de-zoomcamp")
 
-        self.assertContains(response, 'href="#register"')
+        # Each action tells the one form its intent (62ecdb28).
+        self.assertContains(response, 'href="#register-self_paced"')
+        self.assertContains(response, 'href="#register-notify"')
         self.assertContains(response, 'action="/courses/register/de-zoomcamp/"')
-        self.assertContains(response, "Register for the next cohort")
-        self.assertContains(response, "Hear about the next cohort")
+        self.assertContains(response, "Start self-paced")
+        self.assertContains(response, "Just notify me about the next cohort")
         self.assertNotContains(response, "Register interest")
 
     def test_the_family_page_with_no_successor_offers_no_registration(self) -> None:

@@ -21,6 +21,7 @@ from courses.services.registration_flow import (
     REGISTRATION_CREATED_HANDLER,
     run_registration_created,
 )
+from courses.services.self_paced import ROLLOVER_HANDLER, run_rollover
 
 
 @register_handler(HANDLER)
@@ -49,8 +50,11 @@ def dispatch_registration_created(context: JobContext, payload: JobPayload) -> N
         raise ValueError("invalid_registration_id")
     if kind not in CREATED_KINDS:
         raise ValueError("invalid_registration_created_kind")
+    generation = payload.get("generation", "")
+    if not isinstance(generation, str):
+        raise ValueError("invalid_registration_created_generation")
     try:
-        run_registration_created(registration_id, kind)
+        run_registration_created(registration_id, kind, generation)
     except Exception:
         logger.error("registration_created_failed", extra={"registration_id": registration_id})
         # No provider text, recipient data or configuration in job diagnostics.
@@ -88,3 +92,21 @@ def dispatch_confirmed_followups(context: JobContext, payload: JobPayload) -> No
         logger.error("registration_confirmed_failed", extra={"registration_id": registration_id})
         # No provider text, recipient data or configuration in job diagnostics.
         raise RetryableJobError("registration_confirmed_failed") from None
+
+
+@register_handler(ROLLOVER_HANDLER)
+def dispatch_self_paced_rollover(context: JobContext, payload: JobPayload) -> None:
+    del context
+    campaign_id = payload["campaign_id"]
+    cohort_id = payload["cohort_id"]
+    for value in (campaign_id, cohort_id):
+        if not isinstance(value, int) or isinstance(value, bool):
+            raise ValueError("invalid_rollover_payload")
+    try:
+        run_rollover(campaign_id, cohort_id)
+    except Exception:
+        logger.error(
+            "self_paced_rollover_failed", extra={"campaign_id": campaign_id, "cohort_id": cohort_id}
+        )
+        # No provider text, recipient data or configuration in job diagnostics.
+        raise RetryableJobError("self_paced_rollover_failed") from None

@@ -1,11 +1,26 @@
-/* Copy a personal invite link (courses/_invite_link.html and the member home).
+/* Copy or share a personal invite link (courses/_invite_link.html and the member home).
  *
- * Any element with data-invite-copy="<url>" copies that URL.  A sibling
- * [data-invite-copy-status] inside the same row announces the result to
- * screen readers.  Without clipboard access the URL text is selected instead,
- * so it can still be copied by hand.  Safe to load more than once.
+ * Any element with data-invite-copy="<url>" copies that URL and reads
+ * "Copied" for two seconds.  A sibling [data-invite-copy-status] inside the
+ * same row announces the result to screen readers.  Without clipboard access
+ * the URL is selected instead (the read-only field's value, or the element's
+ * text), so it can still be copied by hand.  Focusing the read-only field
+ * selects the whole link too.  A [data-invite-native-share] button is
+ * revealed only on a touch device whose browser has a native share sheet
+ * (navigator.share), and opens it.  Safe to load more than once.
  */
 (function () {
+  function revealNativeShare() {
+    var touch = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
+    if (!touch || typeof navigator.share !== "function") {
+      return;
+    }
+    document.querySelectorAll("[data-invite-native-share]").forEach(function (button) {
+      button.hidden = false;
+    });
+  }
+
+  revealNativeShare();
   if (window.dtcInviteCopyReady) {
     return;
   }
@@ -25,6 +40,11 @@
   function selectUrl(button) {
     var target = rowOf(button).querySelector("[data-invite-url]");
     if (!target) {
+      return;
+    }
+    if (typeof target.select === "function") {
+      target.focus();
+      target.select();
       return;
     }
     try {
@@ -55,7 +75,27 @@
     announce(button, "Copy failed. The link is selected; copy it by hand.");
   }
 
+  document.addEventListener("focusin", function (event) {
+    var field = event.target;
+    if (field && field.matches && field.matches("input[data-invite-url]")) {
+      field.select();
+    }
+  });
+
   document.addEventListener("click", function (event) {
+    var share = event.target.closest("[data-invite-native-share]");
+    if (share && typeof navigator.share === "function") {
+      event.preventDefault();
+      navigator
+        .share({
+          text: share.getAttribute("data-invite-share-text") || "",
+          url: share.getAttribute("data-invite-native-share") || "",
+        })
+        .catch(function () {
+          /* Dismissing the share sheet is not an error worth showing. */
+        });
+      return;
+    }
     var button = event.target.closest("[data-invite-copy]");
     if (!button) {
       return;

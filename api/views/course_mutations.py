@@ -19,6 +19,7 @@ COURSE_PATCH_FIELDS = {
     "project_passing_score",
     "finished",
     "visible",
+    "curriculum_format",
 }
 
 COURSE_DATE_FIELDS = {"start_date", "end_date"}

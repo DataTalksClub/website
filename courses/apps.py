@@ -17,7 +17,9 @@ class CoursesConfig(AppConfig):
             scoring_jobs,
         )
         from courses.services.email_verification import on_account_email_confirmed
+        from courses.services.member_home_cache import connect_member_home_invalidation
 
         email_confirmed.connect(
             on_account_email_confirmed, dispatch_uid="courses.email_verification.account_link"
         )
+        connect_member_home_invalidation()

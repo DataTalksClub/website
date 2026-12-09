@@ -7,7 +7,7 @@ register = template.Library()
 
 @register.simple_tag
 def cohort_projects_url(cohort) -> str:
-    """The cohort's canonical gallery path, /courses/<course>/<cohort>/projects."""
+    """The course gallery filtered to one cohort: /courses/<course>/projects?year=<id>."""
 
     return gallery_path(cohort=cohort)
 

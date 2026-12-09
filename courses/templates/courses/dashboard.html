@@ -1,5 +1,5 @@
 {% extends "core/content_page.html" %}
-{% load breadcrumbs seo project_gallery %}
+{% load breadcrumbs custom_filters seo project_gallery %}
 
 {% block document_title %}{{ course.title }} dashboard — DataTalks.Club{% endblock %}
 
@@ -908,16 +908,21 @@
           {% if course.first_homework_scored %}
             <p class="dashboard-lede">
               How the whole cohort did.
-              <strong>{{ registered_count }}</strong> people registered;
-              <strong>{{ enrolled_count }}</strong> started the coursework and sent
-              <strong>{{ homework_total_submissions }}</strong> homework submissions.
-              They went on to submit <strong>{{ project_total_submissions }}</strong>
-              projects, and <strong>{{ graduates_count }}</strong> graduated.
+              <strong>{{ registered_count|thousands }}</strong> people registered;
+              <strong>{{ enrolled_count|thousands }}</strong> started the coursework and sent
+              <strong>{{ homework_total_submissions|thousands }}</strong> homework submissions.
+              They went on to submit <strong>{{ project_total_submissions|thousands }}</strong>
+              projects, and <strong>{{ graduates_count|thousands }}</strong> graduated.
+            </p>
+          {% elif is_self_paced %}
+            <p class="dashboard-lede">
+              Self-paced homework is ungraded practice, so this cohort has no
+              scores to compare.
             </p>
           {% else %}
             <p class="dashboard-lede">
-              <strong>{{ registered_count }}</strong> people registered;
-              <strong>{{ enrolled_count }}</strong> have started by submitting homework.
+              <strong>{{ registered_count|thousands }}</strong> people registered;
+              <strong>{{ enrolled_count|thousands }}</strong> have started by submitting homework.
               Statistics appear once the first homework is scored.
             </p>
           {% endif %}
@@ -962,29 +967,37 @@
 
 {% block page_content %}
       {% if not course.first_homework_scored %}
+        {% url 'cohort' course_family.slug course.identifier as cohort_url %}
         <section aria-labelledby="overview-heading">
           <h2 id="overview-heading" class="sr-only">Course overview</h2>
-          <div class="stat-tiles dashboard-stat-tiles">
-            <div class="stat-tile">
-              <strong>{{ registered_count }}</strong>
-              <span>Registered</span>
+          {% if is_self_paced %}
+            <div class="panel panel-lavender">
+              <p>The modules and practice homework are on the course page.</p>
+              <p><a class="band-link" href="{{ cohort_url }}">Go to the course page →</a></p>
             </div>
-            <div class="stat-tile">
-              <strong>{{ enrolled_count }}</strong>
-              <span class="metric-label">Started
-                <span class="metric-help">
-                  <button class="metric-help-button interactive-lift" type="button" aria-label="What started means" aria-describedby="started-definition">?</button>
-                  <span class="metric-help-text" id="started-definition" role="tooltip">People who submitted at least one homework.</span>
+          {% else %}
+            <div class="stat-tiles dashboard-stat-tiles">
+              <div class="stat-tile">
+                <strong>{{ registered_count|thousands }}</strong>
+                <span>Registered</span>
+              </div>
+              <div class="stat-tile">
+                <strong>{{ enrolled_count|thousands }}</strong>
+                <span class="metric-label">Started
+                  <span class="metric-help">
+                    <button class="metric-help-button interactive-lift" type="button" aria-label="What started means" aria-describedby="started-definition">?</button>
+                    <span class="metric-help-text" id="started-definition" role="tooltip">People who submitted at least one homework.</span>
+                  </span>
                 </span>
-              </span>
+              </div>
             </div>
-          </div>
-          <div class="panel panel-lavender" style="margin-top: var(--space-5)">
-            <p><strong>Statistics appear after the first homework is scored.</strong> Until
-              then there is nothing to compare: no completion rate, no scores, no timing
-              and no weekly activity.</p>
-            <p><a class="band-link" href="{{ cohort_url }}">Go to the cohort page →</a></p>
-          </div>
+            <div class="panel panel-lavender" style="margin-top: var(--space-5)">
+              <p><strong>Statistics appear after the first homework is scored.</strong> Until
+                then there is nothing to compare: no completion rate, no scores, no timing
+                and no weekly activity.</p>
+              <p><a class="band-link" href="{{ cohort_url }}">Go to the cohort page →</a></p>
+            </div>
+          {% endif %}
         </section>
       {% else %}
 
@@ -997,11 +1010,11 @@
         </div>
         <div class="stat-tiles dashboard-stat-tiles">
           <div class="stat-tile">
-            <strong>{{ registered_count }}</strong>
+            <strong>{{ registered_count|thousands }}</strong>
             <span>Registered</span>
           </div>
           <div class="stat-tile">
-            <strong>{{ enrolled_count }}</strong>
+            <strong>{{ enrolled_count|thousands }}</strong>
             <span class="metric-label">Started
               <span class="metric-help">
                 <button class="metric-help-button interactive-lift" type="button" aria-label="What started means" aria-describedby="started-definition">?</button>
@@ -1010,14 +1023,14 @@
             </span>
           </div>
           <div class="stat-tile">
-            <strong>{{ homework_total_submissions }}</strong>
+            <strong>{{ homework_total_submissions|thousands }}</strong>
             <span>Homework submissions</span>
             {% if overall_completion_rate is not None %}
               <span class="mono-note">Overall completion rate {{ overall_completion_rate }}%</span>
             {% endif %}
           </div>
           <div class="stat-tile">
-            <strong>{{ graduates_count }}</strong>
+            <strong>{{ graduates_count|thousands }}</strong>
             <span>Graduates</span>
             <span class="mono-note">{{ graduates_rate }}% of those who started</span>
           </div>
@@ -1066,7 +1079,7 @@
           <div class="card">
             <h3>Project outcomes</h3>
             {% if project_total_submissions %}
-              <p class="mono-note">{{ project_total_submissions }} submissions · {{ project_completion_rate }}% of those who started</p>
+              <p class="mono-note">{{ project_total_submissions|thousands }} submissions · {{ project_completion_rate }}% of those who started</p>
               <div
                 class="share"
                 role="img"

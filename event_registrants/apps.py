@@ -10,8 +10,9 @@ class EventRegistrantsConfig(AppConfig):
         import event_registrants.checks  # noqa: F401
         import event_registrants.newsletter_contacts  # noqa: F401
         import event_registrants.signals  # noqa: F401
-        from event_registrants import signup_events
+        from event_registrants import host_reminders, signup_events
         from event_registrants.registrant_mail import register_jobs
 
         register_jobs()
+        host_reminders.register_jobs()
         signup_events.register_jobs()

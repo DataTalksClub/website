@@ -23,12 +23,16 @@ class ProjectContextUserDetails:
     certificate_name: str | None
 
 
-def project_build_context(request, course: Cohort, project: Project) -> dict:
+def project_build_context(
+    request, course: Cohort, project: Project, *, practice: bool = False
+) -> dict:
+    """``practice``: a self-paced reader (``self_paced.practice_notice``) is never enrolled."""
+
     user = request.user
     is_authenticated = user.is_authenticated
-    accepting_submissions = project_accepting_submissions(project)
+    accepting_submissions = project_accepting_submissions(project) and not practice
     wall_blocked = registration_wall_blocks_user(course, user)
-    viewer_rows_loaded = is_authenticated and not wall_blocked
+    viewer_rows_loaded = is_authenticated and not wall_blocked and not practice
     if viewer_rows_loaded:
         user_details = project_context_user_details(user, course, project)
     else:

@@ -471,7 +471,7 @@ borders (a chevron, a tick, a chart key) are reviewed rows in that test.
 | Media frame | `--border-soft` | `--radius-media` | none | `.prose img`, `.prose-chart-card`, `.prose-scroll` (tables), `.prose pre`, `.player-frame`, `.unit-video`, `.book-cover`, event media, instructor photos |
 | In-content block | `--border-soft` (or `--border-quiet`) | `--radius-media` | none | `.callout`, `.prose blockquote`, `.cb-alert`, `.book-replies`, empty states |
 | Input | `--border-field` | `--radius-control` | none | `.field-input`, `.form-control`, `.cb-field`, entrance and event-register fields; read-only values use `--border-soft` |
-| Search field | `--border-strong` | `--radius-control` | none (the button beside it keeps `--shadow-cta`) | `.search-row` (`core/_search_row.html`): the field takes its Search button's ink edge, radius and 3.25rem height so the pair reads as one control; focus is `--outline-focus`. Every search box is this partial. The newsletter signup (`.newsletter-form-row`, `core/_newsletter_signup_form.html`) is the same pairing with Subscribe |
+| Search field | `--border-strong` | `--radius-control` | none (the button beside it keeps `--shadow-cta`) | `.search-row` (`core/_search_row.html`): the field takes its Search button's ink edge, radius and 3.25rem height so the pair reads as one control; focus is `--outline-focus`. Every search box is this partial. The newsletter signup (`.newsletter-form-row`, `core/_newsletter_signup_form.html`) is the same pairing with Subscribe, and `.copy-field` the same pairing joined edge to edge with Copy |
 | Button / CTA | `--border-strong` | `--radius-control` or `--radius-pill` | a `--shadow-cta*` token | `.cta`, `.signup-button`, `.pill-button`, `.cohort-tab`, nav toggles |
 | Filter pill / page number | `--border-soft`; the current one is filled `--ink` | `--radius-pill` (page numbers `--drawn-circle*`) | none; hover tints the edge to `--indigo-soft` | `.filter-pill` rows: podcast seasons, `/events` Upcoming/Past, course filters, and `.pagination` numbers. A choice among soft things, not a call to action |
 | Carousel arrow | `--border-soft` | `--radius-pill` | none; hover tints the edge to `--indigo-soft` like a soft card | `.scroller-button`: it pages through soft cards, so it wears their edge, not the CTA's ink. Ink chevron, 2.75rem (44px) disc, shared focus ring. Every carousel puts its arrows at the top right of the band head |
@@ -1042,17 +1042,15 @@ Space (native `<details>`, no script), and the chevron's turn stops under
 permalink, a question's JSON-LD `url` — opens that item on arrival and on an
 in-page jump (`core/static/core/accessibility.js`).
 
-Owner decision (2026-12-09, reversing the 2026-11-26 open-questions rule an agent
-wrote): collapsible questions across the whole site, two columns at full width.
+Owner decisions (2026-12-09, reversing the 2026-11-26 open-questions rule an agent
+wrote): collapsible questions across the whole site; then, after two columns came out
+uneven (long questions wrapping on one side, a gap on the other), "one column but
+maybe not full width".
 
-**Columns.** The list takes the full width of its container (on a course landing,
-`--content-width`). The partial splits the items into two stacks in reading order —
-the first half, then the rest (`faq_columns` in `core/templatetags/faq.py`) — and
-the stacks sit side by side once the list itself is 40rem wide (a container query,
-so a list inside a narrow prose column stays one column), one under the other below
-that. Each stack is its own flow, not a shared grid row, so opening an item pushes
-down only the items under it in its own stack; the other column never moves. A page
-never sets the column count.
+**Width.** One column, held to `--reading-width` (44rem) — wider than the prose
+measure, so most questions fit on one line, narrower than the container, so the
+chevron stays near the question — and left-aligned under the section heading. A page
+never sets the width or a column count.
 
 **Data.** Data stays where it lives: a synced row, the course FAQ document or an
 Academy record reaches the partial as a list of items; copy written in a template
@@ -1201,8 +1199,14 @@ Slack "How joining works", the Academy admission steps
 ("How You Get In") and the funding guide's checklist, and a registration campaign's
 "Program" list.
 
-**Not this component.** The illustrated stage card (homepage climb, course family
-journey; `.stage-card` with its drawn `.step-number` disc) is a journey told in
+**The schedule variant.** `{% include "core/_steps.html" with steps=… variant="schedule" %}`
+draws a dated program (the course family's *Program and schedule*, see "Course
+landings"): each item carries a `kind` (module, homework, project, milestone), its own
+badge text, an optional link, date and per-attempt chips, and the *Next deadline* and
+past states. It never goes abreast.
+
+**Not this component.** The illustrated stage card (homepage climb; course family
+journey as `.stage-list` rows; its drawn `.step-number` disc) is a journey told in
 pictures, not a process list. Syllabus and lesson lists, rails, homework question
 navigators and the leaderboard podium are numbered for reference, not sequence.
 
@@ -1225,11 +1229,21 @@ outside the reviewed non-step lists.
 `.field-input` styles `input`, `select` and `textarea` alike; readonly and disabled
 fields sit on `--sand`.
 
-**A `select` draws the system's chevron, not the platform's.** `select.field-input`
-(and `select.form-control`) sets `appearance: none` and draws the disclosure fold's indigo
-2px V inset from the right edge, with `2.75rem` of right padding kept clear for it.
-The mark is two gradient squares rather than an SVG data URL so it reads the
-`--indigo` token and follows the theme; the invalid state keeps it.
+**A value to copy is a copy field.** `.copy-field` holds a readonly
+`.field-input` and the `.cta` that copies it, attached on its right so the pair
+reads as one control (the field takes the button's ink edge, as in the search row,
+and cuts a long value with an ellipsis). A personal invite link is the one user:
+`courses/_invite_link.html` draws `.invite-link` — optional `.invite-link-title`
+and `.invite-link-description`, then the copy field with "Share on X" beside it in
+`.invite-link-actions` (on the Invite friends page also "Share on LinkedIn" and, on
+a touch device, the native share sheet), all full width on a phone.
+
+```html
+<div class="copy-field">
+  <input class="field-input" type="text" readonly value="…" aria-label="Your invite link">
+  <button class="cta cta-compact cta-secondary" type="button">Copy link</button>
+</div>
+```
 
 **A disabled field drops to a `--line-soft` edge; a readonly field does not.** WCAG
 1.4.11 exempts an *inactive* component from the 3:1 non-text floor, and readonly is
@@ -1656,21 +1670,42 @@ cohort, never a finished one (`courses/views/family_primary_action.py`): registe
 for it, the reader sees that state and the materials; enrolled in a running cohort,
 they continue; otherwise they register. The hero carries no secondary text links.
 
+**One course state.** What the page says about *when* is one decision,
+`courses/course_state.py` (owner-approved 2026-12-09), derived from the cohorts'
+dates: `LIVE_RUNNING` (a live cohort started and a graded item is still open —
+once its last project deadline passes it is over), `UPCOMING_ANNOUNCED`,
+`BETWEEN` (the last cohort is over, none announced) and `SELF_PACED_ONLY` (the
+newest edition is the self-paced one). The hero line, the primary and secondary
+action, the join cards, the registration heading, a cohort page's closing panel,
+the `/courses` card's last fact and the family `<title>` read it; the `<h1>` never
+carries a year, the `<title>` only while a cohort runs or is announced. The page
+context exposes it as `family_course_state` (`has_dates`, `ended_line`,
+`past_editions`) for every chapter that speaks about dates. An application course
+keeps its curated hero. The hero is the state's sentence, one quiet meta line
+("12 weeks · Free · 19,681 registered") and one action row; a registered reader
+sees one `status-pill-mint` "You're registered" beside a primary "Course
+materials" / "Start module 1" (the cohort page's hero draws the same pill). "How
+the course works" is two equal cards (`courses/_family_join_cards.html`): "Live
+cohort" and "Self-paced", one fact line, three bullets, one action. Past cohorts
+are one row of year `.filter-pill`s under "Previous cohorts", the cohort page's
+"Other editions" component. Course pages write dates one way, "Mon 18 Jan 2027"
+(`course_dates` template filters `course_date` and `intcomma`).
+
 The landing shares its hero and sections with the registration page (design review
 2026-12, D3/D6): `courses/_course_hero.html` (h1, lede and drawing, the edition and
 application pills as plain `.chip`, the registered count, the one state line and the
-action), `courses/_course_sections.html` over one section shape (intro, dates as
-`.row-list` rows, program as `{% steps %}`), built from the campaign copy where it has
-those sections and from the family and cohort records otherwise
-(`family_course_sections`), and the `course-registration` feature sheet
+action), `courses/_course_sections.html` over one section shape (on the registration page: intro,
+dates as `.row-list` rows, program as `{% steps %}`; on the landing: the campaign intro
+and one *Program and schedule* list from the family and cohort records,
+`family_course_sections`), and the `course-registration` feature sheet
 (`core/static/core/css/course-registration.css`). The registration
 panel is `courses/_registration_panel.html`: a frame (the application callout, then one
 state include).
 
 Every chapter is the same frame — a dashed seam above, a real `.band-head`, then the
-site's own components. The order is fixed: intro, dates, program (the tools named in
-its subline, the docs link under it), who it is for, what you build (the homepage's own
-plain stage cards in a `.card-grid-3`), instructors (the events' speaker block, `public/_event_speaker.html` in a `.person-about-list`), what people built
+site's own components. The order is fixed: intro, program and schedule (the cohort, its
+span and the tools named in its subline, the docs link under it), who it is for, what
+you build (three stacked stage rows on one card, `.stage-list`), instructors (the events' speaker block, `public/_event_speaker.html` in a `.person-about-list`), sponsors (the events' sponsor block, `public/_event_sponsors.html` in `.event-sponsors`, from `courses.CourseSponsor`, with each link's note under the heading), what people built
 (the outcome numbers as `.stat-tiles-row`, then four project cards), stories, the
 certificate, the FAQ, how to take it (the cohort and self-paced option cards, until the
 registration panel replaces them), and for a signed-in learner their cohort editions.
@@ -1686,13 +1721,25 @@ landing hides the site-wide Academy and tour stripes (`hide_academy_cta`,
 `hide_tour_cta`); a cohort page ends on the Academy stripe alone. The full landing
 guidance is `_docs/design/landing-pages.md`.
 
-The syllabus is one list drawn by one row component on one card, rows at the full
-column width: a mono index, the title, the one line on what the module builds. A
-project sits at its chronological slot with a mono `Project` marker instead of a
-number; the attempts of one project (`Project Attempt 1`, `Last Project Attempt`,
-`Capstone Project (Attempt 2)`) are one row listing each attempt's own deadlines
-(`courses.course_page_content.merge_syllabus_rows_with_projects`). No rule divides the
-index from the row.
+**Program and schedule** (`courses.course_page_content.family_program_schedule`, drawn
+by the numbered steps' schedule variant) replaces the separate Dates, Program and
+Projects blocks: one `<ol>`, one row per module. A module row is its lavender badge
+number (the only number: no "Homework N"), its title linked to the public module page,
+its one line and its homework deadline. The deadline is joined by record (the schedule
+cohort's placement of the module and its terminal homework), never by title; a homework
+no module carries is its own unnumbered row. A project is a row at its chronological
+slot with the same badge in `--green` and a diamond, its title linking to the project
+page and each attempt's *Submit* and *Peer review* chips (an attempt's title only when
+there are several). *Course starts* and *Course ends* are milestone rows. Dates read
+"Mon 14 Dec", with the year only when it is not the cohort's start year; the hero's
+state line says its date the same way. From a `36rem` frame the date stands in a
+`--timeline-day-col` column with its label (HOMEWORK DUE, PROJECT) above it; narrower,
+it is a plain chip under the title. The states are decided on the server for the day
+the cached body is built: the first row with a date on or after today is the one
+*Next deadline* (`.status-pill-live`, `--mint` row); a row whose dates have all passed
+mutes only its dates, each behind a check; once the cohort is over there is no next
+deadline, every row is past and the subline says "finished". A family with no dated
+cohort draws the plain *Program*: no dates, projects as link-only rows.
 
 **A shared module page** (`courses/shared_module.html`) is the AISL module layout in
 the site's design: the course rail beside the module's syllabus, in the same

@@ -14,6 +14,7 @@ from courses.models.cohort import Cohort
 from courses.models.project import Project, project_yaml_criteria
 from courses.registration_wall import require_registration_approval
 from courses.services.attempt_flow import criteria_url, project_rail_context
+from courses.services.self_paced import practice_notice
 from courses.views.homework_context import _savepoint_scope
 from courses.views.project_page_context import (
     project_accepting_submissions,
@@ -249,14 +250,25 @@ def project_view(request, course_slug, project_slug, cohort_identifier=None):
         course = objects.course
         project = objects.project
 
+    notice = practice_notice(request.user, course)
     if request.method == "POST":
+        if notice:
+            # Self-paced: practice only, never a ProjectSubmission
+            # (owner decision 2026-12-09, courses.services.self_paced).
+            return redirect(
+                "cohort_project",
+                **canonical_cohort_url_kwargs(course),
+                project_slug=project.slug,
+            )
         return handle_project_post(
             request,
             course,
             project,
         )
 
-    context = project_build_context(request, course, project)
+    context = project_build_context(request, course, project, practice=bool(notice))
+    if notice:
+        context["practice_notice"] = notice
     if project_yaml_criteria(project):
         context["project_criteria_url"] = criteria_url(project)
     context.update(project_rail_context(project, page=SUBMIT_PAGE))

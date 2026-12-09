@@ -397,7 +397,9 @@ def open_new_cohort(
     Only valid while the campaign is in the "future/none" state.  A campaign
     that is still promoting a cohort must be stopped first via
     :func:`stop_registration` -- this never silently repoints an open
-    campaign out from under whoever is currently registering.
+    campaign out from under whoever is currently registering.  Saving the
+    campaign attaches its "next cohort" registrations and queues their
+    rollover (``RegistrationCampaign.save``, ``courses.services.self_paced``).
     """
 
     if not isinstance(cohort, Cohort) or cohort.pk is None:

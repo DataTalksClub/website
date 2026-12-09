@@ -105,8 +105,10 @@ class EventSeriesPublicAndAdminTests(TestCase):
             delta_days=12,
             status="upcoming",
         )
-        EventHost.objects.create(event=self.upcoming_event, host=self.host, position=0)
-        EventHost.objects.create(event=self.past_event, host=self.host, position=0)
+        EventHost.objects.create(
+            event=self.upcoming_event, host=self.host, position=0, role="speaker"
+        )
+        EventHost.objects.create(event=self.past_event, host=self.host, position=0, role="speaker")
         _cached_published_records.cache_clear()
 
     def test_django_admin_registers_event_series(self) -> None:

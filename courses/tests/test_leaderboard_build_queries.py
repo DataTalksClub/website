@@ -110,7 +110,8 @@ class LeaderboardBuildTests(TestCase):
             },
         )
         self.assertEqual(rows[1]["passed_projects"], [])
-        self.assertEqual(rows[2]["position_on_leaderboard"], None)
+        # Numbered over the visible rows: the hidden record leaves no gap.
+        self.assertEqual(rows[2]["position_on_leaderboard"], 3)
         self.assertEqual(cache.get("lb-test"), rows)
 
     def test_fixed_query_count_and_no_account_join(self):

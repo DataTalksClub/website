@@ -27,6 +27,7 @@ from django.shortcuts import render
 from django.views.decorators.http import require_safe
 
 from content import catalogue
+from content.public_views import permanent_public_redirect
 from core.cache_policy import PUBLIC_SHORT_CACHE_CONTROL
 
 from . import documents, presentation
@@ -77,6 +78,21 @@ def page(request: HttpRequest, path: str = "") -> HttpResponse:
     # header and with the short shared cache every editorial page has.
     response["X-Content-Type-Options"] = "nosniff"
     return response
+
+
+def page_slash_redirect(request: HttpRequest, path: str) -> HttpResponse:
+    """Answer the slashless spelling of a published page with one 301 to its canonical.
+
+    Every Academy page lives at a slashed address (``/academy/guides/<slug>/``);
+    the slashless spelling redirects there in one hop, the way ``/faq`` and
+    ``/docs`` do, only when that page is published -- any other path is a real
+    404 and no target is ever inferred.
+    """
+
+    target = f"{ACADEMY_ROOT}{path}/"
+    if catalogue.academy_page(target) is None:
+        raise Http404
+    return permanent_public_redirect(request, target=target)
 
 
 #: The overview PDFs drawn since the last sync, by (program, language).  The
@@ -170,15 +186,47 @@ def sitemap(request: HttpRequest) -> HttpResponse:
     # The public overview PDFs are indexed with their programs; the syllabus by
     # email is not listed, because it has no address.
     locations += presentation.overview_pdf_urls(pages)
+    lastmods = _page_lastmods()
     body = (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
-        + "\n".join(f"  <url><loc>{escape(location)}</loc></url>" for location in locations)
+        + "\n".join(
+            f"  <url><loc>{escape(location)}</loc>{_lastmod_xml(location, lastmods)}</url>"
+            for location in locations
+        )
         + "\n</urlset>\n"
     )
     response = HttpResponse(body, content_type="application/xml; charset=utf-8")
     response["X-Content-Type-Options"] = "nosniff"
     return response
+
+
+def _page_lastmods() -> dict[str, str]:
+    """When each Academy page's synced row last changed, by absolute URL.
+
+    The sync writes a row only when its checksum moved, so ``updated_at`` is the
+    page's last content change (intake a76a3764).
+    """
+
+    from datetime import UTC
+
+    from content.models import SyncedDocument
+
+    rows = SyncedDocument.objects.filter(
+        content_kind=catalogue.ACADEMY_PAGE_KIND, is_published=True, source__is_enabled=True
+    ).values_list("public_path", "updated_at")
+    return {
+        presentation.absolute(path): updated_at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S+00:00")
+        for path, updated_at in rows
+        if path and updated_at
+    }
+
+
+def _lastmod_xml(location: str, lastmods: dict[str, str]) -> str:
+    """A page's lastmod; an overview PDF takes its programme page's."""
+
+    lastmod = lastmods.get(location) or lastmods.get(location.rsplit("/", 1)[0] + "/", "")
+    return f"<lastmod>{lastmod}</lastmod>" if lastmod else ""
 
 
 @require_safe

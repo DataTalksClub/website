@@ -164,3 +164,45 @@ class EventRegistrationVerifyIsolationTests(EventRegisterPostQueryBudgetTests):
             "registration_changed",
         )
         self.assertEqual(deliveries.count(), 1)
+
+    def test_email_registration_marks_the_browser_and_its_card_follows_the_seat(self) -> None:
+        """Intake 7e1c92f6: the shared page plus this browser's own card."""
+
+        page_path = f"/events/{self.event.public_id}/{self.event.slug}"
+        card_path = f"/events/{self.event.public_id}/registration-card"
+        with _relay(), patch("community_base.jobs.backends.relay.submit_async", return_value=True):
+            stranger = Client()
+            stranger.get(page_path)
+            client = Client()
+            posted = client.post(
+                self.url,
+                {
+                    "email": "reader@example.com",
+                    "display_name": "Reader",
+                    "newsletter_consent": "on",
+                },
+            )
+            self.assertEqual(posted.status_code, 302)
+            self.assertEqual(posted.cookies["dtc_event_reg"].value, "1")
+            self.assertFalse(posted.cookies["dtc_event_reg"]["httponly"])
+            page = client.get(page_path)
+            self.assertNotContains(page, "reader@example.com")
+            self.assertContains(page, f'data-registration-card-url="{card_path}"')
+            pending = client.get(card_path)
+            self.assertContains(pending, "reader@example.com")
+            self.assertContains(pending, "One last step")
+
+            from community_base.events.models import EventRegistration
+            from community_base.events.tokens import generate_registration_token
+
+            registration = EventRegistration.objects.get(
+                event=self.event, normalized_email="reader@example.com"
+            )
+            token = generate_registration_token(registration, action="verify")
+            verified = client.get(VERIFY_PATH, {"token": token})
+            self.assertEqual(verified.cookies["dtc_event_reg"].value, "1")
+            confirmed = client.get(card_path)
+            self.assertContains(confirmed, "registered for this event.")
+            self.assertContains(confirmed, "Create my free account")
+            self.assertNotContains(stranger.get(card_path), "reader@example.com")
+            self.assertNotContains(stranger.get(page_path), "reader@example.com")

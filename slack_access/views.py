@@ -1,11 +1,12 @@
-"""Private applicant pages and explicit staff moderation, without outgoing mail."""
+"""Private applicant pages: the request, vouching, and the single-use DTC invite."""
 
 from functools import wraps
 
+from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.core import signing
 from django.core.exceptions import PermissionDenied
-from django.http import HttpResponse, HttpResponseRedirect
+from django.http import HttpResponseRedirect
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.cache import never_cache
@@ -44,38 +45,70 @@ def _invite_sponsor(token):
 @business_rate
 @require_http_methods(["GET", "HEAD", "POST"])
 def application(request):
-    current = Application.objects.filter(user=request.user).first()
-    form = ApplicationForm(request.POST or None)
-    error = ""
-    link = ""
+    # The button posts branch first: neither needs the questionnaire form, and
+    # each service call reads the Application under its own lock, so the
+    # request reads it once on success (intake 7e1c92f6).
+    action = request.POST.get("action") if request.method == "POST" else None
+    if action == "redeem":
+        # The same single-use invite the approval email carries; the signed-in
+        # session is the account binding, so no token is needed.
+        try:
+            return HttpResponseRedirect(services.redeem_current(request.user))
+        except PermissionDenied as exc:
+            error, status = str(exc), 403
+        except ValueError as exc:
+            error, status = str(exc), 503
+        return _application_page(
+            request, _own_application(request.user), error=error, status=status
+        )
+    if action == "reissue":
+        services.reissue(request.user)
+        return redirect("slack-access:application")
     if request.method == "POST":
-        if request.POST.get("action") == "issue":
-            try:
-                token = services.issue_link(request.user)
-                link = reverse("slack-access:redeem", args=[token])
-            except ValueError as exc:
-                error = str(exc)
-        elif request.POST.get("action") == "recheck_course":
-            services.refresh_course_approval(request.user)
-            return redirect("slack-access:application")
-        elif not current and form.is_valid():
+        # A valid questionnaire goes straight to the service, which reads the
+        # Application under the graph lock and leaves an existing one as it
+        # is, so the request does not read it first (intake 7e1c92f6).
+        form = ApplicationForm(request.POST)
+        if form.is_valid():
             sponsor = _invite_sponsor(request.GET["invite"]) if request.GET.get("invite") else None
-            current = services.apply(request.user, sponsor=sponsor, **form.cleaned_data)
+            try:
+                services.apply(request.user, sponsor=sponsor, **form.cleaned_data)
+            except PermissionDenied:
+                # An applicant whose existing request was refused still sees
+                # its status page, as before; anyone else gets the 403.
+                current = _own_application(request.user)
+                if current is None:
+                    raise
+                return _application_page(request, current)
             return redirect("slack-access:application")
+        current = _own_application(request.user)
+        return _application_page(request, current, form=form if current is None else None)
+    return _application_page(request, _own_application(request.user))
+
+
+def _own_application(user):
+    return Application.objects.filter(user=user).first()
+
+
+def _application_page(request, current, *, form=None, error="", status=200):
     return render(
         request,
         "slack_access/application.html",
         {
             "application": current,
-            "form": form,
+            "invite_status": current.invite_status() if current else "",
+            # The site's published contact address (also on the legal pages).
+            "contact_email": settings.SITE_CONTACT_EMAIL,
+            # Only the no-application page shows the questionnaire.
+            "form": form if form is not None or current else ApplicationForm(),
             "error": error,
-            "link": link,
             "vouch_url": request.build_absolute_uri(
                 reverse("slack-access:vouch", args=[current.vouch_key])
             )
             if current
             else "",
         },
+        status=status,
     )
 
 
@@ -135,9 +168,17 @@ def member_invite(request):
 @business_rate
 @require_http_methods(["GET", "HEAD", "POST"])
 def redeem(request, token):
+    """The emailed link: GET/HEAD only show a confirm button, POST consumes."""
+
+    error = ""
+    status = 200
     if request.method == "POST":
         try:
             return HttpResponseRedirect(services.redeem(request.user, token))
+        except PermissionDenied:
+            error = "This invitation is unavailable, expired or already used."
+            status = 403
         except ValueError:
-            return HttpResponse("Slack invitation is temporarily unavailable.", status=503)
-    return render(request, "slack_access/redeem.html")
+            error = "Slack invitation is temporarily unavailable. Please try again later."
+            status = 503
+    return render(request, "slack_access/redeem.html", {"error": error}, status=status)
