@@ -41,9 +41,7 @@ class PublicGetPageCacheTests(TestCase):
     def test_sitemap_sections_are_stored(self) -> None:
         for section in ("blog", "podcast"):
             with self.subTest(section=section):
-                self._assert_second_request_is_a_hit(
-                    f"/sitemaps/{section}.xml", "application/xml"
-                )
+                self._assert_second_request_is_a_hit(f"/sitemaps/{section}.xml", "application/xml")
 
     def test_academy_pages_are_stored(self) -> None:
         academy_fixture.publish()
