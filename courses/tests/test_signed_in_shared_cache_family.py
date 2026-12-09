@@ -163,8 +163,8 @@ class SignedInFamilySharedCacheTests(TestCase):
                             self.assertNotIn(other.email.encode(), body)
                     if viewer is not None:
                         self.assertIn(viewer.email.encode(), body)
-                    # The signed-in editions list stays a signed-in chapter.
-                    self.assertEqual(b'id="editions-heading"' in body, viewer is not None)
+                    # No cohort has ended: no "Previous cohorts" for anyone.
+                    self.assertNotIn(b'id="editions-heading"', body)
 
     def test_body_is_unchanged_by_the_shared_cache(self) -> None:
         for user in (self.learner, self.visitor, None):

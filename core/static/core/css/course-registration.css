@@ -564,39 +564,16 @@
 }
 
 /* The family hero drawn from the course state (courses/course_state.py):
-   the state's sentence, one quiet meta line under it, then one action row
-   -- a registered reader's single status pill beside the primary action --
-   on the spacing roles, so every state keeps the same rhythm. */
-.registration-state.is-course-state {
-  gap: var(--space-tight);
-  margin-top: var(--space-head);
-}
-
-.registration-state.is-course-state .course-hero-state {
+   the state's sentence, one quiet meta line under it (the join cards'
+   fact line is set the same), then one action row on the spacing roles
+   (the frame's own gap is --space-tight, its offset --space-head). */
+.is-course-state .course-hero-state,
+.family-way-facts {
   color: var(--body-text);
-  font-variant-numeric: tabular-nums;
   font-weight: 400;
 }
 
-.registration-state.is-course-state .registration-hero-actions {
+.is-course-state .registration-hero-actions {
   align-items: center;
   margin-top: var(--space-stack);
-}
-
-.course-hero-status {
-  flex: none;
-}
-
-/* "How the course works" cards (courses/_family_join_cards.html): one
-   quiet fact line under the title, set like the hero's meta line. */
-.family-way-facts {
-  color: var(--body-text);
-  font-variant-numeric: tabular-nums;
-}
-
-/* The family page's "Previous cohorts" year pills, a bare list. */
-.family-past-cohorts {
-  list-style: none;
-  margin: 0;
-  padding: 0;
 }

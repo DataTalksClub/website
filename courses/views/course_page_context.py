@@ -448,7 +448,8 @@ def course_page_context(data: CoursePageData) -> dict:
         "primary_action": cohort_primary_action(
             registration_wall_blocked=wall_context["registration_wall_blocked"],
             registration_campaign=data.registration_campaign,
-            next_edition_campaign=data.next_edition_campaign,
+            # A self-paced edition is never "closed": its way in is module 1.
+            next_edition_campaign=None if is_self_paced_cohort else data.next_edition_campaign,
             has_enrollment=user_context["has_enrollment"],
             has_registration=user_context["has_registration"],
             materials_url=materials_url,
@@ -1107,6 +1108,23 @@ def _family_enrollment_counts(family: Course, cohort_ids: list[int]) -> tuple[in
     )
 
 
+#: Every cohort's last graded deadline, the family state's one date read.
+_FAMILY_DEADLINES_CACHE: SharedTTLCache[tuple[tuple[int, ...], tuple[str, ...]], dict[int, Any]] = (
+    SharedTTLCache(
+        "courses.family_last_deadlines",
+        ttl_seconds=_FAMILY_SHARED_TTL_SECONDS,
+        invalidated_by_labels=frozenset({"courses.homework", "courses.project", "courses.cohort"}),
+    )
+)
+
+
+def _family_last_deadlines(cohort_ids: list[int]) -> dict[int, Any]:
+    key = tuple(sorted(set(cohort_ids)))
+    return _FAMILY_DEADLINES_CACHE.get_or_compute(
+        (key, _savepoint_scope()), lambda: cohort_last_deadlines(key)
+    )
+
+
 def _family_curriculum(
     family: Course, front_cohort: Cohort | None
 ) -> tuple[list[SharedModule], dict[int, CohortSharedModule]]:
@@ -1237,6 +1255,17 @@ def refresh_course_family_public_entries() -> list[str]:
         finally:
             reset_request_memo(token)
     return paths
+
+
+def _certificate_line(cohort: Cohort | None) -> str:
+    """The cohort card's certificate bullet, from the cohort's own pass rule."""
+
+    count = getattr(cohort, "min_projects_to_pass", None)
+    if not count:
+        return ""
+    if count == 1:
+        return "A certificate when you pass a project"
+    return f"A certificate when you pass {count} projects"
 
 
 def _family_viewer_context(
@@ -1522,7 +1551,7 @@ def _family_public_context(family: Course, today, page_path: str) -> dict:
     course_state = family_course_state(
         visible_cohorts,
         today,
-        last_deadlines=cohort_last_deadlines(
+        last_deadlines=_family_last_deadlines(
             [cohort.pk for cohort in visible_cohorts]
             + ([campaign.current_course_id] if campaign and campaign.current_course_id else [])
         ),
@@ -1630,6 +1659,9 @@ def _family_public_context(family: Course, today, page_path: str) -> dict:
         "family_course_state": course_state,
         "family_state_driven": state_driven,
         "family_dated_state_line": dated_state_line,
+        "family_certificate_line": _certificate_line(
+            course_state.cohort or course_state.ended_cohort
+        ),
         "family_cohort_facts": (
             cohort_facts_line(course_state, registered=registered if campaign else None)
             if state_driven

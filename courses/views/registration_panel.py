@@ -335,7 +335,7 @@ def _state_sentence(campaign, signup_count) -> str:
             parts.append(f"Starts {course_date(cohort.start_date)}")
     if signup_count:
         parts.append(f"{signup_count:,} registered")
-    parts.append("free")
+    parts.append("free" if campaign_requires_approval(campaign) else "Free")
     return " · ".join(parts)
 
 

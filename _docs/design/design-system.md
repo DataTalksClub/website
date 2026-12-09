@@ -1682,7 +1682,14 @@ the `/courses` card's last fact and the family `<title>` read it; the `<h1>` nev
 carries a year, the `<title>` only while a cohort runs or is announced. The page
 context exposes it as `family_course_state` (`has_dates`, `ended_line`,
 `past_editions`) for every chapter that speaks about dates. An application course
-keeps its curated hero. Course pages write dates one way, "Mon 18 Jan 2027"
+keeps its curated hero. The hero is the state's sentence, one quiet meta line
+("12 weeks · Free · 19,681 registered") and one action row; a registered reader
+sees one `status-pill-mint` "You're registered" beside a primary "Course
+materials" / "Start module 1" (the cohort page's hero draws the same pill). "How
+the course works" is two equal cards (`courses/_family_join_cards.html`): "Live
+cohort" and "Self-paced", one fact line, three bullets, one action. Past cohorts
+are one row of year `.filter-pill`s under "Previous cohorts", the cohort page's
+"Other editions" component. Course pages write dates one way, "Mon 18 Jan 2027"
 (`course_dates` template filters `course_date` and `intcomma`).
 
 The landing shares its hero and sections with the registration page (design review

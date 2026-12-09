@@ -81,10 +81,12 @@ class CourseFamilySeoTests(TestCase):
 
         response = self.client.get(self.url)
 
+        # No cohort runs or is announced: the title names no year and promises
+        # no dates, and the h1 never carries a year (courses/course_state.py).
         self.assertContains(
             response,
-            "<title>\n  Practical Course 2026: Free Course, Syllabus, Dates and "
+            "<title>\n  Practical Course: Free Course, Syllabus and "
             "Registration — DataTalks.Club\n</title>",
             html=True,
         )
-        self.assertContains(response, 'id="family-heading">Practical Course 2026</h1>')
+        self.assertContains(response, 'id="family-heading">Practical Course</h1>')

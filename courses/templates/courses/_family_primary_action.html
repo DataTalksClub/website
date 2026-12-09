@@ -20,7 +20,7 @@
       while a cohort runs or is announced, "Start module 1" when the
       registration is the self-paced path.  The cohort page draws the same.
     {% endcomment %}
-    <span class="status-pill status-pill-mint course-hero-status" role="status">You're registered</span>
+    <span class="status-pill status-pill-mint" role="status">You're registered</span>
     {% if materials_url %}
       {% if materials_on_platform and not family_course_state.has_dates %}
         {% include "core/_button.html" with href=materials_url label="Start module 1" variant="primary" %}

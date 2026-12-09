@@ -7,7 +7,7 @@
   hero draws where the registration action would be.  An application course
   keeps its curated cards (course_family.html).
 {% endcomment %}
-{% with state=family_course_state registered=family_action.kind == "registered" %}
+{% with state=family_course_state %}
 <section class="family-chapter family-register" aria-labelledby="register-heading">
   <div class="band-head">
     <div>
@@ -26,12 +26,14 @@
         <p class="family-way-facts">{{ family_cohort_facts }}</p>
         <ul class="family-option-list">
           <li>Weekly deadlines and graded homework</li>
-          <li>A certificate when you pass the final project</li>
+          {% if family_certificate_line %}
+            <li>{{ family_certificate_line }}</li>
+          {% endif %}
           <li>A cohort Slack channel for questions</li>
         </ul>
         <div class="featured-actions family-card-actions">
           {% if family_action.kind == "registered" %}
-            <span class="status-pill status-pill-mint course-hero-status" role="status">You're registered</span>
+            <span class="status-pill status-pill-mint" role="status">You're registered</span>
           {% elif state.is_between %}
             {% include "core/_button.html" with href=family_registration_href label=state.secondary_label variant="secondary" %}
           {% else %}

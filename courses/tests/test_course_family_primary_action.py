@@ -95,7 +95,7 @@ class FamilyPrimaryActionTests(TestCase):
         response = self.client.get(self.url)
         hero = self.hero(response)
 
-        self.assertIn("You&#x27;re registered for the 2027 cohort", hero)
+        self.assertIn("You're registered</span>", hero)
         self.assertIn("Course materials", hero)
         self.assertIn('href="https://github.com/example/de-zoomcamp"', hero)
         self.assertNotIn("Register for the 2027 cohort", hero)
@@ -107,7 +107,7 @@ class FamilyPrimaryActionTests(TestCase):
 
         hero = self.hero(self.client.get(self.url))
 
-        self.assertIn("You&#x27;re registered for the 2027 cohort", hero)
+        self.assertIn("You're registered</span>", hero)
 
     def test_a_waiting_list_row_from_before_the_last_cohort_does_not_count(self):
         # One row per address per campaign: a row made before the 2024 cohort
@@ -180,7 +180,7 @@ class FamilyPrimaryActionTests(TestCase):
 
         hero = self.hero(self.client.get(self.url))
 
-        self.assertIn("You&#x27;re registered for the next cohort", hero)
+        self.assertIn("You're registered</span>", hero)
 
     def test_the_join_card_draws_the_same_action(self):
         # Hero and join card; the closing panel is gone (design review D5).
@@ -226,7 +226,7 @@ class FamilyHeroStateLineTests(TestCase):
             f"Next cohort starts {course_date(start)}. Registration is open.",
             hero,
         )
-        self.assertIn('<p class="course-hero-state">10 weeks · 10–15 h/week · free</p>', hero)
+        self.assertIn('<p class="course-hero-state">10 weeks · 10–15 h/week · Free</p>', hero)
         # One line, not a grid, and never the weekly_commitment prose.
         self.assertNotContains(response, "family-facts")
         self.assertNotContains(response, "Plan for 10 to 15 hours")

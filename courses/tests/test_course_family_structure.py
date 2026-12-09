@@ -193,7 +193,8 @@ class FamilyPageStructureTests(TestCase):
         ]
         positions = [body.index(marker) for marker in order]
         self.assertEqual(positions, sorted(positions))
-        self.assertContains(response, '<span class="chip">', count=1)
+        # The action names the cohort: the state-driven hero draws no pill.
+        self.assertNotContains(response, '<span class="chip">')
         self.assertContains(response, "Docker, Spark")
 
     def test_dropped_chapters_are_gone(self):

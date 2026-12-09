@@ -190,7 +190,7 @@ class FamilyLandingApplicationStatusTests(ApplicationStatusFixture):
 
         response = self.client.get(self.family_url)
 
-        self.assertIn("You&#x27;re registered for the 2026 cohort", self.hero(response))
+        self.assertIn("You're registered</span>", self.hero(response))
         self.assertNotContains(response, "under review")
 
     def test_anonymous_reader_still_gets_the_apply_button(self):

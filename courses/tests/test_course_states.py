@@ -208,6 +208,7 @@ class FamilyPageStateTests(TestCase):
             start_date=start,
             end_date=end,
             finished=finished,
+            registration_url=f"https://courses.datatalks.club/register/{family.slug}/",
         )
         if deadline is not None:
             when = datetime.combine(deadline, datetime.min.time(), tzinfo=UTC).replace(hour=23)
@@ -316,6 +317,7 @@ class FamilyPageStateTests(TestCase):
             title="MLOps Zoomcamp (self-paced)",
             description="",
             delivery_mode=DeliveryMode.SELF_PACED,
+            registration_url="https://courses.datatalks.club/register/mlops-zoomcamp/",
         )
 
         body = self.get(family)
@@ -343,6 +345,7 @@ class FamilyPageStateTests(TestCase):
         RegistrationCampaign.objects.filter(slug=family.slug).update(
             requires_approval=True, current_course=running, edition_label="First cohort"
         )
+        Cohort.objects.filter(pk=running.pk).update(requires_registration_approval=True)
 
         body = self.get(family)
         hero = _hero(body)
@@ -420,7 +423,9 @@ class SelfPacedCohortPageTests(TestCase):
             description="",
             delivery_mode=DeliveryMode.SELF_PACED,
             curriculum_format=CurriculumFormat.SHARED,
+            registration_url="https://courses.datatalks.club/register/mlops-zoomcamp/",
         )
+        RegistrationCampaign.objects.create(slug="mlops-zoomcamp", title="MLOps Zoomcamp")
         curriculum = SharedCurriculum.objects.create(course=self.family)
         SharedModule.objects.create(
             curriculum=curriculum, position=1, slug="01-intro", title="Introduction"
@@ -438,6 +443,9 @@ class SelfPacedCohortPageTests(TestCase):
         ).content.decode()
 
         self.assertNotIn("There is no module curriculum available", body)
+        # Never "closed": its way in is the first module.
+        self.assertNotIn("This edition is closed", body)
+        self.assertIn("Start module 1", body)
         self.assertIn(
             f'href="{reverse("shared_module", args=["mlops-zoomcamp", "01-intro"])}"', body
         )
@@ -480,6 +488,6 @@ class CatalogStateLabelTests(TestCase):
 
         body = self.client.get(reverse("course_list")).content.decode()
 
-        self.assertIn("<span>2026 cohort running</span>", body)
+        self.assertIn("<span>Live cohort running</span>", body)
         self.assertIn("<span>Self-paced</span>", body)
         self.assertNotIn("Live cohort or self-paced", body)

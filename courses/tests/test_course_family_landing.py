@@ -46,10 +46,17 @@ class CourseFamilyLandingTests(TestCase):
             outcome="Build and publish a useful prediction service.",
             github_repo_url="https://github.com/example/practical-course",
         )
-        self.cohort = make_cohort(self.family, 2026, project_count=1)
+        # A cohort that is running: started, its project still open
+        # (courses/course_state.py), whatever day the suite runs on.
+        today = timezone.localdate()
+        self.cohort = make_cohort(
+            self.family, 2026, project_count=1, start_date=today - timedelta(days=30)
+        )
         self.project = self.cohort.project_set.get()
         self.project.title = "Attempt 1"
-        self.project.save(update_fields=["title"])
+        self.project.submission_due_date = timezone.now() + timedelta(days=20)
+        self.project.peer_review_due_date = timezone.now() + timedelta(days=27)
+        self.project.save(update_fields=["title", "submission_due_date", "peer_review_due_date"])
         self.curriculum = SharedCurriculum.objects.create(course=self.family)
         for position, title in enumerate(
             ["Prepare the data", "Train a model", "Evaluate predictions", "Deploy the service"]
@@ -331,7 +338,8 @@ class CourseFamilyLandingTests(TestCase):
         self.campaign.delete()
         response = self.client.get(self.url)
 
-        self.assertContains(response, "Start the self-paced course")
+        # No live cohort planned: the state's one action (courses/course_state.py).
+        self.assertContains(response, ">Start self-paced</a>")
         self.assertNotContains(response, 'id="certificate-heading"')
 
     def test_current_live_cohort_has_conditional_certificate_explanation(self):
@@ -371,13 +379,10 @@ class CourseFamilyLandingTests(TestCase):
         enrollment_url = reverse(
             "cohort_enrollment", args=[self.family.slug, self.cohort.identifier]
         )
-        self.assertContains(response, f"Register for the {self.cohort.identifier} cohort", count=1)
+        # The cohort is running: the reader joins it (courses/course_state.py).
+        self.assertContains(response, f"Join the {self.cohort.identifier} cohort", count=1)
         self.assertContains(response, f'href="{enrollment_url}"', count=1)
-        self.assertContains(response, "Start module 1")
-        self.assertContains(
-            response,
-            reverse("shared_module", args=[self.family.slug, "skill-0"]),
-        )
+        self.assertContains(response, "Browse the program")
         self.assertNotContains(response, "Open the course on GitHub")
         self.assertNotContains(response, "Register interest")
         self.assertNotContains(response, "Self-paced · start now")
@@ -389,10 +394,7 @@ class CourseFamilyLandingTests(TestCase):
         response = self.client.get(self.url)
 
         self.assertContains(response, module.summary)
-        self.assertContains(
-            response,
-            reverse("shared_module", args=[self.family.slug, module.slug]),
-        )
+        self.assertContains(response, module.title)
 
     def test_materials_only_legacy_family_has_an_honest_github_action(self):
         # A family with no imported SharedCurriculum has no module pages to
@@ -407,7 +409,9 @@ class CourseFamilyLandingTests(TestCase):
 
         response = self.client.get(reverse("course_family", args=[family.slug]))
 
-        self.assertContains(response, "Open the course on GitHub")
+        # Its only cohort is over and none is announced: start self-paced,
+        # which for this family is the repository.
+        self.assertContains(response, ">Start self-paced</a>")
         self.assertContains(response, 'href="https://github.com/example/legacy-course"')
         self.assertNotContains(response, "Register interest")
         self.assertNotContains(response, "Self-paced · start now")
@@ -450,7 +454,8 @@ class CourseFamilyLandingTests(TestCase):
         cohort_url = reverse("cohort", args=[self.family.slug, self.cohort.identifier])
         self.assertContains(response, f"Continue in the {self.cohort.identifier} cohort")
         self.assertContains(response, f'href="{cohort_url}"')
-        self.assertContains(response, 'id="editions-heading"')
+        # Its cohort is running, not past: no "Previous cohorts" row yet.
+        self.assertNotContains(response, 'id="editions-heading"')
 
     def test_catalog_tools_are_named_under_the_program_heading(self):
         # Design review A8: five chips alone under a band head was the weakest
@@ -1039,9 +1044,10 @@ class CourseFamilyFaqPreviewTests(TestCase):
         self.assertNotContains(response, 'class="panel panel-lavender panel-outlined family-faq"')
         self.assertContains(response, 'id="faq-heading"')
         # Last public content section: after "See what people have built",
-        # before the closing CTA (cohort editions are shown only to signed-in
-        # users).
-        self.assertNotIn('id="editions-heading"', body)
+        # before the closing CTA.
+        # "Previous cohorts", when a cohort is over, comes after the FAQ.
+        if 'id="editions-heading"' in body:
+            self.assertLess(body.index('id="faq-heading"'), body.index('id="editions-heading"'))
         self.assertLess(
             body.index('id="built-heading"'),
             body.index('id="faq-heading"'),

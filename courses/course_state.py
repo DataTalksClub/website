@@ -30,6 +30,7 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime
+from typing import Any
 
 from django.db.models import Max
 from django.utils import timezone
@@ -66,7 +67,7 @@ def _as_date(value: date | datetime | None) -> date | None:
 
 
 def cohort_last_deadlines(cohort_ids: Iterable[int]) -> dict[int, date | None]:
-    """The last graded deadline of each cohort, in two aggregate queries.
+    """The last graded deadline of each cohort, in one query.
 
     A graded item is a homework due date, a project submission deadline or a
     project peer-review deadline.  A homework still titled "[DRAFT]" is a
@@ -80,36 +81,31 @@ def cohort_last_deadlines(cohort_ids: Iterable[int]) -> dict[int, date | None]:
     ids = sorted({int(cohort_id) for cohort_id in cohort_ids})
     if not ids:
         return {}
-    latest: dict[int, date | None] = {}
 
-    def keep(cohort_id: int, value) -> None:
+    def latest(queryset, field: str):
+        return (
+            queryset.filter(course_id__in=ids)
+            .order_by()
+            .values_list("course_id")
+            .annotate(last=Max(field))
+        )
+
+    # One statement over the graded tables only (never the cohort table the
+    # page has already read): the three maxima, unioned.
+    rows = latest(Homework.objects.exclude(title__icontains="[draft]"), "due_date").union(
+        latest(Project.objects.all(), "submission_due_date"),
+        latest(Project.objects.all(), "peer_review_due_date"),
+        all=True,
+    )
+    result: dict[int, date | None] = {}
+    for cohort_id, value in rows:
         when = _as_date(value)
         if when is None:
-            return
-        current = latest.get(cohort_id)
+            continue
+        current = result.get(cohort_id)
         if current is None or when > current:
-            latest[cohort_id] = when
-
-    for row in (
-        Homework.objects.filter(course_id__in=ids)
-        .exclude(title__icontains="[draft]")
-        .order_by()
-        .values("course_id")
-        .annotate(last=Max("due_date"))
-    ):
-        keep(row["course_id"], row["last"])
-    for row in (
-        Project.objects.filter(course_id__in=ids)
-        .order_by()
-        .values("course_id")
-        .annotate(
-            submission=Max("submission_due_date"),
-            review=Max("peer_review_due_date"),
-        )
-    ):
-        keep(row["course_id"], row["submission"])
-        keep(row["course_id"], row["review"])
-    return latest
+            result[cohort_id] = when
+    return result
 
 
 def cohort_closing_date(cohort, last_deadline: date | None) -> date | None:
@@ -126,9 +122,11 @@ def live_cohort_is_running(cohort, today: date, last_deadline: date | None) -> b
     if cohort.start_date is None or cohort.start_date > today:
         return False
     closing = cohort_closing_date(cohort, last_deadline)
-    # A started cohort with no deadline and no end date at all is taken at its
-    # word ("not finished"): nothing dates its end.
-    return closing is None or closing >= today
+    if closing is None:
+        # Nothing dates its end: a started cohort of this year (or later) is
+        # taken at its word ("not finished"); one of a past year is over.
+        return cohort.year >= today.year
+    return closing >= today
 
 
 def live_cohort_is_upcoming(cohort, today: date) -> bool:
@@ -167,7 +165,7 @@ def _recency(cohort) -> tuple:
 class CohortEdition:
     """One past live cohort, for the family page's "Cohort editions" rows."""
 
-    cohort: object
+    cohort: Any
     ended_on: date | None
 
     @property
@@ -191,10 +189,10 @@ class FamilyCourseState:
     """
 
     state: str
-    cohort: object = None
-    ended_cohort: object = None
+    cohort: Any = None
+    ended_cohort: Any = None
     ended_on: date | None = None
-    self_paced_cohort: object = None
+    self_paced_cohort: Any = None
     week: int | None = None
     total_weeks: int | None = None
     past_editions: tuple[CohortEdition, ...] = ()
@@ -281,13 +279,13 @@ class FamilyCourseState:
         """The ``/courses`` card's format fact."""
 
         if self.state == LIVE_RUNNING:
-            return f"{self.year} cohort running"
+            return "Live cohort running"
         if self.state == UPCOMING_ANNOUNCED:
             if not self.published:
                 return "Next cohort registration open"
             return f"Next cohort starts {course_date(self.cohort.start_date)}"
         if self.state == BETWEEN:
-            return "Self-paced now, next cohort not yet announced"
+            return "Self-paced until the next cohort"
         return "Self-paced"
 
     @property

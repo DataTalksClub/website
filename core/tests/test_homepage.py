@@ -1166,8 +1166,8 @@ class HomeQueryBudgetTests(TestCase):
     def test_home_course_states_cost_the_same_however_many_families_exist(self) -> None:
         """The band's state and facts lines add no query per course family.
 
-        Every family's campaigns are one read and every family's published
-        modules another, so six more families cost what none do.
+        Every family's campaigns are one read and every cohort's last deadline
+        another, so six more families cost what none do.
         """
 
         from test_support.course_catalog import make_cohort, make_family
@@ -1184,7 +1184,7 @@ class HomeQueryBudgetTests(TestCase):
         large = self._home_queries()
 
         self.assertEqual(len(large), len(small))
-        for table in ("courses_registrationcampaign", "courses_sharedmodule"):
+        for table in ("courses_registrationcampaign",):
             with self.subTest(table=table):
                 self.assertEqual(len([sql for sql in large if f'"{table}"' in sql]), 1)
 
