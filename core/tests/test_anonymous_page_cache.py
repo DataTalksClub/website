@@ -683,29 +683,127 @@ class SessionCookieVisitorTests(TestCase):
         # Session row, the event row for the other-event check, cache reads.
         self.assertLessEqual(len(captured), 4, [q["sql"][:80] for q in captured])
 
-    def test_pending_registration_for_this_event_still_sees_its_own_state(self) -> None:
+    def _card(self, client: Any, **query: str) -> Any:
+        return client.get(f"/events/{self.event.public_id}/registration-card", query)
+
+    def test_pending_registration_for_this_event_gets_the_shared_page_and_its_own_card(
+        self,
+    ) -> None:
+        """Intake 7e1c92f6: the page is shared, the card is the browser's own."""
+
         anonymous = self._anonymous_page()
         self.assertNotIn(b"pending-visitor@example.invalid", anonymous)
+        self.assertIn(b"data-registration-card-url=", anonymous)
         visitor = self._visitor(**self._remembered(self.registration))
-        response = visitor.get(self.path)
-        self.assertEqual(response.status_code, 200)
-        self.assertNotIn("X-Page-Cache", response.headers)
-        self.assertContains(response, "pending-visitor@example.invalid")
+        with CaptureQueriesContext(connection) as captured:
+            response = visitor.get(self.path)
+        self.assertEqual(response.headers.get("X-Page-Cache"), "HIT")
+        self.assertEqual(response.content, anonymous)
         self.assertIn("no-store", response.headers.get("Cache-Control", ""))
-        # Their render never replaced the shared entry.
-        again = self.client.get(self.path)
-        self.assertEqual(again.headers.get("X-Page-Cache"), "HIT")
-        self.assertEqual(again.content, anonymous)
+        # Session row, the shared entry; no registration or event read.
+        self.assertLessEqual(len(captured), 4, [q["sql"][:80] for q in captured])
+        card = self._card(visitor)
+        self.assertEqual(card.status_code, 200)
+        self.assertContains(card, "pending-visitor@example.invalid")
+        self.assertContains(card, "One last step")
+        self.assertEqual(card.headers["Cache-Control"], "private, no-store, max-age=0")
+        resent = self._card(visitor, registered="resent")
+        self.assertContains(resent, "We sent it again.")
 
-    def test_pending_visitor_render_is_never_stored_for_anyone_else(self) -> None:
+    def test_pending_visitor_miss_stores_only_the_anonymous_page(self) -> None:
         visitor = self._visitor(**self._remembered(self.registration))
         own = visitor.get(self.path)
-        self.assertContains(own, "pending-visitor@example.invalid")
+        self.assertEqual(own.status_code, 200)
+        self.assertNotContains(own, "pending-visitor@example.invalid")
         stranger = self.client.get(self.path)
-        self.assertNotIn("X-Page-Cache", stranger.headers)
+        self.assertEqual(stranger.headers.get("X-Page-Cache"), "HIT")
+        self.assertEqual(stranger.content, own.content)
         self.assertNotContains(stranger, "pending-visitor@example.invalid")
+        self.assertNotContains(self._card(self.client), "pending-visitor@example.invalid")
         neutral = self._visitor(**{"course-context:de-zoomcamp": "2027"})
-        self.assertNotContains(neutral.get(self.path), "pending-visitor@example.invalid")
+        self.assertNotContains(self._card(neutral), "pending-visitor@example.invalid")
+
+    def test_card_states_for_registered_unregistered_and_anonymous_visitors(self) -> None:
+        from community_base.events.models import EventRegistration
+        from django.utils import timezone
+
+        anonymous = self._card(self.client)
+        self.assertEqual(anonymous.status_code, 200)
+        self.assertContains(anonymous, "Register to join the event")
+        self.assertContains(anonymous, "Log in to register")
+        self.assertNotContains(anonymous, "You&#x27;re registered")
+        self.assertNotContains(anonymous, "@example.invalid")
+
+        # Registered by email, link followed: confirmed, with the one-click
+        # account offer this browser earned by following it.
+        self.registration.status = EventRegistration.Status.CONFIRMED
+        self.registration.save(update_fields=["status"])
+        confirmed = self._visitor(
+            **self._remembered(self.registration),
+            event_quick_account={
+                "email": self.registration.normalized_email,
+                "event": str(self.event.pk),
+                "registration": str(self.registration.pk),
+                "at": timezone.now().isoformat(),
+            },
+        )
+        card = self._card(confirmed)
+        self.assertContains(card, "registered for this event.")
+        self.assertContains(card, "Create my free account")
+        self.assertContains(card, "pending-visitor@example.invalid")
+        self.assertNotContains(card, "One last step")
+
+        member = get_user_model().objects.create_user(
+            username="card-member", email="card-member@example.invalid", first_name="Card"
+        )
+        member_client = self.client_class()
+        member_client.force_login(member)
+        unregistered = self._card(member_client)
+        self.assertContains(unregistered, "Welcome, Card!")
+        self.assertContains(unregistered, "card-member@example.invalid")
+        self.assertContains(unregistered, "event-register-one-click")
+        EventRegistration.objects.create(
+            event=self.event,
+            user=member,
+            original_email=member.email,
+            normalized_email=member.email,
+            status=EventRegistration.Status.CONFIRMED,
+        )
+        registered = self._card(member_client)
+        self.assertContains(registered, "registered for this event.")
+        self.assertNotContains(registered, "event-register-one-click")
+        # The member's own page still renders the card inline.
+        page = member_client.get(self.path)
+        self.assertNotIn("X-Page-Cache", page.headers)
+        self.assertContains(page, "registered for this event.")
+        self.assertNotContains(page, "data-registration-card-url")
+
+    def test_card_for_a_past_event_is_empty_and_never_cached(self) -> None:
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        self.event.start_datetime = timezone.now() - timedelta(days=3)
+        self.event.status = "completed"
+        self.event.save(update_fields=["start_datetime", "status"])
+        _drop_process_caches()
+        response = self._card(self.client)
+        self.assertIn(response.status_code, {200, 204})
+        self.assertIn("no-store", response.headers["Cache-Control"])
+        self.assertEqual(
+            self.client.post(f"/events/{self.event.public_id}/registration-card").status_code, 405
+        )
+
+    def test_registration_marker_cookie_alone_shares_the_anonymous_page(self) -> None:
+        anonymous = self._anonymous_page()
+        marked = self.client_class()
+        marked.cookies["dtc_event_reg"] = "1"
+        response = marked.get(self.path)
+        self.assertEqual(response.headers.get("X-Page-Cache"), "HIT")
+        self.assertEqual(response.content, anonymous)
+        # A browser whose session no longer remembers a registration stops asking.
+        card = self._card(marked)
+        self.assertEqual(card.cookies["dtc_event_reg"].value, "")
 
     def test_unreviewed_session_keys_keep_the_full_render(self) -> None:
         self._anonymous_page()

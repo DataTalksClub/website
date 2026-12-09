@@ -746,18 +746,9 @@ def event_series_detail(request: HttpRequest, slug: str) -> HttpResponse:
     return response
 
 
-@_public_event_route
-def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse:
-    try:
-        identity = resolve_public_id(event_id)
-        redirect_path = redirect_for_supplied_slug(identity, slug)
-    except EventIdentityNotFound as exc:
-        merged_path = merged_canonical_path(event_id)
-        if merged_path is None:
-            raise Http404 from exc
-        return permanent_public_redirect(request, target=merged_path)
-    if redirect_path is not None:
-        return permanent_public_redirect(request, target=redirect_path)
+def _event_page_record(identity) -> tuple[dict, str]:
+    """The event's catalogue record as its page shows it, and ``past``/``upcoming``/``""``."""
+
     try:
         projected = event_public_record(identity)
     except EventIdentityNotFound as exc:
@@ -773,21 +764,7 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
     )
     if event is None:
         event = {**decorate_event_record(projected), "identity_id": str(identity.content_id)}
-    # The link preview is the in-app card of the record as the catalogue holds
-    # it (before the speaker biographies are joined in below), the same input
-    # ``/events/<id>/social`` draws from, so the two name the same digest.
-    social_card = social_subjects.event_card_from_record(event)
-    canonical_path = canonical_detail_path(identity)
-    event["public_path"] = canonical_path
-    event["banner_url"] = event_banner_url(event)
-    # The credit says who spoke; the biography belongs to that person's own
-    # profile and is joined in here, so the page never carries a copy that can
-    # drift from the profile it came from.
-    event["speakers"] = event_speaker_records(
-        event["speakers"],
-        people_by_slug=catalogue.people_by_slug(),
-        people_by_path=catalogue.people_by_path(),
-    )
+    event["public_path"] = canonical_detail_path(identity)
     # The page states whether the event has happened in a word, using the same split the
     # events index draws its rows from.  An event the grouped catalogue cannot place —
     # the projected fallback record above — reports no state rather than an invented one.
@@ -799,6 +776,36 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
         event_state = "past" if event["has_started"] else "upcoming"
     else:
         event_state = ""
+    return event, event_state
+
+
+@_public_event_route
+def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse:
+    try:
+        identity = resolve_public_id(event_id)
+        redirect_path = redirect_for_supplied_slug(identity, slug)
+    except EventIdentityNotFound as exc:
+        merged_path = merged_canonical_path(event_id)
+        if merged_path is None:
+            raise Http404 from exc
+        return permanent_public_redirect(request, target=merged_path)
+    if redirect_path is not None:
+        return permanent_public_redirect(request, target=redirect_path)
+    event, event_state = _event_page_record(identity)
+    # The link preview is the in-app card of the record as the catalogue holds
+    # it (before the speaker biographies are joined in below), the same input
+    # ``/events/<id>/social`` draws from, so the two name the same digest.
+    social_card = social_subjects.event_card_from_record(event)
+    canonical_path = event["public_path"]
+    event["banner_url"] = event_banner_url(event)
+    # The credit says who spoke; the biography belongs to that person's own
+    # profile and is joined in here, so the page never carries a copy that can
+    # drift from the profile it came from.
+    event["speakers"] = event_speaker_records(
+        event["speakers"],
+        people_by_slug=catalogue.people_by_slug(),
+        people_by_path=catalogue.people_by_path(),
+    )
     # A past podcast's next step is the published episode it recorded.
     episode = event_episodes().get(str(identity.content_id)) if event_state == "past" else None
     entity = {
@@ -849,11 +856,72 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
         ttl=60,
     )
     qna_url = qna_link.path if qna_link is not None else ""
+    # The registration card: a signed-in member's is rendered here (their
+    # pages never reach the shared cache); a signed-out browser's own state is
+    # loaded from ``event_registration_card`` so this page stays the same for
+    # every signed-out visitor (intake 7e1c92f6).
+    card = _registration_card_context(
+        request, identity, event, event_state, personal=request.user.is_authenticated
+    )
+    event_registration_count_url = ""
+    if event_state == "upcoming":
+        from django.urls import reverse
+
+        event_registration_count_url = reverse("public-event-registration-count", args=[event_id])
+    response = _render(
+        request,
+        "public/event_detail.html",
+        path=event["public_path"],
+        title=f"{event['title']} — DataTalks.Club Events",
+        description=f"{event['type'].title()} on {event['display_time']}.",
+        context={
+            "event": event,
+            # The longer speakers section with biographies only exists when a
+            # speaker has one; otherwise the side column's list is the credit.
+            "speaker_bios": any(speaker.get("bio_blocks") for speaker in event["speakers"]),
+            "event_state": event_state,
+            "episode": episode,
+            **card,
+            "event_registration_count_url": event_registration_count_url,
+            "qna_url": qna_url,
+            "qna_shared": bool(qna_link and qna_link.shared),
+            "og_type": "event",
+            "og_image_url": social_subjects.og_image_url("event", event_id, social_card),
+            "structured_data": _json_ld(
+                entity,
+                trail(("Events", "/events"), (event["title"], event["public_path"])),
+            ),
+        },
+    )
+    if event_state == "past":
+        # No registration card on a past event: the edge may keep it for the
+        # long quiet window (website.cutover).
+        from core.page_cache import QUIET_RESPONSE_ATTR
+
+        setattr(response, QUIET_RESPONSE_ATTR, True)
+    return response
+
+
+def _registration_card_context(
+    request: HttpRequest, identity, event: dict, event_state: str, *, personal: bool
+) -> dict:
+    """What ``public/_event_registration_card.html`` needs, for this viewer.
+
+    ``personal=False`` is the card every signed-out visitor shares: it reads
+    nothing from the session and names no address, so the page around it may
+    be stored in the shared page cache and served to any signed-out browser.
+    That page carries ``registration_card_url`` instead, and a browser that
+    registered by email (``EVENT_REGISTRATION_MARKER_COOKIE``) loads its own
+    card from there.  ``personal=True`` (signed-in members, and that
+    fragment) reads the viewer's seat, email registration and one-click
+    account offer.
+    """
+
+    viewer = request.user
     # A signed-in visitor registers in one click with the account's address, so
     # the card needs to know whether that account already holds a seat.
-    viewer = request.user
     viewer_registered = False
-    if event_state == "upcoming" and viewer.is_authenticated and viewer.email:
+    if personal and event_state == "upcoming" and viewer.is_authenticated and viewer.email:
         from community_base.events.models import EventRegistration
         from django.db.models import Q
 
@@ -862,14 +930,10 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
             event=identity,
             status=EventRegistration.Status.CONFIRMED,
         ).exists()
-    # A signed-out visitor logs in inside the card: the dialog body (and its
-    # CSRF token) is fetched lazily when the visitor opens the dialog so the
-    # event page itself stays free of session/CSRF cookies at the edge.
-    event_sign_in_dialog_url = ""
     # The email form's outcome for this browser: "pending" until the emailed
     # link is followed, then "confirmed".
     email_registration = None
-    if event_state == "upcoming" and viewer.is_authenticated and viewer.email:
+    if personal and event_state == "upcoming" and viewer.is_authenticated and viewer.email:
         # A member whose address is not confirmed yet holds a pending seat
         # until the emailed link is clicked (intake 223bd9d8): the card says
         # so instead of offering the one-click form again.
@@ -888,7 +952,7 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
             )
             if waiting is not None:
                 email_registration = {"email": waiting.original_email, "pending": True}
-    elif not viewer.is_authenticated:
+    elif personal and not viewer.is_authenticated:
         from community_base.events.models import EventRegistration
 
         remembered = _remembered_email_registration(request, identity)
@@ -930,57 +994,34 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
         from events.registration_rules import ReferralRule, rule_prompt
 
         registration_rule = rule_prompt(ReferralRule(**event["referral_rule"]), viewer)
-    event_registration_count_url = ""
-    if event_state == "upcoming":
+    # A signed-out visitor logs in inside the card: the dialog body (and its
+    # CSRF token) is fetched lazily when the visitor opens the dialog so the
+    # event page itself stays free of session/CSRF cookies at the edge.
+    event_sign_in_dialog_url = ""
+    registration_card_url = ""
+    if event_state == "upcoming" and not viewer.is_authenticated:
         from django.urls import reverse
 
-        event_registration_count_url = reverse("public-event-registration-count", args=[event_id])
-        if not viewer.is_authenticated:
-            event_sign_in_dialog_url = reverse("public-event-sign-in-dialog", args=[event_id])
-    response = _render(
-        request,
-        "public/event_detail.html",
-        path=event["public_path"],
-        title=f"{event['title']} — DataTalks.Club Events",
-        description=f"{event['type'].title()} on {event['display_time']}.",
-        context={
-            "event": event,
-            # The longer speakers section with biographies only exists when a
-            # speaker has one; otherwise the side column's list is the credit.
-            "speaker_bios": any(speaker.get("bio_blocks") for speaker in event["speakers"]),
-            "event_state": event_state,
-            "episode": episode,
-            "viewer_registered": viewer_registered,
-            "zoom_join_url": zoom_join_url,
-            "event_sign_in_dialog_url": event_sign_in_dialog_url,
-            "event_registration_count_url": event_registration_count_url,
-            "email_registration": email_registration,
-            "registration_rule": registration_rule,
-            "account_ready": viewer.is_authenticated
-            and request.session.get(QUICK_ACCOUNT_READY_SESSION_KEY) == str(identity.pk),
-            "newsletter_invalid": request.GET.get("registered") == "newsletter_required",
-            "event_asks_newsletter": _event_asks_newsletter(viewer),
-            "newsletter_consent_optional": not _newsletter_consent_required(),
-            # Email + password sign-in, next to the providers, as on the
-            # login page.
-            "inline_password_login": True,
-            "qna_url": qna_url,
-            "qna_shared": bool(qna_link and qna_link.shared),
-            "og_type": "event",
-            "og_image_url": social_subjects.og_image_url("event", event_id, social_card),
-            "structured_data": _json_ld(
-                entity,
-                trail(("Events", "/events"), (event["title"], event["public_path"])),
-            ),
-        },
-    )
-    if event_state == "past":
-        # No registration card on a past event: the edge may keep it for the
-        # long quiet window (website.cutover).
-        from core.page_cache import QUIET_RESPONSE_ATTR
-
-        setattr(response, QUIET_RESPONSE_ATTR, True)
-    return response
+        public_id = str(identity.public_id)
+        event_sign_in_dialog_url = reverse("public-event-sign-in-dialog", args=[public_id])
+        if not personal:
+            registration_card_url = reverse("public-event-registration-card", args=[public_id])
+    return {
+        "viewer_registered": viewer_registered,
+        "zoom_join_url": zoom_join_url,
+        "event_sign_in_dialog_url": event_sign_in_dialog_url,
+        "registration_card_url": registration_card_url,
+        "email_registration": email_registration,
+        "registration_rule": registration_rule,
+        "account_ready": viewer.is_authenticated
+        and request.session.get(QUICK_ACCOUNT_READY_SESSION_KEY) == str(identity.pk),
+        "newsletter_invalid": request.GET.get("registered") == "newsletter_required",
+        "event_asks_newsletter": _event_asks_newsletter(viewer),
+        "newsletter_consent_optional": not _newsletter_consent_required(),
+        # Email + password sign-in, next to the providers, as on the
+        # login page.
+        "inline_password_login": True,
+    }
 
 
 #: Session keys a signed-out browser may carry that the event page never reads
@@ -989,8 +1030,9 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
 #: an unfinished OAuth sign-in leaves allauth's state for its callback; the
 #: course registration panel keeps its form, pending, flash and completed
 #: markers; course invite links and cross-sell campaigns remember their source.
-#: The quick-account keys are read only for the event this browser's own email
-#: registration names, or for a signed-in member, and are checked through that.
+#: Since intake 7e1c92f6 the page reads none of the event registration keys
+#: either: a signed-out browser's email registration and one-click account
+#: offer reach it only through ``event_registration_card``.
 _EVENT_PAGE_UNREAD_SESSION_KEYS = frozenset(
     {
         "socialaccount_states",
@@ -1000,6 +1042,7 @@ _EVENT_PAGE_UNREAD_SESSION_KEYS = frozenset(
         "registration_completed",
         "invite_referrers",
         "cross_sell_source",
+        "event_email_registrations",
         "event_quick_account",
         "event_quick_account_exists",
         "event_quick_account_ready",
@@ -1012,36 +1055,18 @@ def event_detail_session_is_neutral(request: HttpRequest, session: Any) -> bool:
     """True when nothing in this signed-out visitor's session changes the event page.
 
     ``core.page_cache.SESSION_NEUTRAL_VIEWS`` calls this before serving such a
-    visitor the anonymous page.  The page reads exactly one session value for
-    a signed-out visitor: this browser's email registration for *this* event
-    (and, through it, the quick-account offer).  Registrations for other
-    events leave the page unchanged.  Any key not reviewed here keeps the
-    visitor on a full render.
+    visitor the anonymous page.  For a signed-out visitor the page reads no
+    session value at all (its own registration card is a separate fragment),
+    so only keys outside the reviewed list -- flash messages above all, which
+    the page shell renders -- keep the visitor on a full render.
     """
 
-    remembered: Any = None
-    for key in session.keys():
-        if key == EVENT_REGISTRATION_SESSION_KEY:
-            remembered = session.get(key)
-            continue
-        if key in _EVENT_PAGE_UNREAD_SESSION_KEYS or key.startswith(
-            _EVENT_PAGE_UNREAD_SESSION_PREFIXES
-        ):
-            continue
-        return False
-    if not remembered:
-        return True
-    if not isinstance(remembered, dict):
-        return False
-    match = getattr(request, "resolver_match", None)
-    event_id = match.kwargs.get("event_id") if match is not None else None
-    if not isinstance(event_id, str):
-        return False
-    try:
-        identity = resolve_public_id(event_id)
-    except EventIdentityNotFound:
-        return False
-    return str(identity.pk) not in remembered
+    del request
+    return all(
+        key in _EVENT_PAGE_UNREAD_SESSION_KEYS
+        or key.startswith(_EVENT_PAGE_UNREAD_SESSION_PREFIXES)
+        for key in session.keys()
+    )
 
 
 def event_sign_in_dialog(request: HttpRequest, event_id: str) -> HttpResponse:
@@ -1105,6 +1130,65 @@ def event_registration_count(request: HttpRequest, event_id: str) -> HttpRespons
     response["Cache-Control"] = (
         "public, max-age=0, s-maxage=30, stale-while-revalidate=15, stale-if-error=300"
     )
+    return response
+
+
+#: Set (readable by the page's script, never by Django) on a browser whose
+#: session remembers an email registration; tells the shared event page to load
+#: that browser's own registration card.  Carries no address, id or state.
+EVENT_REGISTRATION_MARKER_COOKIE = "dtc_event_reg"
+
+
+def _mark_email_registration(response: HttpResponse) -> HttpResponse:
+    response.set_cookie(
+        EVENT_REGISTRATION_MARKER_COOKIE,
+        "1",
+        max_age=settings.SESSION_COOKIE_AGE,
+        secure=settings.SESSION_COOKIE_SECURE,
+        httponly=False,
+        samesite="Lax",
+    )
+    return response
+
+
+def event_registration_card(request: HttpRequest, event_id: str) -> HttpResponse:
+    """This browser's own registration card for an event; never cached anywhere.
+
+    The event page is the same for every signed-out visitor, so it can come
+    from the shared page cache (intake 7e1c92f6).  A browser that registered by
+    email loads its card from here: the pending notice with the address, the
+    confirmed notice with the one-click account offer, and the Zoom link (as
+    ``data-zoom-join-url``) once the seat is confirmed.  Any other viewer gets
+    the card the page already shows.
+    """
+
+    from django.shortcuts import render
+
+    if request.method not in {"GET", "HEAD"}:
+        return HttpResponse(status=405, headers={"Allow": "GET, HEAD"})
+    try:
+        identity = resolve_public_id(event_id)
+    except EventIdentityNotFound as exc:
+        raise Http404 from exc
+    event, event_state = _event_page_record(identity)
+    context = {
+        "event": event,
+        "event_state": event_state,
+        "registered": request.GET.get("registered", ""),
+        **_registration_card_context(request, identity, event, event_state, personal=True),
+    }
+    if event_state == "upcoming" or context["registered"] == "closed":
+        response = render(request, "public/_event_registration_card.html", context)
+    else:
+        response = HttpResponse(status=204)
+    response["Cache-Control"] = "private, no-store, max-age=0"
+    if (
+        not request.user.is_authenticated
+        and EVENT_REGISTRATION_MARKER_COOKIE in request.COOKIES
+        and not request.session.get(EVENT_REGISTRATION_SESSION_KEY)
+    ):
+        # The session that remembered the registration is gone: stop asking.
+        response.delete_cookie(EVENT_REGISTRATION_MARKER_COOKIE, samesite="Lax")
     return response
 
 
@@ -1424,7 +1508,7 @@ def event_register(request: HttpRequest, event_id: str, slug: str) -> HttpRespon
     if registration.status == Status.CONFIRMED:
         if account is not None:
             return redirect(f"{canonical}?registered=ok")
-    return redirect(canonical)
+    return _mark_email_registration(redirect(canonical))
 
 
 #: How long the link in an email registration's confirmation message works.
@@ -1628,7 +1712,7 @@ def event_registration_verify(request: HttpRequest) -> HttpResponse:
     if registration.status == EventRegistration.Status.CONFIRMED:
         _grant_quick_account(request, registration)
     # The event row is already loaded with the seat: no second identity read.
-    return redirect(canonical_detail_path(registration.event))
+    return _mark_email_registration(redirect(canonical_detail_path(registration.event)))
 
 
 #: How long after following the confirmation link this browser may create an

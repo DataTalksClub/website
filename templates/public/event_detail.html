@@ -731,7 +731,7 @@
                             Join the meeting<span class="sr-only"> (opens Zoom in a new tab)</span>
                           </a>
                         {% else %}
-                          <span class="event-fact-sub">Register to get the link</span>
+                          <span class="event-fact-sub" data-zoom-join-slot>Register to get the link</span>
                         {% endif %}
                       </span>
                     </li>
@@ -852,330 +852,7 @@
 
               {% with registered=request.GET.registered %}
               {% if event_state == "upcoming" or registered == "closed" %}
-                <section
-                  class="event-register
-                    {% if not request.user.is_authenticated and registered == 'invalid_email' or not request.user.is_authenticated and registered == 'newsletter_required' %}
-                      is-email
-                    {% endif %}
-"
-                  data-signed-in="{{ request.user.is_authenticated|yesno:'true,false' }}"
-                  aria-labelledby="event-register-heading"
-                >
-                  <div class="event-register-head">
-                    <h2 id="event-register-heading">Registration</h2>
-                  </div>
-                  <div class="event-register-body">
-                    {% if registered == "ok" or viewer_registered or email_registration and not email_registration.pending %}
-                      <div
-                        class="callout callout-info event-register-notice"
-                        {% if registered == "ok" or email_registration %}
-                          role="alert"
-                          tabindex="-1"
-                          data-focus-error-summary
-                        {% endif %}
-                      >
-                        <p>
-                          <strong>You're registered for this event.</strong>
-                        </p>
-                      </div>
-                      {% if account_ready %}
-                        <p class="event-register-account-ready" tabindex="-1">
-                          Your account is ready — you're signed in as
-                          <strong>{{ request.user.email }}</strong>.
-                        </p>
-                      {% endif %}
-                      {% if not request.user.is_authenticated %}
-                        {% comment %}
-                          The address was just proved by the emailed link, so this browser
-                          may turn the registration into an account in one click
-                          (`event_quick_account`; the grant lives in the session for 30
-                          minutes and is spent by the first try).  An address that already
-                          has an account is never signed in for the visitor: they log in.
-                        {% endcomment %}
-                        {% if email_registration.quick_account == "offer" %}
-                          <form method="post" action="{{ event.public_path }}/register/account" class="cmp-form event-register-quick-account">
-                            {% csrf_token %}
-                            {% spaceless %}
-                            <p class="event-register-quick-title">
-                              <strong>Want one-click registration next time?</strong>
-                            </p>
-                            {% endspaceless %}
-                            <button type="submit" class="cta cta-primary cta-compact event-register-submit interactive-lift">Create my free account</button>
-                            <p class="event-register-quick-as">
-                              as
-                              <strong>{{ email_registration.email }}</strong>
-                            </p>
-                            <p class="a11y-error event-register-quick-error" role="alert" hidden></p>
-                            <p class="event-register-offer">
-                              By creating an account, you agree to the
-                              <a href="{% url 'terms' %}">Terms of Service</a>
-                              and acknowledge the
-                              <a href="{% url 'privacy' %}">Privacy Policy</a>.
-                            </p>
-                          </form>
-                        {% elif email_registration.quick_account == "exists" %}
-                          <p class="event-register-offer">You already have an account.</p>
-                          <a
-                            class="cta cta-primary cta-compact event-register-submit event-register-login-toggle interactive-lift"
-                            href="{{ account_login_url }}"
-                            aria-haspopup="dialog"
-                            data-dialog-title="Log in"
-                          >Log in</a>
-                        {% else %}
-                          <p class="event-register-offer">
-                            Want one-click registration next time?
-                            <a href="{{ account_entry.create_url }}">Create a free DataTalks.Club account</a>
-                          </p>
-                        {% endif %}
-                      {% endif %}
-                    {% elif event_state == "upcoming" and email_registration.pending %}
-                      {% comment %}
-                        The email form only holds a pending seat: the link we emailed
-                        confirms it.  This state must not read as done, so it is an
-                        attention callout, not the registered notice, and it says what is
-                        left to do.
-                      {% endcomment %}
-                      <div
-                        class="callout callout-attention event-register-pending"
-                        role="status"
-                        tabindex="-1"
-                        data-focus-error-summary
-                      >
-                        {% spaceless %}
-                        <p class="event-register-pending-title">
-                          <strong>One last step — we sent you an email.</strong>
-                        </p>
-                        {% endspaceless %}
-                        <p>Please confirm it to finish your registration.</p>
-                        <p class="event-register-pending-to">
-                          We sent it to
-                          <strong>{{ email_registration.email }}</strong>
-                        </p>
-                        <p class="event-register-pending-hint">Can't find it? Check your spam folder.</p>
-                        {% if registered == "resent" %}
-                          {% spaceless %}
-                          <p class="event-register-pending-hint">
-                            <strong>We sent it again.</strong>
-                          </p>
-                          {% endspaceless %}
-                        {% elif registered == "resend_limit" %}
-                          {% spaceless %}
-                          <p class="event-register-pending-hint">
-                            <strong>We can't send more emails for this registration. Check your spam folder, or register again later.</strong>
-                          </p>
-                          {% endspaceless %}
-                        {% endif %}
-                        {% if registered != "resend_limit" %}
-                          <form method="post" action="{{ event.public_path }}/register/resend" class="event-register-resend">
-                            {% csrf_token %}
-                            <button type="submit" class="cta cta-secondary cta-compact interactive-lift">Resend email</button>
-                          </form>
-                        {% endif %}
-                      </div>
-                      {% if not request.user.is_authenticated %}
-                        <p class="event-register-offer">
-                          Want one-click registration next time?
-                          <a href="{{ account_entry.create_url }}">Create a free DataTalks.Club account</a>
-                        </p>
-                      {% endif %}
-                    {% elif registered == "closed" %}
-                      <div
-                        class="callout callout-attention event-register-notice"
-                        role="alert"
-                        tabindex="-1"
-                        data-focus-error-summary
-                      >
-                        <p>
-                          <strong>Registration for this event is closed.</strong>
-                        </p>
-                      </div>
-                    {% elif registered == "not_eligible" or registered == "sign_in_required" %}
-                      <div
-                        class="callout callout-attention event-register-notice"
-                        role="alert"
-                        tabindex="-1"
-                        data-focus-error-summary
-                      >
-                        <p>
-                          {% if registered == "sign_in_required" %}
-                            <strong>Log in to register for this event.</strong>
-                          {% else %}
-                            <strong>You can't register yet.</strong>
-                          {% endif %}
-                        </p>
-                      </div>
-                    {% elif registered == "newsletter_required" %}
-                      <section
-                        class="a11y-error-summary"
-                        role="alert"
-                        aria-labelledby="event-register-error-title"
-                        tabindex="-1"
-                        data-focus-error-summary
-                      >
-                        <h2 id="event-register-error-title">Check the highlighted fields</h2>
-                        <ul>
-                          <li>
-                            <a href="#id_reg_newsletter_consent">Newsletter: Please agree to subscribe to the newsletter to register.</a>
-                          </li>
-                        </ul>
-                      </section>
-                    {% elif registered == "invalid_email" %}
-                      <section
-                        class="a11y-error-summary"
-                        role="alert"
-                        aria-labelledby="event-register-error-title"
-                        tabindex="-1"
-                        data-focus-error-summary
-                      >
-                        <h2 id="event-register-error-title">Check the highlighted fields</h2>
-                        <ul>
-                          <li>
-                            <a href="#id_reg_email">Email: Please enter a valid email address.</a>
-                          </li>
-                        </ul>
-                      </section>
-                    {% endif %}
-                    {% if event_state == "upcoming" and registered != "ok" and not viewer_registered and not email_registration %}
-                      {% if registration_rule %}
-                        {% include "public/_event_registration_rule.html" with rule=registration_rule %}
-                      {% endif %}
-                      {% if registration_rule and not registration_rule.eligible %}
-                        {% comment %}The rule above carries this state's one action.{% endcomment %}
-                      {% elif request.user.is_authenticated and request.user.email %}
-                        {% with viewer_name=request.user.get_full_name|default:request.user.username %}
-                          <p class="event-register-greeting">Welcome, {{ request.user.first_name|default:viewer_name }}! To join the event, please register below.</p>
-                          <div class="event-register-who">
-                            <span class="event-register-avatar" aria-hidden="true">{{ viewer_name|first|upper }}</span>
-                            <span class="event-register-who-name">{{ viewer_name }}</span>
-                            <span class="event-register-who-email">{{ request.user.email }}</span>
-                          </div>
-                          <form method="post" action="{{ event.public_path }}/register" class="cmp-form event-register-form event-register-one-click" data-register-gate>
-                            {% csrf_token %}
-                            {% if event.collect_company or event.sponsor_sharing_enabled or event_asks_newsletter %}
-                              <div class="cmp-form-fields">
-                                {% if event_asks_newsletter %}
-                                  {% include "public/_event_newsletter_consent.html" with invalid=newsletter_invalid %}
-                                {% endif %}
-                                {% if event.collect_company %}
-                                  <div class="field">
-                                    <label class="field-label" for="id_reg_company">Company</label>
-                                    <input class="field-input" id="id_reg_company" type="text" name="company" autocomplete="organization">
-                                  </div>
-                                {% endif %}
-                                {% if event.sponsor_sharing_enabled %}
-                                  <div class="form-check">
-                                    <input
-                                      class="form-check-input"
-                                      id="id_reg_sponsor_sharing_consent"
-                                      type="checkbox"
-                                      name="sponsor_sharing_consent"
-                                      value="true"
-                                    >
-                                    <label class="form-check-label" for="id_reg_sponsor_sharing_consent">
-                                      Share my email with the event sponsor
-                                      {% if event.sponsor_name %}
-                                        ({{ event.sponsor_name }})
-                                      {% endif %}
-                                    </label>
-                                  </div>
-                                {% endif %}
-                              </div>
-                            {% endif %}
-                            <button type="submit" class="cta cta-primary cta-compact event-register-submit interactive-lift">Register</button>
-                          </form>
-                        {% endwith %}
-                      {% else %}
-                        <p class="event-register-greeting">Register to join the event</p>
-                        <div class="event-register-choices">
-                          <a
-                            class="cta cta-primary cta-compact event-register-submit event-register-login-toggle interactive-lift"
-                            href="{{ account_login_url }}"
-                            aria-haspopup="dialog"
-                            data-dialog-title="Log in to register"
-                          >Log in to register</a>
-                          <button
-                            type="button"
-                            class="cta cta-secondary cta-compact event-register-submit event-register-email-toggle interactive-lift"
-                            aria-controls="event-register-email-form"
-                            {% if registered == 'invalid_email' %}
-                              aria-expanded="true"
-                            {% else %}
-                              aria-expanded="false"
-                            {% endif %}
-                          >Register with email</button>
-                        </div>
-                        <form
-                          id="event-register-email-form"
-                          method="post"
-                          action="{{ event.public_path }}/register"
-                          class="cmp-form event-register-form event-register-email"
-                          data-register-gate
-                        >
-                          <div class="cmp-form-fields">
-                            <div class="field">
-                              <label class="field-label" for="id_reg_email">Email</label>
-                              <input
-                                {% if registered == "invalid_email" %}
-                                  class="field-input is-invalid"
-                                  aria-describedby="id_reg_email-error"
-                                  aria-invalid="true"
-                                  aria-errormessage="id_reg_email-error"
-                                {% else %}
-                                  class="field-input"
-                                {% endif %}
-                                id="id_reg_email"
-                                type="email"
-                                name="email"
-                                required
-                                autocomplete="email"
-                              >
-                              {% if registered == "invalid_email" %}
-                                <p id="id_reg_email-error" class="a11y-error">
-                                  <span class="sr-only">Error:</span>
-                                  Please enter a valid email address.
-                                </p>
-                              {% endif %}
-                            </div>
-                            <div class="field">
-                              <label class="field-label" for="id_reg_name">Name (optional)</label>
-                              <input class="field-input" id="id_reg_name" type="text" name="display_name" autocomplete="name">
-                            </div>
-                            {% if event.collect_company %}
-                              <div class="field">
-                                <label class="field-label" for="id_reg_company">Company</label>
-                                <input class="field-input" id="id_reg_company" type="text" name="company" autocomplete="organization">
-                              </div>
-                            {% endif %}
-                            {% include "public/_event_newsletter_consent.html" with invalid=newsletter_invalid %}
-                            {% if event.sponsor_sharing_enabled %}
-                              <div class="form-check">
-                                <input
-                                  class="form-check-input"
-                                  id="id_reg_sponsor_sharing_consent"
-                                  type="checkbox"
-                                  name="sponsor_sharing_consent"
-                                  value="true"
-                                >
-                                <label class="form-check-label" for="id_reg_sponsor_sharing_consent">
-                                  Share my email with the event sponsor
-                                  {% if event.sponsor_name %}
-                                    ({{ event.sponsor_name }})
-                                  {% endif %}
-                                </label>
-                              </div>
-                            {% endif %}
-                          </div>
-                          <div class="cmp-form-actions">
-                            <button type="submit" class="cta cta-primary cta-compact interactive-lift">Register</button>
-                          </div>
-                        </form>
-                      {% endif %}
-                    {% endif %}
-                    {% if event_state == "upcoming" and not request.user.is_authenticated %}
-                      {% include "public/_event_sign_in_dialog.html" %}
-                    {% endif %}
-                  </div>
-                </section>
+                {% include "public/_event_registration_card.html" %}
                 <script>
                   /* The registration card's in-place flows: the email/login choices,
                      inline sign-in (pop-up per provider, or the development owner's
@@ -1457,13 +1134,18 @@
                           })
                             .then(function (response) { return response.json(); })
                             .then(function (data) {
-                              if (data.outcome === "created" || data.outcome === "exists") {
+                              /* Signed in: the whole page is the member's own now.
+                                 Otherwise the card is this browser's own state, which
+                                 the shared page never carries: load it on its own. */
+                              if (data.outcome === "created") {
                                 return freshPage().then(function (doc) {
                                   if (!swapCard(doc)) window.location.reload();
                                 });
                               }
                               if (data.outcome === "rate_limited") return fail("Too many attempts. Try again later.");
-                              return freshPage().then(swapCard);
+                              return ownCard().then(function (doc) {
+                                if (!doc || !swapCard(doc)) window.location.reload();
+                              });
                             })
                             .catch(function () {
                               fail("Could not reach the server. Try again.");
@@ -1473,6 +1155,66 @@
                     }
 
                     bind();
+
+                    /* The page is the same for every signed-out visitor (it may come
+                       from the shared cache), so a browser that registered by email
+                       loads its own card -- pending or confirmed, the one-click
+                       account offer, the Zoom link -- from the card endpoint.  The
+                       dtc_event_reg cookie only says there is such a card to ask for;
+                       the server decides what it holds.  The card stays hidden for
+                       that moment, so the visitor never sees the register form
+                       flash first. */
+                    var cardUrl = card.dataset.registrationCardUrl;
+                    function ownCard() {
+                      var url = cardUrl || "";
+                      if (!url) return Promise.resolve(null);
+                      var registered = new URLSearchParams(window.location.search).get("registered");
+                      if (registered) url += "?registered=" + encodeURIComponent(registered);
+                      return fetch(url, { credentials: "same-origin", cache: "no-store" })
+                        .then(function (response) {
+                          if (response.status !== 200) return null;
+                          return response.text().then(function (html) {
+                            return new DOMParser().parseFromString(html, "text/html");
+                          });
+                        });
+                    }
+                    function showZoomLink(section) {
+                      var joinUrl = section && section.dataset.zoomJoinUrl;
+                      var slot = document.querySelector("[data-zoom-join-slot]");
+                      if (!joinUrl || !slot) return;
+                      var link = document.createElement("a");
+                      link.className = "band-link";
+                      link.href = joinUrl;
+                      link.target = "_blank";
+                      link.rel = "noopener noreferrer";
+                      link.innerHTML = 'Join the meeting<span class="sr-only"> (opens Zoom in a new tab)</span>';
+                      slot.replaceWith(link);
+                    }
+                    if (cardUrl && /(?:^|;\s*)dtc_event_reg=/.test(document.cookie)) {
+                      card.style.visibility = "hidden";
+                      card.setAttribute("aria-busy", "true");
+                      var shown = card;
+                      ownCard()
+                        .then(function (doc) {
+                          var fresh = doc && doc.querySelector(".event-register");
+                          if (!fresh) return;
+                          var focusOnLoad = document.activeElement === document.body
+                            || card.contains(document.activeElement);
+                          card.replaceWith(fresh);
+                          card = fresh;
+                          shown = fresh;
+                          if (window.dtcEventRegisterGate) window.dtcEventRegisterGate(fresh);
+                          bind();
+                          showZoomLink(fresh);
+                          var notice = fresh.querySelector("[data-focus-error-summary]");
+                          if (notice && focusOnLoad) notice.focus();
+                        })
+                        .catch(function () {})
+                        .then(function () {
+                          shown.style.visibility = "";
+                          shown.removeAttribute("aria-busy");
+                        });
+                    }
                   })();
                 </script>
                 <script>

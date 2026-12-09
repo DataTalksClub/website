@@ -451,6 +451,8 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "content.public_views.event_quick_account": PRIVATE_DYNAMIC,
     "content.public_views.event_registration_verify": PRIVATE_DYNAMIC,
     "content.public_views.event_sign_in_dialog": PRIVATE_DYNAMIC,
+    # This browser's own registration card (intake 7e1c92f6).
+    "content.public_views.event_registration_card": PRIVATE_DYNAMIC,
     "event_qna.views.qna_questions": PRIVATE_DYNAMIC,
     "event_qna.views.qna_vote": PRIVATE_DYNAMIC,
     "loginas.views.user_login": PRIVATE_DYNAMIC,

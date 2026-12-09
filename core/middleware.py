@@ -39,6 +39,7 @@ PRIVATE_PREFIXES = (
 )
 PRIVATE_ROUTE_NAMES = frozenset(
     {
+        "public-event-registration-card",
         "dashboard",
         "enrollment",
         "homework_submissions",
@@ -119,7 +120,10 @@ _CREDENTIAL_HEADER_NAMES = frozenset(
 # These cookies are documented, non-credential preferences or client-side
 # analytics identifiers that Django never reads.  Every other viewer cookie is
 # treated as unknown credential-like state and is private.
-_ANONYMOUS_COOKIE_NAMES = frozenset({"browser_timezone", "dtc_analytics_consent"})
+# ``dtc_event_reg`` only tells the event page's script to fetch the browser's
+# own registration card (``content.public_views.EVENT_REGISTRATION_MARKER_
+# COOKIE``); it names nobody and no view reads it to render.
+_ANONYMOUS_COOKIE_NAMES = frozenset({"browser_timezone", "dtc_analytics_consent", "dtc_event_reg"})
 
 
 def _is_anonymous_cookie(name: str) -> bool:
