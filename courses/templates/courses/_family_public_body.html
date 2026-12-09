@@ -98,11 +98,13 @@
             linked to the profile, role and at most one short sentence --
             no full bio, topics or outside links (owner feedback 2026-12-09,
             "too verbose").  A grid: three a row on a desktop, two on a
-            tablet, one on a phone (.card-grid-3).
+            tablet, one on a phone (.card-grid-3).  Each person is one link,
+            face and name together, opening the profile in a new tab (owner
+            2026-12-09, "let's open these in new window").
           {% endcomment %}
           <div class="card-grid card-grid-3 person-about-list family-instructor-grid">
             {% for instructor in family_instructors %}
-              {% include "public/_person_about.html" with person=instructor role=instructor.role bio_text=instructor.line only %}
+              {% include "public/_person_about.html" with person=instructor role=instructor.role bio_text=instructor.line new_tab=True only %}
             {% endfor %}
           </div>
         </section>

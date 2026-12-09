@@ -33,7 +33,43 @@
   opens in a new tab and says so to a screen reader.  `chip_name_hidden` keeps
   the face and role and leaves the name to screen readers, for a block whose
   heading already names the one person (`public/_person_about.html`).
+  `chip_new_tab` makes the whole chip -- face, name and role -- one link to
+  the profile that opens in a new tab: one tab stop, one focus ring, and the
+  face is clickable too (a course page's instructors, owner 2026-12-09
+  "let's open these in new window").  It needs no `chip_role_url`, since a
+  link cannot hold another.
 {% endcomment %}
+{% if chip_new_tab and person.public_path and not chip_role_url and not chip_name_hidden %}
+<a class="person-chip person-chip-link" href="{{ person.public_path }}" target="_blank" rel="noopener">
+  {% if person.media_available %}
+    {% small_image person.image_path 96 "72px" as portrait %}
+    <img
+      class="person-chip-portrait"
+      src="{{ portrait.src }}"
+      {% if portrait.srcset %}
+        srcset="{{ portrait.srcset }}" sizes="{{ portrait.sizes }}"
+      {% endif %}
+      alt=""
+      data-initials="{{ person.initials }}"
+      width="96"
+      height="96"
+      decoding="async"
+      loading="{{ chip_loading|default:'lazy' }}"
+    >
+  {% else %}
+    <span class="person-chip-portrait person-chip-initials" aria-hidden="true">{{ person.initials }}</span>
+  {% endif %}
+  {% if chip_role %}
+    <span class="person-chip-text">
+      <span class="person-chip-name">{{ person.name }}</span>
+      <span class="person-chip-role">{{ chip_role }}</span>
+    </span>
+  {% else %}
+    <span class="person-chip-name">{{ person.name }}</span>
+  {% endif %}
+  <span class="sr-only"> (opens in a new tab)</span>
+</a>
+{% else %}
 <span class="person-chip">
   {% if person.media_available %}
     {% small_image person.image_path 96 "72px" as portrait %}
@@ -75,3 +111,4 @@
     </span>
   {% endif %}
 </span>
+{% endif %}

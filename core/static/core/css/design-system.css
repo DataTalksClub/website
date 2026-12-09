@@ -2590,6 +2590,24 @@ span.person-chip-name {
   min-height: 0;
 }
 
+/* A chip that is one link (face, name and role; _person_chip.html's
+   `chip_new_tab`): only the name wears the link's indigo underline, the
+   role stays a quiet line, and the focus ring goes round the whole chip. */
+a.person-chip-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+a.person-chip-link .person-chip-name {
+  color: var(--indigo);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+a.person-chip-link:hover .person-chip-name {
+  text-decoration-thickness: 2px;
+}
+
 .person-about-bio > :first-child {
   margin-top: 0;
 }
