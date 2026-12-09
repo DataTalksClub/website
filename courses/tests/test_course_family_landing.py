@@ -338,8 +338,18 @@ class CourseFamilyLandingTests(TestCase):
         response = self.client.get(self.url)
 
         self.assertContains(response, 'id="certificate-heading"')
-        self.assertContains(response, "Certificate eligibility depends on the 2026")
+        self.assertContains(response, "To earn it, pass a project in the 2026 cohort.")
+        self.assertContains(response, "Projects are graded by peer review.")
         self.assertContains(response, "does not earn a certificate")
+        self.assertNotContains(response, "Certificate eligibility depends on")
+
+    def test_certificate_names_the_cohort_project_requirement(self):
+        self.cohort.min_projects_to_pass = 2
+        self.cohort.save(update_fields=["min_projects_to_pass"])
+
+        response = self.client.get(self.url)
+
+        self.assertContains(response, "To earn it, pass 2 projects in the 2026 cohort.")
 
     def test_finished_cohort_does_not_promise_a_new_certificate(self):
         self.cohort.finished = True
