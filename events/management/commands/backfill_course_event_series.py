@@ -2,43 +2,243 @@
 
 from __future__ import annotations
 
+import json
+import re
 from collections import defaultdict
+from datetime import timedelta
 
 from community_base.events.models import Event
 from community_base.events.series_sync import reconcile_package_cohort_events
 from django.core.management.base import BaseCommand
 from django.db import transaction
 
-from courses.models import Cohort
+from courses.models import Cohort, Course, RegistrationCampaign
 from event_registrants.models import CohortSignupEvents, EventCohort
+
+_COURSE_COHORT_URL_RE = re.compile(r"/courses/([a-z0-9-]+)/([a-z0-9-]+)(?:/|$|[\"'?#])", re.I)
+_COURSE_URL_RE = re.compile(r"/courses/([a-z0-9-]+)(?:/|$|[\"'?#])", re.I)
+_CAMPAIGN_URL_RE = re.compile(r"/register/([a-z0-9-]+)(?:/|$|[\"'?#])", re.I)
+
+
+def _event_search_blob(event: Event) -> str:
+    materials = ""
+    if event.materials:
+        try:
+            materials = json.dumps(event.materials)
+        except TypeError:
+            materials = str(event.materials)
+    return "\n".join(
+        [
+            event.title or "",
+            event.slug or "",
+            event.description or "",
+            event.description_html or "",
+            materials,
+        ]
+    )
+
+
+def _course_aliases(course: Course) -> tuple[str, ...]:
+    slug = (course.slug or "").lower()
+    title = (course.title or "").lower()
+    aliases: list[str] = []
+    if title:
+        aliases.append(title)
+    if slug:
+        aliases.append(slug)
+        aliases.append(slug.replace("-", " "))
+    if "generative-media" in slug or "generative media" in title or "production ai agents" in title:
+        aliases.extend(["mediagen", "generative media", "production ai agents"])
+    if (
+        "data-engineering-zoomcamp" in slug
+        or "de-zoomcamp" in slug
+        or "data engineering zoomcamp" in title
+    ):
+        aliases.extend(["data engineering zoomcamp", "de zoomcamp", "de-zoomcamp"])
+    if (
+        "ml-zoomcamp" in slug
+        or "machine-learning-zoomcamp" in slug
+        or "machine learning zoomcamp" in title
+    ):
+        aliases.extend(["ml zoomcamp", "ml-zoomcamp", "machine learning zoomcamp"])
+    if "mlops-zoomcamp" in slug or "mlops zoomcamp" in title:
+        aliases.extend(["mlops zoomcamp", "mlops-zoomcamp"])
+    if "llm-zoomcamp" in slug or "llm zoomcamp" in title:
+        aliases.extend(["llm zoomcamp", "llm-zoomcamp"])
+    if "ai-dev-tools-zoomcamp" in slug or "ai dev tools zoomcamp" in title:
+        aliases.extend(["ai dev tools zoomcamp", "ai-dev-tools-zoomcamp"])
+    return tuple(dict.fromkeys(a for a in aliases if a))
+
+
+def _discover_cohort_for_event(
+    event: Event,
+    *,
+    courses_by_slug: dict[str, Course],
+    cohorts_by_key: dict[tuple[str, str], Cohort],
+    cohorts_by_course: dict[int, list[Cohort]],
+    campaigns_by_slug: dict[str, RegistrationCampaign],
+    course_aliases: dict[int, tuple[str, ...]],
+) -> tuple[Cohort | None, str]:
+    """Return (cohort, status) where status is 'matched', 'ambiguous', or 'unmatched'."""
+    blob = _event_search_blob(event)
+    lower_title_slug = f"{event.title or ''} {event.slug or ''}".lower()
+
+    # 1. Explicit /courses/<course>/<identifier> link
+    explicit_cohorts: set[int] = set()
+    for c_slug, ident in _COURSE_COHORT_URL_RE.findall(blob):
+        cohort = cohorts_by_key.get((c_slug.lower(), ident.lower()))
+        if cohort is not None:
+            explicit_cohorts.add(cohort.pk)
+    if len(explicit_cohorts) == 1:
+        cid = next(iter(explicit_cohorts))
+        for cohort_list in cohorts_by_course.values():
+            for c in cohort_list:
+                if c.pk == cid:
+                    return c, "matched"
+    if len(explicit_cohorts) > 1:
+        return None, "ambiguous"
+
+    # 2. Match Course via URL, campaign URL, or title/slug aliases
+    matched_course_ids: set[int] = set()
+    for c_slug in _COURSE_URL_RE.findall(blob):
+        course = courses_by_slug.get(c_slug.lower())
+        if course is not None:
+            matched_course_ids.add(course.pk)
+    campaign_cohort_hints: set[int] = set()
+    for camp_slug in _CAMPAIGN_URL_RE.findall(blob):
+        camp = campaigns_by_slug.get(camp_slug.lower())
+        if camp is not None and camp.current_course_id is not None:
+            matched_course_ids.add(camp.current_course.course_id)
+            campaign_cohort_hints.add(camp.current_course_id)
+    for course_id, aliases in course_aliases.items():
+        if any(alias in lower_title_slug for alias in aliases):
+            matched_course_ids.add(course_id)
+
+    if not matched_course_ids:
+        return None, "unmatched"
+    if len(matched_course_ids) > 1:
+        return None, "ambiguous"
+
+    course_id = next(iter(matched_course_ids))
+    candidates = cohorts_by_course.get(course_id, [])
+    if not candidates:
+        return None, "unmatched"
+    if len(candidates) == 1:
+        return candidates[0], "matched"
+
+    # 3. Disambiguate Cohort by explicit identifier/year in title/slug
+    id_matches = [
+        c
+        for c in candidates
+        if re.search(
+            rf"(?<![a-z0-9]){re.escape(c.identifier.lower())}(?![a-z0-9])",
+            lower_title_slug,
+        )
+        or (c.year and re.search(rf"(?<!\d){c.year}(?!\d)", lower_title_slug))
+    ]
+    if len(id_matches) == 1:
+        return id_matches[0], "matched"
+    if len(id_matches) > 1:
+        return None, "ambiguous"
+
+    # 4. Disambiguate by date window around cohort start/end
+    if event.start_datetime is not None:
+        ev_date = event.start_datetime.date()
+        window_matches = [
+            c
+            for c in candidates
+            if c.start_date is not None
+            and (c.start_date - timedelta(days=60))
+            <= ev_date
+            <= ((c.end_date or c.start_date) + timedelta(days=30))
+        ]
+        if len(window_matches) == 1:
+            return window_matches[0], "matched"
+
+        year_matches = [c for c in candidates if c.year == ev_date.year]
+        if len(year_matches) == 1:
+            return year_matches[0], "matched"
+
+    if len(campaign_cohort_hints) == 1:
+        hint_id = next(iter(campaign_cohort_hints))
+        for c in candidates:
+            if c.pk == hint_id:
+                return c, "matched"
+
+    return None, "ambiguous"
 
 
 def backfill_course_event_series(*, dry_run: bool = False, cohort_ref: str = "") -> dict[str, int]:
-    """Discover cohort-linked events from EventCohort and CohortSignupEvents and link to EventSeries."""
+    """Discover cohort-linked events from EventCohort, CohortSignupEvents, and event metadata."""
     events_by_cohort: dict[int, dict[int, Event]] = defaultdict(dict)
+    explicit_event_ids: set[int] = set()
 
     event_cohorts = EventCohort.objects.select_related("event", "cohort__course")
     signup_links = CohortSignupEvents.objects.select_related(
         "cohort__course", "kickoff_event", "event_series"
     )
+    scoped_course_slug = ""
+    scoped_identifier = ""
     if cohort_ref:
-        course_slug, _, identifier = cohort_ref.strip("/").partition("/")
-        if course_slug and identifier:
+        scoped_course_slug, _, scoped_identifier = cohort_ref.strip("/").partition("/")
+        if scoped_course_slug and scoped_identifier:
             event_cohorts = event_cohorts.filter(
-                cohort__course__slug=course_slug, cohort__identifier=identifier
+                cohort__course__slug=scoped_course_slug, cohort__identifier=scoped_identifier
             )
             signup_links = signup_links.filter(
-                cohort__course__slug=course_slug, cohort__identifier=identifier
+                cohort__course__slug=scoped_course_slug, cohort__identifier=scoped_identifier
             )
 
     for link in event_cohorts:
         events_by_cohort[link.cohort_id][link.event_id] = link.event
+        explicit_event_ids.add(link.event_id)
 
     signup_by_cohort: dict[int, CohortSignupEvents] = {}
     for s_link in signup_links:
         signup_by_cohort[s_link.cohort_id] = s_link
         if s_link.kickoff_event_id and s_link.kickoff_event is not None:
             events_by_cohort[s_link.cohort_id][s_link.kickoff_event_id] = s_link.kickoff_event
+            explicit_event_ids.add(s_link.kickoff_event_id)
+
+    # Discover unlinked course events beyond preexisting EventCohort/CohortSignupEvents rows.
+    all_courses = list(Course.objects.all())
+    all_cohorts = list(Cohort.objects.select_related("course").all())
+    courses_by_slug = {c.slug.lower(): c for c in all_courses if c.slug}
+    cohorts_by_key = {(c.course.slug.lower(), c.identifier.lower()): c for c in all_cohorts}
+    cohorts_by_course: dict[int, list[Cohort]] = defaultdict(list)
+    for c in all_cohorts:
+        cohorts_by_course[c.course_id].append(c)
+    campaigns_by_slug = {
+        camp.slug.lower(): camp
+        for camp in RegistrationCampaign.objects.select_related("current_course").all()
+        if camp.slug
+    }
+    course_aliases = {c.pk: _course_aliases(c) for c in all_courses}
+
+    discovered_from_content = 0
+    events_ambiguous = 0
+    unlinked_events = Event.objects.filter(event_series__isnull=True).exclude(
+        pk__in=explicit_event_ids
+    )
+    for event in unlinked_events:
+        cohort, match_status = _discover_cohort_for_event(
+            event,
+            courses_by_slug=courses_by_slug,
+            cohorts_by_key=cohorts_by_key,
+            cohorts_by_course=cohorts_by_course,
+            campaigns_by_slug=campaigns_by_slug,
+            course_aliases=course_aliases,
+        )
+        if match_status == "ambiguous":
+            events_ambiguous += 1
+            continue
+        if cohort is None:
+            continue
+        if scoped_course_slug and scoped_identifier:
+            if cohort.course.slug != scoped_course_slug or cohort.identifier != scoped_identifier:
+                continue
+        events_by_cohort[cohort.pk][event.pk] = event
+        discovered_from_content += 1
 
     totals = {
         "cohorts_processed": 0,
@@ -46,6 +246,8 @@ def backfill_course_event_series(*, dry_run: bool = False, cohort_ref: str = "")
         "events_linked": 0,
         "events_unchanged": 0,
         "events_skipped_unrelated": 0,
+        "discovered_from_content": discovered_from_content,
+        "events_ambiguous": events_ambiguous,
     }
 
     cohorts = {
@@ -113,5 +315,7 @@ class Command(BaseCommand):
             f"series_created={totals['series_created']} "
             f"linked={totals['events_linked']} "
             f"unchanged={totals['events_unchanged']} "
+            f"discovered_from_content={totals['discovered_from_content']} "
+            f"ambiguous={totals['events_ambiguous']} "
             f"skipped_unrelated={totals['events_skipped_unrelated']}"
         )

@@ -10,7 +10,7 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from courses.models import Cohort, Course, Enrollment
+from courses.models import Cohort, Course, CourseRegistration, Enrollment, RegistrationCampaign
 
 User = get_user_model()
 
@@ -20,12 +20,8 @@ class DtcServiceAnnouncementAdapterTests(TestCase):
         self.staff = User.objects.create_user(
             username="staff_dtc", email="staff@dtc.test", password="pw", is_staff=True
         )
-        self.user_a = User.objects.create_user(
-            username="user_a", email="a@dtc.test", password="pw"
-        )
-        self.user_b = User.objects.create_user(
-            username="user_b", email="b@dtc.test", password="pw"
-        )
+        self.user_a = User.objects.create_user(username="user_a", email="a@dtc.test", password="pw")
+        self.user_b = User.objects.create_user(username="user_b", email="b@dtc.test", password="pw")
         self.user_other = User.objects.create_user(
             username="user_other", email="other@dtc.test", password="pw"
         )
@@ -91,9 +87,7 @@ class DtcServiceAnnouncementAdapterTests(TestCase):
             "SITE_KEY": "dtc",
             "MAIL_BACKEND": "memory",
             "JOBS_BACKEND": "sync",
-            "SERVICE_ANNOUNCEMENT_ADAPTER": (
-                "studio.announcement_adapter.DtcAnnouncementAdapter"
-            ),
+            "SERVICE_ANNOUNCEMENT_ADAPTER": ("studio.announcement_adapter.DtcAnnouncementAdapter"),
             "MAIL_PREFERENCE_RESOLVER": (
                 "community_base.accounts.preferences.resolve_mail_preference"
             ),
@@ -122,12 +116,8 @@ class DtcServiceAnnouncementAdapterTests(TestCase):
         self.assertEqual(send_resp.status_code, 302)
         ann = ServiceAnnouncement.objects.get()
         self.assertEqual(ann.recipient_count, 1)
-        self.assertTrue(
-            EmailDelivery.objects.filter(recipient_email="a@dtc.test").exists()
-        )
-        self.assertFalse(
-            EmailDelivery.objects.filter(recipient_email="other@dtc.test").exists()
-        )
+        self.assertTrue(EmailDelivery.objects.filter(recipient_email="a@dtc.test").exists())
+        self.assertFalse(EmailDelivery.objects.filter(recipient_email="other@dtc.test").exists())
 
         event_url = reverse(
             "community_base_mail_announcement_compose",
@@ -144,3 +134,127 @@ class DtcServiceAnnouncementAdapterTests(TestCase):
         )
         self.assertEqual(preview.status_code, 200)
         self.assertContains(preview, "Send to 1 recipient")
+
+    @override_settings(
+        COMMUNITY_BASE={
+            "SITE_KEY": "dtc",
+            "MAIL_BACKEND": "memory",
+            "JOBS_BACKEND": "sync",
+            "SERVICE_ANNOUNCEMENT_ADAPTER": ("studio.announcement_adapter.DtcAnnouncementAdapter"),
+            "MAIL_PREFERENCE_RESOLVER": (
+                "community_base.accounts.preferences.resolve_mail_preference"
+            ),
+        }
+    )
+    def test_cohort_includes_verified_approved_course_registrations_without_enrollment(self):
+        campaign = RegistrationCampaign.objects.create(
+            slug="ml-zoomcamp",
+            title="ML Zoomcamp",
+            current_course=self.cohort_1,
+        )
+        # Approved + email_confirmed via campaign.current_course, without Enrollment.
+        CourseRegistration.objects.create(
+            campaign=campaign,
+            course=None,
+            email="approved_campaign@dtc.test",
+            name="Approved Campaign",
+            country="DE",
+            region="EU",
+            role=CourseRegistration.Role.DATA_ENGINEER,
+            status=CourseRegistration.Status.APPROVED,
+            email_confirmed=True,
+        )
+        # Approved + email_confirmed directly on cohort_1, without Enrollment.
+        CourseRegistration.objects.create(
+            campaign=campaign,
+            course=self.cohort_1,
+            email="approved_direct@dtc.test",
+            name="Approved Direct",
+            country="DE",
+            region="EU",
+            role=CourseRegistration.Role.DATA_ENGINEER,
+            status=CourseRegistration.Status.APPROVED,
+            email_confirmed=True,
+        )
+        # Duplicate of enrolled user_a -> must be deduplicated.
+        CourseRegistration.objects.create(
+            campaign=campaign,
+            course=self.cohort_1,
+            user=self.user_a,
+            email="a@dtc.test",
+            name="User A",
+            country="DE",
+            region="EU",
+            role=CourseRegistration.Role.DATA_ENGINEER,
+            status=CourseRegistration.Status.APPROVED,
+            email_confirmed=True,
+        )
+        # Excluded: pending, rejected, unconfirmed email, and other cohort.
+        CourseRegistration.objects.create(
+            campaign=campaign,
+            course=self.cohort_1,
+            email="pending@dtc.test",
+            name="Pending",
+            country="DE",
+            region="EU",
+            role=CourseRegistration.Role.DATA_ENGINEER,
+            status=CourseRegistration.Status.PENDING,
+            email_confirmed=True,
+        )
+        CourseRegistration.objects.create(
+            campaign=campaign,
+            course=self.cohort_1,
+            email="rejected@dtc.test",
+            name="Rejected",
+            country="DE",
+            region="EU",
+            role=CourseRegistration.Role.DATA_ENGINEER,
+            status=CourseRegistration.Status.REJECTED,
+            email_confirmed=True,
+        )
+        CourseRegistration.objects.create(
+            campaign=campaign,
+            course=self.cohort_1,
+            email="unconfirmed@dtc.test",
+            name="Unconfirmed",
+            country="DE",
+            region="EU",
+            role=CourseRegistration.Role.DATA_ENGINEER,
+            status=CourseRegistration.Status.APPROVED,
+            email_confirmed=False,
+        )
+        CourseRegistration.objects.create(
+            campaign=campaign,
+            course=self.cohort_2,
+            email="other_cohort@dtc.test",
+            name="Other Cohort",
+            country="DE",
+            region="EU",
+            role=CourseRegistration.Role.DATA_ENGINEER,
+            status=CourseRegistration.Status.APPROVED,
+            email_confirmed=True,
+        )
+
+        self.client.force_login(self.staff)
+        cohort_url = reverse(
+            "community_base_mail_announcement_compose",
+            kwargs={"scope_type": "course_cohort", "scope_id": str(self.cohort_1.pk)},
+        )
+        with self.captureOnCommitCallbacks(execute=True):
+            send_resp = self.client.post(
+                cohort_url,
+                {
+                    "audience_mode": "enrolled_cohort",
+                    "subject": "MediaGen cohort update",
+                    "body": "Welcome!",
+                    "action": "send",
+                },
+            )
+        self.assertEqual(send_resp.status_code, 302)
+        ann = ServiceAnnouncement.objects.get()
+        self.assertEqual(ann.recipient_count, 3)
+        delivered = set(EmailDelivery.objects.values_list("recipient_email", flat=True))
+        self.assertEqual(
+            delivered,
+            {"a@dtc.test", "approved_campaign@dtc.test", "approved_direct@dtc.test"},
+        )

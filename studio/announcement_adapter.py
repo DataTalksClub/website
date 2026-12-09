@@ -14,7 +14,7 @@ from community_base.mail.announcements import (
 from django.db.models import Q
 from django.urls import reverse
 
-from courses.models import Cohort, Enrollment
+from courses.models import Cohort, CourseRegistration, Enrollment
 from event_registrants.sender import mail_sender_kwargs
 
 
@@ -191,18 +191,48 @@ class DtcAnnouncementAdapter:
             .select_related("student")
             .order_by("student__email")
         )
-        recipients = tuple(
-            AnnouncementRecipient(
-                email=item.student.email,
-                user=item.student,
-                context={
-                    "course_title": cohort.course.title,
-                    "cohort_title": cohort.title,
-                },
+        registrations = (
+            CourseRegistration.objects.filter(
+                Q(course=cohort) | Q(course__isnull=True, campaign__current_course=cohort),
+                status=CourseRegistration.Status.APPROVED,
+                email_confirmed=True,
             )
-            for item in enrollments
-            if item.student and item.student.email
+            .select_related("user")
+            .order_by("email_normalized", "pk")
         )
+        context = {
+            "course_title": cohort.course.title,
+            "cohort_title": cohort.title,
+        }
+        by_email: dict[str, AnnouncementRecipient] = {}
+        for item in enrollments:
+            if not item.student or not item.student.email:
+                continue
+            normalized = item.student.email.strip().lower()
+            if normalized and normalized not in by_email:
+                by_email[normalized] = AnnouncementRecipient(
+                    email=normalized,
+                    user=item.student,
+                    context=context,
+                )
+        for reg in registrations:
+            raw_email = (reg.email_normalized or reg.email or "").strip().lower()
+            if not raw_email:
+                continue
+            existing = by_email.get(raw_email)
+            if existing is None:
+                by_email[raw_email] = AnnouncementRecipient(
+                    email=raw_email,
+                    user=reg.user,
+                    context=context,
+                )
+            elif existing.user is None and reg.user is not None:
+                by_email[raw_email] = AnnouncementRecipient(
+                    email=raw_email,
+                    user=reg.user,
+                    context=context,
+                )
+        recipients = tuple(by_email[email] for email in sorted(by_email))
         return ResolvedAudience(
             scope_type="course_cohort",
             scope_id=str(cohort.pk),
