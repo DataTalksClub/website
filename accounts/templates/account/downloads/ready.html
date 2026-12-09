@@ -28,8 +28,8 @@
 {% endblock %}
 
 {% block page_header %}
-  {% url 'downloads' as downloads_url %}
-  {% breadcrumbs "Downloads" downloads_url resource.title resource.path %}
+  {% url 'resources' as resources_url %}
+  {% breadcrumbs "Resources" resources_url resource.title resource.path %}
   {% if outcome.file_ready %}
     <h1>Your download is ready</h1>
   {% else %}

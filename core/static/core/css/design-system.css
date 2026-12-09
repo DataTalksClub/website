@@ -4883,6 +4883,46 @@ select.form-control.is-invalid {
   color: var(--body-text);
 }
 
+/* The consent checkbox square (the registration form's `.checkbox-row`
+   and the learner profile's `.welcome-consent-label`): drawn once from the
+   tokens at the 24px the target-size contract asks for.  The tick is
+   centred in the square from its own box -- not nudged by fixed offsets --
+   and lifted by the few percent a rotated L sits low, so it stays centred
+   at any square size or zoom. */
+.checkbox-row input[type="checkbox"],
+.welcome-consent-label input[type="checkbox"] {
+  appearance: none;
+  background: var(--card);
+  border: var(--border-strong);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  flex: none;
+  height: 1.5rem;
+  margin: 0;
+  position: relative;
+  width: 1.5rem;
+}
+
+.checkbox-row input[type="checkbox"]:checked,
+.welcome-consent-label input[type="checkbox"]:checked {
+  background: var(--green);
+  border-color: var(--green);
+}
+
+.checkbox-row input[type="checkbox"]:checked::after,
+.welcome-consent-label input[type="checkbox"]:checked::after {
+  border: solid var(--on-green);
+  border-width: 0 0.16rem 0.16rem 0;
+  box-sizing: border-box;
+  content: "";
+  height: 0.75rem;
+  left: 50%;
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -60%) rotate(45deg);
+  width: 0.45rem;
+}
+
 @media (max-width: 47.99rem) {
   .cmp-form-actions {
     display: grid;

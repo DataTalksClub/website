@@ -1,4 +1,9 @@
-"""``/downloads``, ``/downloads/<slug>`` and the gated file (intake 97facc21).
+"""``/resources``, ``/resources/<slug>`` and the gated file (intakes 97facc21, a4b29400).
+
+The catalogue lived at ``/downloads`` until intake a4b29400: a GET of the old
+index or of an old resource page is a permanent redirect that keeps its query
+(campaign attribution), while a POST to an old resource page (a form rendered
+before the move) and an old file link still work in place.
 
 The index and the resource page are public and cacheable: the form carries no
 CSRF token, like the course page's registration form, because a submission
@@ -43,8 +48,8 @@ def downloads_index(request: HttpRequest) -> HttpResponse:
         "account/downloads/index.html",
         {
             "categories": categories,
-            "canonical_url": f"{SITE_ORIGIN}/downloads",
-            "seo_title": "Free Downloads for Data and AI Engineers",
+            "canonical_url": f"{SITE_ORIGIN}/resources",
+            "seo_title": "Resources: Free Roadmap Trackers for Data and AI Engineers",
             "seo_description": (
                 "Free printable roadmap trackers for DataTalks.Club courses: "
                 "data engineering, machine learning, MLOps, LLMs and AI."
@@ -67,6 +72,33 @@ def _detail_context(item, form, offer) -> dict:
         "seo_title": f"{item.title}: Free PDF",
         "seo_description": item.lead,
     }
+
+
+@require_safe
+def legacy_downloads_index(request: HttpRequest) -> HttpResponse:
+    """``/downloads``: the catalogue moved to ``/resources``."""
+
+    _enabled()
+    from content.public_views import permanent_public_redirect
+
+    return permanent_public_redirect(request, target="/resources")
+
+
+@csrf_exempt
+@require_http_methods(["GET", "HEAD", "POST"])
+def legacy_download_detail(request: HttpRequest, slug: str) -> HttpResponse:
+    """``/downloads/<slug>``: a GET moves to ``/resources/<slug>``; a POST still submits.
+
+    A page rendered before the move posts its form here, so the POST is
+    answered in place, exactly as on the new address.
+    """
+
+    _enabled()
+    if request.method == "POST":
+        return download_detail(request, slug)
+    from content.public_views import permanent_public_redirect
+
+    return permanent_public_redirect(request, target=f"/resources/{slug}")
 
 
 @csrf_exempt

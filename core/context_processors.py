@@ -68,6 +68,7 @@ PRIMARY_NAVIGATION_PREFIXES = (
     ("events", ("/events",)),
     ("courses", ("/courses",)),
     ("academy", ("/academy",)),
+    ("resources", ("/resources",)),
     ("blog", ("/blog",)),
     ("podcast", ("/podcast",)),
     ("wiki", ("/wiki",)),

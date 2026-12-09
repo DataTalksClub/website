@@ -1,11 +1,11 @@
-"""``/downloads/<slug>.pdf``: a printable worksheet, drawn from its synced record."""
+"""``/downloads/<slug>.pdf``: the old public address of a printable worksheet."""
 
 from __future__ import annotations
 
 import hashlib
 
 from django.conf import settings
-from django.http import Http404, HttpRequest, HttpResponse, HttpResponseRedirect
+from django.http import Http404, HttpRequest, HttpResponse
 from django.views.decorators.http import require_safe
 
 from core.cache_policy import PUBLIC_SHORT_CACHE_CONTROL
@@ -26,12 +26,12 @@ def worksheet_pdf(request: HttpRequest, slug: str) -> HttpResponse:
     if record is None:
         raise Http404
     if getattr(settings, "DOWNLOADS_GATE_LEGACY_PDF", False):
-        # The gated catalogue owns the file now: send old links to the
-        # resource page, never cached (invalidate /downloads/* at the CDN
-        # when switching this on; _docs/design/specs/downloads-catalog.md).
-        redirect = HttpResponseRedirect(f"/downloads/{slug}")
-        redirect["Cache-Control"] = "private, no-store, max-age=0"
-        return redirect
+        # The gated catalogue owns the file now: an old tracker link moves to
+        # the resource's page for good, keeping its query (campaign
+        # attribution); _docs/design/specs/downloads-catalog.md.
+        from .public_views import permanent_public_redirect
+
+        return permanent_public_redirect(request, target=f"/resources/{slug}")
     checksum = str((record.get("provenance") or {}).get("checksum") or "")
     held = _DRAWN.get(slug)
     if held is None or held[0] != checksum or not checksum:

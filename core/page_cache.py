@@ -222,6 +222,9 @@ ANONYMOUS_BYPASS_ALLOWED: dict[str, str] = {
     "content.social_images.views.social_redirect": "image redirect, edge-cached",
     "surveys.views.tree_file": "respondent's picture or PDF file",
     "content.public_views.book_dated_redirect": "permanent redirect, never a 200 page",
+    "accounts.views.downloads.legacy_downloads_index": "permanent redirect to /resources",
+    "accounts.views.downloads.legacy_download_detail": "permanent redirect to "
+    "/resources/<slug> (a POST from an old page submits in place)",
     "content.public_views.podcast_transcript_text": "plain-text transcript file",
     # Feeds and machine documents with their own short edge cache.
     "academy.views.sitemap": "XML sitemap, edge-cached (public partition)",
@@ -240,9 +243,9 @@ ANONYMOUS_BYPASS_ALLOWED: dict[str, str] = {
     # Pages whose render carries a CSRF form (never storable) or is owned
     # elsewhere; cheap, low-traffic templates.
     "core.views.newsletter": "newsletter form with a CSRF token",
-    "accounts.views.downloads.downloads_index": "Downloads catalogue with sign-up forms "
+    "accounts.views.downloads.downloads_index": "Resources catalogue with sign-up forms "
     "(intake 97facc21, behind DOWNLOADS_CATALOG_ENABLED)",
-    "accounts.views.downloads.download_detail": "Download page with a sign-up form "
+    "accounts.views.downloads.download_detail": "Resource page with a sign-up form "
     "(intake 97facc21)",
     "content.legal_views.impressum": "static legal page, edge-cached, a few requests a day",
     "content.legal_views.privacy": "static legal page, edge-cached, a few requests a day",
