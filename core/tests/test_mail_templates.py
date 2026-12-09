@@ -56,6 +56,8 @@ EXPECTED_KEYS = frozenset(
         "event-registration-verify",
         "event-reminder",
         "newsletter-confirm",
+        "onboarding-completed",
+        "onboarding-verify",
         "ops-alert",
         "homework-score-notification",
         "homework-submission-confirmation",

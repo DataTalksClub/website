@@ -44,6 +44,7 @@ ORDINARY_JOBS = ("quality", "django", "playwright", "container")
 FULL_DJANGO_COMMANDS = ("scripts/ci.py test", "scripts/ci.py test-django-full")
 APPLICATION_ROOTS = (
     "slack_access",
+    "onboarding",
     "accounts",
     "api",
     "studio_courses",
@@ -88,6 +89,10 @@ BACKEND_PATTERN_EXCEPTIONS: dict[Path, frozenset[str]] = {
     # the transaction at database level.
     Path("events/admin_services.py"): frozenset({"select_for_update"}),
     Path("slack_access/services.py"): frozenset({"select_for_update"}),
+    # Onboarding completion and resend serialize on the one PendingIntent row
+    # so a repeated confirmation completes once; SQLite serializes the
+    # transaction at database level.
+    Path("onboarding/services.py"): frozenset({"select_for_update"}),
     Path("slack_access/monitoring.py"): frozenset({"select_for_update"}),
     Path("slack_access/management_services.py"): frozenset({"select_for_update"}),
     Path("courses/votes.py"): frozenset({"select_for_update"}),

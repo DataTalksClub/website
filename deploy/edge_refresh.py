@@ -158,6 +158,7 @@ _RELEASE_IGNORED_PREFIXES = ("email_templates/", "playwright_tests/", "e2e/", "t
 #: so a change there needs no refresh.  Their static files still count: a
 #: changed hashed name is checked wherever it lives.
 _PRIVATE_TEMPLATE_PREFIXES = (
+    "onboarding/templates/",
     "slack_access/templates/",
     "studio_courses/templates/",
     "surveys/templates/",

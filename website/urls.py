@@ -23,6 +23,7 @@ from courses.views import course_aliases, course_list, site_project_gallery
 from courses.views import registration as registration_views
 from courses.views.module_homework import save_embedded_answer
 from courses.views.shared_course_assets import shared_course_asset
+from onboarding import views as onboarding_views
 from studio_courses import urls as studio_course_urls
 
 #: The media kit is published from its own repository, DataTalksClub/mediakit,
@@ -68,7 +69,11 @@ urlpatterns = [
         {"target": "/community/slack/"},
         name="community-slack-slash-redirect",
     ),
+    # Anyone without a Slack request starts on the onboarding questionnaire;
+    # the request page itself stays slack_access's (issue #670).
+    path("community/slack/", onboarding_views.slack_entry, name="community-slack-entry"),
     path("community/slack/", include("slack_access.urls")),
+    path("onboarding/", include("onboarding.urls")),
     path(
         "academy",
         public_views.permanent_public_redirect,

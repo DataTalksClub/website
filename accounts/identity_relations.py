@@ -78,6 +78,10 @@ _MANDATORY_RELATIONS = (
     # code's creator is staff provenance.
     AccountRelationSpec("partners.PartnerRedemption", "user", "reparent"),
     AccountRelationSpec("partners.PartnerCode", "created_by", "provenance_alias"),
+    # The entrance questionnaire answers and the onboarding requests follow
+    # the person; a one-to-one answer collision fails a merge closed.
+    AccountRelationSpec("onboarding.EntranceAnswers", "user", "reparent"),
+    AccountRelationSpec("onboarding.PendingIntent", "user", "reparent"),
     AccountRelationSpec("account.EmailAddress", "user", "verified_only"),
     AccountRelationSpec("socialaccount.SocialAccount", "user", "verified_only"),
     # D3.3: the rest of this tuple was found by deriving the guard from

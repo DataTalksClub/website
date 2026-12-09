@@ -146,6 +146,7 @@ INSTALLED_APPS = [
     "core.apps.CoreConfig",
     "academy.apps.AcademyConfig",
     "slack_access.apps.SlackAccessConfig",
+    "onboarding.apps.OnboardingConfig",
     "website.apps.WebsiteConfig",
     "accounts.apps.AccountsConfig",
     # D3.1a: the site-owned accounts extension app. It carries the identity

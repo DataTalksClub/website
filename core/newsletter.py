@@ -55,9 +55,7 @@ NEWSLETTER_OUTCOME_SECONDS = 15 * 60
 NEWSLETTER_STATUS_SALT = "core.newsletter.status"
 
 MESSAGES: dict[str, str] = {
-    "subscribed": (
-        "You're in! Your Slack invite is on its way. It usually arrives within 3 minutes."
-    ),
+    "subscribed": ("You're in! You're subscribed to the weekly DataTalks.Club newsletter."),
     "already_subscribed": "You're already subscribed to our newsletter.",
     "not_resubscribed": (
         "This address unsubscribed earlier, so we can't add it again from this form. "

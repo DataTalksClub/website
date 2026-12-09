@@ -348,6 +348,25 @@ arm of DataTalks.Club. Its layout blueprint is in `_docs/design/landing-pages.md
   conversion pages with one action each (`Join Slack` and `Subscribe to the
   digest`), kept clearly distinct from each other and from `Create free
   account`.
+- **Onboarding (`/onboarding/<action>/`, issue #670):** the one entrance
+  every signup goes through (Slack and newsletter now; events, courses and
+  downloads next). Four steps, each one primary action:
+  - questionnaire (`onboarding/start.html`): the action's own submit
+    (`Request access`, `Subscribe`); a visitor gives an email and the three
+    questions, a member with answers and a verified email sees them back
+    ("Is this still correct?") and confirms in one click. The newsletter box
+    is separate, unticked and optional except on the newsletter signup itself.
+    "Sign in" is a plain link;
+  - check your email (`onboarding/sent.html`): no primary button, the inbox
+    is the next step; "Send the link again" is secondary;
+  - confirm (`onboarding/confirm.html`): `Confirm my email` (the GET changes
+    nothing); an expired link's page offers `Send a new link` instead;
+  - result (`onboarding/done.html`): the next step: `Sign in to see your
+    request` for a Slack request (a signed-in requester goes straight back to
+    `/community/slack/`), otherwise `Join DataTalks.Club Slack`, which only
+    opens the request page.
+  `/community/slack/` sends a visitor or a member with no request yet to the
+  Slack questionnaire; with a request it is the request page.
 - **Newsletter (`/newsletter`):** Primary goal = subscribe. The one action is
   the signup form (email field and `Subscribe` on one row), drawn identically
   in the hero (with the subscriber-count proof line) and in the closing mint

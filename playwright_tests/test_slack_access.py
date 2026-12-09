@@ -64,7 +64,7 @@ def test_slack_forms_submit_with_browser_csrf_and_private_redirect(
     page.get_by_role("button", name="Request access", exact=True).click()
     expect(page.locator(".a11y-error-summary")).to_be_visible()
     page.get_by_label("Who are you?").fill("Synthetic browser applicant")
-    page.get_by_label("Where do you work?").fill("Synthetic workplace")
+    page.get_by_label("Where do you work or study?").fill("Synthetic workplace")
     page.get_by_label("What do you do?").fill("Study data")
     page.get_by_role("button", name="Request access", exact=True).click()
     expect(page.get_by_text("Status: Awaiting approval", exact=True)).to_be_visible()

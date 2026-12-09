@@ -521,6 +521,7 @@ _NON_PUBLIC_CACHE_APPS = frozenset(
         "event_registrants",
         "event_qna",
         "slack_access",
+        "onboarding",
         "surveys",
         # Durable job intents: every queued, leased, retried and finished job
         # writes here (measured ~13 writes/min on prod on 7 Dec 2026, enough

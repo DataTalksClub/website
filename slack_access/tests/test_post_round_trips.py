@@ -247,7 +247,8 @@ class SlackPostRoundTripTests(TestCase):
     def test_apply_branch_and_get_still_show_the_questionnaire(self):
         self.client.force_login(self.applicant)
         url = reverse("slack-access:application")
-        page = self.client.get(url)
+        # A member with no request starts on the onboarding questionnaire (#670).
+        page = self.client.get(url, follow=True)
         self.assertContains(page, "Request access")
         invalid = self.client.post(url, {"who": "", "work": "", "what": ""})
         self.assertEqual(invalid.status_code, 200)
