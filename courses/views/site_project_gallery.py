@@ -15,7 +15,13 @@ from core.breadcrumbs import trail
 from core.middleware import apply_private_no_store
 from core.shared_public_cache import shared_public_value
 from courses.models.cohort import Cohort, Course
-from courses.models.project import Project, criteria_for_project, project_yaml_criteria
+from courses.models.project import (
+    UNAVAILABLE_REPO_STATUSES,
+    Project,
+    RepoStatus,
+    criteria_for_project,
+    project_yaml_criteria,
+)
 from courses.models.project_repo_enrichment import ProjectRepoEnrichment
 from courses.services.project_gallery_links import folder_url, github_location
 from courses.views.project_gallery_groups import site_project_submissions
@@ -33,7 +39,7 @@ SITE_PROJECT_SUBMISSIONS_PAGE_SIZE = 25
 GALLERY_SHARED_TTL_SECONDS = 60
 GALLERY_SORTS = frozenset({"cohort", "recent", "votes", "score"})
 #: The gallery's filters, in the order the form and every generated URL use.
-GALLERY_FILTER_KEYS = ("course", "cohort", "project", "sort")
+GALLERY_FILTER_KEYS = ("course", "cohort", "project", "sort", "repos")
 #: Query keys an older gallery URL used, and the filter each one became.
 LEGACY_FILTER_KEYS = {"year": "cohort", "assignment": "project"}
 
@@ -53,6 +59,17 @@ class ProjectGalleryFilters(forms.Form):
             ("score", "Highest score"),
         ),
         widget=forms.Select(attrs={"class": "field-input"}),
+    )
+    # Off by default: a removed repository is still part of its cohort's
+    # history (title, author, result), so the gallery lists it -- badged,
+    # unlinked and after every available one -- unless the reader hides it.
+    repos = forms.ChoiceField(
+        label="Repositories",
+        required=False,
+        choices=(("", "Show all"), ("available", "Hide unavailable")),
+        # Rendered by hand as the "Hide unavailable repositories" checkbox
+        # under the filter grid; the hidden widget keeps it out of the grid.
+        widget=forms.HiddenInput,
     )
 
 
@@ -320,6 +337,8 @@ def _apply_filters(submissions, filters):
         submissions = submissions.filter(project__course__identifier=values["cohort"])
     if values["project"]:
         submissions = submissions.filter(project__slug=values["project"])
+    if values.get("repos") == "available":
+        submissions = submissions.filter(repo_gone=False)
     if values["sort"] == "recent":
         return submissions.order_by("repo_gone", "-submitted_at", "-pk")
     if values["sort"] == "votes":
@@ -364,6 +383,21 @@ def _score_label(submission, max_scores: dict[int, int | None]) -> str:
         max_scores[assignment.pk] = project_max_score(assignment)
     maximum = max_scores[assignment.pk]
     return f"{submission.project_score} / {maximum}" if maximum else str(submission.project_score)
+
+
+def repo_unavailable(submission, enrichment: ProjectRepoEnrichment | None) -> bool:
+    """Whether a row's repository is gone, as ``repo_gone`` decides in SQL.
+
+    The availability checker's verdict (``repo_status``) wins; before its
+    first verdict the enrichment's ``is_unavailable`` flag decides.
+    """
+
+    status = getattr(submission, "repo_status", RepoStatus.UNKNOWN)
+    if status in UNAVAILABLE_REPO_STATUSES:
+        return True
+    if status == RepoStatus.AVAILABLE:
+        return False
+    return bool(enrichment is not None and enrichment.is_unavailable)
 
 
 def decorate_gallery_rows(submissions, family=None, cohort=None, project=None):
@@ -414,11 +448,12 @@ def decorate_gallery_rows(submissions, family=None, cohort=None, project=None):
         # The repository row describes a whole-repository submission only.
         enrichment = slugs.get(submission.project_key) if in_folder else repo_enrichment
         submission.repo_enrichment = enrichment
-        if (
-            repo_enrichment is not None
-            and not repo_enrichment.is_unavailable
-            and repo_enrichment.effective_url
-        ):
+        # Availability is per repository (owner/name), whatever folder was submitted.
+        submission.repo_unavailable = repo_unavailable(submission, repo_enrichment)
+        if submission.repo_unavailable:
+            # Deleted, private or otherwise gone: no link to a GitHub 404.
+            submission.repository_url = ""
+        elif repo_enrichment is not None and repo_enrichment.effective_url:
             # The repository was renamed after submission; link its current
             # location -- the submitted folder inside it, not its root --
             # while the card keeps the slug the cohort knows.
@@ -685,6 +720,7 @@ def _render_gallery(
             "gallery_total": submissions_page.paginator.count,
             "gallery_course_count": len(courses),
             "gallery_has_filters": bool(family or project or query or filters.errors),
+            "gallery_hide_unavailable": picked_values.get("repos") == "available",
             # A picked course (or cohort) names every row's course (cohort):
             # its column would repeat one value, so it is left out.
             "gallery_show_course": not (family or picked_values.get("course")),

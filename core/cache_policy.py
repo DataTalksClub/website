@@ -91,7 +91,7 @@ QUERY_ALLOWLISTS: dict[str, frozenset[str]] = {
     # _keep_unbounded_filters_private``), so an unknown value never becomes a
     # stored page and the key space stays bounded by the catalogue.
     "courses.views.site_project_gallery.site_project_gallery_view": frozenset(
-        {"page", "course", "cohort", "project", "sort"}
+        {"page", "course", "cohort", "project", "sort", "repos"}
     ),
 }
 

@@ -137,7 +137,7 @@ class RepoEnrichmentGalleryTests(TestCase):
         row = self.submission_by_repo(response, self.gone_submission)
 
         self.assertTrue(row.repo_enrichment.is_unavailable)
-        self.assertContains(response, "Repository no longer available")
+        self.assertContains(response, "Repository unavailable")
         self.assertNotContains(response, "github.com/learner/gone-project")
 
     def test_coursework_repo_has_no_pill_and_no_summary(self):
@@ -276,3 +276,58 @@ class RepoEnrichmentGalleryTests(TestCase):
         staff = self.gallery()
         self.assertNotContains(staff, "Documents throughput but never states")
         self.assertNotContains(staff, "Review:")
+
+    # -- ProjectSubmission.repo_status (the availability checker's verdict) --
+
+    def test_a_checked_removed_repo_shows_the_badge_without_a_github_link(self):
+        removed = self._submission("https://github.com/IBRHASHEM/IT-Infrastructure--RAG-Assistant")
+        ProjectSubmission.objects.filter(pk=removed.pk).update(repo_status="not_found")
+
+        response = self.gallery()
+        row = self.submission_by_repo(response, removed)
+        html = response.content.decode()
+
+        self.assertTrue(row.repo_unavailable)
+        self.assertEqual(row.repository_url, "")
+        self.assertNotIn('href="https://github.com/IBRHASHEM', html)
+        self.assertIn('data-repo-available="false"', html)
+        self.assertIn("repo-unavailable-badge", html)
+        # The record stays: its author and status are still on the page.
+        self.assertContains(response, removed.enrollment.display_name)
+        # Listed after every available repository.
+        self.assertEqual(set(self.listed_ids(response)[-2:]), {removed.id, self.gone_submission.id})
+
+    def test_a_private_repo_is_unavailable_too(self):
+        private = self._submission("https://github.com/learner/private-now")
+        ProjectSubmission.objects.filter(pk=private.pk).update(repo_status="private")
+
+        row = self.submission_by_repo(self.gallery(), private)
+
+        self.assertTrue(row.repo_unavailable)
+
+    def test_the_checker_verdict_overrides_the_enrichment_flag(self):
+        ProjectSubmission.objects.filter(pk=self.gone_submission.pk).update(repo_status="available")
+
+        response = self.gallery()
+        row = self.submission_by_repo(response, self.gone_submission)
+
+        self.assertFalse(row.repo_unavailable)
+        self.assertContains(response, "github.com/learner/gone-project")
+
+    def test_hide_unavailable_filter_is_off_by_default(self):
+        removed = self._submission("https://github.com/learner/removed")
+        ProjectSubmission.objects.filter(pk=removed.pk).update(repo_status="not_found")
+
+        shown = self.listed_ids(self.gallery())
+        hidden = self.listed_ids(self.gallery("?repos=available"))
+
+        self.assertIn(removed.id, shown)
+        self.assertIn(self.gone_submission.id, shown)
+        self.assertNotIn(removed.id, hidden)
+        self.assertNotIn(self.gone_submission.id, hidden)
+        self.assertIn(self.rich_submission.id, hidden)
+        unchecked = self.gallery().content.decode()
+        checked = self.gallery("?repos=available").content.decode()
+        self.assertIn("Hide unavailable repositories", unchecked)
+        self.assertRegex(unchecked, r'name="repos" value="available"\s*>')
+        self.assertRegex(checked, r'name="repos" value="available"\s*checked>')
