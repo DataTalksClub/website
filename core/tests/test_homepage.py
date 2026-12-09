@@ -4,7 +4,6 @@ from datetime import date, timedelta
 from pathlib import Path
 from unittest import mock
 
-from community_base.events.models import Event
 from django.contrib.auth import get_user_model
 from django.contrib.staticfiles.storage import staticfiles_storage
 from django.db import OperationalError, connection
@@ -353,11 +352,10 @@ class MainHomepageRoutingTests(TestCase):
         """
 
         with (
-            mock.patch.object(
-                Event.objects,
-                "order_by",
+            mock.patch(
+                "events.queries._combined_stamps",
                 side_effect=OperationalError("unable to open database file"),
-            ),
+            ) as event_stamp,
             mock.patch(
                 "courses.services.public_course_catalog.visible_course_list_queryset",
                 side_effect=OperationalError("unable to open database file"),
@@ -371,8 +369,11 @@ class MainHomepageRoutingTests(TestCase):
             response = self.client.get(reverse("home"))
             unified = self.client.get("/unified/")
 
+        self.assertEqual(event_stamp.call_count, 2)
         for rendered in (response, unified):
             self.assertEqual(rendered.status_code, 200)
+            self.assertIn("no-store", rendered.headers["Cache-Control"])
+            self.assertContains(rendered, "No upcoming events.")
             # The testimonial band is a database read too, so it drops out whole
             # rather than leaving an empty band behind.
             self.assertNotContains(rendered, 'id="stories-heading"')

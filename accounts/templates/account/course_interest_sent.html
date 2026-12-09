@@ -1,4 +1,5 @@
 {% extends "account/auth_page.html" %}
+{% load breadcrumbs %}
 {% comment %}
   After the course download's Weekly form: the same page for every valid
   address, so it says nothing about whether the address is already on the list.
@@ -13,6 +14,8 @@
 {% endblock %}
 
 {% block auth_header %}
+  {% url 'course_family' download.course_slug as family_url %}
+  {% breadcrumbs download.course_title family_url %}
   <h1 id="auth-heading">Check your inbox</h1>
   <p class="entrance-lede">
     We sent a confirmation link to the address you entered. Click it to start
@@ -22,9 +25,6 @@
 
 {% block auth_content %}
   <div class="entrance-actions">
-    <a class="cta cta-secondary" href="{{ download.pdf_path }}" download>Download the PDF</a>
+    <a class="cta cta-secondary interactive-lift" href="{{ download.pdf_path }}" download>Download the PDF</a>
   </div>
-  <p class="entrance-alternative">
-    <a class="band-link" href="{% url 'course_family' download.course_slug %}">Back to {{ download.course_title }}</a>
-  </p>
 {% endblock %}
