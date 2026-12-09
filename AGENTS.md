@@ -37,6 +37,12 @@ here.
   `_docs/runbooks/coolify-production-deployments.md`.
 - Screenshots, downloads, previews and scratch data go in the project-local
   `.tmp/`.
+- A UI change is not done until you have screenshotted every page it touches
+  at phone (390px), 1440px and 1920px or wider, looked at each screenshot
+  yourself, and fixed any empty side, half-empty card, mismatched section
+  width or sideways scrollbar before claiming done. The owner should not have
+  to point these out. The rules and their guard are in
+  `_docs/design/design-system.md` ("Filling the box").
 - For illustration generation, use the `imagegen` skill and its built-in tool.
   Never ask this user to configure `OPENAI_API_KEY` for image generation, or
   inspect credentials to select a model. If the built-in model version is not

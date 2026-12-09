@@ -423,6 +423,51 @@ silence the test.
 - **Borders, radius and shadows** are the border system below — tokens, never raw
   values.
 
+## Filling the box
+
+Owner rule, 2026-12-09: content fills the box it sits in. A panel, card or band
+column with its words bunched on one side and a third of it empty reads as broken,
+at every width and most of all on a wide monitor. The fixes are primitives, not
+per-page widths:
+
+- **A picture + words panel uses `.media-split`** (`.media-split-art`,
+  `.media-split-copy`). The picture takes a fixed track (`--media-split-art`,
+  `22rem`) and the words take the rest. Nothing inside the copy holds a measure of
+  its own: the track *is* the measure. A paragraph capped at `42ch` inside a wider
+  track is what left the right third of the courses page's "Learn by building"
+  panel empty. Below `62rem` the picture stacks above the words.
+- **Two-track slabs never leave a track empty.** The featured slab without its
+  "What you'll build" panel shows the course's own drawing (`.featured-art`) in the
+  second track instead of stretching a short story across the whole slab.
+- **A lone action is not a card.** A full-width frame around one button (the
+  course page's roadmap-tracker download) is dropped; the action sits under the
+  section head, hugging its words. A framed list of short rows (an episode's
+  "Links mentioned") hugs its widest row with `width: fit-content` and caps at
+  the column.
+- **A measure-limited block in a wider column is centred on it, or the column
+  shrinks to the block.** Never a narrow block on the left of a wide column with
+  the right side empty (the old left-aligned FAQ).
+- **Neighbouring sections share the page's column.** A closing stripe (the Academy
+  stripe above the footer) takes the column of the page above it:
+  `content-shell` on course pages, the full shell only on `/courses`, whose
+  chapters compose on it. A page whose chapters break out to the shell breaks its
+  hero out too (`/about`), so title and chapters share one left edge.
+- **Nothing scrolls sideways unless it is a scroller by design** (code blocks, snap
+  carousels). A table that needs a scrollbar at a desktop width is too wide for
+  its column; fix the column, not the scrollbar.
+- **Accepted by design:** a page header's title and lede on the column's left edge
+  (the lede holds the reading measure under the title), the reading column
+  narrower than the card-list column on the same axis, and equal-height cards in a
+  row whose texts differ in length.
+
+Enforced in a browser by `playwright_tests/test_layout_fill_guard.py`: at 1440 and
+1920px it fails when a drawn box, a band's content column or a split's words track
+leaves more than 25% (and more than 160px) of its width empty on one side, or when
+any element other than a code block or snap carousel scrolls sideways. The probe is
+`playwright_tests/layout_fill_probe.js`; mark a box whose emptiness is the design
+(a map, a canvas) `data-layout-fill="ignore"`, and an intended scroller
+`data-layout-fill="scroller"`, with a comment saying why.
+
 ## Borders
 
 One rule decides every edge: **content sits in soft frames; only the things you
