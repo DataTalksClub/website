@@ -316,88 +316,61 @@ def _starts_in(delta: timedelta) -> str:
     return f"in {minutes} minutes"
 
 
+class _DtcReminderAdapter:
+    """DTC policy hooks for the shared registration-reminder planner."""
+
+    def __init__(self, seats: Any = None) -> None:
+        self._seats = seats
+
+    def event_is_active(self, event: Any, now: datetime) -> bool:
+        from events.lifecycle import PUBLISHED_STATUSES
+
+        return event.status in PUBLISHED_STATUSES and event.effective_end_datetime > now
+
+    def planning_events(self, now: datetime, horizon: datetime) -> Any:
+        from community_base.events.models import Event
+
+        from events.lifecycle import PUBLISHED_STATUSES
+
+        return Event.objects.filter(
+            status__in=PUBLISHED_STATUSES, start_datetime__gt=now, start_datetime__lte=horizon
+        )
+
+    def event_intervals(self, event: Any) -> dict[str, timedelta]:
+        return reminder_intervals(event)
+
+    def reminder_registrations(self, event: Any) -> Any:
+        from community_base.events.models import EventRegistration
+
+        confirmed = EventRegistration.objects.filter(
+            event=event, status=EventRegistration.Status.CONFIRMED
+        )
+        if self._seats is not None:
+            confirmed = confirmed.filter(self._seats)
+        return confirmed
+
+    def registration_eligible(self, registration: Any) -> bool:
+        return not is_imported(registration)
+
+
 def reconcile_pending_reminders(*, now: datetime | None = None) -> tuple[int, int]:
-    """Reconcile pending EventReminder rows for rescheduled or cancelled events."""
-    from community_base.events.models import EventReminder
+    """Reconcile pending rows for rescheduled or cancelled events (shared policy)."""
 
-    from events.lifecycle import PUBLISHED_STATUSES
+    from community_base.events.reminder_planning import reconcile_pending_reminders as shared
 
-    current = now or timezone.now()
-    reconciled = 0
-    skipped_cancelled = 0
-    pending = (
-        EventReminder.objects.select_for_update()
-        .select_related("registration__event")
-        .filter(status=EventReminder.Status.PENDING)
-    )
-    for reminder in pending:
-        event = reminder.registration.event
-        if event.status not in PUBLISHED_STATUSES or event.effective_end_datetime <= current:
-            reminder.status = EventReminder.Status.SKIPPED
-            reminder.reason = "event_inactive"
-            reminder.completed_at = current
-            reminder.save(update_fields=("status", "reason", "completed_at", "updated_at"))
-            skipped_cancelled += 1
-            continue
-        delta = parse_interval(reminder.interval)
-        if delta is not None:
-            expected_for = event.start_datetime - delta
-            if reminder.scheduled_for != expected_for:
-                reminder.scheduled_for = expected_for
-                reminder.save(update_fields=("scheduled_for", "updated_at"))
-                reconciled += 1
-    return reconciled, skipped_cancelled
+    return shared(_DtcReminderAdapter(), now=now)
 
 
 def plan_due_reminders(*, now: datetime | None = None, seats: Any = None) -> int:
-    """Write the ``EventReminder`` rows that have come due; return how many.
+    """Write the ``EventReminder`` rows that have come due (shared policy).
 
-    For each confirmed, non-imported seat at a published event that has not
-    started, the interval whose moment (start minus interval) has passed and
-    is nearest the start gets a row -- one row per seat, version and interval,
-    so a reminder is sent once.  An interval whose moment passed before the
-    seat was confirmed is skipped: the confirmation email just said it all.
     ``seats`` (a ``Q`` on ``EventRegistration``) restricts the run to those
     seats -- the default hosts' (:mod:`event_registrants.host_reminders`).
     """
 
-    from community_base.events.models import Event, EventRegistration, EventReminder
+    from community_base.events.reminder_planning import plan_due_reminders as shared
 
-    from events.lifecycle import PUBLISHED_STATUSES
-
-    now = now or timezone.now()
-    reconcile_pending_reminders(now=now)
-    created = 0
-    events = Event.objects.filter(status__in=PUBLISHED_STATUSES, start_datetime__gt=now)
-    for event in events.filter(start_datetime__lte=now + timedelta(days=8)):
-        intervals = reminder_intervals(event)
-        due = [
-            (label, delta)
-            for label, delta in intervals.items()
-            if event.start_datetime - delta <= now
-        ]
-        if not due:
-            continue
-        label, delta = min(due, key=lambda item: item[1])
-        moment = event.start_datetime - delta
-        confirmed = EventRegistration.objects.filter(
-            event=event, status=EventRegistration.Status.CONFIRMED
-        )
-        if seats is not None:
-            confirmed = confirmed.filter(seats)
-        for registration in confirmed:
-            if is_imported(registration):
-                continue
-            if moment < (registration.verified_at or registration.created_at):
-                continue
-            _reminder, was_created = EventReminder.objects.get_or_create(
-                registration=registration,
-                registration_version=registration.version,
-                interval=label[:32],
-                defaults={"scheduled_for": moment},
-            )
-            created += int(was_created)
-    return created
+    return shared(_DtcReminderAdapter(seats=seats), now=now)
 
 
 def plan_reminders_job(context: Any, payload: dict) -> None:

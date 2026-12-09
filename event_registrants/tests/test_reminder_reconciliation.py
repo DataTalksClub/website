@@ -59,3 +59,25 @@ class ReminderReconciliationTests(TestCase):
         reminder.refresh_from_db()
         self.assertEqual(reminder.status, EventReminder.Status.SKIPPED)
         self.assertEqual(reminder.reason, "event_inactive")
+
+
+class ReconcileUsesSharedAtomicPolicyTests(TestCase):
+    """DTC reconciles through the shared planner, which opens its own transaction.
+
+    The PostgreSQL proof (``select_for_update`` outside ``atomic`` raises
+    ``TransactionManagementError``) lives with the shared module in
+    community-base; here the site path must go through it.
+    """
+
+    def test_reconcile_and_plan_enter_the_shared_atomic_block(self):
+        from unittest import mock
+
+        from community_base.events import reminder_planning
+
+        with mock.patch.object(
+            reminder_planning.transaction, "atomic", wraps=reminder_planning.transaction.atomic
+        ) as atomic:
+            reconcile_pending_reminders(now=timezone.now())
+            self.assertEqual(atomic.call_count, 1)
+            plan_due_reminders(now=timezone.now())
+            self.assertGreaterEqual(atomic.call_count, 2)
