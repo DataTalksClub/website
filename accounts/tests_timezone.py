@@ -129,7 +129,9 @@ class AccountTimezonePreferenceTestCase(AccountCourseTestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {"status": "ignored"})
-        self.assertEqual([len(capture.captured_queries) for capture in captures], [0] * len(captures))
+        self.assertEqual(
+            [len(capture.captured_queries) for capture in captures], [0] * len(captures)
+        )
         self.assertNotIn(READ_YOUR_OWN_WRITES_COOKIE, response.cookies)
 
     def test_passive_rejection_middleware_runs_before_the_pin_and_the_session(self):
@@ -352,7 +354,10 @@ class TimezonePreferenceScriptTests(SimpleTestCase):
 
     def test_blocked_storage_falls_back_to_a_session_cookie(self):
         result = self.run_session(
-            zone="Mars/Olympus", response=self.REJECTED, pages=3, concurrent=2,
+            zone="Mars/Olympus",
+            response=self.REJECTED,
+            pages=3,
+            concurrent=2,
             storageBlocked=True,
         )
 
@@ -361,8 +366,11 @@ class TimezonePreferenceScriptTests(SimpleTestCase):
 
     def test_nowhere_to_remember_the_claim_posts_nothing(self):
         result = self.run_session(
-            zone="Mars/Olympus", response=self.REJECTED, pages=2,
-            storageBlocked=True, cookiesBlocked=True,
+            zone="Mars/Olympus",
+            response=self.REJECTED,
+            pages=2,
+            storageBlocked=True,
+            cookiesBlocked=True,
         )
 
         self.assertEqual(result["posts"], [])

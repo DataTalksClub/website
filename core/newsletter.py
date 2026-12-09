@@ -3,6 +3,19 @@
 ``POST /newsletter`` validates and queues (:func:`queue_newsletter_subscription`);
 the worker makes the Relay call (:func:`run_newsletter_subscription`), so the
 request thread makes no outbound HTTP.
+
+Exactly once: one pending row per address, and only the newest job queued for
+a row may submit it (``dispatch`` in the payload).  The worker holds the row
+locked for the Relay call and deletes it in the same transaction, so a
+re-queue cannot slip in while a call is in flight.  What remains -- the worker
+dying after Relay answered but before the delete commits -- repeats the call,
+and Relay's subscribe is idempotent per address: a repeat answers
+``already_subscribed`` and sends nothing.
+
+Visible result: the POST answers with the optimistic "subscribed" message and
+a signed status token; the worker leaves Relay's actual outcome in the cache
+under that token and the page asks ``POST /newsletter/status`` for it, so
+``already_subscribed`` and ``not_resubscribed`` still reach the visitor.
 """
 
 from __future__ import annotations
@@ -17,6 +30,8 @@ from community_base.jobs.registry import JobContext, JobPayload, register_handle
 from community_base.jobs.runner import PermanentJobError, RetryableJobError
 from community_base.kernel.conf import get
 from community_base.mail.relay import RequestsTransport
+from django.core import signing
+from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.db import IntegrityError, transaction
@@ -35,6 +50,9 @@ NEWSLETTER_JOB_DELAY = timedelta(seconds=2)
 # A pending row older than this lost its job (retries exhausted); a new
 # submission for the address queues it again.
 NEWSLETTER_REQUEUE_AFTER = timedelta(hours=1)
+# How long the worker's Relay outcome stays readable by the page that asked.
+NEWSLETTER_OUTCOME_SECONDS = 15 * 60
+NEWSLETTER_STATUS_SALT = "core.newsletter.status"
 
 MESSAGES: dict[str, str] = {
     "subscribed": (
@@ -65,6 +83,8 @@ class NewsletterSubscribeResult:
     status: str
     message: str
     http_status: int
+    #: Signed name of the queued signup; the page reads Relay's outcome with it.
+    status_token: str = ""
 
 
 def map_relay_outcome(status_code: int, body: object) -> NewsletterSubscribeResult:
@@ -216,15 +236,37 @@ def queue_newsletter_subscription(
 
     safe_page = page.strip()[:MAX_PAGE_URL_LENGTH]
     try:
-        _queue_pending_signup(normalized_email, safe_page)
+        signup = _queue_pending_signup(normalized_email, safe_page)
     except IntegrityError:
         # A concurrent submit for the same address created the row first;
         # its job covers this one.
         logger.info("newsletter_signup_already_pending")
-    return _result("subscribed", ok=True, http_status=200)
+        signup = _pending_signup_key(normalized_email)
+    result = _result("subscribed", ok=True, http_status=200)
+    if signup is None:
+        return result
+    return NewsletterSubscribeResult(
+        ok=result.ok,
+        status=result.status,
+        message=result.message,
+        http_status=result.http_status,
+        status_token=signing.dumps(list(signup), salt=NEWSLETTER_STATUS_SALT),
+    )
 
 
-def _queue_pending_signup(normalized_email: str, page: str) -> None:
+def _pending_signup_key(normalized_email: str) -> tuple[int, int] | None:
+    from core.models import PendingNewsletterSignup
+
+    return (
+        PendingNewsletterSignup.objects.filter(normalized_email=normalized_email)
+        .values_list("pk", "dispatches")
+        .first()
+    )
+
+
+def _queue_pending_signup(normalized_email: str, page: str) -> tuple[int, int] | None:
+    """Store or re-queue the address; the ``(row id, dispatch)`` whose job covers it."""
+
     from core.models import PendingNewsletterSignup
 
     now = timezone.now()
@@ -236,22 +278,54 @@ def _queue_pending_signup(normalized_email: str, page: str) -> None:
                 normalized_email=normalized_email, page=page, queued_at=now
             )
         elif row.queued_at > now - NEWSLETTER_REQUEUE_AFTER:
-            return
+            return row.pk, row.dispatches
         else:
             # Conditional on the count read above, so of two concurrent
-            # re-queues only one moves the row and queues a job.
+            # re-queues only one moves the row and queues a job.  A worker
+            # submitting the row holds it locked, so this waits for it and
+            # then finds the row gone (submitted) or unchanged.
             moved = PendingNewsletterSignup.objects.filter(
                 pk=row.pk, dispatches=row.dispatches
             ).update(dispatches=row.dispatches + 1, queued_at=now)
             if not moved:
-                return
+                return None
             row.dispatches += 1
         dispatch_after_commit(
             NEWSLETTER_SUBSCRIBE_HANDLER,
             f"newsletter-signup:{row.pk}:{row.dispatches}",
-            {"signup_id": row.pk},
+            {"signup_id": row.pk, "dispatch": row.dispatches},
             available_at=now + NEWSLETTER_JOB_DELAY,
         )
+        return row.pk, row.dispatches
+
+
+def _outcome_key(signup_id: int, dispatch: int) -> str:
+    return f"newsletter-outcome:{signup_id}:{dispatch}"
+
+
+def newsletter_outcome(token: str) -> NewsletterSubscribeResult | None:
+    """Relay's outcome for a signed status token, or ``None`` while it is pending.
+
+    Reads only the cache: no database statement and no outbound call.  An
+    unknown or expired token reads as pending; the page then keeps the
+    message it already shows.
+    """
+
+    try:
+        signup_id, dispatch = signing.loads(
+            token, salt=NEWSLETTER_STATUS_SALT, max_age=NEWSLETTER_OUTCOME_SECONDS
+        )
+    except (signing.BadSignature, TypeError, ValueError):
+        return None
+    try:
+        status = cache.get(_outcome_key(int(signup_id), int(dispatch)))
+    except Exception:
+        logger.warning("newsletter_outcome_unreadable", exc_info=True)
+        return None
+    if not isinstance(status, str) or status not in MESSAGES:
+        return None
+    ok = status in {"subscribed", "already_subscribed"}
+    return _result(status, ok=ok, http_status=200)
 
 
 @register_handler(NEWSLETTER_SUBSCRIBE_HANDLER)
@@ -264,15 +338,32 @@ def run_newsletter_subscription(context: JobContext, payload: JobPayload) -> Non
     signup_id = payload.get("signup_id")
     if not isinstance(signup_id, int) or isinstance(signup_id, bool):
         raise PermanentJobError("newsletter_invalid_payload")
-    row = PendingNewsletterSignup.objects.filter(pk=signup_id).first()
-    if row is None:
-        return  # Already submitted by an earlier run of this job.
-    result = subscribe_to_newsletter(row.normalized_email, page=row.page)
-    if result.ok or result.status == "invalid_email":
-        row.delete()
-        logger.info("newsletter_signup_submitted", extra={"relay_status": result.status})
-        return
+    dispatch = payload.get("dispatch")
+    with transaction.atomic():
+        # Locked for the Relay call: a re-queue for the address waits, then
+        # finds the row deleted.  Jobs queued before ``dispatch`` existed
+        # carry none and own their row.
+        row = PendingNewsletterSignup.objects.select_for_update().filter(pk=signup_id).first()
+        if row is None:
+            return  # Already submitted by an earlier run of this job.
+        if dispatch is not None and dispatch != row.dispatches:
+            return  # A newer job owns this signup now.
+        result = subscribe_to_newsletter(row.normalized_email, page=row.page)
+        if result.ok or result.status == "invalid_email":
+            outcome_key = _outcome_key(row.pk, row.dispatches)
+            row.delete()
+            transaction.on_commit(lambda: _remember_outcome(outcome_key, result.status))
+            logger.info("newsletter_signup_submitted", extra={"relay_status": result.status})
+            return
     raise RetryableJobError(f"newsletter_{result.status}")
+
+
+def _remember_outcome(key: str, status: str) -> None:
+    try:
+        cache.set(key, status, NEWSLETTER_OUTCOME_SECONDS)
+    except Exception:
+        # The subscription itself is done; the page just keeps its message.
+        logger.warning("newsletter_outcome_not_cached", exc_info=True)
 
 
 def _relay_base_url() -> str:

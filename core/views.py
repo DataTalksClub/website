@@ -22,7 +22,7 @@ from django.template.loader import render_to_string
 from django.utils import timezone
 from django.utils.cache import add_never_cache_headers
 from django.views.decorators.csrf import csrf_exempt
-from django.views.decorators.http import require_GET, require_safe
+from django.views.decorators.http import require_GET, require_POST, require_safe
 
 from accounts.account_entry import AccountEntry
 from accounts.navigation import login_url_for_path, safe_next_path
@@ -45,7 +45,7 @@ from core.home_content import (
     wiki_topics,
 )
 from core.navigation import group_primary_navigation, public_primary_navigation
-from core.newsletter import queue_newsletter_subscription
+from core.newsletter import newsletter_outcome, queue_newsletter_subscription
 from core.site_settings import public_announcement
 from core.sponsors import public_home_sponsors, public_sponsors, public_supporter_history
 from courses.services.member_home import member_home_context
@@ -530,15 +530,41 @@ def newsletter(request: HttpRequest) -> HttpResponse:
 
     result = queue_newsletter_subscription(email, company=company, page=page)
     if wants_json:
-        return JsonResponse(
-            {"ok": result.ok, "status": result.status, "message": result.message},
-            status=result.http_status,
-        )
+        body: dict[str, Any] = {"ok": result.ok, "status": result.status, "message": result.message}
+        if result.status_token:
+            body["status_token"] = result.status_token
+        return JsonResponse(body, status=result.http_status)
 
     context = _newsletter_context()
     context["newsletter_result"] = result
     context["submitted_email"] = "" if result.ok else email
     return render(request, "core/newsletter.html", context, status=result.http_status)
+
+
+@csrf_exempt
+@require_POST
+def newsletter_status(request: HttpRequest) -> JsonResponse:
+    """Relay's outcome for a queued newsletter signup, from the cache only.
+
+    The signup page posts the signed token its ``POST /newsletter`` answer
+    carried; the worker leaves the outcome under it once Relay answered
+    (intake 3503a4c2).  No database statement, no outbound call.
+    """
+
+    try:
+        payload = json.loads(request.body.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        payload = None
+    token = payload.get("status_token") if isinstance(payload, dict) else None
+    outcome = newsletter_outcome(token) if isinstance(token, str) and len(token) < 512 else None
+    if outcome is None:
+        response = JsonResponse({"status": "pending"})
+    else:
+        response = JsonResponse(
+            {"ok": outcome.ok, "status": outcome.status, "message": outcome.message}
+        )
+    response["Cache-Control"] = "private, no-store, max-age=0"
+    return response
 
 
 RELEASE_ASSET_MISS_CACHE_CONTROL = "no-store"

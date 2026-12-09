@@ -140,6 +140,7 @@ urlpatterns = [
     ),
     path("", core_views.home, name="home"),
     path("newsletter", core_views.newsletter, name="newsletter"),
+    path("newsletter/status", core_views.newsletter_status, name="newsletter-status"),
     path(
         "newsletter/",
         public_views.permanent_public_redirect,
