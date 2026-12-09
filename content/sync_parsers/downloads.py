@@ -4,7 +4,8 @@ A worksheet is authored in the structured content repository as
 ``downloads/<slug>.yaml``; its public page is ``/resources/<slug>``, where the
 form hands out the PDF.  The
 record carries exactly what the document prints -- the heading copy, the
-how-to steps, the modules (each with its checklist and its mini task),
+how-to steps, the modules (each with its checklist, its mini task and an
+optional ``learn`` link),
 the closing line and the links -- and the website draws the PDF from it at
 request time (``content.download_documents``).  Nothing stores a PDF.
 
@@ -81,7 +82,8 @@ def _texts(raw: Any, *, field: str, source_path: str, maximum: int, cap: int) ->
 
 
 def _module(raw: Any, source_path: str) -> dict[str, Any]:
-    if not isinstance(raw, dict) or set(raw) != {*_MODULE_FIELDS, "checks"}:
+    required = {*_MODULE_FIELDS, "checks"}
+    if not isinstance(raw, dict) or not required <= set(raw) <= required | {"learn"}:
         base.fail("download worksheet module rejected", source_path)
     module: dict[str, Any] = {
         name: builder._string(raw[name], field=f"download worksheet module {name}", maximum=cap)
@@ -90,6 +92,8 @@ def _module(raw: Any, source_path: str) -> dict[str, Any]:
     module["checks"] = _texts(
         raw["checks"], field="checks", source_path=source_path, maximum=MAX_CHECKS, cap=200
     )
+    # Optional: where to learn the concept, printed as a link under the block.
+    module["learn"] = _link(raw["learn"], source_path) if "learn" in raw else None
     return module
 
 
