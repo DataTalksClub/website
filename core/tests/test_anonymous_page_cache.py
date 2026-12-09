@@ -177,10 +177,10 @@ class AnonymousPageCacheTests(TestCase):
             self.assertEqual(response.status_code, 200)
             self.assertNotIn("X-Page-Cache", response.headers)
 
-    def test_player_cue_query_shares_the_canonical_entry_but_marketing_query_bypasses(
+    def test_player_cue_and_marketing_queries_share_the_canonical_entry(
         self,
     ) -> None:
-        """Every ``?t=`` cue is served the canonical page; other queries bypass.
+        """Every ``?t=`` cue and campaign tag is served the canonical page.
 
         The player reads ``?t=`` from the address (intake 2a3f03c4), so the
         server bytes are the same for every cue and a crawler walking each
@@ -213,12 +213,13 @@ class AnonymousPageCacheTests(TestCase):
                     again = self.client.get(cued)
                     self.assertEqual(again.headers.get("X-Page-Cache"), "HIT", cued)
                     self.assertEqual(again.content, first.content, cued)
+        # A campaign tag is never read by the episode view either, so it shares
+        # the canonical entry too (intake 9da950e8, core.page_cache.QUERY_READ_KEYS).
         for path in (f"{episode_path}?utm_source=test", f"{episode_path}?t=95&utm_source=test"):
             with self.subTest(path=path):
-                for _ in range(2):
-                    response = self.client.get(path)
-                    self.assertEqual(response.status_code, 200, path)
-                    self.assertNotIn("X-Page-Cache", response.headers, path)
+                response = self.client.get(path)
+                self.assertEqual(response.status_code, 200, path)
+                self.assertEqual(response.headers.get("X-Page-Cache"), "HIT", path)
 
     def test_uncacheable_statuses_are_never_stored(self) -> None:
         response = self.client.get("/no-such-page-here")

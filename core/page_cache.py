@@ -74,6 +74,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any
+from urllib.parse import unquote_plus
 
 from django.conf import settings
 from django.core.cache import caches
@@ -718,6 +719,83 @@ CLIENT_ONLY_QUERY_KEYS: dict[str, frozenset[str]] = {
 }
 
 
+#: Views whose response reads no query parameter but the ones listed here and
+#: the view's reviewed selectors (``QUERY_ALLOWLISTS``), audited per view
+#: (intake 9da950e8).  For these, every other parameter -- ``utm_*``,
+#: ``gclid``, ``fbclid``, an unknown ``?foo=`` -- is dropped from the request
+#: before the view runs and from the page key, so a tagged link is served the
+#: canonical page from the cache instead of a cold render, and creates no
+#: session.  A request carrying a listed key still bypasses: the view reads it
+#: (it changes the bytes, or has a side effect such as remembering a cohort or
+#: an invite in the session).  A view absent here keeps the fail-closed rule:
+#: any key outside its allowlist bypasses.  Views left out on purpose: the
+#: wiki hub and docs home (``?q=`` and ``if request.GET``), wiki search, the
+#: project galleries (any query makes the page ``noindex``), Wrapped, the
+#: registration providers fragment and redirect-only routes.
+QUERY_READ_KEYS: dict[str, frozenset[str]] = {
+    "core.views.home": frozenset(),
+    "core.views.sponsors": frozenset(),
+    "core.views.tour": frozenset(),
+    "content.public_views.collection_hub": frozenset(),
+    "content.public_views.events": frozenset(),
+    "content.public_views.events_past": frozenset(),
+    "content.public_views.event_series_detail": frozenset(),
+    # ``?registered=`` renders the registration card's outcome message.
+    "content.public_views.event_detail": frozenset({"registered"}),
+    "content.public_views.podcast_hub": frozenset(),
+    "content.public_views.article_detail": frozenset(),
+    "content.public_views.book_detail": frozenset(),
+    "content.public_views.person_detail": frozenset(),
+    "content.public_views.podcast_detail": frozenset(),
+    "content.public_views.podcast_transcript": frozenset(),
+    "content.public_views.wiki_detail": frozenset(),
+    "content.review_views.docs_page": frozenset(),
+    "content.review_views.faq_home": frozenset(),
+    "content.review_views.faq_course": frozenset(),
+    "content.review_views.slack": frozenset(),
+    "courses.views.course_list.course_list": frozenset(),
+    # ``?invite=`` records the invite visit in the session; ``?cohort=``
+    # selects (and remembers) the delivery on the course and lesson pages.
+    "courses.views.course.course_family_view": frozenset({"invite", "cohort"}),
+    "courses.views.course.course_view": frozenset({"invite", "cohort"}),
+    "courses.views.shared_course.shared_lesson_view": frozenset({"cohort"}),
+    "courses.views.shared_course.shared_module_view": frozenset({"cohort"}),
+    "courses.views.course_leaderboard.leaderboard_view": frozenset({"page"}),
+}
+
+#: A longer raw query is never canonicalised; it bypasses as before.
+MAX_IGNORED_QUERY_LENGTH = 1024
+
+#: Request attribute holding the query the view must see when ignorable
+#: parameters were dropped (the middleware swaps it in around the view).
+_CANONICAL_QUERY_ATTR = "_page_cache_canonical_query"
+
+
+def _query_name(segment: str) -> str:
+    return unquote_plus(segment.split("=", 1)[0])
+
+
+def addressed_query(view_path: str, raw_query: str) -> str | None:
+    """The part of ``raw_query`` that addresses the stored page; ``None`` bypasses.
+
+    For a view in ``QUERY_READ_KEYS`` the parameters it never reads are
+    dropped and the reviewed selectors kept verbatim; for any other view the
+    whole query must pass its allowlist, as before.
+    """
+
+    if not raw_query:
+        return ""
+    reads = QUERY_READ_KEYS.get(view_path)
+    if reads is None or len(raw_query) > MAX_IGNORED_QUERY_LENGTH:
+        return raw_query if _query_is_cacheable(view_path, raw_query) else None
+    segments = [segment for segment in raw_query.split("&") if segment]
+    names = {_query_name(segment) for segment in segments}
+    if names & reads:
+        return None
+    selectors = QUERY_ALLOWLISTS.get(view_path, frozenset())
+    return "&".join(segment for segment in segments if _query_name(segment) in selectors)
+
+
 def lookup_key(request: HttpRequest) -> str | None:
     """The cache key for this request, or ``None`` when it must bypass.
 
@@ -742,9 +820,12 @@ def lookup_key(request: HttpRequest) -> str | None:
         request, view_path
     ):
         return None
-    raw_query = request.META.get("QUERY_STRING", "")
-    if not _query_is_cacheable(view_path, raw_query):
+    original_query = request.META.get("QUERY_STRING", "")
+    raw_query = addressed_query(view_path, original_query)
+    if raw_query is None:
         return None
+    if raw_query != original_query:
+        setattr(request, _CANONICAL_QUERY_ATTR, raw_query)
     if raw_query and view_path in CLIENT_ONLY_QUERY_KEYS:
         if request_query_keys(raw_query) <= CLIENT_ONLY_QUERY_KEYS[view_path]:
             # The server renders these keys' pages byte-identically with or
@@ -1038,7 +1119,7 @@ class AnonymousPageCacheMiddleware:
             request.META[PAGE_CACHE_ENVIRON_KEY] = "hit"
             return hit
         request.META[PAGE_CACHE_ENVIRON_KEY] = "miss"
-        response = self.get_response(request)
+        response = self._render_canonical(request)
         # The request was anonymous at lookup (or carried a session holding
         # nothing the page reads) and Django does not authenticate mid-view
         # for these routes; the outer policy middleware still forces private
@@ -1052,3 +1133,24 @@ class AnonymousPageCacheMiddleware:
         if not request.META.get("CSRF_COOKIE_USED") and not session_written:
             store_response(key, response)
         return response
+
+    def _render_canonical(self, request: HttpRequest) -> HttpResponse:
+        """Run the view; without the parameters it never reads, when there were any.
+
+        The stored bytes must be the canonical page's: a sign-in link built
+        from ``get_full_path()`` must not carry one visitor's ``utm_source``
+        into everyone's copy.  The original query is restored for the outer
+        middleware (response policy, access log) on the way out.
+        """
+
+        canonical = getattr(request, _CANONICAL_QUERY_ATTR, None)
+        if canonical is None:
+            return self.get_response(request)
+        original = request.META.get("QUERY_STRING", "")
+        request.META["QUERY_STRING"] = canonical
+        request.__dict__.pop("GET", None)
+        try:
+            return self.get_response(request)
+        finally:
+            request.META["QUERY_STRING"] = original
+            request.__dict__.pop("GET", None)
