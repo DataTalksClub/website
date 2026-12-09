@@ -329,6 +329,26 @@ class AnonymousPageCacheTests(TestCase):
         after = self.client.get("/sponsors")
         self.assertEqual(after.headers.get("X-Page-Cache"), "HIT")
 
+    def test_stored_page_body_is_compressed_and_older_raw_entries_still_serve(self) -> None:
+        from core import page_cache
+
+        first, _ = self._miss_then_hit("/sponsors")
+        backend = page_cache._backend()
+        key = page_cache.lookup_key(first.wsgi_request)
+        entry = backend.get(key)
+        self.assertNotIn("body", entry)
+        self.assertLess(len(entry["body_z"]), len(first.content))
+        hit = self.client.get("/sponsors")
+        self.assertEqual(hit.headers.get("X-Page-Cache"), "HIT")
+        self.assertEqual(hit.content, first.content)
+        # An entry a previous release stored uncompressed keeps serving.
+        raw = dict(entry)
+        raw["body"] = page_cache.zlib.decompress(raw.pop("body_z"))
+        backend.set(key, raw, 600)
+        older = self.client.get("/sponsors")
+        self.assertEqual(older.headers.get("X-Page-Cache"), "HIT")
+        self.assertEqual(older.content, first.content)
+
     def test_every_cache_exclusion_label_names_a_real_app_or_model(self) -> None:
         # A label that matches nothing is silently ignored and lets write
         # churn back in (7 Dec 2026: "community_base.jobintent" instead of

@@ -74,6 +74,7 @@ import hashlib
 import logging
 import time
 import uuid
+import zlib
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -1284,7 +1285,11 @@ def store_response(
         "families": {family: tokens[_family_key(family)] for family in families},
         "stored_at": stored_at,
         "status": response.status_code,
-        "body": bytes(response.content),
+        # Compressed: the anonymous_pages Redis is capped at 512 MB with
+        # allkeys-lru, and ~100 KB raw pages let only ~5,000 fit, fewer than
+        # two releases' worth of the sitemap, so the boot warm-up's pages were
+        # evicted within minutes (intake a76a3764).  HTML shrinks ~5x.
+        "body_z": zlib.compress(bytes(response.content), _BODY_COMPRESSION_LEVEL),
         "content_type": response.get("Content-Type", "text/html; charset=utf-8"),
         "cache_control": response.get("Cache-Control", ""),
         "vary": response.get("Vary", ""),
@@ -1316,6 +1321,18 @@ STORED_AT_ATTR = "dtc_page_stored_at"
 
 def _mark_last_modified(response: HttpResponse, stored_at: float) -> None:
     setattr(response, STORED_AT_ATTR, stored_at)
+
+
+#: zlib level for stored page bodies: level 6 takes ~1 ms for a 100 KB page.
+_BODY_COMPRESSION_LEVEL = 6
+
+
+def _entry_body(entry: dict[str, Any]) -> Any:
+    """The page bytes of a stored entry; entries stored before compression keep ``body``."""
+
+    if "body_z" in entry:
+        return zlib.decompress(entry["body_z"])
+    return entry["body"]
 
 
 def cached_response(
@@ -1363,10 +1380,10 @@ def cached_response(
     if not _dependencies_hold(entry.get("dependencies")):
         return None
     try:
-        body = entry["body"]
+        body = _entry_body(entry)
         status = entry["status"]
         content_type = entry["content_type"]
-    except KeyError:
+    except (KeyError, zlib.error):
         return None
     if not isinstance(body, (bytes, bytearray)) or status != 200:
         return None
