@@ -9,13 +9,14 @@ from django.shortcuts import get_object_or_404, render
 from django.urls import NoReverseMatch, reverse
 from django.views.decorators.http import require_http_methods
 
+from core.access_log_context import PAGE_CACHE_ENVIRON_KEY
 from core.breadcrumbs import trail
 from core.middleware import apply_private_no_store
 from core.shared_public_cache import shared_public_value
 from courses.models.cohort import Cohort, Course
 from courses.models.project import Project
 from courses.models.project_repo_enrichment import ProjectRepoEnrichment
-from courses.views.project_gallery_groups import paginate_submissions, site_project_submissions
+from courses.views.project_gallery_groups import site_project_submissions
 from courses.views.project_submission_listing import (
     project_submission_rows,
     project_submissions_page,
@@ -553,6 +554,7 @@ def _render_gallery(
         # One cohort (a picked year) lists its passed and
         # not-passed rows, with their status. Wider discovery is passed-only.
         submissions_page = _shared_gallery_page(
+            request,
             all_public_submissions if year_picked else eligible_submissions,
             filters,
             request.GET.get("page"),
@@ -637,6 +639,7 @@ def _shared_project_rows(family, cohort, project) -> list:
             build,
             parts=(project.pk,),
             ttl=GALLERY_SHARED_TTL_SECONDS,
+            prefetch=False,
         )
     )
 
@@ -654,7 +657,36 @@ class _CountOnly:
         return self._count
 
 
-def _shared_gallery_page(submissions, filters, raw_page, *, family, cohort) -> Page:
+def _gallery_selectors(filters) -> tuple:
+    if filters.is_valid():
+        return tuple(sorted((key, str(value)) for key, value in filters.cleaned_data.items()))
+    return ("invalid",)
+
+
+def _ordered_gallery_pks(submissions, filters, *, family, cohort, selectors) -> list[int]:
+    """Every gallery row's primary key in display order, shared for one minute per filter set.
+
+    Sorting the whole gallery (about 5,400 passed rows site-wide, each with a
+    correlated ``repo_gone`` check) and counting it used to run on every page
+    of a walk through ``?page=N``; the ordered list is about 30 KB, so one
+    build serves every page of the same selection, and the count is its length.
+    Read on its own (``prefetch=False``): one path carries many filter sets.
+    """
+
+    return shared_public_value(
+        "project-gallery-pks",
+        lambda: list(_apply_filters(submissions, filters).values_list("pk", flat=True)),
+        parts=(
+            family.pk if family is not None else "",
+            cohort.pk if cohort is not None else "",
+            selectors,
+        ),
+        ttl=GALLERY_SHARED_TTL_SECONDS,
+        prefetch=False,
+    )
+
+
+def _shared_gallery_page(request, submissions, filters, raw_page, *, family, cohort) -> Page:
     """One public gallery page (rows decorated, total count) shared across viewers.
 
     Nothing here depends on the viewer: the scope comes from the path, the
@@ -662,31 +694,42 @@ def _shared_gallery_page(submissions, filters, raw_page, *, family, cohort) -> P
     key holds only those public selectors; the cached value holds the page
     number, the total and the decorated rows, and the ``Page`` is rebuilt per
     request around them.
+
+    The page is cut from the shared ordered primary keys (no ``COUNT``, no
+    sort) and hydrated with one ``in_bulk``.  An anonymous request that the
+    page cache is about to store builds the page directly: the stored HTML is
+    what the next reader gets, so a second ~120 KB copy of the rows would only
+    be written, never read (intake d981bebb).
     """
 
-    selectors: tuple = ("invalid",)
-    if filters.is_valid():
-        selectors = tuple(sorted((key, str(value)) for key, value in filters.cleaned_data.items()))
+    selectors = _gallery_selectors(filters)
 
     def build() -> tuple[int, int, list]:
-        page = paginate_submissions(
-            _apply_filters(submissions, filters), raw_page, SITE_PROJECT_SUBMISSIONS_PAGE_SIZE
+        pks = _ordered_gallery_pks(
+            submissions, filters, family=family, cohort=cohort, selectors=selectors
         )
-        rows = list(page.object_list)
+        page = Paginator(pks, SITE_PROJECT_SUBMISSIONS_PAGE_SIZE).get_page(raw_page)
+        page_ids = list(page.object_list)
+        found = submissions.order_by().filter(pk__in=page_ids).in_bulk() if page_ids else {}
+        rows = [found[pk] for pk in page_ids if pk in found]
         decorate_gallery_rows(rows, family, cohort)
-        return page.number, page.paginator.count, rows
+        return page.number, len(pks), rows
 
-    number, total, rows = shared_public_value(
-        "project-gallery-page",
-        build,
-        parts=(
-            family.pk if family is not None else "",
-            cohort.pk if cohort is not None else "",
-            selectors,
-            "" if raw_page is None else str(raw_page),
-        ),
-        ttl=GALLERY_SHARED_TTL_SECONDS,
-    )
+    if request.META.get(PAGE_CACHE_ENVIRON_KEY) == "miss":
+        number, total, rows = build()
+    else:
+        number, total, rows = shared_public_value(
+            "project-gallery-page",
+            build,
+            parts=(
+                family.pk if family is not None else "",
+                cohort.pk if cohort is not None else "",
+                selectors,
+                "" if raw_page is None else str(raw_page),
+            ),
+            ttl=GALLERY_SHARED_TTL_SECONDS,
+            prefetch=False,
+        )
     paginator: Paginator = Paginator(
         cast(list, _CountOnly(total)), SITE_PROJECT_SUBMISSIONS_PAGE_SIZE
     )

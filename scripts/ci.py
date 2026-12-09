@@ -504,6 +504,8 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     # Project gallery performance: query budget and shared-cache contract.
     "courses/tests/test_site_project_gallery_query_budget.py",
     "courses/tests/test_site_project_gallery_cache.py",
+    # Gallery rows off the prefetch list, shared pk list, robots (intake d981bebb).
+    "courses/tests/test_project_gallery_shared_prefetch.py",
     # Signed-in public parts from the shared cache (intake fd400b73).
     "courses/tests/test_signed_in_shared_cache_cohort.py",
     "courses/tests/test_signed_in_shared_cache_home.py",

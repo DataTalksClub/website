@@ -70,6 +70,11 @@ _PRODUCTION_ROBOTS_DISALLOWS = (
     "Disallow: /styles/\n"
     "Disallow: /unified/\n"
     "Disallow: /courses/*/leaderboard/\n"
+    # Paged and filtered gallery variants are noindex with a canonical to the
+    # bare gallery; crawlers walking every ``?page=N`` were the top source of
+    # slow origin misses (intake d981bebb).  The bare paths stay crawlable.
+    "Disallow: /courses/projects?\n"
+    "Disallow: /courses/*/projects?\n"
 )
 # DotBot (Moz) asked for the one legacy redirect /courses/2021-winter-ml-zoomcamp.html
 # 58,814 times in 24 hours, about a third of every origin request (intake

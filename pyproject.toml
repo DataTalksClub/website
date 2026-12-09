@@ -508,6 +508,7 @@ module = [
     # Project gallery performance: query budget and shared-cache contract.
     "courses.tests.test_site_project_gallery_query_budget",
     "courses.tests.test_site_project_gallery_cache",
+    "courses.tests.test_project_gallery_shared_prefetch",
     "courses.tests.test_signed_in_shared_cache_cohort",
     "courses.tests.test_signed_in_shared_cache_home",
     "courses.tests.test_signed_in_shared_cache_lesson",
