@@ -87,6 +87,9 @@ CORE_POSTGRES_TEST_MODULES: Final[tuple[str, ...]] = (
     "courses.tests.test_registration_confirm_latency",
     "courses.tests.test_registration_flow",
     "events.tests.test_event_completeness",
+    # The course series backfill against the real completeness triggers
+    # (intake 5e92fca7).
+    "events.tests.test_course_event_series_backfill",
     "event_registrants.tests.test_signup_events",
     "event_registrants.tests.test_signup_events_concurrency",
     # The Slack rate counter's raw ON CONFLICT upsert and the one-read

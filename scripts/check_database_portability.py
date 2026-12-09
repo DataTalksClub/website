@@ -169,6 +169,11 @@ BACKEND_PATTERN_EXCEPTIONS: dict[Path, frozenset[str]] = {
     # half is skipped off PostgreSQL, and the postgres-confirm-regression CI
     # job runs it.
     Path("events/tests/test_event_completeness.py"): frozenset({"connection.vendor"}),
+    # The course series backfill must leave the same deferred completeness
+    # triggers satisfied at COMMIT (intake 5e92fca7: a legacy incomplete event
+    # once failed the production apply). Only that trigger half is skipped off
+    # PostgreSQL; the core-postgres job runs it.
+    Path("events/tests/test_course_event_series_backfill.py"): frozenset({"connection.vendor"}),
     # A course-download Weekly signup (intake ac98c9c5) locks its one row per
     # address and course, so overlapping submissions after the cooldown issue
     # one confirmation token and email. PostgreSQL locks the row; SQLite

@@ -6,15 +6,20 @@ import json
 import re
 from collections import defaultdict
 from datetime import timedelta
+from typing import Any
 from uuid import UUID
 
 from community_base.events.models import Event
-from community_base.events.series_sync import reconcile_package_cohort_events
-from django.core.management.base import BaseCommand
-from django.db import transaction
+from community_base.events.series_sync import (
+    SeriesReconcileReport,
+    reconcile_package_cohort_events,
+)
+from django.core.management.base import BaseCommand, CommandError
+from django.db import IntegrityError, transaction
 
 from courses.models import Cohort, Course, RegistrationCampaign
 from event_registrants.models import CohortSignupEvents, EventCohort
+from events.publication import completeness_gaps
 
 _COURSE_COHORT_URL_RE = re.compile(r"/courses/([a-z0-9-]+)/([a-z0-9-]+)(?:/|$|[\"'?#])", re.I)
 _COURSE_URL_RE = re.compile(r"/courses/([a-z0-9-]+)(?:/|$|[\"'?#])", re.I)
@@ -69,6 +74,17 @@ def _course_aliases(course: Course) -> tuple[str, ...]:
     if "ai-dev-tools-zoomcamp" in slug or "ai dev tools zoomcamp" in title:
         aliases.extend(["ai dev tools zoomcamp", "ai-dev-tools-zoomcamp"])
     return tuple(dict.fromkeys(a for a in aliases if a))
+
+
+def _is_retired(event: Event) -> bool:
+    """Archived rows and rows titled as superseded never join a course by content.
+
+    A superseded duplicate (for example an archived draft titled "SUPERSEDED
+    by event 475") names the course like the real event does; only an explicit
+    EventCohort link could still attach it.
+    """
+
+    return event.status == "archived" or "superseded" in (event.title or "").lower()
 
 
 def _discover_cohort_for_event(
@@ -170,8 +186,22 @@ def _discover_cohort_for_event(
     return None, "ambiguous"
 
 
-def backfill_course_event_series(*, dry_run: bool = False, cohort_ref: str = "") -> dict[str, int]:
-    """Discover cohort-linked events from EventCohort, CohortSignupEvents, and event metadata."""
+def backfill_course_event_series(
+    *,
+    dry_run: bool = False,
+    cohort_ref: str = "",
+    incomplete_out: list[dict[str, object]] | None = None,
+) -> dict[str, int]:
+    """Discover cohort-linked events from EventCohort, CohortSignupEvents, and event metadata.
+
+    Only complete events (a type, a speaker and a description, the rule the
+    PostgreSQL ``dtc_event_complete`` constraint trigger enforces at commit)
+    are linked.  An incomplete legacy event would make the whole cohort's
+    transaction fail at COMMIT, so it is set aside and reported -- in the dry
+    run too, so the dry run predicts what PostgreSQL will accept -- for an
+    operator to complete or archive first.  Each cohort commits on its own, so
+    a replay after a partial run links only what is still missing.
+    """
     events_by_cohort: dict[int, dict[int, Event]] = defaultdict(dict)
     explicit_event_ids: set[int] = set()
 
@@ -223,6 +253,8 @@ def backfill_course_event_series(*, dry_run: bool = False, cohort_ref: str = "")
         pk__in=explicit_event_ids
     )
     for event in unlinked_events:
+        if _is_retired(event):
+            continue
         cohort, match_status = _discover_cohort_for_event(
             event,
             courses_by_slug=courses_by_slug,
@@ -250,6 +282,8 @@ def backfill_course_event_series(*, dry_run: bool = False, cohort_ref: str = "")
         "events_skipped_unrelated": 0,
         "discovered_from_content": discovered_from_content,
         "events_ambiguous": events_ambiguous,
+        "events_incomplete_skipped": 0,
+        "cohorts_failed": 0,
     }
 
     cohorts = {
@@ -260,7 +294,23 @@ def backfill_course_event_series(*, dry_run: bool = False, cohort_ref: str = "")
         cohort = cohorts.get(cohort_id)
         if cohort is None:
             continue
-        cohort_events = list(events_by_cohort[cohort_id].values())
+        cohort_events = []
+        for event in events_by_cohort[cohort_id].values():
+            gaps = completeness_gaps(event)
+            if gaps:
+                totals["events_incomplete_skipped"] += 1
+                if incomplete_out is not None:
+                    incomplete_out.append(
+                        {
+                            "cohort": f"{cohort.course.slug}/{cohort.identifier}",
+                            "event_pk": event.pk,
+                            "public_id": event.public_id,
+                            "status": event.status,
+                            "gaps": list(gaps),
+                        }
+                    )
+                continue
+            cohort_events.append(event)
         if not cohort_events:
             continue
         signup = signup_by_cohort.get(cohort_id)
@@ -268,23 +318,21 @@ def backfill_course_event_series(*, dry_run: bool = False, cohort_ref: str = "")
         series_name = f"{cohort.course.title} ({cohort.identifier})"
         series_slug = f"{cohort.course.slug}-{cohort.identifier}"
 
-        with transaction.atomic():
-            report = reconcile_package_cohort_events(
-                events=cohort_events,
+        try:
+            report = _reconcile_cohort(
+                cohort=cohort,
+                cohort_events=cohort_events,
+                signup=signup,
+                existing_series=existing_series,
                 series_name=series_name,
                 series_slug=series_slug,
-                existing_series=existing_series,
                 dry_run=dry_run,
             )
-            if not dry_run and report.series_id is not None:
-                if signup is None:
-                    CohortSignupEvents.objects.create(
-                        cohort=cohort, event_series_id=report.series_id
-                    )
-                elif signup.event_series_id is None:
-                    CohortSignupEvents.objects.filter(
-                        pk=signup.pk, event_series__isnull=True
-                    ).update(event_series_id=report.series_id)
+        except IntegrityError:
+            # Defence in depth: one cohort's refused commit must not stop the
+            # others; it is reported and the command exits non-zero.
+            totals["cohorts_failed"] += 1
+            continue
 
         totals["cohorts_processed"] += 1
         totals["series_created"] += int(report.series_created)
@@ -293,6 +341,36 @@ def backfill_course_event_series(*, dry_run: bool = False, cohort_ref: str = "")
         totals["events_skipped_unrelated"] += report.skipped_unrelated_count
 
     return totals
+
+
+def _reconcile_cohort(
+    *,
+    cohort: Cohort,
+    cohort_events: list[Event],
+    signup: CohortSignupEvents | None,
+    existing_series: Any,
+    series_name: str,
+    series_slug: str,
+    dry_run: bool,
+) -> SeriesReconcileReport:
+    """Link one cohort's complete events in its own transaction."""
+
+    with transaction.atomic():
+        report = reconcile_package_cohort_events(
+            events=cohort_events,
+            series_name=series_name,
+            series_slug=series_slug,
+            existing_series=existing_series,
+            dry_run=dry_run,
+        )
+        if not dry_run and report.series_id is not None:
+            if signup is None:
+                CohortSignupEvents.objects.create(cohort=cohort, event_series_id=report.series_id)
+            elif signup.event_series_id is None:
+                CohortSignupEvents.objects.filter(pk=signup.pk, event_series__isnull=True).update(
+                    event_series_id=report.series_id
+                )
+    return report
 
 
 class Command(BaseCommand):
@@ -310,8 +388,18 @@ class Command(BaseCommand):
         del args
         dry_run = bool(options["dry_run"])
         cohort_ref = str(options["cohort"] or "").strip()
-        totals = backfill_course_event_series(dry_run=dry_run, cohort_ref=cohort_ref)
+        incomplete: list[dict[str, object]] = []
+        totals = backfill_course_event_series(
+            dry_run=dry_run, cohort_ref=cohort_ref, incomplete_out=incomplete
+        )
         prefix = "[dry-run] " if dry_run else ""
+        # Identifiers only: an operator completes or archives these first.
+        for row in incomplete:
+            self.stdout.write(
+                f"{prefix}incomplete cohort={row['cohort']} event_pk={row['event_pk']} "
+                f"public_id={row['public_id']} status={row['status']} "
+                f"missing={','.join(str(g) for g in row['gaps'])}"  # type: ignore[attr-defined]
+            )
         self.stdout.write(
             f"{prefix}cohorts={totals['cohorts_processed']} "
             f"series_created={totals['series_created']} "
@@ -319,5 +407,9 @@ class Command(BaseCommand):
             f"unchanged={totals['events_unchanged']} "
             f"discovered_from_content={totals['discovered_from_content']} "
             f"ambiguous={totals['events_ambiguous']} "
-            f"skipped_unrelated={totals['events_skipped_unrelated']}"
+            f"skipped_unrelated={totals['events_skipped_unrelated']} "
+            f"incomplete_skipped={totals['events_incomplete_skipped']} "
+            f"cohorts_failed={totals['cohorts_failed']}"
         )
+        if totals["cohorts_failed"]:
+            raise CommandError(f"{totals['cohorts_failed']} cohort(s) failed to commit")

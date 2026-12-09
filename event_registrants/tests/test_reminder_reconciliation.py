@@ -81,3 +81,26 @@ class ReconcileUsesSharedAtomicPolicyTests(TestCase):
             self.assertEqual(atomic.call_count, 1)
             plan_due_reminders(now=timezone.now())
             self.assertGreaterEqual(atomic.call_count, 2)
+
+
+class AttendeeReminderScheduleIsActiveInProductionTests(TestCase):
+    """Production fires only the worker allowlist (core.worker_schedules)."""
+
+    def test_the_attendee_planner_is_registered_and_allowlisted(self):
+        from community_base.jobs.registry import registered_schedules
+
+        from core.tests import test_bootstrap_context
+
+        name = "event_registrants.plan_reminders.every_5_minutes"
+        definition = next(d for d in registered_schedules() if d.name == name)
+        self.assertEqual(definition.handler, "event_registrants.plan_reminders")
+        result = test_bootstrap_context.BootstrapParserTests().import_deployed_settings(
+            "production",
+            command=(
+                "from website.settings import worker; "
+                f"assert {name!r} in worker.WORKER_LOCAL_SCHEDULES; "
+                "assert 'event_registrants.plan_host_reminders.every_minute' "
+                "in worker.WORKER_LOCAL_SCHEDULES"
+            ),
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)

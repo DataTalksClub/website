@@ -30,7 +30,11 @@ WORKER_LOCAL_SCHEDULES = tuple(
             "courses.registration-digest,"
             "courses.genmedia-nightly-approval,"
             "slack_access.rate-limit-purge,"
-            "event_registrants.plan_host_reminders.every_minute"
+            "event_registrants.plan_host_reminders.every_minute,"
+            # Attendee reminders through the shared community-base planner
+            # (intake 5e92fca7); host and attendee rows dedupe per seat,
+            # version and interval, so a reminder is sent once.
+            "event_registrants.plan_reminders.every_5_minutes"
         ),
     ).split(",")
     if name.strip()

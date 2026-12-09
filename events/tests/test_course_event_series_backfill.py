@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import importlib
+import unittest
 import uuid
 from datetime import timedelta
 from io import StringIO
 
-from community_base.events.models import Event, EventRegistration, EventSeries
+from community_base.events.models import Event, EventHost, EventRegistration, EventSeries, Host
 from django.core.management import call_command
+from django.db import connection
 from django.test import TestCase
 from django.utils import timezone
 
@@ -15,6 +18,28 @@ from courses.management.commands.backfill_course_event_series import (
 from courses.models import Cohort, Course
 from event_registrants.models import CohortSignupEvents
 from events.cohorts import set_event_cohort
+from events.identity import encode_event_tags
+from events.publication import completeness_gaps
+
+TRIGGERS = importlib.import_module("event_registrants.migrations.0016_event_art_satisfies_picture")
+
+
+def _complete_event(**fields):
+    """An event with a type, a speaker and a description (the completeness rule)."""
+
+    fields.setdefault("description", "What the event is about.")
+    fields.setdefault("tags", encode_event_tags(event_type="webinar", season=None, episode=None))
+    event = Event.objects.create(**fields)
+    host = Host.objects.create(name="Jane Doe", slug=f"speaker-{event.public_id}-{event.pk}")
+    EventHost.objects.create(event=event, host=host, role="speaker")
+    assert completeness_gaps(event) == (), completeness_gaps(event)
+    return event
+
+
+def _incomplete_legacy_event(**fields):
+    """A legacy row written before the rule: no type, no speaker, no description."""
+
+    return Event.objects.create(**fields)
 
 
 class CourseEventSeriesBackfillTests(TestCase):
@@ -30,7 +55,7 @@ class CourseEventSeriesBackfillTests(TestCase):
             slug="production-ai-agents-generative-media-2026",
             title="2026",
         )
-        self.mediagen_qa = Event.objects.create(
+        self.mediagen_qa = _complete_event(
             content_id=uuid.uuid4(),
             public_id=547,
             slug="mediagen-qa",
@@ -41,7 +66,7 @@ class CourseEventSeriesBackfillTests(TestCase):
         self.unrelated_series = EventSeries.objects.create(
             name="Unrelated Series", slug="unrelated-series", cadence="none"
         )
-        self.unrelated_event = Event.objects.create(
+        self.unrelated_event = _complete_event(
             content_id=uuid.uuid4(),
             public_id=548,
             slug="unrelated-event",
@@ -85,7 +110,7 @@ class CourseEventSeriesBackfillTests(TestCase):
         )
 
         # Ongoing association via set_event_cohort attaches new cohort event to the series.
-        new_event = Event.objects.create(
+        new_event = _complete_event(
             content_id=uuid.uuid4(),
             public_id=549,
             slug="mediagen-followup",
@@ -120,7 +145,7 @@ class CourseEventSeriesBackfillTests(TestCase):
         mde_series = EventSeries.objects.create(
             name="Modern Data Engineering", slug="modern-data-engineering", cadence="weekly"
         )
-        mde_event = Event.objects.create(
+        mde_event = _complete_event(
             content_id=uuid.uuid4(),
             public_id=499,
             slug="modern-data-engineering-live",
@@ -131,7 +156,7 @@ class CourseEventSeriesBackfillTests(TestCase):
         )
 
         # Events without EventCohort rows (mirroring live seed examples)
-        ev_465 = Event.objects.create(
+        ev_465 = _complete_event(
             content_id=uuid.uuid4(),
             public_id=465,
             slug="mediagen-pre-course-qa",
@@ -139,7 +164,7 @@ class CourseEventSeriesBackfillTests(TestCase):
             start_datetime=now + timedelta(days=1),
             status="upcoming",
         )
-        ev_452 = Event.objects.create(
+        ev_452 = _complete_event(
             content_id=uuid.uuid4(),
             public_id=452,
             slug="production-ai-agents-launch",
@@ -147,7 +172,7 @@ class CourseEventSeriesBackfillTests(TestCase):
             start_datetime=now + timedelta(days=2),
             status="upcoming",
         )
-        ev_463 = Event.objects.create(
+        ev_463 = _complete_event(
             content_id=uuid.uuid4(),
             public_id=463,
             slug="preparatory-workshop",
@@ -156,7 +181,7 @@ class CourseEventSeriesBackfillTests(TestCase):
             start_datetime=now + timedelta(days=3),
             status="upcoming",
         )
-        ev_473 = Event.objects.create(
+        ev_473 = _complete_event(
             content_id=uuid.uuid4(),
             public_id=473,
             slug="de-zoomcamp-2027-qa-1",
@@ -164,7 +189,7 @@ class CourseEventSeriesBackfillTests(TestCase):
             start_datetime=now + timedelta(days=4),
             status="upcoming",
         )
-        ev_474 = Event.objects.create(
+        ev_474 = _complete_event(
             content_id=uuid.uuid4(),
             public_id=474,
             slug="de-zoomcamp-2027-qa-2",
@@ -172,7 +197,7 @@ class CourseEventSeriesBackfillTests(TestCase):
             start_datetime=now + timedelta(days=5),
             status="upcoming",
         )
-        ev_447 = Event.objects.create(
+        ev_447 = _complete_event(
             content_id=uuid.uuid4(),
             public_id=447,
             slug="ml-zoomcamp-2026-launch",
@@ -211,3 +236,134 @@ class CourseEventSeriesBackfillTests(TestCase):
         # Unrelated Modern Data Engineering series assignment is preserved.
         mde_event.refresh_from_db()
         self.assertEqual(mde_event.event_series_id, mde_series.pk)
+
+
+class IncompleteLegacyEventTests(TestCase):
+    """An incomplete legacy event never reaches the cohort transaction."""
+
+    def setUp(self):
+        now = timezone.now()
+        course = Course.objects.create(
+            slug="production-ai-agents-generative-media",
+            title="Production AI Agents & Generative Media",
+        )
+        self.cohort = Cohort.objects.create(
+            course=course,
+            identifier="2026",
+            slug="production-ai-agents-generative-media-2026",
+            title="2026",
+        )
+        self.complete = _complete_event(
+            content_id=uuid.uuid4(),
+            public_id=467,
+            slug="mediagen-week-1-qa",
+            title="MediaGen Week 1 Q&A",
+            start_datetime=now + timedelta(days=1),
+            status="upcoming",
+        )
+        self.legacy = _incomplete_legacy_event(
+            content_id=uuid.uuid4(),
+            public_id=425,
+            slug="mediagen-legacy-stream",
+            title="MediaGen Legacy Stream",
+            start_datetime=now - timedelta(days=30),
+            status="completed",
+        )
+
+    def test_dry_run_and_apply_set_aside_and_report_the_incomplete_event(self):
+        incomplete: list[dict[str, object]] = []
+        dry = backfill_course_event_series(dry_run=True, incomplete_out=incomplete)
+        self.assertEqual(dry["events_incomplete_skipped"], 1)
+        self.assertEqual(dry["events_linked"], 1)
+        self.assertEqual(
+            incomplete,
+            [
+                {
+                    "cohort": "production-ai-agents-generative-media/2026",
+                    "event_pk": self.legacy.pk,
+                    "public_id": 425,
+                    "status": "completed",
+                    "gaps": ["type", "speakers", "description"],
+                }
+            ],
+        )
+
+        out = StringIO()
+        call_command("backfill_course_event_series", stdout=out)
+        self.assertIn("public_id=425", out.getvalue())
+        self.assertIn("missing=type,speakers,description", out.getvalue())
+        self.assertIn("incomplete_skipped=1 cohorts_failed=0", out.getvalue())
+        self.complete.refresh_from_db()
+        self.legacy.refresh_from_db()
+        self.assertIsNotNone(self.complete.event_series_id)
+        self.assertIsNone(self.legacy.event_series_id)
+
+    def test_retired_and_superseded_rows_are_never_discovered(self):
+        now = timezone.now()
+        archived = _complete_event(
+            content_id=uuid.uuid4(),
+            public_id=476,
+            slug="mediagen-superseded-draft",
+            title="SUPERSEDED by event 475 - MediaGen Q&A duplicate draft, do not publish",
+            start_datetime=now + timedelta(days=4),
+            status="archived",
+        )
+        draft = _complete_event(
+            content_id=uuid.uuid4(),
+            public_id=478,
+            slug="mediagen-superseded-other",
+            title="Superseded MediaGen Q&A",
+            start_datetime=now + timedelta(days=4),
+            status="draft",
+        )
+        totals = backfill_course_event_series()
+        self.assertEqual(totals["events_linked"], 1)
+        for event in (archived, draft):
+            event.refresh_from_db()
+            self.assertIsNone(event.event_series_id)
+
+    def test_replay_after_a_partial_run_links_only_what_is_missing(self):
+        first = backfill_course_event_series()
+        self.assertEqual((first["series_created"], first["events_linked"]), (1, 1))
+        # The operator completes the legacy event; the replay links it alone.
+        host = Host.objects.create(name="Jane Doe", slug="legacy-speaker")
+        EventHost.objects.create(event=self.legacy, host=host, role="speaker")
+        Event.objects.filter(pk=self.legacy.pk).update(
+            description="Recording of the stream.",
+            tags=encode_event_tags(event_type="webinar", season=None, episode=None),
+        )
+        second = backfill_course_event_series()
+        self.assertEqual(second["series_created"], 0)
+        self.assertEqual(second["events_linked"], 1)
+        self.assertEqual(second["events_incomplete_skipped"], 0)
+        self.legacy.refresh_from_db()
+        self.complete.refresh_from_db()
+        self.assertEqual(self.legacy.event_series_id, self.complete.event_series_id)
+
+
+@unittest.skipUnless(connection.vendor == "postgresql", "constraint triggers are PostgreSQL-only")
+class IncompleteLegacyEventPostgresTests(IncompleteLegacyEventTests):
+    """The deployed engine: the completeness triggers accept what the backfill writes.
+
+    Before the fix the cohort transaction updated the incomplete event and
+    PostgreSQL refused the commit ("must have a type, a speaker and a
+    description").  Firing the deferred triggers, as COMMIT would, now passes.
+    """
+
+    def setUp(self):
+        super().setUp()
+        with connection.cursor() as cursor:
+            cursor.execute(TRIGGERS.ENABLE_SQL)
+
+    def _commit_point(self) -> None:
+        with connection.cursor() as cursor:
+            cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
+            cursor.execute("SET CONSTRAINTS ALL DEFERRED")
+
+    def test_the_commit_point_accepts_the_backfill(self):
+        totals = backfill_course_event_series()
+        self._commit_point()
+        self.assertEqual(totals["events_linked"], 1)
+        self.assertEqual(totals["cohorts_failed"], 0)
+        # Leave no incomplete row for teardown's deferred check.
+        Event.objects.filter(pk=self.legacy.pk).delete()
