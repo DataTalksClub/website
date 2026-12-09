@@ -24,6 +24,8 @@ _MAX_HOST_LEN = 128
 # Checked case-insensitively before browser signatures so headless/crawler UAs
 # that embed "Chrome/" or "Safari/" are classified as bots.
 _BOT_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    # This site's own sitemap warm (deploy/sitemap_warm.py, intake a76a3764).
+    (re.compile(r"dtc-edge-warm"), "dtc-edge-warm"),
     (re.compile(r"googlebot|googleother|google-inspectiontool|adsbot-google"), "googlebot"),
     (re.compile(r"bingbot|bingpreview|msnbot"), "bingbot"),
     (re.compile(r"ahrefsbot|ahrefssiteaudit"), "ahrefsbot"),

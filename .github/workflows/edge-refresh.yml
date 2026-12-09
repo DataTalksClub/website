@@ -2,7 +2,7 @@ name: Refresh Website Edge
 
 # Refreshes the datatalks.club CloudFront edge after a production promotion or
 # a content sync changed what public pages render (intakes 62054647, 29d35506).
-# Anonymous public HTML stays at the edge for up to an hour (website/cutover.py:
+# Anonymous public HTML stays at the edge for up to a day (website/cutover.py:
 # short s-maxage plus a long stale-while-revalidate window), so without this a
 # template change or a publish would reach a quiet page only on its second visit.
 #
@@ -11,7 +11,9 @@ name: Refresh Website Edge
 # empties the edge.  A promotion refreshes the HTML document families only when
 # the release changes templates, static asset inputs, the lock, settings or the
 # image build; a content sync refreshes only the URL families its changed files
-# render.  An empty plan creates no invalidation.
+# render.  An empty plan creates no invalidation.  After an invalidation the
+# sitemap warm (sitemap-warm.yml) fetches every sitemap URL again, so the long
+# tail a crawler walks is an edge hit rather than a cold miss (intake a76a3764).
 #
 # Credentials are short-lived GitHub OIDC only: the role named by
 # `vars.WEBSITE_EDGE_PURGE_ROLE_ARN` (aws-infra main/edge-live) may only create
@@ -73,7 +75,9 @@ jobs:
     name: Invalidate CloudFront Edge
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
+    outputs:
+      invalidated: ${{ steps.invalidation.outputs.invalidated }}
     env:
       ROLE_ARN: ${{ vars.WEBSITE_EDGE_PURGE_ROLE_ARN }}
       DISTRIBUTION_ID: ${{ vars.WEBSITE_EDGE_DISTRIBUTION_ID || 'E1VNMGFFIXBOXX' }}
@@ -165,6 +169,7 @@ jobs:
           role-session-name: website-edge-refresh-${{ github.run_id }}
 
       - name: Invalidate the planned edge paths
+        id: invalidation
         if: steps.configured.outputs.enabled == 'true' && steps.plan.outputs.count != '0' && steps.settled.outputs.settled != 'false'
         env:
           PATHS: ${{ steps.plan.outputs.paths }}
@@ -181,7 +186,23 @@ jobs:
           {
             echo "- **Invalidation:** \`$(jq -r .Id <<< "$invalidation")\` ($(jq -r .Status <<< "$invalidation"))"
           } >> "$GITHUB_STEP_SUMMARY"
+          # The warm below must not fetch pages the invalidation then drops.
+          if aws cloudfront wait invalidation-completed \
+            --distribution-id "$DISTRIBUTION_ID" --id "$(jq -r .Id <<< "$invalidation")"; then
+            echo "- **Completed:** $(date -u +%H:%M:%SZ)" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::Invalidation not reported complete in time; warming anyway"
+          fi
+          echo "invalidated=true" >> "$GITHUB_OUTPUT"
 
       - name: Report that nothing needed a refresh
         if: steps.configured.outputs.enabled == 'true' && steps.plan.outputs.count == '0'
         run: echo "- **Invalidation:** none (nothing public changed)" >> "$GITHUB_STEP_SUMMARY"
+
+  warm:
+    name: Warm The Refreshed Edge
+    needs: invalidate
+    if: needs.invalidate.outputs.invalidated == 'true'
+    uses: ./.github/workflows/sitemap-warm.yml
+    with:
+      reason: ${{ inputs.reason }}

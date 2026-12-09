@@ -1,0 +1,66 @@
+name: Warm Website Edge
+
+# Fetches every datatalks.club sitemap URL once, as a clean anonymous reader,
+# so CloudFront (edge location, regional cache, Origin Shield) and the origin
+# page cache hold the whole public surface a crawler walks (intake a76a3764).
+# Public HTML stays at the edge for up to a day (website/cutover.py), so one
+# pass after every edge refresh (edge-refresh.yml calls this workflow) and two
+# scheduled passes a day keep the long tail warm.
+#
+# deploy/sitemap_warm.py paces itself at 3 requests a second -- the edge blocks
+# an IP above ~6 a second -- and then fetches a random sample of the warmed URLs
+# again to report the edge hit ratio.  A newer run cancels an older one.
+
+on:
+  schedule:
+    - cron: "23 5,17 * * *"
+  workflow_dispatch:
+    inputs:
+      verify_sample:
+        description: How many warmed URLs to fetch again for the hit-ratio check
+        required: false
+        default: "250"
+        type: string
+  workflow_call:
+    inputs:
+      reason:
+        description: Why the edge is warmed (shown in the job summary)
+        required: false
+        default: edge refresh
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: website-sitemap-warm
+  cancel-in-progress: true
+
+jobs:
+  warm:
+    name: Warm Edge From The Sitemaps
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      REASON: ${{ inputs.reason || github.event_name }}
+      VERIFY_SAMPLE: ${{ inputs.verify_sample || '250' }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          sparse-checkout: deploy
+          sparse-checkout-cone-mode: true
+
+      - name: Fetch every sitemap URL, then a sample again
+        run: |
+          set -euo pipefail
+          report="$(python3 -m deploy.sitemap_warm --rate 3 --verify-sample "${VERIFY_SAMPLE}" --max-seconds 2400)"
+          jq . <<< "$report"
+          {
+            echo "### Sitemap warm"
+            echo "- **Reason:** \`${REASON}\`"
+            echo "- **URLs fetched:** $(jq -r '"\(.fetched) of \(.urls) in \(.seconds) s; statuses \(.statuses)"' <<< "$report")"
+            echo "- **First pass edge hits:** $(jq -r .first_pass_edge_hits <<< "$report")"
+            echo "- **Second pass:** $(jq -r '"\(.verify_edge_hits) of \(.verify_sample) edge hits (\(.verify_hit_ratio))"' <<< "$report")"
+            echo "- **Stopped:** $(jq -r '.stopped // ""' <<< "$report")"
+          } >> "$GITHUB_STEP_SUMMARY"
