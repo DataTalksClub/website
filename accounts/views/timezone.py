@@ -6,9 +6,8 @@ from django.contrib.auth.decorators import login_required
 from django.http import JsonResponse
 from django.views.decorators.http import require_POST
 
-from course_management.observability import record_event
 from accounts.services.timezones import canonical_timezone_name, get_timezone_label
-
+from course_management.observability import record_event
 
 INVALID_TIMEZONE_ERROR = "Invalid timezone"
 logger = logging.getLogger(__name__)
