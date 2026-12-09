@@ -281,7 +281,8 @@ class PublicNavigationTests(TestCase):
             [
                 {**default_entries()[0], "label": "Gatherings"},
                 {**default_entries()[1], "visible": False},
-                *default_entries()[2:],
+                # Home takes the last default's slot: the menu holds at most 12.
+                *default_entries()[2:-1],
                 {
                     "key": "home",
                     "label": "Home",
@@ -306,7 +307,7 @@ class PublicNavigationTests(TestCase):
             [
                 ("Learn", ["Courses", "Academy", "Resources"]),
                 ("Community", ["Events", "Podcast", "Slack"]),
-                ("Read", ["Blog", "Wiki", "Books", "Docs"]),
+                ("Read", ["Blog", "Wiki", "Books", "Docs", "Newsletter"]),
             ],
         )
         self.assertEqual([group["current"] for group in groups], [False, False, True])
@@ -316,7 +317,8 @@ class PublicNavigationTests(TestCase):
         replace_menu(
             [
                 {**default_entries()[0], "label": "Gatherings"},
-                *default_entries()[1:],
+                # Home takes the last default's slot: the menu holds at most 12.
+                *default_entries()[1:-1],
                 {
                     "key": "home",
                     "label": "Home",

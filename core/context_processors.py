@@ -74,6 +74,7 @@ PRIMARY_NAVIGATION_PREFIXES = (
     ("wiki", ("/wiki",)),
     ("books", ("/books",)),
     ("docs", ("/docs",)),
+    ("newsletter", ("/newsletter",)),
     ("faq", ("/faq",)),
     ("slack", ("/slack",)),
 )

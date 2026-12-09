@@ -61,6 +61,7 @@ NAVIGATION_TARGETS: tuple[tuple[str, str], ...] = (
     ("wiki-home", "Wiki"),
     ("books", "Books"),
     ("docs-home", "Docs"),
+    ("newsletter", "Newsletter"),
     ("faq-home", "FAQ"),
     ("sponsors", "Sponsors"),
     ("slack", "Slack"),
@@ -76,6 +77,7 @@ NAVIGATION_TARGET_CURRENT_KEYS = {
     "wiki-home": "wiki",
     "books": "books",
     "docs-home": "docs",
+    "newsletter": "newsletter",
     "faq-home": "faq",
     "sponsors": "sponsors",
     "slack": "slack",
@@ -89,9 +91,10 @@ DEFAULT_PRIMARY_NAVIGATION: tuple[tuple[str, str, str, int, bool], ...] = (
     ("wiki", "Wiki", "wiki-home", 6, True),
     ("books", "Books", "books", 7, True),
     ("docs", "Docs", "docs-home", 8, True),
-    ("sponsors", "Sponsors", "sponsors", 9, True),
-    ("slack", "Slack", "slack", 10, True),
-    ("resources", "Resources", "resources", 11, True),
+    ("newsletter", "Newsletter", "newsletter", 9, True),
+    ("sponsors", "Sponsors", "sponsors", 10, True),
+    ("slack", "Slack", "slack", 11, True),
+    ("resources", "Resources", "resources", 12, True),
 )
 # Ten same-weight links gave a first-time visitor no idea what mattered, so the
 # masthead groups the stored entries by what they are for.  Membership is keyed
@@ -100,7 +103,7 @@ DEFAULT_PRIMARY_NAVIGATION: tuple[tuple[str, str, str, int, bool], ...] = (
 NAVIGATION_GROUPS: tuple[tuple[str, str, frozenset[str]], ...] = (
     ("learn", "Learn", frozenset({"courses", "academy", "resources", "faq"})),
     ("community", "Community", frozenset({"events", "podcast", "slack"})),
-    ("read", "Read", frozenset({"blog", "wiki", "books", "docs"})),
+    ("read", "Read", frozenset({"blog", "wiki", "books", "docs", "newsletter"})),
 )
 _GROUP_BY_CURRENT_KEY = {
     current_key: key for key, _label, members in NAVIGATION_GROUPS for current_key in members
