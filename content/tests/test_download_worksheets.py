@@ -128,6 +128,18 @@ class DownloadWorksheetParserTests(TestCase):
                 with self.assertRaises(REJECTED):
                     self.parser.discover(checkout, self.source)
 
+    def test_the_eyebrow_is_optional_and_never_drawn(self) -> None:
+        without = {k: v for k, v in _worksheet().items() if k != "eyebrow"}
+        for data, expected in ((without, ""), (_worksheet(), "DataTalks.Club · Synthetic")):
+            tree = {"downloads/tracker.yaml": _yaml(data)}
+            with self.subTest(expected), self.checkout(tree) as checkout:
+                record = self.parser.discover(checkout, self.source)[0].data["record"]
+            self.assertEqual(record["eyebrow"], expected)
+            drawn = _words(download_documents.blocks(record))
+            self.assertNotIn("DataTalks.Club · Synthetic", drawn)
+            self.assertNotIn("DATATALKS.CLUB", drawn)
+            self.assertIn("How to use this tracker", drawn)
+
     def test_malformed_worksheets_are_rejected(self) -> None:
         cases = {
             "unknown field": _yaml(_worksheet(extra="x")),
@@ -211,7 +223,7 @@ class WorksheetPdfRouteTests(TestCase):
             "A synthetic lead.",
             "Step three.",
             "A synthetic closing line.",
-            "Mini task.",
+            "Mini task:",
         ):
             self.assertIn(expected, drawn)
         for number in range(1, 7):

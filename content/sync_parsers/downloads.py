@@ -56,10 +56,12 @@ PUBLIC_PATH = "/resources/{slug}"
 SLUG = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 
 #: The worksheet's plain-text fields and their length caps, in reading order.
-_TEXT_FIELDS = {"eyebrow": 120, "title": 120, "lead": 400, "closing": 400}
+_TEXT_FIELDS = {"title": 120, "lead": 400, "closing": 400}
 _FIELDS = {*_TEXT_FIELDS, "how_to", "modules", "links"}
-#: Fields a worksheet may leave out.
-_OPTIONAL_FIELDS = {"course_slug", "category", "inside", "page_lead"}
+#: Fields a worksheet may leave out.  ``eyebrow`` is accepted for the files that
+#: still carry one, but the worksheet no longer prints it.
+_OPTIONAL_FIELDS = {"course_slug", "category", "inside", "page_lead", "eyebrow"}
+MAX_EYEBROW = 120
 MAX_COURSE_SLUG = 80
 MAX_CATEGORY = 60
 _MODULE_FIELDS = {"title": 80, "focus": 200, "task": 400}
@@ -134,7 +136,18 @@ def worksheet_record(raw: Any, *, slug: str, source_path: str) -> dict[str, Any]
         "category": _category(raw),
         "inside": _inside(raw, source_path),
         "page_lead": _page_lead(raw),
+        "eyebrow": _eyebrow(raw),
     }
+
+
+def _eyebrow(record: dict[str, Any]) -> str:
+    """The optional, unprinted eyebrow: ``""`` when the key is absent."""
+
+    if "eyebrow" not in record:
+        return ""
+    return builder._string(
+        record["eyebrow"], field="download worksheet eyebrow", maximum=MAX_EYEBROW
+    )
 
 
 def _course_slug(record: dict[str, Any], source_path: str) -> str:
