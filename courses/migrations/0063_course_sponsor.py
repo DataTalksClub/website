@@ -8,7 +8,7 @@ class Migration(migrations.Migration):
 
     dependencies = [
         ('core', '0012_indexnow_ping_state'),
-        ('courses', '0059_backfill_email_verification'),
+        ('courses', '0062_courseregistration_rollover'),
     ]
 
     operations = [
