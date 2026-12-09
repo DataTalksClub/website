@@ -7,7 +7,7 @@
 <p>Suspending revokes website Slack access for exactly the previewed members and their pending vouched requests. It does not deactivate Slack accounts; record each confirmed Slack outcome separately.</p>
 {% if status %}
   <p role="status">Recorded Slack state {{ status.slack_state }} for {{ status.slack_user_id }}{% if not status.changed %} (unchanged){% endif %}.</p>
-  <p><a href="{% url 'studio:slack-moderation' %}?slack_user_id={{ status.slack_user_id }}">Back to the branch</a></p>
+  <p><a href="{% url 'studio:slack-moderation' %}?slack_user_id={{ status.slack_user_id }}">Preview this branch again</a></p>
 {% elif suspended %}
   <p role="status">Website access suspended for {{ suspended.affected_count }} members of the branch rooted at {{ suspended.root_slack_user_id }}.</p>
   {% include "slack_access/_branch_members.html" with members=suspended.members %}
