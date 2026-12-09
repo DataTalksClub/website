@@ -94,6 +94,30 @@ class OperatorAlertsTests(TestCase):
             [EmailDelivery.State.SUPPRESSED, EmailDelivery.State.PENDING],
         )
 
+    def test_health_run_resends_a_dead_latest_notice_until_it_is_not_dead(self):
+        from core.operator_alerts import resend_dead_notices
+
+        notify_operator_alert("registration_contacts_failed", {"registration_id": 9}, now=NOW)
+        notify_operator_alert("newsletter_contacts_failed", {"user_id": 3}, now=NOW)
+        self.assertEqual(resend_dead_notices(), 0)
+        self.alerts().filter(context_data__alert_kind="registration_contacts_failed").update(
+            state=EmailDelivery.State.DEAD, reason_code="relay_http_error"
+        )
+        self.assertEqual(resend_dead_notices(), 1)
+        resent = self.alerts().last()
+        self.assertTrue(
+            resent.idempotency_key.startswith("operator-alert:registration_contacts_failed:resend-")
+        )
+        self.assertIn("registration_id: 9", resent.context_data["alert_summary"])
+        self.assertEqual(resent.state, EmailDelivery.State.PENDING)
+        # Pending resend: nothing more to do; a dead resend is retried.
+        self.assertEqual(resend_dead_notices(), 0)
+        EmailDelivery.objects.filter(pk=resent.pk).update(state=EmailDelivery.State.DEAD)
+        self.assertEqual(resend_dead_notices(), 1)
+        self.assertEqual(self.alerts().count(), 4)
+        # Outside the window an old dead notice is left alone.
+        self.assertEqual(resend_dead_notices(now=NOW + timedelta(days=1)), 0)
+
     def test_every_slot_dead_raises_a_fixed_code(self):
         for _ in range(NOTICES_PER_EVENT_HOUR):
             notify_operator_alert("registration_contacts_failed", {"registration_id": 1}, now=NOW)

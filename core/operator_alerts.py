@@ -12,11 +12,13 @@ logged with its id by the caller.  A notice that went dead (for example the
 Relay edge refusing the worker's IP during the very burst being reported) or
 was suppressed (transactional dry run) does not silence the rest of the
 hour: the next occurrence queues a fresh notice, up to
-``NOTICES_PER_EVENT_HOUR``.
+``NOTICES_PER_EVENT_HOUR``, and the 15-minute health job re-queues a dead
+latest notice once the burst is over (``resend_dead_notices``).
 """
 
 import re
 from collections.abc import Mapping
+from datetime import timedelta
 from uuid import UUID
 
 from django.db import IntegrityError, transaction
@@ -44,6 +46,8 @@ IDENTIFIERS = frozenset(
     }
 )
 NOTICES_PER_EVENT_HOUR = 6
+KEY_PREFIX = "operator-alert"
+RESEND_WINDOW = timedelta(hours=2)
 _SAFE_CODE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 
 
@@ -113,25 +117,13 @@ def notify_operator_alert(event: str, identifiers: Mapping, *, now=None) -> None
     )
 
     from community_base.mail.models import EmailDelivery
-    from community_base.mail.service import MailConflict
-    from django.conf import settings
 
-    from accounts.services.newsletter_sync_health import (
-        PURPOSE_OPS_ALERT,
-        OpsAlertRecipientError,
-        ops_recipient,
-    )
-    from course_management.package_mail import mail_idempotency_key, send_package_mail
+    from course_management.package_mail import mail_idempotency_key
 
-    try:
-        recipient = ops_recipient()
-    except OpsAlertRecipientError:
-        raise OperatorAlertError("invalid_recipient") from None
-    sender = (getattr(settings, "OPS_ALERT_RELAY_SENDER_ID", "") or "").strip() or None
     hour = (now or timezone.now()).strftime("%Y%m%d%H")
     for slot in range(1, NOTICES_PER_EVENT_HOUR + 1):
         period = hour if slot == 1 else f"{hour}-{slot}"
-        key = mail_idempotency_key("operator-alert", event, period)
+        key = mail_idempotency_key(KEY_PREFIX, event, period)
         state = (
             EmailDelivery.objects.filter(idempotency_key=key)
             .values_list("state", flat=True)
@@ -142,25 +134,83 @@ def notify_operator_alert(event: str, identifiers: Mapping, *, now=None) -> None
             continue
         if state is not None:
             return
-        try:
-            # Own savepoint: a lost race on the key must not poison a caller's
-            # outer transaction.
-            with transaction.atomic():
-                delivery = send_package_mail(
-                    purpose=PURPOSE_OPS_ALERT,
-                    to=recipient,
-                    context={"alert_kind": event, "alert_summary": summary},
-                    idempotency_key=key,
-                    category="",
-                    user=None,
-                    sender=sender,
-                )
-        except (MailConflict, IntegrityError):
-            # A concurrent failure queued this hour's notice first.
-            return
-        except Exception:
-            raise OperatorAlertError("queue_failed") from None
-        if delivery.state == EmailDelivery.State.SUPPRESSED:
-            raise OperatorAlertError("suppressed")
+        _queue(key, {"alert_kind": event, "alert_summary": summary})
         return
     raise OperatorAlertError("hourly_budget_exhausted")
+
+
+def _queue(key: str, context: dict) -> None:
+    from community_base.mail.models import EmailDelivery
+    from community_base.mail.service import MailConflict
+    from django.conf import settings
+
+    from accounts.services.newsletter_sync_health import (
+        PURPOSE_OPS_ALERT,
+        OpsAlertRecipientError,
+        ops_recipient,
+    )
+    from course_management.package_mail import send_package_mail
+
+    try:
+        recipient = ops_recipient()
+    except OpsAlertRecipientError:
+        raise OperatorAlertError("invalid_recipient") from None
+    sender = (getattr(settings, "OPS_ALERT_RELAY_SENDER_ID", "") or "").strip() or None
+    try:
+        # Own savepoint: a lost race on the key must not poison a caller's
+        # outer transaction.
+        with transaction.atomic():
+            delivery = send_package_mail(
+                purpose=PURPOSE_OPS_ALERT,
+                to=recipient,
+                context=context,
+                idempotency_key=key,
+                category="",
+                user=None,
+                sender=sender,
+            )
+    except (MailConflict, IntegrityError):
+        # A concurrent failure queued this notice first.
+        return
+    except Exception:
+        raise OperatorAlertError("queue_failed") from None
+    if delivery.state == EmailDelivery.State.SUPPRESSED:
+        raise OperatorAlertError("suppressed")
+
+
+def resend_dead_notices(now=None) -> int:
+    """Re-queue each event's latest notice if it went dead; return how many.
+
+    The inline notice is queued the moment a failure happens, which is when the
+    Relay edge may be refusing the worker's IP (9 Dec 2026 06:04Z: all four
+    notices for one burst died with 403).  The 15-minute health job calls this
+    after the burst, so the operator still hears.  Each resend gets its own
+    key, so a resend that dies too is retried on the next run, for
+    ``RESEND_WINDOW`` after the original notice.
+    """
+
+    from community_base.mail.models import EmailDelivery
+
+    from accounts.services.newsletter_sync_health import PURPOSE_OPS_ALERT
+    from course_management.package_mail import mail_idempotency_key
+
+    now = now or timezone.now()
+    latest: dict[str, EmailDelivery] = {}
+    for delivery in EmailDelivery.objects.filter(
+        purpose=PURPOSE_OPS_ALERT,
+        idempotency_key__startswith=f"{KEY_PREFIX}:",
+        created_at__gte=now - RESEND_WINDOW,
+    ).order_by("created_at", "id"):
+        kind = (delivery.context_data or {}).get("alert_kind")
+        if kind in EVENTS:
+            latest[kind] = delivery
+    resent = 0
+    for event, delivery in sorted(latest.items()):
+        if delivery.state != EmailDelivery.State.DEAD:
+            continue
+        _queue(
+            mail_idempotency_key(KEY_PREFIX, event, f"resend-{delivery.pk}"),
+            dict(delivery.context_data),
+        )
+        resent += 1
+    return resent

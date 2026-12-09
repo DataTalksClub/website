@@ -370,6 +370,22 @@ class NewsletterReconcileTests(RegistrantMailTestCase):
         health.check_and_alert()
         self.assertEqual(self.alerts().count(), 1)
 
+    def test_health_run_survives_a_failing_operator_alert_resend(self):
+        from unittest.mock import patch as _patch
+
+        from accounts.newsletter_jobs import dispatch_newsletter_sync_health
+
+        with (
+            _patch("core.operator_alerts.resend_dead_notices", side_effect=RuntimeError("x")),
+            _patch.object(health, "check_and_alert") as newsletter,
+            _patch.object(health, "check_and_alert_transactional") as transactional,
+            self.assertLogs("accounts.newsletter_jobs", level="ERROR") as logs,
+        ):
+            dispatch_newsletter_sync_health(None, {})  # type: ignore[arg-type]
+        newsletter.assert_called_once()
+        transactional.assert_called_once()
+        self.assertIn("operator_alert_resend_failed", logs.output[0])
+
     def test_changed_counts_in_the_same_period_do_not_crash_the_health_run(self):
         # Production 7-9 Dec 2026 (intake a7543ac4): the daily gap count
         # changed between runs, the period key collided with a new context,

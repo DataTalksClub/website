@@ -1,5 +1,6 @@
 """Leased, retryable Relay pushes of a member's newsletter decisions."""
 
+import logging
 from datetime import timedelta
 
 from community_base.jobs import dispatch_after_commit, schedule
@@ -16,6 +17,7 @@ from accounts.services.newsletter_relay import (
 )
 from accounts.services.newsletter_sync_health import HEALTH_HANDLER, RECONCILE_HANDLER
 
+logger = logging.getLogger(__name__)
 MAX_PARTS = 80
 CONTINUE_DELAY = timedelta(seconds=30)
 HALT_DELAY = timedelta(minutes=15)
@@ -87,7 +89,16 @@ def dispatch_newsletter_sync_health(context: JobContext, payload: JobPayload) ->
         check_and_alert,
         check_and_alert_transactional,
     )
+    from core.operator_alerts import resend_dead_notices, safe_error_fields
 
+    try:
+        resent = resend_dead_notices()
+    except Exception as error:
+        # Never let the resend stop the two health checks below.
+        logger.error("operator_alert_resend_failed", extra=safe_error_fields(error))
+    else:
+        if resent:
+            logger.info("operator_alert_resent", extra={"notices": resent})
     check_and_alert()
     check_and_alert_transactional()
 
