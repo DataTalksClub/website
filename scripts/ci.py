@@ -97,6 +97,13 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/catalog_capabilities.py",
     "courses/services/course_catalog_admin.py",
     "courses/tests/test_course_catalog_admin.py",
+    # `dtc courses sponsors`: a course family's directory sponsors (2026-12-09).
+    "courses/models/course_sponsor.py",
+    "courses/services/course_sponsors_admin.py",
+    "courses/sponsor_capabilities.py",
+    "courses/tests/test_course_family_sponsors.py",
+    "management_api/course_sponsor_views.py",
+    "studio/course_sponsor_views.py",
     "courses/registration_jobs.py",
     # Course signups join the cohort kickoff/series events (intake 19573163).
     "studio_courses/views/signup_events.py",

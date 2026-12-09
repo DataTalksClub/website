@@ -16,11 +16,11 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from core.models import Sponsor
-from courses.models import Course, CourseSponsor, RegistrationCampaign
 from accounts.development_owner import bootstrap_development_owner
 from accounts.studio_roles import MANAGE_API_CREDENTIALS
 from core.bootstrap import RuntimeEnvironment
+from core.models import Sponsor
+from courses.models import Course, CourseSponsor, RegistrationCampaign
 from management_auth.models import APIPrincipal
 from management_auth.services import issue_credential_once
 from test_support.course_catalog import make_cohort
@@ -110,7 +110,7 @@ class CourseSponsorsApiTests(TestCase):
             actor_permission=MANAGE_API_CREDENTIALS,
             created_by=human.user,
         )
-        self.auth = {"HTTP_AUTHORIZATION": f"Bearer {issued.response['token']}"}
+        self.bearer = f"Bearer {issued.response['token']}"
         Sponsor.objects.create(
             key="nebius",
             name="Nebius",
@@ -126,7 +126,7 @@ class CourseSponsorsApiTests(TestCase):
             data=json.dumps({"sponsors": sponsors}),
             content_type="application/json",
             HTTP_IDEMPOTENCY_KEY=str(uuid.uuid4()),
-            **self.auth,
+            HTTP_AUTHORIZATION=self.bearer,
         )
 
     def test_set_puts_nebius_on_production_ai_and_replays_cleanly(self):
@@ -146,7 +146,7 @@ class CourseSponsorsApiTests(TestCase):
         again = self._set([{"sponsor": "nebius", "note": GPU_NOTE}])
         self.assertFalse(again.json()["changed"])
 
-        read = self.client.get(self.url, **self.auth)
+        read = self.client.get(self.url, HTTP_AUTHORIZATION=self.bearer)
         self.assertEqual(read.status_code, 200)
         self.assertEqual([item["sponsor"] for item in read.json()["sponsors"]], ["nebius"])
 
@@ -164,7 +164,9 @@ class CourseSponsorsApiTests(TestCase):
         self.assertEqual(unknown.status_code, 404)
         self.assertFalse(CourseSponsor.objects.exists())
 
-        missing = self.client.get("/api/v1/admin/courses/no-such-course/sponsors", **self.auth)
+        missing = self.client.get(
+            "/api/v1/admin/courses/no-such-course/sponsors", HTTP_AUTHORIZATION=self.bearer
+        )
         self.assertEqual(missing.status_code, 404)
 
     def test_a_token_without_the_scope_is_refused(self):
