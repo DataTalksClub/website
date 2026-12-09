@@ -93,3 +93,17 @@ class HomeworkDeadlinePassedNoticeTests(HomeworkSubmissionValidationBase):
 
     def credentials(self):
         return dict(username="test@test.com", password="12345")
+
+    def test_anonymous_login_link_returns_to_the_homework(self):
+        from urllib.parse import quote
+
+        from django.urls import reverse
+
+        self.pass_deadline()
+        page_path = f"{self.homework_url()}?homework_view=classic"
+
+        response = self.client.get(page_path)
+
+        self.assertContains(
+            response, f'href="{reverse("login")}?next={quote(page_path, safe="/")}"'
+        )

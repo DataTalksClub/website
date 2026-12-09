@@ -48,12 +48,24 @@
   {% breadcrumbs "Courses" course_list_url course_family.title course_family_url course.identifier cohort_url project.title project_url %}
 {% endblock %}
 
+{% block meta_robots %}
+  {% if not project_criteria %}
+    <meta name="robots" content="noindex">
+  {% endif %}
+{% endblock %}
+
 {% block page_head %}
   <div class="project-head">
     <h1>Evaluation criteria</h1>
-    <p class="project-lede">
-      Your peers score each project attempt with these criteria, {{ project_criteria.totals_label }}.
-    </p>
+    {% if project_criteria %}
+      <p class="project-lede">
+        Your peers score each project attempt with these criteria, {{ project_criteria.totals_label }}.
+      </p>
+    {% else %}
+      <p class="project-lede">
+        The evaluation criteria for {{ project.title }} are not published yet.
+      </p>
+    {% endif %}
     {% if open_project %}
       <div class="project-toolbar">
         <a class="cta cta-compact cta-primary interactive-lift" href="{{ open_project_url }}">Submit {{ open_project.title }}</a>
@@ -63,29 +75,33 @@
 {% endblock %}
 
 {% block project_content %}
-  <section class="project-section" aria-labelledby="criteria-heading">
-    <div class="project-section-head">
-      <h2 id="criteria-heading">Criteria</h2>
-    </div>
-    <div class="row-list">
-      {% for criterion in project_criteria.criteria %}
-        <article class="list-row criteria-row" data-criterion="{{ criterion.id }}">
-          <div>
-            <h3>{{ forloop.counter }}. {{ criterion.title }}{% if criterion.type == 'checklist' %} <span class="mono-note">(bonus)</span>{% endif %}</h3>
-            {% if criterion.description %}<p class="field-hint">{{ criterion.description }}</p>{% endif %}
-            <p class="mono-note">{{ criterion.list_intro }}</p>
-            <ul class="criteria-options">
-              {% for option in criterion.options %}
-                <li class="criteria-option">
-                  <span>{{ option.text }}</span>
-                  <span class="mono-note">{{ option.points }} {{ option.points|pluralize:"point,points" }}</span>
-                </li>
-              {% endfor %}
-            </ul>
-          </div>
-          <p class="criteria-max">max {{ criterion.max_points }}</p>
-        </article>
-      {% endfor %}
-    </div>
-  </section>
+  {% if not project_criteria %}
+    {% include "core/_callout.html" with tone="info" title="No criteria yet" message="Course staff publish the rubric before peer review starts. Until then, the project page has the requirements." link_url=project_url link_label="Back to "|add:project.title %}
+  {% else %}
+    <section class="project-section" aria-labelledby="criteria-heading">
+      <div class="project-section-head">
+        <h2 id="criteria-heading">Criteria</h2>
+      </div>
+      <div class="row-list">
+        {% for criterion in project_criteria.criteria %}
+          <article class="list-row criteria-row" data-criterion="{{ criterion.id }}">
+            <div>
+              <h3>{{ forloop.counter }}. {{ criterion.title }}{% if criterion.type == 'checklist' %} <span class="mono-note">(bonus)</span>{% endif %}</h3>
+              {% if criterion.description %}<p class="field-hint">{{ criterion.description }}</p>{% endif %}
+              <p class="mono-note">{{ criterion.list_intro }}</p>
+              <ul class="criteria-options">
+                {% for option in criterion.options %}
+                  <li class="criteria-option">
+                    <span>{{ option.text }}</span>
+                    <span class="mono-note">{{ option.points }} {{ option.points|pluralize:"point,points" }}</span>
+                  </li>
+                {% endfor %}
+              </ul>
+            </div>
+            <p class="criteria-max">max {{ criterion.max_points }}</p>
+          </article>
+        {% endfor %}
+      </div>
+    </section>
+  {% endif %}
 {% endblock %}

@@ -151,7 +151,7 @@
       link per field, right beside the fields it names -- not as a second,
       unlinked surface at the top of the band.
     {% endcomment %}
-    {% url 'login' as login_url %}
+    {% login_next_url as login_url %}
     {% if homework.is_scored %}
       {% if not is_authenticated %}
         {% if question_answers %}

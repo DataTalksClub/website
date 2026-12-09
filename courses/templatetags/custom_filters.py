@@ -1,5 +1,8 @@
+from urllib.parse import quote
+
 from django import template
 from django.template.defaultfilters import stringfilter
+from django.urls import reverse
 from django.utils.html import urlize as urlize_impl
 from django.utils.safestring import mark_safe
 
@@ -20,6 +23,17 @@ def urlize_target_blank(value, limit=30, autoescape=None):
     )
     target_blank_value = urlized_value.replace("<a", '<a target="_blank"')
     return mark_safe(target_blank_value)
+
+
+@register.simple_tag(takes_context=True)
+def login_next_url(context):
+    """The login URL that returns the visitor to the page they are on."""
+
+    login_url = reverse("login")
+    request = context.get("request")
+    if request is None:
+        return login_url
+    return f"{login_url}?next={quote(request.get_full_path(), safe='/')}"
 
 
 @register.filter

@@ -18,6 +18,16 @@
     max-width: 46rem;
   }
 
+  /* The brief is the repository's project document, so its own h2/h3 sit
+     under the page h1; it is followed by the form, never wedged against it. */
+  .project-brief {
+    margin-top: var(--space-5);
+  }
+
+  .project-brief + .submission-target {
+    margin-top: var(--space-6);
+  }
+
   .project-note {
     color: var(--body-text);
     font-size: 0.85rem;
@@ -188,15 +198,9 @@
   <h1 id="submission-heading">{{ project.title }}</h1>
 {% endblock %}
 
-{% block hero_lede %}
-  {% if project.description %}
-    <div class="submission-lede project-description">{{ project.description|urlize_target_blank }}</div>
-  {% endif %}
-{% endblock %}
-
 {% block hero_instructions %}
-  {% if project.instructions_url %}
-    {% include "core/_button.html" with href=project.instructions_url label="Instructions" variant="secondary" compact=True target="_blank" rel="noopener noreferrer" %}
+  {% if project_instructions_url %}
+    {% include "core/_button.html" with href=project_instructions_url label=project_instructions_label variant="secondary" compact=True target="_blank" rel="noopener noreferrer" %}
   {% endif %}
   {% if project_criteria_url %}
     <p><a class="band-link" href="{{ project_criteria_url }}">Evaluation criteria</a></p>
@@ -243,8 +247,15 @@
   {% endif %}
 {% endblock %}
 
-{% block hero_notices %}
+{% block content_notices %}
   {% include "courses/_registration_approval.html" %}
+  {% comment %}
+    State notices sit on the content ground above what they gate (the shell's
+    rule), one per state: open, not open yet, closed.  A signed-out visitor is
+    never offered a login to submit into a form that is closed; the login
+    links carry ?next= so signing in lands back on this project.
+  {% endcomment %}
+  {% login_next_url as login_url %}
   <div class="submission-notices">
     {% for message in messages %}
       {% if 'error' in message.tags or 'warning' in message.tags or 'danger' in message.tags %}
@@ -259,7 +270,17 @@
     {% if has_submission and submission.invalid_repository_flagged %}
       {% include "core/_callout.html" with tone="attention" role="status" title="Repository link flagged" message="This submission's repository link is not a GitHub repository URL. Your submission remains saved. Please wait for course staff to advise you about next steps." %}
     {% endif %}
-    {% if not accepting_submissions %}
+    {% if accepting_submissions %}
+      {% if not is_authenticated %}
+        {% if deadline_passed %}
+          {% include "core/_callout.html" with tone="info" title="Log in to submit this project" message="The deadline has passed, but this form still accepts submissions until course staff close it." button_url=login_url button_label="Log in to submit" button_variant="primary" %}
+        {% else %}
+          {% include "core/_callout.html" with tone="info" title="Log in to submit this project" message="Submissions are saved only for logged-in students." button_url=login_url button_label="Log in to submit" button_variant="primary" %}
+        {% endif %}
+      {% endif %}
+    {% elif submissions_not_open_yet %}
+      {% include "core/_callout.html" with tone="info" title="Submissions are not open yet" message="The submission form opens here before the deadline." %}
+    {% else %}
       {% if has_submission %}
         {% if project.state == 'PR' %}
           {% if course.course %}
@@ -267,25 +288,29 @@
           {% else %}
             {% url 'cohort_projects_eval' course.slug project.slug as project_eval_url %}
           {% endif %}
-          {% include "core/_callout.html" with tone="attention" title="The project is currently in the peer-reviewing phase." message="This form is no longer accepting modifications." link_url=project_eval_url link_label="Evaluate your peers here." %}
-        {% endif %}
-      {% else %}
-        {% if is_authenticated %}
-          {% include "core/_callout.html" with tone="attention" message="You didn't submit this project, and the submission window is closed." %}
+          {% include "core/_callout.html" with tone="attention" title=submissions_closed_title message="The project is in the peer-reviewing phase; your submission can no longer be changed." link_url=project_eval_url link_label="Evaluate your peers here." %}
         {% else %}
-          {% url 'login' as login_url %}
-          {% include "core/_callout.html" with tone="info" link_url=login_url link_label="Log in" after_link=" to see the status of your submission." %}
+          {% include "core/_callout.html" with tone="info" title=submissions_closed_title message="Your submission is shown below and can no longer be changed." %}
         {% endif %}
+      {% elif is_authenticated %}
+        {% include "core/_callout.html" with tone="attention" title=submissions_closed_title message="You didn't submit this project." %}
+      {% elif project.state == 'PR' %}
+        {% include "core/_callout.html" with tone="info" title=submissions_closed_title before_link="Peer review is in progress. " link_url=login_url link_label="Log in" after_link=" to see your submission and the projects you need to evaluate." %}
+      {% else %}
+        {% include "core/_callout.html" with tone="info" title=submissions_closed_title link_url=login_url link_label="Log in" after_link=" to see the status of your submission." %}
       {% endif %}
-    {% endif %}
-    {% if not is_authenticated %}
-      {% url 'login' as login_url %}
-      {% include "core/_callout.html" with tone="info" title="Log in to submit this project" message="You can preview the requirements, but submissions are saved only for logged-in students." button_url=login_url button_label="Log in to submit" button_variant="primary" %}
     {% endif %}
   </div>
 {% endblock %}
 
 {% block submission_content %}
+  {% if project_description_html %}
+    <section class="project-brief" aria-label="Project brief">
+      <div class="prose project-description">
+        {{ project_description_html }}
+      </div>
+    </section>
+  {% endif %}
   {% if not registration_wall_blocked %}
   {% if accepting_submissions or has_submission %}
     <div class="submission-target">

@@ -1,5 +1,5 @@
 {% extends 'projects/_base.html' %}
-{% load breadcrumbs %}
+{% load breadcrumbs custom_filters %}
 {% comment %}
   A learner's own project result, on the design system (issue #179).
 
@@ -110,7 +110,7 @@
 {% block project_content %}
   {% if not is_authenticated %}
     <p class="notice info">
-      Please <a href="{% url 'login' %}">log in</a> to see your project results.
+      Please <a href="{% login_next_url %}">log in</a> to see your project results.
     </p>
   {% elif not submission %}
     <p class="project-empty">

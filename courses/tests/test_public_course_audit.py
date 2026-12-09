@@ -225,7 +225,10 @@ class PublicCourseAuditTests(RegistrationCampaignBase):
         url = self.child_url("cohort_project", project.slug)
         response = self.client.get(url)
         self.assertContains(response, "Application pending review")
-        self.assertNotContains(response, "submission window is closed")
+        self.assertNotContains(response, "Submissions closed on")
+        self.assertNotContains(response, "Submissions are closed")
         project.state = ProjectState.PEER_REVIEWING.value
         project.save()
-        self.assertContains(self.client.get(url), "submission window is closed")
+        self.assertRegex(
+            self.client.get(url).content.decode(), r"Submissions (closed on|are closed)"
+        )
