@@ -34,11 +34,13 @@ jobs:
     permissions:
       contents: read
       packages: write
+      actions: read
     environment: coolify-staging
     outputs:
       image_tag: ${{ steps.identity.outputs.version }}
       image_digest: ${{ steps.build-push.outputs.digest }}
-      dev_status: ${{ steps.dev-rollout.outputs.dev_status }}
+      superseded: ${{ steps.head.outputs.superseded }}
+      dev_status: ${{ steps.head.outputs.superseded == 'true' && 'superseded_on_main' || steps.dev-rollout.outputs.dev_status }}
       dev_total_seconds: ${{ steps.dev-rollout.outputs.total_seconds }}
     steps:
       - name: Record push-to-dev start clock
@@ -48,10 +50,33 @@ jobs:
         with:
           fetch-depth: 30
 
+      # A run that waited behind the staging concurrency group often starts
+      # after newer commits landed. When the head of main has its own deploy
+      # run, this one ends here: no build, no staging deploy, no certification
+      # (18-28 runs an hour on 9 Dec 2026, intake 0f5c8c4d). The head's run
+      # builds, deploys and certifies the newer release.
+      - name: Skip a commit that is no longer the head of main
+        id: head
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          verdict="$(python3 -m deploy.coolify_promote superseded-check \
+            --sha "$GITHUB_SHA" --repository "$GITHUB_REPOSITORY")"
+          echo "$verdict"
+          superseded="$(jq -r '.superseded' <<< "$verdict")"
+          echo "superseded=${superseded}" >> "$GITHUB_OUTPUT"
+          if [[ "$superseded" == "true" ]]; then
+            echo "::notice::${GITHUB_SHA} is no longer the head of main; skipping build and staging deploy."
+            echo "Superseded by $(jq -r '.main_head' <<< "$verdict"); nothing built or deployed." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Check community-base dependency source
+        if: steps.head.outputs.superseded != 'true'
         run: python3 scripts/check_community_base_source.py
 
       - name: Construct release identity (exact dated tag format)
+        if: steps.head.outputs.superseded != 'true'
         id: identity
         run: |
           set -euo pipefail
@@ -59,6 +84,7 @@ jobs:
           echo "version=${version}" >> "$GITHUB_OUTPUT"
 
       - name: Log in to GHCR
+        if: steps.head.outputs.superseded != 'true'
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: printf '%s\n' "$GHCR_TOKEN" | docker login "$REGISTRY" -u "$GITHUB_ACTOR" --password-stdin
@@ -70,6 +96,7 @@ jobs:
       # this runner and the release live in production. Never fails the deploy:
       # with no source the image simply carries nothing.
       - name: Carry earlier releases' hashed static files
+        if: steps.head.outputs.superseded != 'true'
         env:
           IMAGE_REF: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
         run: |
@@ -99,6 +126,7 @@ jobs:
             || echo "::warning::static archive collection failed; this image carries no earlier static files"
 
       - name: Build once with local layer cache and push immutable GHCR digest
+        if: steps.head.outputs.superseded != 'true'
         id: build-push
         env:
           IMAGE_REF: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
@@ -124,12 +152,14 @@ jobs:
           echo "Built & pushed ${IMAGE_REF}:${VERSION} (${digest}) in $((t1 - t0))s"
 
       - name: Check the Coolify API token
+        if: steps.head.outputs.superseded != 'true'
         env:
           COOLIFY_URL: ${{ secrets.COOLIFY_URL }}
           COOLIFY_TOKEN: ${{ secrets.COOLIFY_TOKEN }}
         run: python3 -m deploy.coolify_token check
 
       - name: Point staging at the pushed release
+        if: steps.head.outputs.superseded != 'true'
         id: dev-rollout
         env:
           COOLIFY_URL: ${{ secrets.COOLIFY_URL }}
@@ -331,9 +361,14 @@ jobs:
         with:
           fetch-depth: 30
 
+      - name: Report a superseded commit (newer head of main certifies instead)
+        if: needs.deploy.outputs.superseded == 'true'
+        run: echo "::notice::${GITHUB_SHA} was superseded on main before it built; nothing to certify."
+
       - name: Reconcile dev back to newest green if a parallel core gate failed
         if: >-
           needs.deploy.result == 'success' &&
+          needs.deploy.outputs.superseded != 'true' &&
           (needs.test.result != 'success' ||
            needs.core-django.result != 'success' ||
            needs.core-postgres.result != 'success' ||
@@ -363,6 +398,7 @@ jobs:
           exit 1
 
       - name: Require image booted on dev unless superseded by a newer main commit
+        if: needs.deploy.outputs.superseded != 'true'
         env:
           DEV_STATUS: ${{ needs.deploy.outputs.dev_status }}
         run: |
@@ -372,6 +408,7 @@ jobs:
           fi
 
       - name: Write certified green release record
+        if: needs.deploy.outputs.superseded != 'true'
         env:
           IMAGE_TAG: ${{ needs.deploy.outputs.image_tag }}
           IMAGE_DIGEST: ${{ needs.deploy.outputs.image_digest }}
@@ -384,6 +421,7 @@ jobs:
             --output .tmp/certified/certified-release.json
 
       - name: Upload certified release artifact
+        if: needs.deploy.outputs.superseded != 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: certified-release

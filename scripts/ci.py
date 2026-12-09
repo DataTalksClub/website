@@ -74,6 +74,8 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "management_api/instructor_views.py",
     "studio/instructor_views.py",
     # Opted in after landing unlisted on main (red-main fix, intake 64022d5c).
+    "courses/services/project_titles.py",
+    "courses/tests/test_project_titles.py",
     "courses/course_state.py",
     "courses/templatetags/course_dates.py",
     "courses/tests/test_course_states.py",
@@ -84,9 +86,30 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/tests/test_homework_free_form_expected_answer.py",
     "courses/tests/test_module_numbering_and_lesson_meta.py",
     "courses/tests/test_self_paced_rollover.py",
+    # `dtc courses self-paced show|open` (2026-12-09).
+    "courses/self_paced_capabilities.py",
+    "courses/services/self_paced_admin.py",
+    "courses/tests/test_self_paced_admin.py",
+    "management_api/self_paced_views.py",
+    "studio/self_paced_views.py",
     "courses/views/self_paced.py",
     "courses/leaderboard_ranking.py",
     "courses/tests/test_leaderboard_ranks_and_stats_summary.py",
+    # Homework embedded in course content (Course.embedded_homework).
+    "courses/services/module_homework.py",
+    "courses/views/module_homework.py",
+    "courses/tests/test_module_homework.py",
+    # Course family catalogue fields and cohort project links through the dtc CLI.
+    "courses/catalog_capabilities.py",
+    "courses/services/course_catalog_admin.py",
+    "courses/tests/test_course_catalog_admin.py",
+    # `dtc courses sponsors`: a course family's directory sponsors (2026-12-09).
+    "courses/models/course_sponsor.py",
+    "courses/services/course_sponsors_admin.py",
+    "courses/sponsor_capabilities.py",
+    "courses/tests/test_course_family_sponsors.py",
+    "management_api/course_sponsor_views.py",
+    "studio/course_sponsor_views.py",
     "courses/registration_jobs.py",
     # Course signups join the cohort kickoff/series events (intake 19573163).
     "studio_courses/views/signup_events.py",
@@ -488,7 +511,6 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/services/email_verification.py",
     "courses/tests/test_registration_email_identity.py",
     "courses/middleware.py",
-    "courses/services/cohort_url_policy.py",
     "courses/tests/test_cohort_path_only.py",
     # Transactional mail health, homework answer batching, Tailwind & illustration builders.
     "accounts/tests/test_transactional_mail_health.py",
@@ -502,6 +524,11 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/tests/test_leaderboard_page_cache.py",
     "courses/services/project_description.py",
     "courses/tests/test_project_page_states.py",
+    # Operator cohort package-mail preview and explicit test-send (intake 07d53653).
+    "course_management/package_mail_preview.py",
+    "api/views/course_package_mail.py",
+    "api/openapi/package_mail.py",
+    "api/tests/test_course_package_mail.py",
 )
 PRODUCTION_IMPORT_PYTHON: Final = (
     "scripts/prod",
@@ -573,6 +600,7 @@ PRODUCTION_IMPORT_PYTHON: Final = (
 )
 TYPECHECK_PATHS: Final = (
     "slack_access",
+    "partners",
     "manage.py",
     "website",
     "core",

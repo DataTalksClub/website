@@ -153,6 +153,7 @@ def _record(event: Event, *, registration_count: int = 0) -> dict[str, Any]:
             {
                 "key": link.host.external_ref,
                 "name": link.host.name,
+                "host_id": link.host_id,
                 "public_path": host_profile_url(link.host),
             }
             for link in event.event_host_links.all()
@@ -168,6 +169,27 @@ def _record(event: Event, *, registration_count: int = 0) -> dict[str, Any]:
         # ``content.EventSource`` row.
         "provenance": _provenance(event),
     }
+
+
+def speaker_titles_by_id(host_ids: Iterable[int]) -> dict[int, str]:
+    # Read titles separately from the cached public event records. A title-only
+    # write leaves the updated_at stamp used by that cache unchanged.
+    return dict(Host.objects.filter(pk__in=host_ids).values_list("pk", "title"))
+
+
+def speaker_titles_by_short(shorts: Iterable[str]) -> dict[str, str]:
+    keys = {short for short in shorts if short}
+    hosts = Host.objects.filter(Q(external_ref__in=keys) | Q(slug__in=keys)).values_list(
+        "external_ref", "slug", "title"
+    )
+    external_titles: dict[str, str] = {}
+    slug_titles: dict[str, str] = {}
+    for external_ref, slug, title in hosts:
+        if external_ref in keys:
+            external_titles.setdefault(external_ref, title)
+        if slug in keys:
+            slug_titles[slug] = title
+    return slug_titles | external_titles
 
 
 def _is_registration_provider(url: object) -> bool:

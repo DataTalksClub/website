@@ -2,27 +2,36 @@
 
 import hashlib
 import secrets
-from datetime import timedelta
+from datetime import UTC
 from urllib.parse import urlsplit
 
 from allauth.account.models import EmailAddress
+from community_base.config.crypto import decrypt, encrypt
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import ImproperlyConfigured, PermissionDenied
 from django.db import transaction
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Exists, OuterRef
+from django.urls import reverse
 from django.utils import timezone
 
 from accounts.identity_resolution import identity_state_eligible
 from accounts.identity_values import normalize_account_email
 from accounts.services.email_verification import is_account_email_verified
 from accounts.studio_authorization import has_explicit_permission
-from courses.models import CourseRegistration, Enrollment
-from courses.services.email_verification import normalized
 from management_auth.models import APIPrincipal
 from management_auth.services import principal_has_permission
 
-from .models import Application, Decision, JoinObservation, Membership, MonitorState
+from . import graph
+from .models import (
+    Application,
+    Decision,
+    InviteDestination,
+    JoinObservation,
+    Membership,
+    MonitorState,
+    RosterMember,
+)
 
 
 # One lock serializes approval/sponsorship/ban/redemption decisions across web workers.
@@ -89,8 +98,13 @@ def _unbanned(user):
         raise PermissionDenied("Slack access has been revoked.")
 
 
-def reviewer(user, *, ban=False):
-    permission = "slack_access.ban_members" if ban else "slack_access.review_applications"
+DESTINATION_PERMISSION = "slack_access.manage_invite_destination"
+
+
+def reviewer(user, *, ban=False, permission=None):
+    permission = permission or (
+        "slack_access.ban_members" if ban else "slack_access.review_applications"
+    )
     if isinstance(user, APIPrincipal):
         if (
             not user.is_active
@@ -115,61 +129,54 @@ def _actor_user(actor):
     return actor.user if isinstance(actor, APIPrincipal) else actor
 
 
+def _suspended_in_slack(member_id):
+    return RosterMember.objects.filter(
+        membership_id=member_id, slack_state=RosterMember.SlackState.DEACTIVATED
+    ).exists()
+
+
 def active_member(user):
     _verified_unbanned(user)
-    member = Membership.objects.filter(user=user, banned_at__isnull=True, present=True).first()
+    # One query: a member whose Slack account is recorded as deactivated cannot vouch.
+    member = (
+        Membership.objects.filter(user=user, banned_at__isnull=True, present=True)
+        .exclude(roster_account__slack_state=RosterMember.SlackState.DEACTIVATED)
+        .first()
+    )
     if member is None:
         raise PermissionDenied("Verified Slack membership is required.")
     return member
 
 
-def _approve(application, source, actor=None, *, unbanned_checked=False):
-    if not unbanned_checked:
-        _unbanned(application.user)
+def _approve(application, actor):
+    _unbanned(application.user)
     if application.state != Application.State.PENDING:
         raise PermissionDenied("This application is no longer pending.")
     if application.sponsor_id and (
-        application.sponsor.banned_at or not application.sponsor.present
+        application.sponsor.banned_at
+        or not application.sponsor.present
+        or _suspended_in_slack(application.sponsor_id)
     ):
         raise PermissionDenied("Sponsor access has been revoked.")
     application.state = Application.State.APPROVED
-    application.approval_source = source
+    application.approval_source = "staff"
     application.approved_by = _actor_user(actor)
     application.approved_at = timezone.now()
     application.save()
     Decision.objects.create(
-        application=application, actor=_actor_user(actor), action=f"approve_{source}"
+        application=application, actor=_actor_user(actor), action="approve_staff"
     )
     return application
 
 
-def _course_eligible(user):
-    """Check current course records for an applicant whose account passed verification."""
-    enrollments = Enrollment.objects.filter(student=user).values("pk")
-    # Imports can leave a registration unattached. Its confirmed address must
-    # match the account, and a row attached to another user cannot be claimed.
-    registrations = (
-        CourseRegistration.objects.filter(
-            email_normalized=normalized(user.email),
-            email_confirmed=True,
-        )
-        .filter(Q(user=user) | Q(user__isnull=True))
-        .filter(
-            Q(status=CourseRegistration.Status.APPROVED)
-            # Open offers can have imported rows with the default pending status.
-            | Q(
-                Q(course__isnull=True) | Q(course__requires_registration_approval=False),
-                status=CourseRegistration.Status.PENDING,
-                campaign__requires_approval=False,
-            )
-        )
-        .values("pk")
-    )
-    return enrollments.union(registrations, all=True).exists()
-
-
 @transaction.atomic
 def apply(user, *, who, work, what, sponsor=None):
+    """Create or resume the account's one application; it always starts pending.
+
+    Nothing here approves: course enrollment, registrations, events, downloads,
+    newsletter signup and partner codes all leave the request on the staff path.
+    """
+
     _lock()
     _verified_unbanned(user)
     if any(not isinstance(v, str) or not v.strip() for v in (who, work, what)):
@@ -178,7 +185,12 @@ def apply(user, *, who, work, what, sponsor=None):
         raise ValueError("Questionnaire answer too long.")
     if sponsor is not None:
         sponsor = Membership.objects.select_for_update().get(pk=sponsor.pk)
-        if sponsor.banned_at or not sponsor.present or sponsor.user_id == user.pk:
+        if (
+            sponsor.banned_at
+            or not sponsor.present
+            or sponsor.user_id == user.pk
+            or _suspended_in_slack(sponsor.pk)
+        ):
             raise PermissionDenied("Invalid sponsor.")
     # Every Application is created here, under the graph lock, so a plain
     # read-then-insert cannot race and needs no savepoint pair.
@@ -192,20 +204,6 @@ def apply(user, *, who, work, what, sponsor=None):
             sponsor=sponsor,
         )
         Decision.objects.create(application=application, actor=user, action="apply")
-    if application.state == Application.State.PENDING and _course_eligible(user):
-        # ``user`` is this application's user and passed _unbanned above, under the lock.
-        return _approve(application, "course", unbanned_checked=True)
-    return application
-
-
-@transaction.atomic
-def refresh_course_approval(user):
-    """Reconcile a pending request with current course participation."""
-    _lock()
-    _verified_unbanned(user)
-    application = Application.objects.select_for_update().filter(user=user).first()
-    if application and application.state == Application.State.PENDING and _course_eligible(user):
-        return _approve(application, "course", unbanned_checked=True)
     return application
 
 
@@ -228,6 +226,12 @@ def vouch(user, key):
 
 @transaction.atomic
 def review(user, application_id, *, approve):
+    """Staff decision. Approval mints the DTC invite and emails it once.
+
+    The application leaves ``pending`` exactly once, so a replayed or repeated
+    approval is refused before a second invite or email can be produced.
+    """
+
     _lock()
     reviewer(user)
     application = (
@@ -237,7 +241,9 @@ def review(user, application_id, *, approve):
     if approve:
         if not application.sponsor_id:
             raise PermissionDenied("A member invitation or vouch is required.")
-        return _approve(application, "staff", user)
+        _approve(application, user)
+        _email_invite(application, _mint(application))
+        return application
     if application.state != Application.State.PENDING:
         raise PermissionDenied("This application is no longer pending.")
     application.state = Application.State.REJECTED
@@ -247,71 +253,97 @@ def review(user, application_id, *, approve):
     return application
 
 
-def issue_link(user):
-    return issue_link_with_application(user)[0]
+# --- The site-owned DTC invite -------------------------------------------------
+#
+# One account-bound, single-use invite per approval, valid for
+# ``DTC_INVITE_LIFETIME`` (24 hours) from issue. The same invite is reachable
+# from the emailed link (which carries the opaque token) and from the signed-in
+# request page (which needs no token: the session is the binding). Only the
+# SHA-256 digest is stored. This is unrelated to the upstream Slack destination,
+# whose lifecycle is managed in Slack and whose value lives in ``InviteDestination``.
+
+
+def _digest(token):
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _mint(application):
+    token = secrets.token_urlsafe(32)
+    application.redirect_digest = _digest(token)
+    application.redirect_issued_at = timezone.now()
+    application.save(update_fields=["redirect_digest", "redirect_issued_at"])
+    return token
+
+
+def _email_invite(application, token):
+    """Record the one approval email; the raw token exists only in this message."""
+
+    from course_management.package_mail import (
+        PURPOSE_SLACK_ACCESS,
+        mail_idempotency_key,
+        send_package_mail,
+    )
+
+    site = str(settings.COMMUNITY_BASE["SITE_URL"]).rstrip("/")
+    expires_at = application.invite_expires_at.astimezone(UTC)
+    send_package_mail(
+        purpose=PURPOSE_SLACK_ACCESS,
+        to=application.user.email,
+        context={
+            "invite_url": f"{site}{reverse('slack-access:redeem', args=[token])}",
+            "request_url": f"{site}{reverse('slack-access:application')}",
+            "expires_at": f"{expires_at.day} {expires_at:%B %Y, %H:%M} UTC",
+        },
+        idempotency_key=mail_idempotency_key(
+            PURPOSE_SLACK_ACCESS, "approval", str(application.public_id)
+        ),
+        category="account",
+        user=application.user,
+    )
+
+
+def _approved_application(user):
+    """The caller's own approved application, rechecking identity and bans."""
+
+    _verified_unbanned(user)
+    application = Application.objects.select_for_update().filter(user=user).first()
+    if application is None:
+        raise PermissionDenied("No Slack application exists.")
+    if application.state != Application.State.APPROVED:
+        raise PermissionDenied("This invitation is unavailable or already used.")
+    return application
 
 
 @transaction.atomic
-def issue_link_with_application(user):
-    """Mint a single-use invitation; return it with the application it was minted on.
+def reissue(user):
+    """Replace an expired, unused invite while the approval still stands.
 
-    The application page renders that same row, so the request does not read
-    it a second time (intake 7e1c92f6).
+    The old token stops working. An invite that is still active is kept, so a
+    repeated submission is harmless. A used invite is never reset here. No
+    email is sent: the approval email is one per approval; the new invite is
+    on the request page.
     """
 
     _lock()
-    _verified_unbanned(user)
-    application = Application.objects.select_for_update().filter(user=user).first()
-    if application is None:
-        raise PermissionDenied("No Slack application exists.")
-    if application.state != Application.State.APPROVED or application.redirect_consumed_at:
-        raise PermissionDenied("No invitation is available.")
-    destination()  # Fail closed before minting when integration is not configured.
-    token = secrets.token_urlsafe(32)
-    application.redirect_digest = hashlib.sha256(token.encode()).hexdigest()
-    application.redirect_issued_at = timezone.now()
-    application.save(update_fields=["redirect_digest", "redirect_issued_at"])
-    return token, application
+    application = _approved_application(user)
+    status = application.invite_status()
+    if status == "used":
+        raise PermissionDenied("This invitation was already used.")
+    if status == "expired":
+        _mint(application)
+        Decision.objects.create(application=application, actor=user, action="reissue")
+    return application
 
 
-def destination():
-    value = getattr(settings, "SLACK_INVITE_URL", "")
-    try:
-        parsed = urlsplit(value)
-        valid = (
-            parsed.scheme == "https"
-            and parsed.hostname == "join.slack.com"
-            and parsed.path.startswith("/t/")
-            and not parsed.username
-            and not parsed.password
-            and not parsed.fragment
-            and parsed.port in (None, 443)
-        )
-    except ValueError:
-        valid = False
-    if not valid:
-        raise ValueError("Slack invitation is not configured. Please contact the community team.")
-    return value
-
-
-@transaction.atomic
-def redeem(user, token):
-    _lock()
-    _verified_unbanned(user)
-    application = Application.objects.select_for_update().filter(user=user).first()
-    if application is None:
-        raise PermissionDenied("No Slack application exists.")
-    digest = hashlib.sha256(token.encode()).hexdigest()
+def _consume(application, user, *, digest=None):
     if (
-        application.state != Application.State.APPROVED
-        or application.redirect_consumed_at
+        application.redirect_consumed_at
         or not application.redirect_digest
-        or not secrets.compare_digest(digest, application.redirect_digest)
-        or not application.redirect_issued_at
-        or application.redirect_issued_at < timezone.now() - timedelta(days=7)
+        or (digest is not None and not secrets.compare_digest(digest, application.redirect_digest))
+        or application.invite_status() != "active"
     ):
-        raise PermissionDenied("This invitation is unavailable or already used.")
-    target = destination()
+        raise PermissionDenied("This invitation is unavailable, expired or already used.")
+    target = destination()  # Fail closed, without consuming, when unconfigured.
     application.redirect_consumed_at = timezone.now()
     application.redirect_digest = ""
     application.save(update_fields=["redirect_consumed_at", "redirect_digest"])
@@ -319,41 +351,115 @@ def redeem(user, token):
     return target
 
 
+@transaction.atomic
+def redeem(user, token):
+    """Consume the emailed invite: approval, ban, identity and expiry rechecked."""
+
+    _lock()
+    application = _approved_application(user)
+    return _consume(application, user, digest=_digest(token))
+
+
+@transaction.atomic
+def redeem_current(user):
+    """Consume the same invite from the signed-in request page."""
+
+    _lock()
+    return _consume(_approved_application(user), user)
+
+
+# --- The upstream Slack destination -------------------------------------------
+
+
+def _valid_destination(value):
+    try:
+        parsed = urlsplit(value)
+        return (
+            isinstance(value, str)
+            and len(value) <= 2000
+            and parsed.scheme == "https"
+            and parsed.hostname == "join.slack.com"
+            and parsed.path.startswith("/t/")
+            and not parsed.username
+            and not parsed.password
+            and not parsed.fragment
+            and parsed.port in (None, 443)
+        )
+    except (TypeError, ValueError):
+        return False
+
+
+def destination():
+    """The upstream Slack invite, resolved only at the server boundary.
+
+    The protected Studio value wins; the ``SLACK_INVITE_URL`` environment value
+    applies only when no Studio value was ever set. An unreadable or invalid
+    value fails closed.
+    """
+
+    stored = InviteDestination.objects.filter(key="slack-invite").first()
+    if stored is not None:
+        try:
+            value = decrypt(stored.ciphertext)
+        except ImproperlyConfigured:
+            value = ""
+    else:
+        value = getattr(settings, "SLACK_INVITE_URL", "")
+    if not _valid_destination(value):
+        raise ValueError("Slack invitation is not configured. Please contact the community team.")
+    return value
+
+
+def destination_status():
+    """What an operator may see: configured or not, and who rotated it when."""
+
+    stored = (
+        InviteDestination.objects.filter(key="slack-invite").select_related("rotated_by").first()
+    )
+    if stored is None:
+        return {
+            "source": "environment"
+            if _valid_destination(getattr(settings, "SLACK_INVITE_URL", ""))
+            else "missing",
+            "rotated_at": None,
+            "rotated_by_id": None,
+        }
+    try:
+        readable = _valid_destination(decrypt(stored.ciphertext))
+    except ImproperlyConfigured:
+        readable = False
+    return {
+        "source": "studio" if readable else "unreadable",
+        "rotated_at": stored.rotated_at,
+        "rotated_by_id": stored.rotated_by_id,
+    }
+
+
+@transaction.atomic
+def rotate_destination(actor, value):
+    """Store a new upstream invite, encrypted. The value is never returned."""
+
+    if not isinstance(value, str) or not _valid_destination(value.strip()):
+        raise ValueError("Enter an https://join.slack.com/t/... invitation link.")
+    stored, _ = InviteDestination.objects.select_for_update().get_or_create(
+        key="slack-invite",
+        defaults={"ciphertext": "", "rotated_at": timezone.now()},
+    )
+    stored.ciphertext = encrypt(value.strip())
+    stored.rotated_at = timezone.now()
+    stored.rotated_by = _actor_user(actor)
+    stored.save()
+    return stored
+
+
 def ban_scope(member_id):
-    root = Membership.objects.get(pk=member_id)
-    affected = {root.pk}
-    frontier = affected
-    while frontier:
-        # The application edge already records responsibility before a later roster poll
-        # binds the invitee's Membership. Traverse both durable edges in both directions.
-        parents = set(
-            Membership.objects.filter(pk__in=frontier)
-            .exclude(sponsor_id=None)
-            .values_list("sponsor_id", flat=True)
-        )
-        users = Membership.objects.filter(pk__in=frontier).values_list("user_id", flat=True)
-        parents.update(
-            Application.objects.filter(user_id__in=users)
-            .exclude(sponsor_id=None)
-            .values_list("sponsor_id", flat=True)
-        )
-        children = set(
-            Membership.objects.filter(sponsor_id__in=frontier).values_list("pk", flat=True)
-        )
-        application_users = Application.objects.filter(sponsor_id__in=frontier).values_list(
-            "user_id", flat=True
-        )
-        children.update(
-            Membership.objects.filter(user_id__in=application_users).values_list("pk", flat=True)
-        )
-        frontier = (parents | children) - affected
-        affected.update(frontier)
-    return affected
+    """The incident's branch: direct voucher (or the incident) and every descendant."""
+    return graph.branch(Membership.objects.get(pk=member_id)).membership_ids
 
 
 @transaction.atomic
 def ban(user, member_id):
-    """Explicit site moderation: ban accountable ancestors and all their descendants.
+    """Explicit site moderation of one incident's branch (see ``graph.branch``).
 
     This does not call Slack. Monitoring never invokes this service.
     """
@@ -362,11 +468,7 @@ def ban(user, member_id):
     affected = ban_scope(member_id)
     now = timezone.now()
     Membership.objects.filter(pk__in=affected, banned_at__isnull=True).update(banned_at=now)
-    users = Membership.objects.filter(pk__in=affected).values_list("user_id", flat=True)
-    applications = Application.objects.filter(user_id__in=users) | Application.objects.filter(
-        sponsor_id__in=affected
-    )
-    for application in applications.distinct():
+    for application in graph.branch_applications(affected).distinct():
         application.state = Application.State.BANNED
         application.redirect_digest = ""
         application.save(update_fields=["state", "redirect_digest"])
@@ -424,6 +526,7 @@ def observe_join(slack_user_id, email="", inviter_slack_id="", joined_at=None, h
         ):
             member.sponsor = application.sponsor
         member.save()
+        graph.record_confirmed_vouch(member, application)
     if application:
         application.joined_at = application.joined_at or joined_at or timezone.now()
         application.redirect_digest = ""

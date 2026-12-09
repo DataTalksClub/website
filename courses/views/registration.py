@@ -390,6 +390,20 @@ def registration_pending_confirm_view(request: HttpRequest, token: str) -> HttpR
         # A download's cohort link (intake 223bd9d8): the click on this
         # emailed token is the proof that hands over the file, including a
         # replay and a row another of our links already completed.
+        # The emailed token lasts as long as the row's ``expires_at``; a
+        # replay after that mints no fresh file link.
+        slug = _pending_download_slug(pending)
+        if slug and pending.expires_at <= timezone.now():
+            context.update(
+                campaign=pending.campaign,
+                download_page=reverse("download_detail", args=[slug]),
+            )
+            return render(
+                request,
+                "courses/registration_pending_confirm.html",
+                {**context, "outcome": "expired"},
+                status=410,
+            )
         download_url = _pending_download_url(pending)
         if download_url:
             context.update(campaign=pending.campaign, download_url=download_url)
@@ -420,6 +434,9 @@ def registration_pending_confirm_view(request: HttpRequest, token: str) -> HttpR
             request, "courses/registration_pending_confirm.html", {**context, "outcome": "done"}
         )
     if not flow.pending_is_usable(pending):
+        slug = _pending_download_slug(pending)
+        if slug:
+            context["download_page"] = reverse("download_detail", args=[slug])
         return render(
             request,
             "courses/registration_pending_confirm.html",
@@ -445,8 +462,12 @@ def registration_pending_confirm_view(request: HttpRequest, token: str) -> HttpR
     return redirect(f"{page_path}#register")
 
 
+def _pending_download_slug(pending) -> str:
+    return str((pending.payload or {}).get(flow.DOWNLOAD_PAYLOAD_KEY) or "")
+
+
 def _pending_download_url(pending) -> str:
     from accounts.services import downloads_catalog
 
-    slug = str((pending.payload or {}).get(flow.DOWNLOAD_PAYLOAD_KEY) or "")
+    slug = _pending_download_slug(pending)
     return downloads_catalog.file_url_for_proven_email(slug, pending.email_normalized)

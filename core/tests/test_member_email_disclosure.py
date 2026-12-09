@@ -538,7 +538,8 @@ class MemberFacingPageWalkTests(TestCase):
             reverse(
                 "cohort_project_list", kwargs={**route_kwargs, "project_slug": self.project.slug}
             ),
-            reverse("cohort_projects", kwargs=route_kwargs),
+            reverse("family_projects", args=[route_kwargs["course_slug"]])
+            + f"?year={route_kwargs['cohort_identifier']}",
             reverse(
                 "cohort_project_statistics",
                 kwargs={**route_kwargs, "project_slug": self.project.slug},

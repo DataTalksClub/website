@@ -1,15 +1,19 @@
 from django.urls import path
 
 from event_qna import studio_views as qna_views
+from partners import studio_views as partner_views
 from slack_access import studio_views as slack_views
 from surveys import studio_views as survey_views
 
 from . import (
+    catalog_views,
     certificate_views,
+    course_sponsor_views,
     event_views,
     instructor_views,
     launch_views,
     peer_review_views,
+    self_paced_views,
     views,
 )
 
@@ -22,7 +26,18 @@ urlpatterns = [
     path(
         "slack/members/ban/confirm/", slack_views.moderation_action, name="slack-moderation-action"
     ),
+    path(
+        "slack/members/slack-status/",
+        slack_views.member_status,
+        name="slack-member-status",
+    ),
     path("slack/joins/", slack_views.report, name="slack-report"),
+    path("slack/destination/", slack_views.destination, name="slack-destination"),
+    path(
+        "slack/destination/rotate/",
+        slack_views.destination_rotate,
+        name="slack-destination-rotate",
+    ),
     path("surveys/", survey_views.survey_list, name="survey-list"),
     path("surveys/<slug:slug>/", survey_views.survey_detail, name="survey-detail"),
     path("surveys/<slug:slug>/preview/", survey_views.survey_preview, name="survey-preview"),
@@ -30,6 +45,17 @@ urlpatterns = [
         "surveys/<slug:slug>/<slug:action>/",
         survey_views.survey_action,
         name="survey-action",
+    ),
+    path("partners/", partner_views.code_list, name="partner-code-list"),
+    path(
+        "partners/<uuid:public_id>/",
+        partner_views.code_detail,
+        name="partner-code-detail",
+    ),
+    path(
+        "partners/<uuid:public_id>/disable/",
+        partner_views.code_disable,
+        name="partner-code-disable",
     ),
     path("course-launch/", launch_views.launch_read, name="course-launch-read"),
     path("course-launch/commands/", launch_views.launch_write, name="course-launch-write"),
@@ -85,6 +111,23 @@ urlpatterns = [
         certificate_views.course_certificate_template_write,
         name="course-certificate-template-write",
     ),
+    path("course-catalog/", catalog_views.course_catalog_list, name="course-catalog-list"),
+    path("courses/<slug:slug>/catalog/", catalog_views.course_catalog, name="course-catalog"),
+    path(
+        "courses/<slug:slug>/catalog/update/",
+        catalog_views.course_catalog_update,
+        name="course-catalog-update",
+    ),
+    path(
+        "courses/<slug:slug>/cohorts/<slug:cohort>/projects/<slug:project>/",
+        catalog_views.cohort_project,
+        name="cohort-project",
+    ),
+    path(
+        "courses/<slug:slug>/cohorts/<slug:cohort>/projects/<slug:project>/update/",
+        catalog_views.cohort_project_update,
+        name="cohort-project-update",
+    ),
     path(
         "courses/<slug:slug>/peer-reviews/",
         peer_review_views.course_peer_reviews,
@@ -105,10 +148,35 @@ urlpatterns = [
         instructor_views.course_instructors_set,
         name="course-instructors-set",
     ),
+    path(
+        "courses/<slug:slug>/self-paced/",
+        self_paced_views.course_self_paced,
+        name="course-self-paced",
+    ),
+    path(
+        "courses/<slug:slug>/self-paced/open/",
+        self_paced_views.course_self_paced_open,
+        name="course-self-paced-open",
+    ),
+    path(
+        "courses/<slug:slug>/sponsors/",
+        course_sponsor_views.course_sponsors,
+        name="course-sponsors",
+    ),
+    path(
+        "courses/<slug:slug>/sponsors/set/",
+        course_sponsor_views.course_sponsors_set,
+        name="course-sponsors-set",
+    ),
     path("events/", event_views.event_list, name="event-list"),
     path("events/create/", event_views.event_create, name="event-create"),
     path("events/speakers/", event_views.speaker_list, name="event-speaker-list"),
     path("events/speakers/create/", event_views.speaker_create, name="event-speaker-create"),
+    path(
+        "events/speakers/<str:short>/title/",
+        event_views.speaker_update,
+        name="event-speaker-update",
+    ),
     path("event-series/", event_views.series_list, name="event-series-list"),
     path("event-series/create/", event_views.series_create, name="event-series-create"),
     path(

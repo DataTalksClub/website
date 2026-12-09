@@ -1,0 +1,146 @@
+{% extends "courses/shared_lesson.html" %}
+{% load breadcrumbs seo static design_system %}
+{% comment %}
+  The cohort-free module homework page (courses.views.module_homework), shown in
+  the module rail like a lesson.  It reuses the lesson page's shell and rail and
+  replaces its body with the homework: instructions, the questions
+  (courses/_embedded_questions.html) and, for a learner in an open live cohort,
+  one "Review and submit" form.  Signed out, the page is the same for everyone
+  and carries no answer key, so it is page-cacheable and indexable.
+{% endcomment %}
+
+{% block document_title %}{{ homework.title }} — {{ module.title }} — {{ course_family.title }} — DataTalks.Club{% endblock %}
+
+{% block metadata %}
+    {% canonical_link canonical_url %}
+    <meta name="description" content="{{ homework.title }} for {{ module.title }} in {{ course_family.title }}: {{ embedded_rows|length }} question{{ embedded_rows|length|pluralize }} to check what you learned in this module.">
+{% endblock %}
+
+{% block design_system_css %}
+    {% design_system_css "embedded-homework" %}
+{% endblock %}
+
+{% block header_attributes %}aria-labelledby="homework-heading"{% endblock %}
+
+{% block page_header %}
+        {% url 'course_list' as course_list_url %}
+        {% url 'course_family' course_family.slug as course_family_url %}
+        {% breadcrumbs "Courses" course_list_url course_family.title course_family_url module.title module_url %}
+        <div class="unit-hero-inner">
+          <h1 id="homework-heading">{{ homework.title }}</h1>
+          <p class="mono-note">
+            {{ embedded_rows|length }} question{{ embedded_rows|length|pluralize }}
+            {% if embedded_mode == "live" or embedded_mode == "blocked" or embedded_mode == "public" and homework.state == "OP" %}
+              · {{ embedded.cohort.identifier }} cohort · due {{ homework.due_date|date:"M j, Y" }}
+            {% endif %}
+          </p>
+        </div>
+{% endblock %}
+
+{% block page_content %}
+      <section aria-label="Homework">
+        <div class="module-layout shell-breakout">
+          <div class="module-main">
+            {% for message in messages %}
+              {% include "core/_callout.html" with tone="info" role="status" message=message %}
+            {% endfor %}
+            {% url 'login' as login_url %}
+            {% if embedded_mode == "public" %}
+              {% if homework.state == "OP" %}
+                {% include "core/_callout.html" with tone="info" title="Log in to submit this homework." message="Answers are saved only for signed-in learners." button_url=login_url|add:"?next="|add:embedded_homework_url button_label="Log in to submit" button_variant="primary" %}
+              {% else %}
+                {% include "core/_callout.html" with tone="info" title="Log in to practice these questions." message="Your answers are saved as you go." button_url=login_url|add:"?next="|add:embedded_homework_url button_label="Log in to practice" button_variant="primary" %}
+              {% endif %}
+            {% elif embedded_mode == "practice" %}
+              <div class="callout callout-info" role="status" data-testid="practice-banner">
+                <strong>Practice mode.</strong>
+                <p>
+                  Graded submissions open when the next cohort starts{% if next_cohort_start %} on {{ next_cohort_start|date:"F j, Y" }}{% endif %}.
+                  Your answers are saved as you go and are never scored.
+                </p>
+                {% if archive_cohort and archive_homework %}
+                  <p>
+                    <a class="band-link" href="{% url 'cohort_homework' course_family.slug archive_cohort.identifier archive_homework.slug %}?homework_view=classic" data-testid="archive-link">{{ archive_cohort.identifier }} cohort archive: homework with answers →</a>
+                  </p>
+                {% endif %}
+              </div>
+            {% elif embedded_mode == "blocked" %}
+              {% include "courses/_registration_approval.html" with registration_wall_blocked=True %}
+            {% elif embedded_mode == "submitted" %}
+              {% if homework.state == "SC" %}
+                {% include "core/_callout.html" with tone="info" title="Your submission has been graded." score_label="Score" score=submission.total_score link_url=cohort_homework_url link_label="Full results on the cohort page" %}
+              {% else %}
+                {% include "core/_callout.html" with tone="attention" title="This homework is closed." message="Your submitted answers are shown below and cannot be changed." %}
+              {% endif %}
+            {% endif %}
+
+            {% if embedded_editable %}
+              <form method="post" action="{{ embedded_homework_url }}" class="cmp-form eh-form" data-embedded-homework data-draft-token="{{ embedded_draft.token }}" data-revision="{{ embedded_draft.revision }}">
+                {% csrf_token %}
+                <input type="hidden" name="draft_token" value="{{ embedded_draft.token }}">
+                <input type="hidden" name="revision" value="{{ embedded_draft.revision }}">
+                <p class="eh-progress mono-note" aria-live="polite">
+                  <span data-answered-count>{{ embedded_answered }}</span> of {{ embedded_rows|length }} answered · <span data-autosave-status>answers save as you go</span>
+                </p>
+                <article class="prose prose-reading eh-doc">
+                  {{ embedded.sections.intro_html|safe }}
+                  {% include "courses/_embedded_questions.html" %}
+                  {{ embedded.sections.closing_html|safe }}
+                </article>
+                {% if embedded_mode == "live" %}
+                  <section class="eh-final" aria-labelledby="review-heading" id="review">
+                    <h2 id="review-heading">Review and submit</h2>
+                    {% if learning_in_public %}
+                      <div class="eh-field" data-question-key="learning-in-public" data-question-kind="long_text" data-save-url="{{ learning_in_public.save_url }}">
+                        <label class="field-label" for="learning-in-public">Learning in public links (one per line, up to {{ learning_in_public.cap }})</label>
+                        <textarea class="field-input" id="learning-in-public" name="learning-in-public" rows="3" data-answer-input>{{ learning_in_public.value }}</textarea>
+                      </div>
+                    {% endif %}
+                    {% for item in final_fields %}
+                      <div class="eh-field">
+                        <label class="field-label" for="final-{{ item.field.key }}">{{ item.field.label }}{% if item.field.required %} (required){% endif %}</label>
+                        {% if item.field.type == "textarea" %}
+                          <textarea class="field-input" id="final-{{ item.field.key }}" name="{{ item.field.key }}" rows="3">{{ item.value }}</textarea>
+                        {% else %}
+                          <input class="field-input" id="final-{{ item.field.key }}" name="{{ item.field.key }}" type="{% if item.field.type == 'url' %}url{% else %}text{% endif %}" value="{{ item.value }}"{% if item.field.required %} required{% endif %}>
+                        {% endif %}
+                      </div>
+                    {% endfor %}
+                    <div class="eh-actions">
+                      <button class="cta cta-primary interactive-lift" type="submit" name="intent" value="submit">{% if submission %}Update submission{% else %}Submit homework{% endif %}</button>
+                      <button class="cta cta-secondary interactive-lift" type="submit" name="intent" value="save" formnovalidate>Save answers</button>
+                    </div>
+                  </section>
+                {% else %}
+                  <div class="eh-actions">
+                    <button class="cta cta-secondary interactive-lift" type="submit" name="intent" value="save">Save answers</button>
+                  </div>
+                {% endif %}
+              </form>
+            {% else %}
+              <article class="prose prose-reading eh-doc">
+                {{ embedded.sections.intro_html|safe }}
+                {% include "courses/_embedded_questions.html" %}
+                {{ embedded.sections.closing_html|safe }}
+              </article>
+            {% endif %}
+
+            <nav class="lesson-nav" aria-label="Module reading navigation">
+              {% if previous_lesson %}
+                {% include "core/_button.html" with href=previous_lesson_url label="← "|add:previous_lesson.title variant="secondary" compact=True aria_label="Previous lesson: "|add:previous_lesson.title %}
+              {% endif %}
+              <div class="lesson-nav-next">
+                {% include "core/_button.html" with href=module_url label="Module overview" variant="secondary" compact=True aria_label="Back to module overview: "|add:module.title %}
+              </div>
+            </nav>
+          </div>
+          {% include "courses/_shared_module_rail.html" with current_homework=homework %}
+        </div>
+      </section>
+{% endblock %}
+
+{% block page_scripts %}
+  {% if embedded_editable %}
+    <script src="{% static 'embedded_homework.js' %}" defer></script>
+  {% endif %}
+{% endblock %}

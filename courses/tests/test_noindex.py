@@ -140,21 +140,25 @@ class NoIndexMetaTagTestCase(TestCase):
         self.assertContains(response, f'<link rel="canonical" href="https://datatalks.club{url}">')
 
     def test_projects_list_all_has_noindex(self):
-        """A cohort gallery is a thin page: rendered at its own path, noindex.
+        """A cohort's gallery is a filtered state of the course gallery: noindex.
 
         `_docs/specs/02-url-link-seo-compatibility.md`: the site and course
-        galleries are indexable; a cohort gallery and every filtered state
-        are not. The old flat query URL 301s to the cohort path.
+        galleries are indexable; every filtered state is not.  The cohort
+        gallery path is gone (dc1e2e6c: 404, no redirect); its projects are
+        the course gallery filtered by year, and the old flat query URL is the
+        site gallery's own GET-filtered state, never a redirect.
         """
-        url = f"/courses/{self.course.course.slug}/{self.course.identifier}/projects"
-        response = self.client.get(url)
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, '<meta name="robots" content="noindex">')
-        redirect = self.client.get(
-            f"/courses/projects?course={self.course.course.slug}&cohort={self.course.identifier}"
-        )
-        self.assertEqual(redirect.status_code, 301)
-        self.assertEqual(redirect.headers["Location"], url)
+        family = self.course.course.slug
+        cohort_path = f"/courses/{family}/{self.course.identifier}/projects"
+        self.assertEqual(self.client.get(cohort_path).status_code, 404)
+        for url in (
+            f"/courses/{family}/projects?year={self.course.identifier}",
+            f"/courses/projects?course={family}&cohort={self.course.identifier}",
+        ):
+            with self.subTest(url=url):
+                response = self.client.get(url)
+                self.assertEqual(response.status_code, 200)
+                self.assertContains(response, '<meta name="robots" content="noindex">')
 
     def test_enrollment_has_noindex(self):
         """Test that enrollment/profile editing page has noindex meta tag."""

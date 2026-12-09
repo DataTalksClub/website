@@ -149,7 +149,10 @@ class ProjectDesignFiveAShellTests(TestCase):
                 "cohort_project_list",
                 kwargs={**route_kwargs, "project_slug": project_slug},
             ),
-            "all project submissions": reverse("cohort_projects", kwargs=route_kwargs),
+            "all project submissions": reverse(
+                "family_projects", args=[route_kwargs["course_slug"]]
+            )
+            + f"?year={route_kwargs['cohort_identifier']}",
             "peer evaluations": reverse(
                 "cohort_projects_eval",
                 kwargs={**route_kwargs, "project_slug": project_slug},
@@ -242,14 +245,16 @@ class ProjectDesignFiveAShellTests(TestCase):
                 )
                 self.assertIn(f'<a href="{reverse("course_list")}">Courses</a>', body)
                 self.assertIn(f'<a href="{family_url}">{self.course.course.title}</a>', body)
-                self.assertIn(f'<a href="{course_url}">{self.course.identifier}</a>', body)
                 # The trail stops at the parent; the h1 below names the page.
-                # The cohort gallery is the listed exception: its trail ends
-                # with "Projects" (core/tests/test_breadcrumb_rule.py).
+                # The course gallery (filtered to this cohort) is the listed
+                # exception: Courses / course / Projects
+                # (core/tests/test_breadcrumb_rule.py).
                 if name == "all project submissions":
+                    self.assertNotIn(f'<a href="{course_url}">', body)
                     self.assertIn('<li aria-current="page">Projects</li>', body)
-                else:
-                    self.assertNotIn('<li aria-current="page">', body)
+                    continue
+                self.assertIn(f'<a href="{course_url}">{self.course.identifier}</a>', body)
+                self.assertNotIn('<li aria-current="page">', body)
 
     def test_only_the_project_page_itself_is_offered_to_the_index(self) -> None:
         noindex = '<meta name="robots" content="noindex">'

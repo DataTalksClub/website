@@ -38,23 +38,52 @@
     });
   }
 
-  // A zone the server would not store is remembered for the browser session,
-  // so the passive save runs at most once per session instead of on every
-  // page view (intake 3503a4c2).
-  var REJECTED_TIMEZONE_KEY = 'dtc_timezone_not_saved';
+  // The passive save claims its zone for the browser session *before* it
+  // posts, so a zone is posted at most once per session whatever the answer
+  // and however many pages start before the first response arrives (intake
+  // 3503a4c2: a zone the server rejected was re-posted on every page view).
+  // A stored zone reaches the page as data-preferred-timezone, so a later
+  // page view has nothing to post anyway.  Without sessionStorage (blocked
+  // storage) a session cookie carries the claim instead.
+  var POSTED_TIMEZONE_KEY = 'dtc_timezone_posted';
 
-  function readRejectedTimezone() {
-    try {
-      return window.sessionStorage.getItem(REJECTED_TIMEZONE_KEY) || '';
-    } catch (e) {
-      return '';
+  function readCookieClaim() {
+    var prefix = POSTED_TIMEZONE_KEY + '=';
+    var parts = (document.cookie || '').split(';');
+    for (var i = 0; i < parts.length; i++) {
+      var part = parts[i].replace(/^\s+/, '');
+      if (part.indexOf(prefix) === 0) {
+        try {
+          return decodeURIComponent(part.slice(prefix.length));
+        } catch (e) {
+          return '';
+        }
+      }
     }
+    return '';
   }
 
-  function rememberRejectedTimezone(timezoneName) {
+  function claimedTimezone() {
     try {
-      window.sessionStorage.setItem(REJECTED_TIMEZONE_KEY, timezoneName);
+      var stored = window.sessionStorage.getItem(POSTED_TIMEZONE_KEY);
+      if (stored) {
+        return stored;
+      }
     } catch (e) {}
+    return readCookieClaim();
+  }
+
+  function claimTimezone(timezoneName) {
+    try {
+      window.sessionStorage.setItem(POSTED_TIMEZONE_KEY, timezoneName);
+      if (window.sessionStorage.getItem(POSTED_TIMEZONE_KEY) === timezoneName) {
+        return true;
+      }
+    } catch (e) {}
+    // Session cookie: no max-age, so it ends with the browser session.
+    document.cookie = POSTED_TIMEZONE_KEY + '=' + encodeURIComponent(timezoneName)
+      + ';path=/;SameSite=Lax';
+    return readCookieClaim() === timezoneName;
   }
 
   function updateSettingsControl(timezoneName, label) {
@@ -83,28 +112,26 @@
       return;
     }
 
-    if (!detected || readRejectedTimezone() === detected) {
+    if (!detected || claimedTimezone() === detected) {
+      return;
+    }
+    if (!claimTimezone(detected)) {
+      // Nowhere to remember the claim: posting would repeat on every page.
       return;
     }
 
     postTimezone(url, detected, true)
       .then(function(response) {
-        if (!response.ok) {
-          return null;
-        }
-        return response.json();
+        return response.ok ? response.json() : null;
       })
       .then(function(data) {
         if (!data || data.status !== 'ok') {
-          rememberRejectedTimezone(detected);
           return;
         }
         body.dataset.preferredTimezone = data.timezone || detected;
         updateSettingsControl(data.timezone || detected, data.label);
       })
-      .catch(function() {
-        rememberRejectedTimezone(detected);
-      });
+      .catch(function() {});
   }
 
   if (document.readyState === 'loading') {

@@ -5,6 +5,7 @@ import json
 import threading
 from typing import Any
 
+from django.conf import settings
 from django.core.cache import cache
 from django.http import (
     FileResponse,
@@ -314,8 +315,16 @@ def _faq_detail_cache_key(
     course_slug: str,
     canonical_origin: str,
 ) -> str:
-    digest = hashlib.sha256(f"{stamp[0]}:{stamp[1]}:{canonical_origin}".encode()).hexdigest()[:16]
-    return f"faq:detail-body:v1:{course_slug}:{digest}"
+    # The body is rendered HTML, so it is only as fresh as the templates that
+    # drew it: the release is part of the key, and a deploy that changes the
+    # FAQ markup (core/_faq.html) never serves yesterday's body for a day.
+    release = settings.RUNTIME_IDENTITY.source_sha or settings.RUNTIME_IDENTITY.version
+    digest = hashlib.sha256(
+        f"{stamp[0]}:{stamp[1]}:{canonical_origin}:{release}".encode()
+    ).hexdigest()[:16]
+    # The key names the sync stamp, not the renderer, so a change to how answers
+    # render (v2: core.markdown_fences) bumps the version to retire stored bodies.
+    return f"faq:detail-body:v2:{course_slug}:{digest}"
 
 
 def _faq_detail_payload(

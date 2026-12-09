@@ -15,16 +15,22 @@ synchronised and can wait for the outcome of a run it started.  ``POST`` starts
 source and answers 202 at once.  The engine's per-source lock keeps concurrent
 runs from overlapping.
 
-The sync runs in a thread of the serving web process, so a rolling deploy or
-restart can kill it mid-run (Gunicorn's 30 s graceful timeout is shorter than a
-sync).  The engine only writes the sync log's terminal status at the end, so a
-killed run would otherwise stay ``running`` forever and the workflow would wait
-out its whole budget (2026-12-07 16:16 UTC: a ``66bab44`` prod promote replaced
-the web containers two minutes into a dtc-content sync).  While a sync started
-here runs, a heartbeat thread refreshes the source's ``sync_locked_at``; a
-``running`` log whose heartbeat has gone stale is reaped as ``failed`` with an
-``interrupted:`` error and its lock is released, so the workflow sees a terminal
-state and requests the sync again.
+The sync runs on the dedicated worker (``website-production-worker``), not in
+a web worker (intake cc786590: 18 syncs in three hours each held a Gunicorn
+worker's thread and CPU for about a minute).  ``POST`` records a worker-only
+durable job (``CONTENT_SYNC_HANDLER``); the worker picks it up on its next
+poll (every 10 s) and runs :func:`run_sync`.  The workflow's polling is
+unchanged: it waits for a sync log that started after ``requested_at``.
+
+A deploy or restart can still kill a sync mid-run.  The engine only writes the
+sync log's terminal status at the end, so a killed run would otherwise stay
+``running`` forever and the workflow would wait out its whole budget
+(2026-12-07 16:16 UTC: a ``66bab44`` prod promote replaced the web containers
+two minutes into a dtc-content sync).  While a sync runs, a heartbeat thread
+refreshes the source's ``sync_locked_at``; a ``running`` log whose heartbeat
+has gone stale is reaped as ``failed`` with an ``interrupted:`` error and its
+lock is released, so the workflow sees a terminal state and requests the sync
+again.
 """
 
 from __future__ import annotations
@@ -34,10 +40,10 @@ import logging
 import re
 import threading
 import time
+import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, timedelta
-from functools import lru_cache
 from typing import Any
 
 import jwt
@@ -46,7 +52,10 @@ from community_base.content_sync import github as engine_github
 from community_base.content_sync.checkout import CheckoutError
 from community_base.content_sync.models import ContentSource, SyncLog, SyncStatus
 from community_base.content_sync.orchestration import sync_content_source
+from community_base.jobs.dispatch import dispatch_after_commit
+from community_base.jobs.registry import JobContext, JobPayload, register_handler
 from django.conf import settings
+from django.core.cache import cache
 from django.db import connection, connections, transaction
 from django.db.models import Q
 from django.http import HttpRequest, JsonResponse
@@ -173,15 +182,60 @@ def _config() -> dict[str, Any]:
     return settings.CONTENT_SYNC_CI
 
 
-@lru_cache(maxsize=1)
-def _jwks_client() -> jwt.PyJWKClient:
-    # PyJWKClient caches the key set and refetches it when an unknown key id
-    # appears, so GitHub's key rotation needs no deploy.
-    return jwt.PyJWKClient(GITHUB_OIDC_JWKS_URL, cache_keys=True, lifespan=3600, timeout=10)
+#: GitHub's OIDC key set in the shared default cache (Redis in production), so
+#: a restarted worker does not fetch it again (425-790 ms each, intake cc786590).
+JWKS_CACHE_KEY = "content-sync-ci:github-oidc-jwks:v1"
+JWKS_CACHE_SECONDS = 3600
+#: An unknown key id refetches the set (GitHub rotated its keys), at most this
+#: often per process, so tokens naming made-up key ids cannot make us hammer GitHub.
+JWKS_REFETCH_MIN_SECONDS = 60
+_last_jwks_fetch = 0.0
+
+
+def _fetch_jwks() -> dict[str, Any]:
+    global _last_jwks_fetch
+    _last_jwks_fetch = time.monotonic()
+    try:
+        response = requests.get(GITHUB_OIDC_JWKS_URL, timeout=10)
+        response.raise_for_status()
+        jwks = response.json()
+    except (requests.RequestException, ValueError) as error:
+        raise jwt.PyJWKClientError("GitHub OIDC key set is unavailable") from error
+    if not isinstance(jwks, dict) or not isinstance(jwks.get("keys"), list):
+        raise jwt.PyJWKClientError("GitHub OIDC key set is malformed")
+    cache.set(JWKS_CACHE_KEY, jwks, JWKS_CACHE_SECONDS)
+    return jwks
+
+
+def _key_for(jwks: dict[str, Any] | None, kid: str):
+    if not jwks:
+        return None
+    try:
+        key_set = jwt.PyJWKSet.from_dict(jwks)
+    except jwt.PyJWKError:
+        return None
+    for key in key_set.keys:
+        if key.key_id == kid:
+            return key.key
+    return None
 
 
 def signing_key(token: str):
-    return _jwks_client().get_signing_key_from_jwt(token).key
+    """The public key that signed ``token``, from the shared cache after the first fetch."""
+
+    kid = jwt.get_unverified_header(token).get("kid")
+    if not isinstance(kid, str) or not kid:
+        raise jwt.InvalidTokenError("token names no signing key")
+    key = _key_for(cache.get(JWKS_CACHE_KEY), kid)
+    if key is not None:
+        return key
+    cached_set_known = cache.get(JWKS_CACHE_KEY) is not None
+    if cached_set_known and time.monotonic() - _last_jwks_fetch < JWKS_REFETCH_MIN_SECONDS:
+        raise jwt.PyJWKClientError("unknown signing key id")
+    key = _key_for(_fetch_jwks(), kid)
+    if key is None:
+        raise jwt.PyJWKClientError("unknown signing key id")
+    return key
 
 
 def verify_token(token: str) -> dict[str, Any]:
@@ -333,27 +387,49 @@ def _source_lock(source_id: Any) -> threading.Lock:
         return lock
 
 
-def start_sync(source_id, force: bool, commit: str | None = None) -> threading.Thread:
-    """Run the sync off the request thread.
+CONTENT_SYNC_HANDLER = "content_sync.ci.run"
+
+
+def start_sync(source_id, force: bool, commit: str | None = None) -> bool:
+    """Queue the sync for the worker; the request answers 202 at once.
 
     A full sync takes about a minute, longer than the CDN in front of the site
-    waits for an origin response, so the request only starts it; the workflow
-    polls ``GET`` for the resulting sync log.
-
-    The thread must be non-daemon: ``ImmutableCheckout`` stores its snapshot in
-    a ``tempfile.TemporaryDirectory`` whose ``weakref.finalize`` cleanup runs in
-    ``atexit``. On a graceful Gunicorn worker exit (rolling deploy ``SIGTERM``
-    or ``max_requests`` recycle), Python runs ``atexit`` before killing daemon
-    threads, which deletes ``/tmp/community-base-content-*`` out from under an
-    in-flight sync and writes a bogus ``partial`` log. A non-daemon thread is
-    joined by ``threading._shutdown()`` before ``atexit`` runs.
+    waits for an origin response, so the request only queues it; the workflow
+    polls ``GET`` for the resulting sync log.  ``available_at`` lies two
+    seconds ahead so ``dispatch_after_commit`` records the intent without
+    submitting it to Relay (which would run it on Gunicorn through
+    ``internal/jobs/run``); the worker claims it on its next poll.  Every
+    request gets its own job: the workflow waits for a log started after its
+    own ``requested_at``.
     """
 
-    thread = threading.Thread(
-        target=run_sync, args=(source_id, force, commit), name="content-sync-ci", daemon=False
+    payload: dict[str, object] = {
+        "source_id": str(source_id),
+        "force": bool(force),
+        "commit": commit or "",
+    }
+    with transaction.atomic():
+        _, created = dispatch_after_commit(
+            CONTENT_SYNC_HANDLER,
+            f"content-sync-ci:{source_id}:{uuid.uuid4().hex}",
+            payload,
+            max_attempts=1,
+            available_at=timezone.now() + timedelta(seconds=2),
+        )
+    return created
+
+
+@register_handler(CONTENT_SYNC_HANDLER)
+def run_sync_job(context: JobContext, payload: JobPayload) -> None:
+    """Worker side of :func:`start_sync`."""
+
+    del context
+    commit = payload.get("commit")
+    run_sync(
+        str(payload["source_id"]),
+        bool(payload.get("force")),
+        commit if isinstance(commit, str) and commit else None,
     )
-    thread.start()
-    return thread
 
 
 def reap_interrupted_sync(source_id) -> int:
@@ -415,6 +491,7 @@ def _heartbeat(source_id, stop: threading.Event) -> None:
 
 
 def run_sync(source_id, force: bool, commit: str | None = None) -> None:
+    """Run one sync with its heartbeat; never raises (the workflow re-requests)."""
     try:
         with _source_lock(source_id):
             reap_interrupted_sync(source_id)

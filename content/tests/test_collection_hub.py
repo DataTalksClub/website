@@ -288,11 +288,15 @@ class BooksArchiveContractTests(TestCase):
         self.assertEqual(len(set(locations)), len(locations))
         self.assertFalse(any("?" in location for location in locations))
         self.assertTrue(all(location.endswith(".html") for location in locations[1:]))
-        # The details keep their source publication day as lastmod.
+        # Every location carries its content's last change (ea680f07: a
+        # detail's synced row change, the hub the newest below it); the exact
+        # stamps are owned by content.tests.test_sitemap_lastmod.
         lastmods = [
             node.text or "" for node in document.findall("s:url/s:lastmod", SITEMAP_NAMESPACE)
         ]
-        self.assertEqual(lastmods, [book["published"][:10] for book in catalogue.books()])
+        self.assertEqual(len(lastmods), len(locations))
+        self.assertTrue(all(lastmods))
+        self.assertEqual(lastmods[0], max(lastmods[1:]))
 
     def test_every_archive_page_keeps_the_introduction_above_the_records(self) -> None:
         books = catalogue.books()

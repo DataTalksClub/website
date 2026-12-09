@@ -46,6 +46,7 @@ from core.sponsors import public_events_hub_sponsors
 from course_management.observability import record_event
 from courses.models import (
     Cohort,
+    CohortSharedModule,
     Course,
     ProjectSubmission,
     SharedCurriculum,
@@ -70,6 +71,8 @@ from events.queries import (
     event_series_public_detail,
     public_event_series_for_sitemap,
     published_event_records,
+    speaker_titles_by_id,
+    speaker_titles_by_short,
 )
 
 from . import catalogue, legacy_redirects, media_variants, wiki_content, wiki_reader
@@ -811,6 +814,9 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
         event["speakers"],
         people_by_slug=catalogue.people_by_slug(),
         people_by_path=catalogue.people_by_path(),
+        speaker_titles=speaker_titles_by_id(
+            speaker["host_id"] for speaker in event["speakers"] if "host_id" in speaker
+        ),
     )
     # A past podcast's next step is the published episode it recorded.
     episode = event_episodes().get(str(identity.content_id)) if event_state == "past" else None
@@ -1666,16 +1672,10 @@ def event_registration_verify(request: HttpRequest) -> HttpResponse:
         )
     from courses.services import email_verification
 
-    seat_email = (
-        EventRegistration.objects.filter(pk=payload["registration_id"])
-        .values_list("normalized_email", flat=True)
-        .first()
-    )
     with transaction.atomic():
-        # The address first, then the seat: every first-touch path takes the
-        # locks in this order (``courses.services.email_verification``).
-        if seat_email:
-            email_verification.lock_address(seat_email)
+        # Only the seat is locked here: the address is confirmed (and what
+        # waits on it cascaded) by the seat's follow-up job, which takes the
+        # address lock first, then the seats (``courses.services.email_verification``).
         # One locked read brings everything the confirmation needs: the event
         # (redirect target, mail context), its series (mail sender) and the
         # account (mail recipient, timezone), instead of a lazy round trip to
@@ -1700,20 +1700,13 @@ def event_registration_verify(request: HttpRequest) -> HttpResponse:
         if pending and not may_register(registration.user, registration.event):
             return redirect(f"{canonical_detail_path(registration.event)}?registered=not_eligible")
         if pending:
-            # One durable intent, committed with the seat: the worker queues
-            # the "you're registered" mail and, the click having confirmed the
-            # address, the newsletter consent (a round trip each saved here).
+            # One durable intent, committed with the seat: the worker confirms
+            # the address -- and with it every other first touch waiting on it
+            # (intake 223bd9d8) -- then queues the "you're registered" mail and
+            # the newsletter consent.  The cascade costs about ten statements,
+            # so it runs there, not on this primary-bound click (intake
+            # 2a3f03c4), as the course confirm click's job does.
             email_verification.confirm_event_seat(registration)
-        if registration.status == EventRegistration.Status.CONFIRMED:
-            # The click proves the address for every first touch: the
-            # address's other waiting event seats, course registrations and
-            # course sign-ups are confirmed with it, and it is never asked
-            # again (intake 223bd9d8).  Idempotent for a repeated click.
-            email_verification.confirm_address(
-                registration.normalized_email,
-                method=email_verification.EmailVerification.Method.EVENT_LINK,
-                exclude_seat_id=registration.pk,
-            )
     _remember_email_registration(request, registration)
     if registration.status == EventRegistration.Status.CONFIRMED:
         _grant_quick_account(request, registration)
@@ -2285,7 +2278,10 @@ def _render_podcast_detail(request: HttpRequest, episode: dict) -> HttpResponse:
             "record": episode,
             "episode": episode_page,
             "guest_cards": guest_cards(
-                episode_page.guests, records=podcasts, current_slug=episode["slug"]
+                episode_page.guests,
+                records=podcasts,
+                current_slug=episode["slug"],
+                speaker_titles=speaker_titles_by_short(guest.key for guest in episode_page.guests),
             ),
             "previous_episode": previous_episode,
             "next_episode": next_episode,
@@ -2690,7 +2686,7 @@ def person_detail(request: HttpRequest, slug: str) -> HttpResponse:
         or (profile.guest_intro.summary if profile.guest_intro else "")
         or f"{person['title']} — DataTalks.Club"
     )
-    return _render(
+    response = _render(
         request,
         "public/person_detail.html",
         path=person["public_path"],
@@ -2718,6 +2714,12 @@ def person_detail(request: HttpRequest, slug: str) -> HttpResponse:
             "breadcrumbs": person_trail,
         },
     )
+    if not any(item.state_label for group in profile.groups for item in group.items):
+        # Only past events: no count on this page can still move.
+        from core.page_cache import COUNT_FREE_RESPONSE_ATTR
+
+        setattr(response, COUNT_FREE_RESPONSE_ATTR, True)
+    return response
 
 
 @csrf_exempt
@@ -3326,6 +3328,32 @@ def _section_records(section: str) -> tuple[tuple[str, str], ...]:
             (f"/courses/{course}/{module}/{lesson}", curriculum_lastmod.get(course, ""))
             for course, module, lesson in shared_lessons
         )
+        # A course with embedded homework also publishes each module's
+        # cohort-free homework page, dated by its curriculum's last import
+        # (a rollover to the next cohort's homework is such an import).
+        homework_modules = (
+            CohortSharedModule.objects.filter(
+                terminal_homework__isnull=False,
+                cohort__visible=True,
+                shared_module__published=True,
+                shared_module__retired_at__isnull=True,
+                shared_module__curriculum__course__visible=True,
+                shared_module__curriculum__course__embedded_homework=True,
+            )
+            .order_by("shared_module__curriculum__course__slug", "shared_module__position", "id")
+            .values_list(
+                "shared_module__curriculum__course__slug",
+                "shared_module__slug",
+                "shared_module__curriculum__updated_at",
+            )
+        )
+        seen_homework: set[str] = set()
+        for course, module, updated_at in homework_modules:
+            path = f"/courses/{course}/{module}/homework"
+            if path in seen_homework:
+                continue
+            seen_homework.add(path)
+            entries.append((path, updated_at.date().isoformat() if updated_at else ""))
         return tuple(entries)
     if section == "wiki":
         discovery = (

@@ -209,7 +209,9 @@ class RegistrationSurfaceTests(TestCase):
     def test_the_family_page_of_a_closed_course_offers_the_next_edition(self) -> None:
         response = self.client.get("/courses/de-zoomcamp")
 
-        self.assertContains(response, 'href="#register"')
+        # Each action tells the one form its intent (62ecdb28).
+        self.assertContains(response, 'href="#register-self_paced"')
+        self.assertContains(response, 'href="#register-notify"')
         self.assertContains(response, 'action="/courses/register/de-zoomcamp/"')
         self.assertContains(response, "Start self-paced")
         self.assertContains(response, "Just notify me about the next cohort")

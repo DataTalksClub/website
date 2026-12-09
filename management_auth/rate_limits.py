@@ -8,6 +8,7 @@ from django.db import DatabaseError, transaction
 from django.db.models import F, Sum
 from django.utils import timezone
 
+from . import rate_counters
 from .constants import (
     ADAPTIVE_RATE_LIMIT,
     MAX_RATE_COST,
@@ -125,7 +126,102 @@ def admit(
         raise RateLimitUnavailable("management API rate storage is unavailable") from error
 
 
+def _limit_for(cost_class: str) -> int:
+    if cost_class == APIRateAdmission.CostClass.READ:
+        return READ_RATE_LIMIT
+    if cost_class == APIRateAdmission.CostClass.WRITE:
+        return WRITE_RATE_LIMIT
+    if cost_class == APIRateAdmission.CostClass.ADAPTIVE:
+        return ADAPTIVE_RATE_LIMIT
+    raise ValueError("unknown rate cost class")
+
+
+def _window_seconds() -> int:
+    return int(RATE_WINDOW.total_seconds())
+
+
+def admit_management(
+    *,
+    cost_class: str,
+    cost: int,
+    principal: APIPrincipal,
+    now=None,
+) -> None:
+    """Admit one management API call against its principal's budget.
+
+    Counts in the shared ``management_rate`` cache (no database statement);
+    while that cache is unavailable the durable :func:`admit` takes over, so
+    the limit never silently disappears.
+    """
+
+    if not MIN_RATE_COST <= cost <= MAX_RATE_COST:
+        raise ValueError("rate cost must be between 1 and 10")
+    limit = _limit_for(cost_class)
+    name = f"{cost_class}:{_subject_hash('principal', str(principal.id))}"
+    moment = now.timestamp() if now is not None else None
+    seconds = _window_seconds()
+    try:
+        total = rate_counters.add(name, cost, window_seconds=seconds, now=moment)
+    except rate_counters.CounterUnavailable:
+        admit(cost_class=cost_class, cost=cost, principal=principal, now=now)
+        return
+    if total > limit:
+        # A refused call does not consume budget, like the durable limiter.
+        rate_counters.subtract(name, cost, window_seconds=seconds, now=moment)
+        raise RateLimitExceeded(rate_counters.window(seconds, moment)[1])
+
+
 def verify_with_adaptive_limit(
+    *,
+    prefix: str,
+    verifier: Callable[[], bool],
+    now=None,
+    using: str = "default",
+) -> bool:
+    """Run ``verifier`` unless ``prefix`` already failed too often this window.
+
+    A slot is reserved before the digest runs and given back when it
+    verifies, so concurrent wrong secrets cannot overshoot the limit.  No
+    database row lock or transaction is held while the digest runs.  While
+    the shared cache is unavailable the durable database limiter is used.
+    """
+
+    name = f"adaptive:{_subject_hash('invalid-prefix', prefix)}"
+    moment = now.timestamp() if now is not None else None
+    seconds = _window_seconds()
+    try:
+        failures = rate_counters.add(name, 1, window_seconds=seconds, now=moment)
+    except rate_counters.CounterUnavailable:
+        return _verify_with_durable_adaptive_limit(
+            prefix=prefix, verifier=verifier, now=now, using=using
+        )
+    if failures > ADAPTIVE_RATE_LIMIT:
+        rate_counters.subtract(name, 1, window_seconds=seconds, now=moment)
+        raise RateLimitExceeded(rate_counters.window(seconds, moment)[1])
+    verified = verifier()
+    if verified:
+        rate_counters.subtract(name, 1, window_seconds=seconds, now=moment)
+    return verified
+
+
+def _durable_adaptive_retry_after(
+    *, subject_hash: str, cutoff, admitted_at, using: str
+) -> int | None:
+    rows = APIRateAdmission.objects.using(using).filter(
+        subject_hash=subject_hash,
+        cost_class=APIRateAdmission.CostClass.ADAPTIVE,
+        created_at__gt=cutoff,
+    )
+    failures = rows.aggregate(total=Sum("cost"))["total"] or 0
+    if failures < ADAPTIVE_RATE_LIMIT:
+        return None
+    oldest = rows.order_by("created_at").values_list("created_at", flat=True).first()
+    if oldest is None:
+        return 60
+    return math.ceil((oldest + RATE_WINDOW - admitted_at).total_seconds())
+
+
+def _verify_with_durable_adaptive_limit(
     *,
     prefix: str,
     verifier: Callable[[], bool],
@@ -136,47 +232,31 @@ def verify_with_adaptive_limit(
     cutoff = admitted_at - RATE_WINDOW
     subject_hash = _subject_hash("invalid-prefix", prefix)
     try:
+        # Short fenced check; the digest runs after the transaction committed
+        # so no row lock or pooled connection is held while it hashes.
         with transaction.atomic(using=using):
             _serialize_subject(
                 subject_hash=subject_hash,
                 cost_class=APIRateAdmission.CostClass.ADAPTIVE,
                 using=using,
             )
-            failures = (
-                APIRateAdmission.objects.using(using)
-                .filter(
-                    subject_hash=subject_hash,
-                    cost_class=APIRateAdmission.CostClass.ADAPTIVE,
-                    created_at__gt=cutoff,
-                )
-                .aggregate(total=Sum("cost"))["total"]
-                or 0
+            retry_after = _durable_adaptive_retry_after(
+                subject_hash=subject_hash,
+                cutoff=cutoff,
+                admitted_at=admitted_at,
+                using=using,
             )
-            if failures >= ADAPTIVE_RATE_LIMIT:
-                oldest = (
-                    APIRateAdmission.objects.using(using)
-                    .filter(
-                        subject_hash=subject_hash,
-                        cost_class=APIRateAdmission.CostClass.ADAPTIVE,
-                        created_at__gt=cutoff,
-                    )
-                    .order_by("created_at")
-                    .values_list("created_at", flat=True)
-                    .first()
-                )
-                retry_after = 60
-                if oldest is not None:
-                    retry_after = math.ceil((oldest + RATE_WINDOW - admitted_at).total_seconds())
-                raise RateLimitExceeded(retry_after)
-            verified = verifier()
-            if not verified:
-                APIRateAdmission.objects.using(using).create(
-                    subject_hash=subject_hash,
-                    cost_class=APIRateAdmission.CostClass.ADAPTIVE,
-                    cost=1,
-                    created_at=admitted_at,
-                )
-            return verified
+        if retry_after is not None:
+            raise RateLimitExceeded(retry_after)
+        verified = verifier()
+        if not verified:
+            APIRateAdmission.objects.using(using).create(
+                subject_hash=subject_hash,
+                cost_class=APIRateAdmission.CostClass.ADAPTIVE,
+                cost=1,
+                created_at=admitted_at,
+            )
+        return verified
     except RateLimitExceeded:
         raise
     except DatabaseError as error:

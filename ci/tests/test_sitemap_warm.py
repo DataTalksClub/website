@@ -41,6 +41,13 @@ CHILDREN = {
 }
 
 
+CHILDREN_URLS = (
+    "https://datatalks.club/books",
+    "https://datatalks.club/books/a.html",
+    "https://datatalks.club/people/x.html",
+)
+
+
 def read(url: str) -> str:
     return INDEX if url == sitemap_warm.SITEMAP_INDEX else CHILDREN[url]
 
@@ -121,3 +128,55 @@ def test_workflows_warm_after_each_refresh_and_twice_a_day() -> None:
     assert invalidate["id"] == "invalidation"
     assert "wait invalidation-completed" in invalidate["run"]
     assert "invalidated=true" in invalidate["run"]
+
+
+def test_purged_paths_keep_only_the_urls_an_invalidation_dropped() -> None:
+    # Intake 949f18e6: after a release only the invalidated pages are cold.
+    urls = [
+        "https://datatalks.club/",
+        "https://datatalks.club/about",
+        "https://datatalks.club/aboutness",
+        "https://datatalks.club/blog/post-a",
+        "https://datatalks.club/books/a-book",
+        "https://datatalks.club/podcast/s01/e01-x",
+    ]
+
+    kept = sitemap_warm.purged_urls(urls, ["/", "/about", "/blog*", "/podcast*"])
+
+    assert kept == [
+        "https://datatalks.club/",
+        "https://datatalks.club/about",
+        "https://datatalks.club/blog/post-a",
+        "https://datatalks.club/podcast/s01/e01-x",
+    ]
+    assert sitemap_warm.purged_urls(urls, []) == []
+
+
+def test_main_with_paths_fetches_only_purged_urls(monkeypatch: pytest.MonkeyPatch) -> None:
+    fetched: list[str] = []
+
+    def fake_warm(urls: list[str], **_kwargs: Any) -> sitemap_warm.Report:
+        fetched.extend(urls)
+        return sitemap_warm.Report(urls=len(urls), fetched=len(urls))
+
+    monkeypatch.setattr(sitemap_warm, "sitemap_urls", lambda: [*CHILDREN_URLS])
+    monkeypatch.setattr(sitemap_warm, "warm", fake_warm)
+
+    assert sitemap_warm.main(["--paths", '["/books*"]']) == 0
+    assert fetched == ["https://datatalks.club/books", "https://datatalks.club/books/a.html"]
+
+    fetched.clear()
+    # An invalidation covering no sitemap URL warms nothing and is no failure.
+    assert sitemap_warm.main(["--paths", '["/nowhere"]']) == 0
+    assert fetched == []
+
+
+def test_edge_refresh_hands_its_invalidated_paths_to_the_warm() -> None:
+    refresh = workflow("edge-refresh.yml")["jobs"]
+    assert refresh["invalidate"]["outputs"]["paths"] == "${{ steps.plan.outputs.paths }}"
+    assert refresh["warm"]["with"]["paths"] == "${{ needs.invalidate.outputs.paths }}"
+    warm_flow = workflow("sitemap-warm.yml")
+    assert "paths" in warm_flow["on"]["workflow_call"]["inputs"]
+    assert "paths" not in (warm_flow["on"]["workflow_dispatch"].get("inputs") or {})
+    run = warm_flow["jobs"]["warm"]["steps"][-1]["run"]
+    assert '--paths "${PURGED_PATHS}"' in run

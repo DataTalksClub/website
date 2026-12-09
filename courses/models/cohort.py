@@ -194,6 +194,16 @@ class Course(SourceProvenanceModel):
         help_text="The hashtag associated with the course family.",
     )
     visible = models.BooleanField(default=True)
+    embedded_homework = models.BooleanField(
+        default=False,
+        db_default=False,
+        help_text=(
+            "Serve homework questions on the cohort-free module homework page "
+            "(/courses/<course>/<module>/homework) and on anchored lessons, with "
+            "inline autosave, one review-and-submit and practice mode. Off keeps "
+            "the cohort homework pages as the only homework surface."
+        ),
+    )
     source_stable_id = models.CharField(  # noqa: DJ001 -- null identifies DB-managed rows.
         max_length=128,
         null=True,
@@ -495,6 +505,18 @@ class Cohort(TimingOwner, SourceProvenanceModel):
     @property
     def canonical_url_path(self) -> str:
         return f"/courses/{self.course.slug}/{self.identifier}"
+
+    @property
+    def legacy_workspace(self) -> bool:
+        """A closed shared-curriculum cohort: its own classic pages, no current rail.
+
+        The cohort-free module and lesson pages are the current edition; a
+        finished cohort's homework and project pages keep the classic
+        one-page form and link to the current edition instead of drawing its
+        lesson rail.  Cohorts of any other curriculum format render as before.
+        """
+
+        return self.finished and self.curriculum_format == CurriculumFormat.SHARED
 
     def save(self, *args, **kwargs):
         # Existing copied fixtures create Cohort rows directly.  Keep that

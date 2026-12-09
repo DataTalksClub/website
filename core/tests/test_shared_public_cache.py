@@ -80,12 +80,73 @@ class SharedPublicValueTests(TestCase):
         shared_public_value("probe", build, parts=(1,))
         self.assertEqual(len(calls), 4)
 
-    def test_a_new_release_never_reads_the_previous_release_values(self) -> None:
-        with override_settings(SOURCE_SHA="release-a"):
-            key_a = shared_public_key("probe")
-        with override_settings(SOURCE_SHA="release-b"):
-            key_b = shared_public_key("probe")
-        self.assertNotEqual(key_a, key_b)
+    def test_a_release_that_keeps_the_value_shape_keeps_the_value(self) -> None:
+        # Intake 949f18e6: the release is not part of the key any more.
+        calls: list[int] = []
+
+        def build() -> int:
+            calls.append(1)
+            return 5
+
+        with override_settings(SOURCE_SHA="a" * 40):
+            key_a = shared_public_key("probe", builder=build)
+            shared_public_value("probe", build)
+        with override_settings(SOURCE_SHA="b" * 40):
+            key_b = shared_public_key("probe", builder=build)
+            self.assertEqual(shared_public_value("probe", build), 5)
+        self.assertEqual(key_a, key_b)
+        self.assertEqual(len(calls), 1)
+
+    def test_a_release_that_changes_the_value_shape_misses(self) -> None:
+        calls: list[int] = []
+
+        def build() -> int:
+            calls.append(1)
+            return 5
+
+        shared_public_value("probe", build)
+        # A new migration (model fields) or a changed builder source file.
+        with mock.patch(
+            "core.shared_public_cache.migration_fingerprint", return_value="new-migrations"
+        ):
+            shared_public_value("probe", build)
+        with mock.patch("core.shared_public_cache.source_digest", return_value="new-source"):
+            shared_public_value("probe", build)
+        with mock.patch("core.shared_public_cache.SHARED_PUBLIC_CACHE_VERSION", 99):
+            shared_public_value("probe", build)
+        self.assertEqual(len(calls), 4)
+
+    def test_value_scope_names_the_builder_source_file(self) -> None:
+        from core.shared_public_cache import builder_fingerprint, value_scope
+
+        def build() -> int:
+            return 1
+
+        self.assertTrue(builder_fingerprint(build))
+        self.assertEqual(builder_fingerprint(build), builder_fingerprint(lambda: 2))
+        self.assertNotEqual(builder_fingerprint(build), builder_fingerprint(dict.fromkeys))
+        self.assertTrue(value_scope(build).startswith(value_scope(None)[:-1]))
+
+    def test_a_value_that_does_not_unpickle_is_a_miss_and_is_replaced(self) -> None:
+        from core.page_cache import _backend
+
+        def build() -> int:
+            return 9
+
+        key = shared_public_key("probe", builder=build)
+        assert key is not None
+        backend = _backend()
+        backend.set(key, "placeholder")
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f"UPDATE {PAGE_CACHE_TABLE} SET value = %s WHERE cache_key LIKE %s",
+                [base64.b64encode(b"\x80\x05not-a-pickle").decode(), f"%{key}"],
+            )
+        with self.assertRaises((pickle.UnpicklingError, EOFError, ValueError)):
+            backend.get(key)
+        with self.assertLogs("core.shared_public_cache", level="WARNING"):
+            self.assertEqual(shared_public_value("probe", build), 9)
+        self.assertEqual(backend.get(key), 9)
 
     def test_disabled_cache_always_builds(self) -> None:
         calls: list[int] = []
@@ -189,6 +250,11 @@ class SignedInPublicPartIsolationTests(TestCase):
         # back it with a database table, so its reads are not page queries.
         return sum(1 for query in warm if PAGE_CACHE_TABLE not in query["sql"])
 
+    # The per-member home cache (68aa34d5) serves a warm signed-in ``/`` with
+    # no page queries in either case; it is a separate layer with its own
+    # tests (core.tests.test_member_home), so it is off while this measures
+    # what the shared public cache saves.
+    @override_settings(MEMBER_HOME_CONTEXT_TTL=0)
     def test_warm_signed_in_request_spends_fewer_queries_with_the_shared_cache(self) -> None:
         for path in self._signed_in_paths():
             with self.subTest(path=path):

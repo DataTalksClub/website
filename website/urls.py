@@ -17,6 +17,7 @@ from core import views as core_views
 from courses import urls as course_urls
 from courses.views import course_aliases, course_list, site_project_gallery
 from courses.views import registration as registration_views
+from courses.views.module_homework import save_embedded_answer
 from courses.views.shared_course_assets import shared_course_asset
 from studio_courses import urls as studio_course_urls
 
@@ -105,6 +106,7 @@ urlpatterns = [
         name="surveys-2025-2026-ai-engineering-redirect",
     ),
     path("surveys/", include("surveys.urls")),
+    path("p/", include("partners.urls")),
     path("sitemaps/academy.xml", include("academy.sitemap_urls")),
     path("feed.xml", site_feed, name="site-feed"),
     path(
@@ -139,6 +141,7 @@ urlpatterns = [
     ),
     path("", core_views.home, name="home"),
     path("newsletter", core_views.newsletter, name="newsletter"),
+    path("newsletter/status", core_views.newsletter_status, name="newsletter-status"),
     path(
         "newsletter/",
         public_views.permanent_public_redirect,
@@ -325,6 +328,12 @@ urlpatterns = [
     # (GitHub Actions OIDC; content_sync/ci_trigger.py).
     path("api/content-sync/ci/", content_sync_ci_trigger.content_sync, name="content-sync-ci"),
     path("api/content-sync/", include("community_base.content_sync.urls")),
+    # Autosave of one embedded homework answer (courses.views.module_homework).
+    path(
+        "api/homework-drafts/<int:homework_id>/questions/<slug:question_key>",
+        save_embedded_answer,
+        name="embedded_homework_answer",
+    ),
     path("api/", include("api.urls")),
     path(
         "cadmin",

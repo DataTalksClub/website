@@ -144,7 +144,8 @@ class RepoEnrichmentGalleryTests(TestCase):
         response = self.gallery()
 
         self.assertContains(response, "coursework")
-        self.assertContains(response, "Collection of homework notebooks")
+        # A coursework collection is labelled, but never described as a project.
+        self.assertNotContains(response, "Collection of homework notebooks")
 
     def test_unmatched_repo_renders_plainly(self):
         response = self.gallery()
@@ -219,9 +220,49 @@ class RepoEnrichmentGalleryTests(TestCase):
         self.assertContains(response, "Learner/\u200bdeep_\u200bproject ↗")
         self.assertNotContains(response, "tree/\u200bmain")
 
-    def test_reviewer_note_is_staff_only(self):
-        anonymous = self.gallery()
-        self.assertNotContains(anonymous, "Documents throughput but never states")
+    def test_a_titled_row_links_its_title_with_the_slug_beneath(self):
+        self.rich.title, self.rich.title_source = "City Bike Streaming Pipeline", "model"
+        self.rich.save()
+
+        response = self.gallery()
+
+        self.assertContains(response, "City Bike Streaming Pipeline ↗")
+        self.assertContains(response, '<span class="repo-slug">LEARNER/\u200bRICH-PROJECT</span>')
+
+    def test_an_untitled_row_falls_back_to_its_humanised_repository_name(self):
+        city = self._enrichment(repo="learner/ml-zoomcamp-cityBikeTrips-2025", confidence="high")
+        self._submission("https://github.com/learner/ml-zoomcamp-cityBikeTrips-2025")
+
+        response = self.gallery()
+
+        self.assertEqual(city.display_title, "City Bike Trips")
+        self.assertContains(response, "City Bike Trips ↗")
+        # "low-project" humanises to one word, too thin for a title: the slug stays.
+        self.assertContains(response, "learner/\u200blow-project ↗")
+
+    def test_an_unscored_project_shows_in_review_not_not_passed(self):
+        ProjectSubmission.objects.filter(pk=self.low_submission.pk).update(passed=False)
+
+        # The cohort gallery lists not-passed rows; wider discovery is passed-only.
+        url = reverse("family_projects", args=[self.family.slug]) + "?year=2026"
+
+        pending = self.client.get(url)
+        self.assertContains(pending, "In review")
+        self.assertNotContains(pending, "Not passed")
+
+        Project.objects.filter(pk=self.project.pk).update(state="CO")
+        scored = self.client.get(url)
+        self.assertContains(scored, "Not passed")
+        self.assertNotContains(scored, "In review")
+
+    def test_an_assessment_line_is_never_shown_as_a_summary(self):
+        self.rich.card_summary = "Capstone (21, pass) with no README documentation."
+        self.rich.save()
+
+        self.assertNotContains(self.gallery(), "(21, pass)")
+
+    def test_the_internal_review_note_is_never_shown(self):
+        self.assertNotContains(self.gallery(), "Documents throughput but never states")
 
         self.client.force_login(
             User.objects.create_user(
@@ -232,4 +273,5 @@ class RepoEnrichmentGalleryTests(TestCase):
             )
         )
         staff = self.gallery()
-        self.assertContains(staff, "Documents throughput but never states")
+        self.assertNotContains(staff, "Documents throughput but never states")
+        self.assertNotContains(staff, "Review:")

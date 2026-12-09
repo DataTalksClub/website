@@ -1,5 +1,6 @@
 import dataclasses
 import logging
+import random
 import re
 from dataclasses import dataclass
 from typing import Any
@@ -19,20 +20,12 @@ from core.page_cache import COUNT_FRESHNESS_SECONDS
 from core.runtime_config import get_str_setting
 from core.shared_public_cache import shared_public_value
 from core.ttl_cache import SharedTTLCache
-from courses.course_state import (
-    FamilyCourseState,
-    cohort_last_deadlines,
-    family_course_state,
-    family_heading,
-    family_seo_title,
-    cohort_facts_line,
-    hero_meta_line,
-    live_cohort_is_running,
-)
 from courses.course_page_content import (
     CourseHero,
+    ProgramUnit,
     course_modules,
     course_state_line,
+    family_course_facts,
     family_course_sections,
     family_edition_rows,
     family_outcome_stats,
@@ -44,6 +37,16 @@ from courses.course_page_content import (
     split_current_edition,
     submission_progress,
 )
+from courses.course_state import (
+    FamilyCourseState,
+    cohort_facts_line,
+    cohort_last_deadlines,
+    family_course_state,
+    family_heading,
+    family_seo_title,
+    hero_meta_line,
+    live_cohort_is_running,
+)
 from courses.models.cohort import (
     Cohort,
     Course,
@@ -53,14 +56,15 @@ from courses.models.cohort import (
     Enrollment,
     RegistrationCampaign,
 )
-from courses.models.homework import Homework, HomeworkState
+from courses.models.homework import HomeworkState
 from courses.models.project import Project, ProjectState, ProjectSubmission
+from courses.models.project_repo_enrichment import ProjectRepoEnrichment
 from courses.models.shared_curriculum import CohortSharedModule, SharedModule
 from courses.models.testimonial import TestimonialPlacement
 from courses.registration_wall import application_status, registration_wall_context
-from courses.services.cohort_url_policy import cohort_path_only
 from courses.services.curriculum_flow import ModuleFlowItem, build_curriculum_flow
 from courses.services.invite_links import invite_link_for_family
+from courses.services.module_numbering import module_number
 from courses.services.registration_campaigns import (
     FamilyRegistration,
     active_campaign_for_cohort,
@@ -71,6 +75,7 @@ from courses.services.registration_counts import (
     public_course_and_family_registration_counts,
     public_course_registration_count,
 )
+from courses.services.self_paced import INTENT_NOTIFY, INTENT_SELF_PACED
 from courses.services.viewer_state import viewer_enrollments, viewer_registrations
 from courses.views.cohort_setup import cohort_setup_context
 from courses.views.course_homepage import add_course_homepage_info, get_course_outcome
@@ -86,11 +91,11 @@ from courses.views.family_primary_action import (
     cohort_is_running,
     cohort_words,
     family_primary_action,
+    intent_href,
     upcoming_cohort,
 )
-from courses.views.project_gallery_groups import family_project_submissions
 from courses.views.registration_marketing import registration_marketing
-from courses.views.site_project_gallery import decorate_gallery_rows
+from courses.views.site_project_gallery import _github_repo_slug, decorate_gallery_rows
 from courses.views.url_utils import get_cohort_or_404
 
 logger = logging.getLogger(__name__)
@@ -747,6 +752,26 @@ def _family_instructors(family: Any) -> tuple[dict[str, Any], ...]:
     )
 
 
+def _family_sponsors(family: Any) -> dict[str, Any]:
+    """The family's directory sponsors for the events' sponsor block, and their notes.
+
+    ``courses.CourseSponsor`` rows in order, each read into the same entry an
+    event page draws (``events.sponsors.sponsor_entry``: name, logo URL, and
+    the ``/sponsors`` entry or the sponsor's own site), plus each link's
+    non-empty ``note`` -- the line on what the sponsor provides for this course.
+    No rows: no entries, and the page draws no Sponsors chapter.
+    """
+
+    from courses.models import CourseSponsor
+    from events.sponsors import sponsor_entry, sponsor_link_queryset
+
+    links = list(sponsor_link_queryset(CourseSponsor).filter(course=family))
+    return {
+        "entries": [sponsor_entry(link.sponsor) for link in links],
+        "notes": [link.note.strip() for link in links if link.note.strip()],
+    }
+
+
 def family_lede(family: Course) -> str:
     """Return the family's one-line lede, or nothing when it would repeat the heading.
 
@@ -983,7 +1008,7 @@ _FAMILY_CURRICULUM_CACHE: SharedTTLCache[
     ),
 )
 _GALLERY_PREVIEW_CACHE: SharedTTLCache[
-    tuple[int, tuple[str, ...]], tuple[int, list[ProjectSubmission]]
+    tuple[int, str, tuple[str, ...]], tuple[int, list[ProjectSubmission]]
 ] = SharedTTLCache(
     "courses.family_gallery_preview",
     ttl_seconds=_FAMILY_SHARED_TTL_SECONDS,
@@ -1016,24 +1041,45 @@ def _savepoint_scope() -> tuple[str, ...]:
     return tuple(savepoints) if savepoints else ()
 
 
+#: How many of the newest eligible projects the weekly showcase rotates through.
+FAMILY_SHOWCASE_POOL = 24
+
+
+def showcase_pick(eligible: list, *, seed: str, limit: int = FAMILY_GALLERY_PREVIEW_LIMIT):
+    """A deterministic weekly pick of ``limit`` from the first ``FAMILY_SHOWCASE_POOL``.
+
+    ``eligible`` comes newest cohort first; the pick keeps that order, so the
+    newest work still leads the cards. The same seed (family and ISO week)
+    always picks the same cards.
+    """
+
+    pool = eligible[:FAMILY_SHOWCASE_POOL]
+    if len(pool) <= limit:
+        return list(pool)
+    chosen = set(random.Random(seed).sample(range(len(pool)), limit))
+    return [item for index, item in enumerate(pool) if index in chosen]
+
+
 def _family_gallery_preview(
     family: Course,
     cohorts: list[Cohort],
 ) -> tuple[int, list[ProjectSubmission]]:
-    """Return ``(submission_count, preview_submissions)`` without sorting the whole gallery.
+    """Return ``(submission_count, showcase_submissions)`` for the landing page.
 
-    The landing page's inline preview shows up to ``FAMILY_GALLERY_PREVIEW_LIMIT``
-    passed submissions with no vote/score/pass badges, so computing correlated
-    vote/review subqueries and sorting thousands of rows in SQL is wasted work.
-    We count with a narrow indexable query and fetch a small newest-first
-    candidate window, decorating and partitioning by repository availability in
-    Python (falling back to the full gallery queryset only if almost every
-    recent candidate is unavailable).
+    The showcase only shows work that reads well on a card: a passed
+    submission whose repository is still live and whose enrichment the import
+    marked ``showcase_ok`` (high confidence, not coursework, a validated title
+    and summary). One card per learner and per repository, newest cohort
+    first, then a deterministic weekly rotation (seeded by the ISO week) over
+    the newest ``FAMILY_SHOWCASE_POOL``. Fewer eligible projects show fewer
+    cards; nothing else fills the gap.
     """
 
     cohort_ids = [cohort.pk for cohort in cohorts]
     if not cohort_ids:
         return (0, [])
+    iso_year, iso_week, _ = timezone.localdate().isocalendar()
+    seed = f"{family.pk}:{iso_year}-W{iso_week:02d}"
 
     def _compute() -> tuple[int, list[ProjectSubmission]]:
         base_qs = ProjectSubmission.objects.filter(
@@ -1044,35 +1090,39 @@ def _family_gallery_preview(
         if not submission_count:
             return (0, [])
 
-        candidate_limit = FAMILY_GALLERY_PREVIEW_LIMIT * 6
-        candidates = list(
-            base_qs.filter(passed=True)
-            .select_related("project", "project__course", "enrollment")
-            .order_by(
-                "-project__course__year",
-                "-project__course_id",
-                "project_id",
-                "submitted_at",
-            )[:candidate_limit]
-        )
-        decorate_gallery_rows(candidates, family)
-        available = [
-            sub
-            for sub in candidates
-            if not (sub.repo_enrichment and sub.repo_enrichment.is_unavailable)
-        ]
-        unavailable = [
-            sub for sub in candidates if sub.repo_enrichment and sub.repo_enrichment.is_unavailable
-        ]
-        if len(available) < FAMILY_GALLERY_PREVIEW_LIMIT and len(candidates) == candidate_limit:
-            gallery_submissions = list(
-                family_project_submissions(family).filter(passed=True)[
-                    :FAMILY_GALLERY_PREVIEW_LIMIT
-                ]
+        showcase_repos = set(
+            ProjectRepoEnrichment.objects.filter(showcase_ok=True).values_list(
+                "repo_lower", flat=True
             )
-            decorate_gallery_rows(gallery_submissions, family)
-        else:
-            gallery_submissions = (available + unavailable)[:FAMILY_GALLERY_PREVIEW_LIMIT]
+        )
+        if not showcase_repos:
+            return (submission_count, [])
+        candidates = (
+            base_qs.filter(passed=True)
+            .values_list("pk", "github_link", "enrollment__student_id")
+            .order_by("-project__course__year", "-project__course_id", "project_id", "submitted_at")
+        )
+        eligible: list[int] = []
+        seen_learners: set[int] = set()
+        seen_repos: set[str] = set()
+        for pk, github_link, student_id in candidates.iterator():
+            slug = _github_repo_slug(github_link)
+            if slug not in showcase_repos or slug in seen_repos or student_id in seen_learners:
+                continue
+            seen_repos.add(slug)
+            seen_learners.add(student_id)
+            eligible.append(pk)
+            if len(eligible) >= FAMILY_SHOWCASE_POOL:
+                break
+        picked = showcase_pick(eligible, seed=seed)
+        by_pk = {
+            submission.pk: submission
+            for submission in ProjectSubmission.objects.filter(pk__in=picked).select_related(
+                "project", "project__course", "enrollment"
+            )
+        }
+        gallery_submissions = [by_pk[pk] for pk in picked if pk in by_pk]
+        decorate_gallery_rows(gallery_submissions, family)
         for submission in gallery_submissions:
             # The card names the repository itself -- not the host, the
             # owner (the byline names the learner) or a /tree/<branch> path:
@@ -1081,7 +1131,7 @@ def _family_gallery_preview(
         return (submission_count, gallery_submissions)
 
     return _GALLERY_PREVIEW_CACHE.get_or_compute(
-        (family.pk, _savepoint_scope()),
+        (family.pk, seed, _savepoint_scope()),
         _compute,
     )
 
@@ -1148,6 +1198,125 @@ def _family_curriculum(
         else {}
     )
     return shared_modules, placements_by_module_id
+
+
+def _family_program_inputs(
+    family: Course,
+    *,
+    front_cohort: Cohort | None,
+    schedule_cohort: Cohort | None,
+    shared_modules: list,
+    placements_by_module_id: dict,
+    syllabus_units: list,
+    unit_due_dates: list,
+    syllabus_rows,
+    projects_by_cohort: dict,
+) -> tuple[list[ProgramUnit], list[ProgramUnit], tuple]:
+    """The modules, stray homework and projects of the "Program and schedule" list.
+
+    Each module's deadline is joined by record, never by title: a shared
+    module takes the terminal homework of the schedule cohort's own placement
+    of it; a family without shared modules lists that cohort's homework, each
+    the module itself.  A homework of the schedule cohort no placement claims
+    is its own unnumbered row.  The projects are that cohort's, one row per
+    project with its attempts.  Without a schedule cohort the list is the
+    front cohort's program (its dates only order the rows; none is shown).
+    """
+
+    if schedule_cohort is None:
+        modules = [
+            ProgramUnit(
+                title=row.title,
+                summary=row.summary,
+                url=row.url if shared_modules else "",
+                due=due,
+                # The syllabus row's index is the module's own number.
+                number=str(int(row.index)) if row.index.isdigit() else "",
+            )
+            for row, due in zip(
+                (row for row in syllabus_rows if not row.is_project), unit_due_dates, strict=True
+            )
+        ]
+        return modules, [], tuple(row for row in syllabus_rows if row.is_project)
+
+    # A homework the course team still marks "[DRAFT]" in its title is a
+    # placeholder, not a published deadline.
+    if not shared_modules and front_cohort is not None and schedule_cohort.pk == front_cohort.pk:
+        homeworks = list(syllabus_units)
+    else:
+        homeworks = list(homework_rows_for_cohort(schedule_cohort))
+    homeworks = [hw for hw in homeworks if "[draft]" not in (hw.title or "").lower()]
+    if shared_modules:
+        placements = (
+            placements_by_module_id
+            if front_cohort is not None and schedule_cohort.pk == front_cohort.pk
+            else _family_curriculum(family, schedule_cohort)[1]
+        )
+        claimed: set[int] = set()
+        modules = []
+        for position, module in enumerate(shared_modules, start=1):
+            placement = placements.get(module.pk)
+            homework = (
+                placement.terminal_homework
+                if placement is not None and placement.terminal_homework_id
+                else None
+            )
+            if homework is not None:
+                claimed.add(homework.pk)
+            unit = family_syllabus_rows([module])[0]
+            modules.append(
+                ProgramUnit(
+                    title=unit.title,
+                    summary=unit.summary,
+                    url=reverse("shared_module", args=[family.slug, module.slug]),
+                    due=homework.due_date if homework is not None else None,
+                    number=str(module_number(module.slug, position)),
+                )
+            )
+        extra = [
+            ProgramUnit(title=row.title, summary=row.summary, due=homework.due_date)
+            for homework in homeworks
+            if homework.pk not in claimed
+            for row in family_syllabus_rows([homework])
+        ]
+    else:
+        # The public overview carries no links into a cohort's LMS pages.
+        modules = [
+            ProgramUnit(title=row.title, summary=row.summary, due=homework.due_date)
+            for homework in homeworks
+            for row in family_syllabus_rows([homework])
+        ]
+        extra = []
+
+    projects = projects_by_cohort.get(schedule_cohort.pk)
+    if projects is None:
+        projects = list(
+            Project.objects.filter(course=schedule_cohort).only(
+                "title",
+                "slug",
+                "description",
+                "instructions_url",
+                "submission_due_date",
+                "peer_review_due_date",
+            )
+        )
+    project_rows = merge_syllabus_rows_with_projects(
+        (),
+        [],
+        projects,
+        [
+            reverse(
+                "cohort_project",
+                kwargs={
+                    "course_slug": family.slug,
+                    "cohort_identifier": schedule_cohort.identifier,
+                    "project_slug": project.slug,
+                },
+            )
+            for project in projects
+        ],
+    )
+    return modules, extra, project_rows
 
 
 #: The family landing's public context and rendered chapters live this long in
@@ -1605,42 +1774,20 @@ def _family_public_context(family: Course, today, page_path: str) -> dict:
         count_line = f"{registered:,} already registered" + (
             f" for the {offered_cohort.identifier} cohort" if offered_cohort is not None else ""
         )
-    # The dates section reads the cohort the reader would join, else the one
-    # running now.
+    # The program-and-schedule section reads the cohort the reader would join,
+    # else the one running now.
     schedule_cohort = hero_next_cohort or running_front_cohort
-    schedule_items: list[tuple] = []
-    if schedule_cohort is not None:
-        # A homework the course team still marks "[DRAFT]" in its title is a
-        # placeholder, not a published deadline.
-        schedule_projects = projects_by_cohort.get(schedule_cohort.pk)
-        if schedule_projects is None:
-            schedule_projects = list(
-                Project.objects.filter(course=schedule_cohort).only(
-                    "title", "submission_due_date", "peer_review_due_date"
-                )
-            )
-        if (
-            not shared_modules
-            and front_cohort is not None
-            and schedule_cohort.pk == front_cohort.pk
-        ):
-            schedule_homeworks = [
-                hw for hw in syllabus_units if "[draft]" not in (hw.title or "").lower()
-            ]
-        else:
-            schedule_homeworks = list(
-                Homework.objects.filter(course=schedule_cohort)
-                .exclude(title__icontains="[draft]")
-                .only("title", "due_date")
-            )
-        schedule_items = [
-            (homework.title, homework.due_date) for homework in schedule_homeworks
-        ] + [
-            # A project's row carries its peer-review deadline too, so the
-            # page shows one row per attempt (t4315u).
-            (project.title, project.submission_due_date, project.peer_review_due_date)
-            for project in schedule_projects
-        ]
+    program_modules, program_extra_homework, program_projects = _family_program_inputs(
+        family,
+        front_cohort=front_cohort,
+        schedule_cohort=schedule_cohort,
+        shared_modules=shared_modules,
+        placements_by_module_id=placements_by_module_id,
+        syllabus_units=syllabus_units,
+        unit_due_dates=unit_due_dates,
+        syllabus_rows=syllabus_rows,
+        projects_by_cohort=projects_by_cohort,
+    )
     family_tools = tuple(tool.strip() for tool in (family.catalog_tools or ()) if str(tool).strip())
     default_seo_title = f"{family.title}: cohorts, syllabus and registration — DataTalks.Club"
     if state_driven:
@@ -1679,8 +1826,9 @@ def _family_public_context(family: Course, today, page_path: str) -> dict:
             state_title=course_state.hero_line if state_driven else "",
             state_line=state_line,
         ),
-        # The intro, dates and program in the campaign's section shape:
-        # campaign copy where it has them, family and cohort records otherwise.
+        # The intro and the one "Program and schedule" section in the
+        # campaign's section shape: the campaign's intro where it has one, the
+        # family and cohort records for the program and its dates.
         "family_marketing": family_course_sections(
             campaign_marketing=(
                 registration_marketing(campaign.marketing_markdown, title=campaign.title)
@@ -1689,12 +1837,37 @@ def _family_public_context(family: Course, today, page_path: str) -> dict:
             ),
             overview=overview,
             schedule_cohort=schedule_cohort,
-            schedule_items=schedule_items,
-            syllabus_rows=syllabus_rows,
+            today=today,
+            modules=program_modules,
+            extra_homework=program_extra_homework,
+            projects=program_projects,
             tools=family_tools,
-            link_program=cohort_path_only(family),
+            facts=family_course_facts(
+                # How the course runs, from its editions: live cohorts and/or
+                # materials a learner can take at their own pace.
+                format_label=" or ".join(
+                    words
+                    for words, present in (
+                        (
+                            "live cohort",
+                            any(c.delivery_mode == DeliveryMode.LIVE.value for c in cohorts),
+                        ),
+                        ("self-paced", materials_on_platform or self_paced_cohort is not None),
+                    )
+                    if present
+                ).capitalize(),
+                cohort=schedule_cohort,
+                duration_weeks=family.catalog_duration_weeks,
+                hours_per_week=family.catalog_hours_per_week,
+                module_count=len(program_modules),
+                project_count=len(program_projects),
+                certificate=certificate_cohort is not None,
+            ),
         ),
         "family_instructors": _family_instructors(family),
+        # The family's directory sponsors (courses.CourseSponsor), drawn with
+        # the event page's sponsor block, and what each provides.
+        "family_sponsors": _family_sponsors(family),
         "family_next_cohort": hero_next_cohort,
         "family_offered_cohort": offered_cohort,
         "family_register_label": f"Register for {cohort_words(offered_cohort)}",
@@ -1705,6 +1878,24 @@ def _family_public_context(family: Course, today, page_path: str) -> dict:
         "family_registration": registration,
         "family_registration_href": (
             reverse("registration_campaign", args=[registration.campaign.slug])
+            if registration.campaign is not None
+            else ""
+        ),
+        # The two "next cohort" buttons of the join cards (owner decision
+        # 2026-12-09): the same form, told apart by its intent.
+        "family_register_self_paced_href": (
+            intent_href(
+                reverse("registration_campaign", args=[registration.campaign.slug]),
+                INTENT_SELF_PACED,
+            )
+            if registration.campaign is not None
+            else ""
+        ),
+        "family_register_notify_href": (
+            intent_href(
+                reverse("registration_campaign", args=[registration.campaign.slug]),
+                INTENT_NOTIFY,
+            )
             if registration.campaign is not None
             else ""
         ),
@@ -1733,6 +1924,9 @@ def _family_public_context(family: Course, today, page_path: str) -> dict:
         "family_overview": overview,
         "front_cohort": front_cohort,
         "family_syllabus_rows": syllabus_rows,
+        # The day the program's states ("Next deadline", past rows) were
+        # decided for: the public body is cached per day.
+        "today": today,
         "family_outcome_stats": outcome_stats,
         "has_learner_projects": has_learner_projects,
         "family_gallery_submissions": gallery_submissions,

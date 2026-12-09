@@ -147,7 +147,10 @@ class CourseFamilyNavigationTest(TestCase):
                 )
                 self.assertContains(response, f'href="{route_url}"')
 
-        projects_url = reverse("cohort_projects", args=[self.family.slug, self.current.identifier])
+        projects_url = (
+            reverse("family_projects", args=[self.family.slug])
+            + f"?year={self.current.identifier}"
+        )
         self.assertContains(response, f'href="{projects_url}"')
 
         self.assertContains(response, "Course dashboard")

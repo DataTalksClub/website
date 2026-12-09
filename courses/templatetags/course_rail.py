@@ -9,14 +9,14 @@ register = template.Library()
 
 
 @register.simple_tag(takes_context=True)
-def course_rail_outline(context, module, context_q=""):
+def course_rail_outline(context, module):
     """Every module of the course with the reader's progress (see ``course_rail``)."""
 
     rail = context.get("rail")
     if rail is not None and rail.modules:
         return rail
     request = context.get("request")
-    return course_rail(getattr(request, "user", None), module, context_q or "")
+    return course_rail(getattr(request, "user", None), module)
 
 
 @register.simple_tag

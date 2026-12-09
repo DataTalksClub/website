@@ -11,6 +11,7 @@ from core.ttl_cache import SharedTTLCache
 from courses.models.cohort import Cohort, Enrollment, User
 from courses.models.homework import (
     Answer,
+    AnswerTypes,
     Homework,
     HomeworkState,
     Question,
@@ -19,12 +20,10 @@ from courses.models.homework import (
 from courses.models.homework_solution import HomeworkSolution
 from courses.models.shared_curriculum import CohortSharedModule, SharedLesson
 from courses.registration_wall import registration_wall_context
-from courses.services.cohort_url_policy import legacy_workspace
-from courses.services.course_context import context_query
 from courses.services.enrollment import enroll_learner
 from courses.services.enrollment_flags import learning_in_public_disabled
 from courses.services.registration_campaigns import active_campaign_for_cohort
-from courses.views.homework_answers import process_question_options
+from courses.views.homework_answers import ANY_ANSWER_NOTE, process_question_options
 from courses.views.url_utils import cohort_url, get_cohort_or_404
 
 
@@ -239,11 +238,10 @@ def homework_navigation_context(
         "homework_module": homework_terminal_module(homework),
         "shared_homework_module": shared_homework_module,
         "shared_homework_module_lessons": shared_homework_module_lessons,
-        "context_q": context_query(course),
-        # A closed cohort of a path-only family is a legacy workspace: the
+        # A closed shared-curriculum cohort is a legacy workspace: the
         # current edition's lesson rail is not its own, and the page keeps
-        # the classic one-page form (courses.services.cohort_url_policy).
-        "legacy_workspace": legacy_workspace(course),
+        # the classic one-page form (Cohort.legacy_workspace).
+        "legacy_workspace": course.legacy_workspace,
     }
 
 
@@ -252,11 +250,10 @@ def homework_detail_build_context_not_authenticated(
     homework: Homework,
     questions: list[Question],
 ) -> dict:
-    question_answers = question_answers_for_submission(
-        homework,
-        questions,
-        None,
-    )
+    # Correct answers are login-only on every homework page: a signed-out
+    # visitor (and every cached public copy) sees the questions and their
+    # options, never which option is right or the expected free-form answer.
+    question_answers = public_question_answers(questions, scored=homework.is_scored())
     accepting_submissions = homework.state == HomeworkState.OPEN.value
     context = {
         "course": course,
@@ -274,6 +271,32 @@ def homework_detail_build_context_not_authenticated(
     context["registration_campaign"] = active_campaign_for_cohort(course)
 
     return context
+
+
+def public_question_answers(
+    questions: list[Question], *, scored: bool = False
+) -> list[tuple[Question, dict]]:
+    """Each question with its options and no answer key, for a signed-out page.
+
+    A scored free-form question that accepts any answer still says so: that
+    note is not an answer key.
+    """
+
+    question_answers = []
+    for question in questions:
+        if question.has_choice_answers():
+            processed: dict = {
+                "options": [
+                    {"value": option, "is_selected": False, "index": index}
+                    for index, option in enumerate(question.get_possible_answers(), start=1)
+                ]
+            }
+        else:
+            processed = {"text": ""}
+            if scored and question.answer_type == AnswerTypes.ANY.value:
+                processed["expected_note"] = ANY_ANSWER_NOTE
+        question_answers.append((question, processed))
+    return question_answers
 
 
 def submission_answer_map(

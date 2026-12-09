@@ -253,7 +253,8 @@ class CourseStateLineUnitTests(SimpleTestCase):
 
         self.assertEqual(
             course_state_line(next_cohort=cohort, duration_weeks=17),
-            "Starts Jan 18, 2027 · 12 weeks · free",
+            # The schedule's own date format, so the hero and the program agree.
+            "Starts Mon 18 Jan 2027 · 12 weeks · free",
         )
 
     def test_only_backed_parts_are_said(self):

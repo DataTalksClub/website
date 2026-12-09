@@ -243,7 +243,10 @@ HISTORICAL_WORKFLOW_SHA256 = "d6730d36c41866adcfd933ef733132e26ea67d292ddd0334ca
 # Intake f47af4b3 renames the operator digest to the registration digest and
 # enrolls its service module in strict mypy (configuration only).
 # Intake fd400b73 enrolls the signed-in shared-cache tests in strict mypy (configuration only).
-STUDIO_COURSES_PYPROJECT_SHA256 = "6e5ee9926fda4afd4367bd2764bd8348438b69613f47acec9ea26493b164a929"
+# Embedded homework enrolls its three modules in strict mypy (configuration only).
+# Course-family sponsors (courses.CourseSponsor, dtc courses sponsors) join
+# strict mypy (configuration only, no dependency change).
+STUDIO_COURSES_PYPROJECT_SHA256 = "0e4420739c55fb1766807978e9f97160b55063bb1f26a1fcf86f53aa3c6b3b41"
 # Issue #456's cb v0.5.28 pin bump moved the lock one advisory step
 # (urllib3 2.7.0 -> 2.8.0). Issue #462's v0.5.29 pin bump changes only the
 # community-base entry (tag and commit 22d5fcd0); the reviewed remediation

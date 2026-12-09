@@ -22,6 +22,10 @@ def course_to_dict(course):
         "github_repo_url": course.github_repo_url,
         "finished": course.finished,
         "visible": course.visible,
+        # ``shared`` cohorts use the cohort-free module/lesson pages and,
+        # once finished, the legacy workspace; ``legacy``/``modules`` keep
+        # their own page format.
+        "curriculum_format": course.curriculum_format,
         "social_media_hashtag": course.social_media_hashtag,
         "min_projects_to_pass": course.min_projects_to_pass,
         "homework_problems_comments_field": (

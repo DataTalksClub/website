@@ -21,6 +21,7 @@ from courses.models import ProjectRepoEnrichment
 from scripts.prod.import_project_repo_enrichment import (
     ProjectRepoEnrichmentImportFailure,
     run,
+    run_titles,
 )
 
 PROD_ROOT = Path(scripts.prod.__file__).resolve().parent
@@ -235,3 +236,111 @@ class ProjectRepoEnrichmentImportTests(TestCase):
             self._run()
 
         self.assertIn("duplicate_enrichment_repo", str(caught.exception))
+
+
+class ProjectTitlesImportTests(TestCase):
+    """The titles pass: validated titles/summaries onto existing rows."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        scratch_root = PROD_ROOT.parents[1] / ".tmp"
+        scratch_root.mkdir(parents=True, exist_ok=True)
+        self.root = Path(tempfile.mkdtemp(prefix="repo-titles-test-", dir=scratch_root))
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.capstone = ProjectRepoEnrichment.objects.create(
+            repo="alice/capstone",
+            repo_lower="alice/capstone",
+            availability="live",
+            confidence="high",
+            card_summary="Ad-performance pipeline on GCP with dbt and BigQuery",
+            structured={
+                "repo": "alice/capstone",
+                "schema": "course-structured-v1",
+                "title": {"value": "Ad Performance Pipeline - DE Zoomcamp Project"},
+            },
+        )
+        self.thin = ProjectRepoEnrichment.objects.create(
+            repo="bob/ml_zoomcamp_midterm",
+            repo_lower="bob/ml_zoomcamp_midterm",
+            availability="live",
+            confidence="low",
+            card_summary="ML Zoomcamp midterm (21, pass) with no README documentation.",
+        )
+
+    def _titles(self, rows: list[dict[str, object]]) -> Path:
+        path = self.root / "titles.jsonl"
+        path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+        return path
+
+    def test_readme_titles_are_cleaned_and_fill_blank_titles(self) -> None:
+        report = run_titles(title_sources=[], derive_readme_titles=True)
+
+        self.capstone.refresh_from_db()
+        self.assertEqual(self.capstone.title, "Ad Performance Pipeline")
+        self.assertEqual(self.capstone.title_source, "readme")
+        self.assertTrue(self.capstone.showcase_ok)
+        self.assertEqual(report["titles"]["readme_titles"], 1)
+        self.assertEqual(report["titles"]["showcase_ok_total"], 1)
+
+    def test_model_records_are_validated_before_they_are_written(self) -> None:
+        source = self._titles(
+            [
+                {
+                    "repo": "bob/ml_zoomcamp_midterm",
+                    "title": "Loan Default Prediction Service",
+                    "card_summary": "Predicts loan default from applicant data via FastAPI",
+                    "is_coursework": False,
+                    "title_source": "model",
+                    "confidence": "high",
+                },
+                {
+                    "repo": "alice/capstone",
+                    "title": "ML Zoomcamp Capstone",
+                    "card_summary": "Passed capstone with a solid score",
+                },
+                {"repo": "nobody/unknown", "title": "Weather Data Pipeline"},
+            ]
+        )
+
+        dry = run_titles(title_sources=[source], apply=False)
+        self.thin.refresh_from_db()
+        self.assertEqual(self.thin.title, "")
+
+        report = run_titles(title_sources=[source])
+
+        self.thin.refresh_from_db()
+        self.assertEqual(self.thin.title, "Loan Default Prediction Service")
+        self.assertEqual(self.thin.title_source, "model")
+        self.assertEqual(self.thin.confidence, "high")
+        self.assertTrue(self.thin.showcase_ok)
+        self.assertEqual(set(report["rejected"]), {"alice/capstone", "nobody/unknown"})
+        self.assertEqual(dry["rejected"], report["rejected"])
+        self.capstone.refresh_from_db()
+        self.assertEqual(self.capstone.title, "")
+
+    def test_coursework_drops_the_summary_and_leaves_the_showcase(self) -> None:
+        source = self._titles(
+            [{"repo": "alice/capstone", "is_coursework": True, "title_source": "model"}]
+        )
+
+        run_titles(title_sources=[source], derive_readme_titles=True)
+
+        self.capstone.refresh_from_db()
+        self.assertTrue(self.capstone.is_coursework)
+        self.assertEqual(self.capstone.card_summary, "")
+        self.assertFalse(self.capstone.showcase_ok)
+
+    def test_a_release_import_never_replaces_a_model_title(self) -> None:
+        self.capstone.title, self.capstone.title_source = "Ad Spend Pipeline", "model"
+        self.capstone.save()
+        enrichment = self.root / "enrichment.jsonl"
+        structured = self.root / "structured.jsonl"
+        enrichment.write_text(
+            json.dumps(dict(ENRICHMENT_ROWS[0], repo="alice/capstone")) + "\n", encoding="utf-8"
+        )
+        structured.write_text("", encoding="utf-8")
+
+        run(enrichment_source=enrichment, structured_source=structured)
+
+        self.capstone.refresh_from_db()
+        self.assertEqual(self.capstone.title, "Ad Spend Pipeline")

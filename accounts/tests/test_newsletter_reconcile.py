@@ -305,9 +305,15 @@ class NewsletterReconcileTests(RegistrantMailTestCase):
         self.opt_outs["gap-event@example.invalid"] = {
             "categories": [{"tag": "newsletter", "enabled": False}],
         }
+        # The pacer's clock only moves when it sleeps, so the wait it asks for
+        # does not shrink with the wall time a loaded test runner spends
+        # between the two batch reads.
+        clock = [1000.0]
+        sleep = Mock(side_effect=lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+        fake_time = Mock(monotonic=lambda: clock[0], sleep=sleep)
         with (
             patch("accounts.services.newsletter_reconcile.APPLY_BATCH_SIZE", 2),
-            patch("accounts.services.newsletter_reconcile.time.sleep") as sleep,
+            patch("accounts.services.newsletter_reconcile.time", fake_time),
         ):
             run, _, request = self.run_reconcile(apply=True)
         self.assertEqual(run.counts["excluded_newsletter_category_opt_out"], 1)

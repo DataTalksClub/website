@@ -20,6 +20,7 @@ from core.bootstrap import RuntimeEnvironment
 from core.models import AuditEvent
 from management_api.openapi import generate_document
 from management_auth.models import APIPrincipal, APIRateAdmission
+from management_auth.rate_counters import clear_all as clear_management_rate_counters
 from management_auth.services import issue_credential_once
 
 OWNER_EMAIL = "oauth-provider-owner@example.test"
@@ -66,6 +67,7 @@ class AdminOAuthProviderTests(TestCase):
 
     def clear_rate_admissions(self) -> None:
         APIRateAdmission.objects.all().delete()
+        clear_management_rate_counters()
 
     def test_get_lists_every_installed_provider_with_no_secret_anywhere(self) -> None:
         SocialApp.objects.create(

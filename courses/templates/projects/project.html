@@ -16,6 +16,14 @@
   .project-description {
     color: var(--body-text);
     max-width: 46rem;
+    /* A bare repository URL in the brief breaks instead of widening the page. */
+    overflow-wrap: anywhere;
+  }
+
+  .project-description pre,
+  .project-description table {
+    max-width: 100%;
+    overflow-x: auto;
   }
 
   /* The brief is the repository's project document, so its own h2/h3 sit
@@ -185,13 +193,6 @@
 {% endblock %}
 
 {% block hero_status %}
-  {% if is_authenticated %}
-    {% if has_submission %}
-      <span class="status-pill status-pill-live">Submitted</span>
-    {% else %}
-      <span class="status-pill status-pill-wait">Not submitted</span>
-    {% endif %}
-  {% endif %}
 {% endblock %}
 
 {% block hero_heading %}
@@ -199,32 +200,39 @@
 {% endblock %}
 
 {% block hero_instructions %}
-  {% if project_instructions_url %}
-    {% include "core/_button.html" with href=project_instructions_url label=project_instructions_label variant="secondary" compact=True target="_blank" rel="noopener noreferrer" %}
-  {% endif %}
-  {% if project_criteria_url %}
-    <p><a class="band-link" href="{{ project_criteria_url }}">Evaluation criteria</a></p>
-  {% endif %}
 {% endblock %}
 
 {% block hero_specs %}
-  <dl class="spec-strip submission-specs">
-    <div class="spec">
-      <dt class="mono-label">deadline</dt>
-      <dd>
-        <strong>{{ project.submission_due_date|user_datetime:request }}</strong>
-        <span class="time-left" data-deadline="{{ project.submission_due_date|date:"c" }}" data-prefix="false"></span>
-      </dd>
-    </div>
-  </dl>
-  <p class="project-note">
+  {% comment %}
+    The homework page's facts line, word for word: the deadline in the site's
+    schedule voice, the live countdown, the learner's status pill and the
+    timezone note on one line; the instructions and criteria as small links
+    below it.
+  {% endcomment %}
+  <p class="submission-meta" data-testid="project-meta">
+    <span class="submission-meta-due">Due <time datetime="{{ project.submission_due_date|date:"c" }}">{{ project.submission_due_date|user_deadline:request }}</time></span>
+    <span class="time-left" data-deadline="{{ project.submission_due_date|date:"c" }}" data-prefix="false"></span>
     {% if is_authenticated %}
-      Deadlines are shown in your
-      <a class="band-link" href="{% url 'account_settings' %}#display-preferences-section">account timezone</a>.
+      {% if has_submission %}
+        <span class="status-pill status-pill-live">Submitted</span>
+      {% else %}
+        <span class="status-pill status-pill-wait">Not submitted</span>
+      {% endif %}
+      <span class="submission-meta-note" title="Deadlines are shown in your account timezone.">in your <a class="band-link" href="{% url 'account_settings' %}#display-preferences-section">account timezone</a></span>
     {% else %}
-      Deadlines are shown in your timezone.
+      <span class="submission-meta-note" title="Deadlines are shown in your timezone.">in your timezone</span>
     {% endif %}
   </p>
+  {% if project_instructions_url or project_criteria_url %}
+    <div class="submission-meta-links">
+      {% if project_instructions_url %}
+        {% include "core/_button.html" with href=project_instructions_url label=project_instructions_label variant="subtle" compact=True target="_blank" rel="noopener noreferrer" %}
+      {% endif %}
+      {% if project_criteria_url %}
+        <a class="band-link" href="{{ project_criteria_url }}">Evaluation criteria</a>
+      {% endif %}
+    </div>
+  {% endif %}
 {% endblock %}
 
 {% block studio_corner %}
@@ -326,8 +334,8 @@
 {% block page_content %}
   {% if shared_project_module and legacy_workspace %}
     {% comment %}
-      A closed cohort of a path-only family is a legacy workspace
-      (courses.services.cohort_url_policy): no current-edition rail, one link
+      A closed shared-curriculum cohort is a legacy workspace
+      (Cohort.legacy_workspace): no current-edition rail, one link
       to the current edition's lessons at the clean module path.
     {% endcomment %}
     {{ block.super }}
@@ -344,7 +352,7 @@
       <div class="module-main">
         {{ block.super }}
       </div>
-      {% include "courses/_shared_module_rail.html" with module=shared_project_module lessons=shared_project_module_lessons course_family=course_family context_q=context_q delivery_cohort=course terminal_homework=None current_homework=None current_project=project %}
+      {% include "courses/_shared_module_rail.html" with module=shared_project_module lessons=shared_project_module_lessons course_family=course_family delivery_cohort=course terminal_homework=None current_homework=None current_project=project %}
     </div>
   {% else %}
     {{ block.super }}

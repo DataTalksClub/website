@@ -1,9 +1,17 @@
 {% extends "public/text_page.html" %}
 {% block title %}Your Slack invitation{% endblock %}
 {% block content %}
-<p>This invitation can be used once. Continue when you are ready to join Slack.</p>
-<form method="post" class="cmp-form">
-  {% csrf_token %}
-  <div class="cmp-form-actions"><button type="submit" class="cta cta-primary interactive-lift">Use invitation and continue to Slack</button></div>
-</form>
+{% if error %}
+  <section class="a11y-error-summary" role="alert" aria-labelledby="slack-redeem-error-title" tabindex="-1" data-focus-error-summary>
+    <h2 id="slack-redeem-error-title">Your invitation could not be used</h2>
+    <p>{{ error }}</p>
+  </section>
+  <p><a href="{% url 'slack-access:application' %}">Open your Slack request</a> to check its status or get a new invitation while your approval stands.</p>
+{% else %}
+  <p>This invitation works once, only for the account it was sent to, and expires 24 hours after it was issued. Continue when you are ready to join Slack.</p>
+  <form method="post" class="cmp-form">
+    {% csrf_token %}
+    <div class="cmp-form-actions"><button type="submit" class="cta cta-primary interactive-lift">Use invitation and continue to Slack</button></div>
+  </form>
+{% endif %}
 {% endblock %}

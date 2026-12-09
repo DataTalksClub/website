@@ -5,6 +5,7 @@ from collections.abc import Callable
 from django.contrib.auth import HASH_SESSION_KEY, SESSION_KEY
 from django.contrib.auth.models import AnonymousUser
 from django.http import HttpRequest, HttpResponse
+from django.urls import NoReverseMatch, reverse
 
 from accounts.identity_resolution import (
     identity_state_eligible,
@@ -91,3 +92,35 @@ def _record_session_rebound(*, source_user_id: int, survivor_user_id: int) -> No
             "survivor_user_id": survivor_user_id,
         },
     )
+
+
+class PassiveTimezoneRejectionMiddleware:
+    """Answer a passive save of a rejected browser zone before any database work.
+
+    Sits before ``ReadReplicaMiddleware`` and the session middleware: the
+    signed-in page script posts the detected zone on its own, and resolving
+    the session and user for a zone the server will not store anyway cost
+    primary statements whenever the visitor carried a read-your-own-writes
+    pin (intake 3503a4c2).  Every other request passes through untouched
+    after one path comparison.
+    """
+
+    def __init__(self, get_response: Callable[[HttpRequest], HttpResponse]) -> None:
+        self.get_response = get_response
+
+    def __call__(self, request: HttpRequest) -> HttpResponse:
+        if request.method == "POST" and request.path_info == _timezone_preference_path(request):
+            from accounts.views.timezone import passive_rejection_response
+
+            ignored = passive_rejection_response(request)
+            if ignored is not None:
+                return ignored
+        return self.get_response(request)
+
+
+def _timezone_preference_path(request: HttpRequest) -> str | None:
+    try:
+        return reverse("update_timezone_preference", urlconf=getattr(request, "urlconf", None))
+    except NoReverseMatch:
+        # A URL configuration without the route (some test fixtures).
+        return None

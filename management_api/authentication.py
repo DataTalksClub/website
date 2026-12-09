@@ -6,7 +6,9 @@ from django.http import HttpRequest
 from django.utils import timezone
 
 from accounts.identity_resolution import identity_state_eligible
+from management_auth.constants import LAST_USED_WRITE_INTERVAL
 from management_auth.models import APICredential, APIPrincipal
+from management_auth.rate_counters import recently_verified, remember_verified
 from management_auth.rate_limits import (
     RateLimitExceeded,
     RateLimitUnavailable,
@@ -74,8 +76,13 @@ def authenticate(
     if parsed is None:
         raise authentication_required()
 
+    # The credential row is read on the primary on every call, even when the
+    # secret check below is served from the verified cache, so a revocation,
+    # rotation or expiry refuses the very next call.  The identity row rides
+    # along so the eligibility check needs no statement of its own.
     credential = (
-        APICredential.objects.select_related("principal", "principal__user")
+        APICredential.objects.using("default")
+        .select_related("principal", "principal__user", "principal__user__identity")
         .filter(prefix=parsed.prefix)
         .first()
     )
@@ -89,13 +96,29 @@ def authenticate(
             _raise_rate(error)
         raise authentication_required()
 
-    try:
-        verified = verify_with_adaptive_limit(
-            prefix=parsed.prefix,
-            verifier=lambda: verify_secret(parsed.secret, credential.secret_digest),
-        )
-    except (RateLimitExceeded, RateLimitUnavailable) as error:
-        _raise_rate(error)
+    if recently_verified(
+        credential_id=credential.pk,
+        secret_digest=credential.secret_digest,
+        secret=parsed.secret,
+    ):
+        # Intake cc786590: this exact secret matched this exact stored digest
+        # within the last couple of minutes; skip the 1.2M-iteration PBKDF2
+        # and the failed-secret limiter (a cached success is never a failure).
+        verified = True
+    else:
+        try:
+            verified = verify_with_adaptive_limit(
+                prefix=parsed.prefix,
+                verifier=lambda: verify_secret(parsed.secret, credential.secret_digest),
+            )
+        except (RateLimitExceeded, RateLimitUnavailable) as error:
+            _raise_rate(error)
+        if verified:
+            remember_verified(
+                credential_id=credential.pk,
+                secret_digest=credential.secret_digest,
+                secret=parsed.secret,
+            )
     if not verified:
         raise authentication_required()
 
@@ -141,4 +164,11 @@ def authorize(identity: APIIdentity, capability) -> None:
 
 
 def mark_used(identity: APIIdentity) -> None:
+    # ``last_used_at`` is only rewritten every LAST_USED_WRITE_INTERVAL; the
+    # row read at authentication already says whether it is due, so a recent
+    # stamp costs no UPDATE statement (and does not pin the request's reads
+    # to the primary).
+    last_used_at = identity.credential.last_used_at
+    if last_used_at is not None and last_used_at > timezone.now() - LAST_USED_WRITE_INTERVAL:
+        return
     note_credential_used(identity.credential)

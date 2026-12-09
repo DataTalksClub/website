@@ -27,11 +27,14 @@ from core.navigation import SITE_NAVIGATION_CAPABILITIES
 from core.operational_settings_service import OPERATIONAL_SETTING_CAPABILITIES
 from core.site_settings import SITE_SETTING_CAPABILITIES
 from core.sponsors import SPONSOR_CAPABILITIES
+from courses.catalog_capabilities import COURSE_CATALOG_CAPABILITIES
 from courses.certificate_capabilities import CERTIFICATE_TEMPLATE_CAPABILITIES
 from courses.certificate_generation_capabilities import CERTIFICATE_GENERATION_CAPABILITIES
 from courses.instructor_capabilities import COURSE_INSTRUCTOR_CAPABILITIES
 from courses.launch_capabilities import LAUNCH_CAPABILITIES
 from courses.peer_review_capabilities import PEER_REVIEW_ADMIN_CAPABILITIES
+from courses.self_paced_capabilities import COURSE_SELF_PACED_CAPABILITIES
+from courses.sponsor_capabilities import COURSE_SPONSOR_CAPABILITIES
 from event_qna.capabilities import QNA_CAPABILITIES
 from events.admin_capabilities import EVENT_ADMIN_CAPABILITIES
 from events.capabilities import EVENT_IDENTITY_CAPABILITIES
@@ -182,7 +185,10 @@ CAPABILITY_REGISTRY = CapabilityRegistry(
         *LAUNCH_CAPABILITIES,
         *PEER_REVIEW_ADMIN_CAPABILITIES,
         *COURSE_INSTRUCTOR_CAPABILITIES,
+        *COURSE_SELF_PACED_CAPABILITIES,
+        *COURSE_SPONSOR_CAPABILITIES,
         *CERTIFICATE_TEMPLATE_CAPABILITIES,
+        *COURSE_CATALOG_CAPABILITIES,
         *CERTIFICATE_GENERATION_CAPABILITIES,
         STUDIO_HOME,
         STUDIO_AUDIT,

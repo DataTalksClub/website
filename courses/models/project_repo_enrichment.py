@@ -14,6 +14,8 @@ submission's repository has no row (unknown is absence).
 
 from django.db import models
 
+from courses.services.project_titles import TITLE_SOURCES, humanize_repo_name, summary_problems
+
 
 class ProjectRepoEnrichment(models.Model):
     repo = models.CharField(
@@ -40,6 +42,25 @@ class ProjectRepoEnrichment(models.Model):
     is_coursework = models.BooleanField(
         default=False,
         help_text="Repository is a homework/coursework collection, not a capstone.",
+    )
+    title = models.CharField(
+        max_length=80,
+        blank=True,
+        help_text="Human project title for cards; blank falls back to the repository name.",
+    )
+    title_source = models.CharField(
+        max_length=10,
+        blank=True,
+        choices=[(source, source) for source in TITLE_SOURCES],
+        help_text="Where the title came from: model, readme or repo.",
+    )
+    showcase_ok = models.BooleanField(
+        default=False,
+        db_index=True,
+        help_text=(
+            "Eligible for the course page showcase: live, high confidence, not "
+            "coursework, with a validated title and summary. Set by the importer."
+        ),
     )
     card_summary = models.CharField(max_length=200, blank=True)
     what_it_is = models.TextField(blank=True)
@@ -77,13 +98,27 @@ class ProjectRepoEnrichment(models.Model):
     def public_summary(self) -> str:
         """The one-line "what it does" a project card may show, or "".
 
-        A repository that is gone, or a write-up the analysis could not ground
-        (``low``) or only templated (``baseline``), shows no summary.
+        A repository that is gone, a coursework collection, a write-up the
+        analysis could not ground (``low``) or only templated (``baseline``),
+        and a line that talks about the submission's assessment rather than
+        the project show no summary.
         """
 
-        if self.is_unavailable or self.confidence in {"low", "baseline"}:
+        if self.is_unavailable or self.is_coursework or self.confidence in {"low", "baseline"}:
+            return ""
+        if summary_problems(self.card_summary, self.repo.split("/")[0]):
             return ""
         return self.card_summary
+
+    @property
+    def display_title(self) -> str:
+        """The card title: the validated title, else the humanised repo name.
+
+        ``""`` when neither says anything about the project (a repository
+        named only after the course); the card then shows the repository name.
+        """
+
+        return self.title or humanize_repo_name(self.repo.split("/")[-1])
 
     @property
     def topic_list(self) -> list[str]:

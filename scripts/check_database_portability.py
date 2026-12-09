@@ -165,6 +165,11 @@ BACKEND_PATTERN_EXCEPTIONS: dict[Path, frozenset[str]] = {
     # deploy gate's core-postgres job runs it.
     Path("accounts/services/course_interest.py"): frozenset({"select_for_update"}),
     Path("accounts/tests/test_course_interest.py"): frozenset({"connection.vendor"}),
+    # The newsletter worker holds its pending signup row locked for the Relay
+    # call and deletes it in the same transaction, so a stale-row re-queue
+    # waits and then finds the row gone (intake 3503a4c2). PostgreSQL locks
+    # the row; SQLite serializes the same transaction at database level.
+    Path("core/newsletter.py"): frozenset({"select_for_update"}),
     # Zero-downtime production index builds use CREATE INDEX CONCURRENTLY on
     # PostgreSQL and standard CREATE INDEX on SQLite; the index definitions and
     # model state stay identical and portable across both engines.

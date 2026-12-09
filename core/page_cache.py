@@ -74,6 +74,7 @@ import hashlib
 import logging
 import time
 import uuid
+import zlib
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -113,8 +114,10 @@ RELEASE_STABLE_PAGE_TTL_SECONDS = 24 * 3600
 #: quiet site never expires its generation while pages are still valid.
 _GENERATION_TTL_SECONDS = 2 * RELEASE_STABLE_PAGE_TTL_SECONDS
 
-#: Code-owned key version.  Bump when the stored entry shape changes so older
-#: entries (which carry a different version in their key) stop matching.
+#: Code-owned key version.  Bump when the stored entry shape changes, or when a
+#: Python-only change alters public markup (keys are scoped by the render
+#: fingerprint, not the release; see ``_key_scope``), so older entries stop
+#: matching.
 PAGE_CACHE_KEY_VERSION = 4
 
 #: Largest body kept.  The biggest public page is a few hundred kilobytes;
@@ -173,11 +176,11 @@ CACHEABLE_VIEWS = frozenset(
         "courses.views.course_list.course_list",
         "courses.views.site_project_gallery.site_project_gallery_view",
         "courses.views.site_project_gallery.family_projects_view",
-        "courses.views.site_project_gallery.cohort_projects_view",
         "courses.views.course.course_family_view",
         "courses.views.course.course_view",
         "courses.views.shared_course.shared_lesson_view",
         "courses.views.shared_course.shared_module_view",
+        "courses.views.module_homework.module_homework_view",
         "courses.views.wrapped.wrapped_view",
         "courses.views.registration.registration_providers_fragment_view",
         # Scores live in private learner rows that never bump the generation;
@@ -191,8 +194,65 @@ CACHEABLE_VIEWS = frozenset(
         # it was rendered under (PAGE_DEPENDENCIES_ATTR) and a hit re-checks
         # them, so a score, enrollment or profile change shows at once.
         BREAKDOWN_VIEW_PATH,
+        # Public GETs that reached the origin cold every time (intake
+        # 9da950e8): the Academy pages (the edge keeps them only for clean
+        # anonymous requests), the FAQ JSON exports and the sitemap sections.
+        # Their bytes are the same for every anonymous visitor; JSON and XML
+        # bodies are storable for exactly these (STORABLE_CONTENT_TYPES).
+        "academy.views.page",
+        "content.review_views.faq_courses_json",
+        "content.review_views.faq_course_json",
+        "content.public_views.section_sitemap",
     }
 )
+
+#: Public views (a shareable class in ``core.cache_policy.ROUTE_CACHE_CLASSES``)
+#: that are deliberately *not* in ``CACHEABLE_VIEWS``, each with the reason an
+#: anonymous request to it may bypass the page cache (intake 9da950e8).  A new
+#: shareable view must join one of the two: ``core/tests/
+#: test_anonymous_bypass_allowlist.py`` fails otherwise, so a public page that
+#: renders cold for every anonymous visitor is a reviewed decision.
+ANONYMOUS_BYPASS_ALLOWED: dict[str, str] = {
+    # Files, images and redirects: not HTML pages, served from the edge or the
+    # object store; the page cache keeps rendered pages only.
+    "academy.views.overview_pdf": "PDF file with its own ETag/304",
+    "content.download_views.worksheet_pdf": "PDF file drawn per request, edge-cached",
+    "content.public_views.person_social_image": "image redirect/bytes, edge-cached",
+    "content.public_views.podcast_episode_picture": "image bytes, edge-cached",
+    "content.social_images.views.social_redirect": "image redirect, edge-cached",
+    "surveys.views.tree_file": "respondent's picture or PDF file",
+    "content.public_views.book_dated_redirect": "permanent redirect, never a 200 page",
+    "content.public_views.podcast_transcript_text": "plain-text transcript file",
+    # Feeds and machine documents with their own short edge cache.
+    "academy.views.sitemap": "XML sitemap, edge-cached (public partition)",
+    "core.views.sitemap": "sitemap index, edge-cached (public partition)",
+    "content.public_views.wiki_sitemap": "XML sitemap, edge-cached",
+    "content.feeds.site_feed": "RSS feed, edge-cached",
+    "content.public_views.wiki_feed": "RSS feed, edge-cached",
+    "content.public_views.wiki_graph_json": "JSON graph for the wiki page script, edge-cached",
+    "content.public_views.wiki_search_json": "per-query search results (?q=)",
+    "content.public_views.wiki_robots": "robots.txt variant, tiny",
+    "core.views.robots": "robots.txt, tiny and edge-cached (a76a3764)",
+    "core.views.indexnow_key": "IndexNow key file, tiny",
+    # Per-visitor or live fragments.
+    "content.public_views.event_banner": "live event banner fragment, short edge cache",
+    "content.public_views.event_registration_count": "live registration count fragment",
+    # Pages whose render carries a CSRF form (never storable) or is owned
+    # elsewhere; cheap, low-traffic templates.
+    "core.views.newsletter": "newsletter form with a CSRF token",
+    "accounts.views.downloads.downloads_index": "Downloads catalogue with sign-up forms "
+    "(intake 97facc21, behind DOWNLOADS_CATALOG_ENABLED)",
+    "accounts.views.downloads.download_detail": "Download page with a sign-up form "
+    "(intake 97facc21)",
+    "content.legal_views.impressum": "static legal page, edge-cached, a few requests a day",
+    "content.legal_views.privacy": "static legal page, edge-cached, a few requests a day",
+    "content.legal_views.terms": "static legal page, edge-cached, a few requests a day",
+}
+
+#: Response types the page cache may keep.  Only the explicitly listed views
+#: above ever reach store, so a JSON or XML body is kept only for a view that
+#: was reviewed into ``CACHEABLE_VIEWS``.
+STORABLE_CONTENT_TYPES = ("text/html", "application/json", "application/xml")
 
 
 def _backend() -> Any:
@@ -252,6 +312,14 @@ _FAMILY_BY_APP: dict[str, str] = {
 #: listed view cold and fails if it reads a table of a family it does not list.
 VIEW_FAMILIES: dict[str, tuple[str, ...]] = {
     "content.public_views.podcast_transcript": (),
+    # Intake a76a3764: unlisted, these were orphaned by every course project
+    # or curriculum write, so anonymous books/people/wiki pages rarely hit.
+    # Person and wiki pages credit event speakers (catalogue.people,
+    # wiki_person_links), whose records carry their course.
+    "content.public_views.book_detail": (),
+    "content.public_views.wiki_hub": (),
+    "content.public_views.person_detail": (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY),
+    "content.public_views.wiki_detail": (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY),
     "content.public_views.events": (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY),
     "content.public_views.events_past": (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY),
     "content.public_views.event_detail": (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY),
@@ -342,7 +410,39 @@ def _request_tokens() -> dict[str, str] | None:
 
     from core.request_cache import memoized
 
-    return memoized(_GENERATION_MEMO_KEY, lambda: _generation_tokens(FAMILIES))
+    return memoized(_GENERATION_MEMO_KEY, _tokens_with_companions)
+
+
+#: Request-memo key for the companion values read with the tokens.
+COMPANION_MEMO_KEY = ("core.page_cache", "companions")
+
+
+def _tokens_with_companions() -> dict[str, str] | None:
+    """The generation tokens, plus this request's companion keys in the same round trip.
+
+    ``core.shared_public_cache.token_companion_keys`` names the page's shared
+    prefetch manifest (intake 949f18e6), so a signed-in page reads the
+    generation and its manifest with one ``get_many``.
+    """
+
+    keys = _all_generation_keys()
+    try:
+        from core.shared_public_cache import token_companion_keys
+
+        companions = token_companion_keys()
+    except Exception:
+        companions = []
+    try:
+        found = _backend().get_many([*keys, *companions])
+        if companions:
+            from core.request_cache import current_memo
+
+            memo = current_memo()
+            if memo is not None:
+                memo[COMPANION_MEMO_KEY] = {key: found.get(key) for key in companions}
+        return _seed_tokens(found, keys)
+    except Exception:  # A cache backend outage renders normally.
+        return None
 
 
 def _remember_tokens(found: dict[str, Any]) -> None:
@@ -442,6 +542,11 @@ _NON_PUBLIC_CACHE_MODELS = frozenset(
     {
         "core.auditevent",
         "core.indexnowpingstate",
+        # The Relay catalog version each mail purpose pins; only durable mail
+        # delivery reads it.  The boot's import_mail_templates writes it on
+        # any deploy that ships a mail template change, which orphaned every
+        # stored page on that deploy (intake a76a3764).
+        "core.mailtemplatepublication",
         # A queued newsletter signup (deleted once Relay answers); no page reads it.
         "core.pendingnewslettersignup",
         "courses.enrollment",
@@ -521,6 +626,10 @@ _NON_PUBLIC_CACHE_MODELS = frozenset(
         "events.seriesoccurrenceoptout",
         "management_auth.apicredential",
         "management_auth.apiprincipal",
+        # Partner links route a visitor through their session; staff manage
+        # the codes in Studio and no public page renders one.
+        "partners.partnercode",
+        "partners.partnerredemption",
     }
 )
 
@@ -565,7 +674,6 @@ _PUBLIC_CACHE_MODELS = frozenset(
         "content.eventsource",
         "content.synceddocument",
         "contenttypes.contenttype",
-        "core.mailtemplatepublication",
         "core.operationalsetting",
         "core.sitenavigationentry",
         "core.sitenavigationmenu",
@@ -581,6 +689,8 @@ _PUBLIC_CACHE_MODELS = frozenset(
         "courses.cohortbuilditem",
         "courses.cohortsharedmodule",
         "courses.course",
+        # A family's directory sponsors, drawn on its landing page.
+        "courses.coursesponsor",
         "courses.curriculumflowitem",
         "courses.curriculumroutealias",
         "courses.homework",
@@ -663,7 +773,7 @@ COUNT_FREE_VIEWS = frozenset(
         "core.views.tour",
         "courses.views.shared_course.shared_lesson_view",
         "courses.views.shared_course.shared_module_view",
-        "courses.views.site_project_gallery.cohort_projects_view",
+        "courses.views.module_homework.module_homework_view",
         "courses.views.site_project_gallery.family_projects_view",
         "courses.views.site_project_gallery.site_project_gallery_view",
         "courses.views.wrapped.wrapped_view",
@@ -675,12 +785,10 @@ COUNT_FREE_VIEWS = frozenset(
 _COUNTS_CHANGED_KEY = f"{_CACHE_KEY_PREFIX}:zzz-counts-changed-at"
 
 #: Views whose pages are made only of synced content and code-owned markup:
-#: the count-free views and person pages.  They are keyed by the render
-#: fingerprint (``core.render_fingerprint``) rather than the release, so a
-#: deploy that changes no template, template tag, setting or hashed asset
-#: keeps serving them; the boot warm-up re-renders every one stored by an
-#: older release (``core.page_cache_warm``).  Pages with live registration
-#: state (home, upcoming events, course pages) keep the release key.
+#: the count-free views and person pages.  They are kept for a day
+#: (``view_ttl``); pages with live registration state (home, upcoming events,
+#: course pages) for an hour.  Every page is keyed by the render fingerprint
+#: (``_key_scope``).
 RELEASE_STABLE_VIEWS = COUNT_FREE_VIEWS | {"content.public_views.person_detail"}
 
 #: A view sets this attribute on its response when this particular page may
@@ -688,6 +796,14 @@ RELEASE_STABLE_VIEWS = COUNT_FREE_VIEWS | {"content.public_views.person_detail"}
 #: past event; ``website.cutover._QUIET_EDGE_VIEWS``).  A stored entry keeps
 #: the mark so a page-cache hit is retained the same way.
 QUIET_RESPONSE_ATTR = "dtc_quiet_edge_page"
+
+#: A count-sensitive view sets this attribute on its response when this page
+#: shows no live registration count: a person with no upcoming event lists
+#: only past events, whose counts no longer move (as on ``events_past``).  The
+#: stored entry keeps the mark and a count write then never re-renders it, so
+#: a registration does not orphan every person page (intake a76a3764).  A new
+#: upcoming event for the person is an event write and bumps its family.
+COUNT_FREE_RESPONSE_ATTR = "dtc_count_free_page"
 
 #: Request attribute a view sets to ``{default-cache key: value}``: the version
 #: keys its page was rendered under.  The stored entry keeps them and a hit is
@@ -701,13 +817,36 @@ PAGE_DEPENDENCIES_ATTR = "page_cache_dependencies"
 VIEW_TTL_SECONDS: dict[str, int] = {BREAKDOWN_VIEW_PATH: 600}
 
 
+def view_ttl(view_path: str | None) -> int:
+    """How long a stored page of ``view_path`` is kept."""
+
+    path = view_path or ""
+    if path in VIEW_TTL_SECONDS:
+        return VIEW_TTL_SECONDS[path]
+    if path in RELEASE_STABLE_VIEWS:
+        return RELEASE_STABLE_PAGE_TTL_SECONDS
+    return PAGE_CACHE_TTL_SECONDS
+
+
+#: Framework bookkeeping models outside the app registry (so not on the
+#: lists above, which a test pins against the registry).  Django's migration
+#: recorder writes one row per migration a boot applies; a data migration's
+#: own rows still invalidate through their models.  Unlisted, every deploy
+#: that shipped a migration orphaned every stored page (intake a76a3764).
+_BOOKKEEPING_MODELS = frozenset({"migrations.migration"})
+
+
 def _write_kind(sender: Any) -> str:
     """``"private"``, ``"count"`` or ``"content"`` for a model write."""
 
     meta = getattr(sender, "_meta", None)
     if meta is None:
         return "content"
-    if meta.app_label in _NON_PUBLIC_CACHE_APPS or meta.label_lower in _NON_PUBLIC_CACHE_MODELS:
+    if (
+        meta.app_label in _NON_PUBLIC_CACHE_APPS
+        or meta.label_lower in _NON_PUBLIC_CACHE_MODELS
+        or meta.label_lower in _BOOKKEEPING_MODELS
+    ):
         return "private"
     if meta.label_lower in _COUNT_ONLY_CACHE_MODELS:
         return "count"
@@ -845,6 +984,24 @@ def _resolved_view_path(request: HttpRequest) -> str | None:
     if not module or not name:
         return None
     return f"{module}.{name}"
+
+
+def _anonymous_unmatched_404(request: HttpRequest) -> HttpResponse | None:
+    """The 404 for an anonymous GET whose path matched no URL pattern, or ``None``.
+
+    The cache has just failed to resolve the path.  Passing the request on
+    would run the rest of the middleware stack only for Django to resolve the
+    same path again (a full scan of every pattern) and call the 404 handler.
+    For a cookie-free, query-free, credential-free request on a public prefix
+    nothing below this middleware can change that outcome, so the handler runs
+    here: crawlers walking missing URLs cost one resolve (intake 9da950e8).
+    """
+
+    from core.views import _anonymous_404_cacheable, page_not_found
+
+    if not _anonymous_404_cacheable(request):
+        return None
+    return page_not_found(request)
 
 
 def _query_is_cacheable(view_path: str, raw_query_string: str) -> bool:
@@ -1039,20 +1196,39 @@ def drop_stored_pages(view_path: str, paths: list[str]) -> None:
         logger.warning("anonymous page drop failed view=%s", view_path, exc_info=True)
 
 
-#: Key scope prefix of release-stable pages; a release scope never starts so.
+#: Key scope prefix of pages keyed by the render fingerprint; a release scope
+#: (the fallback when no fingerprint can be computed) never starts so.
 RENDER_SCOPE_PREFIX = "render-"
 
 
 def _key_scope(view_path: str) -> str:
-    """The release, or for a release-stable view the render fingerprint."""
+    """The render fingerprint every stored page is keyed by (intake 949f18e6).
 
-    if view_path in RELEASE_STABLE_VIEWS:
-        from core.render_fingerprint import render_fingerprint
+    Keyed by the release, each of ~6 releases an hour emptied the page cache
+    and the boot warm re-rendered ~2,400 pages every time.  What makes an
+    anonymous page's bytes is the templates, template tags, settings and hashed
+    static names (``core.render_fingerprint``) -- so a release that changes
+    none of them keeps serving, and one that changes any (a new static
+    manifest included, so an older page never names a missing asset) misses.
+    A Python-only change to markup bumps ``PAGE_CACHE_KEY_VERSION``; content
+    writes still orphan pages through the generation, and the edge follows the
+    same rule (``deploy.edge_refresh`` purges only on render-input changes).
+    ``view_path`` is kept for callers; every view shares one scope.
+    """
 
-        fingerprint = render_fingerprint()
-        if fingerprint:
-            return f"{RENDER_SCOPE_PREFIX}{fingerprint}"
+    del view_path
+    from core.render_fingerprint import render_fingerprint
+
+    fingerprint = render_fingerprint()
+    if fingerprint:
+        return f"{RENDER_SCOPE_PREFIX}{fingerprint}"
     return _release_identity()
+
+
+def current_key_scope() -> str:
+    """The scope segment this process's page keys carry (the warm skips its own)."""
+
+    return _key_scope("")
 
 
 def stored_release(key: str) -> str | None:
@@ -1142,7 +1318,7 @@ def _storable_response(response: HttpResponse) -> bool:
     if getattr(response, "streaming", False):
         return False
     content_type = response.get("Content-Type", "")
-    if not content_type.startswith("text/html"):
+    if not content_type.startswith(STORABLE_CONTENT_TYPES):
         return False
     if response.cookies or response.has_header("Set-Cookie"):
         return False
@@ -1191,22 +1367,23 @@ def store_response(
         "families": {family: tokens[_family_key(family)] for family in families},
         "stored_at": stored_at,
         "status": response.status_code,
-        "body": bytes(response.content),
+        # Compressed: the anonymous_pages Redis is capped at 512 MB with
+        # allkeys-lru, and ~100 KB raw pages let only ~5,000 fit, fewer than
+        # two releases' worth of the sitemap, so the boot warm-up's pages were
+        # evicted within minutes (intake a76a3764).  HTML shrinks ~5x.
+        "body_z": zlib.compress(bytes(response.content), _BODY_COMPRESSION_LEVEL),
         "content_type": response.get("Content-Type", "text/html; charset=utf-8"),
         "cache_control": response.get("Cache-Control", ""),
         "vary": response.get("Vary", ""),
         "quiet": bool(getattr(response, QUIET_RESPONSE_ATTR, False)),
+        "count_free": bool(getattr(response, COUNT_FREE_RESPONSE_ATTR, False)),
         "release": _release_identity(),
         "keep_noindex": bool(getattr(response, KEEP_NOINDEX_ATTR, False)),
     }
     if dependencies:
         entry["dependencies"] = dict(dependencies)
     if ttl is None:
-        ttl = (
-            RELEASE_STABLE_PAGE_TTL_SECONDS
-            if f":{RENDER_SCOPE_PREFIX}" in key
-            else PAGE_CACHE_TTL_SECONDS
-        )
+        ttl = PAGE_CACHE_TTL_SECONDS
     try:
         _backend().set(key, entry, ttl)
     except Exception:  # A cache backend outage must never fail a page.
@@ -1223,6 +1400,18 @@ STORED_AT_ATTR = "dtc_page_stored_at"
 
 def _mark_last_modified(response: HttpResponse, stored_at: float) -> None:
     setattr(response, STORED_AT_ATTR, stored_at)
+
+
+#: zlib level for stored page bodies: level 6 takes ~1 ms for a 100 KB page.
+_BODY_COMPRESSION_LEVEL = 6
+
+
+def _entry_body(entry: dict[str, Any]) -> Any:
+    """The page bytes of a stored entry; entries stored before compression keep ``body``."""
+
+    if "body_z" in entry:
+        return zlib.decompress(entry["body_z"])
+    return entry["body"]
 
 
 def cached_response(
@@ -1265,15 +1454,19 @@ def cached_response(
     for family, family_key in zip(families, family_keys, strict=True):
         if stored_families.get(family) != tokens[family_key]:
             return None
-    if count_sensitive and _counts_are_stale(entry, found.get(_COUNTS_CHANGED_KEY)):
+    if (
+        count_sensitive
+        and not entry.get("count_free")
+        and _counts_are_stale(entry, found.get(_COUNTS_CHANGED_KEY))
+    ):
         return None
     if not _dependencies_hold(entry.get("dependencies")):
         return None
     try:
-        body = entry["body"]
+        body = _entry_body(entry)
         status = entry["status"]
         content_type = entry["content_type"]
-    except KeyError:
+    except (KeyError, zlib.error):
         return None
     if not isinstance(body, (bytes, bytearray)) or status != 200:
         return None
@@ -1341,6 +1534,10 @@ class AnonymousPageCacheMiddleware:
         key = lookup_key(request)
         if key is None:
             request.META[PAGE_CACHE_ENVIRON_KEY] = "bypass"
+            if request.META.get(UNRESOLVED_ENVIRON_KEY):
+                unmatched = _anonymous_unmatched_404(request)
+                if unmatched is not None:
+                    return unmatched
             return self.get_response(request)
         view_path = _resolved_view_path(request)
         families = view_families(view_path)
@@ -1368,7 +1565,7 @@ class AnonymousPageCacheMiddleware:
                 response,
                 families=families,
                 dependencies=getattr(request, PAGE_DEPENDENCIES_ATTR, None),
-                ttl=VIEW_TTL_SECONDS.get(_resolved_view_path(request) or ""),
+                ttl=view_ttl(view_path),
             )
         return response
 

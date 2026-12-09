@@ -174,7 +174,6 @@ class CanonicalCourseRouteTests(TestCase):
             "cohort_dashboard": "/courses/de-zoomcamp/2026/dashboard",
             "cohort_enrollment": "/courses/de-zoomcamp/2026/enrollment",
             "cohort_leaderboard": "/courses/de-zoomcamp/2026/leaderboard",
-            "cohort_projects": "/courses/de-zoomcamp/2026/projects",
             "cohort_homework": "/courses/de-zoomcamp/2026/homework/hw-01",
             "cohort_project": "/courses/de-zoomcamp/2026/project/project-01",
         }
@@ -188,7 +187,6 @@ class CanonicalCourseRouteTests(TestCase):
             "cohort_dashboard",
             "cohort_enrollment",
             "cohort_leaderboard",
-            "cohort_projects",
         ):
             with self.subTest(route=name):
                 self.assertEqual(reverse(name, kwargs=cohort_kwargs), expected[name])

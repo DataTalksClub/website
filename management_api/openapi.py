@@ -442,6 +442,12 @@ def generate_document() -> dict[str, Any]:
             )
         parameters = launch_parameters(capability.key, parameters)
         parameters = slack_parameters(capability.key, parameters)
+        if capability.key == "events.manage.list":
+            parameters.extend(_event_list_parameters())
+        if capability.key == "events.manage.speakers.update":
+            parameters.append(
+                {"name": "short", "in": "path", "required": True, "schema": {"type": "string"}}
+            )
         if parameters:
             operation["parameters"] = parameters
         if adapter.request_schema:
@@ -472,6 +478,41 @@ def generate_document() -> dict[str, Any]:
             },
             "schemas": {
                 **slack_schemas(),
+                "EventSpeakerTitleUpdate": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["title"],
+                    "properties": {
+                        "title": {
+                            "type": "string",
+                            "description": (
+                                "Plain text, 1–80 characters after trimming. "
+                                "Control characters, angle brackets and Cyrillic are disallowed."
+                            ),
+                            "minLength": 1,
+                        },
+                    },
+                },
+                "EventSpeakerDetail": {
+                    "type": "object",
+                    "required": ["speaker"],
+                    "additionalProperties": False,
+                    "properties": {
+                        "speaker": {
+                            "type": "object",
+                            "additionalProperties": False,
+                            "required": ["id", "short", "name", "kind", "title", "public_path"],
+                            "properties": {
+                                "id": {"type": "integer"},
+                                "short": {"type": "string"},
+                                "name": {"type": "string"},
+                                "kind": {"type": "string"},
+                                "title": {"type": "string"},
+                                "public_path": {"type": "string"},
+                            },
+                        },
+                    },
+                },
                 "AdminHealth": {
                     "type": "object",
                     "additionalProperties": False,
@@ -1083,6 +1124,47 @@ def generate_document() -> dict[str, Any]:
                         "last_project_deadline": {"type": ["string", "null"]},
                     },
                 },
+                "CourseSponsorsResponse": {
+                    "type": "object",
+                    "required": ["course", "course_title", "sponsors"],
+                    "properties": {
+                        "course": {"type": "string"},
+                        "course_title": {"type": "string"},
+                        "sponsors": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "sponsor": {"type": "string"},
+                                    "name": {"type": "string"},
+                                    "url": {"type": "string"},
+                                    "position": {"type": "integer"},
+                                    "note": {"type": "string"},
+                                },
+                            },
+                        },
+                        "changed": {"type": "boolean"},
+                    },
+                },
+                "CourseSponsorsSetRequest": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["sponsors"],
+                    "properties": {
+                        "sponsors": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "additionalProperties": False,
+                                "required": ["sponsor"],
+                                "properties": {
+                                    "sponsor": {"type": "string"},
+                                    "note": {"type": "string", "maxLength": 200},
+                                },
+                            },
+                        },
+                    },
+                },
                 "CoursePeerReviewsResponse": {
                     "type": "object",
                     "required": ["course_id", "course", "course_title", "projects"],
@@ -1150,10 +1232,138 @@ def generate_document() -> dict[str, Any]:
                         },
                     },
                 },
+                "CourseCatalogResponse": {
+                    "type": "object",
+                    "required": ["course", "title", "outcome", "description"],
+                    "properties": {
+                        "course": {"type": "string"},
+                        "title": {"type": "string"},
+                        "visible": {"type": "boolean"},
+                        "outcome": {
+                            "type": "string",
+                            "description": "One-line summary shown on the /courses card.",
+                        },
+                        "description": {"type": "string"},
+                        "topic": {"type": "string"},
+                        "level": {"type": "string"},
+                        "duration_weeks": {"type": ["integer", "null"]},
+                        "hours_per_week": {"type": "string"},
+                        "tools": {"type": "array", "items": {"type": "string"}},
+                        "project": {"type": "string"},
+                        "fits": {"type": "array", "items": {"type": "string"}},
+                        "changed": {"type": "array", "items": {"type": "string"}},
+                    },
+                },
+                "CourseCatalogListResponse": {
+                    "type": "object",
+                    "required": ["courses"],
+                    "properties": {
+                        "courses": {
+                            "type": "array",
+                            "items": {"$ref": "#/components/schemas/CourseCatalogResponse"},
+                        },
+                    },
+                },
+                "CourseCatalogUpdateRequest": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "minProperties": 1,
+                    "properties": {
+                        "outcome": {"type": "string"},
+                        "description": {"type": "string"},
+                        "topic": {"type": "string"},
+                        "level": {"type": "string"},
+                        "duration_weeks": {"type": ["integer", "null"], "minimum": 1},
+                        "hours_per_week": {"type": "string"},
+                        "tools": {"type": "array", "items": {"type": "string"}},
+                        "project": {"type": "string"},
+                        "fits": {"type": "array", "items": {"type": "string"}},
+                    },
+                },
+                "CohortProjectResponse": {
+                    "type": "object",
+                    "required": ["course", "cohort", "project", "instructions_url"],
+                    "properties": {
+                        "course": {"type": "string"},
+                        "cohort": {"type": "string"},
+                        "project": {"type": "string"},
+                        "title": {"type": "string"},
+                        "instructions_url": {"type": "string"},
+                        "description": {"type": "string"},
+                        "changed": {"type": "array", "items": {"type": "string"}},
+                    },
+                },
+                "CohortProjectUpdateRequest": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "minProperties": 1,
+                    "properties": {
+                        "instructions_url": {
+                            "type": "string",
+                            "description": "http(s) URL; an empty string clears it.",
+                        },
+                        "description": {"type": "string"},
+                    },
+                },
+                "CourseSelfPacedRequest": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {"self_paced_only": {"type": "boolean"}},
+                },
+                "CourseSelfPacedResponse": {
+                    "type": "object",
+                    "required": [
+                        "course",
+                        "course_title",
+                        "self_paced_cohort",
+                        "campaign",
+                        "self_paced_only",
+                        "changes",
+                    ],
+                    "properties": {
+                        "course": {"type": "string"},
+                        "course_title": {"type": "string"},
+                        "self_paced_cohort": {"type": ["object", "null"]},
+                        "campaign": {"type": ["object", "null"]},
+                        "self_paced_only": {"type": "boolean"},
+                        "changes": {"type": "array", "items": {"type": "string"}},
+                    },
+                },
                 "APIError": _error_schema(),
             },
         },
     }
+
+
+def _event_list_parameters() -> list[dict[str, Any]]:
+    """Query parameters of ``GET /api/v1/admin/events`` (``events.admin_services.list_events``)."""
+
+    from events.admin_services import DEFAULT_EVENT_LIST_LIMIT, MAX_EVENT_LIST_LIMIT
+
+    flag = {"type": "string", "enum": ["true", "false", "1", "0", "yes", "no"]}
+    return [
+        {
+            "name": "limit",
+            "in": "query",
+            "required": False,
+            "description": (
+                f"Rows to return, newest first (soonest first with upcoming). "
+                f"Default {DEFAULT_EVENT_LIST_LIMIT}; the response's has_more says whether "
+                "more rows matched."
+            ),
+            "schema": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": MAX_EVENT_LIST_LIMIT,
+                "default": DEFAULT_EVENT_LIST_LIMIT,
+            },
+        },
+        {"name": "status", "in": "query", "required": False, "schema": {"type": "string"}},
+        {"name": "upcoming", "in": "query", "required": False, "schema": flag},
+        {"name": "past", "in": "query", "required": False, "schema": flag},
+        {"name": "public_id", "in": "query", "required": False, "schema": {"type": "integer"}},
+        {"name": "slug", "in": "query", "required": False, "schema": {"type": "string"}},
+    ]
 
 
 def render_document() -> str:

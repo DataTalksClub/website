@@ -14,7 +14,12 @@ from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
 from django.utils import timezone
 
-from courses.course_page_content import FamilySyllabusRow, family_course_sections
+from courses.course_page_content import (
+    FamilyProjectAttempt,
+    FamilySyllabusRow,
+    ProgramUnit,
+    family_course_sections,
+)
 from courses.models import Course, RegistrationCampaign, SharedCurriculum, SharedModule
 from courses.views.course_page_context import _family_instructors
 from courses.views.registration_marketing import registration_marketing
@@ -79,48 +84,53 @@ class FamilyInstructorsTests(SimpleTestCase):
 
 
 class FamilyCourseSectionsTests(SimpleTestCase):
-    def test_records_fill_the_intro_dates_and_program(self):
+    def test_records_fill_the_intro_and_the_one_program_and_schedule(self):
         cohort = SimpleNamespace(
             identifier="2027", start_date=date(2027, 1, 18), end_date=date(2027, 4, 12)
         )
-        rows = (
-            FamilySyllabusRow(index="01", title="Docker", summary="Containers.", url="/m/1"),
-            FamilySyllabusRow(
-                index="",
-                title="Project",
-                is_project=True,
-                summary="Build a pipeline.",
-                url="/cohort/project",
+        project = FamilySyllabusRow(
+            index="",
+            title="Project",
+            is_project=True,
+            attempts=(
+                FamilyProjectAttempt(
+                    title="Project",
+                    url="/p/1",
+                    submission_due=date(2027, 3, 22),
+                    peer_review_due=date(2027, 3, 29),
+                ),
             ),
         )
 
         built = family_course_sections(
             overview="A <b>free</b> course.\n\nTen weeks.",
             schedule_cohort=cohort,
-            schedule_items=[("Homework 1", date(2027, 1, 25))],
-            syllabus_rows=rows,
+            today=date(2027, 1, 1),
+            modules=(ProgramUnit("Docker", "Containers.", "/m/1", date(2027, 1, 25)),),
+            projects=(project,),
             tools=("Docker", "dbt"),
         )
 
         self.assertIn("<p>A &lt;b&gt;free&lt;/b&gt; course.</p>", str(built.intro_html))
-        dates, program = built.sections
-        self.assertEqual(dates.heading, "Dates (2027 cohort)")
+        (program,) = built.sections
         self.assertEqual(
-            [(row.label, row.value) for row in dates.rows],
+            (program.heading, program.slug, program.kind),
+            ("Program and schedule", "course-program", "program_schedule"),
+        )
+        self.assertEqual(program.subline, "2027 cohort · 18 Jan 2027 – 12 Apr 2027 · Docker, dbt")
+        self.assertEqual(
+            [(row.kind, row.title, row.number) for row in program.rows],
             [
-                ("Course starts", "Mon 18 Jan 2027"),
-                ("Homework 1", "Mon 25 Jan 2027"),
-                ("Course ends", "Mon 12 Apr 2027"),
+                ("milestone", "Course starts", ""),
+                ("module", "Docker", "1"),
+                ("project", "Project", ""),
+                ("milestone", "Course ends", ""),
             ],
         )
-        self.assertEqual((program.heading, program.kind), ("Program", "features"))
-        self.assertEqual(program.subline, "Docker, dbt")
-        # The project is a program step with its one-line summary and no link
-        # into the cohort (owner feedback 2026-12-06).
-        self.assertEqual(
-            [(row.label, row.value, row.url) for row in program.rows],
-            [("Docker", "Containers.", ""), ("Project", "Build a pipeline.", "")],
-        )
+        module = program.rows[1]
+        self.assertEqual((module.url, module.summary), ("/m/1", "Containers."))
+        self.assertEqual((module.when.label, module.when.text), ("Homework due", "Mon 25 Jan"))
+        self.assertEqual(program.rows[2].url, "/p/1")
 
     def test_campaign_copy_supplies_only_the_intro(self):
         marketing = registration_marketing(
@@ -141,10 +151,10 @@ class FamilyCourseSectionsTests(SimpleTestCase):
         self.assertIn("Intro from the campaign.", str(built.intro_html))
         self.assertNotIn("Family overview", str(built.intro_html))
         # ONE timeline from records (t4333u): the campaign's Dates copy is
-        # never preferred -- only the cohort's own start/end renders, under
-        # its own heading. Its "who this is for" prose is the family page's
+        # never preferred -- only the cohort's own start/end renders, in the
+        # one program-and-schedule list. Its "who this is for" prose is the family page's
         # own chapter, never repeated.
-        self.assertEqual([section.heading for section in built.sections], ["Dates (2026 cohort)"])
+        self.assertEqual([section.heading for section in built.sections], ["Program and schedule"])
 
     def test_nothing_to_say_is_nothing_drawn(self):
         self.assertFalse(family_course_sections())
@@ -184,7 +194,6 @@ class FamilyPageStructureTests(TestCase):
             'id="family-heading"',
             'class="course-hero-state"',
             'id="registration-about-heading"',
-            'id="course-dates"',
             'id="course-program"',
             'id="audience-heading"',
             'id="instructors-heading"',
@@ -196,6 +205,17 @@ class FamilyPageStructureTests(TestCase):
         # The action names the cohort: the state-driven hero draws no pill.
         self.assertNotContains(response, '<span class="chip">')
         self.assertContains(response, "Docker, Spark")
+
+    def test_the_intro_carries_a_facts_card_from_the_records(self):
+        response = self.client.get(self.url)
+        body = response.content.decode()
+        start = body.index('<dl class="card course-facts">')
+        card = body[start : body.index("</dl>", start)]
+
+        self.assertLess(body.index('id="registration-about-heading"'), start)
+        for label in ("Starts", "Format", "Modules"):
+            self.assertIn(f"<dt>{label}</dt>", card)
+        self.assertIn("<dd>1</dd>", card)
 
     def test_dropped_chapters_are_gone(self):
         response = self.client.get(self.url)

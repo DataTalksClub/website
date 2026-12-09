@@ -1,4 +1,4 @@
-{% load custom_filters static %}
+{% load custom_filters %}
 {% comment %}
   "Your courses" (§5, state 2): one full-width row per active or upcoming
   cohort, between the row-list's rules.  The whole row is the link (the
@@ -9,9 +9,9 @@
   enrolled/registered label: that split is internal), the progress bar when there is progress to show,
   one quiet line of facts (modules submitted, next deadline; or the start
   date for a cohort that has not opened), and the card cue's arrow, which
-  these rows keep in view at the right edge.  A course the member can invite
-  to adds one more quiet line, a "Copy your invite link" control raised above
-  the row's overlay (courses/services/invite_links.py).
+  these rows keep in view at the right edge.  No invite line: inviting
+  friends lives on the cohort page and its invite page, not on every row
+  (owner 2026-12-09, "let's not make invite intrusive").
 
   Applications (courses/services/member_home.py course_applications): an
   application under review or not accepted is not a course the member is in,
@@ -73,14 +73,6 @@
                   <span class="time-left" data-deadline="{{ card.next_deadline.due|date:"c" }}" data-past-tone="muted"></span>{% endif %}
               </p>
             {% endif %}
-            {% if card.invite_link %}
-              <p class="mono-note your-course-invite" data-invite-link>
-                Invite a friend:
-                <button type="button" class="your-course-invite-copy" data-invite-copy="{{ card.invite_link.url }}" aria-label="Copy your invite link to {{ card.invite_link.course_title }}">Copy your invite link</button>
-                <span class="sr-only" data-invite-url>{{ card.invite_link.url }}</span>
-                <span class="sr-only" role="status" aria-live="polite" data-invite-copy-status></span>
-              </p>
-            {% endif %}
           </div>
         </article>
       {% endfor %}
@@ -110,6 +102,5 @@
         {% endfor %}
       </div>
     {% endif %}
-    <script src="{% static 'courses/invite_link.js' %}" defer></script>
   </section>
 {% endif %}

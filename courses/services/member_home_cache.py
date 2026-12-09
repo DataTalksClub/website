@@ -7,13 +7,18 @@ The built context is kept here for ``MEMBER_HOME_CONTEXT_TTL`` seconds, per
 member, in the default cache, and is dropped:
 
 * when that member's own rows change -- an enrolment, a homework or project
-  submission, a course registration, a lesson read, the learner profile or
-  the account row (checklist dismissals) -- now and again after the write
+  submission, a course registration, a lesson read, the learner profile, a
+  Slack join application or membership, or the account row (checklist
+  dismissals) -- now and again after the write
   commits.  The registration confirm paths flip rows with a queryset
   ``UPDATE`` (no ``post_save``) and call ``forget_member_home`` themselves;
 * when any public content write bumps the anonymous page-cache generation
-  (cohorts, homework, projects, units, campaigns), and on every release,
-  because both are part of the key check;
+  (cohorts, homework, projects, units, campaigns), and on a release that
+  changes the context's shape -- ``MEMBER_HOME_CACHE_VERSION``, a migration or
+  the source of the module that builds it (``courses.services.member_home``)
+  -- because both are part of the key check.  Any other release keeps the
+  entry: with ~6 releases an hour and the release in the stamp, the cache
+  almost never hit (intake 949f18e6: 0 hits / 15 misses in one hour);
 * when the account's checklist inputs (dismissals, address) differ from those
   the entry was built for.
 
@@ -39,8 +44,10 @@ logger = logging.getLogger(__name__)
 
 #: Bump when the shape of the cached context changes.
 MEMBER_HOME_CACHE_VERSION = 1
-#: Seconds a built context is served (the intake asks for 30-60 s).
-MEMBER_HOME_CONTEXT_TTL = 45
+#: Seconds a built context is served.  The member's own writes drop it at once
+#: (signals below), so the TTL only bounds staleness from writes that bypass
+#: them; 45 s meant a repeat visit almost always missed (intake 949f18e6).
+MEMBER_HOME_CONTEXT_TTL = 15 * 60
 _KEY_PREFIX = "member-home"
 
 
@@ -66,12 +73,25 @@ def _fingerprint(user: Any) -> str:
 
 
 def _stamp() -> tuple[str, str] | None:
-    from core.page_cache import _release_identity, cache_generation
+    """The context's shape and the content generation it was built under."""
+
+    from core.page_cache import cache_generation
 
     generation = cache_generation()
     if generation is None:
         return None
-    return (_release_identity(), generation)
+    return (_shape_scope(), generation)
+
+
+def _shape_scope() -> str:
+    """Migration state plus the source of the modules that build and keep the context."""
+
+    from core.shared_public_cache import migration_fingerprint, source_digest
+    from courses.services import member_home
+
+    return "-".join(
+        (migration_fingerprint(), source_digest(member_home.__file__), source_digest(__file__))
+    )
 
 
 def _note(outcome: str) -> None:
@@ -158,6 +178,9 @@ _MEMBER_ROWS = (
     ("courses", "CourseRegistration", "user_id"),
     ("courses", "UnitReadState", "user_id"),
     ("courses", "LearnerProfile", "user_id"),
+    # The checklist's Slack item reads the join flow's rows.
+    ("slack_access", "Application", "user_id"),
+    ("slack_access", "Membership", "user_id"),
 )
 
 

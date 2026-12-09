@@ -241,7 +241,8 @@ class ReadersUseTheDerivedStatusTests(TestCase):
         )
 
         def listed(**params: str) -> set[int]:
-            resp = self._get("/api/v1/admin/events", **params)
+            # Every matching row, not the default page of 20 (intake cc786590).
+            resp = self._get("/api/v1/admin/events", limit="200", **params)
             self.assertEqual(resp.status_code, 200, resp.content)
             return {item["public_id"] for item in resp.json()["items"]}
 
@@ -367,6 +368,13 @@ class NoReaderComparesTheStoredTimeStatusTests(SimpleTestCase):
         {
             # core.IdempotencyRecord: its in_progress/completed replay state.
             ("core/models.py", 'status="completed",'),
+            # courses.course_state.FamilyCourseState: a course family's derived
+            # state, not an event's stored time status.
+            (
+                "courses/course_state.py",
+                "if dated and course_state.is_upcoming"
+                " and course_state.published and cohort.start_date:",
+            ),
         }
     )
 

@@ -115,3 +115,48 @@ class StaticArchiveTests(SimpleTestCase):
         self.assertEqual(static_archive.main(["collect", "--dest", str(dest)]), 0)
 
         self.assertEqual(json.loads((dest / LEDGER_NAME).read_text()), {})
+
+
+class CurrentReleaseAssetSubstituteTests(SimpleTestCase):
+    """A hashed name this replica lacks is answered with its own copy, never cached."""
+
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        (self.root / "core/css").mkdir(parents=True)
+        (self.root / NEW_CSS).write_text("body{color:red}")
+
+    def _get(self, path: str):  # type: ignore[no-untyped-def]
+        from unittest import mock
+
+        from django.contrib.staticfiles.storage import staticfiles_storage
+        from django.test import override_settings
+
+        with (
+            override_settings(STATIC_ROOT=str(self.root)),
+            mock.patch.object(
+                staticfiles_storage,
+                "hashed_files",
+                {"core/css/design-system.css": NEW_CSS},
+                create=True,
+            ),
+        ):
+            return self.client.get(path)
+
+    def test_unknown_hash_of_a_known_asset_gets_the_current_file_uncached(self) -> None:
+        response = self._get(f"/static/{OLD_CSS}")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.content, b"body{color:red}")
+        self.assertTrue(response["Content-Type"].startswith("text/css"))
+        self.assertIn("no-store", response["Cache-Control"])
+        self.assertEqual(response["X-Static-Substitute"], "current-release")
+
+    def test_unknown_asset_and_unhashed_names_stay_404(self) -> None:
+        for path in (
+            "/static/core/css/missing.0123456789ab.css",
+            "/static/core/css/design-system.css",
+            "/static/../../etc/passwd.0123456789ab.css",
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(self._get(path).status_code, 404)

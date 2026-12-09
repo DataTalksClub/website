@@ -14,6 +14,7 @@ from .views import (
     homework_statistics,
     homework_submissions,
     module,
+    module_homework,
     project,
     project_criteria,
     project_eval,
@@ -76,11 +77,6 @@ urlpatterns = [
         "<slug:course_slug>/<slug:cohort_identifier>/dashboard",
         dashboard.dashboard_view,
         name="cohort_dashboard",
-    ),
-    path(
-        "<slug:course_slug>/<slug:cohort_identifier>/projects",
-        site_project_gallery.cohort_projects_view,
-        name="cohort_projects",
     ),
     path(
         "<slug:course_slug>/<slug:cohort_identifier>/enrollment",
@@ -191,6 +187,14 @@ urlpatterns = [
         "<slug:course_slug>/<slug:module_slug>",
         shared_course.shared_module_view,
         name="shared_module",
+    ),
+    # The cohort-free module homework page (``Course.embedded_homework``).
+    # Its literal ``homework`` segment ranks it ahead of the generic lesson
+    # shape, so a lesson can never be routed at this path.
+    path(
+        "<slug:course_slug>/<slug:module_slug>/homework",
+        module_homework.module_homework_view,
+        name="shared_module_homework",
     ),
     path(
         "<slug:course_slug>/<slug:module_slug>/<slug:lesson_slug>",

@@ -1,15 +1,19 @@
 ---
-name: Slack access
-subject: "Join the {{ course_title }} Slack"
+name: Slack invitation
+subject: "Your DataTalks.Club Slack invitation"
 ---
 
 Hi {{ user_name }},
 
-You are invited to the **{{ course_title }}** community on Slack — ask
-questions, meet your cohort and keep up with announcements.
+Your request to join the DataTalks.Club Slack is approved. Welcome!
 
-[Join the Slack]({{ slack_url }})
+[Join DataTalks.Club Slack]({{ invite_url }}){: .button}
 
-See you there,
+The invitation works once, only while you are signed in to your
+DataTalks.Club account, and expires on {{ expires_at }}. The same invitation
+is on your [Slack request page]({{ request_url }}). If it expires before you
+use it, get a new one there.
+
+See you in Slack,
 
 — {{ site_name }}

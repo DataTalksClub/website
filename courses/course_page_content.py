@@ -10,14 +10,15 @@ and their homework and project rows.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
-from datetime import date, datetime
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
+from datetime import date, datetime, time
 from typing import Any
 
+from django.utils import timezone
 from django.utils.html import linebreaks
 from django.utils.safestring import mark_safe
 
-from courses.course_schedule_rows import merged_project_value, tidy_schedule_rows
 from courses.models import SharedModule
 from courses.services.module_numbering import module_number
 
@@ -201,6 +202,16 @@ def family_registration_specs(
 
 
 @dataclass(frozen=True, slots=True)
+class FamilyProjectAttempt:
+    """One dated attempt of a grouped syllabus project, read from its Project row."""
+
+    title: str
+    url: str = ""
+    submission_due: Any = None
+    peer_review_due: Any = None
+
+
+@dataclass(frozen=True, slots=True)
 class FamilySyllabusRow:
     """One row of the family landing's syllabus band, module or project alike.
 
@@ -208,8 +219,9 @@ class FamilySyllabusRow:
     interleaved into the same list at its real chronological slot.  It is
     drawn with the module rows' own component.  The attempts of one project
     ("Project Attempt 1", "Attempt 2", "Last Project Attempt") are collapsed
-    into one row (see ``merge_syllabus_rows_with_projects``); their deadlines
-    are the Dates section's rows, not the program's.
+    into one row whose ``attempts`` carry each attempt's own title, link and
+    deadlines (see ``merge_syllabus_rows_with_projects``); ``brief_url`` is
+    the project's brief.
     """
 
     index: str
@@ -217,6 +229,8 @@ class FamilySyllabusRow:
     summary: str = ""
     url: str = ""
     is_project: bool = False
+    attempts: tuple[FamilyProjectAttempt, ...] = ()
+    brief_url: str = ""
 
 
 # Curriculum modules and homework both arrive titled "Module 1: Agentic RAG"
@@ -332,6 +346,19 @@ def _project_group_row(projects: list, urls: list[str]) -> FamilySyllabusRow:
     if len(summary.split()) < 2:
         # A one-word placeholder ("TBA") says nothing about the project.
         summary = ""
+    instruction_urls = [getattr(project, "instructions_url", "") or "" for project in projects]
+    brief_url = next((url for url in instruction_urls if url), "") or (
+        description if _BARE_URL.match(description) else ""
+    )
+    attempts = tuple(
+        FamilyProjectAttempt(
+            title=project.title,
+            url=url,
+            submission_due=getattr(project, "submission_due_date", None),
+            peer_review_due=getattr(project, "peer_review_due_date", None),
+        )
+        for project, url in zip(projects, urls, strict=True)
+    )
     return FamilySyllabusRow(
         index="",
         # Attempts titled by nothing but their attempt words ("Attempt 1",
@@ -340,6 +367,8 @@ def _project_group_row(projects: list, urls: list[str]) -> FamilySyllabusRow:
         summary=summary,
         url=urls[0] if len(projects) == 1 else "",
         is_project=True,
+        attempts=attempts,
+        brief_url=brief_url,
     )
 
 
@@ -531,7 +560,7 @@ def course_state_line(
     duration_weeks: int | None = None,
     hours_per_week: str = "",
 ) -> str:
-    """The hero's one state line: "Starts Jan 18, 2027 · 17 weeks · 10–15 h/week · free".
+    """The hero's one state line: "Starts Mon 18 Jan 2027 · 17 weeks · 10–15 h/week · free".
 
     It replaces a grid of labelled facts (design review D3): when the next
     cohort starts (or, while one runs, when it ends), how long a cohort is,
@@ -543,9 +572,11 @@ def course_state_line(
 
     parts: list[str] = []
     if next_cohort is not None and next_cohort.start_date:
-        parts.append(f"Starts {next_cohort.start_date.strftime('%b %-d, %Y')}")
+        # The schedule's own date format ("Mon 18 Jan 2027"), so the hero and
+        # the program list say a date the same way.
+        parts.append(f"Starts {schedule_date(next_cohort.start_date)}")
     elif running_cohort is not None and running_cohort.end_date:
-        parts.append(f"Running now · ends {running_cohort.end_date.strftime('%b %-d, %Y')}")
+        parts.append(f"Running now · ends {schedule_date(running_cohort.end_date)}")
     # The cohort's own dates are its length; the catalogue's curated typical
     # length only stands in when the cohort has no end date.
     cohort = next_cohort if next_cohort is not None else running_cohort
@@ -635,7 +666,7 @@ def registration_course_hero(
 
 @dataclass(frozen=True, slots=True)
 class CourseSectionRow:
-    """One schedule or program row: a label/title beside its value/body."""
+    """One schedule or program row of a campaign's copy: a label/title beside its value/body."""
 
     label: Any
     value: Any
@@ -648,14 +679,16 @@ class CourseSection:
 
     The same shape ``courses.views.registration_marketing`` gives a campaign's
     copy (``heading``, ``slug``, ``kind`` of "schedule" / "features" / "prose",
-    ``rows`` or ``html``), plus an optional ``subline`` under the heading.
+    ``rows`` or ``html``), plus an optional ``subline`` under the heading.  The
+    family page's own "program_schedule" section carries ``ProgramScheduleRow``
+    rows instead (``family_program_schedule``).
     """
 
     heading: str
     slug: str
     kind: str
     html: Any = ""
-    rows: tuple[CourseSectionRow, ...] = ()
+    rows: tuple[Any, ...] = ()
     subline: str = ""
 
 
@@ -663,13 +696,379 @@ class CourseSection:
 class CourseSections:
     intro_html: Any
     sections: tuple[CourseSection, ...]
+    # The family page's facts card beside the intro (``family_course_facts``).
+    facts: tuple[CourseSpec, ...] = ()
 
     def __bool__(self) -> bool:
         return bool(str(self.intro_html).strip()) or bool(self.sections)
 
 
-def _schedule_date(value) -> str:
-    return value.strftime("%a %-d %b %Y")
+def _as_date(value) -> date | None:
+    """A deadline as the calendar day a reader sees, whatever the record stores."""
+
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        if timezone.is_aware(value):
+            return timezone.localtime(value).date()
+        return value.date()
+    return value
+
+
+def _moment(value) -> datetime | None:
+    """A deadline as a naive local moment, so a date and a datetime compare.
+
+    A bare date stands for the end of its day.
+    """
+
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        if timezone.is_aware(value):
+            return timezone.localtime(value).replace(tzinfo=None)
+        return value
+    return datetime.combine(value, time.max)
+
+
+def schedule_date(value, *, base_year: int | None = None) -> str:
+    """ "Mon 14 Dec": the schedule's own date, with the year only when it differs.
+
+    ``base_year`` is the cohort's start year; a date in another year (a
+    January deadline of an autumn cohort) says its year: "Mon 4 Jan 2027".
+    """
+
+    day = _as_date(value)
+    if day is None:
+        return ""
+    text = day.strftime("%a %-d %b")
+    if base_year is None or day.year != base_year:
+        text = f"{text} {day.year}"
+    return text
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramUnit:
+    """One module of the program (or a homework no module carries) and its deadline.
+
+    ``due`` is the schedule cohort's homework deadline for the unit, joined by
+    record (the module placement's terminal homework, or the homework itself),
+    never by title.
+    """
+
+    title: str
+    summary: str = ""
+    url: str = ""
+    due: Any = None
+    # The module's own number (a shared module's slug prefix: 08-deep-learning
+    # is module 8 even with no 07 folder); empty counts in teaching order.
+    number: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class ScheduleDate:
+    """One dated chip of the schedule: "Homework due Mon 28 Sep", "Submit Mon 4 Jan 2027"."""
+
+    label: str
+    text: str
+    past: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ScheduleAttempt:
+    """One attempt of a project row: its own title (only when there are several) and dates."""
+
+    title: str
+    url: str
+    dates: tuple[ScheduleDate, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramScheduleRow:
+    """One row of the merged "Program and schedule" list.
+
+    ``kind`` is "module" (numbered by ``number``), "homework" (a homework no
+    module carries, unnumbered), "project" or "milestone" (course start and
+    end).  ``when`` is the row's date column; a project's dates are its
+    attempts' chips.
+    """
+
+    kind: str
+    title: str
+    number: str = ""
+    url: str = ""
+    summary: str = ""
+    when_label: str = ""
+    when: ScheduleDate | None = None
+    attempts: tuple[ScheduleAttempt, ...] = ()
+    brief_url: str = ""
+    is_next: bool = False
+    done: bool = False
+
+
+PROGRAM_SCHEDULE_KIND = "program_schedule"
+
+
+def _first_project_due(project: FamilySyllabusRow):
+    return next(
+        (attempt.submission_due for attempt in project.attempts if attempt.submission_due),
+        None,
+    )
+
+
+def _ordered_program(
+    modules: Sequence[ProgramUnit],
+    extra_homework: Sequence[ProgramUnit],
+    projects: Sequence[FamilySyllabusRow],
+) -> list[tuple[str, Any, int]]:
+    """Modules in program order, everything else at its chronological slot.
+
+    A homework no module carries and every project land right after the last
+    module whose own deadline is no later than theirs (the rule
+    ``merge_syllabus_rows_with_projects`` applies to the syllabus); one that
+    predates every dated module leads, and one with no date, or a program with
+    no dated module, follows the modules.  Returns (kind, item, module number).
+    """
+
+    floats: list[tuple[Any, str, Any]] = [
+        (_moment(unit.due), "homework", unit) for unit in extra_homework
+    ] + [(_moment(_first_project_due(project)), "project", project) for project in projects]
+    floats.sort(key=lambda item: (item[0] is None, item[0] or datetime.min))
+    dated_modules = [
+        (index, moment)
+        for index, unit in enumerate(modules)
+        if (moment := _moment(unit.due)) is not None
+    ]
+    last = len(modules) - 1
+    after: dict[int, list[tuple[str, Any]]] = {}
+    for moment, kind, item in floats:
+        if moment is None or not dated_modules:
+            slot = last
+        else:
+            slot = -1
+            for index, module_moment in dated_modules:
+                if module_moment <= moment:
+                    slot = index
+                else:
+                    break
+        after.setdefault(slot, []).append((kind, item))
+
+    ordered: list[tuple[str, Any, int]] = [(kind, item, 0) for kind, item in after.get(-1, [])]
+    for position, unit in enumerate(modules):
+        ordered.append(("module", unit, int(unit.number) if unit.number else position + 1))
+        ordered.extend((kind, item, 0) for kind, item in after.get(position, []))
+    return ordered
+
+
+def family_program_schedule(
+    *,
+    cohort=None,
+    today: date | None = None,
+    modules: Sequence[ProgramUnit] = (),
+    extra_homework: Sequence[ProgramUnit] = (),
+    projects: Sequence[FamilySyllabusRow] = (),
+    tools: Sequence[str] = (),
+) -> CourseSection | None:
+    """The family page's one "Program and schedule" list (owner-approved redesign).
+
+    One row per module, numbered by its badge alone (no "Homework N"); a
+    homework no module carries is its own unnumbered row; each project is a
+    row with its attempts' submit and peer-review dates; the course start and
+    end are milestone rows.  With a dated ``cohort`` every row carries its
+    deadline and the states are decided here, server-side, for ``today``:
+    the first row with a date on or after today is the one "Next deadline",
+    rows whose dates have all passed are past, and once the cohort is over
+    there is no next deadline and everything is past.  Without one the list is
+    the plain "Program": no dates, projects as link-only rows.
+    """
+
+    today = today or timezone.localdate()
+    dated = cohort is not None and bool(getattr(cohort, "start_date", None))
+    base_year = cohort.start_date.year if dated else None
+    over = dated and (
+        bool(getattr(cohort, "finished", False))
+        or (cohort.end_date is not None and cohort.end_date < today)
+    )
+
+    def stamp(label: str, value) -> ScheduleDate | None:
+        day = _as_date(value)
+        if day is None:
+            return None
+        return ScheduleDate(
+            label=label,
+            text=schedule_date(day, base_year=base_year),
+            past=over or day < today,
+        )
+
+    rows: list[tuple[ProgramScheduleRow, list[date]]] = []
+    if dated:
+        start = stamp("", cohort.start_date)
+        rows.append(
+            (
+                ProgramScheduleRow(kind="milestone", title="Course starts", when=start),
+                [cohort.start_date],
+            )
+        )
+    for kind, item, number in _ordered_program(modules, extra_homework, projects):
+        if kind == "project":
+            attempts: list[ScheduleAttempt] = []
+            days: list[date] = []
+            if dated:
+                several = len(item.attempts) > 1
+                for attempt in item.attempts:
+                    chips = tuple(
+                        chip
+                        for chip in (
+                            stamp("Submit", attempt.submission_due),
+                            stamp("Peer review", attempt.peer_review_due),
+                        )
+                        if chip is not None
+                    )
+                    days += [
+                        day
+                        for day in (
+                            _as_date(attempt.submission_due),
+                            _as_date(attempt.peer_review_due),
+                        )
+                        if day is not None
+                    ]
+                    attempts.append(
+                        ScheduleAttempt(
+                            title=attempt.title if several else "",
+                            url=attempt.url,
+                            dates=chips,
+                        )
+                    )
+            first = _as_date(_first_project_due(item))
+            rows.append(
+                (
+                    ProgramScheduleRow(
+                        kind="project",
+                        title=item.title,
+                        url=item.url or next((a.url for a in item.attempts if a.url), ""),
+                        # What learners build: one plain sentence of the
+                        # project's own description, and its brief.
+                        summary=item.summary,
+                        brief_url=item.brief_url,
+                        when_label="Project" if dated and first else "",
+                        when=stamp("Project", first) if dated else None,
+                        attempts=tuple(attempts),
+                    ),
+                    days,
+                )
+            )
+            continue
+        due = _as_date(item.due) if dated else None
+        rows.append(
+            (
+                ProgramScheduleRow(
+                    kind=kind,
+                    title=item.title,
+                    number=str(number) if kind == "module" else "",
+                    url=item.url,
+                    summary=item.summary,
+                    when_label="Homework due" if due else "",
+                    when=stamp("Homework due", due) if due else None,
+                ),
+                [due] if due else [],
+            )
+        )
+    if dated and cohort.end_date:
+        rows.append(
+            (
+                ProgramScheduleRow(
+                    kind="milestone", title="Course ends", when=stamp("", cohort.end_date)
+                ),
+                [cohort.end_date],
+            )
+        )
+    if not rows:
+        return None
+
+    next_index = None
+    if dated and not over:
+        next_index = next(
+            (index for index, (_row, days) in enumerate(rows) if any(day >= today for day in days)),
+            None,
+        )
+    final = tuple(
+        replace(
+            row,
+            is_next=index == next_index,
+            done=bool(days) and (over or all(day < today for day in days)),
+        )
+        for index, (row, days) in enumerate(rows)
+    )
+
+    tools_line = ", ".join(tools)
+    if dated:
+        if over:
+            span = (
+                f"finished {cohort.end_date.strftime('%-d %b %Y')}"
+                if cohort.end_date
+                else "finished"
+            )
+        elif cohort.end_date:
+            start = cohort.start_date.strftime("%-d %b %Y")
+            span = f"{start} – {cohort.end_date.strftime('%-d %b %Y')}"
+        else:
+            span = f"starts {cohort.start_date.strftime('%-d %b %Y')}"
+        subline = " · ".join(
+            part for part in (f"{cohort.identifier} cohort", span, tools_line) if part
+        )
+    else:
+        subline = tools_line
+    return CourseSection(
+        heading="Program and schedule" if dated else "Program",
+        slug="course-program",
+        kind=PROGRAM_SCHEDULE_KIND,
+        rows=final,
+        subline=subline,
+    )
+
+
+def family_course_facts(
+    *,
+    format_label: str = "",
+    cohort=None,
+    duration_weeks: int | None = None,
+    hours_per_week: str = "",
+    module_count: int = 0,
+    project_count: int = 0,
+    certificate: bool = False,
+) -> tuple[CourseSpec, ...]:
+    """The facts card beside a family's intro, each fact read from a record.
+
+    The cohort the reader would join (or the one running) gives the start and,
+    with its end, the length; the catalogue's typical length stands in only
+    without one.  Nothing the records do not back is said.
+    """
+
+    facts: list[CourseSpec] = []
+    if cohort is not None and getattr(cohort, "start_date", None):
+        facts.append(CourseSpec("Starts", schedule_date(cohort.start_date)))
+        if cohort.end_date:
+            duration_weeks = max(1, round((cohort.end_date - cohort.start_date).days / 7))
+    if duration_weeks:
+        facts.append(
+            CourseSpec("Length", f"{duration_weeks} week{'' if duration_weeks == 1 else 's'}")
+        )
+    hours = (hours_per_week or "").strip()
+    if hours:
+        facts.append(CourseSpec("Time", f"{hours} h/week"))
+    if format_label:
+        facts.append(CourseSpec("Format", format_label))
+    if module_count:
+        facts.append(CourseSpec("Modules", str(module_count)))
+    if project_count:
+        facts.append(
+            CourseSpec(
+                "Projects",
+                f"{project_count} peer-reviewed project{'' if project_count == 1 else 's'}",
+            )
+        )
+    if certificate:
+        facts.append(CourseSpec("Certificate", "For completing the cohort"))
+    return tuple(facts)
 
 
 def family_course_sections(
@@ -677,22 +1076,22 @@ def family_course_sections(
     campaign_marketing=None,
     overview: str = "",
     schedule_cohort=None,
-    schedule_items: list[tuple] | None = None,
-    syllabus_rows: tuple[FamilySyllabusRow, ...] = (),
-    tools: tuple[str, ...] = (),
-    link_program: bool = False,
+    today: date | None = None,
+    modules: Sequence[ProgramUnit] = (),
+    extra_homework: Sequence[ProgramUnit] = (),
+    projects: Sequence[FamilySyllabusRow] = (),
+    tools: Sequence[str] = (),
+    facts: tuple[CourseSpec, ...] = (),
 ) -> CourseSections:
-    """The family page's intro, dates and program, in the campaign section shape.
+    """The family page's intro, its facts and its one "Program and schedule" section.
 
     Design review D6.2: one section shape for both sources.  The campaign's
-    copy supplies only its intro; the dates and the program always come from
-    the family and cohort records -- the cohort's start, deadlines and end as
-    the dates, one program step per module and per project, each project
-    with its one-line summary and no brief link (owner feedback 2026-12-06):
-    what the project asks is the page's own "Course project" chapter.
-    Every other campaign section (who it is for, instructors, ...) is the
-    family page's own chapter, so it is not repeated here.  Anything empty is
-    left out.
+    copy supplies only its intro; the program and its dates always come from
+    the family and cohort records (``family_program_schedule``) -- never the
+    campaign's Dates/Program copy, which made the page say two things at once
+    (t4333u).  Every other campaign section (who it is for, instructors, ...)
+    is the family page's own chapter, so it is not repeated here.  Anything
+    empty is left out.
     """
 
     intro_html = ""
@@ -703,70 +1102,14 @@ def family_course_sections(
         # is safe to mark as such.
         intro_html = mark_safe(linebreaks(overview.strip(), autoescape=True))  # noqa: S308
 
-    # ONE timeline from existing records (t4333u/t4337u/t4338u): the cohort's
-    # start, the homework and project-attempt deadlines, and the cohort's end.
-    # The campaign's Dates/Program copy is never preferred -- it was the new
-    # duplicate (registration_marketing 167c3a27, adopted by the family page in
-    # 7c111f80) and it made the page say two things at once.  Its intro stays.
-    sections: list[CourseSection] = []
-    if schedule_cohort is not None and schedule_cohort.start_date:
-        # An item is (label, date) or, for a project, (label, submission
-        # date, peer-review date): one row per attempt (t4315u).
-        dated = [("Course starts", schedule_cohort.start_date, None)]
-        dated += sorted(
-            (
-                (item[0], item[1], item[2] if len(item) > 2 else None)
-                for item in (schedule_items or [])
-                if item[1]
-            ),
-            key=lambda item: item[1].date() if isinstance(item[1], datetime) else item[1],
-        )
-        if schedule_cohort.end_date:
-            dated.append(("Course ends", schedule_cohort.end_date, None))
-        sections.append(
-            CourseSection(
-                heading=f"Dates ({schedule_cohort.identifier} cohort)",
-                slug="course-dates",
-                kind="schedule",
-                rows=tuple(
-                    CourseSectionRow(label, value)
-                    for label, value in tidy_schedule_rows(
-                        (
-                            (
-                                label,
-                                merged_project_value(_schedule_date(when), _schedule_date(review))
-                                if review
-                                else _schedule_date(when),
-                            )
-                            for label, when, review in dated
-                        ),
-                        program_labels=tuple(row.title for row in syllabus_rows),
-                    )
-                ),
-            )
-        )
-
-    tools_line = ", ".join(tools)
-    if syllabus_rows:
-        program = []
-        for row in syllabus_rows:
-            # A public overview: no links into a cohort's LMS pages, and no
-            # project brief or project page link.  A path-only family links
-            # each module to its cohort-free page.
-            program.append(
-                CourseSectionRow(
-                    row.title,
-                    row.summary,
-                    row.url if link_program and not row.is_project else "",
-                )
-            )
-        sections.append(
-            CourseSection(
-                heading="Program",
-                slug="course-program",
-                kind="features",
-                rows=tuple(program),
-                subline=tools_line,
-            )
-        )
-    return CourseSections(intro_html=intro_html, sections=tuple(sections))
+    program = family_program_schedule(
+        cohort=schedule_cohort,
+        today=today,
+        modules=modules,
+        extra_homework=extra_homework,
+        projects=projects,
+        tools=tools,
+    )
+    return CourseSections(
+        intro_html=intro_html, sections=(program,) if program else (), facts=facts
+    )

@@ -16,6 +16,13 @@ The run stays well under the distribution's per-IP WAF rate limit (an IP
 sending ~6-7 requests a second is blocked with 403 for minutes): the default is
 3 requests a second, and a 403 answered by the edge itself stops the run.
 
+``--paths JSON`` (intake 949f18e6) keeps only the sitemap URLs an edge
+invalidation just dropped: the invalidation's own path list (exact paths and
+``/prefix*`` wildcards).  After a release only those pages are cold at the
+edge; fetching every other URL again only cost the origin a render (4,394
+origin page-cache misses in one hour on 9 Dec 2026).  The scheduled runs pass
+no paths and walk the whole sitemap.
+
 ``--verify-sample N`` then fetches a random sample of N of the warmed URLs
 again and reports how many were edge hits -- the job's own proof that the
 pages stayed cached.  Standard library only: it runs on a bare runner.
@@ -158,6 +165,26 @@ def sitemap_urls(read: Callable[[str], str] = _text) -> list[str]:
     return urls
 
 
+def matches_purged(url: str, patterns: Iterable[str]) -> bool:
+    """Whether ``url``'s path is one an invalidation with ``patterns`` dropped."""
+
+    path = urlsplit(url).path or "/"
+    for pattern in patterns:
+        if pattern.endswith("*"):
+            if path.startswith(pattern[:-1]):
+                return True
+        elif path == pattern:
+            return True
+    return False
+
+
+def purged_urls(urls: Iterable[str], patterns: Iterable[str]) -> list[str]:
+    """The URLs among ``urls`` that the invalidation ``patterns`` covered, in order."""
+
+    kept = [pattern for pattern in patterns if pattern]
+    return [url for url in urls if matches_purged(url, kept)]
+
+
 def _paced(
     urls: Iterable[str],
     rate: float,
@@ -219,10 +246,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-seconds", type=float, default=0.0)
     parser.add_argument("--limit", type=int, default=0, help="warm only the first N URLs")
     parser.add_argument("--seed", type=int, default=None)
+    parser.add_argument(
+        "--paths",
+        default="",
+        help="JSON list of invalidated paths (exact or /prefix*); warm only those URLs",
+    )
     args = parser.parse_args(argv)
     if not 0 < args.rate <= 5:
         parser.error("--rate must be in (0, 5]: the edge blocks an IP above ~6 per second")
     urls = sitemap_urls()
+    if args.paths.strip():
+        patterns = json.loads(args.paths)
+        if not isinstance(patterns, list) or not all(isinstance(p, str) for p in patterns):
+            parser.error("--paths must be a JSON list of strings")
+        urls = purged_urls(urls, patterns)
     if args.limit:
         urls = urls[: args.limit]
     report = warm(
@@ -233,7 +270,8 @@ def main(argv: list[str] | None = None) -> int:
         seed=args.seed,
     )
     print(json.dumps(report.as_dict(), sort_keys=True))
-    return 1 if report.stopped.startswith("edge") or not report.fetched else 0
+    # An invalidation that covered no sitemap URL leaves nothing to warm.
+    return 1 if report.stopped.startswith("edge") or (urls and not report.fetched) else 0
 
 
 if __name__ == "__main__":

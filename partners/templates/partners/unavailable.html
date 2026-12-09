@@ -1,0 +1,29 @@
+{% extends "public/text_page.html" %}
+{% comment %}
+  One neutral page for every partner link that cannot be used (unknown,
+  expired, disabled or fully used). It never says which, and offers the
+  ordinary way in: the code only ever attributed a signup, so nothing is lost.
+{% endcomment %}
+
+{% block document_title %}
+  <title>Partner link unavailable — DataTalks.Club</title>
+{% endblock %}
+
+{% block document_meta %}
+  <meta name="robots" content="noindex, nofollow">
+{% endblock %}
+
+{% block title %}
+  This partner link is not available
+{% endblock %}
+
+{% block lede %}
+  You can still join DataTalks.Club and sign up for courses and events as usual.
+{% endblock %}
+
+{% block actions %}
+  {% url 'home' as site_home_url %}
+  {% if site_home_url %}
+    {% include "core/_button.html" with href=site_home_url label="Continue to DataTalks.Club" variant="primary" %}
+  {% endif %}
+{% endblock %}

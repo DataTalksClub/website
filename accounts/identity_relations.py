@@ -24,6 +24,7 @@ _MANDATORY_RELATIONS = (
     AccountRelationSpec("slack_access.Membership", "user", "reparent"),
     AccountRelationSpec("slack_access.Application", "approved_by", "provenance_alias"),
     AccountRelationSpec("slack_access.Decision", "actor", "provenance_alias"),
+    AccountRelationSpec("slack_access.InviteDestination", "rotated_by", "provenance_alias"),
     AccountRelationSpec(
         "accounts.User_groups",
         "user",
@@ -72,6 +73,11 @@ _MANDATORY_RELATIONS = (
     # A survey response the member filled in (and its shareable tree) follows
     # the person, like their registrations.
     AccountRelationSpec("surveys.SurveyResponse", "user", "reparent"),
+    # A partner-code redemption attributes the person's signup; it follows the
+    # surviving account (a (code, user) collision fails the merge closed). The
+    # code's creator is staff provenance.
+    AccountRelationSpec("partners.PartnerRedemption", "user", "reparent"),
+    AccountRelationSpec("partners.PartnerCode", "created_by", "provenance_alias"),
     AccountRelationSpec("account.EmailAddress", "user", "verified_only"),
     AccountRelationSpec("socialaccount.SocialAccount", "user", "verified_only"),
     # D3.3: the rest of this tuple was found by deriving the guard from

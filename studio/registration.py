@@ -78,6 +78,18 @@ def register_dtc_studio_destinations() -> None:
                     order=30,
                     icon="handshake",
                 ),
+                Destination(
+                    key="partner_codes",
+                    title="Partner codes",
+                    url_name="studio:partner-code-list",
+                    route_names=(
+                        "partner-code-list",
+                        "partner-code-detail",
+                        "partner-code-disable",
+                    ),
+                    order=40,
+                    icon="ticket",
+                ),
             ),
         )
     )

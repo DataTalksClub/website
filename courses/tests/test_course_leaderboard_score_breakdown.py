@@ -327,32 +327,6 @@ class LeaderboardLessonSqlBudgetTests(TestCase):
         resp_after_bulk = self.anon_client.get(url)
         self.assertContains(resp_after_bulk, "11 (questions)")
 
-    def test_homework_step_query_budget(self):
-        url = reverse(
-            "cohort_homework_step",
-            kwargs={
-                "course_slug": self.course.slug,
-                "cohort_identifier": self.cohort.identifier,
-                "homework_slug": self.homework.slug,
-                "homework_step": f"q-{self.q1.pk}",
-            },
-        )
-        # First visit creates the draft row; second visit is steady-state GET.
-        first = self.auth_client.get(url)
-        self.assertEqual(first.status_code, 200)
-
-        with CaptureQueriesContext(connection) as ctx:
-            resp = self.auth_client.get(url)
-        self.assertEqual(resp.status_code, 200)
-        self.assertLessEqual(len(ctx), 21)
-        # The cohort, homework, questions, module placement, rail modules and
-        # the cohort's projects come from the shared cache once warm.
-        self.assertEqual(self._count_table_queries(ctx, "courses_homework"), 0)
-        self.assertEqual(self._count_table_queries(ctx, "courses_question"), 0)
-        self.assertEqual(self._count_table_queries(ctx, "courses_answer"), 1)
-        self.assertEqual(self._count_table_queries(ctx, "courses_project"), 0)
-        self.assertEqual(self._count_table_queries(ctx, "courses_course_family"), 0)
-
     def test_shared_module_query_budget(self):
         url = reverse(
             "shared_module",

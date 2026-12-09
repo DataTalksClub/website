@@ -6,6 +6,7 @@ from community_base.kernel.services import ServiceContext
 from django.core.exceptions import PermissionDenied
 from django.http import HttpResponse
 from django.shortcuts import redirect, render
+from django.utils.dateparse import parse_datetime
 from django.views.decorators.http import require_http_methods
 
 from core.capabilities import ServiceKind
@@ -26,8 +27,18 @@ def _invoke(request, key, payload):
         allowed = {"csrfmiddlewaretoken", "idempotency_key"}
         if key == "slack.applications.review":
             allowed |= {"application_id", "action", "expected_state"}
-        elif key == "slack.members.ban":
-            allowed |= {"member_id", "confirmed", "expected_count", "scope_token"}
+        elif key == "slack.branches.suspend":
+            allowed |= {
+                "slack_user_id",
+                "confirmed",
+                "expected_count",
+                "scope_token",
+                "moderator_ref",
+            }
+        elif key == "slack.members.slack_status":
+            allowed |= {"slack_user_id", "slack_state", "moderator_ref"}
+        elif key == "slack.destination.rotate":
+            allowed |= {"invite_url"}
         if set(request.POST) - allowed:
             raise SlackManagementError(400, "invalid_request", "Unsupported form field.")
     context = ServiceContext.from_current(
@@ -119,57 +130,80 @@ def review_action(request):
     return redirect("studio:slack-review")
 
 
+_ACTION_ERRORS = (
+    SlackManagementError,
+    IdempotencyConflict,
+    IdempotencyInProgress,
+    ValueError,
+    PermissionDenied,
+)
+
+
 @private
-@capability_required("slack.members.preview")
+@capability_required("slack.branches.preview")
 @require_http_methods(["GET", "HEAD"])
 def moderation(request):
     preview = None
-    if request.GET.get("member_id"):
+    if request.GET.get("slack_user_id"):
         try:
             preview = _invoke(
                 request,
-                "slack.members.preview",
-                {
-                    "member_id": request.GET.get("member_id"),
-                },
+                "slack.branches.preview",
+                {"slack_user_id": request.GET.get("slack_user_id")},
             )
         except SlackManagementError as error:
             return _error(error, request)
     return render(
         request,
         "slack_access/moderation.html",
-        {
-            "preview": preview,
-            "idempotency_key": uuid.uuid4(),
-        },
+        {"preview": preview, "idempotency_key": uuid.uuid4()},
     )
 
 
 @private
-@capability_required("slack.members.ban")
+@capability_required("slack.branches.suspend")
 @business_rate
 @require_http_methods(["POST"])
 def moderation_action(request):
     try:
         result = _invoke(
             request,
-            "slack.members.ban",
+            "slack.branches.suspend",
             {
-                "member_id": request.POST.get("member_id"),
+                "slack_user_id": request.POST.get("slack_user_id"),
                 "confirmed": request.POST.get("confirmed") == "true",
                 "expected_count": _integer(request.POST.get("expected_count")),
                 "scope_token": request.POST.get("scope_token"),
+                "moderator_ref": request.POST.get("moderator_ref", ""),
             },
         )
-    except (
-        SlackManagementError,
-        IdempotencyConflict,
-        IdempotencyInProgress,
-        ValueError,
-        PermissionDenied,
-    ) as error:
+    except _ACTION_ERRORS as error:
         return _error(error, request)
-    return render(request, "slack_access/moderation.html", {"count": result["affected_count"]})
+    return render(
+        request,
+        "slack_access/moderation.html",
+        {"suspended": result, "idempotency_key": uuid.uuid4()},
+    )
+
+
+@private
+@capability_required("slack.members.slack_status")
+@business_rate
+@require_http_methods(["POST"])
+def member_status(request):
+    try:
+        result = _invoke(
+            request,
+            "slack.members.slack_status",
+            {
+                "slack_user_id": request.POST.get("slack_user_id"),
+                "slack_state": request.POST.get("slack_state"),
+                "moderator_ref": request.POST.get("moderator_ref", ""),
+            },
+        )
+    except _ACTION_ERRORS as error:
+        return _error(error, request)
+    return render(request, "slack_access/moderation.html", {"status": result})
 
 
 @private
@@ -189,3 +223,55 @@ def report(request):
             "next_after": result["next_after"],
         },
     )
+
+
+def _render_destination(request, *, error="", saved=False, status=200):
+    # A read after a POST must not reuse the command's form fields or key.
+    context = ServiceContext.from_current(actor_ref=f"user:{request.user.pk}")
+    result = CAPABILITY_REGISTRY.require("slack.destination.status").service({}, context=context)
+    if result["rotated_at"]:
+        result = {**result, "rotated_at": parse_datetime(result["rotated_at"])}
+    return render(
+        request,
+        "slack_access/destination.html",
+        {
+            "destination": result,
+            "error": error,
+            "saved": saved,
+            "idempotency_key": uuid.uuid4(),
+        },
+        status=status,
+    )
+
+
+@private
+@capability_required("slack.destination.status")
+@require_http_methods(["GET", "HEAD"])
+def destination(request):
+    if request.GET:
+        return HttpResponse("Invalid management request.", status=400)
+    try:
+        return _render_destination(request, saved=False)
+    except (SlackManagementError, PermissionDenied) as error:
+        return _error(error, request)
+
+
+@private
+@capability_required("slack.destination.rotate")
+@business_rate
+@require_http_methods(["POST"])
+def destination_rotate(request):
+    try:
+        _invoke(
+            request,
+            "slack.destination.rotate",
+            {"invite_url": request.POST.get("invite_url", "")},
+        )
+    except SlackManagementError as error:
+        if error.code != "invalid_destination":
+            return _error(error, request)
+        _error(error, request)  # Audit the refused command, then show the form again.
+        return _render_destination(request, error=error.message, status=400)
+    except (IdempotencyConflict, IdempotencyInProgress, ValueError, PermissionDenied) as error:
+        return _error(error, request)
+    return _render_destination(request, saved=True)

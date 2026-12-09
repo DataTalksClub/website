@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
+import unicodedata
 import uuid
 from collections.abc import Mapping
 from datetime import datetime, timedelta
@@ -19,6 +20,7 @@ from community_base.kernel.services import ServiceContext
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.mail import send_mail
 from django.db import IntegrityError, transaction
+from django.db.models import Count, Prefetch, Q, QuerySet
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from django.utils.text import slugify
@@ -34,15 +36,18 @@ from event_registrants.models import (
     EventBannerUploadChunk,
     EventOperatorConfig,
     EventRegistrationMeta,
+    EventSponsor,
     RegistrationRule,
 )
 
 from .cohorts import (
+    QnaLink,
     UnknownEventCohort,
     cohort_entry,
     cohort_link,
     cohort_ref,
     public_qna_link,
+    public_qna_links,
     set_event_cohort,
 )
 from .identity import (
@@ -155,7 +160,76 @@ def _banner_url(event: Event, config: EventOperatorConfig | None) -> str:
     return ""
 
 
-def serialize_admin_event(event: Event, *, include_registrations: bool = False) -> dict[str, Any]:
+#: Rows ``GET /api/v1/admin/events`` returns without a ``limit`` parameter, and its ceiling.
+DEFAULT_EVENT_LIST_LIMIT = 20
+MAX_EVENT_LIST_LIMIT = 200
+_SPEAKER_LINKS_ATTR = "admin_speaker_links"
+
+
+def admin_event_queryset() -> QuerySet[Event]:
+    """Events with everything :func:`serialize_admin_event` reads, in a fixed number of statements.
+
+    Intake cc786590: the list serialised each event with ~4 statements of its
+    own (operator config, speakers, sponsors, Q&A room); an unfiltered list
+    of 200 events ran 810 statements.  Q&A links come from
+    :func:`events.cohorts.public_qna_links`.
+    """
+
+    return Event.objects.select_related(
+        "cohort_link__cohort__course",
+        "operator_config__referral_campaign",
+        "operator_config__referral_cohort",
+    ).prefetch_related(
+        Prefetch(
+            "event_host_links",
+            queryset=EventHost.objects.exclude(role="host")
+            .select_related("host")
+            .order_by("position", "pk"),
+            to_attr=_SPEAKER_LINKS_ATTR,
+        ),
+        Prefetch(
+            "event_sponsors",
+            queryset=EventSponsor.objects.select_related("sponsor").prefetch_related(
+                "sponsor__assignments"
+            ),
+        ),
+    )
+
+
+def _speaker_links(event: Event) -> list[EventHost]:
+    prefetched = getattr(event, _SPEAKER_LINKS_ATTR, None)
+    if prefetched is not None:
+        return list(prefetched)
+    return list(
+        event.event_host_links.exclude(role="host")
+        .select_related("host")
+        .order_by("position", "pk")
+    )
+
+
+def _registration_counts(event: Event) -> dict[str, int]:
+    """The five registration counts in one aggregate statement."""
+
+    statuses = EventRegistration.Status
+    counts = EventRegistration.objects.filter(event=event).aggregate(
+        total=Count("pk"),
+        confirmed=Count("pk", filter=Q(status=statuses.CONFIRMED)),
+        attended=Count("pk", filter=Q(status=statuses.ATTENDED)),
+        cancelled=Count("pk", filter=Q(status=statuses.CANCELLED)),
+        pending_verification=Count("pk", filter=Q(status=statuses.PENDING_VERIFICATION)),
+    )
+    return {key: int(value or 0) for key, value in counts.items()}
+
+
+_UNRESOLVED = object()
+
+
+def serialize_admin_event(
+    event: Event,
+    *,
+    include_registrations: bool = False,
+    qna_link: QnaLink | None | object = _UNRESOLVED,
+) -> dict[str, Any]:
     event_type, season, episode = decode_event_tags(event.tags)
     display_tags = [
         tag
@@ -165,9 +239,7 @@ def serialize_admin_event(event: Event, *, include_registrations: bool = False) 
     config = _get_config(event)
     links = [
         {"label": link.host.external_ref or link.host.slug, "host": link.host}
-        for link in event.event_host_links.exclude(role="host")
-        .select_related("host")
-        .order_by("position", "pk")
+        for link in _speaker_links(event)
     ]
     speakers = [
         {
@@ -228,27 +300,18 @@ def serialize_admin_event(event: Event, *, include_registrations: bool = False) 
         "cohort": cohort_entry(event),
         # The website Q&A room the public page links (derived, read-only):
         # the cohort's shared room or the event's own, "" when none is public.
-        **_qna_fields(event),
+        **_qna_fields(event, qna_link),
         "published_at": _iso(event.published_at),
         "updated_at": _iso(event.updated_at),
     }
     if include_registrations:
-        regs = EventRegistration.objects.filter(event=event)
-        payload["registration_counts"] = {
-            "total": regs.count(),
-            "confirmed": regs.filter(status=EventRegistration.Status.CONFIRMED).count(),
-            "attended": regs.filter(status=EventRegistration.Status.ATTENDED).count(),
-            "cancelled": regs.filter(status=EventRegistration.Status.CANCELLED).count(),
-            "pending_verification": regs.filter(
-                status=EventRegistration.Status.PENDING_VERIFICATION
-            ).count(),
-        }
+        payload["registration_counts"] = _registration_counts(event)
     return payload
 
 
-def _qna_fields(event: Event) -> dict[str, Any]:
-    link = public_qna_link(event)
-    if link is None:
+def _qna_fields(event: Event, resolved: QnaLink | None | object = _UNRESOLVED) -> dict[str, Any]:
+    link = public_qna_link(event) if resolved is _UNRESOLVED else resolved
+    if not isinstance(link, QnaLink):
         return {"qna_url": "", "qna_shared": False}
     origin = get_str_setting("site.origin.canonical").rstrip("/")
     return {"qna_url": f"{origin}{link.path}", "qna_shared": link.shared}
@@ -276,13 +339,15 @@ def _apply_cohort(event: Event, data: Mapping[str, Any]) -> None:
         raise EventAdminError(str(exc), code="unknown_cohort") from exc
 
 
+def _find_speaker(hosts: QuerySet[Host], short: str) -> Host | None:
+    return hosts.filter(external_ref=short).first() or hosts.filter(slug=short).first()
+
+
 def _resolve_or_create_speaker(short: str) -> Host:
     key = short.strip().lstrip("@")
     if not key:
         raise EventAdminError("Speaker short key cannot be blank.")
-    existing = (
-        Host.objects.filter(external_ref=key).first() or Host.objects.filter(slug=key).first()
-    )
+    existing = _find_speaker(Host.objects.all(), key)
     if existing is not None:
         return existing
     catalogue_people = people_by_slug()
@@ -551,14 +616,38 @@ def _normalize_reminder_intervals(raw: Any) -> tuple[bool, list[str]]:
     return True, parts
 
 
+def _list_limit(raw: Any) -> int:
+    if raw is None or not str(raw).strip():
+        return DEFAULT_EVENT_LIST_LIMIT
+    try:
+        limit = int(str(raw).strip())
+    except ValueError as exc:
+        raise EventAdminError(
+            f"limit must be a whole number from 1 to {MAX_EVENT_LIST_LIMIT}.",
+            code="invalid_limit",
+        ) from exc
+    if not 1 <= limit <= MAX_EVENT_LIST_LIMIT:
+        raise EventAdminError(
+            f"limit must be a whole number from 1 to {MAX_EVENT_LIST_LIMIT}.",
+            code="invalid_limit",
+        )
+    return limit
+
+
 def list_events(
     payload: Mapping[str, Any] | None = None, *, context: ServiceContext | None = None
 ) -> dict[str, Any]:
+    """Events for operators, newest first (``upcoming``: soonest first).
+
+    Query parameters: ``status``, ``upcoming``, ``past``, ``public_id``,
+    ``slug`` and ``limit`` (rows to return, default 20, at most 200).
+    ``has_more`` says whether more rows matched than were returned.
+    """
+
     del context
     params = dict(payload or {})
-    qs = Event.objects.select_related("cohort_link__cohort__course").order_by(
-        "-start_datetime", "pk"
-    )
+    limit = _list_limit(params.get("limit"))
+    qs = admin_event_queryset().order_by("-start_datetime", "pk")
     now = timezone.now()
     status = str(params.get("status") or "").strip()
     if status:
@@ -576,8 +665,12 @@ def list_events(
     slug = str(params.get("slug") or "").strip()
     if slug:
         qs = qs.filter(slug=slug)
-    items = [serialize_admin_event(event) for event in qs[:200]]
-    return {"items": items, "total_count": len(items)}
+    events = list(qs[: limit + 1])
+    has_more = len(events) > limit
+    events = events[:limit]
+    qna_links = public_qna_links(events)
+    items = [serialize_admin_event(event, qna_link=qna_links[event.pk]) for event in events]
+    return {"items": items, "total_count": len(items), "limit": limit, "has_more": has_more}
 
 
 def get_event_detail(
@@ -1657,6 +1750,17 @@ def manage_event_reminders(
     }
 
 
+def _speaker_detail(host: Host) -> dict[str, Any]:
+    return {
+        "id": host.pk,
+        "short": host.external_ref or host.slug,
+        "name": host.name,
+        "kind": host.kind,
+        "title": host.title,
+        "public_path": host_profile_url(host) or "",
+    }
+
+
 def list_speakers(
     payload: Mapping[str, Any] | None = None, *, context: ServiceContext | None = None
 ) -> dict[str, Any]:
@@ -1668,16 +1772,7 @@ def list_speakers(
         short = host.external_ref or host.slug
         if search and search not in short.lower() and search not in host.name.lower():
             continue
-        items.append(
-            {
-                "id": host.pk,
-                "short": short,
-                "name": host.name,
-                "kind": host.kind,
-                "title": host.title,
-                "public_path": host_profile_url(host) or "",
-            }
-        )
+        items.append(_speaker_detail(host))
     return {"items": items[:200], "total_count": len(items)}
 
 
@@ -1712,16 +1807,30 @@ def create_speaker(
             "is_active": True,
         },
     )
-    return {
-        "speaker": {
-            "id": host.pk,
-            "short": host.external_ref or host.slug,
-            "name": host.name,
-            "kind": host.kind,
-            "title": host.title,
-            "public_path": host_profile_url(host) or "",
-        }
-    }
+    return {"speaker": _speaker_detail(host)}
+
+
+@transaction.atomic
+def update_speaker_title(
+    payload: Mapping[str, Any], *, short: str, context: ServiceContext | None = None
+) -> dict[str, Any]:
+    del context
+    raw_title = payload.get("title")
+    if set(payload) != {"title"} or not isinstance(raw_title, str):
+        raise EventAdminError("The request must contain only a text title.")
+    title = raw_title.strip()
+    if not 1 <= len(title) <= 80 or any(
+        char in "<>" or unicodedata.category(char) in {"Cc", "Cs"} for char in raw_title
+    ):
+        raise EventAdminError("Title must be 1–80 characters of plain text.")
+    _reject_cyrillic({"speaker title": title})
+    host = _find_speaker(Host.objects.select_for_update(), short)
+    if host is None:
+        raise EventAdminError("Speaker not found.", status=404, code="speaker_not_found")
+    if title != host.title:
+        host.title = title
+        host.save(update_fields=("title",))
+    return {"speaker": _speaker_detail(host)}
 
 
 @transaction.atomic

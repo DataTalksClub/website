@@ -6,6 +6,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from courses.models import (
+    CohortSharedModule,
     Course,
     CourseRegistration,
     DeliveryMode,
@@ -18,7 +19,11 @@ from courses.models import (
     SharedModule,
     User,
 )
-from courses.views.course_page_context import FAMILY_GALLERY_PREVIEW_LIMIT
+from courses.views.course_page_context import (
+    FAMILY_GALLERY_PREVIEW_LIMIT,
+    FAMILY_SHOWCASE_POOL,
+    showcase_pick,
+)
 from test_support.course_catalog import make_cohort
 
 
@@ -127,14 +132,20 @@ class CourseFamilyLandingTests(TestCase):
 
         transformation = response.context["family_transformation"]
         self.assertEqual(transformation, self.family.progression)
-        # The journey card is the shared stage-card component
-        # (core/_stage_card.html), the homepage's own plain card: no rail.
-        self.assertContains(response, 'class="card stage-card"', count=3)
-        self.assertNotContains(response, 'class="card stage-card stage-card-rail"')
+        # The journey is the shared stage component (core/_stage_card.html)
+        # drawn as three stacked rows of one card: no side-by-side cards
+        # whose headings wrap to three lines, and no rail.
+        self.assertContains(response, '<ol class="card stage-list" role="list">', count=1)
+        self.assertContains(response, '<li class="stage-row">', count=3)
+        self.assertNotContains(response, 'class="card stage-card')
+        # Every badge is the same lavender step badge: no filled stage 3.
+        section = self.journey_section(response)
+        self.assertEqual(section.count('<span class="step-number" aria-hidden="true">'), 3)
+        self.assertNotIn("step-number-2", section)
+        self.assertNotIn("step-number-3", section)
         for step in self.family.progression:
             self.assertContains(response, step["heading"])
             self.assertContains(response, step["description"])
-        section = self.journey_section(response)
         self.assertNotIn("Attempt 1", section)
         # The stages sit in the page's one content column, on its own
         # lavender ground; the section introduces no band or width of its own.
@@ -193,9 +204,9 @@ class CourseFamilyLandingTests(TestCase):
         self.assertNotIn('href="#syllabus-heading"', section)
         self.assertNotIn("Peer-reviewed", section)
         self.assertNotIn('href="#built-heading"', section)
-        # Every card ends on its own <p> description; nothing follows it
-        # (the closing </article> is the shared stage-card template's own).
-        self.assertEqual(section.count("</p>\n  </article>"), 3)
+        # Every stage ends on its own <p> description; nothing follows it
+        # (the closing </li> is the shared stage template's own).
+        self.assertEqual(section.count("</p>\n  </li>"), 3)
 
     def test_prerequisites_answer_who_it_is_for_and_the_hero_has_no_facts_strip(self):
         self.family.weekly_commitment = "10–15 hours a week"
@@ -249,6 +260,31 @@ class CourseFamilyLandingTests(TestCase):
 
         self.assertNotContains(response, "Explore learner projects")
         self.assertNotContains(response, "Put it into practice")
+
+    def test_the_project_row_links_to_its_project_page(self):
+        # The separate Projects block is gone: the project is a row of the
+        # one program list, its title linking to the project page and its
+        # brief linked once from the row.
+        self.project.instructions_url = "https://github.com/example/course/blob/main/project.md"
+        self.project.save(update_fields=["instructions_url"])
+
+        response = self.client.get(self.url)
+
+        self.assertNotContains(response, 'id="project-heading"')
+        self.assertContains(response, "Read the project brief", count=1)
+        self.assertContains(response, self.project.instructions_url)
+        self.assertContains(
+            response,
+            reverse(
+                "cohort_project",
+                kwargs={
+                    "course_slug": self.family.slug,
+                    "cohort_identifier": self.cohort.identifier,
+                    "project_slug": self.project.slug,
+                },
+            ),
+        )
+        self.assertNotContains(response, "Explore learner projects")
 
     def test_empty_family_omits_unsupported_narrative_and_proof(self):
         family = Course.objects.create(slug="empty", title="Empty course")
@@ -466,7 +502,9 @@ class CourseFamilyLandingTests(TestCase):
         response = self.client.get(self.url)
 
         self.assertNotContains(response, 'id="tools-heading"')
-        self.assertContains(response, "<p>Docker, dbt, Spark</p>", html=True)
+        program = response.content.decode().split('id="course-program"', 1)[1]
+        subline = program[program.index("<p>") : program.index("</p>")]
+        self.assertTrue(subline.endswith("Docker, dbt, Spark"), subline)
 
     def test_past_cohort_end_date_does_not_promise_a_new_certificate(self):
         self.cohort.end_date = timezone.localdate() - timedelta(days=1)
@@ -634,11 +672,12 @@ class CourseFamilyOutcomeStatsTests(TestCase):
 
 
 class CourseFamilySyllabusMergeTests(TestCase):
-    """Each project is one Program step at its chronological slot.
+    """One "Program and schedule" list: modules, projects and milestones together.
 
-    Owner feedback 2026-12-06: the project reads as a program step with its
-    one-line summary and no brief or project-page link; its deadlines are the
-    Dates section's rows, and what it asks is the "Course project" chapter.
+    The separate Dates, Program and Projects blocks are one ordered list: a
+    row per module with its homework deadline, each project at its
+    chronological slot with its attempts' submit and peer-review dates, and
+    the course start and end.
     """
 
     def syllabus_section(self, response) -> str:
@@ -671,34 +710,38 @@ class CourseFamilySyllabusMergeTests(TestCase):
         response = self.client.get(reverse("course_family", args=[family.slug]))
         section = self.syllabus_section(response)
 
-        # One list, uniform rows -- no separate boxed "Project submissions"
-        # card any more.
+        # One list, uniform rows -- no separate Dates or Projects block.
         self.assertNotContains(response, "Project submissions")
-        self.assertNotContains(response, 'class="family-syllabus-projects"')
-        rows = response.context["family_syllabus_rows"]
-        titles = [row.title for row in rows]
+        self.assertNotContains(response, 'id="course-dates"')
+        self.assertNotContains(response, 'id="project-heading"')
+        self.assertNotContains(response, "family_projects")
+        rows = response.context["family_marketing"].sections[0].rows
         self.assertEqual(
-            titles,
+            [(row.kind, row.title) for row in rows],
             [
-                "Homework 1",
-                "Homework 2",
-                "Midterm project",
-                "Homework 3",
-                "Homework 4",
-                "Capstone project",
+                ("milestone", "Course starts"),
+                ("module", "Homework 1"),
+                ("module", "Homework 2"),
+                ("project", "Midterm project"),
+                ("module", "Homework 3"),
+                ("module", "Homework 4"),
+                ("project", "Capstone project"),
             ],
         )
-        self.assertEqual([row.is_project for row in rows], [False, False, True, False, False, True])
-        # The Program lists each project in its slot, unlinked, with no
-        # separate project block, brief or project-page link.
-        self.assertLess(section.index("Homework 2"), section.index("Midterm project"))
-        self.assertLess(section.index("Midterm project"), section.index("Homework 3"))
-        self.assertLess(section.index("Homework 4"), section.index("Capstone project"))
-        body = response.content.decode()
-        self.assertNotIn('id="project-heading"', body)
-        self.assertNotIn("Read the project brief", body)
-        for slug in (midterm.slug, capstone.slug):
-            self.assertNotIn(
+        # Each title once: a single-attempt project does not repeat its name.
+        for title in ("Midterm project", "Capstone project", "Homework 2", "Course starts"):
+            self.assertEqual(section.count(title), 1, title)
+        for project, slug in zip(
+            [row for row in rows if row.kind == "project"],
+            (midterm.slug, capstone.slug),
+            strict=True,
+        ):
+            self.assertEqual(len(project.attempts), 1)
+            self.assertEqual(project.attempts[0].title, "")
+            self.assertEqual(
+                [chip.label for chip in project.attempts[0].dates], ["Submit", "Peer review"]
+            )
+            self.assertIn(
                 reverse(
                     "cohort_project",
                     kwargs={
@@ -709,6 +752,90 @@ class CourseFamilySyllabusMergeTests(TestCase):
                 ),
                 section,
             )
+        self.assertIn("<span>Peer review</span>", section)
+        self.assertNotIn("submit by", section)
+
+
+class CourseFamilyProgramScheduleTests(TestCase):
+    """A running cohort's modules take their placements' homework deadlines."""
+
+    def setUp(self):
+        today = timezone.localdate()
+        self.family = Course.objects.create(slug="schedule-course", title="Schedule Course")
+        self.cohort = make_cohort(self.family, today.year, start_date=today - timedelta(days=20))
+        self.cohort.end_date = today + timedelta(days=60)
+        self.cohort.save(update_fields=["end_date"])
+        curriculum = SharedCurriculum.objects.create(course=self.family)
+        now = timezone.now()
+        for position, (title, days) in enumerate((("Ingest data", -5), ("Model it", 5))):
+            module = SharedModule.objects.create(
+                curriculum=curriculum,
+                position=position,
+                slug=f"m{position + 1}",
+                title=title,
+                summary=f"Learn to {title.lower()}.",
+            )
+            homework = Homework.objects.create(
+                course=self.cohort,
+                slug=f"hw{position + 1}",
+                title=f"Homework {position + 1}: {title}",
+                due_date=now + timedelta(days=days),
+            )
+            CohortSharedModule.objects.create(
+                cohort=self.cohort,
+                shared_module=module,
+                position=position,
+                terminal_homework=homework,
+            )
+        Homework.objects.create(
+            course=self.cohort,
+            slug="bonus",
+            title="Bonus workshop",
+            due_date=now + timedelta(days=10),
+        )
+        self.url = reverse("course_family", args=[self.family.slug])
+
+    def section(self, response) -> str:
+        body = response.content.decode()
+        start = body.index('id="course-program"')
+        return body[start : body.index("</section>", start)]
+
+    def test_one_merged_section_with_exactly_one_next_deadline(self):
+        response = self.client.get(self.url)
+        section = self.section(response)
+
+        self.assertIn(">Program and schedule</h2>", section)
+        self.assertNotContains(response, 'id="course-dates"')
+        self.assertNotContains(response, 'id="project-heading"')
+        self.assertEqual(section.count("Next deadline"), 1)
+        rows = response.context["family_marketing"].sections[0].rows
+        self.assertEqual(
+            [(row.kind, row.title, row.number, row.is_next) for row in rows],
+            [
+                ("milestone", "Course starts", "", False),
+                ("module", "Ingest data", "1", False),
+                ("module", "Model it", "2", True),
+                ("homework", "Bonus workshop", "", False),
+                ("milestone", "Course ends", "", False),
+            ],
+        )
+        # Joined by placement, never by title, and never "Homework N".
+        self.assertNotIn("Homework 1", section)
+        self.assertNotIn("Homework 2", section)
+        self.assertIn("Homework due", section)
+        self.assertIn(reverse("shared_module", args=[self.family.slug, "m2"]), section)
+        for title in ("Ingest data", "Model it", "Bonus workshop"):
+            self.assertEqual(section.count(title), 1, title)
+
+    def test_the_states_are_decided_for_today_on_the_server(self):
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.context["today"], timezone.localdate())
+        section = self.section(response)
+        self.assertIn('class="steps-item steps-module is-next"', section)
+        self.assertEqual(section.count('class="steps-item steps-milestone is-past"'), 1)
+        self.assertEqual(section.count('class="steps-item steps-module is-past"'), 1)
+        self.assertEqual(section.count("✓"), 2)
 
 
 class CourseFamilyProjectGalleryTests(TestCase):
@@ -727,13 +854,16 @@ class CourseFamilyProjectGalleryTests(TestCase):
         self.url = reverse("course_family", args=[self.family.slug])
         self._count = 0
 
-    def add_submission(self, *, cohort=None, project=None, volunteer=False, passed=True):
+    def add_submission(
+        self, *, cohort=None, project=None, volunteer=False, passed=True, showcase=True, user=None
+    ):
         cohort = cohort or self.cohort
         project = project or cohort.project_set.first()
         self._count += 1
-        user = User.objects.create_user(username=f"gallery-learner-{self._count}")
-        enrollment = Enrollment.objects.create(student=user, course=cohort)
-        return ProjectSubmission.objects.create(
+        if user is None:
+            user = User.objects.create_user(username=f"gallery-learner-{self._count}")
+        enrollment, _ = Enrollment.objects.get_or_create(student=user, course=cohort)
+        submission = ProjectSubmission.objects.create(
             project=project,
             student=user,
             enrollment=enrollment,
@@ -741,6 +871,34 @@ class CourseFamilyProjectGalleryTests(TestCase):
             volunteer_review_only=volunteer,
             passed=passed,
         )
+        if showcase:
+            self.enrich(submission)
+        return submission
+
+    def enrich(self, submission, **fields):
+        repo = submission.github_link.removeprefix("https://github.com/")
+        defaults = {
+            "title": f"Taxi Trip Pipeline {self._count}",
+            "card_summary": "Batch pipeline for taxi trips.",
+            "confidence": "high",
+            "availability": "live",
+            "showcase_ok": True,
+        }
+        values = {**defaults, **fields}
+        if (
+            values["confidence"] != "high"
+            or fields.get("is_unavailable")
+            or fields.get("is_coursework")
+        ):
+            values["showcase_ok"] = fields.get("showcase_ok", False)
+        enrichment, _ = ProjectRepoEnrichment.objects.update_or_create(
+            repo_lower=repo.lower(), defaults={"repo": repo, **values}
+        )
+        return enrichment
+
+    def shown(self, response=None):
+        response = response or self.client.get(self.url)
+        return [row.id for row in response.context["family_gallery_submissions"]]
 
     def test_project_summary_is_its_own_chapter_after_who_its_for(self):
         self.add_submission()
@@ -768,7 +926,7 @@ class CourseFamilyProjectGalleryTests(TestCase):
         # The chapter is the same frame as every other: no drawing of its own.
         self.assertNotIn("course-projects-built", section)
 
-    def test_a_project_brief_is_not_linked_from_the_landing(self):
+    def test_a_project_is_a_program_row_not_a_proof_section(self):
         project = self.cohort.project_set.first()
         assert project is not None
         project.instructions_url = "https://github.com/example/course/blob/main/project.md"
@@ -776,11 +934,13 @@ class CourseFamilyProjectGalleryTests(TestCase):
 
         response = self.client.get(self.url)
 
-        # The brief is not a landing link; the learner-work proof chapter
-        # stays hidden when there is nothing built to show.
-        self.assertNotContains(response, "Read the project brief")
-        self.assertNotContains(response, project.instructions_url)
+        # The project is a row of the one program list; the learner-work
+        # proof chapter stays hidden when there is nothing built to show.
+        self.assertTrue(any(row.brief_url for row in response.context["family_syllabus_rows"]))
+        rows = response.context["family_marketing"].sections[0].rows
+        self.assertEqual([row.kind for row in rows if row.kind == "project"], ["project"])
         self.assertNotContains(response, 'id="built-heading"')
+        self.assertNotContains(response, 'id="project-heading"')
         self.assertNotContains(response, 'id="course-project-heading"')
 
     def test_built_section_without_a_summary_states_the_real_count_only(self):
@@ -799,7 +959,7 @@ class CourseFamilyProjectGalleryTests(TestCase):
         start = body.index('id="built-heading"')
         return body[start : body.index("</section>", start)]
 
-    def test_inline_gallery_shows_real_submitter_repository_and_project_cohort_tag(self):
+    def test_inline_gallery_shows_title_repository_submitter_and_cohort_tag(self):
         submission = self.add_submission()
 
         response = self.client.get(self.url)
@@ -811,9 +971,9 @@ class CourseFamilyProjectGalleryTests(TestCase):
         )
         self.assertContains(response, submission.enrollment.display_name)
         self.assertContains(response, submission.github_link)
-        # The card names the repository itself: no host, owner or branch path.
-        self.assertContains(response, ">gallery-\u200brepo-\u200b1</a>")
-        self.assertNotContains(response, ">example/")
+        # The title is the link; the owner/name slug sits beneath it.
+        self.assertContains(response, ">Taxi Trip Pipeline 1</a>")
+        self.assertContains(response, '<p class="family-proof-repo">example/gallery-repo-1</p>')
         self.assertContains(response, f"· {self.cohort.identifier} cohort")
         self.assertContains(
             response,
@@ -826,10 +986,7 @@ class CourseFamilyProjectGalleryTests(TestCase):
                 },
             ),
         )
-        # Owner feedback: no vote count, score or "Passed"/"Not passed" badge
-        # any more -- every row shown here is already a passed submission.
-        # Scoped to this section: the editions strip above uses its own
-        # status pills for a different fact (registration state).
+        # Owner feedback: no vote count, score or "Passed"/"Not passed" badge.
         section = self.proof_section(response)
         self.assertNotIn("vote</span>", section)
         self.assertNotIn("score</span>", section)
@@ -837,86 +994,96 @@ class CourseFamilyProjectGalleryTests(TestCase):
         self.assertNotIn(">Passed<", section)
         self.assertNotIn(">Not passed<", section)
 
-    def test_a_tree_path_submission_card_names_the_repository_not_tree(self):
-        submission = self.add_submission()
-        submission.github_link = "https://github.com/example/ml-capstone/tree/main/projects/final"
+    def test_a_tree_path_submission_card_never_shows_tree(self):
+        submission = self.add_submission(showcase=False)
+        submission.github_link = (
+            "https://github.com/example/gallery-repo-1/tree/main/projects/final"
+        )
         submission.save(update_fields=["github_link"])
+        # No stored title: the card falls back to the humanised repository name.
+        ProjectRepoEnrichment.objects.create(
+            repo="example/ml-capstone-churnPrediction",
+            repo_lower="example/gallery-repo-1",
+            card_summary="Batch pipeline for taxi trips.",
+            confidence="high",
+            availability="live",
+            showcase_ok=True,
+        )
 
         section = self.proof_section(self.client.get(self.url))
 
-        self.assertIn(">ml-\u200bcapstone</a>", section)
-        self.assertNotIn(">tree</a>", section)
-        self.assertNotIn(">main</a>", section)
+        self.assertIn(">Churn Prediction</a>", section)
+        self.assertIn('<p class="family-proof-repo">example/gallery-repo-1</p>', section)
+        # The link still opens the submitted path; no visible text names it.
+        self.assertNotIn(">tree", section)
+        self.assertNotIn("projects/final<", section)
 
-    def enrich(self, submission, **fields):
-        repo = submission.github_link.removeprefix("https://github.com/")
-        defaults = {"card_summary": "Batch pipeline for taxi trips.", "confidence": "high"}
-        return ProjectRepoEnrichment.objects.create(
-            repo=repo, repo_lower=repo.lower(), **{**defaults, **fields}
-        )
-
-    def test_a_card_shows_the_enrichment_summary_as_a_clamped_line(self):
-        self.enrich(self.add_submission())
+    def test_a_card_shows_the_summary_and_up_to_three_topics(self):
+        submission = self.add_submission()
+        self.enrich(submission, topics="dbt,bigquery,airflow,kafka")
 
         section = self.proof_section(self.client.get(self.url))
 
         self.assertIn('<p class="archive-summary">Batch pipeline for taxi trips.</p>', section)
+        self.assertIn('<span class="chip chip-plain">airflow</span>', section)
+        self.assertNotIn(">kafka<", section)
 
-    def test_an_ungrounded_or_missing_enrichment_draws_no_summary(self):
-        self.enrich(self.add_submission(), confidence="low")
-        self.enrich(self.add_submission(), confidence="baseline")
-        self.add_submission()
-
-        section = self.proof_section(self.client.get(self.url))
-
-        self.assertIn("gallery-repo-3", section)
-        self.assertNotIn("archive-summary", section)
-
-    def test_gone_repositories_never_take_a_card_while_available_ones_remain(self):
+    def test_only_showcase_rows_take_a_card(self):
+        low = self.add_submission()
+        self.enrich(low, confidence="low")
+        coursework = self.add_submission()
+        self.enrich(coursework, is_coursework=True)
         gone = self.add_submission()
         self.enrich(gone, availability="repo no longer exists (404)", is_unavailable=True)
-        for _ in range(6):
-            self.add_submission()
+        self.add_submission(showcase=False)
+        good = self.add_submission()
 
-        response = self.client.get(self.url)
+        # Fewer than four eligible: fewer cards, never a filler.
+        self.assertEqual(self.shown(), [good.id])
 
-        shown = [row.id for row in response.context["family_gallery_submissions"]]
-        self.assertEqual(len(shown), FAMILY_GALLERY_PREVIEW_LIMIT)
-        self.assertNotIn(gone.id, shown)
-
-    def test_a_gone_repository_still_fills_a_card_when_nothing_else_can(self):
-        gone = self.add_submission()
-        self.enrich(gone, availability="repo no longer exists (404)", is_unavailable=True)
-        available = self.add_submission()
-
-        response = self.client.get(self.url)
-
-        shown = [row.id for row in response.context["family_gallery_submissions"]]
-        self.assertEqual(shown, [available.id, gone.id])
-
-    def test_a_family_with_no_real_submissions_hides_the_gallery_gracefully(self):
+    def test_unpassed_and_volunteer_submissions_never_take_a_card(self):
+        self.add_submission(passed=False)
         self.add_submission(volunteer=True)
 
         response = self.client.get(self.url)
 
-        self.assertEqual(list(response.context["family_gallery_submissions"]), [])
-        self.assertNotContains(response, 'class="card-grid card-grid-3 family-proof-gallery"')
-        self.assertNotContains(response, 'class="card family-proof-card')
-
-    def test_a_family_with_only_unpassed_submissions_hides_the_inline_gallery(self):
-        """The section itself still shows (the outcome stats and stage-3 proof
-        foot count every submission, passed or not), but the inline card
-        preview only ever renders passed work."""
-        self.add_submission(passed=False)
-
-        response = self.client.get(self.url)
-
-        self.assertEqual(list(response.context["family_gallery_submissions"]), [])
+        self.assertEqual(self.shown(response), [])
         self.assertContains(response, 'id="built-heading"')
-        self.assertNotContains(response, 'class="card-grid card-grid-3 family-proof-gallery"')
         self.assertNotContains(response, 'class="card family-proof-card')
 
-    def test_inline_gallery_caps_at_four_even_with_more_real_submissions(self):
+    def test_one_card_per_learner_and_per_repository(self):
+        learner = User.objects.create_user(username="prolific")
+        first = self.add_submission(user=learner)
+        self.add_submission(user=learner)
+        resubmitted = self.add_submission()
+        twin = self.add_submission(showcase=False)
+        twin.github_link = resubmitted.github_link
+        twin.save(update_fields=["github_link"])
+
+        shown = self.shown()
+
+        self.assertEqual(shown, [first.id, resubmitted.id])
+
+    def test_the_newest_cohort_leads_and_older_cohorts_fill(self):
+        older = self.add_submission()
+        newer_cohort = make_cohort(self.family, 2026, project_count=1)
+        newer = self.add_submission(cohort=newer_cohort)
+
+        self.assertEqual(self.shown(), [newer.id, older.id])
+
+    def test_the_pick_rotates_weekly_and_is_stable_within_a_week(self):
+        pool = list(range(30))
+
+        week_one = showcase_pick(pool, seed="1:2026-W49")
+
+        self.assertEqual(week_one, showcase_pick(pool, seed="1:2026-W49"))
+        self.assertEqual(len(week_one), FAMILY_GALLERY_PREVIEW_LIMIT)
+        self.assertTrue(all(item < FAMILY_SHOWCASE_POOL for item in week_one))
+        self.assertEqual(week_one, sorted(week_one))
+        weeks = {tuple(showcase_pick(pool, seed=f"1:2026-W{week:02d}")) for week in range(1, 9)}
+        self.assertGreater(len(weeks), 1)
+
+    def test_inline_gallery_caps_at_four_even_with_more_eligible_submissions(self):
         for _ in range(9):
             self.add_submission()
 

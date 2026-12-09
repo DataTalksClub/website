@@ -1,5 +1,5 @@
 {% extends "core/content_page.html" %}
-{% load seo %}
+{% load seo design_system %}
 {% comment %}
   /downloads: every published worksheet, one section per category
   (accounts.services.downloads_catalog.categories).  The page's goal is to
@@ -22,41 +22,24 @@
   <meta property="og:url" content="{{ canonical_url }}">
 {% endblock %}
 
-{% block page_styles %}
-  :root { --page: var(--lavender); }
-  .downloads-lede { color: var(--body-text); margin-top: var(--space-3); max-width: 40rem; }
-  .downloads-jump {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-2) var(--space-4);
-    list-style: none;
-    margin: var(--space-4) 0 0;
-    padding: 0;
-  }
-  .downloads-jump a { min-height: 2.75rem; display: inline-flex; align-items: center; }
-  .downloads-card h3 { font-size: 1.1rem; line-height: 1.3; }
-  .downloads-card h3 a { color: var(--ink); text-decoration: none; }
-  .downloads-card h3 a::after { content: ""; inset: 0; position: absolute; }
-  .downloads-card p { color: var(--body-text); font-size: 0.95rem; margin: 0; }
-  .downloads-card .mono-note { margin-top: auto; padding-top: var(--space-2); }
+{% block design_system_css %}
+  {% design_system_css "downloads" %}
 {% endblock %}
 
 {% block page_header %}
   <h1>Free downloads</h1>
-  <p class="downloads-lede">
+  <p class="download-lede">
     Printable roadmap trackers for the DataTalks.Club courses. Each one lists
     the modules of a course with checks and a mini task, so you can see where
     you are and what to do next. They are free.
   </p>
   {% if categories|length > 1 %}
     <nav aria-label="Categories">
-      <ul class="downloads-jump">
+      <div class="filter-pills downloads-jump">
         {% for category in categories %}
-          <li>
-            <a class="band-link" href="#{{ category.anchor }}">{{ category.label }}</a>
-          </li>
+          <a class="filter-pill interactive-lift" href="#{{ category.anchor }}">{{ category.label }}</a>
         {% endfor %}
-      </ul>
+      </div>
     </nav>
   {% endif %}
 {% endblock %}
@@ -72,10 +55,10 @@
       <div class="card-grid card-grid-3">
         {% for resource in category.resources %}
           <article class="card downloads-card stretched-card-link interactive-card interactive-lift">
-            <h3>
+            <h3 class="archive-title">
               <a href="{{ resource.path }}">{{ resource.title }}</a>
             </h3>
-            <p>{{ resource.lead }}</p>
+            <p class="archive-summary">{{ resource.lead }}</p>
             {% if resource.course_title %}
               <p class="mono-note">Goes with {{ resource.course_title }}</p>
             {% endif %}

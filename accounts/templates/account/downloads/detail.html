@@ -28,73 +28,7 @@
 {% endblock %}
 
 {% block design_system_css %}
-  {% design_system_css "course-registration" %}
-{% endblock %}
-
-{% block page_styles %}
-  :root { --page: var(--lavender); }
-  .download-lede { color: var(--body-text); margin-top: var(--space-3); max-width: 40rem; }
-  .download-layout { display: grid; gap: var(--space-section); }
-  .download-form-card { gap: var(--space-4); }
-  .download-form-card h2 { font-size: 1.2rem; }
-  .download-form-card .registration-form { gap: var(--space-4); }
-  .download-boxes { display: grid; gap: var(--space-2); }
-  .download-submit { width: 100%; justify-content: center; }
-  .download-honeypot { height: 1px; left: -10000px; overflow: hidden; position: absolute; width: 1px; }
-
-  /* The preview: the worksheet's own record drawn as a sheet of paper. */
-  .download-sheet {
-    background: var(--card);
-    border: 1px solid var(--border-soft);
-    border-radius: var(--radius-card);
-    display: grid;
-    gap: var(--space-4);
-    padding: var(--space-5);
-    position: relative;
-  }
-  .download-sheet-title { font-size: 1.3rem; line-height: 1.25; }
-  .download-sheet-kicker { color: var(--muted); font-size: 0.8rem; margin: 0; }
-  .download-sheet p { color: var(--body-text); margin: 0; }
-  .download-sheet ol {
-    counter-reset: sheet;
-    display: grid;
-    gap: var(--space-3);
-    list-style: none;
-    margin: 0;
-    padding: 0;
-  }
-  .download-sheet li {
-    border-top: 1px solid var(--border-soft);
-    counter-increment: sheet;
-    display: grid;
-    gap: var(--space-1);
-    padding-top: var(--space-3);
-  }
-  .download-sheet li strong::before { content: counter(sheet) ". "; }
-  .download-sheet li span { color: var(--body-text); font-size: 0.9rem; }
-
-  /* Phone: the form comes first; the preview is capped with a fade so the
-     page stays short. */
-  @media (max-width: 51.24rem) {
-    .download-preview { order: 2; }
-    .download-sheet { max-height: 32rem; overflow: hidden; }
-    .download-sheet::after {
-      background: linear-gradient(transparent, var(--card));
-      bottom: 0;
-      content: "";
-      height: 6rem;
-      left: 0;
-      position: absolute;
-      right: 0;
-    }
-  }
-  @media (min-width: 51.25rem) {
-    .download-layout {
-      align-items: start;
-      grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
-    }
-    .download-form-card { position: sticky; top: var(--space-5); }
-  }
+  {% design_system_css "course-registration" "downloads" %}
 {% endblock %}
 
 {% block page_header %}
