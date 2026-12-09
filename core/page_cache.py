@@ -191,8 +191,65 @@ CACHEABLE_VIEWS = frozenset(
         # it was rendered under (PAGE_DEPENDENCIES_ATTR) and a hit re-checks
         # them, so a score, enrollment or profile change shows at once.
         BREAKDOWN_VIEW_PATH,
+        # Public GETs that reached the origin cold every time (intake
+        # 9da950e8): the Academy pages (the edge keeps them only for clean
+        # anonymous requests), the FAQ JSON exports and the sitemap sections.
+        # Their bytes are the same for every anonymous visitor; JSON and XML
+        # bodies are storable for exactly these (STORABLE_CONTENT_TYPES).
+        "academy.views.page",
+        "content.review_views.faq_courses_json",
+        "content.review_views.faq_course_json",
+        "content.public_views.section_sitemap",
     }
 )
+
+#: Public views (a shareable class in ``core.cache_policy.ROUTE_CACHE_CLASSES``)
+#: that are deliberately *not* in ``CACHEABLE_VIEWS``, each with the reason an
+#: anonymous request to it may bypass the page cache (intake 9da950e8).  A new
+#: shareable view must join one of the two: ``core/tests/
+#: test_anonymous_bypass_allowlist.py`` fails otherwise, so a public page that
+#: renders cold for every anonymous visitor is a reviewed decision.
+ANONYMOUS_BYPASS_ALLOWED: dict[str, str] = {
+    # Files, images and redirects: not HTML pages, served from the edge or the
+    # object store; the page cache keeps rendered pages only.
+    "academy.views.overview_pdf": "PDF file with its own ETag/304",
+    "content.download_views.worksheet_pdf": "PDF file drawn per request, edge-cached",
+    "content.public_views.person_social_image": "image redirect/bytes, edge-cached",
+    "content.public_views.podcast_episode_picture": "image bytes, edge-cached",
+    "content.social_images.views.social_redirect": "image redirect, edge-cached",
+    "surveys.views.tree_file": "respondent's picture or PDF file",
+    "content.public_views.book_dated_redirect": "permanent redirect, never a 200 page",
+    "content.public_views.podcast_transcript_text": "plain-text transcript file",
+    # Feeds and machine documents with their own short edge cache.
+    "academy.views.sitemap": "XML sitemap, edge-cached (public partition)",
+    "core.views.sitemap": "sitemap index, edge-cached (public partition)",
+    "content.public_views.wiki_sitemap": "XML sitemap, edge-cached",
+    "content.feeds.site_feed": "RSS feed, edge-cached",
+    "content.public_views.wiki_feed": "RSS feed, edge-cached",
+    "content.public_views.wiki_graph_json": "JSON graph for the wiki page script, edge-cached",
+    "content.public_views.wiki_search_json": "per-query search results (?q=)",
+    "content.public_views.wiki_robots": "robots.txt variant, tiny",
+    "core.views.robots": "robots.txt, tiny and edge-cached (a76a3764)",
+    "core.views.indexnow_key": "IndexNow key file, tiny",
+    # Per-visitor or live fragments.
+    "content.public_views.event_banner": "live event banner fragment, short edge cache",
+    "content.public_views.event_registration_count": "live registration count fragment",
+    # Pages whose render carries a CSRF form (never storable) or is owned
+    # elsewhere; cheap, low-traffic templates.
+    "core.views.newsletter": "newsletter form with a CSRF token",
+    "accounts.views.downloads.downloads_index": "Downloads catalogue with sign-up forms "
+    "(intake 97facc21, behind DOWNLOADS_CATALOG_ENABLED)",
+    "accounts.views.downloads.download_detail": "Download page with a sign-up form "
+    "(intake 97facc21)",
+    "content.legal_views.impressum": "static legal page, edge-cached, a few requests a day",
+    "content.legal_views.privacy": "static legal page, edge-cached, a few requests a day",
+    "content.legal_views.terms": "static legal page, edge-cached, a few requests a day",
+}
+
+#: Response types the page cache may keep.  Only the explicitly listed views
+#: above ever reach store, so a JSON or XML body is kept only for a view that
+#: was reviewed into ``CACHEABLE_VIEWS``.
+STORABLE_CONTENT_TYPES = ("text/html", "application/json", "application/xml")
 
 
 def _backend() -> Any:
@@ -1142,7 +1199,7 @@ def _storable_response(response: HttpResponse) -> bool:
     if getattr(response, "streaming", False):
         return False
     content_type = response.get("Content-Type", "")
-    if not content_type.startswith("text/html"):
+    if not content_type.startswith(STORABLE_CONTENT_TYPES):
         return False
     if response.cookies or response.has_header("Set-Cookie"):
         return False

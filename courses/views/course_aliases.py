@@ -8,6 +8,7 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods, require_safe
 
 from content.public_views import permanent_public_redirect
+from core.cache_policy import PUBLIC_SHORT_CACHE_CONTROL
 from courses.models import Cohort, Course, Homework, Project, SharedLesson, SharedModule
 from courses.views.url_utils import canonical_cohort_url_kwargs
 
@@ -64,7 +65,12 @@ def _permanent_redirect(request: HttpRequest, target: str) -> HttpResponse:
         target = f"{target}?{query}"
     if _on_the_legacy_courses_host(request):
         target = settings.ACCOUNT_CANONICAL_ORIGIN.rstrip("/") + target
-    return HttpResponsePermanentRedirect(target)
+    response = HttpResponsePermanentRedirect(target)
+    # The same hop for everyone (intake 9da950e8): browsers and the edge may
+    # keep it, as every other public permanent redirect does.  The response
+    # policy still makes a query-bearing or credentialed request private.
+    response["Cache-Control"] = PUBLIC_SHORT_CACHE_CONTROL
+    return response
 
 
 @require_safe
