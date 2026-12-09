@@ -268,9 +268,14 @@ MIDDLEWARE = [
 # the session and user before its one UPDATE, and its passive calls usually
 # write nothing at all (intake 3503a4c2).  The provider sign-in start POSTs
 # read only the session and the provider app before they write the OAuth
-# state into the session (intake f4482c77).
+# state into the session (intake f4482c77).  The course registration POST
+# reads the session, the member and their registrations before its first
+# write; a duplicate that slips past a lagging read loses on the unique
+# (campaign, address) pair and answers with the existing row, and the
+# browser's own previous write pins it to the primary (intake 921b7eb3).
 DB_REPLICA_UNTIL_WRITE_URL_NAMES = frozenset(
     {
+        "registration_campaign",
         "cohort_homework_step",
         "homework_step",
         "update_timezone_preference",

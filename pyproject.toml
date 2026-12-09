@@ -422,6 +422,7 @@ module = [
     "courses.tests.test_registration_digest",
     "courses.tests.test_application_status_visibility",
     "courses.tests.test_registration_post_latency",
+    "courses.tests.test_registration_primary_statements",
     "courses.tests.test_shared_lesson_query_shape",
     "courses.tests.test_leaderboard_build_queries",
     "courses.tests.test_homework_project_page_reads",

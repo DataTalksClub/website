@@ -387,6 +387,9 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     # Course registration POST latency (intake 488a5ac3): MX cache/bound and
     # warm member + visitor query budgets; new integration code.
     "courses/tests/test_registration_post_latency.py",
+    # Registration POST primary statements (intake 921b7eb3): one-statement
+    # claim, profile and job-intent writes; new integration code.
+    "courses/tests/test_registration_primary_statements.py",
     # Shared lesson read shape (intake 2a3f03c4): no sibling bodies or module
     # overviews on the lesson page; new integration code.
     "courses/tests/test_shared_lesson_query_shape.py",

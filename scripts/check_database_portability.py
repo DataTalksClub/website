@@ -165,6 +165,10 @@ BACKEND_PATTERN_EXCEPTIONS: dict[Path, frozenset[str]] = {
     # deploy gate's core-postgres job runs it.
     Path("accounts/services/course_interest.py"): frozenset({"select_for_update"}),
     Path("accounts/tests/test_course_interest.py"): frozenset({"connection.vendor"}),
+    # Two registrations claiming one address at the same instant (intake
+    # 921b7eb3): the claim upsert's row lock needs real row locks, so that
+    # thread test is skipped off PostgreSQL and the core-postgres job runs it.
+    Path("courses/tests/test_registration_primary_statements.py"): frozenset({"connection.vendor"}),
     # The newsletter worker holds its pending signup row locked for the Relay
     # call and deletes it in the same transaction, so a stale-row re-queue
     # waits and then finds the row gone (intake 3503a4c2). PostgreSQL locks
