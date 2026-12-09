@@ -28,7 +28,7 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from django.test import SimpleTestCase, TestCase
+from django.test import SimpleTestCase, TestCase, override_settings
 
 from content.article_content import article_view, prose_sections
 from content.article_faq import (
@@ -146,6 +146,16 @@ def _record(slug: str = ARTICLE_SLUG) -> dict[str, object]:
     }
 
 
+class RecordingRouter:
+    """Routes nothing, but records which models' reads asked the router."""
+
+    models: list[str] = []
+
+    def db_for_read(self, model: type[Any], **hints: Any) -> None:
+        self.models.append(model.__name__)
+        return None
+
+
 class ArticleFaqReadTests(TestCase):
     def test_a_row_that_names_a_faq_renders_its_questions_in_order(self) -> None:
         _publish_article()
@@ -172,6 +182,19 @@ class ArticleFaqReadTests(TestCase):
         _publish_article(is_published=False)
 
         self.assertIsNone(article_faq(ARTICLE_SLUG))
+
+    @override_settings(DATABASE_ROUTERS=["content.tests.test_article_faq.RecordingRouter"])
+    def test_the_read_goes_through_the_router_not_the_primary(self) -> None:
+        # Production's router sends a public GET's reads to the standby; a
+        # hard-coded alias bypassed it and made every blog render one primary
+        # round trip (intake 3503a4c2).
+        _publish_article()
+        RecordingRouter.models.clear()
+
+        faq = article_faq(ARTICLE_SLUG)
+
+        self.assertIsNotNone(faq)
+        self.assertIn("SyncedDocument", RecordingRouter.models)
 
     def test_anchors_are_derived_from_the_question_and_are_unique(self) -> None:
         _publish_article()

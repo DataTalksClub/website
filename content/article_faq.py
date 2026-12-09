@@ -134,17 +134,20 @@ def _questions(pairs: Any, *, slug: str) -> tuple[FaqQuestion, ...]:
     return tuple(prepared)
 
 
-def article_faq(slug: str, *, using: str = "default") -> ArticleFaq | None:
+def article_faq(slug: str, *, using: str | None = None) -> ArticleFaq | None:
     """Return one article's FAQ section, or ``None`` when it publishes none.
 
     Reads the same synced row the article page itself resolves, so the FAQ can
     never belong to a different revision of the article than the body above it.
+    Without ``using`` the read goes through the database router, so a public
+    article render reads the standby like the rest of the page instead of
+    making one primary round trip (intake 3503a4c2).
     """
 
+    documents = SyncedDocument.objects.using(using) if using else SyncedDocument.objects
     try:
         record = (
-            SyncedDocument.objects.using(using)
-            .filter(
+            documents.filter(
                 source__slug=EDITORIAL_SOURCE_SLUG,
                 source__is_enabled=True,
                 content_kind="article",
