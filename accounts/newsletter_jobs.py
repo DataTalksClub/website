@@ -18,9 +18,22 @@ from accounts.services.newsletter_relay import (
 from accounts.services.newsletter_sync_health import HEALTH_HANDLER, RECONCILE_HANDLER
 
 logger = logging.getLogger(__name__)
-MAX_PARTS = 80
+# A part pushes ~60 addresses at the reconciler's share of the Relay edge
+# budget (one call per 3 s), so a 300-part chain covers ~18,000 per day.
+MAX_PARTS = 300
 CONTINUE_DELAY = timedelta(seconds=30)
 HALT_DELAY = timedelta(minutes=15)
+# A chain stops continuing before the next daily start so two chains never
+# share the edge budget; the daily run picks up what is left.
+MAX_CHAIN_AGE = timedelta(hours=20)
+
+
+def _chain_started(payload: JobPayload):
+    from django.utils.dateparse import parse_datetime
+
+    value = payload.get("chain_started")
+    started = parse_datetime(value) if isinstance(value, str) else None
+    return started or timezone.now()
 
 
 def _user_id(payload: JobPayload) -> int:
@@ -62,19 +75,24 @@ def dispatch_newsletter_reconcile(context: JobContext, payload: JobPayload) -> N
 
     from accounts.services.newsletter_reconcile import reconcile
 
+    chain_started = _chain_started(payload)
     run = reconcile()
     part = int(payload.get("part", 0))
     # A bounded run leaves the rest for a continuation (pushed ones are on
     # the list by then); a report-only run never continues.
-    # Each run is paced (~200 candidates), so a large backlog needs many parts;
-    # after a Relay/edge refusal the continuation waits instead of retrying now.
-    if run.applied and run.counts.get("deferred") and part < MAX_PARTS:
-        delay = HALT_DELAY if run.counts.get("halted") else CONTINUE_DELAY
+    # Each run is paced (~60 pushes), so a large backlog needs many parts;
+    # after a Relay/edge refusal -- also of the export, which leaves no
+    # deferred count -- the continuation waits instead of retrying now.
+    halted = bool(run.counts.get("halted"))
+    more = run.counts.get("deferred") or halted
+    young = timezone.now() - chain_started < MAX_CHAIN_AGE
+    if run.applied and more and part < MAX_PARTS and young:
+        delay = HALT_DELAY if halted else CONTINUE_DELAY
         with transaction.atomic():
             dispatch_after_commit(
                 RECONCILE_HANDLER,
                 f"newsletter-reconcile:{run.pk}:{part + 1}",
-                {"part": part + 1},
+                {"part": part + 1, "chain_started": chain_started.isoformat()},
                 max_attempts=3,
                 available_at=timezone.now() + delay,
             )

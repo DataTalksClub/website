@@ -288,8 +288,18 @@ class NewsletterReconcileTests(RegistrantMailTestCase):
             run, _, request = self.run_reconcile(apply=True)
         self.assertEqual(run.counts["pushed"], 3)
         self.assertEqual(request.call_count, 4)
-        # Real time barely passes with sleep mocked: every call after the first waits.
-        self.assertEqual(sleep.call_count, 3)
+        # The export opens the budget; with sleep mocked every later call waits.
+        self.assertEqual(run.counts["relay_calls"], 5)
+        self.assertEqual(sleep.call_count, 4)
+
+    def test_default_pacing_keeps_a_third_of_the_relay_edge_budget(self):
+        from accounts.services import newsletter_reconcile as module
+
+        # Relay's edge blocks an IP above 300 requests per 5 minutes; the site
+        # shares that address with live consent pushes and transactional mail.
+        per_window = module.EDGE_WINDOW_SECONDS / module.CALL_INTERVAL_SECONDS
+        self.assertEqual(module.EDGE_REQUESTS_PER_WINDOW, 300)
+        self.assertLessEqual(per_window, module.EDGE_REQUESTS_PER_WINDOW / 3)
 
     def test_batches_are_bounded_and_category_opt_out_blocks_writes(self):
         self.opt_outs["gap-event@example.invalid"] = {
@@ -340,6 +350,56 @@ class NewsletterReconcileTests(RegistrantMailTestCase):
         run, _, request = self.run_reconcile(apply=True)
         self.assertEqual(run.status, NewsletterReconcileRun.Status.FAILED)
         request.assert_not_called()
+
+    def test_edge_403_on_the_export_halts_for_a_delayed_continuation(self):
+        self.export = Mock(status_code=403)
+        run, _, request = self.run_reconcile(apply=True)
+        self.assertEqual(run.status, NewsletterReconcileRun.Status.FAILED)
+        self.assertEqual(run.counts["halted"], 1)
+        self.assertEqual(run.counts["halt_http_403"], 1)
+        request.assert_not_called()
+
+    def continuation(self, counts, payload, *, applied=True):
+        from accounts.newsletter_jobs import dispatch_newsletter_reconcile
+
+        run = NewsletterReconcileRun.objects.create(applied=applied, counts=counts)
+        with (
+            patch("accounts.services.newsletter_reconcile.reconcile", return_value=run),
+            patch("accounts.newsletter_jobs.dispatch_after_commit") as dispatch,
+        ):
+            dispatch_newsletter_reconcile(Mock(), payload)
+        return dispatch
+
+    def test_continuations_resume_without_a_human(self):
+        from accounts.newsletter_jobs import CONTINUE_DELAY, HALT_DELAY
+
+        cases = [
+            ("deferred", {"deferred": 5, "remaining_gaps": 5}, CONTINUE_DELAY),
+            ("push halted", {"deferred": 5, "halted": 1, "halt_http_403": 1}, HALT_DELAY),
+            ("export halted", {"error": 1, "halted": 1, "halt_http_403": 1}, HALT_DELAY),
+        ]
+        for name, counts, delay in cases:
+            with self.subTest(name):
+                before = timezone.now()
+                dispatch = self.continuation(counts, {"part": 3})
+                dispatch.assert_called_once()
+                payload = dispatch.call_args.args[2]
+                self.assertEqual(payload["part"], 4)
+                self.assertIsNotNone(payload["chain_started"])
+                available_at = dispatch.call_args.kwargs["available_at"]
+                self.assertGreaterEqual(available_at, before + delay)
+                self.assertLess(available_at, timezone.now() + delay + timedelta(seconds=5))
+
+    def test_a_chain_stops_before_the_next_daily_start(self):
+        old = (timezone.now() - timedelta(hours=21)).isoformat()
+        young = (timezone.now() - timedelta(hours=1)).isoformat()
+        deferred = {"deferred": 5}
+        self.continuation(deferred, {"part": 4, "chain_started": old}).assert_not_called()
+        dispatch = self.continuation(deferred, {"part": 4, "chain_started": young})
+        self.assertEqual(dispatch.call_args.args[2]["chain_started"], young)
+        self.continuation(deferred, {"part": 300}).assert_not_called()
+        self.continuation({}, {"part": 1}).assert_not_called()
+        self.continuation(deferred, {}, applied=False).assert_not_called()
 
     def test_command_prints_counts_only(self):
         output = StringIO()
