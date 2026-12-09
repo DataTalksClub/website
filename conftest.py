@@ -109,6 +109,10 @@ EXPECTED_LOCAL_RESPONSES: dict[str, tuple[tuple[re.Pattern[str], int], ...]] = {
     "test_staff_preview_combobox_opens_when_typed_before_scripts_finish": (
         (re.compile(r"^/studio/surveys/browser-draft-race/preview/$"), 400),
     ),
+    # The partner-code form deliberately submits an off-site destination first.
+    "test_operator_creates_and_disables_a_code_and_the_link_routes": (
+        (re.compile(r"^/studio/partners/$"), 400),
+    ),
     "test_preview_token_and_response_matrix_are_safe": (
         (re.compile(r"^/private/preview/$"), 400),
         (re.compile(r"^/deliberate-missing$"), 404),

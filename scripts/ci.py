@@ -600,6 +600,7 @@ PRODUCTION_IMPORT_PYTHON: Final = (
 )
 TYPECHECK_PATHS: Final = (
     "slack_access",
+    "partners",
     "manage.py",
     "website",
     "core",

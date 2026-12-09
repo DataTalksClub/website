@@ -87,6 +87,7 @@ class DevelopmentOwnerBootstrapTests(TestCase):
                 ("event_registrants", "manage_events"),
                 ("event_registrants", "message_event_registrants"),
                 ("event_registrants", "export_event_registrants"),
+                ("partners", "manage_partner_codes"),
             },
         )
 

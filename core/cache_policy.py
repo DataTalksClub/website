@@ -123,6 +123,11 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "surveys.studio_views.survey_detail": PRIVATE_DYNAMIC,
     "surveys.studio_views.survey_preview": PRIVATE_DYNAMIC,
     "surveys.studio_views.survey_action": PRIVATE_DYNAMIC,
+    # The partner link writes the visitor's session; Studio pages are staff-only.
+    "partners.views.partner_link": PRIVATE_DYNAMIC,
+    "partners.studio_views.code_list": PRIVATE_DYNAMIC,
+    "partners.studio_views.code_detail": PRIVATE_DYNAMIC,
+    "partners.studio_views.code_disable": PRIVATE_DYNAMIC,
     # Academy: the pages are editorial and indexable.  The view itself marks
     # its two ``noindex`` pages private (the confirmation page carries its
     # token in the query), and any query string -- campaign parameters, the QR

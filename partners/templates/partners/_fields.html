@@ -1,0 +1,89 @@
+<div class="field">
+  <label class="field-label" for="partner-partner_name">Partner or company</label>
+  <input
+    class="field-input"
+    id="partner-partner_name"
+    name="partner_name"
+    value="{{ submitted.partner_name|default:'' }}"
+    maxlength="200"
+    required
+    {% if field_errors.partner_name %}aria-invalid="true"{% endif %}
+  >
+</div>
+{% if creating %}
+  <div class="field">
+    <label class="field-label" for="partner-code">Code</label>
+    <input
+      class="field-input"
+      id="partner-code"
+      name="code"
+      value="{{ submitted.code|default:'' }}"
+      maxlength="32"
+      autocapitalize="characters"
+      spellcheck="false"
+      {% if field_errors.code %}aria-invalid="true"{% endif %}
+    >
+    <p class="mono-note">
+      Leave empty to derive it from the partner name. Letters, digits and hyphens; matched
+      without regard to case. A code cannot be changed after it is created.
+    </p>
+  </div>
+{% endif %}
+<div class="field">
+  <label class="field-label" for="partner-destination">Campaign destination</label>
+  <input
+    class="field-input"
+    id="partner-destination"
+    name="destination"
+    value="{{ submitted.destination|default:'' }}"
+    maxlength="500"
+    placeholder="/community/slack/"
+    required
+    {% if field_errors.destination %}aria-invalid="true"{% endif %}
+  >
+  <p class="mono-note">
+    A page on this site, such as a course, event or download page or the Slack request page.
+    The link adds <code>?partner=CODE</code> so signup forms can prefill it.
+  </p>
+</div>
+<div class="field">
+  <label class="field-label" for="partner-expires_at">Expires (UTC)</label>
+  <input
+    class="field-input"
+    id="partner-expires_at"
+    name="expires_at"
+    type="datetime-local"
+    value="{{ submitted.expires_at|default:'' }}"
+    required
+    {% if field_errors.expires_at %}aria-invalid="true"{% endif %}
+  >
+</div>
+<div class="field">
+  <label class="field-label" for="partner-max_redemptions">Redemption limit</label>
+  <input
+    class="field-input"
+    id="partner-max_redemptions"
+    name="max_redemptions"
+    type="number"
+    min="1"
+    value="{{ submitted.max_redemptions|default:'' }}"
+    {% if field_errors.max_redemptions %}aria-invalid="true"{% endif %}
+  >
+  <p class="mono-note">Leave empty for unlimited. Each person counts once.</p>
+</div>
+<div class="field">
+  <label class="field-label" for="partner-email_domain">Company email domain</label>
+  <input
+    class="field-input"
+    id="partner-email_domain"
+    name="email_domain"
+    value="{{ submitted.email_domain|default:'' }}"
+    maxlength="253"
+    placeholder="example.com"
+    spellcheck="false"
+    {% if field_errors.email_domain %}aria-invalid="true"{% endif %}
+  >
+  <p class="mono-note">
+    Optional. Only addresses at this domain or its subdomains can redeem the code.
+  </p>
+</div>

@@ -27,6 +27,7 @@ EVENT_ADMIN_VIEW = "event_registrants.view_event_admin"
 EVENT_MANAGE = "event_registrants.manage_events"
 EVENT_REGISTRANTS_EXPORT = "event_registrants.export_event_registrants"
 EVENT_REGISTRANTS_MESSAGE = "event_registrants.message_event_registrants"
+PARTNER_CODES_MANAGE = "partners.manage_partner_codes"
 
 _ROLE_PERMISSIONS: Mapping[str, frozenset[str]] = MappingProxyType(
     {
@@ -55,11 +56,13 @@ _ROLE_PERMISSIONS: Mapping[str, frozenset[str]] = MappingProxyType(
                 SPONSORS_READ,
                 SPONSORS_WRITE,
                 SPONSORS_EXPORT,
+                PARTNER_CODES_MANAGE,
             }
         ),
         "content_operator": frozenset(
             {
                 STUDIO_ACCESS,
+                PARTNER_CODES_MANAGE,
                 SITE_SETTINGS_READ,
                 SITE_SETTINGS_WRITE,
                 SITE_NAVIGATION_READ,

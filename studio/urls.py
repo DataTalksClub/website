@@ -1,6 +1,7 @@
 from django.urls import path
 
 from event_qna import studio_views as qna_views
+from partners import studio_views as partner_views
 from slack_access import studio_views as slack_views
 from surveys import studio_views as survey_views
 
@@ -39,6 +40,17 @@ urlpatterns = [
         "surveys/<slug:slug>/<slug:action>/",
         survey_views.survey_action,
         name="survey-action",
+    ),
+    path("partners/", partner_views.code_list, name="partner-code-list"),
+    path(
+        "partners/<uuid:public_id>/",
+        partner_views.code_detail,
+        name="partner-code-detail",
+    ),
+    path(
+        "partners/<uuid:public_id>/disable/",
+        partner_views.code_disable,
+        name="partner-code-disable",
     ),
     path("course-launch/", launch_views.launch_read, name="course-launch-read"),
     path("course-launch/commands/", launch_views.launch_write, name="course-launch-write"),

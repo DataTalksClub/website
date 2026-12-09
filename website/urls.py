@@ -106,6 +106,7 @@ urlpatterns = [
         name="surveys-2025-2026-ai-engineering-redirect",
     ),
     path("surveys/", include("surveys.urls")),
+    path("p/", include("partners.urls")),
     path("sitemaps/academy.xml", include("academy.sitemap_urls")),
     path("feed.xml", site_feed, name="site-feed"),
     path(
