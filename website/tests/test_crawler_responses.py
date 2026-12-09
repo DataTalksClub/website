@@ -7,8 +7,9 @@ from core.page_cache import reset_page_cache_state
 from core.views import DOTBOT_CRAWL_DELAY_SECONDS, PRODUCTION_ROBOTS_BODY, ROBOTS_CACHE_CONTROL
 
 
-def _groups(body):
-    groups, current = {}, None
+def _groups(body: str) -> dict[str, list[tuple[str, str]]]:
+    groups: dict[str, list[tuple[str, str]]] = {}
+    current: list[tuple[str, str]] | None = None
     for line in body.splitlines():
         field, _, value = line.partition(": ")
         if field == "User-agent":

@@ -201,10 +201,10 @@ class CrawlerLabelTests(TestCase):
             ("", "", ("unknown", "none")),
         ):
             with self.subTest(agent=agent):
-                extra = {"HTTP_USER_AGENT": agent}
+                headers = {"user-agent": agent}
                 if partition:
-                    extra["HTTP_X_DTC_CACHE_PARTITION"] = partition
-                meta = self.client.get("/sponsors", **extra).wsgi_request.META
+                    headers["x-dtc-cache-partition"] = partition
+                meta = self.client.get("/sponsors", headers=headers).wsgi_request.META
                 self.assertEqual((meta["dtc.ua"], meta["dtc.edge"]), expected)
                 self.assertEqual(meta["dtc.qs"], "0")
 
