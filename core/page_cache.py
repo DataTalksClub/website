@@ -795,9 +795,10 @@ def store_response(key: str, response: HttpResponse) -> None:
         # relied on to serve a consistent page either; skip storing so the
         # next request tries again from scratch.
         return
+    stored_at = time.time()
     entry = {
         "generation": generation,
-        "stored_at": time.time(),
+        "stored_at": stored_at,
         "status": response.status_code,
         "body": bytes(response.content),
         "content_type": response.get("Content-Type", "text/html; charset=utf-8"),
@@ -809,6 +810,18 @@ def store_response(key: str, response: HttpResponse) -> None:
         _backend().set(key, entry, PAGE_CACHE_TTL_SECONDS)
     except Exception:  # A cache backend outage must never fail a page.
         logger.warning("anonymous page cache store failed", exc_info=True)
+        return
+    _mark_last_modified(response, stored_at)
+
+
+#: Response attribute holding when the page's bytes were rendered into the
+#: page cache (epoch seconds).  ``website.cutover`` sends it as
+#: ``Last-Modified`` and answers ``If-Modified-Since`` from it (intake a76a3764).
+STORED_AT_ATTR = "dtc_page_stored_at"
+
+
+def _mark_last_modified(response: HttpResponse, stored_at: float) -> None:
+    setattr(response, STORED_AT_ATTR, stored_at)
 
 
 def cached_response(key: str, *, count_sensitive: bool = True) -> HttpResponse | None:
@@ -855,6 +868,8 @@ def cached_response(key: str, *, count_sensitive: bool = True) -> HttpResponse |
         response["Vary"] = vary
     if entry.get("quiet"):
         setattr(response, QUIET_RESPONSE_ATTR, True)
+    if isinstance(entry.get("stored_at"), (int, float)):
+        _mark_last_modified(response, float(entry["stored_at"]))
     response["X-Page-Cache"] = "HIT"
     return response
 

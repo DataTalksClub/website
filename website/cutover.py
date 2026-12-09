@@ -11,7 +11,13 @@ from django.http import (
 from django.middleware.clickjacking import XFrameOptionsMiddleware
 from django.middleware.security import SecurityMiddleware
 from django.urls import Resolver404, resolve
-from django.utils.cache import patch_cache_control, patch_vary_headers
+from django.utils.cache import (
+    get_conditional_response,
+    patch_cache_control,
+    patch_vary_headers,
+    set_response_etag,
+)
+from django.utils.http import http_date
 
 from core.cache_policy import (
     EDITORIAL_DETAIL,
@@ -33,7 +39,7 @@ from core.middleware import (
     has_sensitive_query_key,
     response_may_stay_shareable,
 )
-from core.page_cache import COUNT_FREE_VIEWS, QUIET_RESPONSE_ATTR
+from core.page_cache import COUNT_FREE_VIEWS, QUIET_RESPONSE_ATTR, STORED_AT_ATTR
 
 _PUBLIC_HTML_CLASSES = frozenset({EDITORIAL_DETAIL, PUBLIC_HUB_FEED, PUBLIC_CATALOG_DETAIL})
 # Per-class edge TTLs (spec 02):
@@ -261,6 +267,38 @@ def _enable_public_redirect_edge_cache(request, response, view):
     patch_vary_headers(response, ("Cookie", "Authorization"))
 
 
+def _conditional_public_html(request, response):
+    """Answer a crawler's revalidation of shared public HTML with ``304``.
+
+    Googlebot and the edge both revalidate a page they hold: with
+    ``If-None-Match`` when they kept its ``ETag``, with ``If-Modified-Since``
+    when they kept its ``Last-Modified``.  The ``ETag`` is a hash of the bytes
+    (Django's own ``set_response_etag``), so it matches exactly when the page is
+    unchanged.  ``Last-Modified`` is when the page cache stored those bytes; a
+    page rendered outside the page cache carries only the ``ETag`` (intake
+    a76a3764).  Only a response that already passed the shared-cache checks
+    (``_public_success``) and got a shared lifetime reaches here.
+    """
+
+    if (
+        getattr(response, "streaming", False)
+        or response.status_code != 200
+        or response.get("Content-Type", "").partition(";")[0].strip().lower() != "text/html"
+        or "s-maxage" not in cache_control_directives(response.get("Cache-Control", ""))
+    ):
+        return response
+    if not response.has_header("ETag"):
+        set_response_etag(response)
+    stored_at = getattr(response, STORED_AT_ATTR, None)
+    last_modified = None
+    if isinstance(stored_at, (int, float)) and not response.has_header("Last-Modified"):
+        last_modified = int(stored_at)
+        response["Last-Modified"] = http_date(last_modified)
+    return get_conditional_response(
+        request, etag=response.get("ETag"), last_modified=last_modified, response=response
+    )
+
+
 class ApexCutoverMiddleware:
     def __init__(self, get_response):
         self.get_response = get_response
@@ -314,6 +352,7 @@ class ApexCutoverMiddleware:
                 del response["X-Robots-Tag"]
             return response
         _enable_public_edge_cache(request, response, view)
+        response = _conditional_public_html(request, response)
         if request.path == "/robots.txt":
             from core.views import PRODUCTION_ROBOTS_BODY
 

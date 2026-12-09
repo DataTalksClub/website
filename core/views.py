@@ -55,8 +55,7 @@ DEVELOPMENT_ROBOTS_BODY = "User-agent: *\nDisallow: /\n"
 # so it stays a route and is kept out of the index instead.  Without this line it
 # becomes a byte-identical duplicate competing with the homepage the moment
 # ``NOINDEX`` flips at the apex swap.
-PRODUCTION_ROBOTS_BODY = (
-    "User-agent: *\n"
+_PRODUCTION_ROBOTS_DISALLOWS = (
     "Disallow: /accounts/\n"
     "Disallow: /admin/\n"
     "Disallow: /api/\n"
@@ -67,10 +66,28 @@ PRODUCTION_ROBOTS_BODY = (
     "Disallow: /styles/\n"
     "Disallow: /unified/\n"
     "Disallow: /courses/*/leaderboard/\n"
-    "Sitemap: https://datatalks.club/sitemap.xml\n"
-    "Sitemap: https://datatalks.club/sitemaps/wiki.xml\n"
+)
+# DotBot (Moz) asked for the one legacy redirect /courses/2021-winter-ml-zoomcamp.html
+# 58,814 times in 24 hours, about a third of every origin request (intake
+# a76a3764).  A crawler obeys only the most specific group naming it, so its
+# group repeats the shared rules, keeps it off the legacy ``/courses/*.html``
+# redirects (each one is a 301 to a ``/courses/<slug>`` page it can crawl
+# directly) and paces it with Crawl-delay, which DotBot honours.
+DOTBOT_CRAWL_DELAY_SECONDS = 10
+PRODUCTION_ROBOTS_BODY = (
+    "User-agent: *\n"
+    + _PRODUCTION_ROBOTS_DISALLOWS
+    + "\n"
+    + "User-agent: dotbot\n"
+    + f"Crawl-delay: {DOTBOT_CRAWL_DELAY_SECONDS}\n"
+    + _PRODUCTION_ROBOTS_DISALLOWS
+    + "Disallow: /courses/*.html\n"
+    + "\n"
+    + "Sitemap: https://datatalks.club/sitemap.xml\n"
+    + "Sitemap: https://datatalks.club/sitemaps/wiki.xml\n"
 )
 ROBOTS_CONTENT_TYPE = "text/plain; charset=utf-8"
+ROBOTS_CACHE_CONTROL = "public, max-age=3600, s-maxage=3600, stale-while-revalidate=82800"
 ROBOTS_ALLOWED_METHODS = ("GET", "HEAD")
 
 # A successful migration verdict is stable for this immutable web process: the
@@ -267,7 +284,10 @@ def robots(request: HttpRequest) -> HttpResponse:
     if settings.NOINDEX:
         return _development_seo_response(DEVELOPMENT_ROBOTS_BODY, ROBOTS_CONTENT_TYPE)
     response = HttpResponse(PRODUCTION_ROBOTS_BODY, content_type=ROBOTS_CONTENT_TYPE)
-    response["Cache-Control"] = "max-age=0, must-revalidate"
+    # Crawlers fetch robots.txt hundreds of times a day (565 origin requests
+    # on 8 Dec 2026).  It changes only with a deploy, so browsers and the edge
+    # may keep it for an hour (intake a76a3764).
+    response["Cache-Control"] = ROBOTS_CACHE_CONTROL
     return response
 
 

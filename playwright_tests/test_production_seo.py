@@ -8,7 +8,7 @@ from django.test import Client, override_settings
 from playwright.sync_api import Page, Response, ViewportSize, expect
 
 from content.sitemap_contract import EXPECTED_SITEMAP_LOCATIONS, validate_sitemap_index
-from core.views import PRODUCTION_ROBOTS_BODY
+from core.views import PRODUCTION_ROBOTS_BODY, ROBOTS_CACHE_CONTROL
 
 pytestmark = [
     pytest.mark.full,
@@ -45,7 +45,7 @@ def assert_local_origin(origin: str) -> None:
 
 def assert_anonymous_production_robots(headers: dict[str, str], body: bytes | None) -> None:
     assert headers.get("content-type") == "text/plain; charset=utf-8"
-    assert headers.get("cache-control") == "max-age=0, must-revalidate"
+    assert headers.get("cache-control") == ROBOTS_CACHE_CONTROL
     assert headers.get("x-robots-tag") is None
     assert headers.get("location") is None
     if body is not None:
