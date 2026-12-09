@@ -2,9 +2,10 @@
 
 Owner rule (2026-11-26): "we have so many different ways of doing FAQ -- one
 canonical one, documented in the design system."  The canonical block is
-``templates/core/_faq.html``: open questions (no accordion), the question as a
-bold heading with its answer right under it, the soft rule between items, two
-columns only for four or more short items, and the ``FAQPage`` JSON-LD written
+``templates/core/_faq.html``.  Owner decision (2026-12-09): the questions fold
+again across the whole site -- each item a native ``<details>``, closed, the
+question as a bold heading in its summary and the answer kept in the DOM -- and
+the list takes the full width in two stacks.  The ``FAQPage`` JSON-LD is written
 from the same items.  Its CSS lives once in ``core/static/core/css/design-system.css``.
 See _docs/design/design-system.md, "FAQ".
 
@@ -109,7 +110,7 @@ class FaqComponentContractTests(SimpleTestCase):
                 failures.append(f"{name} restyles .faq-list; change {DESIGN_SYSTEM}")
         self.assertEqual(failures, [])
         design_system = (REPOSITORY_ROOT / DESIGN_SYSTEM).read_text(encoding="utf-8")
-        for selector in (".faq-list {", ".faq-list-item {", ".faq-list-two-column {"):
+        for selector in (".faq-list {", ".faq-list-item {", ".faq-list-summary {"):
             self.assertIn(selector, design_system)
 
     def test_retired_faq_classes_are_gone(self) -> None:
@@ -149,7 +150,7 @@ class FaqBlockRenderTests(SimpleTestCase):
     def _render(self, template: str, **context) -> str:
         return Template(template).render(Context(context))
 
-    def test_items_render_open_with_one_faqpage(self) -> None:
+    def test_items_render_as_closed_details_with_one_faqpage(self) -> None:
         items = [
             {
                 "id": "faq-1",
@@ -159,13 +160,21 @@ class FaqBlockRenderTests(SimpleTestCase):
             {"question": "Can I join late?", "answer": "Yes & welcome."},
         ]
         html = self._render('{% include "core/_faq.html" with items=items %}', items=items)
-        self.assertNotIn("<details", html)
-        self.assertIn('<div class="faq-list-item" id="faq-1">', html)
-        self.assertIn('<h3 class="faq-list-question">Is it free?</h3>', html)
+        self.assertIn('<details class="faq-list-item" id="faq-1">', html)
+        self.assertIn('<details class="faq-list-item">', html)
+        self.assertNotIn(" open", html.split("<script")[0])
+        self.assertIn(
+            '<summary class="faq-list-summary">\n'
+            '                <h3 class="faq-list-question">Is it free?</h3>',
+            html,
+        )
+        self.assertIn('<span class="faq-list-marker" aria-hidden="true"></span>', html)
+        # The answer is in the page (indexed), inside the fold, not fetched on open.
+        self.assertIn("<a href='/x'>always</a>", html)
         self.assertIn("<p>Yes &amp; welcome.</p>", html)
         self.assertEqual(html.count('"@type": "FAQPage"'), 1)
         self.assertIn('"text": "Yes, always."', html)
-        self.assertNotIn("faq-list-two-column", html)
+        self.assertEqual(html.count('class="faq-list-column"'), 2)
 
     def test_structured_data_can_be_left_to_the_page(self) -> None:
         items = [{"question": "Q?", "answer": "A."}]
@@ -187,13 +196,29 @@ class FaqBlockRenderTests(SimpleTestCase):
             self._render('{% include "core/_faq.html" with items=items %}', items=[]).strip(), ""
         )
 
-    def test_two_columns_only_for_four_or_more_short_items(self) -> None:
-        short = {"question": "Is it free?", "answer": "Yes."}
-        long_answer = {"question": "Is it free?", "answer": "word " * 80}
-        self.assertEqual(faq_columns([short] * 3), 1)
-        self.assertEqual(faq_columns([short] * 4), 2)
-        self.assertEqual(faq_columns([short] * 3 + [long_answer]), 1)
-        self.assertEqual(faq_columns([]), 1)
+    def test_items_split_into_two_stacks_in_reading_order(self) -> None:
+        items = [{"question": f"Q{index}?", "answer": "word " * 80} for index in range(5)]
+        self.assertEqual(faq_columns(items), [items[:3], items[3:]])
+        self.assertEqual(faq_columns(items[:2]), [items[:1], items[1:2]])
+        self.assertEqual(faq_columns(items[:1]), [items[:1]])
+        self.assertEqual(faq_columns([]), [])
+        html = self._render('{% include "core/_faq.html" with items=items %}', items=items)
+        second_stack = html.index('class="faq-list-column"', html.index("Q0?"))
+        self.assertLess(html.index("Q2?"), second_stack)
+        self.assertLess(second_stack, html.index("Q3?"))
+
+    def test_permalinks_sit_inside_the_fold(self) -> None:
+        items = [{"id": "abc123", "question": "Q?", "answer": "A."}]
+        html = self._render(
+            '{% include "core/_faq.html" with items=items permalinks=True %}', items=items
+        )
+        details = html[html.index("<details") : html.index("</details>")]
+        self.assertIn('<a class="faq-list-permalink" href="#abc123">', details)
+
+    def test_a_deep_link_opens_its_item(self) -> None:
+        script = (REPOSITORY_ROOT / "core/static/core/accessibility.js").read_text(encoding="utf-8")
+        self.assertIn('closest("details.faq-list-item")', script)
+        self.assertIn('addEventListener("hashchange", openFaqTarget)', script)
 
 
 class FaqBlockTagTests(SimpleTestCase):

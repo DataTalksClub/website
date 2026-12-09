@@ -577,7 +577,8 @@ a {
    summary sets the question's own size and leading, so the chevron can be
    centred on the question's first line (1lh) however many lines the
    question wraps to. */
-.faq-fold-summary {
+.faq-fold-summary,
+.faq-list-summary {
   align-items: flex-start;
   cursor: pointer;
   display: flex;
@@ -591,18 +592,21 @@ a {
 }
 
 /* Safari draws its own disclosure triangle unless this is said. */
-.faq-fold-summary::-webkit-details-marker {
+.faq-fold-summary::-webkit-details-marker,
+.faq-list-summary::-webkit-details-marker {
   display: none;
 }
 
-.faq-fold-summary:focus-visible {
+.faq-fold-summary:focus-visible,
+.faq-list-summary:focus-visible {
   outline: var(--outline-focus);
   outline-offset: 2px;
 }
 
 /* A question can be a line of source text carrying a product name with no
    space in it, so the title breaks rather than widening the page. */
-.faq-question-title {
+.faq-question-title,
+.faq-list-question {
   font-size: inherit;
   font-weight: 700;
   line-height: inherit;
@@ -619,6 +623,7 @@ a {
    in one half of the rotated box, so a 35% shift puts the V itself, not
    its box, on that centre line in both states. */
 .faq-fold-marker,
+.faq-list-marker,
 .row-fold-marker {
   --fold-marker: 0.5rem;
   border-bottom: 2px solid var(--indigo);
@@ -636,6 +641,7 @@ a {
 }
 
 .faq-fold[open] .faq-fold-marker,
+.faq-list-item[open] > summary .faq-list-marker,
 .row-fold[open] .row-fold-marker {
   transform: translateY(35%) rotate(-135deg);
 }
@@ -658,33 +664,59 @@ a {
 }
 
 /* The FAQ list (`core/_faq.html`): the site's one way of writing
-   questions and answers.  Everything stays open: the question is a bold
-   heading, its answer sits right under it, and the soft rule divides one
-   item from the next.  One column at the reading measure by default;
-   four or more short items take two columns on a wide screen (the
-   partial decides, `faq_columns`).  Items are blocks, never stretched
-   grid tracks, so an answer can never drift away from its question when
-   its neighbour in the other column runs longer. */
+   questions and answers.  Each item is a native `<details>`: the question
+   is the summary row with a chevron, closed by default, and the answer
+   stays in the DOM (indexed, found by find-in-page) until it opens.  The
+   list takes the full width of its container.  The partial splits the
+   items into two stacks in reading order (`faq_columns`); once the list is
+   40rem wide the stacks sit side by side, below that one under the other.
+   Each stack is its own flow, so opening an item pushes down only the
+   items beneath it in the same stack -- the other column never moves. */
 .faq-list {
+  container: faq-list / inline-size;
+}
+
+.faq-list-columns {
   display: grid;
   gap: 0 var(--space-7);
-  max-width: var(--measure);
+}
+
+.faq-list-column {
+  min-width: 0;
+}
+
+/* The list closes on the same soft rule that divides its items: under the
+   last stack when they stack, under each stack when they sit side by side. */
+.faq-list-column:last-child {
+  border-bottom: var(--rule);
+}
+
+@container faq-list (min-width: 40rem) {
+  .faq-list-columns {
+    align-items: start;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .faq-list-column {
+    border-bottom: var(--rule);
+  }
 }
 
 .faq-list-item {
-  align-self: start;
   border-top: var(--rule);
   min-width: 0;
-  padding-block: var(--space-5);
   scroll-margin-top: 1.5rem;
 }
 
-.faq-list-question {
-  font-size: 1.15rem;
-  letter-spacing: -0.01em;
-  line-height: 1.3;
-  overflow-wrap: anywhere;
-  text-wrap: pretty;
+/* The row is the disclosure fold's summary (question, chevron on its
+   first line), a step larger and airier for a list of questions. */
+.faq-list-summary {
+  font-size: 1.1rem;
+  padding-block: var(--space-4);
+}
+
+.faq-list-summary:hover {
+  color: var(--indigo);
 }
 
 /* An answer is one rendered fragment (links, lists, code, a table), so
@@ -693,8 +725,8 @@ a {
    widening the page. */
 .faq-list-answer {
   color: var(--body-text);
-  margin-top: var(--space-2);
   overflow-wrap: anywhere;
+  padding-bottom: var(--space-5);
   text-wrap: pretty;
 }
 
@@ -712,7 +744,8 @@ a {
 }
 
 .faq-list-permalink-row {
-  margin-top: var(--space-2);
+  margin-top: calc(var(--space-3) * -1);
+  padding-bottom: var(--space-5);
 }
 
 /* The body tone, not the muted one: on the lavender band the muted tone
@@ -726,13 +759,6 @@ a {
 .faq-list-closing {
   color: var(--body-text);
   margin-top: var(--space-5);
-}
-
-@media (min-width: 48rem) {
-  .faq-list-two-column {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    max-width: none;
-  }
 }
 
 /* A wide element inside a reading column.  Some content genuinely cannot be

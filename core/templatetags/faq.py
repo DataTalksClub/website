@@ -7,8 +7,10 @@ with an optional ``id`` for a deep link.  Items may be mappings or objects.
 
 Two decisions are made here rather than by each page:
 
-* ``faq_columns`` -- two columns only for four or more short items; anything
-  else reads as one column at the reading measure.
+* ``faq_columns`` -- the items split into two stacks in reading order (the
+  first half, then the rest), which the CSS sets side by side when the block
+  is wide enough.  Each stack is its own column, so opening an item only
+  pushes down the items under it in the same stack.
 * ``faq_structured_data`` -- the ``FAQPage`` JSON-LD, written from the same
   items the block draws, so the visible questions and the structured data can
   never disagree.
@@ -47,13 +49,6 @@ from django.utils.safestring import SafeString, mark_safe
 from core.runtime_config import get_str_setting
 
 register = template.Library()
-
-#: Two columns need at least this many items; fewer leave a ragged half-row.
-TWO_COLUMN_MIN_ITEMS = 4
-#: An item is "short" when its question and answer stay within these lengths
-#: (plain text characters), so two side-by-side columns stay scannable.
-SHORT_QUESTION_CHARS = 90
-SHORT_ANSWER_CHARS = 280
 
 #: Cap large FAQPage JSON-LD payloads (such as 400-question course FAQ pages)
 #: so structured data stays fast and compact without duplicating hundreds of
@@ -98,18 +93,14 @@ def _truncate_answer_text(text: str, max_chars: int) -> str:
 
 
 @register.filter
-def faq_columns(items: Iterable[Any] | None) -> int:
-    """2 for four or more short items, otherwise 1."""
+def faq_columns(items: Iterable[Any] | None) -> list[list[Any]]:
+    """The items as two stacks in reading order; one stack for a single item."""
 
     rows = list(items or ())
-    if len(rows) < TWO_COLUMN_MIN_ITEMS:
-        return 1
-    for item in rows:
-        if len(str(_field(item, "question") or "")) > SHORT_QUESTION_CHARS:
-            return 1
-        if len(answer_text(item)) > SHORT_ANSWER_CHARS:
-            return 1
-    return 2
+    if len(rows) < 2:
+        return [rows] if rows else []
+    middle = (len(rows) + 1) // 2
+    return [rows[:middle], rows[middle:]]
 
 
 def faq_page_node(

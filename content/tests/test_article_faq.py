@@ -347,7 +347,7 @@ class ArticleFaqPageRenderTests(TestCase):
         body = self.client.get(ARTICLE_PATH).content.decode()
 
         for question in faq.questions:
-            self.assertIn(f'<div class="faq-list-item" id="{question.id}">', body)
+            self.assertIn(f'<details class="faq-list-item" id="{question.id}">', body)
 
 
 def _faq_pages(body: str) -> list[dict]:

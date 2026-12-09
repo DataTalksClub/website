@@ -4,10 +4,13 @@
   questions renders here; no page writes its own question markup or CSS
   (core/tests/test_design_faq_component.py).
 
-  The questions stay open: each is a bold heading with its answer right under
-  it, items divided by the soft rule.  Four or more short items take two
-  columns on a wide screen (`faq_columns`); anything else is one column at the
-  reading measure.  Nothing folds, so every answer is visible and indexable.
+  Each item is a native <details>: the question is the summary, closed by
+  default, and the answer stays in the page (read by search engines, found by
+  the browser's find-in-page) until a reader opens it.  An item whose id is the
+  URL's fragment opens on arrival (core/accessibility.js).  The items split
+  into two stacks in reading order (`faq_columns`); the stacks sit side by side
+  once the block is wide enough and one under the other below that, so opening
+  an item only ever pushes down the items in its own stack.
 
   items          question + answer_html (rendered, sanitised) or answer (plain
                  text), optional id for a deep link.
@@ -18,27 +21,36 @@
                  that draws several blocks calls `faq_structured_data` once).
 {% endcomment %}
 {% if items %}
-  <div class="faq-list{% if items|faq_columns == 2 %} faq-list-two-column{% endif %}">
-    {% for item in items %}
-      <div class="faq-list-item"{% if item.id %} id="{{ item.id }}"{% endif %}>
-        <h3 class="faq-list-question">{{ item.question }}</h3>
-        <div class="prose faq-list-answer">
-          {% if item.answer_html %}
-            {{ item.answer_html|safe }}
-          {% else %}
-            <p>{{ item.answer }}</p>
-          {% endif %}
+  <div class="faq-list">
+    <div class="faq-list-columns">
+      {% for column in items|faq_columns %}
+        <div class="faq-list-column">
+          {% for item in column %}
+            <details class="faq-list-item"{% if item.id %} id="{{ item.id }}"{% endif %}>
+              <summary class="faq-list-summary">
+                <h3 class="faq-list-question">{{ item.question }}</h3>
+                <span class="faq-list-marker" aria-hidden="true"></span>
+              </summary>
+              <div class="prose faq-list-answer">
+                {% if item.answer_html %}
+                  {{ item.answer_html|safe }}
+                {% else %}
+                  <p>{{ item.answer }}</p>
+                {% endif %}
+              </div>
+              {% if permalinks and item.id %}
+                <p class="faq-list-permalink-row">
+                  <a class="faq-list-permalink" href="#{{ item.id }}">
+                    <span aria-hidden="true">#{{ item.id }}</span>
+                    <span class="sr-only">Link to {{ item.question }}</span>
+                  </a>
+                </p>
+              {% endif %}
+            </details>
+          {% endfor %}
         </div>
-        {% if permalinks and item.id %}
-          <p class="faq-list-permalink-row">
-            <a class="faq-list-permalink" href="#{{ item.id }}">
-              <span aria-hidden="true">#{{ item.id }}</span>
-              <span class="sr-only">Link to {{ item.question }}</span>
-            </a>
-          </p>
-        {% endif %}
-      </div>
-    {% endfor %}
+      {% endfor %}
+    </div>
   </div>
   {% if closing or closing_url %}
     <p class="faq-list-closing">

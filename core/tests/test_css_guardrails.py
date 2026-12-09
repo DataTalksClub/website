@@ -144,8 +144,10 @@ BUNDLE_BUDGETS: dict[str, tuple[int, int]] = {
     "course-referrals.css": (1500, 600),
     # EventSeries chips on every event card (89f09cbb, 4c89a7b8, intake 4a32dad2);
     # public spacing audit 3eb2b389 fixes for tour, docs, gallery and wiki search
-    # (eb329919, intake 05b8f58d: +197 B minified, +12 B gzipped).
-    "design-system.css": (79_300, 15_200),
+    # (eb329919, intake 05b8f58d: +197 B minified, +12 B gzipped); the FAQ list
+    # folding again in two independent stacks (owner, 2026-12-09: +332 B
+    # minified, +54 B gzipped).
+    "design-system.css": (79_600, 15_250),
     "event-art.css": (4800, 1050),
     # The event series page's rules, moved out of its page <style> (intake 4a32dad2).
     "event-series.css": (1300, 500),

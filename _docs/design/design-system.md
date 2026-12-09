@@ -999,7 +999,8 @@ wraps inside the pill and the pill grows, rather than pushing the page sideways.
 - **Disclosure fold (`.faq-panel` + `.faq-fold`)** — one heading that opens one
   long block that would otherwise bury the page: an episode's transcript, the
   dashboard's per-homework question breakdown. **Not for questions and answers** —
-  those are the FAQ list (see [FAQ](#faq)); the class names predate that split.
+  those are the FAQ list (see [FAQ](#faq)), which folds each item its own way; the
+  class names predate that split.
 
   ```html
   <div class="faq-panel panel panel-outlined">
@@ -1028,16 +1029,30 @@ Academy guide or recap — renders through **one partial, `templates/core/_faq.h
 styled once in `design-system.css` (`.faq-list*`). No page writes its own question
 markup or CSS; `core/tests/test_design_faq_component.py` fails if one does.
 
-**Shape.** Questions stay open. Each item is the question as a bold `h3` with its
-answer as body text right under it; the soft `--rule` divides one item from the next.
-Nothing folds: an FAQ answers objections, and a closed answer is neither read nor
-indexed. Items are blocks aligned to the top of their cell, so an answer never drifts
-away from its question when its neighbour runs longer.
+**Shape.** Questions fold. Each item is a native `<details>`: the question, a bold
+`h3`, is the `<summary>` row with the shared chevron (`.faq-list-marker`, the
+`.faq-fold-marker` drawing), and the answer sits under it as body text. Every item
+starts closed, so a reader scans the questions and opens the one they came for.
+Folding costs nothing in search: the answer HTML is in the page, not fetched on
+open, so crawlers index it, find-in-page reaches it, and the `FAQPage` JSON-LD
+(below) carries every answer. The soft `--rule` divides one item from the next and
+closes the list. The summary takes the system focus ring, opens with Enter or
+Space (native `<details>`, no script), and the chevron's turn stops under
+`prefers-reduced-motion`. A link to an item's `id` — a `/faq/<course>#<id>`
+permalink, a question's JSON-LD `url` — opens that item on arrival and on an
+in-page jump (`core/static/core/accessibility.js`).
 
-**Columns.** One column at the reading measure (`--measure`) by default. Four or more
-*short* items (question ≤ 90 characters, answer ≤ 280 characters of plain text) take
-two columns from 48rem. The partial decides (`faq_columns` in
-`core/templatetags/faq.py`); a page never sets the column count.
+Owner decision (2026-12-09, reversing the 2026-11-26 open-questions rule an agent
+wrote): collapsible questions across the whole site, two columns at full width.
+
+**Columns.** The list takes the full width of its container (on a course landing,
+`--content-width`). The partial splits the items into two stacks in reading order —
+the first half, then the rest (`faq_columns` in `core/templatetags/faq.py`) — and
+the stacks sit side by side once the list itself is 40rem wide (a container query,
+so a list inside a narrow prose column stays one column), one under the other below
+that. Each stack is its own flow, not a shared grid row, so opening an item pushes
+down only the items under it in its own stack; the other column never moves. A page
+never sets the column count.
 
 **Data.** Data stays where it lives: a synced row, the course FAQ document or an
 Academy record reaches the partial as a list of items; copy written in a template
