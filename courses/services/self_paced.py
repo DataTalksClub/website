@@ -393,12 +393,20 @@ def send_self_paced_welcome(registration: CourseRegistration, generation: str = 
 
 
 def send_rollover_mail(registration: CourseRegistration, cohort: Cohort, *, application: bool):
+    from community_base.mail.models import EmailDelivery
+
     from course_management.mail_payloads import registration_email
     from course_management.package_mail import mail_idempotency_key, send_package_mail
     from courses.views.url_utils import canonical_cohort_url_kwargs
 
     email = registration_email(registration)
     if not email:
+        return
+    key = mail_idempotency_key(ROLLOVER_PURPOSE, str(registration.pk), str(cohort.pk))
+    if EmailDelivery.objects.filter(idempotency_key=key).exists():
+        # A rerun: the one email went out.  Its context carries a freshly
+        # signed (timestamped) opt-out link, so sending again would not match
+        # the stored delivery and the mail package would refuse the key.
         return
     family = cohort.course
     send_package_mail(
@@ -412,9 +420,7 @@ def send_rollover_mail(registration: CourseRegistration, cohort: Cohort, *, appl
             "stay_self_paced_url": opt_out_url(registration),
             "requires_approval": application,
         },
-        idempotency_key=mail_idempotency_key(
-            ROLLOVER_PURPOSE, str(registration.pk), str(cohort.pk)
-        ),
+        idempotency_key=key,
         category="email_course_updates",
         user=registration.user,
     )

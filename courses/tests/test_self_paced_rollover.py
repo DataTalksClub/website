@@ -302,6 +302,19 @@ class RolloverTests(SelfPacedBase):
         self.assertEqual(EmailDelivery.objects.filter(template_key=ANNOUNCED).count(), 1)
         self.assertEqual(Enrollment.objects.filter(course=cohort).count(), 1)
 
+    def test_a_later_rerun_with_a_newly_signed_opt_out_link_sends_nothing(self):
+        # The opt-out token is timestamped, so a rerun in a later second signs
+        # a different link; the stored delivery must still answer for the key.
+        self.registration("in@example.com", user=self.member("in@example.com"))
+        cohort = self.next_cohort()
+        self.open_next(cohort)
+        with (
+            patch.object(self_paced, "opt_out_token", return_value="signed-a-second-later"),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            self_paced.run_rollover(self.campaign.pk, cohort.pk)
+        self.assertEqual(EmailDelivery.objects.filter(template_key=ANNOUNCED).count(), 1)
+
     def test_excluded_campaign_is_never_rolled_over(self):
         self.campaign.slug = "production-ai-agents-generative-media"
         self.campaign.save()
