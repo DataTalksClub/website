@@ -35,7 +35,7 @@
   <h3>Accounts, sign-in, and member profiles</h3>
   <p>
     Account records can include email identity, authentication-provider links, security and
-    session state, preferences, and audit evidence. Private member profiles can include the
+    session state, preferences, and audit records. Private member profiles can include the
     fields a member enters for community and learner onboarding, such as display or certificate
     name, country or region, organization, work status, professional role, and seniority.
   </p>
@@ -49,9 +49,9 @@
 
   <h3>Courses and cohorts</h3>
   <p>
-    Course records can include enrollment and registration data, a deliberately limited snapshot
+    Course records can include enrollment and registration data, a limited snapshot
     of confirmed profile fields, the selected course or cohort, comments, privacy-notice and
-    separate optional marketing-consent evidence, homework and project links, answers, scores,
+    separate optional marketing-consent records, homework and project links, answers, scores,
     peer reviews, complaints, leaderboard results, and certificates. Profile changes apply to
     future registrations unless a specific correction process says otherwise.
   </p>
@@ -69,7 +69,7 @@
     The website sends transactional email through Relay, the one service it uses for email
     delivery. It keeps only the record of what was to be sent, the redacted delivery status, and
     the reconciliation and audit data needed for that purpose. The sending provider sits behind
-    Relay, so the website itself holds no second email integration.
+    Relay, so the website holds no second email integration.
   </p>
 
   <h3>Email opens and clicks</h3>
@@ -154,9 +154,9 @@
   <ul>
     <li>unverified course or event registrations are removed after 14 days;</li>
     <li>event registration personal data is removed or anonymized 90 days after the event;</li>
-    <li>course enrollment, submissions, grading, certificates, and consent evidence remain while the educational record is active, then follow the published deletion or anonymization schedule;</li>
+    <li>course enrollment, submissions, grading, certificates, and consent records remain while the educational record is active, then follow the published deletion or anonymization schedule;</li>
     <li>Relay email records and redacted delivery metadata are retained for 180 days;</li>
-    <li>security audit evidence is retained for one year; and</li>
+    <li>security audit records are retained for one year; and</li>
     <li>operational logs are retained for 30 days.</li>
   </ul>
   <p>

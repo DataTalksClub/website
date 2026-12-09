@@ -159,13 +159,13 @@
       {% if not is_authenticated %}
         {% if deadline_passed %}
           {% if question_answers %}
-            {% include "core/_callout.html" with tone="info" title="Log in to submit — late submissions are still accepted." message="The deadline has passed, but answers are accepted until the homework is closed for scoring. You can preview the questions below." button_url=login_url button_label="Log in to submit" button_variant="primary" %}
+            {% include "core/_callout.html" with tone="info" title="Log in to submit — late submissions are still accepted." message="The deadline has passed, but answers are accepted until the homework is closed for scoring. You can preview the questions here." button_url=login_url button_label="Log in to submit" button_variant="primary" %}
           {% else %}
             {% include "core/_callout.html" with tone="info" title="Log in to submit — late submissions are still accepted." message="The deadline has passed, but answers are accepted until the homework is closed for scoring." button_url=login_url button_label="Log in to submit" button_variant="primary" %}
           {% endif %}
         {% else %}
           {% if question_answers %}
-            {% include "core/_callout.html" with tone="info" title="Log in to submit this homework." message="You can preview the questions below; submissions are saved only for logged-in students." button_url=login_url button_label="Log in to submit" button_variant="primary" %}
+            {% include "core/_callout.html" with tone="info" title="Log in to submit this homework." message="You can preview the questions here, but only logged-in students can save submissions." button_url=login_url button_label="Log in to submit" button_variant="primary" %}
           {% else %}
             {% include "core/_callout.html" with tone="info" title="Log in to submit this homework." message="Submissions are saved only for logged-in students." button_url=login_url button_label="Log in to submit" button_variant="primary" %}
           {% endif %}

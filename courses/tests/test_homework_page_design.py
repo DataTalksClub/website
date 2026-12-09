@@ -303,8 +303,8 @@ class HomeworkStateMatrixTests(HomeworkDetailViewTestBase):
             self.get_homework_response(),
             "info",
             "Log in to submit this homework.",
-            "You can preview the questions below; submissions are saved only "
-            "for logged-in students.",
+            "You can preview the questions here, but only logged-in students "
+            "can save submissions.",
             "Log in to submit",
         )
 
