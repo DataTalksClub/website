@@ -31,6 +31,13 @@ def _install_signin_shortcuts() -> None:
     # ready first, only the hourly-for-social version stays connected.
     user_logged_in.disconnect(dispatch_uid="update_last_login")
     user_logged_in.connect(update_last_login, dispatch_uid="update_last_login", weak=False)
+    # django-loginas suppresses the receiver around an impersonation and then
+    # reconnects the function it imported, Django's stock one, under the same
+    # dispatch_uid: after the first "log in as" every sign-in in that process
+    # wrote last_login again.  Point it at ours so it restores what it removed.
+    import loginas.utils
+
+    loginas.utils.update_last_login = update_last_login
     m2m_changed.connect(
         invalidate_social_app_cache,
         sender=SocialApp.sites.through,
