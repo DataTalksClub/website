@@ -188,7 +188,7 @@ PROJECT_SUBMISSION_LINK_DATA = OperationData(
     description=(
         "Staff only. Replaces one submission's github_link with the URL the "
         "learner actually submitted, e.g. the project folder inside a notes "
-        "repository. Body: {\"github_link\": \"https://github.com/...\"}."
+        'repository. Body: {"github_link": "https://github.com/..."}.'
     ),
 )
 PROJECT_SUBMISSION_LINK_OPERATION = operation(PROJECT_SUBMISSION_LINK_DATA)
@@ -206,7 +206,7 @@ PROJECT_GALLERY_TITLES_DATA = OperationData(
     description=(
         "Staff only. Rows keyed owner/name or owner/name/<path> (a project "
         "folder inside a repository) with title, title_source, is_coursework "
-        "and confidence. Body: {\"rows\": [...], \"dry_run\": false}."
+        'and confidence. Body: {"rows": [...], "dry_run": false}.'
     ),
 )
 PROJECT_GALLERY_TITLES_OPERATION = operation(PROJECT_GALLERY_TITLES_DATA)

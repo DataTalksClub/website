@@ -793,7 +793,9 @@ def snapshot_repo(github: GitHub, repo: str, snapshots_dir: Path, ref: str = "")
             path.write_text(json.dumps(snapshot), encoding="utf-8")
             return snapshot
         snapshot["readme_text"] = fetch_public_readme(
-            meta["full_name"], (ref if folder else "") or meta.get("default_branch") or "main", folder
+            meta["full_name"],
+            (ref if folder else "") or meta.get("default_branch") or "main",
+            folder,
         )
         snapshot["files"] = fetch_file_list(github, meta["full_name"], folder)
         if folder:
@@ -1157,7 +1159,9 @@ def run(args) -> dict[str, Any]:
     skipped: dict[str, str] = {}
     for target in targets:
         try:
-            snapshot = snapshot_repo(github, target["repo"], args.snapshots_dir, target.get("ref") or "")
+            snapshot = snapshot_repo(
+                github, target["repo"], args.snapshots_dir, target.get("ref") or ""
+            )
         except EnrichmentFailure as error:
             failures[target["repo"]] = [str(error)]
             skipped[target["repo"]] = "fetch_failed"

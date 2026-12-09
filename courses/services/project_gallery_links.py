@@ -154,15 +154,11 @@ def set_submission_link(
 
     link = _validated_link(github_link)
     with transaction.atomic():
-        submission = (
-            ProjectSubmission.objects.select_for_update()
-            .filter(
-                pk=submission_id,
-                project__slug=project_slug,
-                project__course__slug=cohort_slug,
-            )
-            .first()
-        )
+        submission = ProjectSubmission.objects.filter(
+            pk=submission_id,
+            project__slug=project_slug,
+            project__course__slug=cohort_slug,
+        ).first()
         if submission is None:
             raise ProjectLinkError("submission_not_found", "No such submission", status=404)
         previous = submission.github_link
@@ -264,8 +260,7 @@ def upsert_project_titles(rows: Any, *, dry_run: bool = False) -> dict[str, Any]
     report: dict[str, Any] = {"created": [], "updated": [], "unchanged": [], "dry_run": dry_run}
     with transaction.atomic():
         existing = {
-            row.repo_lower: row
-            for row in ProjectRepoEnrichment.objects.select_for_update().filter(repo_lower__in=keys)
+            row.repo_lower: row for row in ProjectRepoEnrichment.objects.filter(repo_lower__in=keys)
         }
         repo_keys = {"/".join(key.split("/")[:2]) for key in keys}
         repos = {
