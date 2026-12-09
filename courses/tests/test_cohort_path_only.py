@@ -236,12 +236,13 @@ class ViewingAsTests(PathOnlyWorld):
 
 
 class LegacyWorkspaceTests(PathOnlyWorld):
-    def test_open_cohort_homework_uses_the_stepper_and_the_rail(self) -> None:
+    def test_open_cohort_homework_is_the_one_page_form(self) -> None:
         self.client.force_login(self.user("current", self.cohort_2026))
 
         response = self.client.get(self.homework_url())
 
-        self.assertTemplateUsed(response, "homework/steps.html")
+        self.assertTemplateNotUsed(response, "homework/steps.html")
+        self.assertTemplateUsed(response, "homework/homework.html")
 
     def test_closed_cohort_homework_is_the_classic_form_without_the_rail(self) -> None:
         self.cohort_2026.finished = True
@@ -265,7 +266,7 @@ class LegacyWorkspaceTests(PathOnlyWorld):
 
         response = self.client.get(self.homework_url())
 
-        self.assertTemplateUsed(response, "homework/steps.html")
+        self.assertTemplateUsed(response, "homework/homework.html")
 
     def test_closed_cohort_step_url_lands_on_the_homework_page(self) -> None:
         self.cohort_2026.finished = True

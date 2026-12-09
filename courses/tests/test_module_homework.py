@@ -359,7 +359,7 @@ class ArchiveAnswerVisibilityTests(EmbeddedHomeworkTestCase):
         self.homework.state = HomeworkState.SCORED.value
         self.homework.save()
 
-        response = self.client.get(self.cohort_homework_page())
+        response = self.client.get(self.cohort_homework_page() + "?homework_view=classic")
 
         self.assertEqual(response.status_code, 200)
         self.assertNotContains(response, FREE_FORM_KEY)
@@ -409,7 +409,7 @@ class SectionSplitTests(EmbeddedHomeworkTestCase):
         self.homework.instructions_markdown = (
             "Intro words.\n\n"
             "### Question 1: Pick one\n\nPick the right option.\n\n"
-            "- Option alpha\n- Option beta\n\n"
+            "- Option alpha\n- Option beta\n- Option gamma\n\n"
             "### Question 2: Magic\n\nType it.\n"
         )
         self.homework.save()
@@ -420,4 +420,45 @@ class SectionSplitTests(EmbeddedHomeworkTestCase):
         self.assertEqual(content.count("Pick the right option."), 1)
         self.assertEqual(content.count("Intro words."), 1)
         # The authored prompt lists the options; the public view adds no second list.
-        self.assertEqual(content.count("Option gamma"), 0)
+        self.assertEqual(content.count("Option gamma"), 1)
+
+
+class CurrentCohortRedirectTests(EmbeddedHomeworkTestCase):
+    def test_every_current_cohort_homework_url_lands_on_the_module_page(self) -> None:
+        self.homework.state = HomeworkState.SCORED.value
+        self.homework.save()
+        step = reverse(
+            "cohort_homework_step",
+            args=[self.course.slug, self.cohort_2026.identifier, self.homework.slug, "review"],
+        )
+        for url in (self.cohort_homework_page(), step):
+            response = self.client.get(url)
+            self.assertRedirects(response, self.homework_page(), fetch_redirect_response=False)
+        classic = self.client.get(self.cohort_homework_page() + "?homework_view=classic")
+        self.assertEqual(classic.status_code, 200)
+
+    def test_a_finished_cohort_keeps_its_classic_page(self) -> None:
+        Cohort.objects.filter(pk=self.cohort_2026.pk).update(finished=True)
+
+        self.assertEqual(self.client.get(self.cohort_homework_page()).status_code, 200)
+
+    def test_signed_in_page_is_one_document_with_inline_answers(self) -> None:
+        self.homework.instructions_markdown = (
+            "Intro words.\n\n### Question 1: Pick one\n\nPick it.\n\n"
+            "### Question 2: Magic\n\nType it.\n\n## Submit\n\nSubmit here.\n"
+        )
+        self.homework.save()
+        Enrollment.objects.create(student=self.learner, course=self.cohort_2026)
+        self.client.force_login(self.learner)
+
+        content = self.client.get(self.homework_page()).content.decode()
+
+        self.assertEqual(content.count('class="prose prose-reading eh-doc"'), 1)
+        intro, rest = content.split("Question 1: Pick one", 1)
+        self.assertIn("Intro words.", intro)
+        first, second = rest.split("Question 2: Magic", 1)
+        self.assertIn(f'name="answer-{self.key(self.choice)}"', first)
+        self.assertIn(f'name="answer-{self.key(self.free_form)}"', second)
+        self.assertIn("Submit here.", second)
+        self.assertRegex(content, r"data-answered-count>0</span> of 2 answered")
+        self.assertNotIn("Step 1 of", content)

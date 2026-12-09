@@ -30,6 +30,7 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.http import Http404, HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
+from django.utils.html import escape
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
@@ -80,6 +81,9 @@ class QuestionRow:
     #: and its heading, which labels the question.
     prompt_html: str = ""
     prompt_label: str = ""
+    #: The authored section already lists every option, so the public view
+    #: draws no second list.
+    options_in_prompt: bool = False
 
 
 @dataclass
@@ -180,6 +184,9 @@ def embedded_homework(
     for row in found.rows:
         row.prompt_html = found.sections.prompts.get(row.question.key, "")
         row.prompt_label = found.sections.labels.get(row.question.key, "")
+        row.options_in_prompt = bool(row.prompt_html) and all(
+            escape(option.label) in row.prompt_html for option in row.question.options
+        )
     return found
 
 
@@ -302,6 +309,9 @@ def embedded_questions_context(found: EmbeddedHomework, rows=None) -> dict[str, 
         "embedded_mode": found.mode,
         "embedded_editable": found.editable,
         "embedded_draft": found.draft,
+        "embedded_answered": sum(
+            1 for row in (found.rows if rows is None else rows) if row.value or row.selected
+        ),
         "embedded_homework_url": module_homework_path(found.course, found.module),
         **_practice_context(found),
     }

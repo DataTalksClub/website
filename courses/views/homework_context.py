@@ -11,6 +11,7 @@ from core.ttl_cache import SharedTTLCache
 from courses.models.cohort import Cohort, Enrollment, User
 from courses.models.homework import (
     Answer,
+    AnswerTypes,
     Homework,
     HomeworkState,
     Question,
@@ -22,7 +23,7 @@ from courses.registration_wall import registration_wall_context
 from courses.services.enrollment import enroll_learner
 from courses.services.enrollment_flags import learning_in_public_disabled
 from courses.services.registration_campaigns import active_campaign_for_cohort
-from courses.views.homework_answers import process_question_options
+from courses.views.homework_answers import ANY_ANSWER_NOTE, process_question_options
 from courses.views.url_utils import cohort_url, get_cohort_or_404
 
 
@@ -252,7 +253,7 @@ def homework_detail_build_context_not_authenticated(
     # Correct answers are login-only on every homework page: a signed-out
     # visitor (and every cached public copy) sees the questions and their
     # options, never which option is right or the expected free-form answer.
-    question_answers = public_question_answers(questions)
+    question_answers = public_question_answers(questions, scored=homework.is_scored())
     accepting_submissions = homework.state == HomeworkState.OPEN.value
     context = {
         "course": course,
@@ -272,8 +273,14 @@ def homework_detail_build_context_not_authenticated(
     return context
 
 
-def public_question_answers(questions: list[Question]) -> list[tuple[Question, dict]]:
-    """Each question with its options and no answer key, for a signed-out page."""
+def public_question_answers(
+    questions: list[Question], *, scored: bool = False
+) -> list[tuple[Question, dict]]:
+    """Each question with its options and no answer key, for a signed-out page.
+
+    A scored free-form question that accepts any answer still says so: that
+    note is not an answer key.
+    """
 
     question_answers = []
     for question in questions:
@@ -286,6 +293,8 @@ def public_question_answers(questions: list[Question]) -> list[tuple[Question, d
             }
         else:
             processed = {"text": ""}
+            if scored and question.answer_type == AnswerTypes.ANY.value:
+                processed["expected_note"] = ANY_ANSWER_NOTE
         question_answers.append((question, processed))
     return question_answers
 

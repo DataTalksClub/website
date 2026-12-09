@@ -40,13 +40,20 @@
     return inputs.length ? inputs[0].value : "";
   }
 
-  function markAnswered(item, answer) {
-    var disc = item.querySelector("[data-answered]");
-    if (!disc) {
-      return;
-    }
+  function markAnswered(root, item, answer) {
     var answered = Array.isArray(answer) ? answer.length > 0 : answer.trim() !== "";
-    disc.setAttribute("data-answered", answered ? "true" : "false");
+    item.setAttribute("data-answered", answered ? "true" : "false");
+    var count = root.querySelector("[data-answered-count]");
+    if (count) {
+      count.textContent = String(root.querySelectorAll('.eh-q[data-answered="true"]').length);
+    }
+  }
+
+  function setItemStatus(item, text) {
+    var status = item.querySelector("[data-question-status]");
+    if (status) {
+      status.textContent = text;
+    }
   }
 
   function setup(root) {
@@ -65,7 +72,8 @@
         return;
       }
       var answer = answerOf(item);
-      markAnswered(item, answer);
+      markAnswered(root, item, answer);
+      setItemStatus(item, "Unsaved changes");
       queue = queue.then(function () {
         if (stopped) {
           return null;
@@ -81,7 +89,7 @@
         } else {
           body.append("answer", answer);
         }
-        setStatus(root, "Saving…");
+        setItemStatus(item, "Saving…");
         return fetch(url, {
           method: "POST",
           body: body,
@@ -100,16 +108,18 @@
               if (field) {
                 field.value = String(revision);
               }
-              setStatus(root, "All answers saved.");
+              setItemStatus(item, "Saved");
+              setStatus(root, "all answers saved");
             } else if (result.status === 409) {
               stopped = true;
-              setStatus(root, "Your answers changed in another tab. Reload the page to continue.");
+              setItemStatus(item, "Not saved");
+              setStatus(root, "your answers changed in another tab: reload the page to continue");
             } else {
-              setStatus(root, (result.data && result.data.error) || "Not saved. Try again.");
+              setItemStatus(item, (result.data && result.data.error) || "Not saved: try again");
             }
           })
           .catch(function () {
-            setStatus(root, "Not saved: check your connection. Your answer is still on this page.");
+            setItemStatus(item, "Not saved: check your connection");
           });
       });
     }

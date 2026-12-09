@@ -77,9 +77,9 @@ class LearnerHomeworkStateTests(HomeworkDetailViewTestBase):
         self.assertIsNone(learner_homework_state(AnonymousUser(), self.homework))
 
     def test_homework_page_states_the_learner_status(self):
-        stepper = self.client.get(self.homework_url())
-        self.assertTemplateUsed(stepper, "homework/steps.html")
-        self.assertContains(stepper, state_label("not_submitted", "Not submitted"))
+        page = self.client.get(self.homework_url())
+        self.assertTemplateNotUsed(page, "homework/steps.html")
+        self.assertContains(page, state_label("not_submitted", "Not submitted"))
 
         classic = self.client.get(f"{self.homework_url()}?homework_view=classic")
         self.assertContains(classic, state_label("not_submitted", "Not submitted"))
@@ -226,23 +226,6 @@ class RailHomeworkSubstepTests(RailHomeworkStateTests):
                 "homework_step": step,
             },
         )
-
-    def test_homework_page_rail_lists_the_steps_with_current_and_done(self):
-        self.client.force_login(self.user)
-        self.client.get(self.homework_step_url("intro"))
-        HomeworkDraft.objects.filter(user=self.user).update(
-            answers={f"q-{self.question.pk}": "my answer"}
-        )
-
-        response = self.client.get(self.homework_step_url("review"))
-
-        html = response.content.decode()
-        self.assertIn('<ol class="rail-substeps" aria-label="Homework steps"', html)
-        self.assertIn('class="rail-substep is-done" data-step="q-', html)
-        self.assertIn('Question 1<span class="sr-only">, answered</span>', html)
-        self.assertIn('class="rail-substep is-current" data-step="review"', html)
-        # The header carries the status; the rail row does not repeat it.
-        self.assertNotIn('class="rail-unit-status"', html)
 
     def test_lesson_rail_has_no_substeps(self):
         # Off the homework page the rail's homework is one row (title, status,

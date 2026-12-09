@@ -15,12 +15,14 @@
     </p>
   </div>
   {% if embedded_editable %}
-    <form method="post" action="{{ embedded_homework_url }}" class="cmp-form eh-section" data-embedded-homework data-draft-token="{{ embedded_draft.token }}" data-revision="{{ embedded_draft.revision }}">
+    <form method="post" action="{{ embedded_homework_url }}" class="cmp-form eh-form" data-embedded-homework data-draft-token="{{ embedded_draft.token }}" data-revision="{{ embedded_draft.revision }}">
       {% csrf_token %}
       <input type="hidden" name="draft_token" value="{{ embedded_draft.token }}">
       <input type="hidden" name="revision" value="{{ embedded_draft.revision }}">
       <input type="hidden" name="next" value="{{ request.path }}">
-      {% include "courses/_embedded_questions.html" %}
+      <div class="prose prose-reading eh-doc">
+        {% include "courses/_embedded_questions.html" %}
+      </div>
       <div class="eh-actions">
         <button class="cta cta-secondary interactive-lift" type="submit" name="intent" value="save">Save answers</button>
         <p class="mono-note" data-autosave-status aria-live="polite">
@@ -34,7 +36,9 @@
     </form>
     <script src="{% static 'embedded_homework.js' %}" defer></script>
   {% else %}
-    {% include "courses/_embedded_questions.html" %}
+    <div class="prose prose-reading eh-doc">
+      {% include "courses/_embedded_questions.html" %}
+    </div>
     {% if embedded_mode == "public" %}
       <p>
         <a class="band-link" href="{{ login_url }}?next={{ request.path|urlencode }}">Log in to answer these questions</a>
