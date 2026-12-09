@@ -171,6 +171,12 @@ def test_content_sync_refreshes_only_the_families_its_files_render() -> None:
     plan = plan_content({"dtc-faq": ["_questions/de-zoomcamp/general/001_q.md", "README.md"]})
     assert plan.paths == ["/faq/*"]
 
+    plan = plan_content({"dtc-docs": ["general/guidelines/promotion.md", "README.md"]})
+    assert plan.paths == ["/docs/*"]
+
+    plan = plan_content({"dtc-docs": ["index.md"]})
+    assert plan.paths == ["/docs/*"]
+
     plan = plan_content(
         {"dtc-content": ["articles/2025/25-04-28-x.md", "images/x.png", ".github/workflows/a.yml"]}
     )
@@ -182,6 +188,7 @@ def test_content_sync_refreshes_only_the_families_its_files_render() -> None:
     # Images only: the variant URL carries the digest and pages change their own file.
     assert plan_content({"dtc-content": ["images/new.png"]}).paths == []
     assert plan_content({"dtc-faq": []}).paths == []
+    assert plan_content({"dtc-docs": ["README.md"]}).paths == []
 
 
 def test_unknown_content_changes_fall_back_to_html_families_not_the_whole_edge() -> None:
@@ -277,7 +284,7 @@ def test_callers_pass_the_ranges_that_scope_the_refresh() -> None:
     assert "steps.settled.outputs.settled != 'false'" in invalidate["if"]
 
     sync = workflow("content-sync.yml")["jobs"]
-    for source in ("dtc_content", "dtc_main_site", "dtc_faq"):
+    for source in ("dtc_content", "dtc_main_site", "dtc_faq", "dtc_docs"):
         assert f"range_{source}" in sync["sync"]["outputs"]
         assert (
             f"needs.sync.outputs.range_{source}" in sync["edge-refresh"]["with"]["content_ranges"]

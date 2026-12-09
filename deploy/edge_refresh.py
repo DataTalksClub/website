@@ -60,6 +60,7 @@ BOOK_PATHS = ("/books*",)
 PODCAST_PATHS = ("/podcast*",)
 PEOPLE_PATHS = ("/people*",)
 ACADEMY_PATHS = ("/academy/*",)
+DOCS_PATHS = ("/docs/*",)
 FAQ_PATHS = ("/faq/*",)
 HTML_DOCUMENT_PATHS: tuple[str, ...] = (
     HOME_PATH,
@@ -68,7 +69,7 @@ HTML_DOCUMENT_PATHS: tuple[str, ...] = (
     *BLOG_PATHS,
     *BOOK_PATHS,
     "/courses*",
-    "/docs/*",
+    *DOCS_PATHS,
     "/events*",
     *FAQ_PATHS,
     *PEOPLE_PATHS,
@@ -307,6 +308,16 @@ _DTC_CONTENT_MAP: dict[str, tuple[str, ...]] = {
     "slack.yaml": ("/slack",),
     "images": (),
 }
+#: dtc-docs (DataTalksClub/docs): documentation pages and their assets render
+#: only under /docs/.
+_DTC_DOCS_MAP: dict[str, tuple[str, ...]] = {
+    "activities": DOCS_PATHS,
+    "assets": DOCS_PATHS,
+    "courses": DOCS_PATHS,
+    "general": DOCS_PATHS,
+    "index.md": DOCS_PATHS,
+    "touch": DOCS_PATHS,
+}
 #: dtc-faq (DataTalksClub/faq): questions and their name-addressed images
 #: (``/faq/images/<course>/<name>``) render only under /faq/.
 _DTC_FAQ_MAP: dict[str, tuple[str, ...]] = {
@@ -319,6 +330,7 @@ _DTC_FAQ_MAP: dict[str, tuple[str, ...]] = {
 #: rendered change there refreshes every HTML family.
 _CONTENT_MAPS: dict[str, dict[str, tuple[str, ...]]] = {
     "dtc-content": _DTC_CONTENT_MAP,
+    "dtc-docs": _DTC_DOCS_MAP,
     "dtc-faq": _DTC_FAQ_MAP,
     "dtc-main-site": {},
 }
@@ -328,10 +340,12 @@ def _content_file_paths(source: str, path: str) -> tuple[str, ...]:
     if path in _CONTENT_IGNORED_FILES or path.startswith(_CONTENT_IGNORED_PREFIXES):
         return ()
     parts = PurePosixPath(path).parts
+    mapping = _CONTENT_MAPS.get(source, {})
+    if parts[0] in mapping:
+        return mapping[parts[0]]
     if len(parts) == 1 and path.endswith(".md"):
         return ()  # README.md, AGENTS.md, CONTRIBUTING.md
-    mapping = _CONTENT_MAPS.get(source, {})
-    return mapping.get(parts[0], HTML_DOCUMENT_PATHS)
+    return HTML_DOCUMENT_PATHS
 
 
 def plan_content(changes: Mapping[str, Sequence[str] | None]) -> RefreshPlan:
@@ -418,6 +432,7 @@ def github_changed_files(repository: str, base: str, head: str) -> list[str] | N
 #: Content source -> GitHub repository (content-sync.yml matrix).
 CONTENT_REPOSITORIES = {
     "dtc-content": "DataTalksClub/content",
+    "dtc-docs": "DataTalksClub/docs",
     "dtc-faq": "DataTalksClub/faq",
     "dtc-main-site": "DataTalksClub/datatalksclub.github.io",
 }

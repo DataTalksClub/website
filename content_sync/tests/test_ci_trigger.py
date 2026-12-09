@@ -124,10 +124,27 @@ class CITriggerTests(TestCase):
                 self.assertEqual(self.get(bearer).status_code, 401)
 
     def test_refuses_undeclared_source(self):
-        response = self.get(token(), source="dtc-docs")
+        response = self.get(token(), source="dtc-podwiki")
 
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.json(), {"error": "source_not_allowed"})
+
+    def test_get_reports_dtc_docs_sync_state(self):
+        ContentSource.objects.update_or_create(
+            slug="dtc-docs",
+            defaults={
+                "repo_name": "DataTalksClub/docs",
+                "webhook_secret": "synthetic",
+                "is_enabled": True,
+                "last_synced_commit": "b" * 40,
+                "last_sync_status": SyncStatus.SUCCESS,
+            },
+        )
+        response = self.get(token(), source="dtc-docs")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["source"], "dtc-docs")
+        self.assertEqual(response.json()["last_synced_commit"], "b" * 40)
 
     def test_post_starts_the_sync_and_answers_at_once(self):
         with patch.object(ci_trigger, "start_sync") as start:
@@ -452,6 +469,10 @@ class WorkflowContractTests(TestCase):
 
         self.assertEqual(set(triggers), set(CONFIG["events"]))
         self.assertEqual(workflow["permissions"], {"contents": "read", "id-token": "write"})
+        matrix_sources = {
+            entry["source"] for entry in workflow["jobs"]["sync"]["strategy"]["matrix"]["include"]
+        }
+        self.assertEqual(matrix_sources, set(CONFIG["sources"]))
         text = path.read_text(encoding="utf-8")
         self.assertIn(CONFIG["audience"], text)
         self.assertNotIn("secrets.", text)
