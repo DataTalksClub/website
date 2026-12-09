@@ -539,6 +539,8 @@ module = [
     "courses.services.cmp_genmedia_decision_import",
     "courses.tests.test_cmp_genmedia_decision_import",
     "scripts.prod.import_cmp_genmedia_decisions",
+    # Intake 5e92fca7: course event series backfill.
+    "courses.management.commands.backfill_course_event_series",
     # Transactional mail health, homework answer batching, Tailwind & illustration builders.
     "accounts.tests.test_transactional_mail_health",
     "courses.tests.test_homework_answer_batching",

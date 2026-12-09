@@ -246,7 +246,8 @@ HISTORICAL_WORKFLOW_SHA256 = "d6730d36c41866adcfd933ef733132e26ea67d292ddd0334ca
 # Embedded homework enrolls its three modules in strict mypy (configuration only).
 # Course-family sponsors (courses.CourseSponsor, dtc courses sponsors) join
 # strict mypy (configuration only, no dependency change).
-STUDIO_COURSES_PYPROJECT_SHA256 = "f5cc5b97804deebd50e713ed481c0c13a57b36695268c130ff06614cbc893f50"
+# Intake 5e92fca7: the course event series backfill joins strict mypy (configuration only).
+STUDIO_COURSES_PYPROJECT_SHA256 = "21fd1fdb3014da85baa7a59a9576d334c20b90f71bd3a1e176ed65c057e12070"
 # Issue #456's cb v0.5.28 pin bump moved the lock one advisory step
 # (urllib3 2.7.0 -> 2.8.0). Issue #462's v0.5.29 pin bump changes only the
 # community-base entry (tag and commit 22d5fcd0); the reviewed remediation
@@ -272,8 +273,10 @@ STUDIO_COURSES_PYPROJECT_SHA256 = "f5cc5b97804deebd50e713ed481c0c13a57b36695268c
 # to the lock; nothing else in it moves.
 # Intake beb93767 adds resvg-py 0.3.2 (in-app social cards, no transitive
 # dependency) to the lock; nothing else in it moves.
+# Intake 5e92fca7: the community-base v0.5.45 -> v0.5.46 pin moves only the
+# community-base entry (tag and commit 7e9c0a62); nothing else in it moves.
 SECURITY_REMEDIATED_UV_LOCK_SHA256 = (
-    "25531fa6d32c2705a92865be9578142d6397cb44b1c960489a2777b209f3e66a"
+    "952ef1a4ac58877dc1e2333cdac22b8e18771724db5a43e26edd771efe1b72d7"
 )
 SECRET_PREFIX = (
     f"arn:aws:secretsmanager:{SELECTED_TARGET.aws_region}:{SELECTED_TARGET.aws_account_id}"

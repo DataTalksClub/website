@@ -229,6 +229,8 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "course_management/mail_payloads.py",
     "course_management/public_urls.py",
     "courses/management/commands/import_mail_category_optouts.py",
+    # Intake 5e92fca7: course event series backfill (shared community-base series sync).
+    "courses/management/commands/backfill_course_event_series.py",
     "courses/package_notifications.py",
     "courses/tests/test_package_notifications.py",
     "accounts/tests/test_username_allocation.py",
