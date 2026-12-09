@@ -104,6 +104,103 @@ reports `unchanged`. **Rollback**: correct the row in a new dated staging
 file and re-import (an upsert), or delete the row; a submission with no row
 simply renders without a summary.
 
+## 0b. Card titles, summaries and the showcase (2026-12-09)
+
+Every enrichment row carries a human **title** (`title`, `title_source`:
+`model` / `readme` / `repo`), the one-line `card_summary`, `is_coursework`
+and `showcase_ok`. The rules live in one place,
+`courses/services/project_titles.py`, and every writer and reader uses it:
+
+- **Title**: 2-7 words, at most 60 characters, Title Case; never the course
+  or assignment (zoomcamp, capstone, midterm, homework, "project 1"), never
+  `tree`/`main`/`blob`, no underscores, no owner handle, not generic
+  ("Machine Learning"). `clean_title` normalises a candidate (strips
+  markdown, a course suffix, a subtitle) and returns it only when it passes.
+- **Summary**: one line, at most 120 characters; no certificate / pass /
+  fail / score / points / grade / review / submission / coursework / homework
+  words (fixed subject-matter phrases such as "credit scoring" and "movie
+  reviews" are allowed), no names, handles or emails. The model's
+  `public_summary` also refuses a stored line that fails these rules, so an
+  old assessment-language summary never renders.
+- **Display**: `ProjectRepoEnrichment.display_title` = stored title, else the
+  humanised repository name (`ml-zoomcamp-churnPrediction-2025` → "Churn
+  Prediction"), else the `owner/name` slug. Cards and the all-projects table
+  link the title and show `owner/name` small and muted beneath it — the label
+  always comes from the URL's `owner/name`, never a `/tree/<branch>/…` path.
+- **Coursework** rows show no summary and never reach the showcase.
+- **`showcase_ok`** (set by the importer, never by hand): live, confidence
+  `high`, not coursework, a validated title and summary. The course page's
+  "See what people have built" picks from passed submissions whose repository
+  is `showcase_ok`, one card per learner and per repository, newest cohort
+  first, then a deterministic weekly rotation (seeded by family + ISO week)
+  over the newest 24; fewer eligible projects show fewer cards.
+
+Where titles come from, in order:
+
+1. **README titles already in the database.** The structured release
+   (`structured.title.value`, 3,903 rows on prod) was imported in 2026-10 but
+   never displayed. `--derive-readme-titles` cleans them into `title`
+   (`title_source=readme`) when they pass the rules (about 3,200 do):
+
+   ```bash
+   deploy/oneoff.sh run --name project-titles-readme-<date>-dry \
+     -- python scripts/prod/import_project_repo_enrichment.py \
+        --deployment-target website-production --allow-production-write website-production \
+        --derive-readme-titles --dry-run
+   # then without --dry-run
+   ```
+
+2. **Model / writer titles for the rest.** `scripts/build_project_repo_enrichment.py
+   --refresh title,card_summary,is_coursework` selects existing live rows
+   with no passing title (counting a passing README title), a blank or
+   failing summary, or blank/low/baseline confidence, reuses the cached
+   README snapshots, asks the model for only those three fields (validated,
+   corrected up to three times, cached per repository and prompt sha256 so a
+   rerun costs nothing), and writes an importer *titles file*. The new-row
+   path asks for `title` and `is_coursework` too, and both paths now send the
+   repository's top-level file list. `ProjectSubmission.description` is never
+   an input or an output.
+
+   Without a model, `--emit-batches DIR` writes the same selection as
+   README batches (`batch-NNN.jsonl`: repo, effective URL, description,
+   topics, top-level files, a 4k README excerpt, the existing text) for
+   writer agents; their output is the same titles file.
+   `--repos-from <export.jsonl>` replaces the database as the row source (a
+   read-only export of the prod rows).
+
+**Titles file** (`--titles-source`, repeatable), one object per repository:
+
+```json
+{"repo": "owner/name", "title": "Seoul Bike Rental Demand Forecast",
+ "card_summary": "Forecasts hourly bike rentals in Seoul from weather data with XGBoost",
+ "is_coursework": false, "title_source": "model", "confidence": "high"}
+```
+
+The importer validates every record with the rules above: a failing title or
+summary is dropped (listed under `partial`), a record with nothing valid is
+`rejected`, a repository with no row is `rejected` as `no_enrichment_row`;
+`is_coursework: true` clears the summary. It then recomputes `showcase_ok`
+for every row. A release import (`--enrichment-source`) never replaces a
+`model` title with a README one.
+
+```bash
+# local check first
+uv run --frozen python scripts/prod/import_project_repo_enrichment.py \
+    --database .tmp/<copy>.sqlite3 --titles-source out-001.jsonl ... --dry-run
+# production, dry run first
+deploy/oneoff.sh run --name project-titles-<date>-dry \
+  --input <dir>/titles-<date>.jsonl \
+  -- python scripts/prod/import_project_repo_enrichment.py \
+     --deployment-target website-production --allow-production-write website-production \
+     --titles-source /oneoff/input/titles-<date>.jsonl --derive-readme-titles --dry-run
+deploy/oneoff.sh logs project-titles-<date>-dry
+```
+
+**QA before the production import**: read 50 random output rows against
+their READMEs and record accurate / minor / wrong; more than 10% wrong stops
+the import. Run the forbidden-term scan (`summary_problems` /
+`title_problems` over every record; zero hits).
+
 ## 1. What exists
 
 | Layer | Where | Shape |
@@ -111,7 +208,7 @@ simply renders without a summary.
 | Enrichment (prose) | `~/prod/dtc-data/content-staging/project_gallery_repo_enrichment.jsonl` | one row per distinct submitted repository (5,224 as of 2026-09-20: legacy-2021-2023 1,279 + prod-2024-2026 3,945): `repo`, `url`, `effective_url`, `era`, `availability`, `courses`, `years`, `assignments`, `n_submissions`, score facts (upstream only), `what_it_is`, `interesting`, `why_check`, `improvements`, `topics`, `confidence` |
 | Structured content | `~/prod/dtc-data/content-staging/project_gallery_structured.jsonl` | `course-structured-v1` records from the same README snapshots (4,976 as of 2026-09-21: prod-era 2024-2026 3,775 + legacy 2021-2023 1,201), one per repo that has one: `repo`, `course`, `schema`, `confidence`, then omit-if-unevidenced `title`/`summary`/`provider`/`deployment_style`/`technologies`/`course_fields` |
 | Database | `courses.models.ProjectRepoEnrichment` | keyed on lowercased `owner/name`; carries the gallery-facing fields plus the structured record stored whole as JSON |
-| Read path | the gallery template (`/courses/projects`, `/courses/<course>/projects`, `/courses/<course>/<cohort>/projects`) and the course page's "See what people have built" cards | the gallery renders the card summary + up to 4 topics + first 4 `course_fields` entries, the course page cards the card summary alone (`ProjectRepoEnrichment.public_summary`), both only when the repo is live and `confidence` is not `low`/`baseline`. A gone repository is listed after every available one. Field keys render dynamically — **a new course family needs no code change** |
+| Read path | the gallery template (`/courses/projects`, `/courses/<course>/projects`, `/courses/<course>/<cohort>/projects`) and the course page's "See what people have built" cards | both link `display_title` with `owner/name` beneath; the gallery renders the card summary + up to 5 topics + first 4 `course_fields` entries, the course page cards the summary + 3 topics (`ProjectRepoEnrichment.public_summary`: live, not coursework, `confidence` not `low`/`baseline`, and the line passes the summary rules). The showcase reads `showcase_ok` (§0b). A gone repository is listed after every available one. Field keys render dynamically — **a new course family needs no code change** |
 
 The two staged files are **one reviewed release**: they are cross-checked at
 import (a structured record without an enrichment row refuses with
