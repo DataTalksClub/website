@@ -134,6 +134,12 @@ def _record(event: Event, *, registration_count: int = 0) -> dict[str, Any]:
         # URL itself never enters this record -- the event page hands it only
         # to a viewer holding a confirmed seat.
         "online_on_zoom": event.platform == "zoom" and bool(event.zoom_join_url),
+        # The public place the event happens: a stream URL or a venue.  Empty
+        # here means none was named; the page then shows the site's default
+        # stream URL (``events.stream_location``), read per render so a
+        # settings change never waits on this cached record.
+        "platform": event.platform,
+        "location": event.location,
         "has_uploaded_banner": has_uploaded_banner,
         "banner_object_key": banner_object_key,
         "collect_company": bool(config is not None and config.collect_company),

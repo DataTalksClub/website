@@ -78,6 +78,7 @@ from .pictures import (
 )
 from .publication import EventNotPublishable, completeness_gaps, require_publishable
 from .sponsors import UnknownEventSponsor, set_event_sponsors, sponsor_entries
+from .stream_location import effective_location
 
 DEFAULT_REMINDER_INTERVALS: tuple[str, ...] = ("24h", "20m")
 ALLOWED_BANNER_TYPES: dict[str, str] = ALLOWED_PICTURE_TYPES
@@ -792,7 +793,8 @@ def _create_event(
     platform = str(data.get("platform") or "custom").strip()
     tz_name = str(data.get("timezone") or "Europe/Berlin").strip()
     description = str(data.get("description") or "")
-    location = str(data.get("location") or "").strip()
+    # No location named: the event streams at the site's default stream URL.
+    location = effective_location(str(data.get("location") or ""), platform=platform)
     zoom_join_url = str(data.get("zoom_join_url") or "").strip()
     recording_url = str(data.get("recording_url") or "").strip()
     slug = (

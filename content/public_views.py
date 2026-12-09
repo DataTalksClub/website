@@ -9,7 +9,7 @@ from datetime import UTC, timedelta
 from functools import wraps
 from io import BytesIO
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from xml.sax.saxutils import escape as xml_escape
 
 from django.conf import settings
@@ -74,6 +74,7 @@ from events.queries import (
     speaker_titles_by_id,
     speaker_titles_by_short,
 )
+from events.stream_location import effective_location
 
 from . import catalogue, legacy_redirects, media_variants, wiki_content, wiki_reader
 from . import wiki_hub as wiki_hub_content
@@ -788,6 +789,27 @@ def _event_page_record(identity) -> tuple[dict, str]:
     return event, event_state
 
 
+_YOUTUBE_HOSTS = frozenset({"youtube.com", "youtu.be", "m.youtube.com"})
+
+
+def _event_location(event: dict[str, Any]) -> dict[str, Any] | None:
+    """Where the event page says the event happens, or ``None`` for nowhere to say.
+
+    A URL (the default stream URL included) is a link, labelled by its host and
+    path; anything else is a venue, shown as text.
+    """
+
+    place = effective_location(event.get("location"), platform=event.get("platform"))
+    if not place:
+        return None
+    parts = urlsplit(place)
+    if parts.scheme not in {"http", "https"} or not parts.netloc:
+        return {"url": "", "label": place, "youtube": False}
+    host = parts.netloc.casefold().removeprefix("www.")
+    label = f"{host}{parts.path}".rstrip("/")
+    return {"url": place, "label": label, "youtube": host in _YOUTUBE_HOSTS}
+
+
 @_public_event_route
 def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse:
     try:
@@ -852,6 +874,20 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
         ]
     if event["ends_at"]:
         entity["endDate"] = event["ends_at"]
+    place = _event_location(event)
+    if place is not None and place["url"]:
+        entity["location"] = {"@type": "VirtualLocation", "url": place["url"]}
+    # The page names the place while the event is ahead.  A Zoom event keeps
+    # its own row (the join link stays behind a confirmed seat), and a place
+    # already listed among the event's links is not repeated.
+    event_location = (
+        place
+        if place is not None
+        and event_state == "upcoming"
+        and not event.get("online_on_zoom")
+        and not (place["url"] and any(link["url"] == place["url"] for link in event["links"]))
+        else None
+    )
     # The page's Q&A link: the website's own room -- the cohort's shared one
     # when the event belongs to a cohort that has one, else the event's own
     # (``events.cohorts.public_qna_link``).  Never an external Q&A service.
@@ -892,6 +928,7 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
             # speaker has one; otherwise the side column's list is the credit.
             "speaker_bios": any(speaker.get("bio_blocks") for speaker in event["speakers"]),
             "event_state": event_state,
+            "event_location": event_location,
             "episode": episode,
             **card,
             "event_registration_count_url": event_registration_count_url,
