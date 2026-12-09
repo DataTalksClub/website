@@ -63,6 +63,41 @@ jobs:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: printf '%s\n' "$GHCR_TOKEN" | docker login "$REGISTRY" -u "$GITHUB_ACTOR" --password-stdin
 
+      # A page cached at the edge (24 h) or in the page cache names the hashed
+      # assets of the release that rendered it. Carry the earlier releases'
+      # hashed files into this image (core/static_archive.py) so such a page
+      # keeps its stylesheet after the deploy. Sources: the last main build on
+      # this runner and the release live in production. Never fails the deploy:
+      # with no source the image simply carries nothing.
+      - name: Carry earlier releases' hashed static files
+        env:
+          IMAGE_REF: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+        run: |
+          set -uo pipefail
+          sources_dir="$RUNNER_TEMP/static-archive-sources"
+          mkdir -p "$sources_dir"
+          find "$sources_dir" -mindepth 1 -delete
+          refs=("${IMAGE_REF}:buildcache-main")
+          prod_version="$(curl -fsS --max-time 10 https://datatalks.club/health/ready | jq -r '.version // empty' 2>/dev/null || true)"
+          if [[ "$prod_version" =~ ^[0-9]{8}-[0-9]{6}-[0-9a-f]{7}$ ]]; then
+            refs+=("${IMAGE_REF}:${prod_version}")
+          fi
+          sources=()
+          for index in "${!refs[@]}"; do
+            ref="${refs[$index]}"
+            if ! docker image inspect "$ref" > /dev/null 2>&1 && ! docker pull --quiet "$ref" > /dev/null 2>&1; then
+              echo "::warning::static archive source ${ref} is unavailable"
+              continue
+            fi
+            container="$(docker create "$ref")" || continue
+            if docker cp "${container}:/app/staticfiles" "${sources_dir}/${index}" > /dev/null; then
+              sources+=("${sources_dir}/${index}")
+            fi
+            docker rm "$container" > /dev/null || true
+          done
+          python3 -m core.static_archive collect --dest core/carried_static "${sources[@]}" \
+            || echo "::warning::static archive collection failed; this image carries no earlier static files"
+
       - name: Build once with local layer cache and push immutable GHCR digest
         id: build-push
         env:
