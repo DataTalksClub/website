@@ -38,6 +38,16 @@ def user_date_short(value, user):
 
 
 @register.filter
+def user_deadline(value, user):
+    """Render a deadline in the schedule voice the rest of the site uses.
+
+    "Mon 8 Nov 2021, 00:59": the cohort page's compact assignment rows put it
+    on a quiet line under the title, in the viewer's timezone.
+    """
+    return format_user_datetime(value, user, fmt="%a %-d %b %Y, %H:%M")
+
+
+@register.filter
 def is_question_answered(answer):
     """Whether a rendered ``question_answers`` entry already carries an answer.
 

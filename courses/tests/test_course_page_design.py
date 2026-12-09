@@ -10,7 +10,7 @@ contract; its colours, pills, mono labels and panels are.
 
 import re
 from pathlib import Path
-from datetime import date
+from datetime import UTC, date
 
 from django.contrib.auth import get_user_model
 from django.urls import reverse
@@ -125,12 +125,12 @@ class CoursePageRenderTests(CourseDetailViewTestBase):
             with self.subTest(token=leak):
                 self.assertNotIn(leak, body)
 
-    def test_homework_and_projects_are_two_tables_of_open_rows(self):
-        """The arrangement the page carried before the port, restored.
+    def test_homework_and_projects_are_two_lists_of_open_rows(self):
+        """Homework and projects are separate sections, each a dashed row list.
 
-        Homework and projects are separate sections again, each a dashed row
-        list with a caption row, and every deadline and state is on the page at
-        once instead of behind a disclosure.
+        Every deadline and state is on the page at once instead of behind a
+        disclosure, and the rows are compact: no caption row naming a separate
+        Deadline column (owner feedback 2026-12-09).
         """
 
         response = self.client.get(self.course_url())
@@ -142,13 +142,13 @@ class CoursePageRenderTests(CourseDetailViewTestBase):
         self.assertContains(response, 'id="homework-heading"')
         self.assertContains(response, 'id="projects-heading"')
         self.assertEqual(
-            len(re.findall(r'class="row-list course-rows\s+course-rows--guest\s*"', page)),
+            len(re.findall(r'<ul class="row-list course-rows" role="list"', page)),
             2,
         )
-        self.assertContains(response, 'class="list-row course-rows-head"', count=2)
+        self.assertNotIn("course-rows-head", page)
         self.assertContains(
             response,
-            'class="list-row"',
+            '<li class="list-row">',
             count=homework_count + project_count,
         )
         # Guests do not see personal status pills or "Not submitted" / "Already scored".
@@ -170,21 +170,26 @@ class CoursePageRenderTests(CourseDetailViewTestBase):
         # The open row keeps its countdown, as on the old platform.
         self.assertIn(f'data-deadline="{self.homework2.due_date.isoformat()}"', body)
 
-    def test_assignment_table_columns_have_fixed_widths(self):
-        """Every row of the Homework and Projects tables is its own grid.
+    def test_assignment_rows_are_a_title_column_and_a_status_pill(self):
+        """A row is two columns at every width: title over deadline, then the pill.
 
-        A content-sized (``auto``) column is sized per row, so a long status
-        pill in one row pushed its deadline sideways against the next row's
-        (owner audit 2026-12-06).  The deadline and status columns are fixed.
+        Three columns (title, deadline, status) spread across the 56rem column
+        left wide gaps between them (owner feedback 2026-12-09); the row is
+        now the title with its deadline under it and the pill at the right
+        edge, a 360px phone included.
         """
 
         body = self.client.get(self.course_url()).content.decode()
         columns = re.search(r"\.course-rows\s*\{\s*--row-cols:\s*([^;]+);", body)
         self.assertIsNotNone(columns)
         assert columns is not None
-        tracks = columns.group(1).split()
-        self.assertNotIn("auto", tracks)
-        self.assertEqual(tracks[-2:], ["14rem", "10rem"])
+        self.assertEqual(columns.group(1).split(), ["minmax(0,", "1fr)", "auto"])
+        # Applied outside the 48rem media query, so phones keep the two columns.
+        self.assertRegex(
+            body,
+            r"\.course-rows \.list-row,\s*\.course-rows\.list-row\s*\{[^}]*"
+            r"grid-template-columns:\s*var\(--row-cols\);",
+        )
 
     def test_header_has_one_primary_action_and_cohort_tabs(self):
         self.import_materials()
@@ -207,7 +212,7 @@ class CoursePageRenderTests(CourseDetailViewTestBase):
         self.assertContains(response, 'class="filter-pill interactive-lift"', count=4)
         self.assertNotContains(response, 'cohort-tab"')
 
-    def test_a_course_row_carries_its_deadline_beside_its_title(self):
+    def test_a_course_row_carries_its_deadline_under_its_title(self):
         homework = self.homeworks[-1]
 
         # Signed-in learners see deadline + personal status pill; guests see
@@ -217,15 +222,68 @@ class CoursePageRenderTests(CourseDetailViewTestBase):
         body = response.content.decode()
 
         row = re.search(
-            rf'<div class="list-row">(?:(?!</div>\s*</div>).)*?{re.escape(homework.title)}.*?'
-            r'<div class="course-row-state">.*?</div>',
+            rf'<li class="list-row">(?:(?!</li>).)*?{re.escape(homework.title)}.*?</li>',
             body,
             re.DOTALL,
         )
         self.assertIsNotNone(row)
-        self.assertIn('class="course-row-when"', row.group(0))
-        self.assertIn('class="time-left"', row.group(0))
-        self.assertIn('class="status-pill', row.group(0))
+        assert row is not None
+        title_cell, _, state_cell = row.group(0).partition('<div class="course-row-state">')
+        # The deadline and its countdown sit in the title's cell, under it.
+        self.assertIn('class="course-row-when"', title_cell)
+        self.assertIn('class="time-left"', title_cell)
+        self.assertIn('<span class="sr-only">Deadline:</span>', title_cell)
+        self.assertIn('class="status-pill', state_cell)
+
+    def test_compact_rows_write_the_deadline_in_the_schedule_voice(self):
+        """The deadline reads "Mon 8 Nov 2021, 00:59", as the site's schedules do."""
+
+        response = self.client.get(self.course_url())
+        body = response.content.decode()
+        homework = self.homeworks[-1]
+        deadline = homework.due_date.astimezone(UTC).strftime("%a %-d %b %Y, %H:%M")
+
+        when = re.search(
+            rf"{re.escape(homework.title)}</a>\s*<p class=\"course-row-when\">(.*?)</p>",
+            body,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(when)
+        assert when is not None
+        self.assertIn(deadline, when.group(1))
+        self.assertNotIn("(", when.group(1))
+
+    def test_other_editions_are_one_row_of_year_pills_marking_this_one(self):
+        """Editions read as year pills, not full-width rows repeating the title."""
+
+        self.course.visible = True
+        self.course.year = 2021
+        self.course.save(update_fields=["visible", "year"])
+        newer = Cohort.objects.create(
+            course=self.course.course,
+            title="Test Course 2026",
+            slug="test-course-2026",
+            identifier="edition-2026",
+            year=2026,
+            visible=True,
+        )
+
+        body = self.client.get(self.course_url()).content.decode()
+        start = body.index('id="other-editions-heading"')
+        editions = body[start : body.index("</section>", start)]
+
+        self.assertIn('<ul class="filter-pills course-editions" role="list"', editions)
+        pills = re.findall(
+            r'<a\s+class="filter-pill interactive-lift"(.*?)>(.*?)</a>', editions, re.DOTALL
+        )
+        self.assertEqual([label for _, label in pills], [newer.identifier, self.course.identifier])
+        current = [attrs for attrs, label in pills if label == self.course.identifier][0]
+        self.assertIn('aria-current="page"', current)
+        newer_attrs = [attrs for attrs, label in pills if label == newer.identifier][0]
+        self.assertNotIn("aria-current", newer_attrs)
+        # The family title is not repeated as visible row text beside each year.
+        self.assertNotIn(">Test Course 2026<", editions)
+        self.assertNotIn("list-row", editions)
 
     def test_every_band_holds_the_shared_reading_column(self):
         """The course page holds the column the rest of the site holds."""
