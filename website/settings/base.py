@@ -691,6 +691,10 @@ COMMUNITY_BASE: dict[str, Any] = {
     "RELAY_BASE_URL": os.getenv("RELAY_BASE_URL", ""),
     "RELAY_API_KEY": os.getenv("RELAY_API_KEY", ""),
     "RELAY_WEBHOOK_SECRET": os.getenv("RELAY_WEBHOOK_SECRET", ""),
+    # Scope of every service-announcement batch request; both are required at
+    # submission time (an unset one fails the job closed before any request).
+    "RELAY_AUDIENCE": os.getenv("RELAY_AUDIENCE", ""),
+    "RELAY_CLIENT": os.getenv("RELAY_CLIENT", ""),
     # Bound on one GitHub source tarball, applied twice by the engine: to the
     # compressed bytes streamed to disk and to the summed size of the regular
     # files extracted from it. The package default (100 MB) is below the two
