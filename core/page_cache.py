@@ -310,6 +310,14 @@ _FAMILY_BY_APP: dict[str, str] = {
 #: listed view cold and fails if it reads a table of a family it does not list.
 VIEW_FAMILIES: dict[str, tuple[str, ...]] = {
     "content.public_views.podcast_transcript": (),
+    # Intake a76a3764: unlisted, these were orphaned by every course project
+    # or curriculum write, so anonymous books/people/wiki pages rarely hit.
+    # Person and wiki pages credit event speakers (catalogue.people,
+    # wiki_person_links), whose records carry their course.
+    "content.public_views.book_detail": (),
+    "content.public_views.wiki_hub": (),
+    "content.public_views.person_detail": (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY),
+    "content.public_views.wiki_detail": (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY),
     "content.public_views.events": (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY),
     "content.public_views.events_past": (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY),
     "content.public_views.event_detail": (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY),

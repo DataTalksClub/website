@@ -988,6 +988,25 @@ class ContentFamilyInvalidationTests(TestCase):
         # The course list reads every family, so it still re-renders.
         self.assertFalse(self._is_hit("/courses"))
 
+    def test_books_people_and_wiki_pages_survive_writes_of_families_they_do_not_read(
+        self,
+    ) -> None:
+        # Intake a76a3764: unlisted, they were orphaned by every course
+        # project or curriculum write and an anonymous visit rarely hit.
+        key_pages = dict(_key_pages())
+        book, person, wiki = key_pages["book"], key_pages["person"], key_pages["wiki_page"]
+        self._store(book, person, wiki, "/wiki")
+        for label in ("courses.project", "courses.sharedcurriculum"):
+            self._commit_write(label)
+        for path in (book, person, wiki, "/wiki"):
+            self.assertTrue(self._is_hit(path), path)
+        # Person and wiki pages credit event speakers, so an event edit re-renders them.
+        self._commit_write("events.event")
+        self.assertTrue(self._is_hit(book))
+        self.assertTrue(self._is_hit("/wiki"))
+        self.assertFalse(self._is_hit(person))
+        self.assertFalse(self._is_hit(wiki))
+
     def test_cohort_write_invalidates_event_pages_that_show_cohort_chips(self) -> None:
         self._store(self.transcript_path, self.event_path)
         self._commit_write("courses.cohort")
@@ -1061,11 +1080,16 @@ class ContentFamilyInvalidationTests(TestCase):
             family = _write_family(model)
             if family is not None and _write_kind(model) != "private":
                 family_by_table[model._meta.db_table] = family
+        key_pages = dict(_key_pages())
         pages = {
             "content.public_views.podcast_transcript": self.transcript_path,
             "content.public_views.event_detail": self.event_path,
             "content.public_views.events": "/events",
             "content.public_views.events_past": "/events/past",
+            "content.public_views.book_detail": key_pages["book"],
+            "content.public_views.person_detail": key_pages["person"],
+            "content.public_views.wiki_detail": key_pages["wiki_page"],
+            "content.public_views.wiki_hub": "/wiki",
         }
         for view_path, path in pages.items():
             with self.subTest(view=view_path):
