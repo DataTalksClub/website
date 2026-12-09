@@ -641,6 +641,38 @@ class CurriculumImportServiceTests(TestCase):
             Question.objects.filter(homework=homework, source_question_id="reflection").exists()
         )
 
+    def test_a_scored_homework_gets_no_new_questions_from_the_repository(self):
+        """A question added after scoring could never be answered (intake 920284be).
+
+        LLM Zoomcamp 2026 homework-01..05 were scored with six questions each; a later
+        repository pull appended two source questions with an undeployed answer key, and
+        the public stats page answered 500 for them.
+        """
+
+        _result, _course, cohort, _project = self.import_fixture_with_project()
+        homework = Homework.objects.get(course=cohort, slug="hw1")
+        Question.objects.get(homework=homework, source_question_id="reflection").delete()
+        Homework.objects.filter(pk=homework.pk).update(state=HomeworkState.SCORED.value)
+
+        with self.assertLogs("courses.services.curriculum_import", "WARNING") as logs:
+            import_course_repository_curriculum(
+                import_command(fixture_source(commit_sha=SECOND_COMMIT), commit_sha=SECOND_COMMIT)
+            )
+
+        self.assertFalse(
+            Question.objects.filter(homework=homework, source_question_id="reflection").exists()
+        )
+        self.assertTrue(
+            Question.objects.filter(
+                homework=homework, source_question_id="lesson-page-count"
+            ).exists()
+        )
+        skipped = [
+            r for r in logs.records if r.getMessage() == "curriculum_question_addition_skipped"
+        ]
+        self.assertEqual([r.source_question_id for r in skipped], ["reflection"])
+        self.assertEqual(skipped[0].homework_id, homework.pk)
+
     def test_an_empty_option_list_matches_no_options_on_a_submitted_homework(self):
         """CMP writes "no options" as an empty string; the repository writes NULL."""
 

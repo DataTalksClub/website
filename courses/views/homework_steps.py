@@ -24,6 +24,7 @@ from django.urls import reverse
 from django.utils.safestring import mark_safe
 
 from courses.homework_answer_checks import is_answer_correct
+from courses.homework_answer_resolution import report_unavailable_answer
 from courses.models.cohort import Enrollment
 from courses.models.homework import (
     Answer,
@@ -210,8 +211,12 @@ def question_result(question, answer):
             correct_answer = ""
         else:
             correct_answer = (question.resolved_correct_answer() or "").strip()
-    except (HomeworkAnswerCryptoError, ValueError):
-        # An unavailable or malformed key never leaks an error to a learner.
+    except HomeworkAnswerCryptoError as error:
+        # An unavailable key never leaks an error to a learner, but operators hear of it.
+        report_unavailable_answer(question, error)
+        correct_answer = ""
+    except ValueError:
+        # A malformed stored index never leaks an error to a learner.
         correct_answer = ""
     return QuestionResult(correct=correct, correct_answer=correct_answer)
 

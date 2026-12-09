@@ -1,7 +1,9 @@
 from collections import Counter
 from dataclasses import dataclass
 
+from community_base.coursework.answer_crypto import HomeworkAnswerCryptoError
 
+from courses.homework_answer_resolution import report_unavailable_answer
 from courses.models.homework import (
     Answer,
     Homework,
@@ -32,17 +34,14 @@ class QuestionStat:
     pct_correct: float | None
     choice_options: list[ChoiceOptionStat] | None
     free_form_values: list[tuple[str, int]] | None
+    # The question's answer key could not be resolved: the distribution is
+    # still shown, without marking a correct option.
+    answer_key_unavailable: bool = False
 
 
 def homework_question_stats(homework: Homework) -> list[QuestionStat]:
-    questions = list(
-        Question.objects.filter(homework=homework).order_by("id")
-    )
-    answers = list(
-        Answer.objects.filter(question__homework=homework).select_related(
-            "question"
-        )
-    )
+    questions = list(Question.objects.filter(homework=homework).order_by("id"))
+    answers = list(Answer.objects.filter(question__homework=homework).select_related("question"))
     answers_by_question: dict[int, list[Answer]] = {}
     for answer in answers:
         answers_by_question.setdefault(answer.question_id, []).append(answer)
@@ -55,15 +54,20 @@ def homework_question_stats(homework: Homework) -> list[QuestionStat]:
     return stats
 
 
-def _build_question_stat(
-    question: Question, answers: list[Answer]
-) -> QuestionStat:
+def _build_question_stat(question: Question, answers: list[Answer]) -> QuestionStat:
     total = len(answers)
     correct = sum(1 for a in answers if a.is_correct)
     pct_correct = round(correct / total * 100, 1) if total else None
 
+    answer_key_unavailable = False
     if question.has_choice_answers():
-        choice_options = _choice_distribution(question, answers)
+        try:
+            correct_indices = question.get_correct_answer_indices()
+        except HomeworkAnswerCryptoError as error:
+            report_unavailable_answer(question, error)
+            correct_indices = set()
+            answer_key_unavailable = True
+        choice_options = _choice_distribution(question, answers, correct_indices)
         free_form_values = None
     else:
         choice_options = None
@@ -79,14 +83,14 @@ def _build_question_stat(
         pct_correct=pct_correct,
         choice_options=choice_options,
         free_form_values=free_form_values,
+        answer_key_unavailable=answer_key_unavailable,
     )
 
 
 def _choice_distribution(
-    question: Question, answers: list[Answer]
+    question: Question, answers: list[Answer], correct_indices: set[int]
 ) -> list[ChoiceOptionStat]:
     possible_answers = question.get_possible_answers()
-    correct_indices = question.get_correct_answer_indices()
     total = len(answers)
 
     option_counter: Counter = Counter()
@@ -113,9 +117,7 @@ def _choice_distribution(
     return options
 
 
-def _free_form_distribution(
-    answers: list[Answer]
-) -> list[tuple[str, int]]:
+def _free_form_distribution(answers: list[Answer]) -> list[tuple[str, int]]:
     value_counter: Counter = Counter()
     for answer in answers:
         text = (answer.answer_text or "").strip()

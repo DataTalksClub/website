@@ -13,6 +13,7 @@ EVENTS = frozenset(
         "newsletter_contacts_failed",
         "application_notification_failed",
         "application_notification_queue_failed",
+        "homework_answer_key_unavailable",
     }
 )
 IDENTIFIERS = frozenset(
@@ -23,6 +24,8 @@ IDENTIFIERS = frozenset(
         "job_id",
         "notification_id",
         "user_id",
+        "question_id",
+        "homework_id",
     }
 )
 
