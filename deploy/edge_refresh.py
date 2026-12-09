@@ -16,7 +16,9 @@ This module narrows the refresh to what can have changed:
   templates and template tags, the static asset inputs that decide hashed
   names, the dependency lock (shared templates and Django's static pipeline),
   the rendering settings (templates, static, apps, middleware) and the image
-  build — refreshes the HTML document families. Changes to the Resources route
+  build — refreshes the exact hub pages (``HUB_PATHS``: home, editorial
+  pages, section indexes); every other page picks the release up on its
+  origin ``s-maxage`` through the edge's stale-while-revalidate window. Changes to the Resources route
   handlers refresh the catalogue and its sitemap. Other Python changes, tests,
   CI and docs wait for the page's origin ``s-maxage`` (300-600 s).
 * **Content sync**: compare the content repository's last synced commit with
@@ -76,6 +78,27 @@ HTML_DOCUMENT_PATHS: tuple[str, ...] = (
     *PODCAST_PATHS,
     *RESOURCE_PATHS,
     "/wiki*",
+)
+#: Exact hub pages a template or static release refreshes (intake 78b03d11):
+#: the home page, the editorial pages and each section's index.  Purging
+#: every family made the warm walk all ~2,300 sitemap URLs after each such
+#: release (7 walks in 95 minutes on 9 Dec 2026), each a cold origin render.
+#: The long tail picks up the release through its origin ``s-maxage`` and the
+#: edge's stale-while-revalidate window: one visit after expiry refreshes it.
+HUB_PATHS: tuple[str, ...] = (
+    HOME_PATH,
+    *EDITORIAL_PATHS,
+    "/academy/",
+    "/blog",
+    "/books",
+    "/courses",
+    "/docs/",
+    "/events",
+    "/faq/",
+    "/people",
+    "/podcast",
+    "/resources",
+    "/wiki",
 )
 
 #: Path prefixes an invalidation must never touch: hashed release assets and
@@ -276,8 +299,9 @@ def plan_release(
             f"pages refresh on their origin s-maxage",
         )
     return RefreshPlan(
-        validate_paths(HTML_DOCUMENT_PATHS),
-        f"release changes {len(matched)} template/static/build files",
+        validate_paths(HUB_PATHS),
+        f"release changes {len(matched)} template/static/build files; "
+        f"refreshing {len(HUB_PATHS)} hub pages, the long tail refreshes on its s-maxage",
         matched,
     )
 

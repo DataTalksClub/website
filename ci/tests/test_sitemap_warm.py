@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -10,6 +11,7 @@ import yaml
 
 from core.redirect_usage import classify_user_agent
 from deploy import sitemap_warm
+from deploy.edge_refresh import HUB_PATHS
 from deploy.sitemap_warm import Fetch, same_site_locations, sitemap_urls, warm
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -198,3 +200,31 @@ def test_edge_refresh_hands_its_invalidated_paths_to_the_warm() -> None:
     assert "paths" not in (warm_flow["on"]["workflow_dispatch"].get("inputs") or {})
     run = warm_flow["jobs"]["warm"]["steps"][-1]["run"]
     assert '--paths "${PURGED_PATHS}"' in run
+
+
+def test_path_warm_request_count_is_bounded_and_reported(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Intake 78b03d11: a release warm fetches at most PATH_WARM_MAX_URLS URLs
+    # and logs how many the invalidation covered and how many the bound skipped.
+    many = [f"https://datatalks.club/people/p{index}" for index in range(30)]
+    fetched: list[str] = []
+
+    def fake_warm(urls: list[str], **_kwargs: Any) -> sitemap_warm.Report:
+        fetched.extend(urls)
+        return sitemap_warm.Report(urls=len(urls), fetched=len(urls))
+
+    monkeypatch.setattr(sitemap_warm, "sitemap_urls", lambda: many)
+    monkeypatch.setattr(sitemap_warm, "warm", fake_warm)
+    real_bound = sitemap_warm.PATH_WARM_MAX_URLS
+    monkeypatch.setattr(sitemap_warm, "PATH_WARM_MAX_URLS", 10)
+
+    assert sitemap_warm.main(["--paths", '["/people*"]']) == 0
+    assert len(fetched) == 10
+    report = json.loads(capsys.readouterr().out)
+    assert (report["requested"], report["urls"], report["skipped_by_bound"]) == (30, 10, 20)
+
+    # The hub plan a template/static release now makes covers ~20 exact URLs.
+    assert len(HUB_PATHS) <= real_bound <= 500
+    warm_flow = workflow("sitemap-warm.yml")
+    assert "skipped_by_bound" in warm_flow["jobs"]["warm"]["steps"][-1]["run"]

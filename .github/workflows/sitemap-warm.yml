@@ -11,7 +11,9 @@ name: Warm Website Edge
 # an IP above ~6 a second -- and then fetches a random sample of the warmed URLs
 # again to report the edge hit ratio.  A newer run cancels an older one.  After
 # an edge refresh only the invalidated paths are fetched (input `paths`, intake
-# 949f18e6); the scheduled runs walk every sitemap URL.
+# 949f18e6), at most deploy.sitemap_warm.PATH_WARM_MAX_URLS of them, and the
+# summary logs how many were covered and skipped (intake 78b03d11); the
+# scheduled runs walk every sitemap URL.
 
 on:
   schedule:
@@ -70,6 +72,7 @@ jobs:
             echo "### Sitemap warm"
             echo "- **Reason:** \`${REASON}\`"
             echo "- **URLs fetched:** $(jq -r '"\(.fetched) of \(.urls) in \(.seconds) s; statuses \(.statuses)"' <<< "$report")"
+            echo "- **Request bound:** $(jq -r '"\(.requested) covered, \(.skipped_by_bound) skipped by the bound"' <<< "$report")"
             echo "- **First pass edge hits:** $(jq -r .first_pass_edge_hits <<< "$report")"
             echo "- **Second pass:** $(jq -r '"\(.verify_edge_hits) of \(.verify_sample) edge hits (\(.verify_hit_ratio))"' <<< "$report")"
             echo "- **Stopped:** $(jq -r '.stopped // ""' <<< "$report")"
