@@ -7,6 +7,7 @@ from playwright.sync_api import Page, expect
 from courses.models import (
     Course,
     Enrollment,
+    ProjectRepoEnrichment,
     ProjectSubmission,
     RegistrationCampaign,
     SharedCurriculum,
@@ -73,6 +74,17 @@ def test_course_value_precedes_route_choice_and_anchors_work(
         # vote/score/pass badge was dropped, so every row shown here must
         # already have passed).
         passed=True,
+    )
+    # "See what people have built" shows only showcase-ready repositories
+    # (live, high-confidence, validated title and summary).
+    ProjectRepoEnrichment.objects.create(
+        repo="example/learner-project",
+        repo_lower="example/learner-project",
+        title="Learner Prediction Service",
+        card_summary="A deployed prediction service for a real dataset.",
+        confidence="high",
+        availability="live",
+        showcase_ok=True,
     )
     page.set_viewport_size({"width": width, "height": height})
     page.emulate_media(reduced_motion="reduce")
@@ -156,8 +168,11 @@ def test_course_value_precedes_route_choice_and_anchors_work(
             assert box is not None and box["height"] >= 44
         # Hero carries one primary action (open registration) plus a secondary
         # self-paced option; both are also repeated in the closing CTA.  The
-        # page hosts the registration, so the action jumps to its section.
-        registration_url = "#register"
+        # page hosts the registration, so the action jumps to its section; a
+        # self-paced course's action names its intent (#register-self_paced),
+        # an anchor inside that section which presets the form's intent.
+        registration_url = "#register-self_paced"
+        expect(page.locator(f"section#register {registration_url}")).to_have_count(1)
         action = page.locator(".registration-hero-actions .cta-primary")
         expect(action).to_have_count(1)
         expect(action).to_have_attribute("href", registration_url)

@@ -70,7 +70,7 @@
   {% endcomment %}
   <div class="homework-facts">
     <p class="submission-meta" data-testid="homework-meta">
-      <span class="submission-meta-due homework-deadline">Due <time datetime="{{ homework.due_date|date:"c" }}">{{ homework.due_date|user_deadline:request }}</time></span>
+      <span class="submission-meta-due homework-deadline">Due <time datetime="{{ homework.due_date|date:"c" }}" title="{{ homework.due_date|user_timezone:request }}">{{ homework.due_date|user_deadline:request }}<span class="sr-only"> ({{ homework.due_date|user_timezone:request }})</span></time></span>
       <span class="time-left" data-deadline="{{ homework.due_date|date:"c" }}" data-prefix="false"></span>
       {% if not registration_wall_blocked %}
         {% if stepper.homework_state %}
@@ -249,9 +249,13 @@
 
   /* The trail is the site's deepest (Courses / family / cohort / module):
      at 360px the cohort shrank to "2…".  The cohort is a short identifier,
-     so it keeps its full width and the module crumb gives way instead. */
+     so it keeps its full width and the module crumb gives way instead.
+     Only the four-crumb trail has that shape: a homework outside a module
+     ends at the cohort (Courses / family / cohort), where pinning the
+     second-to-last crumb would pin the family and push the cohort off a
+     320px screen. */
   @media (max-width: 47.99rem) {
-    .submission-hero .breadcrumbs li:nth-last-child(2):not(:first-child) {
+    .submission-hero .breadcrumbs li:nth-child(3):nth-last-child(2) {
       flex-shrink: 0;
     }
   }

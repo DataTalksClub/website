@@ -80,25 +80,35 @@ def test_family_project_gallery_shows_full_selected_filter_labels(
     family.title = "Data Engineering Zoomcamp"
     family.save(update_fields=["title"])
     page.set_viewport_size({"width": 1366, "height": 900})
-    path = reverse("family_projects", args=[family.slug])
-    response = page.goto(f"{live_server.url}{path}?sort=recent")
-    assert response is not None and response.status == 200
-    course = page.get_by_label("Course", exact=True)
-    expect(course).to_have_value(family.slug)
-    expect(page.get_by_label("Sort by", exact=True)).to_have_value("recent")
-    page.evaluate("document.fonts.ready")
-    for select in page.locator(".gallery-filter-bar select").all():
-        assert select.evaluate(
-            """select => {
-              const style = getComputedStyle(select);
-              const canvas = document.createElement('canvas').getContext('2d');
-              canvas.font = style.font;
-              const textWidth = canvas.measureText(select.selectedOptions[0].text).width;
-              const textRoom = select.clientWidth
-                - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-              return textWidth <= textRoom;
-            }"""
-        ), select.input_value()
+    cohort = family.cohorts.get().identifier
+    # The site gallery names the picked course in its Course select; a
+    # course's own gallery is that course's path, so it has no Course select
+    # (one gallery per course, filters are GET parameters on it).
+    site = f"{reverse('all_projects')}?course={family.slug}&year={cohort}&sort=recent"
+    own = f"{reverse('family_projects', args=[family.slug])}?year={cohort}&sort=recent"
+    for path, has_course in ((site, True), (own, False)):
+        response = page.goto(f"{live_server.url}{path}")
+        assert response is not None and response.status == 200
+        course = page.get_by_label("Course", exact=True)
+        if has_course:
+            expect(course).to_have_value(family.slug)
+        else:
+            expect(course).to_have_count(0)
+        expect(page.get_by_label("Cohort", exact=True)).to_have_value(cohort)
+        expect(page.get_by_label("Sort by", exact=True)).to_have_value("recent")
+        page.evaluate("document.fonts.ready")
+        for select in page.locator(".gallery-filter-bar select").all():
+            assert select.evaluate(
+                """select => {
+                  const style = getComputedStyle(select);
+                  const canvas = document.createElement('canvas').getContext('2d');
+                  canvas.font = style.font;
+                  const textWidth = canvas.measureText(select.selectedOptions[0].text).width;
+                  const textRoom = select.clientWidth
+                    - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+                  return textWidth <= textRoom;
+                }"""
+            ), (path, select.input_value())
 
 
 @pytest.mark.parametrize("width", [360, 768, 1366])
@@ -150,7 +160,7 @@ def test_gallery_actions_align_with_the_whole_filter_grid(
             assert help_row is not None
             assert help_row["y"] > primary["y"] + primary["height"]
 
-    filtered_url = live_server.url + cohort + "?sort=recent"
+    filtered_url = live_server.url + cohort + "&sort=recent"
     page.goto(filtered_url)
     page.get_by_label("Sort by", exact=True).focus()
     page.keyboard.press("Tab")

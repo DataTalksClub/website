@@ -65,6 +65,13 @@
     grid-template-columns: minmax(0, 1.75fr) minmax(0, 0.85fr) minmax(0, 1.1fr) minmax(0, 1.25fr);
   }
 
+  /* A course's own gallery has no Course select (the course is its path),
+     so its three filters split the whole bar evenly and keep one row down to
+     a tablet: no empty fourth column, no lone Sort on a second row. */
+  .gallery-filter-bar.is-course-scoped {
+    grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.25fr) minmax(0, 1fr);
+  }
+
   .gallery-filter-bar .field {
     min-width: 0;
   }
@@ -328,6 +335,16 @@
     .gallery-filter-bar {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
+
+    .gallery-filter-bar.is-course-scoped {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+  }
+
+  @media (max-width: 40rem) {
+    .gallery-filter-bar.is-course-scoped {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
   }
 
   /* The desktop table is useful for scanning, but forcing seven columns into
@@ -412,7 +429,8 @@
   }
 
   @media (max-width: 28rem) {
-    .gallery-filter-bar {
+    .gallery-filter-bar,
+    .gallery-filter-bar.is-course-scoped {
       grid-template-columns: minmax(0, 1fr);
     }
   }
@@ -463,7 +481,7 @@
   </div>
   <form class="gallery-filters" action="{{ gallery_scope_url }}" method="get" aria-label="Filter learner projects">
     {% include "accessibility/error_summary.html" with form=gallery_filters %}
-    <div class="gallery-filter-bar">
+    <div class="gallery-filter-bar{% if gallery_scope_fields %} is-course-scoped{% endif %}">
       {% for field in gallery_filters %}
         {% if field.name not in gallery_scope_fields %}
           <div class="field">

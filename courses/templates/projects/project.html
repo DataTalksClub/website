@@ -210,7 +210,7 @@
     below it.
   {% endcomment %}
   <p class="submission-meta" data-testid="project-meta">
-    <span class="submission-meta-due">Due <time datetime="{{ project.submission_due_date|date:"c" }}">{{ project.submission_due_date|user_deadline:request }}</time></span>
+    <span class="submission-meta-due">Due <time datetime="{{ project.submission_due_date|date:"c" }}" title="{{ project.submission_due_date|user_timezone:request }}">{{ project.submission_due_date|user_deadline:request }}<span class="sr-only"> ({{ project.submission_due_date|user_timezone:request }})</span></time></span>
     <span class="time-left" data-deadline="{{ project.submission_due_date|date:"c" }}" data-prefix="false"></span>
     {% if is_authenticated %}
       {% if has_submission %}

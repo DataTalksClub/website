@@ -248,6 +248,12 @@ def accessibility_environment() -> AccessibilityEnvironment:
     # (bf8eface); the registration surfaces below are about the card, not the
     # profile gate in front of it.
     give_confirmed_learner_profile(learner)
+    # The learner.success state is a finished registration: since b0acd217 an
+    # unconfirmed address reads "Check your inbox to finish registering", so
+    # the fixture's registration has its email confirmed.
+    registration = scenario["adopted_courses.course_registration"].value
+    registration.email_confirmed = True
+    registration.save(update_fields=("email_confirmed",))
     homework = scenario["adopted_courses.homework"].value
     project = scenario["adopted_courses.project"].value
     enrollment = scenario["adopted_courses.enrollment"].value

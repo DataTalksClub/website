@@ -324,6 +324,15 @@
         white-space: nowrap;
       }
 
+      /* A fact longer than a phone card's words column ("Self-paced until
+         the next cohort" at 320px) wraps between its own words instead of
+         pushing the page sideways. */
+      @media (max-width: 35.99rem) {
+        .catalog-card-facts span {
+          white-space: normal;
+        }
+      }
+
       /* The separator rides the end of each fact, so a wrapped line never
          starts with a dot; its empty alternative keeps it out of speech. */
       .catalog-card-facts span:not(:last-child)::after {
