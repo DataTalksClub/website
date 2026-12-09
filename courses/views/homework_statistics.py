@@ -3,7 +3,9 @@ from dataclasses import dataclass
 from django.contrib import messages
 from django.http import HttpRequest
 from django.shortcuts import redirect, render
+from django.urls import reverse
 
+from core.seo import PRODUCTION_CANONICAL_HOST
 from core.ttl_cache import SharedTTLCache
 from courses.assignment_statistics import calculate_homework_statistics
 from courses.homework_question_stats import QuestionStat, homework_question_stats
@@ -110,6 +112,12 @@ def scored_homework_statistics_response(
         "homework": homework,
         "stats": page_data.stats,
         "question_stats": page_data.question_stats,
+        # Self-canonical on the cohort path; the page stays ``noindex`` (its template).
+        "canonical_url": f"https://{PRODUCTION_CANONICAL_HOST}"
+        + reverse(
+            "cohort_homework_statistics",
+            kwargs={**canonical_cohort_url_kwargs(course), "homework_slug": homework.slug},
+        ),
     }
 
     response = render(request, "homework/stats.html", context)

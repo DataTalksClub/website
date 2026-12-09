@@ -136,6 +136,8 @@ class NoIndexMetaTagTestCase(TestCase):
         response = self.client.get(url)
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, '<meta name="robots" content="noindex">')
+        # Crawl 2026-12-09: the stats pages carried no canonical; it is the page itself.
+        self.assertContains(response, f'<link rel="canonical" href="https://datatalks.club{url}">')
 
     def test_projects_list_all_has_noindex(self):
         """A cohort gallery is a thin page: rendered at its own path, noindex.
@@ -174,6 +176,8 @@ class NoIndexMetaTagTestCase(TestCase):
         response = self.client.get(url)
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, '<meta name="robots" content="noindex">')
+        # Crawl 2026-12-09: the stats pages carried no canonical; it is the page itself.
+        self.assertContains(response, f'<link rel="canonical" href="https://datatalks.club{url}">')
 
     def test_course_page_does_not_have_noindex(self):
         """Test that main course page does NOT have noindex meta tag."""

@@ -4,6 +4,7 @@
 {% block document_title %}{{ homework.title }} statistics — {{ course.title }} — DataTalks.Club{% endblock %}
 
 {% block metadata %}
+    {{ block.super }}
     <meta name="robots" content="noindex">
     <meta name="description" content="Distribution of scores and reported study time for {{ homework.title }}.">
 {% endblock %}
