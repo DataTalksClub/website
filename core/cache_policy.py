@@ -247,6 +247,8 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "content.public_views.editorial_detail_alias_redirect": PERMANENT_REDIRECT,
     # The retired Astro build's Open Graph and QR images, moved to /images/academy/.
     "academy.views.legacy_image": PERMANENT_REDIRECT,
+    # The slashless spelling of a published Academy page, one hop to its canonical.
+    "academy.views.page_slash_redirect": PERMANENT_REDIRECT,
     "content.public_views.legacy_events_redirect": PERMANENT_REDIRECT,
     "content.public_views.event_series_slash_redirect": PERMANENT_REDIRECT,
     "content.public_views.permanent_public_redirect": PERMANENT_REDIRECT,

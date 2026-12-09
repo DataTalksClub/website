@@ -27,6 +27,7 @@ from django.shortcuts import render
 from django.views.decorators.http import require_safe
 
 from content import catalogue
+from content.public_views import permanent_public_redirect
 from core.cache_policy import PUBLIC_SHORT_CACHE_CONTROL
 
 from . import documents, presentation
@@ -77,6 +78,21 @@ def page(request: HttpRequest, path: str = "") -> HttpResponse:
     # header and with the short shared cache every editorial page has.
     response["X-Content-Type-Options"] = "nosniff"
     return response
+
+
+def page_slash_redirect(request: HttpRequest, path: str) -> HttpResponse:
+    """Answer the slashless spelling of a published page with one 301 to its canonical.
+
+    Every Academy page lives at a slashed address (``/academy/guides/<slug>/``);
+    the slashless spelling redirects there in one hop, the way ``/faq`` and
+    ``/docs`` do, only when that page is published -- any other path is a real
+    404 and no target is ever inferred.
+    """
+
+    target = f"{ACADEMY_ROOT}{path}/"
+    if catalogue.academy_page(target) is None:
+        raise Http404
+    return permanent_public_redirect(request, target=target)
 
 
 #: The overview PDFs drawn since the last sync, by (program, language).  The

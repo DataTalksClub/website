@@ -32,4 +32,9 @@ urlpatterns = [
         name="overview_pdf",
     ),
     re_path(r"^(?P<path>(?:[a-z0-9][a-z0-9-]*/){1,2})$", views.page, name="page"),
+    re_path(
+        r"^(?P<path>(?:[a-z0-9][a-z0-9-]*/){0,1}[a-z0-9][a-z0-9-]*)$",
+        views.page_slash_redirect,
+        name="page_slash_redirect",
+    ),
 ]
