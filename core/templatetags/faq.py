@@ -5,12 +5,8 @@ data shape: an iterable of items carrying ``question`` and either
 ``answer_html`` (a rendered, sanitised fragment) or ``answer`` (plain text),
 with an optional ``id`` for a deep link.  Items may be mappings or objects.
 
-Two decisions are made here rather than by each page:
+One decision is made here rather than by each page:
 
-* ``faq_columns`` -- the items split into two stacks in reading order (the
-  first half, then the rest), which the CSS sets side by side when the block
-  is wide enough.  Each stack is its own column, so opening an item only
-  pushes down the items under it in the same stack.
 * ``faq_structured_data`` -- the ``FAQPage`` JSON-LD, written from the same
   items the block draws, so the visible questions and the structured data can
   never disagree.
@@ -90,17 +86,6 @@ def _truncate_answer_text(text: str, max_chars: int) -> str:
     if cutoff < max_chars // 2:
         cutoff = max_chars
     return text[:cutoff].rstrip(" ,;:-") + "…"
-
-
-@register.filter
-def faq_columns(items: Iterable[Any] | None) -> list[list[Any]]:
-    """The items as two stacks in reading order; one stack for a single item."""
-
-    rows = list(items or ())
-    if len(rows) < 2:
-        return [rows] if rows else []
-    middle = (len(rows) + 1) // 2
-    return [rows[:middle], rows[middle:]]
 
 
 def faq_page_node(

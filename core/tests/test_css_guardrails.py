@@ -148,9 +148,7 @@ BUNDLE_BUDGETS: dict[str, tuple[int, int]] = {
     "course-referrals.css": (2800, 860),
     # EventSeries chips on every event card (89f09cbb, 4c89a7b8, intake 4a32dad2);
     # public spacing audit 3eb2b389 fixes for tour, docs, gallery and wiki search
-    # (eb329919, intake 05b8f58d: +197 B minified, +12 B gzipped); the FAQ list
-    # folding again in two independent stacks (owner, 2026-12-09: +332 B
-    # minified, +54 B gzipped).
+    # (eb329919, intake 05b8f58d: +197 B minified, +12 B gzipped).
     # The copy field and invite-link block, shared by the cohort page's first
     # steps, the Invite friends page and a referral-gated event (owner,
     # 2026-12-09: +857 B minified, +87 B gzipped).  The numbered steps' schedule

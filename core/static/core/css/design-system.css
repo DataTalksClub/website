@@ -666,40 +666,13 @@ a {
 /* The FAQ list (`core/_faq.html`): the site's one way of writing
    questions and answers.  Each item is a native `<details>`: the question
    is the summary row with a chevron, closed by default, and the answer
-   stays in the DOM (indexed, found by find-in-page) until it opens.  The
-   list takes the full width of its container.  The partial splits the
-   items into two stacks in reading order (`faq_columns`); once the list is
-   40rem wide the stacks sit side by side, below that one under the other.
-   Each stack is its own flow, so opening an item pushes down only the
-   items beneath it in the same stack -- the other column never moves. */
+   stays in the DOM (indexed, found by find-in-page) until it opens.  One
+   column held to the reading width (`--reading-width`), left-aligned under
+   the section heading; the soft rule divides the items and closes the
+   list. */
 .faq-list {
-  container: faq-list / inline-size;
-}
-
-.faq-list-columns {
-  display: grid;
-  gap: 0 var(--space-7);
-}
-
-.faq-list-column {
-  min-width: 0;
-}
-
-/* The list closes on the same soft rule that divides its items: under the
-   last stack when they stack, under each stack when they sit side by side. */
-.faq-list-column:last-child {
   border-bottom: var(--rule);
-}
-
-@container faq-list (min-width: 40rem) {
-  .faq-list-columns {
-    align-items: start;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .faq-list-column {
-    border-bottom: var(--rule);
-  }
+  max-width: var(--reading-width);
 }
 
 .faq-list-item {

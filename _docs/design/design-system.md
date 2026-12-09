@@ -1042,17 +1042,15 @@ Space (native `<details>`, no script), and the chevron's turn stops under
 permalink, a question's JSON-LD `url` — opens that item on arrival and on an
 in-page jump (`core/static/core/accessibility.js`).
 
-Owner decision (2026-12-09, reversing the 2026-11-26 open-questions rule an agent
-wrote): collapsible questions across the whole site, two columns at full width.
+Owner decisions (2026-12-09, reversing the 2026-11-26 open-questions rule an agent
+wrote): collapsible questions across the whole site; then, after two columns came out
+uneven (long questions wrapping on one side, a gap on the other), "one column but
+maybe not full width".
 
-**Columns.** The list takes the full width of its container (on a course landing,
-`--content-width`). The partial splits the items into two stacks in reading order —
-the first half, then the rest (`faq_columns` in `core/templatetags/faq.py`) — and
-the stacks sit side by side once the list itself is 40rem wide (a container query,
-so a list inside a narrow prose column stays one column), one under the other below
-that. Each stack is its own flow, not a shared grid row, so opening an item pushes
-down only the items under it in its own stack; the other column never moves. A page
-never sets the column count.
+**Width.** One column, held to `--reading-width` (44rem) — wider than the prose
+measure, so most questions fit on one line, narrower than the container, so the
+chevron stays near the question — and left-aligned under the section heading. A page
+never sets the width or a column count.
 
 **Data.** Data stays where it lives: a synced row, the course FAQ document or an
 Academy record reaches the partial as a list of items; copy written in a template
