@@ -1,0 +1,87 @@
+{% extends "studio/base.html" %}
+{% load breadcrumbs %}
+
+{% comment %}
+  DTC override of the community-base service-announcement detail page
+  (intake 5e92fca7): the package context on the site's design system, as the
+  compose override does.  The operator lands here after sending.
+{% endcomment %}
+
+{% block title %}
+  {{ announcement.subject }} · Announcement · Studio · {{ brand_name }}
+{% endblock %}
+
+{% block breadcrumbs_nav %}
+  {% url 'studio:home' as studio_home_url %}
+  {% url 'community_base_mail_announcement_compose' scope_type=announcement.scope_type scope_id=announcement.scope_id as compose_url %}
+  {% breadcrumbs "Studio" studio_home_url "Send announcement" compose_url %}
+{% endblock %}
+
+{% block page_head %}
+  <div class="admin-head">
+    <h1>{{ announcement.subject }}</h1>
+    <p class="admin-note">{{ announcement.scope_label|default:announcement.scope_id }}</p>
+  </div>
+{% endblock %}
+
+{% block content %}
+  {% url 'community_base_mail_announcement_compose' scope_type=announcement.scope_type scope_id=announcement.scope_id as compose_url %}
+  <section class="admin-section" aria-labelledby="delivery-summary-heading" data-testid="announcement-delivery-summary">
+    <div class="admin-section-head">
+      <h2 id="delivery-summary-heading">Delivery</h2>
+      <span class="status-pill{% if summary.status == 'sent' or summary.status == 'delivered' %} status-pill-live{% elif summary.status == 'draft' or summary.status == 'queued' or summary.status == 'sending' %} status-pill-wait{% endif %}">{{ summary.status_label }}</span>
+    </div>
+    <p class="admin-note" data-testid="announcement-relay-status">
+      {% if submission.state == "accepted" %}
+        Relay accepted the whole audience as one batch on {{ submission.at|date:"j M Y, H:i" }}. The counts below are Relay's reports.
+      {% elif submission.state == "not_accepted" %}
+        Relay has not accepted this batch ({{ submission.code|default:"submission failed" }}). No recipient has been sent anything.
+      {% elif submission.state == "waiting" %}
+        Waiting for Relay to accept the batch{% if submission.attempts %} (attempt {{ submission.attempts }} of {{ submission.max_attempts }}){% endif %}. Nothing is sent before Relay accepts it.
+      {% elif submission.state == "nothing_submitted" %}
+        Nothing was submitted: every recipient is suppressed.
+      {% else %}
+        Not queued yet.
+      {% endif %}
+    </p>
+    <div class="stat-tiles workspace-tiles">
+      <div class="stat-tile"><strong data-testid="announcement-count-recipients">{{ summary.recipient_count }}</strong><span>Recipients</span></div>
+      <div class="stat-tile"><strong data-testid="announcement-count-sent">{{ summary.sent_count }}</strong><span>Sent</span></div>
+      <div class="stat-tile"><strong data-testid="announcement-count-delivered">{{ summary.delivered_count }}</strong><span>Delivered</span></div>
+      <div class="stat-tile"><strong data-testid="announcement-count-suppressed">{{ summary.suppressed_count }}</strong><span>Suppressed</span></div>
+      <div class="stat-tile"><strong data-testid="announcement-count-failed">{{ summary.failed_count }}</strong><span>Failed</span></div>
+      <div class="stat-tile"><strong data-testid="announcement-count-pending">{{ summary.pending_count }}</strong><span>Not accepted</span></div>
+    </div>
+    {% if announcement.status == "draft" %}
+      <form method="post" class="admin-toolbar">
+        {% csrf_token %}
+        <button type="submit" name="action" value="send" class="cta cta-primary" data-testid="announcement-detail-send">Send now</button>
+        <a href="{{ compose_url }}?draft={{ announcement.pk }}" class="cta cta-secondary">Edit draft</a>
+      </form>
+    {% endif %}
+  </section>
+
+  <section class="admin-section" aria-labelledby="message-body-heading">
+    <div class="admin-section-head"><h2 id="message-body-heading">Message</h2></div>
+    <div data-testid="announcement-detail-body">{{ announcement.body_html|safe }}</div>
+  </section>
+
+  <section class="admin-section" aria-labelledby="recipient-statuses-heading">
+    <div class="admin-section-head"><h2 id="recipient-statuses-heading">Recipients</h2></div>
+    {% if recipient_rows %}
+      <div class="row-list">
+        {% for row in recipient_rows %}
+          <article class="list-row" data-testid="announcement-recipient-row">
+            <div><code class="mono-code">{{ row.masked_email }}</code></div>
+            <dl class="admin-facts">
+              <div><dt>Status</dt><dd><span class="status-pill">{{ row.status_display }}</span></dd></div>
+              <div><dt>Reason</dt><dd>{{ row.reason_code|default:"-" }}</dd></div>
+            </dl>
+          </article>
+        {% endfor %}
+      </div>
+    {% else %}
+      <p class="admin-note">No recipients recorded yet.</p>
+    {% endif %}
+  </section>
+{% endblock %}

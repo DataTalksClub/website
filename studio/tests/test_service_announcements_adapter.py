@@ -101,7 +101,16 @@ class DtcServiceAnnouncementAdapterTests(TestCase):
         )
         resp = self.client.get(cohort_url)
         self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, "ML Zoomcamp - ML Zoomcamp 2026")
+        # The cohort title already names the course, so the label is not doubled.
+        self.assertContains(resp, "ML Zoomcamp 2026")
+        self.assertNotContains(resp, "ML Zoomcamp - ML Zoomcamp 2026")
+        # DTC renders the page on its own design system, not the package's
+        # Tailwind template (DTC does not load the package Studio stylesheet).
+        self.assertTemplateUsed(resp, "studio/base.html")
+        self.assertContains(resp, 'class="field-input" id="announcement-subject"')
+        self.assertContains(
+            resp, 'class="cta cta-primary" data-testid="announcement-preview-submit"'
+        )
 
         with self.captureOnCommitCallbacks(execute=True):
             send_resp = self.client.post(
@@ -116,6 +125,10 @@ class DtcServiceAnnouncementAdapterTests(TestCase):
         self.assertEqual(send_resp.status_code, 302)
         ann = ServiceAnnouncement.objects.get()
         self.assertEqual(ann.recipient_count, 1)
+        detail = self.client.get(send_resp["Location"])
+        self.assertEqual(detail.status_code, 200)
+        self.assertTemplateUsed(detail, "studio/base.html")
+        self.assertContains(detail, 'data-testid="announcement-count-recipients">1<')
         self.assertTrue(EmailDelivery.objects.filter(recipient_email="a@dtc.test").exists())
         self.assertFalse(EmailDelivery.objects.filter(recipient_email="other@dtc.test").exists())
 

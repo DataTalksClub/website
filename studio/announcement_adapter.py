@@ -236,7 +236,11 @@ class DtcAnnouncementAdapter:
         return ResolvedAudience(
             scope_type="course_cohort",
             scope_id=str(cohort.pk),
-            scope_label=f"{cohort.course.title} - {cohort.title}",
+            scope_label=(
+                cohort.title
+                if cohort.course.title.lower() in cohort.title.lower()
+                else f"{cohort.course.title} - {cohort.title}"
+            ),
             audience_mode=mode,
             audience_label=f"Enrolled in {cohort.title}",
             options=(
