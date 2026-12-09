@@ -460,7 +460,7 @@ class MemberHomeContextCacheTests(TestCase):
     """Intake 7e1c92f6: the built context is cached per member for 30-60 s.
 
     A warm request reads at most five statements (it was 13-15), the member's
-    own enrolment, submission, registration and lesson-read writes clear it,
+    own enrolment, submission, lesson-read and account writes clear it,
     and one member's entry is never served to another.
     """
 

@@ -7,8 +7,9 @@ The built context is kept here for ``MEMBER_HOME_CONTEXT_TTL`` seconds, per
 member, in the default cache, and is dropped:
 
 * when that member's own rows change -- an enrolment, a homework or project
-  submission, a course registration, a lesson read, the learner profile or the
-  account row (checklist dismissals) -- after the write commits;
+  submission, a lesson read, the learner profile or the account row
+  (checklist dismissals) -- now and again after the write commits; a course
+  registration reaches the home within the TTL;
 * when any public content write bumps the anonymous page-cache generation
   (cohorts, homework, projects, units, campaigns), and on every release,
   because both are part of the key check;
@@ -133,13 +134,15 @@ def _owner(instance: Any, field: str) -> Any:
     return getattr(instance, field, None)
 
 
-#: (app label, model name, field holding the member's id) for every row the
-#: member home reads per member.
+#: (app label, model name, field holding the member's id) for the rows the
+#: member home reads per member.  Course registrations are not here: their
+#: confirm paths write without ``post_save`` on purpose (see
+#: courses.tests.test_registration_confirm_latency), so a registration change
+#: reaches the home through the entry's TTL.
 _MEMBER_ROWS = (
     ("courses", "Enrollment", "student_id"),
     ("courses", "Submission", "student_id"),
     ("courses", "ProjectSubmission", "student_id"),
-    ("courses", "CourseRegistration", "user_id"),
     ("courses", "UnitReadState", "user_id"),
     ("courses", "LearnerProfile", "user_id"),
 )
