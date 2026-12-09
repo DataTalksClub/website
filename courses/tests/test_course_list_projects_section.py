@@ -47,7 +47,7 @@ class CourseListProjectsSectionTest(CourseListViewTestBase):
         faq_index = content.index('class="faq courses-faq', projects_index)
         section_html = content[projects_index:faq_index]
 
-        self.assertIn('class="courses-projects-art"', section_html)
+        self.assertIn('class="media-split-art"', section_html)
         self.assertIn("doodle", section_html)
 
     def test_projects_section_uses_the_full_page_shell(self):

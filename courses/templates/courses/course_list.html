@@ -180,37 +180,15 @@
         padding-inline: 0;
       }
 
+      /* The panel frame; the picture/words split is the shared
+         `.media-split` primitive (design-system.css), whose copy track
+         holds no measure of its own, so the words reach the panel's right
+         padding instead of stopping at 42ch with a third of it empty. */
       .courses-projects-grid {
-        align-items: center;
         background: var(--card);
         border: var(--border-soft);
         border-radius: var(--radius-card);
-        display: grid;
-        gap: var(--space-6);
-        grid-template-columns: minmax(0, 1fr);
         padding: clamp(var(--space-5), 3.5vw, var(--space-7));
-      }
-
-      @media (min-width: 62rem) {
-        .courses-projects-grid {
-          gap: var(--space-7);
-          grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
-        }
-      }
-
-      /* Illustration first in the markup, so a narrow viewport -- where the
-         grid collapses to one column -- stacks the picture above the words
-         instead of after them, the same order the homepage's climb cards
-         stack their doodle above the title. */
-      .courses-projects-art {
-        justify-self: center;
-        max-width: 26rem;
-        width: 100%;
-      }
-
-      .courses-projects-art .doodle {
-        height: auto;
-        width: 100%;
       }
 
       .courses-projects-copy h2 {
@@ -221,7 +199,6 @@
       .courses-projects-copy p {
         font-size: 1rem;
         margin-top: var(--space-3);
-        max-width: 42ch;
       }
 
       .courses-projects-copy .band-link {
@@ -610,11 +587,11 @@
       </section>
       {% if all_projects_url %}
         <section class="courses-projects shell-breakout" aria-labelledby="courses-projects-heading">
-          <div class="courses-projects-grid">
-            <div class="courses-projects-art" aria-hidden="true">
+          <div class="courses-projects-grid media-split">
+            <div class="media-split-art" aria-hidden="true">
               {% include "core/_home_illustration.html" with variant="shipping" sizes="(max-width: 47.99rem) calc(100vw - 2rem), 416px" only %}
             </div>
-            <div class="courses-projects-copy">
+            <div class="courses-projects-copy media-split-copy">
               <h2 id="courses-projects-heading">Learn by building</h2>
               <p>
                 Every zoomcamp here is project-based: you learn by building

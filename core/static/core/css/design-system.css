@@ -5102,6 +5102,60 @@ select.form-control.is-invalid {
   line-height: 1.45;
 }
 
+/* A featured slab with no build panel shows the course's own drawing in the
+   second track instead (`.featured-art`), so the slab never stretches a short
+   story across the full width with half of it empty (owner, 2026-12-09). */
+.featured-art {
+  align-self: center;
+  display: none;
+  justify-self: center;
+  max-width: 15rem;
+  width: 100%;
+}
+
+/* Only where the slab has two tracks; a stacked slab has no empty side. */
+@media (min-width: 62rem) {
+  .featured-art {
+    display: block;
+  }
+}
+
+/* --- Media + text split ------------------------------------------------
+   One picture and one column of words side by side in a panel (the
+   courses page's "Learn by building").  The rule (owner, 2026-12-09):
+   the words fill their own track.  The picture takes a fixed track and
+   the copy takes the rest, and nothing inside the copy holds a measure of
+   its own -- the track *is* the measure.  A paragraph capped at 42ch inside
+   a wider track is what left the right third of the panel empty.  Below
+   62rem the picture stacks above the words, centred.
+   Enforced by playwright_tests/test_layout_fill_guard.py. */
+.media-split {
+  align-items: center;
+  display: grid;
+  gap: var(--space-6);
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.media-split-art {
+  inline-size: min(100%, 26rem);
+  justify-self: center;
+}
+
+.media-split-copy > * {
+  max-width: none;
+}
+
+@media (min-width: 62rem) {
+  .media-split {
+    gap: var(--space-7);
+    grid-template-columns: minmax(0, var(--media-split-art, 22rem)) minmax(0, 1fr);
+  }
+
+  .media-split-art {
+    inline-size: 100%;
+  }
+}
+
 /* The application-wall notice (courses/_registration_approval.html): the
    words and the apply action as one left-aligned group, wherever a
    course page places it. */

@@ -159,8 +159,11 @@ BUNDLE_BUDGETS: dict[str, tuple[int, int]] = {
     # (2026-12-09: +544 B minified, +~40 B gzipped).  The consent checkbox
     # square and its centred tick, moved out of course-registration.css and
     # the welcome page's <style> into one shared rule (intake a4b29400: +62 B
-    # minified, +10 B gzipped).
-    "design-system.css": (83_200, 15_780),
+    # minified, +10 B gzipped).  The "Filling the box" primitives -- the
+    # `.media-split` picture + words panel and the featured slab's
+    # `.featured-art` second track (owner, 2026-12-09) -- reset 2% above
+    # 83_595 / 15_859.
+    "design-system.css": (85_300, 16_180),
     # Module homework page and anchored lesson questions (embedded homework).
     "embedded-homework.css": (1820, 590),
     # The downloads catalogue, resource and reply pages' rules, moved out of
