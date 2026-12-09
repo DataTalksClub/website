@@ -71,7 +71,7 @@ DUPLICATE_BLOCKS: dict[str, int] = {
     "content/faq_assets/css/main.css": 1,
     "core/static/core/css/course-family.css": 6,
     "core/static/core/css/course-registration.css": 6,
-    "core/static/core/css/design-system.css": 36,
+    "core/static/core/css/design-system.css": 37,
     "core/static/core/css/event-art.css": 1,
     "core/static/core/css/graph.css": 2,
     "core/static/core/css/podcast-player.css": 4,
@@ -113,7 +113,7 @@ DUPLICATE_BLOCKS: dict[str, int] = {
     "templates/public/article_detail.html": 6,
     "templates/public/book_detail.html": 3,
     "templates/public/collection_hub.html": 1,
-    "templates/public/event_detail.html": 6,
+    "templates/public/event_detail.html": 5,
     "templates/public/events.html": 2,
     "templates/public/person_detail.html": 1,
     "templates/public/podcast_detail.html": 3,
@@ -153,8 +153,10 @@ BUNDLE_BUDGETS: dict[str, tuple[int, int]] = {
     # steps, the Invite friends page and a referral-gated event (owner,
     # 2026-12-09: +857 B minified, +87 B gzipped).  The numbered steps' schedule
     # variant, the course family's merged "Program and schedule" (+1.5 kB
-    # minified, +0.17 kB gzipped).
-    "design-system.css": (82_400, 15_700),
+    # minified, +0.17 kB gzipped).  The sponsor block (.event-sponsors) moved
+    # out of the event page's <style> so course landings draw it too
+    # (2026-12-09: +544 B minified, +~40 B gzipped).
+    "design-system.css": (83_000, 15_750),
     # Module homework page and anchored lesson questions (embedded homework).
     "embedded-homework.css": (2150, 690),
     "event-art.css": (4800, 1050),

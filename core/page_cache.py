@@ -638,6 +638,8 @@ _PUBLIC_CACHE_MODELS = frozenset(
         "courses.cohortbuilditem",
         "courses.cohortsharedmodule",
         "courses.course",
+        # A family's directory sponsors, drawn on its landing page.
+        "courses.coursesponsor",
         "courses.curriculumflowitem",
         "courses.curriculumroutealias",
         "courses.homework",
