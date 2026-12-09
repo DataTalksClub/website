@@ -270,7 +270,25 @@ class PanelState:
     flash: str = ""
 
 
+def _preset_intent(request, form) -> None:
+    """An unbound form opened by "Start self-paced" / "Just notify me" (``?intent=``)."""
+
+    from courses.services.self_paced import INTENTS
+
+    if form is None or form.is_bound or "intent" not in form.fields:
+        return
+    requested = request.GET.get("intent", "") if hasattr(request, "GET") else ""
+    if requested in INTENTS:
+        form.fields["intent"].initial = requested
+
+
 def _panel_state(request, campaign) -> PanelState:
+    panel = _panel_state_unpreset(request, campaign)
+    _preset_intent(request, panel.form)
+    return panel
+
+
+def _panel_state_unpreset(request, campaign) -> PanelState:
     user = request.user
     flash = (
         (_session_pop(request, SESSION_FLASH, campaign) or "")

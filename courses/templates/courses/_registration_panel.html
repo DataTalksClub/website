@@ -32,6 +32,13 @@
     </p>
   </div>
 {% endif %}
+{% comment %}
+  "Start self-paced" and "Just notify me" link to these two targets on the
+  page that hosts the form: courses/registration.js presets the form's
+  hidden intent from the one followed.
+{% endcomment %}
+<span id="register-self_paced" class="registration-intent-target"></span>
+<span id="register-notify" class="registration-intent-target"></span>
 <article class="card registration-panel" data-registration-state="{{ registration_state }}">
   {% if registration_state == "new_visitor" %}
     {% include "courses/_registration_state_new_visitor.html" with form=registration_form %}

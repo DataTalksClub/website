@@ -35,6 +35,7 @@ from courses.course_state import (
     FamilyCourseState,
 )
 from courses.models.cohort import Cohort, DeliveryMode
+from courses.services.self_paced import INTENT_NOTIFY, INTENT_SELF_PACED
 
 REGISTERED = "registered"
 APPLICATION = "application"
@@ -300,6 +301,17 @@ def _start_self_paced(
     return "", {}
 
 
+def intent_href(campaign_href: str, intent: str) -> str:
+    """The campaign link that opens its form with ``intent`` preselected.
+
+    On the page that hosts the form the link becomes ``#register-<intent>``
+    (``courses.views.course``); elsewhere the campaign URL's 301 keeps the
+    query and the panel presets the hidden field from it.
+    """
+
+    return f"{campaign_href}?intent={intent}" if campaign_href else ""
+
+
 def _state_action(
     course_state: FamilyCourseState,
     *,
@@ -352,10 +364,15 @@ def _state_action(
         else:
             secondary_href, secondary_attrs = self_paced_href, self_paced_attrs
     elif state in (BETWEEN, SELF_PACED_ONLY):
-        if not href:
+        if href:
+            # The one registration form tells the two apart by its intent
+            # (courses.services.self_paced): "Start self-paced" also enrolls
+            # in the self-paced edition, "Just notify me" only registers.
+            href = intent_href(campaign_href, INTENT_SELF_PACED)
+        else:
             href, attrs, kind = self_paced_href, self_paced_attrs, SELF_PACED
-        if state == BETWEEN:
-            secondary_href = campaign_href
+        if state == BETWEEN and campaign_href:
+            secondary_href = intent_href(campaign_href, INTENT_NOTIFY)
     if not href:
         return None
     if not secondary_href:

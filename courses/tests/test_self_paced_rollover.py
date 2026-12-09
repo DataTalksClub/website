@@ -151,6 +151,39 @@ class RegistrationFormTests(SelfPacedBase):
         page = self.client.get(self.page).content.decode()
         self.assertNotIn('name="rollover"', page)
 
+    def test_ctas_name_their_intent(self):
+        page = self.client.get(self.page).content.decode()
+        self.assertIn('href="#register-self_paced"', page)
+        self.assertIn('href="#register-notify"', page)
+        self.assertIn('id="register-self_paced"', page)
+        self.assertIn('id="register-notify"', page)
+        # Off the page, the campaign link keeps the intent through its 301.
+        response = self.client.get(f"{self.action}?intent=notify")
+        self.assertEqual(response.status_code, 301)
+        self.assertEqual(response["Location"], f"{self.page}?intent=notify#register")
+        notify = self.client.get(f"{self.page}?intent=notify").content.decode()
+        self.assertIn('name="intent" value="notify"', notify)
+        self.assertIn("Notify me about the next cohort", notify)
+
+    def test_notify_cta_registers_without_self_paced_enrollment(self):
+        account = self.member()
+        self.client.force_login(account)
+        page = self.client.get(f"{self.page}?intent=notify").content.decode()
+        self.assertIn('name="intent" value="notify"', page)
+        with self.captureOnCommitCallbacks(execute=True):
+            self.client.post(
+                self.action,
+                {
+                    "page": self.page,
+                    "intent": "notify",
+                    "rollover": "on",
+                    "accepted_newsletter": "on",
+                },
+            )
+        registration = CourseRegistration.objects.get()
+        self.assertTrue(registration.rollover)
+        self.assertFalse(Enrollment.objects.filter(student=account).exists())
+
     def test_self_paced_only_family_asks_to_be_told(self):
         self.past.delete()
         self.assertEqual(

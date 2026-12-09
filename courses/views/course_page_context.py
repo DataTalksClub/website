@@ -75,6 +75,7 @@ from courses.services.registration_counts import (
     public_course_and_family_registration_counts,
     public_course_registration_count,
 )
+from courses.services.self_paced import INTENT_NOTIFY, INTENT_SELF_PACED
 from courses.services.viewer_state import viewer_enrollments, viewer_registrations
 from courses.views.cohort_setup import cohort_setup_context
 from courses.views.course_homepage import add_course_homepage_info, get_course_outcome
@@ -90,6 +91,7 @@ from courses.views.family_primary_action import (
     cohort_is_running,
     cohort_words,
     family_primary_action,
+    intent_href,
     upcoming_cohort,
 )
 from courses.views.registration_marketing import registration_marketing
@@ -1876,6 +1878,24 @@ def _family_public_context(family: Course, today, page_path: str) -> dict:
         "family_registration": registration,
         "family_registration_href": (
             reverse("registration_campaign", args=[registration.campaign.slug])
+            if registration.campaign is not None
+            else ""
+        ),
+        # The two "next cohort" buttons of the join cards (owner decision
+        # 2026-12-09): the same form, told apart by its intent.
+        "family_register_self_paced_href": (
+            intent_href(
+                reverse("registration_campaign", args=[registration.campaign.slug]),
+                INTENT_SELF_PACED,
+            )
+            if registration.campaign is not None
+            else ""
+        ),
+        "family_register_notify_href": (
+            intent_href(
+                reverse("registration_campaign", args=[registration.campaign.slug]),
+                INTENT_NOTIFY,
+            )
             if registration.campaign is not None
             else ""
         ),

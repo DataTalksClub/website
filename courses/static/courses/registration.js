@@ -215,3 +215,27 @@ document.querySelectorAll("[data-registration-providers]").forEach(function (slo
       });
   });
 });
+
+
+/* "Start self-paced" / "Just notify me" (owner decision 2026-12-09): both
+   open the one registration form; the link's #register-<intent> target sets
+   its hidden intent, which decides whether the registration also starts the
+   self-paced edition (courses.services.self_paced). */
+(function () {
+  const PREFIX = "#register-";
+  const LABELS = { self_paced: "Start self-paced", notify: "Notify me about the next cohort" };
+  function applyIntent() {
+    const hash = window.location.hash || "";
+    if (hash.indexOf(PREFIX) !== 0) return;
+    const intent = hash.slice(PREFIX.length);
+    if (!Object.prototype.hasOwnProperty.call(LABELS, intent)) return;
+    document.querySelectorAll('[data-registration-form] input[name="intent"]').forEach(function (input) {
+      input.value = intent;
+      const form = input.form;
+      const submit = form && form.querySelector("[data-registration-submit]");
+      if (submit && submit.dataset.intentLabels !== "off") submit.textContent = LABELS[intent];
+    });
+  }
+  window.addEventListener("hashchange", applyIntent);
+  applyIntent();
+})();

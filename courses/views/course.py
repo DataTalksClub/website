@@ -123,13 +123,18 @@ def course_family_view(request: HttpRequest, course_slug: str) -> HttpResponse:
         context["family_registration_href"] = "#register"
         # The primary action's own register links jump to the section too.
         campaign_url = reverse("registration_campaign", args=[campaign.slug])
+        # A link that names an intent ("Start self-paced", "Just notify me")
+        # becomes ``#register-<intent>``: the section's script presets the
+        # form's hidden intent from it (courses/registration.js).
+        context["family_register_self_paced_href"] = "#register-self_paced"
+        context["family_register_notify_href"] = "#register-notify"
         action = context.get("family_action")
         if action is not None:
             changes = {}
-            if getattr(action, "href", "") == campaign_url:
-                changes["href"] = "#register"
-            if getattr(action, "secondary_href", "") == campaign_url:
-                changes["secondary_href"] = "#register"
+            for field in ("href", "secondary_href"):
+                local = _on_page_register_href(getattr(action, field, ""), campaign_url)
+                if local:
+                    changes[field] = local
             if changes:
                 context["family_action"] = dataclasses.replace(action, **changes)
     # The course's printable worksheet(s), each with the optional Weekly signup
@@ -142,3 +147,14 @@ def course_family_view(request: HttpRequest, course_slug: str) -> HttpResponse:
         "courses/course_family.html",
         context,
     )
+
+
+def _on_page_register_href(href: str, campaign_url: str) -> str:
+    """``#register`` (or ``#register-<intent>``) for a link to this page's own campaign."""
+
+    if href == campaign_url:
+        return "#register"
+    prefix = f"{campaign_url}?intent="
+    if href.startswith(prefix):
+        return f"#register-{href.removeprefix(prefix)}"
+    return ""
