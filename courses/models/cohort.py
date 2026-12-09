@@ -206,6 +206,17 @@ class Course(SourceProvenanceModel):
     def __str__(self):
         return self.title
 
+    @property
+    def short_title(self) -> str:
+        """The family's short name ("ML Zoomcamp"): its SEO heading without the year.
+
+        Used where the full title does not fit (a lesson's ``<title>``, the
+        homework page's four-level trail on a phone); falls back to ``title``.
+        """
+
+        heading = re.sub(r"\s+\d{4}\s*$", "", self.seo_heading or "").strip()
+        return heading or self.title
+
     class Meta:
         db_table = "courses_course_family"
         constraints = [

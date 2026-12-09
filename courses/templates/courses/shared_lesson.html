@@ -1,11 +1,11 @@
 {% extends "core/content_page.html" %}
 {% load breadcrumbs seo %}
 
-{% block document_title %}{{ lesson.title }} — {{ course_family.title }} — DataTalks.Club{% endblock %}
+{% block document_title %}{{ lesson_document_title }}{% endblock %}
 
 {% block metadata %}
     {% canonical_link canonical_url %}
-    <meta name="description" content="{{ lesson.title }}, part of {{ module.title }} in the current {{ course_family.title }} curriculum.">
+    <meta name="description" content="{{ lesson_description }}">
 {% endblock %}
 
 {% block page_styles %}
@@ -87,7 +87,7 @@
           <div class="module-main">
             {% include "courses/_lesson_video.html" with video_title=lesson.title %}
             <article class="prose prose-reading lesson-content">
-              {{ lesson.rendered_html|safe }}
+              {{ lesson_html|safe }}
             </article>
 
             {% include "courses/_delivery_panel.html" with terminal_homework=terminal_homework %}

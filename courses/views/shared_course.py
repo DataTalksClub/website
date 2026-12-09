@@ -44,6 +44,11 @@ from courses.services.course_rail import (
     lessons_of,
     rail_placement,
 )
+from courses.services.lesson_page_meta import (
+    lesson_body_html,
+    lesson_description,
+    lesson_document_title,
+)
 from courses.services.module_syllabus import module_syllabus
 from courses.services.registration_campaigns import family_registration
 from courses.templatetags.attempt_rail import ATTEMPT_STATUS_PILLS, cohort_attempts_for_request
@@ -480,6 +485,13 @@ def shared_lesson_view(
             "course_family": course,
             "module": module,
             "lesson": lesson,
+            "lesson_document_title": lesson_document_title(lesson, module, course),
+            "lesson_description": lesson_description(
+                lesson.rendered_html,
+                fallback=lesson.summary
+                or f"{lesson.title}: a lesson of {module.display_title} in {course.title}.",
+            ),
+            "lesson_html": lesson_body_html(lesson.rendered_html, lesson.title),
             "lessons": siblings,
             "previous_lesson": previous_lesson,
             "next_lesson": next_lesson,

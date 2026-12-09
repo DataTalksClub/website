@@ -17,6 +17,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from courses.curriculum_source_validators import validate_unit_code_sources
+from courses.services.module_numbering import module_display_title, module_number
 
 from .timing import TimingOwner
 
@@ -159,13 +160,25 @@ class SharedModule(SourceProvenanceModel):
             course_id=self.curriculum.course_id, identifier=self.slug
         ).exists():
             raise ValidationError(
-                {
-                    "slug": (
-                        f"{self.slug!r} is already a cohort identifier in this "
-                        "course family."
-                    )
-                }
+                {"slug": (f"{self.slug!r} is already a cohort identifier in this course family.")}
             )
+
+    @property
+    def number(self) -> int:
+        """The course's own number for this module, from the slug prefix.
+
+        ``08-deep-learning`` is module 8 even when no ``07-`` module exists;
+        a slug without a numeric prefix falls back to its (0-based) position
+        + 1.  See ``courses.services.module_numbering``.
+        """
+
+        return module_number(self.slug, (self.position or 0) + 1) or 0
+
+    @property
+    def display_title(self) -> str:
+        """The title without a leading "Module N:" (one rule for every course)."""
+
+        return module_display_title(self.title)
 
     def __str__(self) -> str:
         return self.title
