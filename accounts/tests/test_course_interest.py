@@ -126,16 +126,13 @@ class AssociationTests(CourseInterestBase):
             with self.subTest(orphan):
                 self.assertIsNone(course_interest.resolve_download(orphan))
 
-    def test_the_course_page_lists_its_download_with_an_independent_pdf_link(self):
+    def test_the_course_page_links_to_its_resource_landing_page(self):
         page = self.client.get("/courses/ml-zoomcamp").content.decode()
         self.assertIn('id="download"', page)
         self.assertIn("ML Roadmap Tracker", page)
-        self.assertIn('href="/downloads/ml-zoomcamp-roadmap-tracker.pdf" download', page)
-        self.assertIn('action="/downloads/ml-zoomcamp-roadmap-tracker/subscribe"', page)
-        self.assertIn("note my interest in Machine Learning Zoomcamp", page)
-        # The box is never pre-ticked, and the course page carries no CSRF token.
-        self.assertNotIn("checked", page.split('id="download"')[1].split("</section>")[0])
-        self.assertNotIn("csrfmiddlewaretoken", page.split('id="download"')[1])
+        self.assertIn('href="/downloads/ml-zoomcamp-roadmap-tracker"', page)
+        self.assertNotIn('href="/downloads/ml-zoomcamp-roadmap-tracker.pdf"', page)
+        self.assertNotIn('action="/downloads/ml-zoomcamp-roadmap-tracker/subscribe"', page)
         self.assertNotIn("Orphan Tracker", page)
 
     def test_a_course_without_a_download_draws_no_chapter(self):
@@ -175,8 +172,8 @@ class AssociationTests(CourseInterestBase):
                 self.assertNotIn(absent, page)
         # Another course keeps its worksheet chapter.
         other = self.client.get("/courses/ml-zoomcamp").content.decode()
-        self.assertIn('href="/downloads/ml-zoomcamp-roadmap-tracker.pdf" download', other)
-        self.assertIn('action="/downloads/ml-zoomcamp-roadmap-tracker/subscribe"', other)
+        self.assertIn('href="/downloads/ml-zoomcamp-roadmap-tracker"', other)
+        self.assertNotIn('href="/downloads/ml-zoomcamp-roadmap-tracker.pdf"', other)
         # The worksheet stays associated with its course for the Downloads catalogue.
         self.assertEqual(
             [d.slug for d in course_interest.downloads_for_course("de-zoomcamp", de.title)],
@@ -186,10 +183,11 @@ class AssociationTests(CourseInterestBase):
         assert de_download is not None
         self.assertEqual(de_download.course_slug, "de-zoomcamp")
         self.assertEqual(
-            self.client.get("/downloads/data-engineering-roadmap-tracker.pdf").status_code, 200
+            self.client.get("/downloads/data-engineering-roadmap-tracker").status_code, 200
         )
 
-    def test_every_worksheet_pdf_still_downloads_directly(self):
+    @override_settings(DOWNLOADS_GATE_LEGACY_PDF=False)
+    def test_each_pdf_downloads_directly_when_the_legacy_gate_is_disabled(self):
         for slug in (
             "ml-zoomcamp-roadmap-tracker",
             "orphan-roadmap-tracker",
