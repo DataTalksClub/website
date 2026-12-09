@@ -22,7 +22,7 @@ from courses.models import (
     RegistrationCampaign,
     User,
 )
-from test_support.course_catalog import make_cohort
+from test_support.course_catalog import make_cohort, make_shared_modules
 
 CAMPAIGN_URL = "https://courses.datatalks.club/register/de-zoomcamp/"
 
@@ -203,9 +203,10 @@ class FamilyHeroStateLineTests(TestCase):
             title="Facts Course",
             github_repo_url="https://github.com/example/facts-course",
             weekly_commitment="Free. Plan for 10 to 15 hours a week during the cohort.",
-            catalog_duration_weeks=10,
             catalog_hours_per_week="10–15",
         )
+        # Six modules and one project to pass: (6 + 1) + 3 = 10 weeks.
+        make_shared_modules(self.family, 6)
         self.url = reverse("course_family", args=[self.family.slug])
 
     def hero(self, response) -> str:
@@ -241,20 +242,20 @@ class FamilyHeroStateLineTests(TestCase):
         hero = self.hero(self.client.get(self.url))
 
         self.assertIn("The 2026 cohort is running. Week 1 of 9. You can still join.", hero)
-        # Its own span (65 days, 9 weeks), not the catalogue's 10.
-        self.assertIn('<p class="course-hero-state">9 weeks', hero)
+        # The family's length (10 weeks), not the cohort's span (65 days).
+        self.assertIn('<p class="course-hero-state">10 weeks', hero)
         self.assertNotIn("Starts", hero)
 
 
 class CourseStateLineUnitTests(SimpleTestCase):
-    def test_the_cohort_span_is_the_length(self):
-        # DE 2027 runs Jan 18 - Apr 12: 12 weeks, whatever the catalogue says.
+    def test_the_family_length_not_the_cohort_span_is_the_length(self):
+        # DE 2027 runs Jan 18 - Apr 12 (12 weeks); the family's length is said.
         cohort = SimpleNamespace(start_date=date(2027, 1, 18), end_date=date(2027, 4, 12))
 
         self.assertEqual(
-            course_state_line(next_cohort=cohort, duration_weeks=17),
+            course_state_line(next_cohort=cohort, duration_weeks=10),
             # The schedule's own date format, so the hero and the program agree.
-            "Starts Mon 18 Jan 2027 · 12 weeks · free",
+            "Starts Mon 18 Jan 2027 · 10 weeks · free",
         )
 
     def test_only_backed_parts_are_said(self):

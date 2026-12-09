@@ -35,6 +35,7 @@ from test_support.course_catalog import (
     drop_cohort,
     make_cohort,
     make_family,
+    make_shared_modules,
 )
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
@@ -449,12 +450,12 @@ class HomepageCourseStateTests(TestCase):
     def test_the_facts_line_shows_what_the_records_hold_and_nothing_else(self) -> None:
         full = make_family("full-zoomcamp", "Full Zoomcamp")
         full.catalog_level = CatalogLevel.choices[0][0]
-        full.catalog_duration_weeks = 9
-        full.save(update_fields=["catalog_level", "catalog_duration_weeks"])
+        full.save(update_fields=["catalog_level"])
+        # Five modules, one project to pass: (5 + 1) + 3 = 9 weeks.
+        make_shared_modules(full, 5)
         make_cohort(full, self.today.year, start_date=self._day(-30))
         partial = make_family("partial-zoomcamp", "Partial Zoomcamp")
-        partial.catalog_duration_weeks = 1
-        partial.save(update_fields=["catalog_duration_weeks"])
+        make_shared_modules(partial, 1)
         _edit(
             make_cohort(partial, self._day(-200).year, start_date=self._day(-200)),
             end_date=self._day(-90),
@@ -474,7 +475,7 @@ class HomepageCourseStateTests(TestCase):
         # A finished live cohort and none announced: the family's state
         # (courses/course_state.py) is "between cohorts".
         self.assertEqual(
-            self._entry("partial-zoomcamp").facts, ("1 week", "Self-paced until the next cohort")
+            self._entry("partial-zoomcamp").facts, ("5 weeks", "Self-paced until the next cohort")
         )
         self.assertEqual(self._entry("bare-zoomcamp").facts, ("Self-paced until the next cohort",))
 
@@ -502,9 +503,9 @@ class HomepageCourseStateTests(TestCase):
         build_reviewed_catalog()
         family = Course.objects.get(slug="ml-zoomcamp")
         family.catalog_level = CatalogLevel.choices[0][0]
-        family.catalog_duration_weeks = 16
         family.github_repo_url = "https://github.com/DataTalksClub/machine-learning-zoomcamp"
-        family.save(update_fields=["catalog_level", "catalog_duration_weeks", "github_repo_url"])
+        family.save(update_fields=["catalog_level", "github_repo_url"])
+        make_shared_modules(family, 9)
 
         home = {entry.family: entry for entry in course_catalog()}
         catalogue_cards = self.client.get(reverse("course_list")).context["catalog_cards"]
@@ -682,9 +683,10 @@ class HomepageCourseOrderTests(TestCase):
             make_cohort(family, self.today.year - 1)
             make_cohort(family, self.today.year)
 
-        # Cohorts, their build items, every family's campaigns, and every
-        # cohort's last deadline: four reads, none of them per family.
-        self.assertEqual(before, 4)
+        # Cohorts, their build items, every family's campaigns, every
+        # cohort's last deadline, and every family's modules and homework for
+        # its length: six reads, none of them per family.
+        self.assertEqual(before, 6)
         self.assertEqual(queries(), before)
 
     def test_a_failed_state_read_leaves_the_cards_without_their_state_lines(self) -> None:

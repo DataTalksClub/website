@@ -614,14 +614,19 @@ def _public_cohort_or_404(course_slug: str, cohort_identifier: str | int | None)
 def course_family_page_data(course_slug: str):
     """The visible family with its cohorts, shared across workers (``_FAMILY_ROW_CACHE``)."""
 
-    family = _FAMILY_ROW_CACHE.get_or_compute(
-        (course_slug, _savepoint_scope()),
-        lambda: (
+    def load() -> Course | None:
+        family = (
             Course.objects.prefetch_related("cohorts")
             .filter(slug=course_slug, visible=True)
             .first()
-        ),
-    )
+        )
+        if family is not None:
+            # The family's length rides in the cached row, so a warm render
+            # on any worker reads no curriculum for it.
+            Course.prime_duration_weeks([(family, family.cohorts.all())])
+        return family
+
+    family = _FAMILY_ROW_CACHE.get_or_compute((course_slug, _savepoint_scope()), load)
     if family is None:
         raise Http404("No Course matches the given query.")
     return family
@@ -1733,15 +1738,10 @@ def _family_public_context(family: Course, today, page_path: str) -> dict:
     if state_driven:
         # The hero line carries the date; the quiet line under the actions
         # keeps the length, the weekly time and the price.
-        state_cohort = course_state.cohort
         meta = {
-            # The running or announced cohort's own span is its length; the
-            # catalogue's curated length otherwise.
-            "duration_weeks": (
-                max(1, round((state_cohort.end_date - state_cohort.start_date).days / 7))
-                if state_cohort is not None and state_cohort.start_date and state_cohort.end_date
-                else family.catalog_duration_weeks
-            ),
+            # The family's length from its modules and projects to pass
+            # (``Course.duration_weeks``), the number every surface says.
+            "duration_weeks": family.duration_weeks,
             "hours_per_week": family.catalog_hours_per_week,
             "registered": registered if campaign is not None else None,
         }
@@ -1754,7 +1754,7 @@ def _family_public_context(family: Course, today, page_path: str) -> dict:
         state_line = course_state_line(
             next_cohort=hero_next_cohort,
             running_cohort=running_front_cohort,
-            duration_weeks=family.catalog_duration_weeks,
+            duration_weeks=family.duration_weeks,
             hours_per_week=family.catalog_hours_per_week,
         )
     pills: list[str] = []
@@ -1810,7 +1810,11 @@ def _family_public_context(family: Course, today, page_path: str) -> dict:
             course_state.cohort or course_state.ended_cohort
         ),
         "family_cohort_facts": (
-            cohort_facts_line(course_state, registered=registered if campaign else None)
+            cohort_facts_line(
+                course_state,
+                duration_weeks=family.duration_weeks,
+                registered=registered if campaign else None,
+            )
             if state_driven
             else ""
         ),
@@ -1857,7 +1861,7 @@ def _family_public_context(family: Course, today, page_path: str) -> dict:
                     if present
                 ).capitalize(),
                 cohort=schedule_cohort,
-                duration_weeks=family.catalog_duration_weeks,
+                duration_weeks=family.duration_weeks,
                 hours_per_week=family.catalog_hours_per_week,
                 module_count=len(program_modules),
                 project_count=len(program_projects),

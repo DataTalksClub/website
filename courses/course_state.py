@@ -461,7 +461,12 @@ def hero_meta_line(
     return " · ".join(parts)
 
 
-def cohort_facts_line(course_state: FamilyCourseState, *, registered: int | None = None) -> str:
+def cohort_facts_line(
+    course_state: FamilyCourseState,
+    *,
+    duration_weeks: int | None = None,
+    registered: int | None = None,
+) -> str:
     """The live-cohort card's one fact line.
 
     "Mon 18 Jan 2027 – Mon 12 Apr 2027 · 12 weeks · 19,681 registered".
@@ -473,10 +478,11 @@ def cohort_facts_line(course_state: FamilyCourseState, *, registered: int | None
     parts: list[str] = []
     if cohort.start_date and cohort.end_date:
         parts.append(f"{course_date(cohort.start_date)} – {course_date(cohort.end_date)}")
-        weeks = max(1, round((cohort.end_date - cohort.start_date).days / 7))
-        parts.append(f"{weeks} week{'' if weeks == 1 else 's'}")
     elif cohort.start_date:
         parts.append(f"Starts {course_date(cohort.start_date)}")
+    # The family's length (``Course.duration_weeks``), not the dates' span.
+    if duration_weeks:
+        parts.append(f"{duration_weeks} week{'' if duration_weeks == 1 else 's'}")
     if course_state.is_running and course_state.week and course_state.total_weeks:
         parts.append(f"week {course_state.week} now")
     if registered:

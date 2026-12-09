@@ -290,6 +290,7 @@ module = [
     "courses.sponsor_capabilities",
     "courses.tests.test_course_family_sponsors",
     "courses.tests.test_course_catalog_feedback",
+    "courses.tests.test_course_duration_formula",
     "scripts.tests.test_import_event_duplicate_merges",
     "scripts.prod.import_event_backfill",
     "scripts.prod.import_event_cohorts",

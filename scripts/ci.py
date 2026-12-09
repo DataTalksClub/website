@@ -463,6 +463,8 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     # Site feedback 3.1: /courses catalogue facets, filters and reviews.
     "courses/catalog_facets.py",
     "courses/tests/test_course_catalog_feedback.py",
+    # Owner, 2026-12-09: course length = (modules + 1) + 3 x projects to pass.
+    "courses/tests/test_course_duration_formula.py",
     # Learner-profile gate, per-course registration questions, signup email
     # consent and the CMP learner-profile reconciler.
     "accounts/services/cmp_learner_profile_import.py",
