@@ -1698,7 +1698,8 @@ class SlackPageParserTests(_CheckoutCase):
                 record["benefits"][0]["channels"], ["#synthetic-general", "#synthetic-random"]
             )
             self.assertEqual([step["title"] for step in record["steps"]], ["One", "Two", "Three"])
-            self.assertEqual(record["faq"], [{"question": "Is it free", "answer": "Yes."}])
+            # The page has no FAQ; a source that still carries one syncs without it.
+            self.assertNotIn("faq", record)
             self.assertEqual(record["provenance"]["revision"], "a" * 40)
             result = parser.upsert(items[0], source, media_store())
         self.assertEqual(result.action, "created")
@@ -1711,6 +1712,16 @@ class SlackPageParserTests(_CheckoutCase):
         self.assertFalse(
             SyncedDocument.objects.filter(source=source, content_kind="slack_page").exists()
         )
+
+    def test_a_page_without_a_faq_list_is_published(self) -> None:
+        source = _source("dtc-content")
+        parser = get_parser("slack_page")
+        without_faq = _slack_yaml().replace(b"faq:\n- {question: Is it free, answer: Yes.}\n", b"")
+        self.assertNotIn(b"faq", without_faq)
+        with self.checkout({"slack.yaml": without_faq}) as checkout:
+            items = parser.discover(checkout, source)
+        self.assertEqual([item.key for item in items], ["slack"])
+        self.assertNotIn("faq", items[0].data["record"])
 
     def test_a_repository_without_the_page_publishes_no_row(self) -> None:
         source = _source("dtc-content")

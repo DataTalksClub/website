@@ -4,8 +4,8 @@
 front door, and it is the page the first shell copies quietly broke: five pages
 lost the Slack link because each carried its own masthead.  The page now includes
 the shared shell instead, so these tests pin what the rebuilt page must still
-offer -- the hero, the benefits with their channels, the joining steps, the FAQ
-and the one action it owns, all read from the page's own synced row -- next to
+offer -- the hero, the benefits with their channels, the joining steps and the
+one action it owns, all read from the page's own synced row -- next to
 the design contract every page in the system carries.
 """
 
@@ -130,14 +130,27 @@ class SlackPageTests(TestCase):
             f'<a class="band-link slack-guide-link" href="{guide}">Read the Slack guide', self.body
         )
 
-    def test_the_three_joining_steps_and_the_faq_render(self) -> None:
+    def test_the_guide_is_the_only_link_under_the_benefits(self) -> None:
+        self.assertEqual(self.body.count("slack-guide-link"), 1)
+        self.assertNotIn("slack-communities", self.body)
+
+    def test_the_three_joining_steps_render(self) -> None:
         for step in self.page["steps"]:
             self.assertIn(escape(step["title"]), self.body)
         self.assertIn('<ol class="steps steps-count-3" role="list">', self.body)
         self.assertEqual(self.body.count('<li class="steps-item">'), 3)
-        # FAQ answers are Markdown, rendered to sanitized links.
-        self.assertIn(escape(self.page["faq"][0]["question"]), self.body)
-        self.assertIn('<a href="https://example.invalid/troubleshooting">help form</a>', self.body)
+
+    def test_the_page_has_no_faq_and_no_faq_structured_data(self) -> None:
+        """The FAQ section is gone; its one unique answer is a line under the steps."""
+
+        self.assertNotIn("faq-list", self.body)
+        self.assertNotIn("FAQPage", self.body)
+        self.assertNotIn("Questions before you join", self.body)
+        self.assertIn(
+            '<a class="band-link" href="/community/slack/">'
+            "get a new invitation on your request page →</a>",
+            self.body,
+        )
 
     def test_the_page_draws_no_eyebrow(self) -> None:
         main = self.body[self.body.index("<main") : self.body.index("</main>")]

@@ -38,10 +38,13 @@
 
   /* --- benefits: one card per thing members do, the channels it happens
          in as plain chips holding mono literals.  Two columns inside the
-         page's one content column (three made each card too narrow, so its
-         chips stacked one per line); the shared card's column flex keeps a
-         row's cards one height, and the chip row is pinned to the card foot
-         so the rows line up. */
+         page's one content column.  Every card names three channels and
+         lists them one per line: channel names run from five characters to
+         twenty-four, so chips that flow inline wrap to one, two or three
+         rows depending on the names, and a row's two cards never match.  One
+         per line, the list is the same height in every card at every width;
+         pinned to the card foot, it starts and ends level across a row even
+         when one body runs a line longer than its neighbour's. */
   .slack-benefits {
     display: grid;
     gap: var(--space-grid);
@@ -53,8 +56,9 @@
   .slack-benefit h3 { font-size: 1.1rem; }
   .slack-benefit p { color: var(--body-text); font-size: 0.95rem; margin: 0; }
   .channel-list {
+    align-items: flex-start;
     display: flex;
-    flex-wrap: wrap;
+    flex-direction: column;
     gap: var(--space-2);
     list-style: none;
     margin: auto 0 0;
@@ -180,7 +184,6 @@
     <p class="slack-start">
       {{ slack.start_here }}
       <a class="band-link slack-guide-link" href="{% url 'docs-page' 'general/slack/' %}">Read the Slack guide: every channel and how to get help →</a>
-      <a class="band-link slack-guide-link" href="{% url 'public-article' slug='slack-communities' %}">More data science Slack communities →</a>
     </p>
   </section>
 
@@ -213,15 +216,15 @@
         {% endstep %}
       {% endfor %}
     {% endsteps %}
-  </section>
-
-  <section class="slack-chapter page-chapter" aria-labelledby="slack-faq-heading">
-    <div class="band-head">
-      <div>
-        <h2 id="slack-faq-heading">Questions before you join</h2>
-      </div>
-    </div>
-    {% include "core/_faq.html" with items=slack.faq %}
+    {% comment %}
+      The page has no FAQ.  The one answer a reader could find nowhere else --
+      what to do with an invitation that expired or does not work -- is this
+      line under the step it belongs to; the rest is in the Slack guide.
+    {% endcomment %}
+    <p class="slack-start slack-invite-help">
+      If your invitation has expired or doesn't work,
+      <a class="band-link" href="{{ join_url }}">get a new invitation on your request page →</a>
+    </p>
   </section>
 
   <section class="slack-chapter page-chapter" aria-labelledby="slack-close-heading">

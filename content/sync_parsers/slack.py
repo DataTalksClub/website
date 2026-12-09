@@ -4,9 +4,12 @@ The page is authored in the structured content repository (``slack.yaml``); it
 used to be a Liquid page in the legacy main-site repository that the staged
 pipeline rendered into a ``resolve_public_document`` row.  The record carries
 exactly what the page renders -- the hero copy, the benefits with the channels
-each one names, the three joining steps, the FAQ (Markdown answers), the
-closing line -- so the view keeps reading a
-row's own shape instead of a rendered-document column it never used.
+each one names, the three joining steps, the closing line -- so the view keeps
+reading a row's own shape instead of a rendered-document column it never used.
+
+The page has no FAQ any more (owner, 2026-12-09).  A source file that still
+carries a ``faq`` list is accepted and the list is dropped, so the page keeps
+syncing while the content repository removes it.
 
 Like the platform catalog, the page is one published row: it exists when the
 repository authors it and 404s when none does, which is the contract the
@@ -43,6 +46,7 @@ _TEXT_FIELDS = {
     "close_title": 200,
     "close_text": 400,
 }
+#: ``faq`` is tolerated and ignored: the page stopped rendering one.
 _FIELDS = {*_TEXT_FIELDS, "benefits", "steps", "faq"}
 
 
@@ -111,13 +115,11 @@ class SlackPageParser:
         steps = _entries(raw.get("steps"), "steps", {"title": 100, "body": 400})
         if len(steps) != 3:
             base.fail("slack page steps must be three", SOURCE_FILE)
-        faq = _entries(raw.get("faq"), "faq", {"question": 200, "answer": 1000})
         record = {
             "public_path": PUBLIC_PATH,
             **page,
             "benefits": benefits,
             "steps": steps,
-            "faq": faq,
             "provenance": builder._provenance(
                 repository=REPOSITORY,
                 revision=checkout.commit_sha,
