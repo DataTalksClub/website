@@ -944,10 +944,16 @@ def _get_pooled_provider_session() -> _PooledProviderSession:
 
 #: The hosts a sign-in callback talks to: Google's token endpoint, GitHub's
 #: token endpoint and GitHub's API (profile and addresses).
+#:
+#: GitHub's API is warmed through ``/rate_limit``, the one endpoint GitHub does
+#: not charge against the REST quota.  An anonymous ``HEAD /`` is charged: every
+#: worker of every container on the host spent one of the egress IP's 60
+#: anonymous requests an hour each round, which exhausted the quota within
+#: minutes and failed production content sync with 403 (incident 2026-12-09).
 PROVIDER_KEEPWARM_URLS = (
     "https://oauth2.googleapis.com/",
     "https://github.com/",
-    "https://api.github.com/",
+    "https://api.github.com/rate_limit",
 )
 #: Seconds between keep-warm rounds, drawn uniformly per round so the workers
 #: of both replicas do not fire together.
