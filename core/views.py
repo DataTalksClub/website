@@ -819,6 +819,8 @@ def _render_404(request: HttpRequest) -> HttpResponse:
         "primary_navigation": primary_navigation,
         "primary_navigation_groups": primary_navigation_groups,
         "primary_navigation_loose": primary_navigation_loose,
+        # The footer's Downloads link, as core.context_processors draws it.
+        "downloads_catalog_enabled": bool(getattr(settings, "DOWNLOADS_CATALOG_ENABLED", False)),
         "site_announcement": site_announcement,
         "account_login_url": login_url_for_path(safe_next_path(request)),
         "account_entry": AccountEntry(request),

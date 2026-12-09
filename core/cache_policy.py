@@ -314,6 +314,8 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "accounts.views.welcome.welcome": PRIVATE_DYNAMIC,
     "accounts.views.welcome.profile_review": PRIVATE_DYNAMIC,
     "accounts.views.newsletter.newsletter_confirm": PRIVATE_DYNAMIC,
+    # A queued newsletter signup's Relay outcome for its own signed token.
+    "core.views.newsletter_status": PRIVATE_DYNAMIC,
     "allauth.account.views.AccountInactiveView": PRIVATE_DYNAMIC,
     "allauth.account.views.ConfirmEmailView": PRIVATE_DYNAMIC,
     "allauth.account.views.ConfirmLoginCodeView": PRIVATE_DYNAMIC,
@@ -559,6 +561,9 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "management_api.urls.course_instructors": PRIVATE_DYNAMIC,
     "studio.instructor_views.course_instructors": PRIVATE_DYNAMIC,
     "studio.instructor_views.course_instructors_set": PRIVATE_DYNAMIC,
+    "management_api.urls.course_self_paced": PRIVATE_DYNAMIC,
+    "studio.self_paced_views.course_self_paced": PRIVATE_DYNAMIC,
+    "studio.self_paced_views.course_self_paced_open": PRIVATE_DYNAMIC,
     "studio.views.audit_detail": PRIVATE_DYNAMIC,
     "studio.views.audit_export": PRIVATE_DYNAMIC,
     "studio.views.audit_list": PRIVATE_DYNAMIC,

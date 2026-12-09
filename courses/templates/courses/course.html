@@ -553,7 +553,10 @@
                                     {% endif %}
                                     <p class="course-row-when">
                                       <span class="sr-only">Deadline:</span>
-                                      {{ hw.due_date|user_deadline:request }}{% if hw.is_scored and is_authenticated %}<span class="course-row-note"> · Already scored</span>{% endif %}
+                                      {{ hw.due_date|user_deadline:request }}
+                                      {% if hw.is_scored and is_authenticated %}
+                                        <span class="course-row-note">· Already scored</span>
+                                      {% endif %}
                                     </p>
                                     {% if not hw.is_scored and hw.state != 'CL' %}
                                       {% comment %}A closed row counts down to nothing.{% endcomment %}
@@ -600,7 +603,14 @@
                             {% endif %}
                             <p class="course-row-when">
                               <span class="sr-only">Deadline:</span>
-                              {% if project.state == 'PR' and project.submitted or project.state == 'CO' %}{{ project.peer_review_due_date|user_deadline:request }}{% else %}{{ project.submission_due_date|user_deadline:request }}{% endif %}{% if project.state == 'CO' and is_authenticated %}<span class="course-row-note"> · Completed</span>{% endif %}
+                              {% if project.state == 'PR' and project.submitted or project.state == 'CO' %}
+                          {{ project.peer_review_due_date|user_deadline:request }}
+                        {% else %}
+                          {{ project.submission_due_date|user_deadline:request }}
+                        {% endif %}
+                        {% if project.state == 'CO' and is_authenticated %}
+                          <span class="course-row-note">· Completed</span>
+                        {% endif %}
                             </p>
                             {% if project.state == 'PR' and project.submitted %}
                               <span
@@ -662,7 +672,10 @@
                       {% endif %}
                       <p class="course-row-when">
                         <span class="sr-only">Deadline:</span>
-                        {{ hw.due_date|user_deadline:request }}{% if hw.is_scored and is_authenticated %}<span class="course-row-note"> · Already scored</span>{% endif %}
+                        {{ hw.due_date|user_deadline:request }}
+                        {% if hw.is_scored and is_authenticated %}
+                          <span class="course-row-note">· Already scored</span>
+                        {% endif %}
                       </p>
                       {% comment %}
                         A closed row (also a homework not opened yet) shows its date
@@ -728,7 +741,14 @@
                       {% endif %}
                       <p class="course-row-when">
                         <span class="sr-only">Deadline:</span>
-                        {% if project.state == 'PR' and project.submitted or project.state == 'CO' %}{{ project.peer_review_due_date|user_deadline:request }}{% else %}{{ project.submission_due_date|user_deadline:request }}{% endif %}{% if project.state == 'CO' and is_authenticated %}<span class="course-row-note"> · Completed</span>{% endif %}
+                        {% if project.state == 'PR' and project.submitted or project.state == 'CO' %}
+                          {{ project.peer_review_due_date|user_deadline:request }}
+                        {% else %}
+                          {{ project.submission_due_date|user_deadline:request }}
+                        {% endif %}
+                        {% if project.state == 'CO' and is_authenticated %}
+                          <span class="course-row-note">· Completed</span>
+                        {% endif %}
                       </p>
                       {% if project.state == 'PR' and project.submitted %}
                         <span
@@ -787,7 +807,9 @@
                       class="filter-pill interactive-lift"
                       href="{% url 'cohort' course_family.slug edition.identifier %}"
                       title="{{ edition.title }}"
-                      {% if edition.pk == course.pk %}aria-current="page"{% endif %}
+                      {% if edition.pk == course.pk %}
+                        aria-current="page"
+                      {% endif %}
                     >{{ edition.identifier }}</a>
                   </li>
                 {% endfor %}

@@ -189,6 +189,11 @@ class SignedInPublicPartIsolationTests(TestCase):
         # back it with a database table, so its reads are not page queries.
         return sum(1 for query in warm if PAGE_CACHE_TABLE not in query["sql"])
 
+    # The per-member home cache (68aa34d5) serves a warm signed-in ``/`` with
+    # no page queries in either case; it is a separate layer with its own
+    # tests (core.tests.test_member_home), so it is off while this measures
+    # what the shared public cache saves.
+    @override_settings(MEMBER_HOME_CONTEXT_TTL=0)
     def test_warm_signed_in_request_spends_fewer_queries_with_the_shared_cache(self) -> None:
         for path in self._signed_in_paths():
             with self.subTest(path=path):

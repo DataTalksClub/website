@@ -93,11 +93,18 @@ class CohortNoindexTests(TestCase):
                     response.content,
                 )
 
-    def test_cohort_projects_gallery_keeps_noindex(self):
-        response = self.get("/courses/ml-zoomcamp/2026/projects")
+    def test_cohort_filtered_projects_gallery_keeps_noindex(self):
+        # dc1e2e6c removed the cohort-scoped gallery path: a cohort's projects
+        # are the course gallery filtered by year, which stays noindex and
+        # canonical to the unfiltered gallery.
+        self.assertEqual(self.get("/courses/ml-zoomcamp/2026/projects").status_code, 404)
+        response = self.get("/courses/ml-zoomcamp/projects?year=2026")
         self.assertEqual(response.status_code, 200)
-        self.assertTrue(response["X-Robots-Tag"].startswith("noindex"))
-        self.assertIn(COHORT_META, response.content)
+        self.assertIn(b'<meta name="robots" content="noindex">', response.content)
+        self.assertIn(
+            b'<link rel="canonical" href="https://datatalks.club/courses/ml-zoomcamp/projects">',
+            response.content,
+        )
 
     def test_cohort_subpage_canonical_never_points_at_the_cohort_root(self):
         response = self.get("/courses/ml-zoomcamp/2026/leaderboard")

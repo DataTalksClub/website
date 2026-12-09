@@ -1667,16 +1667,10 @@ def event_registration_verify(request: HttpRequest) -> HttpResponse:
         )
     from courses.services import email_verification
 
-    seat_email = (
-        EventRegistration.objects.filter(pk=payload["registration_id"])
-        .values_list("normalized_email", flat=True)
-        .first()
-    )
     with transaction.atomic():
-        # The address first, then the seat: every first-touch path takes the
-        # locks in this order (``courses.services.email_verification``).
-        if seat_email:
-            email_verification.lock_address(seat_email)
+        # Only the seat is locked here: the address is confirmed (and what
+        # waits on it cascaded) by the seat's follow-up job, which takes the
+        # address lock first, then the seats (``courses.services.email_verification``).
         # One locked read brings everything the confirmation needs: the event
         # (redirect target, mail context), its series (mail sender) and the
         # account (mail recipient, timezone), instead of a lazy round trip to
@@ -1701,20 +1695,13 @@ def event_registration_verify(request: HttpRequest) -> HttpResponse:
         if pending and not may_register(registration.user, registration.event):
             return redirect(f"{canonical_detail_path(registration.event)}?registered=not_eligible")
         if pending:
-            # One durable intent, committed with the seat: the worker queues
-            # the "you're registered" mail and, the click having confirmed the
-            # address, the newsletter consent (a round trip each saved here).
+            # One durable intent, committed with the seat: the worker confirms
+            # the address -- and with it every other first touch waiting on it
+            # (intake 223bd9d8) -- then queues the "you're registered" mail and
+            # the newsletter consent.  The cascade costs about ten statements,
+            # so it runs there, not on this primary-bound click (intake
+            # 2a3f03c4), as the course confirm click's job does.
             email_verification.confirm_event_seat(registration)
-        if registration.status == EventRegistration.Status.CONFIRMED:
-            # The click proves the address for every first touch: the
-            # address's other waiting event seats, course registrations and
-            # course sign-ups are confirmed with it, and it is never asked
-            # again (intake 223bd9d8).  Idempotent for a repeated click.
-            email_verification.confirm_address(
-                registration.normalized_email,
-                method=email_verification.EmailVerification.Method.EVENT_LINK,
-                exclude_seat_id=registration.pk,
-            )
     _remember_email_registration(request, registration)
     if registration.status == EventRegistration.Status.CONFIRMED:
         _grant_quick_account(request, registration)

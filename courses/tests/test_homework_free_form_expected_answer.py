@@ -60,15 +60,24 @@ class ScoredHomeworkFreeFormViewTests(HomeworkDetailViewTestBase):
         self.homework.due_date = timezone.now() - timedelta(days=2)
         self.homework.save(update_fields=["state", "due_date"])
 
-    def test_signed_out_reader_sees_the_expected_value_of_a_checked_question(self):
+    # Correct answers are login-only on every homework page (9272d516), so a
+    # signed-in reader who did not submit is the one who sees them.
+    def section(self, body, question):
+        section = body[body.index(f'id="q{question.id}"') :]
+        return section[: section.index("</li>")]
+
+    def test_signed_in_reader_sees_the_expected_value_of_a_checked_question(self):
+        body = self.get_homework_response(login=True).content.decode()
+
+        self.assertIn('value="3.14"', self.section(body, self.question5))
+
+    def test_signed_out_reader_sees_no_expected_value(self):
         body = self.get_homework_response().content.decode()
 
-        section = body[body.index(f'id="q{self.question5.id}"') :]
-        section = section[: section.index("</li>")]
-        self.assertIn('value="3.14"', section)
+        self.assertNotIn('value="3.14"', self.section(body, self.question5))
 
     def test_any_answer_question_shows_a_note_instead_of_an_empty_field(self):
-        body = self.get_homework_response().content.decode()
+        body = self.get_homework_response(login=True).content.decode()
 
         section = body[body.index(f'id="q{self.question2.id}"') :]
         section = section[: section.index("</li>")]

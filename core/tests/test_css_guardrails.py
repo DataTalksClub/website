@@ -137,8 +137,9 @@ BUNDLE_BUDGETS: dict[str, tuple[int, int]] = {
     # the page <style> (intake 1c968197).
     # The journey as stacked stage rows, the intro in two columns and space
     # instead of dashed seams between chapters, the intro's facts card (owner,
-    # 2026-12-09).
-    "course-family.css": (8500, 2250),
+    # 2026-12-09).  The proof cards' repository line and topic tags (4f5593d5,
+    # human project titles: +114 B minified, ~+3 B gzipped).
+    "course-family.css": (8790, 2290),
     # The worksheet chapter and the optional Weekly signup's retry form.
     "course-download.css": (640, 320),
     "course-registration.css": (7200, 1800),
@@ -159,6 +160,9 @@ BUNDLE_BUDGETS: dict[str, tuple[int, int]] = {
     "design-system.css": (83_000, 15_750),
     # Module homework page and anchored lesson questions (embedded homework).
     "embedded-homework.css": (2150, 690),
+    # The downloads catalogue, resource and reply pages' rules, moved out of
+    # their page <style> blocks (intake 223bd9d8).
+    "downloads.css": (2170, 770),
     "event-art.css": (4800, 1050),
     # The event series page's rules, moved out of its page <style> (intake 4a32dad2).
     "event-series.css": (1300, 500),

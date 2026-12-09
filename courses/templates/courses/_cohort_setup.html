@@ -66,7 +66,7 @@
                     {% csrf_token %}
                     <input type="hidden" name="key" value="{{ step.done_key }}">
                     <input type="hidden" name="return_to" value="{{ request.path }}">
-                    <button class="checklist-skip" type="submit" aria-label="Mark done: {{ step.title }}">Mark done</button>
+                    <button class="checklist-skip interactive-lift" type="submit" aria-label="Mark done: {{ step.title }}">Mark done</button>
                   </form>
                 {% endif %}
               </div>
