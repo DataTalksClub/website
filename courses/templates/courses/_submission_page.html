@@ -67,9 +67,11 @@
     font-size: inherit;
   }
 
-  .submission-meta .time-left:not(:empty)::before {
+  /* The separator trails the item before it, so a wrapped line never starts
+     with "·". It shows only when the countdown has text. */
+  .submission-meta-due:has(+ .time-left:not(:empty))::after {
     color: var(--muted);
-    content: "· ";
+    content: "\00a0\00b7";
     font-weight: 400;
   }
 

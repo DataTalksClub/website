@@ -16,6 +16,14 @@
   .project-description {
     color: var(--body-text);
     max-width: 46rem;
+    /* A bare repository URL in the brief breaks instead of widening the page. */
+    overflow-wrap: anywhere;
+  }
+
+  .project-description pre,
+  .project-description table {
+    max-width: 100%;
+    overflow-x: auto;
   }
 
   /* The brief is the repository's project document, so its own h2/h3 sit
