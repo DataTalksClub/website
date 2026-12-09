@@ -139,8 +139,10 @@ BUNDLE_BUDGETS: dict[str, tuple[int, int]] = {
     # The worksheet chapter and the optional Weekly signup's retry form.
     "course-download.css": (640, 320),
     "course-registration.css": (7200, 1800),
-    # The cohort "Invite friends" page (intake 8c371ed0).
-    "course-referrals.css": (1500, 600),
+    # The cohort "Invite friends" page (intake 8c371ed0); its redesign with the
+    # milestone track, grouped rewards and the separate invite leaderboard page
+    # (2026-12-09: +1229 B minified, +235 B gzipped).
+    "course-referrals.css": (2800, 860),
     # EventSeries chips on every event card (89f09cbb, 4c89a7b8, intake 4a32dad2);
     # public spacing audit 3eb2b389 fixes for tour, docs, gallery and wiki search
     # (eb329919, intake 05b8f58d: +197 B minified, +12 B gzipped); the FAQ list

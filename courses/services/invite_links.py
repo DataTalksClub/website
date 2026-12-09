@@ -39,13 +39,14 @@ import secrets
 import time
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from urllib.parse import urlencode
 from uuid import UUID
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
-from django.db.models import Count, F, Q, QuerySet
+from django.db.models import Count, F, Max, Q, QuerySet
+from django.db.models.functions import Coalesce
 from django.urls import reverse
 
 from courses.models.cohort import Cohort, Course, CourseRegistration, RegistrationCampaign
@@ -54,7 +55,7 @@ from courses.services.registration_campaigns import (
     active_campaigns_for_cohorts,
     family_registration,
 )
-from courses.share_links import x_share_url
+from courses.share_links import linkedin_share_url, x_share_url
 
 __all__ = [
     "ATTRIBUTION_WINDOW",
@@ -63,7 +64,7 @@ __all__ = [
     "InviterCount",
     "attribute_invite_referrer",
     "campaign_inviter_counts",
-    "cohort_invite_counts",
+    "cohort_invite_standings",
     "confirmed_invite_counts",
     "family_campaign",
     "invite_code_for",
@@ -71,6 +72,7 @@ __all__ = [
     "invite_link_for_family",
     "inviter_registration",
     "invite_links_for_families",
+    "pending_invite_count",
     "remember_invite_visit",
 ]
 
@@ -98,6 +100,7 @@ class InviteLink:
     share_text: str
     x_share_url: str
     joined_count: int
+    linkedin_share_url: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -264,6 +267,7 @@ def invite_links_for_families(
             share_text=share_text,
             x_share_url=x_share_url(share_text, url),
             joined_count=joined.get(inviter.pk, 0),
+            linkedin_share_url=linkedin_share_url(url),
         )
     return links
 
@@ -358,15 +362,20 @@ def _confirmed_invites(cohort: Cohort | int | None) -> QuerySet[CourseRegistrati
     """Every registration that counts as an invite for ``cohort``: the one definition.
 
     :func:`confirmed_invite_counts` narrows it to given inviters and
-    :func:`cohort_invite_counts` to every inviter who can invite, so a member's
+    :func:`cohort_invite_standings` to every inviter who can invite, so a member's
     own progress and their leaderboard row are the same number.
     """
+
+    return _attributed_invites(cohort).filter(email_confirmed=True)
+
+
+def _attributed_invites(cohort: Cohort | int | None) -> QuerySet[CourseRegistration]:
+    """Every invite registration for ``cohort`` that would count once its email is confirmed."""
 
     return (
         CourseRegistration.objects.filter(
             referred_by__isnull=False,
             campaign=F("referred_by__campaign"),
-            email_confirmed=True,
         )
         .filter(Q(course=cohort) if cohort is not None else Q(course=F("campaign__current_course")))
         .exclude(status=CourseRegistration.Status.REJECTED)
@@ -386,16 +395,53 @@ def _counts_by_inviter(rows: QuerySet[CourseRegistration]) -> list[tuple[int, in
     ]
 
 
-def cohort_invite_counts(campaign: RegistrationCampaign, cohort: Cohort | int) -> dict[int, int]:
+def cohort_invite_standings(
+    campaign: RegistrationCampaign, cohort: Cohort | int
+) -> dict[int, tuple[int, datetime | None]]:
     """Confirmed invitees for ``cohort`` per inviter registration on ``campaign`` that can invite.
 
     The referral leaderboard's numbers: the rows of :func:`confirmed_invite_counts`
     for every inviter :func:`inviter_registration` could return, in one query.
+    Each count comes with when the inviter reached it: the latest confirmation
+    among their counted invitees (the registration time for a row imported
+    without one), which orders inviters who are tied on the count.
     """
 
     inviters = _eligible_registrations(campaign).values("pk")
-    rows = _confirmed_invites(cohort).filter(referred_by__in=inviters)
-    return dict(_counts_by_inviter(rows))
+    rows = (
+        _confirmed_invites(cohort)
+        .filter(referred_by__in=inviters)
+        .values("referred_by")
+        .annotate(
+            count=Count("email_normalized", distinct=True),
+            reached=Max(Coalesce("email_confirmation_confirmed_at", "created_at")),
+        )
+        .values_list("referred_by", "count", "reached")
+    )
+    return {
+        int(inviter): (int(count), reached)
+        for inviter, count, reached in rows
+        if inviter is not None
+    }
+
+
+def pending_invite_count(inviter: CourseRegistration, cohort: Cohort | int) -> int:
+    """Friends who registered for ``cohort`` through ``inviter``'s link but have not confirmed yet.
+
+    Only a number: the invite page says how many are waiting, never who.  An
+    address that already counts (a second, unconfirmed row for a friend who
+    confirmed another) is not waiting.
+    """
+
+    attributed = _attributed_invites(cohort).filter(referred_by=inviter)
+    confirmed = attributed.filter(email_confirmed=True).values("email_normalized")
+    return (
+        attributed.filter(email_confirmed=False)
+        .exclude(email_normalized__in=confirmed)
+        .values("email_normalized")
+        .distinct()
+        .count()
+    )
 
 
 def inviter_registration(user, campaign: RegistrationCampaign) -> CourseRegistration | None:

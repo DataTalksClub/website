@@ -1,12 +1,13 @@
-"""The cohort's "Invite friends" page and its protected reward download.
+"""The cohort's "Invite friends" page, its invite leaderboard and the protected reward download.
 
 ``/courses/<family>/<cohort>/invite`` gives a learner their personal invite
-link, their verified progress, the cohort's milestone rewards and the invite
-leaderboard. It is separate from the course (score) leaderboard. Every number
-comes from ``courses.services.referral_progress``, which the event gate reads
-too.
+link, their verified progress and the cohort's milestone rewards, and ends with
+one line on where they stand. ``/courses/<family>/<cohort>/invite/leaderboard``
+is the ranking on its own page, public like the course (score) leaderboard and
+separate from it. Every number comes from
+``courses.services.referral_progress``, which the event gate reads too.
 
-Both views are private dynamic responses (``core.cache_policy``). The page
+All three views are private dynamic responses (``core.cache_policy``). The page
 carries the viewer's own link and progress, so no shared cache ever keeps it.
 The download sends bytes from the database only to a signed-in member who has
 the reward unlocked, with ``Cache-Control: private, no-store``. No public URL
@@ -31,11 +32,17 @@ from courses.models import CourseRegistration
 from courses.models.referral_rewards import ReferralReward
 from courses.services.invite_links import invite_link_for_campaign
 from courses.services.referral_progress import (
-    next_milestone,
+    RewardGroup,
+    inviter_standing,
+    milestones,
+    next_group,
+    pending_invites,
     referral_leaderboard,
     referral_scope,
+    reward_groups,
     reward_readiness,
     reward_states,
+    staff_reward_issues,
     verified_invites,
 )
 from courses.views.url_utils import get_cohort_or_404
@@ -57,19 +64,48 @@ def _viewer_registration(user, campaign) -> CourseRegistration | None:
     return CourseRegistration.objects.filter(matches, campaign=campaign).order_by("pk").first()
 
 
-def _link_state(user, scope, inviter, invite_link) -> str:
+def _link_state(user, scope, inviter, invite_link) -> tuple[str, CourseRegistration | None]:
+    """Which invite-link state the viewer is in, and their unconfirmed registration if that is it."""
+
     if not getattr(user, "is_authenticated", False):
-        return "signed_out"
+        return "signed_out", None
     if invite_link is not None:
-        return "can_invite"
+        return "can_invite", None
     if inviter is not None:
-        return "closed"
+        return "closed", None
     registration = _viewer_registration(user, scope.campaign)
     if registration is None:
-        return "not_registered"
+        return "not_registered", None
     if not registration.email_confirmed:
-        return "unconfirmed"
-    return "not_eligible"
+        return "unconfirmed", registration
+    return "not_eligible", None
+
+
+def _base_context(request, cohort, scope) -> dict:
+    return {
+        "course": cohort,
+        "course_family": cohort.course,
+        "scope": scope,
+        "login_url": f"{reverse('login')}?next={quote(request.path)}",
+        "course_family_url": reverse("course_family", kwargs={"course_slug": cohort.course.slug}),
+        "invite_url": reverse("cohort_referrals", args=[cohort.course.slug, cohort.identifier]),
+        "invite_leaderboard_url": reverse(
+            "cohort_referral_leaderboard", args=[cohort.course.slug, cohort.identifier]
+        ),
+    }
+
+
+def _progress_line(verified: int, pending: int, upcoming: RewardGroup | None, has_rewards: bool):
+    """"2 verified · 1 waiting to confirm · 1 more for the workshop"."""
+
+    parts = [f"{verified} verified"]
+    if pending:
+        parts.append(f"{pending} waiting to confirm")
+    if upcoming is not None:
+        parts.append(f"{upcoming.remaining} more for {upcoming.target}")
+    elif has_rewards:
+        parts.append("every reward unlocked")
+    return " · ".join(parts)
 
 
 @never_cache
@@ -79,15 +115,9 @@ def referral_page_view(request, course_slug: str, cohort_identifier: str):
     request._resolved_cohort = cohort  # type: ignore[attr-defined]
     scope = referral_scope(cohort)
     user = request.user
-    context: dict = {
-        "course": cohort,
-        "course_family": cohort.course,
-        "scope": scope,
-        "login_url": f"{reverse('login')}?next={quote(request.path)}",
-        "course_family_url": reverse("course_family", kwargs={"course_slug": cohort.course.slug}),
-    }
+    context = _base_context(request, cohort, scope)
     if scope is None:
-        context.update({"link_state": "no_program", "rows": [], "you_row": None, "rewards": []})
+        context.update({"link_state": "no_program", "groups": [], "standing": None})
         return render(request, "courses/referrals.html", context)
 
     verified, inviter = verified_invites(user, scope.campaign, cohort.pk)
@@ -98,32 +128,61 @@ def referral_page_view(request, course_slug: str, cohort_identifier: str):
     reward_set = scope.reward_set
     show_rewards = reward_set is not None and (reward_set.published or is_staff)
     rewards = reward_states(scope, verified) if show_rewards else []
-    upcoming = next_milestone(rewards)
-    rows, you_row = referral_leaderboard(
-        scope, viewer_inviter_id=inviter.pk if inviter is not None else None
-    )
-    progress_max = upcoming.reward.threshold if upcoming is not None else None
-    link_state = _link_state(user, scope, inviter, invite_link)
+    groups = reward_groups(rewards)
+    upcoming = next_group(groups)
+    link_state, unconfirmed = _link_state(user, scope, inviter, invite_link)
+    # Only a member with an inviting registration has progress to show.
+    tracking = link_state in {"can_invite", "closed"}
+    pending = pending_invites(inviter, scope) if tracking else 0
+    nodes, track_max = milestones(groups)
     context.update(
         {
             "link_state": link_state,
-            # Only a member with an inviting registration has progress to show.
-            "tracking": link_state in {"can_invite", "closed"},
+            "tracking": tracking,
             "invite_link": invite_link,
+            "unconfirmed_registration": unconfirmed,
             "verified": verified,
-            "rewards": rewards,
+            "pending": pending,
+            "progress_line": _progress_line(verified, pending, upcoming, bool(groups)),
+            "groups": groups,
+            "milestones": nodes,
+            "track_max": track_max,
+            "track_percent": (min(100, round(verified * 100 / track_max)) if track_max else 0),
             "rewards_preview": show_rewards and reward_set is not None and not reward_set.published,
-            "show_issues": is_staff,
-            "next_milestone": upcoming,
-            "progress_max": progress_max,
-            "progress_percent": (
-                min(100, round(verified * 100 / progress_max)) if progress_max else 100
+            "standing": inviter_standing(scope, inviter.pk if inviter is not None else None),
+            # Staff see one folded setup panel; a learner's HTML never carries it.
+            "staff_issues": staff_reward_issues(rewards) if is_staff else [],
+            "reward_set_admin_url": (
+                reverse("admin:courses_referralrewardset_change", args=[reward_set.pk])
+                if is_staff and reward_set is not None
+                else ""
             ),
-            "rows": rows,
-            "you_row": you_row,
         }
     )
     return render(request, "courses/referrals.html", context)
+
+
+@never_cache
+@require_GET
+def referral_leaderboard_view(request, course_slug: str, cohort_identifier: str):
+    """The cohort's invite leaderboard: ranking only, public, display names only."""
+
+    cohort = get_cohort_or_404(course_slug, cohort_identifier)
+    request._resolved_cohort = cohort  # type: ignore[attr-defined]
+    scope = referral_scope(cohort)
+    context = _base_context(request, cohort, scope)
+    context["course_leaderboard_url"] = reverse(
+        "cohort_leaderboard", args=[cohort.course.slug, cohort.identifier]
+    )
+    if scope is None:
+        context.update({"board": None, "viewer_inviter": False})
+        return render(request, "courses/referral_leaderboard.html", context)
+    _verified, inviter = verified_invites(request.user, scope.campaign, cohort.pk)
+    board = referral_leaderboard(
+        scope, viewer_inviter_id=inviter.pk if inviter is not None else None
+    )
+    context.update({"board": board, "viewer_inviter": inviter is not None})
+    return render(request, "courses/referral_leaderboard.html", context)
 
 
 @never_cache

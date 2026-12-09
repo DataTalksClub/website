@@ -394,6 +394,7 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "courses.views.course_leaderboard.leaderboard_score_breakdown_view": PRIVATE_DYNAMIC,
     "courses.views.course_leaderboard.leaderboard_view": PRIVATE_DYNAMIC,
     "courses.views.referrals.referral_page_view": PRIVATE_DYNAMIC,
+    "courses.views.referrals.referral_leaderboard_view": PRIVATE_DYNAMIC,
     "courses.views.referrals.referral_reward_download_view": PRIVATE_DYNAMIC,
     "courses.views.dashboard.dashboard_view": PRIVATE_DYNAMIC,
     "courses.views.homework.homework_view": PRIVATE_DYNAMIC,

@@ -1,0 +1,73 @@
+{% extends "core/content_page.html" %}
+{% load breadcrumbs design_system %}
+
+{% comment %}
+  The cohort's invite leaderboard (courses.views.referrals.referral_leaderboard_view):
+  the ranking and nothing else.  Public like the course leaderboard and separate
+  from it; display names only.  Competition ranking (1, 1, 1, 4); inside a tie,
+  whoever reached the count first is listed first.  The top
+  LEADERBOARD_SIZE rows, then "…" and the reader's own row when it is below
+  them.  Every number comes from courses.services.referral_progress.
+{% endcomment %}
+
+{% block document_title %}Invite leaderboard — {{ course.title }} — DataTalks.Club{% endblock %}
+
+{% block metadata %}
+    <meta name="robots" content="noindex">
+{% endblock %}
+
+{% block design_system_css %}
+      {% design_system_css "course-referrals" %}
+{% endblock %}
+
+{% block header_attributes %}aria-labelledby="referral-board-heading"{% endblock %}
+
+{% block page_header %}
+        {% url 'course_list' as course_list_url %}
+        {% url 'cohort' course_family.slug course.identifier as cohort_url %}
+        {% breadcrumbs "Courses" course_list_url course_family.title course_family_url course.identifier cohort_url "Invite friends" invite_url %}
+        <div class="referral-hero-inner">
+          <h1 id="referral-board-heading">Invite leaderboard</h1>
+          <p class="referral-lede" data-referral-board-summary>
+            Verified invites to {{ course.title }}{% if board %} · {{ board.total }} inviter{{ board.total|pluralize }}{% endif %}
+          </p>
+          <p class="referral-board-links">
+            <a href="{{ invite_url }}">← Invite friends</a>
+            <a href="{{ course_leaderboard_url }}">Course leaderboard</a>
+          </p>
+        </div>
+{% endblock %}
+
+{% block page_content %}
+      <section class="referral-board" aria-labelledby="referral-board-heading" data-referral-leaderboard>
+        {% if board and board.rows %}
+          <ol class="referral-rows" aria-label="Inviters by verified invites">
+            {% for row in board.rows %}
+              {% include "courses/_referral_row.html" with row=row only %}
+            {% endfor %}
+            {% if board.you %}
+              <li class="referral-gap" aria-hidden="true">…</li>
+              {% include "courses/_referral_row.html" with row=board.you only %}
+            {% endif %}
+          </ol>
+          {% if viewer_inviter and not board.viewer_rank %}
+            <p class="referral-note" data-referral-not-on-board>
+              You're not on the board yet. 1 verified invite puts you on it.
+              <a href="{{ invite_url }}">Get your link</a>
+            </p>
+          {% endif %}
+          {% if board.has_ties %}
+            <p class="mono-note" data-referral-tie-note>
+              Tied inviters share a rank; whoever reached the count first is listed first.
+            </p>
+          {% endif %}
+        {% else %}
+          <div class="referral-empty" data-referral-empty>
+            <p class="referral-note">No verified invites yet. Be the first.</p>
+            <div>
+              {% include "core/_button.html" with href=invite_url label="Invite friends" variant="primary" %}
+            </div>
+          </div>
+        {% endif %}
+      </section>
+{% endblock %}

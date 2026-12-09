@@ -50,6 +50,8 @@ DISCLOSURE_USERS = {
     "templates/public/podcast_detail.html",
     # A dashboard's per-homework question breakdown (statistics, not answers).
     "courses/templates/courses/dashboard.html",
+    # The invite page's folded staff-only reward setup panel (not a question).
+    "courses/templates/courses/referrals.html",
 }
 DISCLOSURE_CLASSES = re.compile(r"\bfaq-(?:fold|panel)\b")
 

@@ -63,6 +63,11 @@ urlpatterns = [
         name="cohort_referrals",
     ),
     path(
+        "<slug:course_slug>/<slug:cohort_identifier>/invite/leaderboard",
+        referrals.referral_leaderboard_view,
+        name="cohort_referral_leaderboard",
+    ),
+    path(
         "<slug:course_slug>/<slug:cohort_identifier>/invite/rewards/<int:reward_id>/download",
         referrals.referral_reward_download_view,
         name="cohort_referral_reward_download",

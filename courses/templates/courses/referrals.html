@@ -1,13 +1,19 @@
 {% extends "core/content_page.html" %}
-{% load breadcrumbs design_system %}
+{% load breadcrumbs design_system faq %}
 
 {% comment %}
-  The cohort "Invite friends" page (courses.views.referrals).  One goal: share
-  the personal invite link, so "Copy invite link" is the page's one primary
-  action.  Rewards and the invite leaderboard follow it.  The plan is in the
-  intake 8c371ed0 design note.  Every number comes from
+  The cohort "Invite friends" page (courses.views.referrals.referral_page_view).
+  One goal: share the personal invite link, so the hero card's "Copy link" is
+  the page's one primary action (or, before the reader can invite, the one
+  step that gets them there: Sign in, Register, Resend the confirmation).
+  Then the reader's progress on one milestone track, the rewards grouped by
+  threshold, the single rule for what counts, and one line on where they
+  stand with a link to the invite leaderboard, which is its own page
+  (courses/referral_leaderboard.html).  Every number comes from
   courses.services.referral_progress, the same count the event gate reads.
-  Names on the leaderboard are display names only.
+
+  Staff diagnostics never reach a learner: a staff viewer gets one folded
+  "Staff: reward setup" panel at the bottom, rendered only for them.
 {% endcomment %}
 
 {% block document_title %}Invite friends — {{ course.title }} — DataTalks.Club{% endblock %}
@@ -29,14 +35,14 @@
         <div class="referral-hero-inner">
           <h1 id="referral-heading">Invite friends</h1>
           <p class="referral-lede">
-            Invite people to {{ course.title }}. A friend counts once they confirm their registration.
+            Share your link to {{ course.title }}. Friends who register through it and confirm their email unlock rewards for you.
           </p>
         </div>
 {% endblock %}
 
 {% block page_content %}
       <div class="referral-sections">
-        <section class="card" aria-labelledby="referral-link-heading" data-referral-link-state="{{ link_state }}">
+        <section class="card referral-link-card" aria-labelledby="referral-link-heading" data-referral-link-state="{{ link_state }}">
           <h2 id="referral-link-heading">Your invite link</h2>
           {% if link_state == "can_invite" %}
             {% include "courses/_invite_link.html" with invite_primary=True invite_bare=True %}
@@ -46,14 +52,19 @@
               {% include "core/_button.html" with href=login_url label="Sign in" variant="primary" %}
             </div>
           {% elif link_state == "not_registered" %}
-            <p class="referral-note">Register for the course first: your invite link comes with your registration.</p>
+            <p class="referral-note">Your invite link comes with your registration. Register first, then come back here.</p>
             <div>
               {% include "core/_button.html" with href=course_family_url label="Register for the course" variant="primary" %}
             </div>
           {% elif link_state == "unconfirmed" %}
             <p class="referral-note">Confirm your email first: use the link in the confirmation email we sent you. Your invite link appears here after that.</p>
+            <form method="post" action="{% url 'registration_confirmation_resend' %}">
+              {% csrf_token %}
+              <input type="hidden" name="token" value="{{ unconfirmed_registration.confirmation_management_token|default:'' }}">
+              <button class="cta cta-primary interactive-lift" type="submit">Resend confirmation email</button>
+            </form>
           {% elif link_state == "closed" %}
-            <p class="referral-note">This cohort no longer takes new registrations, so new invites are closed. Your verified invites still count.</p>
+            <p class="referral-note">Invites are closed. Your {{ verified }} verified invite{{ verified|pluralize }} still count{{ verified|pluralize:"s," }}.</p>
           {% elif link_state == "no_program" %}
             <p class="referral-note">This cohort does not take registrations, so it has no invite link.</p>
           {% else %}
@@ -61,19 +72,27 @@
           {% endif %}
           {% if tracking %}
             <div class="referral-progress" data-referral-progress>
-              {% if next_milestone %}
-                <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="{{ progress_max }}" aria-valuenow="{{ verified }}" aria-label="Verified invites toward the next reward">
-                  <div class="progress-fill" style="width: {{ progress_percent }}%"></div>
+              <p class="referral-progress-line" data-referral-verified="{{ verified }}" data-referral-pending="{{ pending }}">{{ progress_line }}</p>
+              {% if milestones %}
+                <div class="referral-track" data-referral-track>
+                  <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="{{ track_max }}" aria-valuenow="{{ verified }}" aria-label="Verified invites toward the rewards">
+                    <div class="progress-fill" style="width: {{ track_percent }}%"></div>
+                  </div>
+                  <ol class="referral-milestones" aria-label="Reward milestones">
+                    {% for node in milestones %}
+                      <li class="referral-milestone{% if node.reached %} is-reached{% endif %}{% if forloop.last %} is-last{% endif %}" style="--at: {{ node.percent }}%" data-milestone="{{ node.threshold }}">
+                        <span class="referral-milestone-dot" aria-hidden="true"></span>
+                        <span class="referral-milestone-label">{{ node.threshold }}{% if node.rewards > 1 %} · {{ node.rewards }} rewards{% endif %}{% if node.reached %}<span class="sr-only"> (reached)</span>{% endif %}</span>
+                      </li>
+                    {% endfor %}
+                  </ol>
                 </div>
               {% endif %}
-              <p class="mono-note" data-referral-verified="{{ verified }}">
-                {{ verified }} verified invite{{ verified|pluralize }}{% if next_milestone %} · {{ next_milestone.remaining }} more to unlock {{ next_milestone.reward.title }}{% endif %}
-              </p>
             </div>
           {% endif %}
         </section>
 
-        {% if rewards %}
+        {% if groups %}
           <section aria-labelledby="referral-rewards-heading" data-referral-rewards>
             <div class="band-head">
               <div>
@@ -84,31 +103,32 @@
                 {% endif %}
               </div>
             </div>
-            <div class="row-list">
-              {% for state in rewards %}
-                <div class="list-row" style="--row-cols: minmax(0, 1fr) max-content" data-reward="{{ state.reward.pk }}" data-reward-unlocked="{{ state.unlocked|yesno:'true,false' }}" data-reward-ready="{{ state.ready|yesno:'true,false' }}">
-                  <div>
-                    <div class="referral-reward-head">
-                      <span class="status-pill">{{ state.reward.threshold }} invite{{ state.reward.threshold|pluralize }}</span>
-                      <h3>{{ state.reward.title }}</h3>
-                    </div>
-                    {% if state.reward.description %}
-                      <p class="referral-note">{{ state.reward.description }}</p>
-                    {% endif %}
-                    {% if show_issues and state.issues %}
-                      <p class="mono-note" data-reward-issues>Staff: {{ state.issues|join:" " }}</p>
-                    {% endif %}
-                  </div>
-                  <div class="referral-reward-state">
-                    {% if state.unlocked and state.action_url %}
-                      {% include "core/_button.html" with href=state.action_url label=state.action_label variant="secondary" compact=True %}
-                    {% elif state.unlocked %}
-                      <span class="status-pill status-pill-wait">Unlocked · being prepared</span>
-                    {% elif not state.ready %}
-                      <span class="mono-note">{% if tracking %}{{ state.remaining }} more · {% endif %}being prepared</span>
-                    {% elif tracking %}
-                      <span class="mono-note">{{ state.remaining }} more invite{{ state.remaining|pluralize }}</span>
-                    {% endif %}
+            <div class="referral-groups">
+              {% for group in groups %}
+                <div class="referral-group" data-reward-group="{{ group.threshold }}">
+                  <h3 class="referral-group-head">{{ group.threshold }} invite{{ group.threshold|pluralize }}{% if group.states|length > 1 %} · {{ group.states|length }} rewards{% endif %}</h3>
+                  <div class="row-list">
+                    {% for state in group.states %}
+                      <div class="list-row referral-reward" data-reward="{{ state.reward.pk }}" data-reward-unlocked="{{ state.unlocked|yesno:'true,false' }}" data-reward-ready="{{ state.ready|yesno:'true,false' }}">
+                        <div>
+                          <h4 class="referral-reward-title">{{ state.reward.title }}</h4>
+                          {% if state.reward.description %}
+                            <p class="referral-note">{{ state.reward.description }}</p>
+                          {% endif %}
+                        </div>
+                        <div class="referral-reward-state">
+                          {% if not tracking %}
+                          {% elif state.unlocked and state.action_url %}
+                            {% include "core/_button.html" with href=state.action_url label=state.action_label variant="secondary" compact=True %}
+                          {% elif state.unlocked %}
+                            <span class="status-pill status-pill-open">Unlocked · being prepared</span>
+                            <span class="mono-note">We'll email you</span>
+                          {% else %}
+                            <span class="mono-note">{{ state.remaining }} more invite{{ state.remaining|pluralize }}</span>
+                          {% endif %}
+                        </div>
+                      </div>
+                    {% endfor %}
                   </div>
                 </div>
               {% endfor %}
@@ -116,36 +136,51 @@
           </section>
         {% endif %}
 
-        <section aria-labelledby="referral-board-heading" data-referral-leaderboard>
-          <div class="band-head">
-            <div>
-              <h2 id="referral-board-heading">Invite leaderboard</h2>
-              <p>Ranked by verified invites to this cohort. This is separate from the course leaderboard.</p>
-            </div>
-          </div>
-          {% if rows %}
-            <div class="row-list">
-              <div class="list-row referral-board-head" style="--row-cols: 3rem minmax(0, 1fr) 5rem" aria-hidden="true">
-                <p class="mono-label">#</p>
-                <p class="mono-label">Name</p>
-                <p class="mono-label">Invites</p>
-              </div>
-              {% for row in rows %}
-                {% include "courses/_referral_row.html" with row=row only %}
-              {% endfor %}
-              {% if you_row %}
-                {% include "courses/_referral_row.html" with row=you_row only %}
-              {% endif %}
-            </div>
-          {% else %}
-            <p class="referral-note" data-referral-empty>No verified invites yet. Share your link to start the leaderboard.</p>
-          {% endif %}
-          <p class="mono-note">
-            Counted: friends who registered for this cohort through a personal link and confirmed their email. Your own registrations and unconfirmed ones do not count.
-          </p>
-          <p class="band-more">
-            <a class="band-link" href="{% url 'cohort_leaderboard' course_family.slug course.identifier %}">course leaderboard →</a>
-          </p>
+        <section class="referral-rule" aria-label="What counts as an invite" data-referral-rule>
+          {% faq structured_data=False %}
+            {% faqitem question="What counts as an invite?" %}
+              A friend counts once they register for {{ course.title }} through your link and confirm their email. Your own registrations and unconfirmed ones do not count.
+            {% endfaqitem %}
+          {% endfaq %}
         </section>
+
+        {% if standing %}
+          <p class="referral-standing" data-referral-standing>
+            {% if standing.rank %}
+              You are #{{ standing.rank }} of {{ standing.total }} inviter{{ standing.total|pluralize }} ·
+            {% elif standing.total %}
+              {{ standing.total }} inviter{{ standing.total|pluralize }} so far ·
+            {% endif %}
+            <a href="{{ invite_leaderboard_url }}" data-referral-leaderboard-link>View invite leaderboard →</a>
+          </p>
+        {% endif %}
+
+        {% if reward_set_admin_url %}
+          <div class="faq-panel panel panel-outlined" data-referral-staff>
+            <details class="faq-fold">
+              <summary class="faq-fold-summary">
+                <h2 class="faq-question-title">Staff: reward setup ({{ staff_issues|length }} issue{{ staff_issues|length|pluralize }})</h2>
+                <span class="faq-fold-marker" aria-hidden="true"></span>
+              </summary>
+              <div class="referral-staff-body">
+                {% if staff_issues %}
+                  <ul>
+                    {% for state in staff_issues %}
+                      <li>
+                        <strong>{{ state.reward.threshold }} · {{ state.reward.title }}:</strong>
+                        {{ state.issues|join:" " }}
+                      </li>
+                    {% endfor %}
+                  </ul>
+                {% else %}
+                  <p>Every reward is ready to deliver.</p>
+                {% endif %}
+                <p>
+                  <a href="{{ reward_set_admin_url }}">Open the reward set in admin</a>
+                </p>
+              </div>
+            </details>
+          </div>
+        {% endif %}
       </div>
 {% endblock %}

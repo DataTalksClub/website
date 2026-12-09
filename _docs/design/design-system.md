@@ -1225,19 +1225,14 @@ outside the reviewed non-step lists.
 `.field-input` styles `input`, `select` and `textarea` alike; readonly and disabled
 fields sit on `--sand`.
 
-**A `select` draws the system's chevron, not the platform's.** `select.field-input`
-(and `select.form-control`) sets `appearance: none` and draws the disclosure fold's indigo
-2px V inset from the right edge, with `2.75rem` of right padding kept clear for it.
-The mark is two gradient squares rather than an SVG data URL so it reads the
-`--indigo` token and follows the theme; the invalid state keeps it.
-
 **A value to copy is a copy field.** `.copy-field` holds a readonly
 `.field-input` and the `.cta` that copies it, attached on its right so the pair
 reads as one control (the field takes the button's ink edge, as in the search row,
 and cuts a long value with an ellipsis). A personal invite link is the one user:
 `courses/_invite_link.html` draws `.invite-link` — optional `.invite-link-title`
 and `.invite-link-description`, then the copy field with "Share on X" beside it in
-`.invite-link-actions`, both full width on a phone.
+`.invite-link-actions` (on the Invite friends page also "Share on LinkedIn" and, on
+a touch device, the native share sheet), all full width on a phone.
 
 ```html
 <div class="copy-field">

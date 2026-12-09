@@ -17,7 +17,9 @@
   and the page it opens shows nothing about who sent it.  "Copy link" uses the
   clipboard where the browser allows it and otherwise selects the URL in the
   field so it can be copied by hand; "Share on X" composes a post with the
-  same URL.
+  same URL.  The bare form (the Invite friends page's hero) adds "Share on
+  LinkedIn" and, on a touch device with a native share sheet, a "Share"
+  button that opens it (courses/static/courses/invite_link.js reveals it).
 {% endcomment %}
 {% if invite_link %}
   <div class="invite-link" data-invite-link>
@@ -59,6 +61,21 @@
         target="_blank"
         rel="noopener noreferrer"
       >Share on X</a>
+      {% if invite_bare and invite_link.linkedin_share_url %}
+        <a
+          class="cta cta-compact cta-secondary interactive-lift"
+          href="{{ invite_link.linkedin_share_url }}"
+          target="_blank"
+          rel="noopener noreferrer"
+        >Share on LinkedIn</a>
+        <button
+          type="button"
+          class="cta cta-compact cta-secondary interactive-lift"
+          data-invite-native-share="{{ invite_link.url }}"
+          data-invite-share-text="{{ invite_link.share_text }}"
+          hidden
+        >Share…</button>
+      {% endif %}
       <span class="sr-only" role="status" aria-live="polite" data-invite-copy-status></span>
     </div>
   </div>

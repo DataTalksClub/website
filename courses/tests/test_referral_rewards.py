@@ -13,6 +13,7 @@ from __future__ import annotations
 import io
 import uuid
 from datetime import timedelta
+from unittest.mock import patch
 
 from community_base.events.models import Event
 from django.core.management import call_command
@@ -99,6 +100,7 @@ class ReferralBase(TestCase):
             threshold=3,
             kind=ReferralReward.Kind.EVENT,
             title="Build a Live Analytics Pipeline from Postgres (CDC with Debezium)",
+            description="A live hands-on workshop.",
             event=self.event,
             released=True,
         )
@@ -117,6 +119,9 @@ class ReferralBase(TestCase):
         )
         self.page = reverse(
             "cohort_referrals", args=[self.cohort.course.slug, self.cohort.identifier]
+        )
+        self.board_page = reverse(
+            "cohort_referral_leaderboard", args=[self.cohort.course.slug, self.cohort.identifier]
         )
 
     def invite(self, count: int, **extra) -> list[CourseRegistration]:
@@ -158,8 +163,8 @@ class SharedCountTests(ReferralBase):
         scope = referral_scope(self.cohort)
         assert scope is not None
         verified, inviter = verified_invites(self.learner, self.campaign, self.cohort.pk)
-        rows, you = referral_leaderboard(scope, viewer_inviter_id=inviter.pk)
-        row = next((r for r in rows if r.is_you), you)
+        board = referral_leaderboard(scope, viewer_inviter_id=inviter.pk)
+        row = next((r for r in board.rows if r.is_you), board.you)
         unlocked = {state.reward.pk: state.unlocked for state in reward_states(scope, verified)}
         return (
             verified,
@@ -244,17 +249,18 @@ class LeaderboardTests(ReferralBase):
             display_name="Shy Turing",
             display_on_leaderboard=False,
         )
-        rows, you = referral_leaderboard(self._scope())
-        self.assertIsNone(you)
+        board = referral_leaderboard(self._scope())
+        rows = board.rows
+        self.assertIsNone(board.you)
         self.assertEqual([(r.rank, r.verified) for r in rows], [(1, 3), (1, 3), (3, 1)])
         self.assertEqual(rows[1].name, "Brave Lovelace")
         self.assertEqual(rows[2].name, HIDDEN_NAME)
         # The first inviter has no enrollment: a stable generated name.
-        again, _ = referral_leaderboard(self._scope())
+        again = referral_leaderboard(self._scope()).rows
         self.assertEqual(rows[0].name, again[0].name)
         self.assertNotIn("Real Name", rows[0].name)
 
-        body = Client().get(self.page).content.decode()
+        body = Client().get(self.board_page).content.decode()
         self.assertIn("Brave Lovelace", body)
         self.assertNotIn("Shy Turing", body)
         self.assertNotIn("@example.com", body)
@@ -270,15 +276,25 @@ class LeaderboardTests(ReferralBase):
             reg = _registration(self.campaign, f"top{index}@example.com", user=user)
             _registration(self.campaign, f"t{index}a@example.com", referred_by=reg)
             _registration(self.campaign, f"t{index}b@example.com", referred_by=reg)
-        rows, you = referral_leaderboard(self._scope(), viewer_inviter_id=self.inviter.pk, limit=2)
-        self.assertEqual(len(rows), 2)
-        self.assertIsNotNone(you)
+        board = referral_leaderboard(self._scope(), viewer_inviter_id=self.inviter.pk, limit=2)
+        self.assertEqual(len(board.rows), 2)
+        you = board.you
         assert you is not None
         self.assertEqual((you.rank, you.verified, you.is_you), (4, 1, True))
+        self.assertEqual((board.total, board.viewer_rank), (4, 4))
+
+
+STAFF_STRINGS = ("Staff:", "No event is linked yet.", "Not released yet.", "No file is uploaded")
 
 
 class PageTests(ReferralBase):
-    def test_signed_out_sees_sign_in_and_the_leaderboard(self) -> None:
+    def assert_no_staff(self, body: str) -> None:
+        for text in STAFF_STRINGS:
+            self.assertNotIn(text, body)
+        self.assertNotIn("data-referral-staff", body)
+        self.assertNotIn("/admin/", body)
+
+    def test_signed_out_sees_sign_in_thresholds_and_no_personal_status(self) -> None:
         self.invite(1)
         response = Client().get(self.page)
         self.assertEqual(response.status_code, 200)
@@ -286,51 +302,196 @@ class PageTests(ReferralBase):
         body = response.content.decode()
         self.assertIn('data-referral-link-state="signed_out"', body)
         self.assertEqual(body.count("cta-primary"), 1)
-        self.assertIn("data-referral-row", body)
+        self.assertIn(">Sign in<", body)
+        # The ranking is its own page now; this one only links to it.
+        self.assertNotIn("data-referral-row", body)
+        self.assertIn(f'href="{self.board_page}"', body)
+        self.assertIn("1 inviter so far", body)
+        # Thresholds without personal status, and no track.
+        self.assertIn('data-reward-group="3"', body)
+        self.assertNotIn("more invite", body)
+        self.assertNotIn("data-referral-track", body)
+        self.assertNotIn("Unlocked", body)
+        self.assert_no_staff(body)
 
     def test_eligible_learner_copies_their_link_as_the_one_primary_action(self) -> None:
         self.invite(3)
+        self.invite(2, confirmed=False)
         body = self.signed_in().get(self.page).content.decode()
         self.assertIn('data-referral-link-state="can_invite"', body)
         self.assertIn(f"?ref={invite_code_for(self.learner)}", body)
         self.assertEqual(body.count("cta-primary"), 1)
         self.assertRegex(body, r'cta-primary interactive-lift"\s+data-invite-copy')
+        self.assertIn("readonly", body)
+        self.assertIn("Share on LinkedIn", body)
+        self.assertIn("data-invite-native-share", body)
         self.assertIn('data-referral-verified="3"', body)
-        self.assertIn("7 more to unlock The Data Engineering Interview Workbook", body)
+        self.assertIn('data-referral-pending="2"', body)
+        self.assertIn("3 verified · 2 waiting to confirm · 7 more for 2 rewards", body)
+        # Pending invitees are a count, never names or addresses.
+        self.assertNotIn("friend3@example.com", body)
+        self.assertNotIn("Real Name Should Not Leak", body)
         self.assertIn(f'href="/events/{self.event.public_id}/{self.event.slug}"', body)
-        self.assertIn("data-referral-you", body)
-        # The 10-invite rewards are not finished: honest "being prepared".
-        self.assertIn("7 more · being prepared", body)
-        self.assertNotIn("Staff:", body)
+        self.assertIn("You are #1 of 1 inviter", body)
+        self.assert_no_staff(body)
 
-    def test_unconfirmed_and_unregistered_states(self) -> None:
+    def test_rewards_are_grouped_by_threshold(self) -> None:
+        body = self.signed_in().get(self.page).content.decode()
+        self.assertEqual(body.count('data-reward-group="10"'), 1)
+        self.assertIn("10 invites · 2 rewards", body)
+        self.assertEqual(body.count("10 invites"), 1)
+        self.assertRegex(body, r">\s*3 invites\s*</h3>")
+        # One milestone per distinct threshold, the shared one labelled.
+        self.assertEqual(body.count("data-milestone="), 2)
+        self.assertIn("10 · 2 rewards", body)
+        self.assertIn('style="--at: 30%"', body)
+
+    def test_each_reward_state(self) -> None:
+        self.invite(2)
+        body = self.signed_in().get(self.page).content.decode()
+        # Locked: how many more, muted.
+        self.assertIn("1 more invite<", body)
+        self.assertIn("8 more invites<", body)
+        self.assertIn("2 verified · 1 more for the workshop", body)
+        self.invite(8)
+        body = self.signed_in().get(self.page).content.decode()
+        # Unlocked and ready: the action.
+        self.assertIn(">Register for the workshop<", body)
+        # Unlocked, not ready: the honest pill and the promise.
+        self.assertIn("Unlocked · being prepared", body)
+        self.assertIn("We'll email you", body)
+        self.assertIn("every reward unlocked", body)
+        self.release_workbook()
+        body = self.signed_in().get(self.page).content.decode()
+        self.assertIn(f'href="{self.download_url()}"', body)
+        self.assertIn(">Download<", body)
+        self.assert_no_staff(body)
+
+    def test_every_link_state(self) -> None:
         stranger = User.objects.create_user(username="s", email="s@example.com", password="x")
         body = self.signed_in(stranger).get(self.page).content.decode()
         self.assertIn('data-referral-link-state="not_registered"', body)
-        _registration(self.campaign, "s@example.com", user=stranger, confirmed=False)
+        self.assertIn(">Register for the course<", body)
+        self.assertNotIn("data-referral-track", body)
+        self.assertNotIn("more invite", body)
+        unconfirmed = _registration(self.campaign, "s@example.com", user=stranger, confirmed=False)
         body = self.signed_in(stranger).get(self.page).content.decode()
         self.assertIn('data-referral-link-state="unconfirmed"', body)
+        self.assertIn("Resend confirmation email", body)
+        self.assertIn(reverse("registration_confirmation_resend"), body)
+        self.assertIn(unconfirmed.confirmation_management_token, body)
         self.assertNotIn("data-invite-copy", body)
+        self.assertNotIn("data-referral-track", body)
+        self.assertEqual(body.count("cta-primary"), 1)
+
+    def test_closed_keeps_the_count(self) -> None:
+        self.invite(4)
+        self.campaign.is_active = False
+        self.campaign.save()
+        body = self.signed_in().get(self.page).content.decode()
+        self.assertIn('data-referral-link-state="closed"', body)
+        self.assertIn("Invites are closed. Your 4 verified invites still count.", body)
+        self.assertIn("data-referral-track", body)
+        self.assertNotIn("data-invite-copy", body)
+
+    def test_staff_get_one_folded_setup_panel(self) -> None:
+        staff = User.objects.create_user(
+            username="staff", email="staff@example.com", password="x", is_staff=True
+        )
+        body = self.signed_in(staff).get(self.page).content.decode()
+        self.assertEqual(body.count("data-referral-staff"), 1)
+        self.assertIn("Staff: reward setup (2 issues)", body)
+        self.assertIn(
+            reverse("admin:courses_referralrewardset_change", args=[self.reward_set.pk]), body
+        )
+        # Not on the learner rows.
+        rewards = body[body.index("data-referral-rewards") : body.index("data-referral-staff")]
+        self.assertNotIn("Staff:", rewards)
 
     def test_unpublished_rewards_are_a_staff_preview_only(self) -> None:
         self.reward_set.published = False
         self.reward_set.save()
         body = self.signed_in().get(self.page).content.decode()
         self.assertNotIn("data-referral-rewards", body)
+        self.assert_no_staff(body)
         staff = User.objects.create_user(
             username="staff", email="staff@example.com", password="x", is_staff=True
         )
         body = self.signed_in(staff).get(self.page).content.decode()
         self.assertIn("Preview: learners cannot see these rewards yet", body)
-        self.assertIn("Staff: No file is uploaded yet. Not released yet.", body)
+        self.assertIn("No file is uploaded yet. Not released yet.", body)
 
-    def test_a_cohort_without_rewards_still_has_link_and_leaderboard(self) -> None:
+    def test_a_cohort_without_rewards_still_has_link_and_progress(self) -> None:
         self.reward_set.delete()
         self.invite(2)
         body = self.signed_in().get(self.page).content.decode()
         self.assertIn('data-referral-link-state="can_invite"', body)
         self.assertNotIn("data-referral-rewards", body)
+        self.assertNotIn("data-referral-track", body)
         self.assertIn('data-referral-verified="2"', body)
+
+
+class LeaderboardPageTests(ReferralBase):
+    def inviter_with(self, name: str, count: int, *, confirmed_at=None) -> CourseRegistration:
+        user = User.objects.create_user(username=name, email=f"{name}@example.com", password="x")
+        reg = _registration(self.campaign, f"{name}@example.com", user=user)
+        for index in range(count):
+            _registration(
+                self.campaign,
+                f"{name}-{index}@example.com",
+                referred_by=reg,
+                email_confirmation_confirmed_at=confirmed_at,
+            )
+        Enrollment.objects.create(student=user, course=self.cohort, display_name=name.title())
+        return reg
+
+    def test_public_noindex_heading_and_links(self) -> None:
+        self.invite(1)
+        response = Client().get(self.board_page)
+        self.assertEqual(response.status_code, 200)
+        body = response.content.decode()
+        self.assertIn('<meta name="robots" content="noindex">', body)
+        self.assertIn(">Invite leaderboard<", body)
+        self.assertIn("Verified invites to Data Engineering Zoomcamp 2027 · 1 inviter", body)
+        self.assertIn("← Invite friends", body)
+        self.assertIn(">Course leaderboard<", body)
+        self.assertNotIn("Staff:", body)
+
+    def test_ties_use_competition_ranking_and_who_got_there_first(self) -> None:
+        now = timezone.now()
+        self.inviter_with("late", 2, confirmed_at=now)
+        self.inviter_with("early", 2, confirmed_at=now - timedelta(days=2))
+        self.inviter_with("middle", 2, confirmed_at=now - timedelta(days=1))
+        self.inviter_with("last", 1, confirmed_at=now)
+        board = referral_leaderboard(self._scope())
+        self.assertEqual([r.name for r in board.rows], ["Early", "Middle", "Late", "Last"])
+        self.assertEqual([r.rank for r in board.rows], [1, 1, 1, 4])
+        self.assertEqual([r.tied_above for r in board.rows], [False, True, True, False])
+        self.assertTrue(board.has_ties)
+        body = Client().get(self.board_page).content.decode()
+        self.assertEqual(body.count('<span aria-hidden="true">=</span>'), 2)
+        self.assertIn("data-referral-tie-note", body)
+
+    def test_you_row_outside_the_top_after_a_gap(self) -> None:
+        self.invite(1)
+        for index in range(3):
+            self.inviter_with(f"top{index}", 2)
+        with patch("courses.services.referral_progress.LEADERBOARD_SIZE", 2):
+            body = self.signed_in().get(self.board_page).content.decode()
+        self.assertEqual(body.count("data-referral-row"), 3)
+        self.assertIn("referral-gap", body)
+        self.assertEqual(body.count("data-referral-you"), 1)
+        self.assertIn(">You<", body)
+
+    def test_zero_invites_and_empty_board(self) -> None:
+        body = self.signed_in().get(self.board_page).content.decode()
+        self.assertIn("data-referral-empty", body)
+        self.assertIn("No verified invites yet. Be the first.", body)
+        self.assertEqual(body.count("cta-primary"), 1)
+        self.inviter_with("other", 1)
+        body = self.signed_in().get(self.board_page).content.decode()
+        self.assertIn("You're not on the board yet. 1 verified invite puts you on it.", body)
+        self.assertIn("Get your link", body)
 
 
 class DownloadTests(ReferralBase):

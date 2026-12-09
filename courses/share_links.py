@@ -41,6 +41,15 @@ def x_share_url(text: str, url: str = "") -> str:
     return f"{X_POST_INTENT}?{urlencode(params, quote_via=quote)}"
 
 
+LINKEDIN_SHARE = "https://www.linkedin.com/sharing/share-offsite/"
+
+
+def linkedin_share_url(url: str) -> str:
+    """LinkedIn's share dialog for ``url``: it takes the link only and unfurls its card."""
+
+    return f"{LINKEDIN_SHARE}?{urlencode({'url': url}, quote_via=quote)}"
+
+
 def course_share_text(
     *, course_title: str, course_url: str, start_date: date | None, today: date
 ) -> str:

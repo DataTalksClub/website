@@ -139,6 +139,13 @@ def _settle(page: Page, dark: bool, name: str) -> None:
     page.screenshot(path=SCREENSHOTS / f"{name}-full.png", full_page=True)
 
 
+def _no_sideways_scroll(page: Page, label: str) -> None:
+    overflow = page.evaluate(
+        "document.documentElement.scrollWidth - document.documentElement.clientWidth"
+    )
+    assert overflow <= 0, f"{label} scrolls sideways by {overflow}px"
+
+
 @pytest.mark.parametrize(
     ("viewport", "suffix"),
     [
@@ -153,15 +160,27 @@ def test_invite_page_states(
     page.set_viewport_size(viewport)
     theme = "dark" if dark else "light"
     path = _program()
+    board = f"{path}/leaderboard"
 
     page.goto(f"{live_server.url}{path}")
     expect(page.get_by_role("heading", name="Invite friends", level=1)).to_be_visible()
     expect(page.locator(".cta-primary")).to_have_count(1)
     expect(page.locator(".cta-primary")).to_have_text("Sign in")
-    expect(page.locator("[data-referral-row]")).to_have_count(4)
-    expect(page.get_by_text("Curious Hopper")).to_be_visible()
+    expect(page.locator("[data-referral-row]")).to_have_count(0)
+    expect(page.locator("[data-referral-track]")).to_have_count(0)
+    expect(page.get_by_text("Staff:")).to_have_count(0)
+    expect(page.get_by_role("link", name="View invite leaderboard →")).to_be_visible()
     _settle(page, dark, f"signed-out-{suffix}-{theme}")
     assert_accessible_page(page, f"invite page signed out {suffix} {theme}")
+    _no_sideways_scroll(page, f"signed out {suffix}")
+
+    page.goto(f"{live_server.url}{board}")
+    expect(page.get_by_role("heading", name="Invite leaderboard", level=1)).to_be_visible()
+    expect(page.locator("[data-referral-row]")).to_have_count(4)
+    expect(page.get_by_text("Curious Hopper")).to_be_visible()
+    _settle(page, dark, f"board-signed-out-{suffix}-{theme}")
+    assert_accessible_page(page, f"invite leaderboard {suffix} {theme}")
+    _no_sideways_scroll(page, f"leaderboard {suffix}")
 
     for username, verified in (("three", "3"), ("ten", "10")):
         page.context.clear_cookies()
@@ -170,11 +189,31 @@ def test_invite_page_states(
         expect(page.locator(".cta-primary")).to_have_count(1)
         expect(page.locator(".cta-primary")).to_have_text("Copy link")
         expect(page.locator(f'[data-referral-verified="{verified}"]')).to_be_visible()
-        expect(page.locator("[data-referral-you]")).to_have_count(1)
-        expect(page.get_by_role("link", name="Register for the event")).to_be_visible()
+        expect(page.locator("[data-referral-track]")).to_be_visible()
+        expect(page.locator("[data-milestone]")).to_have_count(2)
+        expect(page.get_by_role("link", name="Register for the workshop")).to_be_visible()
+        expect(page.get_by_text("You are #")).to_be_visible()
         _settle(page, dark, f"{username}-{suffix}-{theme}")
         assert_accessible_page(page, f"invite page {username} {suffix} {theme}")
-        overflow = page.evaluate(
-            "document.documentElement.scrollWidth - document.documentElement.clientWidth"
-        )
-        assert overflow <= 0, f"{username} {suffix} scrolls sideways by {overflow}px"
+        _no_sideways_scroll(page, f"{username} {suffix}")
+
+        page.goto(f"{live_server.url}{board}")
+        expect(page.locator("[data-referral-you]")).to_have_count(1)
+        _settle(page, dark, f"board-{username}-{suffix}-{theme}")
+        _no_sideways_scroll(page, f"board {username} {suffix}")
+
+
+def test_copy_link_copies_and_says_copied(page: Page, live_server, context) -> None:
+    path = _program()
+    context.grant_permissions(["clipboard-read", "clipboard-write"], origin=live_server.url)
+    _sign_in(page, live_server, "three", dark=False)
+    page.set_viewport_size({"width": 360, "height": 800})
+    page.goto(f"{live_server.url}{path}")
+    field = page.locator("[data-invite-url]")
+    url = field.input_value()
+    assert "?ref=" in url
+    button = page.get_by_role("button", name="Copy link")
+    button.click()
+    expect(page.locator("[data-invite-copy]")).to_have_text("Copied")
+    assert page.evaluate("navigator.clipboard.readText()") == url
+    expect(page.locator("[data-invite-copy]")).to_have_text("Copy link", timeout=4000)
