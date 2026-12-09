@@ -62,49 +62,42 @@
 
 {% block hero_specs %}
   {% comment %}
-    What, when, then act.  The instructions button rides in this block rather
-    than the shell's `hero_instructions` slot so this page can put the deadline
-    above its only call to action without reordering the project page's hero
-    too.  The timezone note is a hint about the line above it, so it is drawn
-    at hint scale instead of as body copy.
+    One facts line under the title: the deadline in the site's schedule voice
+    ("Due Tue 15 Dec 2026, 00:59"), the live countdown, the learner's own
+    status pill and the timezone note, wrapping as one line.  The instructions
+    and the published solution sit below it as small secondary links.  State
+    notices stay in the content band (layout law above).
   {% endcomment %}
   <div class="homework-facts">
-    {% if solution_url %}
-      {% include "core/_button.html" with href=solution_url label="View solution and answers" variant="secondary" compact=True %}
-    {% endif %}
-    <div class="homework-deadline">
-      <span class="mono-label">deadline</span>
-      <strong>{{ homework.due_date|user_datetime:request }}</strong>
+    <p class="submission-meta" data-testid="homework-meta">
+      <span class="submission-meta-due homework-deadline">Due <time datetime="{{ homework.due_date|date:"c" }}">{{ homework.due_date|user_deadline:request }}</time></span>
       <span class="time-left" data-deadline="{{ homework.due_date|date:"c" }}" data-prefix="false"></span>
-    </div>
-    {% comment %}
-      The student's own state, said once, above the fold -- a form that can
-      run past 3,000px used to say this only next to the button at the very
-      end of it (fixes issue #237 finding 1).  The words are the shared
-      homework status (community_base.homework_steps.state): the stepper's
-      own state when the page is the stepper, the same calculation otherwise.
-    {% endcomment %}
-    {% if not registration_wall_blocked %}
-      {% if stepper.homework_state %}
-        {% include "homework/_fact_status.html" with learner_state=stepper.homework_state %}
-      {% elif homework_state %}
-        {% include "homework/_fact_status.html" with learner_state=homework_state %}
+      {% if not registration_wall_blocked %}
+        {% if stepper.homework_state %}
+          {% include "homework/_fact_status.html" with learner_state=stepper.homework_state %}
+        {% elif homework_state %}
+          {% include "homework/_fact_status.html" with learner_state=homework_state %}
+        {% endif %}
       {% endif %}
-    {% endif %}
-    <p class="field-hint">
       {% if is_authenticated %}
-        Deadlines are shown in your
-        <a class="band-link" href="{% url 'account_settings' %}#display-preferences-section">account timezone</a>.
+        <span class="submission-meta-note" title="Deadlines are shown in your account timezone.">in your <a class="band-link" href="{% url 'account_settings' %}#display-preferences-section">account timezone</a></span>
       {% else %}
-        Deadlines are shown in your timezone.
+        <span class="submission-meta-note" title="Deadlines are shown in your timezone.">in your timezone</span>
       {% endif %}
     </p>
-    {% if instructions_url %}
-      {% if "github.com" in instructions_url %}
-        {% include "core/_button.html" with href=instructions_url label="Instructions on GitHub" variant="secondary" compact=True target="_blank" rel="noopener noreferrer" %}
-      {% else %}
-        {% include "core/_button.html" with href=instructions_url label="Instructions" variant="secondary" compact=True target="_blank" rel="noopener noreferrer" %}
-      {% endif %}
+    {% if instructions_url or solution_url %}
+      <div class="submission-meta-links">
+        {% if instructions_url %}
+          {% if "github.com" in instructions_url %}
+            {% include "core/_button.html" with href=instructions_url label="Instructions on GitHub" variant="subtle" compact=True target="_blank" rel="noopener noreferrer" %}
+          {% else %}
+            {% include "core/_button.html" with href=instructions_url label="Instructions" variant="subtle" compact=True target="_blank" rel="noopener noreferrer" %}
+          {% endif %}
+        {% endif %}
+        {% if solution_url %}
+          {% include "core/_button.html" with href=solution_url label="View solution and answers" variant="subtle" compact=True %}
+        {% endif %}
+      </div>
     {% endif %}
   </div>
 {% endblock %}
@@ -254,20 +247,10 @@
     justify-items: start;
   }
 
-  /* On a phone the shell stretches the hero's action row
-     (`.submission-actions`, "View public statistics") to the column, so a
-     content-width "Instructions on GitHub" above it read as a second,
-     narrower button.  The facts' buttons stretch the same way.
-
-     The trail is the site's deepest (Courses / family / cohort / module):
+  /* The trail is the site's deepest (Courses / family / cohort / module):
      at 360px the cohort shrank to "2…".  The cohort is a short identifier,
      so it keeps its full width and the module crumb gives way instead. */
   @media (max-width: 47.99rem) {
-    .homework-facts > .cta {
-      justify-content: center;
-      justify-self: stretch;
-    }
-
     .submission-hero .breadcrumbs li:nth-last-child(2):not(:first-child) {
       flex-shrink: 0;
     }
@@ -296,13 +279,6 @@
   .time-left--overdue {
     color: var(--ink);
     font-weight: 700;
-  }
-
-  .homework-deadline {
-    align-items: baseline;
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-2) var(--space-3);
   }
 
   /* Questions read as units through space, never through boxes. */
@@ -515,10 +491,9 @@
      3,000px (finding 1). */
   .fact-status {
     align-items: center;
-    display: flex;
+    display: inline-flex;
     flex-wrap: wrap;
     gap: var(--space-2);
-    margin: 0;
   }
 
   .fact-status-when {

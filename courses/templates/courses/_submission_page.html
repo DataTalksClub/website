@@ -41,6 +41,50 @@
     width: 100%;
   }
 
+  /* The header's one facts line, shared by homework and project pages:
+     "Due Tue 15 Dec 2026, 00:59 · 5 days left", the learner's status pill and
+     the timezone note on the same line, wrapping as a line, never stacking
+     into separate rows. */
+  .submission-meta {
+    align-items: center;
+    color: var(--body-text);
+    display: flex;
+    flex-wrap: wrap;
+    font-size: 0.95rem;
+    gap: var(--space-1) var(--space-3);
+    margin: 0;
+  }
+
+  .submission-meta-due {
+    color: var(--ink);
+    font-variant-numeric: tabular-nums;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+
+  .submission-meta .time-left {
+    display: inline;
+    font-size: inherit;
+  }
+
+  .submission-meta .time-left:not(:empty)::before {
+    color: var(--muted);
+    content: "· ";
+    font-weight: 400;
+  }
+
+  .submission-meta-note {
+    color: var(--muted);
+    font-size: 0.82rem;
+  }
+
+  .submission-meta-links {
+    align-items: center;
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-3);
+  }
+
   .submission-specs dd {
     margin: 0;
   }

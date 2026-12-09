@@ -185,13 +185,6 @@
 {% endblock %}
 
 {% block hero_status %}
-  {% if is_authenticated %}
-    {% if has_submission %}
-      <span class="status-pill status-pill-live">Submitted</span>
-    {% else %}
-      <span class="status-pill status-pill-wait">Not submitted</span>
-    {% endif %}
-  {% endif %}
 {% endblock %}
 
 {% block hero_heading %}
@@ -199,32 +192,39 @@
 {% endblock %}
 
 {% block hero_instructions %}
-  {% if project_instructions_url %}
-    {% include "core/_button.html" with href=project_instructions_url label=project_instructions_label variant="secondary" compact=True target="_blank" rel="noopener noreferrer" %}
-  {% endif %}
-  {% if project_criteria_url %}
-    <p><a class="band-link" href="{{ project_criteria_url }}">Evaluation criteria</a></p>
-  {% endif %}
 {% endblock %}
 
 {% block hero_specs %}
-  <dl class="spec-strip submission-specs">
-    <div class="spec">
-      <dt class="mono-label">deadline</dt>
-      <dd>
-        <strong>{{ project.submission_due_date|user_datetime:request }}</strong>
-        <span class="time-left" data-deadline="{{ project.submission_due_date|date:"c" }}" data-prefix="false"></span>
-      </dd>
-    </div>
-  </dl>
-  <p class="project-note">
+  {% comment %}
+    The homework page's facts line, word for word: the deadline in the site's
+    schedule voice, the live countdown, the learner's status pill and the
+    timezone note on one line; the instructions and criteria as small links
+    below it.
+  {% endcomment %}
+  <p class="submission-meta" data-testid="project-meta">
+    <span class="submission-meta-due">Due <time datetime="{{ project.submission_due_date|date:"c" }}">{{ project.submission_due_date|user_deadline:request }}</time></span>
+    <span class="time-left" data-deadline="{{ project.submission_due_date|date:"c" }}" data-prefix="false"></span>
     {% if is_authenticated %}
-      Deadlines are shown in your
-      <a class="band-link" href="{% url 'account_settings' %}#display-preferences-section">account timezone</a>.
+      {% if has_submission %}
+        <span class="status-pill status-pill-live">Submitted</span>
+      {% else %}
+        <span class="status-pill status-pill-wait">Not submitted</span>
+      {% endif %}
+      <span class="submission-meta-note" title="Deadlines are shown in your account timezone.">in your <a class="band-link" href="{% url 'account_settings' %}#display-preferences-section">account timezone</a></span>
     {% else %}
-      Deadlines are shown in your timezone.
+      <span class="submission-meta-note" title="Deadlines are shown in your timezone.">in your timezone</span>
     {% endif %}
   </p>
+  {% if project_instructions_url or project_criteria_url %}
+    <div class="submission-meta-links">
+      {% if project_instructions_url %}
+        {% include "core/_button.html" with href=project_instructions_url label=project_instructions_label variant="subtle" compact=True target="_blank" rel="noopener noreferrer" %}
+      {% endif %}
+      {% if project_criteria_url %}
+        <a class="band-link" href="{{ project_criteria_url }}">Evaluation criteria</a>
+      {% endif %}
+    </div>
+  {% endif %}
 {% endblock %}
 
 {% block studio_corner %}

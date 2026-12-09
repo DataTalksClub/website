@@ -117,7 +117,7 @@ class HomeworkPageStructureTests(HomeworkDetailViewTestBase):
         header = self.header_html(self.get_homework_response())
         heading = header.index("submission-heading")
         deadline = header.index("homework-deadline")
-        hint = header.index("field-hint")
+        hint = header.index("submission-meta-note")
         instructions = header.index("Instructions on GitHub")
 
         self.assertLess(heading, deadline)
