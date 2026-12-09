@@ -182,21 +182,6 @@
 
       {% include "courses/_family_downloads.html" %}
 
-      {% comment %}
-        One sentence on where to go after the free course: the Academy program that fits the
-        course (links are literal paths; this page also renders under the compatibility urlconf).
-        Only the five course hubs of the 2026-12-06 internal-link brief carry it.
-      {% endcomment %}
-      {% if course_family.slug == "ai-dev-tools-zoomcamp" %}
-        <section class="family-chapter family-academy-next" aria-label="Next step: the Academy">
-          <p>Want to go deeper on coding agents? The <a href="/academy/agentic-engineering/">Agentic Engineering</a> program at the DataTalks.Club Academy starts in April 2027 for experienced developers in Germany.</p>
-        </section>
-      {% elif course_family.slug == "data-engineering-zoomcamp" or course_family.slug == "de-zoomcamp" or course_family.slug == "ml-zoomcamp" or course_family.slug == "mlops-zoomcamp" or course_family.slug == "llm-zoomcamp" %}
-        <section class="family-chapter family-academy-next" aria-label="Next step: the Academy">
-          <p>After this free course, you can continue with the <a href="/academy/ai-engineering/">AI Engineering</a> program at the DataTalks.Club Academy. It is full-time, live and in English, for experienced developers in Germany, and starts in April 2027.</p>
-        </section>
-      {% endif %}
-
       {% if is_authenticated and current_edition_row or is_authenticated and previous_edition_rows %}
         <section class="family-chapter family-editions" aria-labelledby="editions-heading">
           <div class="band-head">
