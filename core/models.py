@@ -676,3 +676,27 @@ class IndexNowPingState(models.Model):
 
     def __str__(self) -> str:
         return f"{self.host}:{self.last_url_count}"
+
+
+class PendingNewsletterSignup(models.Model):
+    """One newsletter signup waiting for the worker to submit it to Relay.
+
+    ``POST /newsletter`` validates the address, stores this row and queues a
+    durable job; the worker makes the Relay call and deletes the row once
+    Relay has answered (intake 3503a4c2: the call took ~315 ms on the request
+    thread).  Job payloads may not carry an address, so the job names this
+    row.  One row per address: a repeat submission while one is pending
+    queues nothing more, so Relay is called once.
+    """
+
+    normalized_email = models.EmailField(max_length=254, unique=True)
+    page = models.CharField(max_length=2048, blank=True, default="")
+    queued_at = models.DateTimeField()
+    #: How many jobs this row has been queued under (a stale row is re-queued).
+    dispatches = models.PositiveSmallIntegerField(default=1)
+
+    class Meta:
+        ordering = ("queued_at",)
+
+    def __str__(self) -> str:
+        return f"pending-newsletter-signup:{self.pk}"

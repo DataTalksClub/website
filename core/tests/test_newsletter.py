@@ -3,14 +3,24 @@
 from __future__ import annotations
 
 import json
+from datetime import timedelta
 from unittest.mock import Mock, patch
 
 import requests
+from community_base.jobs.models import JobIntent
+from community_base.jobs.operations import run_due
 from django.test import TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.html import escape
 
-from core.newsletter import MESSAGES
+from core.models import PendingNewsletterSignup
+from core.newsletter import (
+    MESSAGES,
+    NEWSLETTER_REQUEUE_AFTER,
+    NEWSLETTER_SUBSCRIBE_HANDLER,
+    subscribe_to_newsletter,
+)
 
 RELAY_SETTINGS = {
     "SITE_KEY": "dtc",
@@ -76,55 +86,100 @@ class NewsletterSignupTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "<loc>https://datatalks.club/newsletter</loc>")
 
-    @patch("community_base.mail.relay.RequestsTransport.request")
-    def test_json_subscribe_posts_to_relay_public_list_and_maps_outcomes(
-        self, mock_request: Mock
-    ) -> None:
-        cases = (
-            ("subscribed", MESSAGES["subscribed"]),
-            ("already_subscribed", MESSAGES["already_subscribed"]),
-            ("not_resubscribed", MESSAGES["not_resubscribed"]),
+    def _post_json(self, email: str = "subscriber@example.invalid", **extra: str):
+        return self.client.post(
+            reverse("newsletter"),
+            data=json.dumps({"email": email, "company": "", **extra}),
+            content_type="application/json",
         )
-        for relay_status, expected_message in cases:
-            with self.subTest(relay_status=relay_status):
-                mock_request.reset_mock()
-                mock_request.return_value = Mock(status_code=200)
-                mock_request.return_value.json.return_value = {"status": relay_status}
 
-                response = self.client.post(
-                    reverse("newsletter"),
-                    data=json.dumps(
-                        {
-                            "email": "subscriber@example.invalid",
-                            "company": "",
-                            "page": "https://datatalks.club/",
-                        }
-                    ),
-                    content_type="application/json",
-                )
-                self.assertEqual(response.status_code, 200)
-                self.assertEqual(
-                    response.json(),
-                    {"ok": True, "status": relay_status, "message": expected_message},
-                )
-                self.assertIn("no-store", response.headers["Cache-Control"])
-                mock_request.assert_called_once_with(
-                    "POST",
-                    "https://relay.example.invalid/api/public/lists/dtc-newsletter/subscribe",
-                    json={
-                        "email": "subscriber@example.invalid",
-                        "company": "",
-                        "page": "https://datatalks.club/",
-                    },
-                    headers={"Content-Type": "application/json", "Accept": "application/json"},
-                    timeout=10,
-                )
+    def _run_due_jobs(self) -> None:
+        JobIntent.objects.update(available_at=timezone.now())
+        run_due()
+
+    @patch("requests.Session.request")
+    @patch("community_base.mail.relay.RequestsTransport.request")
+    def test_json_subscribe_answers_without_calling_relay_and_queues_one_job(
+        self, mock_request: Mock, session_request: Mock
+    ) -> None:
+        response = self._post_json(page="https://datatalks.club/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json(),
+            {"ok": True, "status": "subscribed", "message": MESSAGES["subscribed"]},
+        )
+        self.assertIn("no-store", response.headers["Cache-Control"])
+        mock_request.assert_not_called()
+        session_request.assert_not_called()
+        row = PendingNewsletterSignup.objects.get()
+        self.assertEqual(row.normalized_email, "subscriber@example.invalid")
+        intent = JobIntent.objects.get()
+        self.assertEqual(intent.handler, NEWSLETTER_SUBSCRIBE_HANDLER)
+        self.assertEqual(intent.payload, {"signup_id": row.pk})
+        # A future due time keeps the commit hook from submitting it over HTTP.
+        self.assertGreater(intent.available_at, timezone.now())
 
     @patch("community_base.mail.relay.RequestsTransport.request")
-    def test_html_form_post_works_without_javascript(self, mock_request: Mock) -> None:
+    def test_worker_submits_to_relay_once_and_forgets_the_address(self, mock_request: Mock) -> None:
         mock_request.return_value = Mock(status_code=200)
         mock_request.return_value.json.return_value = {"status": "subscribed"}
 
+        self._post_json(email="Subscriber@Example.invalid", page="https://datatalks.club/")
+        self._post_json(email="subscriber@example.invalid")  # double submit
+        mock_request.assert_not_called()
+        self._run_due_jobs()
+        self._run_due_jobs()
+
+        mock_request.assert_called_once_with(
+            "POST",
+            "https://relay.example.invalid/api/public/lists/dtc-newsletter/subscribe",
+            json={
+                "email": "subscriber@example.invalid",
+                "company": "",
+                "page": "https://datatalks.club/",
+            },
+            headers={"Content-Type": "application/json", "Accept": "application/json"},
+            timeout=10,
+        )
+        self.assertEqual(JobIntent.objects.count(), 1)
+        self.assertFalse(PendingNewsletterSignup.objects.exists())
+
+    @patch("community_base.mail.relay.RequestsTransport.request")
+    def test_worker_keeps_the_signup_and_retries_when_relay_fails(self, mock_request: Mock) -> None:
+        mock_request.side_effect = requests.Timeout("timed out")
+        self._post_json()
+
+        self._run_due_jobs()
+
+        mock_request.assert_called_once()
+        self.assertTrue(PendingNewsletterSignup.objects.exists())
+        intent = JobIntent.objects.get()
+        self.assertEqual(intent.status, JobIntent.Status.FAILED)
+
+        mock_request.side_effect = None
+        mock_request.return_value = Mock(status_code=200)
+        mock_request.return_value.json.return_value = {"status": "already_subscribed"}
+        self._run_due_jobs()
+
+        self.assertEqual(mock_request.call_count, 2)
+        self.assertFalse(PendingNewsletterSignup.objects.exists())
+
+    @patch("community_base.mail.relay.RequestsTransport.request")
+    def test_a_stale_pending_signup_is_queued_again(self, mock_request: Mock) -> None:
+        self._post_json()
+        PendingNewsletterSignup.objects.update(
+            queued_at=timezone.now() - NEWSLETTER_REQUEUE_AFTER - timedelta(minutes=1)
+        )
+
+        self._post_json()
+
+        self.assertEqual(PendingNewsletterSignup.objects.get().dispatches, 2)
+        self.assertEqual(JobIntent.objects.count(), 2)
+        mock_request.assert_not_called()
+
+    @patch("community_base.mail.relay.RequestsTransport.request")
+    def test_html_form_post_works_without_javascript(self, mock_request: Mock) -> None:
         response = self.client.post(
             reverse("newsletter"),
             data={"email": "subscriber@example.invalid", "company": ""},
@@ -132,7 +187,8 @@ class NewsletterSignupTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, escape(MESSAGES["subscribed"]))
         self.assertIn("no-store", response.headers["Cache-Control"])
-        mock_request.assert_called_once()
+        mock_request.assert_not_called()
+        self.assertTrue(PendingNewsletterSignup.objects.exists())
 
     @patch("community_base.mail.relay.RequestsTransport.request")
     def test_honeypot_short_circuits_without_calling_relay(self, mock_request: Mock) -> None:
@@ -147,16 +203,13 @@ class NewsletterSignupTests(TestCase):
             {"ok": True, "status": "subscribed", "message": MESSAGES["subscribed"]},
         )
         mock_request.assert_not_called()
+        self.assertFalse(PendingNewsletterSignup.objects.exists())
 
     @patch("community_base.mail.relay.RequestsTransport.request")
     def test_invalid_email_rejected_locally_without_calling_relay(self, mock_request: Mock) -> None:
         for bad_email in ("", "   ", "not-an-email"):
             with self.subTest(bad_email=bad_email):
-                response = self.client.post(
-                    reverse("newsletter"),
-                    data=json.dumps({"email": bad_email, "company": ""}),
-                    content_type="application/json",
-                )
+                response = self._post_json(email=bad_email)
                 self.assertEqual(response.status_code, 400)
                 self.assertEqual(
                     response.json(),
@@ -167,48 +220,39 @@ class NewsletterSignupTests(TestCase):
                     },
                 )
         mock_request.assert_not_called()
+        self.assertFalse(PendingNewsletterSignup.objects.exists())
 
     @patch("community_base.mail.relay.RequestsTransport.request")
-    def test_relay_errors_and_timeouts_map_cleanly(self, mock_request: Mock) -> None:
+    def test_relay_outcomes_map_cleanly(self, mock_request: Mock) -> None:
+        for relay_status in ("subscribed", "already_subscribed", "not_resubscribed"):
+            with self.subTest(relay_status=relay_status):
+                mock_request.side_effect = None
+                mock_request.return_value = Mock(status_code=200)
+                mock_request.return_value.json.return_value = {"status": relay_status}
+                result = subscribe_to_newsletter("subscriber@example.invalid")
+                self.assertEqual((result.ok, result.status), (True, relay_status))
+                self.assertEqual(result.message, MESSAGES[relay_status])
+
         mock_request.return_value = Mock(status_code=429)
         mock_request.return_value.json.return_value = {}
-        rate_limited = self.client.post(
-            reverse("newsletter"),
-            data=json.dumps({"email": "subscriber@example.invalid", "company": ""}),
-            content_type="application/json",
+        self.assertEqual(
+            subscribe_to_newsletter("subscriber@example.invalid").status, "rate_limited"
         )
-        self.assertEqual(rate_limited.status_code, 429)
-        self.assertEqual(rate_limited.json()["status"], "rate_limited")
 
         mock_request.side_effect = requests.Timeout("timed out")
-        timed_out = self.client.post(
-            reverse("newsletter"),
-            data=json.dumps({"email": "subscriber@example.invalid", "company": ""}),
-            content_type="application/json",
-        )
-        self.assertEqual(timed_out.status_code, 504)
-        self.assertEqual(timed_out.json()["status"], "timeout")
+        self.assertEqual(subscribe_to_newsletter("subscriber@example.invalid").status, "timeout")
 
         mock_request.side_effect = requests.ConnectionError("unreachable")
-        failed = self.client.post(
-            reverse("newsletter"),
-            data=json.dumps({"email": "subscriber@example.invalid", "company": ""}),
-            content_type="application/json",
-        )
-        self.assertEqual(failed.status_code, 502)
-        self.assertEqual(failed.json()["status"], "failed")
+        self.assertEqual(subscribe_to_newsletter("subscriber@example.invalid").status, "failed")
 
     @override_settings(COMMUNITY_BASE={**RELAY_SETTINGS, "RELAY_BASE_URL": ""})
     @patch("community_base.mail.relay.RequestsTransport.request")
     def test_missing_relay_base_url_fails_closed(self, mock_request: Mock) -> None:
-        response = self.client.post(
-            reverse("newsletter"),
-            data=json.dumps({"email": "subscriber@example.invalid", "company": ""}),
-            content_type="application/json",
-        )
+        response = self._post_json()
         self.assertEqual(response.status_code, 503)
         self.assertEqual(response.json()["status"], "failed")
         mock_request.assert_not_called()
+        self.assertFalse(PendingNewsletterSignup.objects.exists())
 
     def test_unsupported_method_returns_405(self) -> None:
         response = self.client.put(reverse("newsletter"))

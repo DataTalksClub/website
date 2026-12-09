@@ -42,7 +42,7 @@ from core.home_content import (
     wiki_topics,
 )
 from core.navigation import group_primary_navigation, public_primary_navigation
-from core.newsletter import subscribe_to_newsletter
+from core.newsletter import queue_newsletter_subscription
 from core.site_settings import public_announcement
 from core.sponsors import public_home_sponsors, public_sponsors, public_supporter_history
 from courses.services.member_home import build_member_home_context
@@ -525,7 +525,7 @@ def newsletter(request: HttpRequest) -> HttpResponse:
         company = str(request.POST.get("company") or "")
         page = str(request.POST.get("page") or request.build_absolute_uri())
 
-    result = subscribe_to_newsletter(email, company=company, page=page)
+    result = queue_newsletter_subscription(email, company=company, page=page)
     if wants_json:
         return JsonResponse(
             {"ok": result.ok, "status": result.status, "message": result.message},

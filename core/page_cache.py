@@ -304,6 +304,8 @@ _NON_PUBLIC_CACHE_MODELS = frozenset(
     {
         "core.auditevent",
         "core.indexnowpingstate",
+        # A queued newsletter signup (deleted once Relay answers); no page reads it.
+        "core.pendingnewslettersignup",
         "courses.enrollment",
         "courses.submission",
         "courses.projectsubmission",

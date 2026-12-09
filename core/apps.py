@@ -35,7 +35,7 @@ class CoreConfig(AppConfig):
 
         from django.db.models.signals import post_delete, post_save
 
-        from core import operational_settings, site_settings  # noqa: F401
+        from core import newsletter, operational_settings, site_settings  # noqa: F401
         from core.page_cache import _handle_model_write
         from core.relay_diagnostics import install_relay_diagnostics
         from core.ttl_cache import invalidate_ttl_caches_for_model
