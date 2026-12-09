@@ -465,6 +465,9 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/models/email_verification.py",
     "courses/services/email_verification.py",
     "courses/tests/test_registration_email_identity.py",
+    "courses/middleware.py",
+    "courses/services/cohort_url_policy.py",
+    "courses/tests/test_cohort_path_only.py",
     # Transactional mail health, homework answer batching, Tailwind & illustration builders.
     "accounts/tests/test_transactional_mail_health.py",
     "courses/tests/test_homework_answer_batching.py",
