@@ -10,8 +10,6 @@ from accounts.views.downloads import (
     download_detail,
     download_file,
     downloads_index,
-    legacy_download_detail,
-    legacy_downloads_index,
 )
 from accounts.views.impersonation import admin_impersonation_exit
 from cadmin.legacy_urls import legacy_course_list_redirect
@@ -175,18 +173,16 @@ urlpatterns = [
         name="legacy_course_interest_confirm",
     ),
     path(
-        "downloads/<slug:slug>/subscribe",
+        "resources/<slug:slug>/subscribe",
         course_interest_subscribe,
         name="course_interest_subscribe",
     ),
     # The Resources catalogue (accounts.services.downloads_catalog), 404 while
-    # DOWNLOADS_CATALOG_ENABLED is off.  The old /downloads pages redirect
-    # here (GET, query kept); an old page's POST and old file links still work.
+    # DOWNLOADS_CATALOG_ENABLED is off.
     path("resources", downloads_index, name="resources"),
     path("resources/<slug:slug>", download_detail, name="download_detail"),
     path("resources/<slug:slug>/file", download_file, name="download_file"),
-    path("downloads", legacy_downloads_index, name="legacy_downloads"),
-    path("downloads/<slug:slug>", legacy_download_detail, name="legacy_download_detail"),
+    # Keep accepting existing signed file links without issuing new ones here.
     path("downloads/<slug:slug>/file", download_file, name="legacy_download_file"),
     path("sponsors", core_views.sponsors, name="sponsors"),
     path(

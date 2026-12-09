@@ -106,7 +106,7 @@ class CourseInterestBase(TestCase):
 
     def post(self, slug="ml-zoomcamp-roadmap-tracker", **data):
         payload = {"email": READER, "consent": "yes", "company": "", **data}
-        return self.client.post(f"/downloads/{slug}/subscribe", payload)
+        return self.client.post(f"/resources/{slug}/subscribe", payload)
 
 
 class AssociationTests(CourseInterestBase):
@@ -116,7 +116,7 @@ class AssociationTests(CourseInterestBase):
             (download.course_slug, download.course_title, download.interest_tag),
             ("ml-zoomcamp", "Machine Learning Zoomcamp", "course-interest-ml-zoomcamp"),
         )
-        self.assertEqual(download.pdf_path, "/downloads/ml-zoomcamp-roadmap-tracker.pdf")
+        self.assertEqual(download.pdf_path, "/resources/ml-zoomcamp-roadmap-tracker.pdf")
         for orphan in (
             "orphan-roadmap-tracker",
             "hidden-zoomcamp-roadmap-tracker",
@@ -131,8 +131,8 @@ class AssociationTests(CourseInterestBase):
         self.assertIn('id="download"', page)
         self.assertIn("ML Roadmap Tracker", page)
         self.assertIn('href="/resources/ml-zoomcamp-roadmap-tracker"', page)
-        self.assertNotIn('href="/downloads/ml-zoomcamp-roadmap-tracker.pdf"', page)
-        self.assertNotIn('action="/downloads/ml-zoomcamp-roadmap-tracker/subscribe"', page)
+        self.assertNotIn('href="/resources/ml-zoomcamp-roadmap-tracker.pdf"', page)
+        self.assertNotIn('action="/resources/ml-zoomcamp-roadmap-tracker/subscribe"', page)
         self.assertNotIn("Orphan Tracker", page)
 
     def test_a_course_without_a_download_draws_no_chapter(self):
@@ -163,7 +163,6 @@ class AssociationTests(CourseInterestBase):
             "family-download",
             'id="download"',
             "Data Engineering Roadmap Tracker",
-            "/downloads/data-engineering-roadmap-tracker",
             "/resources/data-engineering-roadmap-tracker",
             "Get DataTalks.Club Weekly",
             "/subscribe",
@@ -174,7 +173,7 @@ class AssociationTests(CourseInterestBase):
         # Another course keeps its worksheet chapter.
         other = self.client.get("/courses/ml-zoomcamp").content.decode()
         self.assertIn('href="/resources/ml-zoomcamp-roadmap-tracker"', other)
-        self.assertNotIn('href="/downloads/ml-zoomcamp-roadmap-tracker.pdf"', other)
+        self.assertNotIn('href="/resources/ml-zoomcamp-roadmap-tracker.pdf"', other)
         # The worksheet stays associated with its course for the Downloads catalogue.
         self.assertEqual(
             [d.slug for d in course_interest.downloads_for_course("de-zoomcamp", de.title)],
@@ -187,7 +186,7 @@ class AssociationTests(CourseInterestBase):
             self.client.get("/resources/data-engineering-roadmap-tracker").status_code, 200
         )
 
-    @override_settings(DOWNLOADS_GATE_LEGACY_PDF=False)
+    @override_settings(DOWNLOADS_CATALOG_ENABLED=False, DOWNLOADS_GATE_LEGACY_PDF=False)
     def test_each_pdf_downloads_directly_when_the_legacy_gate_is_disabled(self):
         for slug in (
             "ml-zoomcamp-roadmap-tracker",
@@ -195,12 +194,12 @@ class AssociationTests(CourseInterestBase):
             "data-engineering-roadmap-tracker",
         ):
             with self.subTest(slug):
-                response = self.client.get(f"/downloads/{slug}.pdf")
+                response = self.client.get(f"/resources/{slug}.pdf")
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual(response["Content-Type"], "application/pdf")
 
 
-@override_settings(DOWNLOADS_CATALOG_ENABLED=False)
+@override_settings(DOWNLOADS_CATALOG_ENABLED=False, DOWNLOADS_GATE_LEGACY_PDF=False)
 @patch(SEND)
 class SubmitTests(CourseInterestBase):
     def test_a_valid_request_stores_one_row_and_sends_one_confirmation(self, send):
@@ -260,7 +259,7 @@ class SubmitTests(CourseInterestBase):
         self.assertFalse(CourseInterestSignup.objects.exists())
 
     def test_only_post_is_accepted(self, send):
-        url = "/downloads/ml-zoomcamp-roadmap-tracker/subscribe"
+        url = "/resources/ml-zoomcamp-roadmap-tracker/subscribe"
         self.assertEqual(self.client.get(url).status_code, 405)
 
     def test_the_honeypot_answers_like_a_success_and_stores_nothing(self, send):
@@ -288,7 +287,7 @@ class ConfirmTests(CourseInterestBase):
         with patch(SEND) as send, self.captureOnCommitCallbacks(execute=True):
             course_interest.submit(download, email=READER, consent=True)
         self.token = send.call_args.args[2]
-        self.url = "/downloads/subscribe/confirm"
+        self.url = "/resources/subscribe/confirm"
 
     def writes(self, request):
         return [
@@ -417,7 +416,7 @@ class OverlappingSubmissionTests(TransactionTestCase):
         slug="ml-zoomcamp-roadmap-tracker",
         title="ML Roadmap Tracker",
         lead="",
-        pdf_path="/downloads/ml-zoomcamp-roadmap-tracker.pdf",
+        pdf_path="/resources/ml-zoomcamp-roadmap-tracker.pdf",
         course_slug="ml-zoomcamp",
         course_title="Machine Learning Zoomcamp",
     )

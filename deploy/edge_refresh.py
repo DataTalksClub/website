@@ -16,10 +16,9 @@ This module narrows the refresh to what can have changed:
   templates and template tags, the static asset inputs that decide hashed
   names, the dependency lock (shared templates and Django's static pipeline),
   the rendering settings (templates, static, apps, middleware) and the image
-  build — refreshes the HTML document families.  A
-  release that changes only Python behaviour, tests, CI or docs refreshes
-  nothing: its pages still reference the same hashed assets, and the edge picks
-  up any changed bytes when the page's origin ``s-maxage`` (300-600 s) runs out.
+  build — refreshes the HTML document families. Changes to the Resources route
+  handlers refresh the catalogue and its sitemap. Other Python changes, tests,
+  CI and docs wait for the page's origin ``s-maxage`` (300-600 s).
 * **Content sync**: compare the content repository's last synced commit with
   the synced head and refresh only the URL families those files render
   (articles -> ``/blog*``, FAQ questions -> ``/faq/*`` and so on).
@@ -62,6 +61,7 @@ PEOPLE_PATHS = ("/people*",)
 ACADEMY_PATHS = ("/academy/*",)
 DOCS_PATHS = ("/docs/*",)
 FAQ_PATHS = ("/faq/*",)
+RESOURCE_PATHS = ("/resources*", "/sitemaps/main.xml")
 HTML_DOCUMENT_PATHS: tuple[str, ...] = (
     HOME_PATH,
     *EDITORIAL_PATHS,
@@ -74,6 +74,7 @@ HTML_DOCUMENT_PATHS: tuple[str, ...] = (
     *FAQ_PATHS,
     *PEOPLE_PATHS,
     *PODCAST_PATHS,
+    *RESOURCE_PATHS,
     "/wiki*",
 )
 
@@ -130,6 +131,14 @@ _RELEASE_HTML_PREFIXES = (
 #: rendered HTML or hashed asset names (see ``settings_diff_changes_html``):
 #: most settings changes are database, cache or auth tuning.
 SETTINGS_PREFIX = "website/settings/"
+_RESOURCE_RELEASE_FILES = frozenset(
+    {
+        "accounts/services/downloads_catalog.py",
+        "accounts/views/downloads.py",
+        "content/download_views.py",
+        "content/resource_page_settings.py",
+    }
+)
 _RENDERING_SETTING_TOKENS = (
     "STATIC",
     "STORAGES",
@@ -254,6 +263,11 @@ def plan_release(
 
     matched = sorted(path for path in changed_files if changes_html(path))
     if not matched:
+        resource_changes = sorted(_RESOURCE_RELEASE_FILES.intersection(changed_files))
+        if resource_changes:
+            return RefreshPlan(
+                validate_paths(RESOURCE_PATHS), "release changes Resources routes", resource_changes
+            )
         return RefreshPlan(
             [],
             f"release changes no template, static input, lock or settings file "
@@ -303,6 +317,7 @@ _DTC_CONTENT_MAP: dict[str, tuple[str, ...]] = {
     "podcasts": (*PODCAST_PATHS, HOME_PATH, *PEOPLE_PATHS),
     "podcast-platforms.yaml": PODCAST_PATHS,
     "books": (*BOOK_PATHS, HOME_PATH, *PEOPLE_PATHS),
+    "downloads": (*RESOURCE_PATHS, "/courses*"),
     "academy": ACADEMY_PATHS,
     "newsletter.yaml": ("/newsletter",),
     "slack.yaml": ("/slack",),

@@ -3,8 +3,7 @@
 ``/resources`` lists every published worksheet (``downloads/<slug>.yaml`` in
 the content repository) grouped by its ``category``; ``/resources/<slug>`` is
 one resource's page: its lead, what is inside, a small crop of the real
-worksheet (:func:`sample_image`) and the form that hands out the file.  The
-old ``/downloads`` addresses redirect here.  The spec is
+worksheet (:func:`sample_image`) and the form that hands out the file. The spec is
 ``_docs/design/specs/downloads-catalog.md``.
 
 A resource's course (its ``course_slug``) is independent of its category, and

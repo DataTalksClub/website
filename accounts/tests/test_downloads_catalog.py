@@ -111,7 +111,7 @@ class ParserTests(TestCase):
 
 class FlagTests(DownloadsBase):
     @override_settings(DOWNLOADS_CATALOG_ENABLED=False)
-    def test_every_route_404s_while_the_catalogue_is_off(self) -> None:
+    def test_catalogue_and_ungated_routes_are_off_with_the_pdf_gate_on(self) -> None:
         from core.navigation import reset_public_navigation_cache
 
         reset_public_navigation_cache()
@@ -121,17 +121,14 @@ class FlagTests(DownloadsBase):
             "/resources",
             f"/resources/{DE}",
             f"/resources/{DE}/file?token={token}",
-            "/downloads",
-            f"/downloads/{DE}",
-            f"/downloads/{DE}/file?token={token}",
+            f"/resources/{DE}.pdf",
         ):
             with self.subTest(path):
                 self.assertEqual(self.client.get(path).status_code, 404)
         self.assertEqual(self.post(DE, self.course_payload()).status_code, 404)
         self.assertNotIn('href="/resources"', self.client.get("/newsletter").content.decode())
         self.assertNotIn("/resources", self.client.get("/sitemaps/main.xml").content.decode())
-        # The legacy PDF keeps working, untouched.
-        self.assertEqual(self.client.get(f"/downloads/{DE}.pdf").status_code, 200)
+        self.assertEqual(self.client.post(f"/resources/{DE}/subscribe").status_code, 404)
 
     def test_footer_and_sitemap_list_the_catalogue_while_it_is_on(self) -> None:
         self.assertIn('href="/resources"', self.client.get("/newsletter").content.decode())
@@ -341,40 +338,35 @@ class FileTests(DownloadsBase):
         self.assertEqual(downloads_catalog.file_token_payload(token), (DE, address.pk))
         self.assertEqual(self.client.get(f"/resources/{DE}/file?token={token}").status_code, 200)
 
-    @override_settings(DOWNLOADS_GATE_LEGACY_PDF=True)
-    def test_the_gated_legacy_pdf_moves_to_the_resource_page_with_its_query(self) -> None:
-        response = self.client.get(f"/downloads/{DE}.pdf")
-        self.assertEqual(response.status_code, 301)
-        self.assertEqual(response["Location"], f"/resources/{DE}")
-        tagged = self.client.get(f"/downloads/{DE}.pdf?utm_source=blog&utm_campaign=de")
-        self.assertEqual(tagged.status_code, 301)
-        self.assertEqual(tagged["Location"], f"/resources/{DE}?utm_source=blog&utm_campaign=de")
-        self.assertNotIn("%PDF", tagged.content.decode(errors="replace"))
+    @override_settings(DOWNLOADS_GATE_LEGACY_PDF=False)
+    def test_public_pdf_stays_unavailable_while_the_catalogue_is_on(self) -> None:
+        response = self.client.get(f"/resources/{DE}.pdf")
+        self.assertEqual(response.status_code, 404)
+        self.assertNotIn("Location", response)
 
 
 class LegacyAddressTests(DownloadsBase):
-    """The catalogue moved from /downloads to /resources (intake a4b29400)."""
+    """Public migration routes are retired. Existing signed links still work."""
 
-    def test_old_pages_move_for_good_and_keep_their_query(self) -> None:
-        cases = {
-            "/downloads": "/resources",
-            "/downloads?utm_source=x&ref=y": "/resources?utm_source=x&ref=y",
-            f"/downloads/{DE}": f"/resources/{DE}",
-            f"/downloads/{DE}?utm_medium=email": f"/resources/{DE}?utm_medium=email",
-        }
-        for old, new in cases.items():
-            with self.subTest(old):
-                response = self.client.get(old)
-                self.assertEqual(response.status_code, 301)
-                self.assertEqual(response["Location"], new)
-        self.assertEqual(self.client.get("/downloads/no-such-sheet").status_code, 301)
-        self.assertEqual(self.client.get("/resources/no-such-sheet").status_code, 404)
+    def test_old_public_paths_are_gone(self) -> None:
+        for path in (
+            "/downloads",
+            f"/downloads/{DE}",
+            f"/downloads/{DE}?utm_medium=email",
+            f"/downloads/{DE}.pdf",
+            f"/downloads/{DE}/subscribe",
+        ):
+            with self.subTest(path):
+                response = self.client.get(path)
+                self.assertEqual(response.status_code, 404)
+                self.assertNotIn("Location", response)
 
-    def test_a_form_rendered_before_the_move_still_submits_in_place(self) -> None:
-        response = self.client.post(f"/downloads/{DE}", self.course_payload(newsletter=""))
-        self.assertEqual(response.status_code, 400)
-        self.assertIn(downloads_catalog.NEWSLETTER_REQUIRED, response.content.decode())
-        self.assertIn("private", response["Cache-Control"])
+    def test_old_public_form_paths_reject_submissions(self) -> None:
+        for path in (f"/downloads/{DE}", f"/downloads/{DE}/subscribe"):
+            with self.subTest(path):
+                response = self.client.post(path, self.course_payload())
+                self.assertEqual(response.status_code, 404)
+                self.assertNotIn("Location", response)
         self.assertFalse(PendingCourseRegistration.objects.exists())
 
     def test_an_old_file_link_still_needs_its_token(self) -> None:

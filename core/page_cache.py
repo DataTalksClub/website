@@ -224,9 +224,6 @@ ANONYMOUS_BYPASS_ALLOWED: dict[str, str] = {
     "content.social_images.views.social_redirect": "image redirect, edge-cached",
     "surveys.views.tree_file": "respondent's picture or PDF file",
     "content.public_views.book_dated_redirect": "permanent redirect, never a 200 page",
-    "accounts.views.downloads.legacy_downloads_index": "permanent redirect to /resources",
-    "accounts.views.downloads.legacy_download_detail": "permanent redirect to "
-    "/resources/<slug> (a POST from an old page submits in place)",
     "content.public_views.podcast_transcript_text": "plain-text transcript file",
     # Feeds and machine documents with their own short edge cache.
     "academy.views.sitemap": "XML sitemap, edge-cached (public partition)",

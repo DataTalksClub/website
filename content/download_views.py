@@ -1,10 +1,9 @@
-"""``/downloads/<slug>.pdf``: the old public address of a printable worksheet."""
+"""The public worksheet PDF when the ungated fallback is enabled."""
 
 from __future__ import annotations
 
 import hashlib
 
-from django.conf import settings
 from django.http import Http404, HttpRequest, HttpResponse
 from django.views.decorators.http import require_safe
 
@@ -20,18 +19,13 @@ DRAWN_CACHE_SIZE = 16
 
 @require_safe
 def worksheet_pdf(request: HttpRequest, slug: str) -> HttpResponse:
-    """The worksheet as a PDF download, or 404 while no synced row publishes it."""
+    """The worksheet as a PDF download for the ungated configuration."""
 
+    if not catalogue.public_worksheet_fallback_enabled():
+        raise Http404
     record = catalogue.download_worksheet(slug)
     if record is None:
         raise Http404
-    if getattr(settings, "DOWNLOADS_GATE_LEGACY_PDF", False):
-        # The gated catalogue owns the file now: an old tracker link moves to
-        # the resource's page for good, keeping its query (campaign
-        # attribution); _docs/design/specs/downloads-catalog.md.
-        from .public_views import permanent_public_redirect
-
-        return permanent_public_redirect(request, target=f"/resources/{slug}")
     checksum = str((record.get("provenance") or {}).get("checksum") or "")
     held = _DRAWN.get(slug)
     if held is None or held[0] != checksum or not checksum:

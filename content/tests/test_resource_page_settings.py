@@ -175,14 +175,14 @@ class ResourceDeliveryTests(TestCase):
             },
         )
 
-    def test_legacy_post_redirects_to_shared_form_without_subscribing(self) -> None:
+    def test_optional_signup_rejects_posts_when_resources_are_gated(self) -> None:
         with patch("accounts.services.course_interest.submit") as submit:
             response = self.client.post(
                 reverse("course_interest_subscribe", args=[SLUG]),
                 {"email": "visitor@example.org", "consent": "yes"},
             )
-        self.assertEqual(response.status_code, 303)
-        self.assertEqual(response["Location"], reverse("download_detail", args=[SLUG]))
+        self.assertEqual(response.status_code, 404)
+        self.assertNotIn("Location", response)
         submit.assert_not_called()
 
     def test_destination_is_private_and_an_existing_token_obeys_email_confirmation(self) -> None:

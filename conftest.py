@@ -46,7 +46,7 @@ OFFLINE_ROUTE_FIXTURES: dict[str, tuple[str, str, str]] = {}
 EXPECTED_LOCAL_RESPONSES: dict[str, tuple[tuple[re.Pattern[str], int], ...]] = {
     # The course download's Weekly form answers a bad address with its retry page.
     "test_download_chapter_signup_and_states": (
-        (re.compile(r"^/downloads/ml-zoomcamp-roadmap-tracker/subscribe$"), 400),
+        (re.compile(r"^/resources/ml-zoomcamp-roadmap-tracker/subscribe$"), 400),
     ),
     # The Resources form answers a missing newsletter box with its own page, 400.
     "test_catalogue_detail_and_download": (

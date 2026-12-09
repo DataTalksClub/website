@@ -112,8 +112,7 @@ def test_catalogue_detail_and_download(
     page.set_viewport_size({"width": width, "height": height})
     page.emulate_media(reduced_motion="reduce")
 
-    # The old address moves here, query and all.
-    page.goto(f"{live_server.url}/downloads?utm_source=pw")
+    page.goto(f"{live_server.url}/resources?utm_source=pw")
     expect(page).to_have_url(f"{live_server.url}/resources?utm_source=pw")
     _settle(page)
     _theme(page, theme)

@@ -34,6 +34,7 @@ from functools import lru_cache
 from typing import Any
 from uuid import UUID
 
+from django.conf import settings
 from django.db.models import Count, Max, Q
 
 from core.ttl_cache import TieredTTLCache
@@ -120,7 +121,7 @@ NEWSLETTER_PAGE_KIND = "newsletter_page"
 ACADEMY_PAGE_KIND = "academy_page"
 ACADEMY_SHARED_KIND = "academy_shared"
 #: The printable worksheets (one row per ``downloads/<slug>.yaml``) the site
-#: draws as PDFs at ``/downloads/<slug>.pdf``.
+#: lists under Resources.
 DOWNLOAD_WORKSHEET_KIND = "download_worksheet"
 SITE_PAGE_SYNCED_KINDS = (
     "podcast_platforms",
@@ -900,8 +901,14 @@ def download_worksheets() -> tuple[Record, ...]:
     return tuple(records(DOWNLOAD_WORKSHEET_KIND))
 
 
+def public_worksheet_fallback_enabled() -> bool:
+    """Whether the ungated PDF and optional signup are explicitly enabled."""
+
+    return not settings.DOWNLOADS_CATALOG_ENABLED and not settings.DOWNLOADS_GATE_LEGACY_PDF
+
+
 def download_worksheet(slug: str) -> Record | None:
-    """The printable worksheet published as ``/downloads/<slug>.pdf``, or ``None``."""
+    """The published printable worksheet for this resource, if any."""
 
     return next(
         (record for record in records(DOWNLOAD_WORKSHEET_KIND) if record.get("slug") == slug),

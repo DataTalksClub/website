@@ -9,7 +9,7 @@ import yaml
 from community_base.content_sync.checkout import ImmutableCheckout
 from community_base.content_sync.media import media_store
 from community_base.content_sync.parsers import get_parser
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.utils.html import strip_tags
 from reportlab.platypus import KeepTogether, Paragraph, Table
 
@@ -153,6 +153,7 @@ class DownloadWorksheetParserTests(TestCase):
                     self.parser.discover(checkout, self.source)
 
 
+@override_settings(DOWNLOADS_CATALOG_ENABLED=False, DOWNLOADS_GATE_LEGACY_PDF=False)
 class WorksheetPdfRouteTests(TestCase):
     def setUp(self) -> None:
         super().setUp()
@@ -165,7 +166,7 @@ class WorksheetPdfRouteTests(TestCase):
                 parser.upsert(item, source, media_store())
 
     def test_pdf_is_a_two_page_download_carrying_the_record(self) -> None:
-        response = self.client.get("/downloads/synthetic-tracker.pdf")
+        response = self.client.get("/resources/synthetic-tracker.pdf")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response["Content-Type"], "application/pdf")
         self.assertEqual(
@@ -173,7 +174,7 @@ class WorksheetPdfRouteTests(TestCase):
         )
         self.assertEqual(
             response["Link"],
-            '<https://datatalks.club/downloads/synthetic-tracker.pdf>; rel="canonical"',
+            '<https://datatalks.club/resources/synthetic-tracker.pdf>; rel="canonical"',
         )
         self.assertEqual(response["X-Content-Type-Options"], "nosniff")
         self.assertIn("public", response["Cache-Control"])
@@ -208,15 +209,15 @@ class WorksheetPdfRouteTests(TestCase):
                 self.assertIn(text, drawn)
 
     def test_the_same_record_draws_the_same_bytes(self) -> None:
-        first = self.client.get("/downloads/synthetic-tracker.pdf")
-        second = self.client.get("/downloads/synthetic-tracker.pdf")
+        first = self.client.get("/resources/synthetic-tracker.pdf")
+        second = self.client.get("/resources/synthetic-tracker.pdf")
         self.assertEqual(first.content, second.content)
         self.assertEqual(first["ETag"], second["ETag"])
 
     def test_unknown_slug_and_unsafe_methods(self) -> None:
-        self.assertEqual(self.client.get("/downloads/no-such-sheet.pdf").status_code, 404)
-        self.assertEqual(self.client.post("/downloads/synthetic-tracker.pdf").status_code, 405)
+        self.assertEqual(self.client.get("/resources/no-such-sheet.pdf").status_code, 404)
+        self.assertEqual(self.client.post("/resources/synthetic-tracker.pdf").status_code, 405)
 
     def test_withdrawn_row_is_gone(self) -> None:
         SyncedDocument.objects.filter(content_kind="download_worksheet").delete()
-        self.assertEqual(self.client.get("/downloads/synthetic-tracker.pdf").status_code, 404)
+        self.assertEqual(self.client.get("/resources/synthetic-tracker.pdf").status_code, 404)

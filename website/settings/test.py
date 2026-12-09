@@ -98,8 +98,6 @@ PUBLIC_MEDIA_S3_REGION = ""
 PUBLIC_MEDIA_S3_ENDPOINT_URL = ""
 PUBLIC_MEDIA_S3_TIMEOUT_SECONDS = 5.0
 PUBLIC_MEDIA_MAX_OBJECT_BYTES = 8 * 1024 * 1024
-# The Downloads catalogue is exercised in tests; production keeps it off.
+# Exercise the gated Resources catalogue by default, as in production.
 DOWNLOADS_CATALOG_ENABLED = True
-# Production gates the legacy PDF (intake 223bd9d8); tests that check the
-# gate turn it on with override_settings, the rest exercise the file itself.
-DOWNLOADS_GATE_LEGACY_PDF = False
+DOWNLOADS_GATE_LEGACY_PDF = True

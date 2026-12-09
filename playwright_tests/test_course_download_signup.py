@@ -76,6 +76,7 @@ def test_download_chapter_signup_and_states(
     # The course page's own card (PDF + Weekly form) is the rollout fallback
     # drawn while the Resources catalogue is off; on, it links /resources/<slug>.
     settings.DOWNLOADS_CATALOG_ENABLED = False
+    settings.DOWNLOADS_GATE_LEGACY_PDF = False
     family = _seed()
     page.set_viewport_size({"width": width, "height": height})
     page.emulate_media(reduced_motion="reduce")
@@ -86,7 +87,7 @@ def test_download_chapter_signup_and_states(
     chapter = page.locator("#download")
     expect(chapter.get_by_role("heading", name="Machine Learning Roadmap Tracker")).to_be_visible()
     pdf = chapter.get_by_role("link", name="Download the PDF")
-    expect(pdf).to_have_attribute("href", "/downloads/ml-zoomcamp-roadmap-tracker.pdf")
+    expect(pdf).to_have_attribute("href", "/resources/ml-zoomcamp-roadmap-tracker.pdf")
     consent = chapter.get_by_role("checkbox")
     expect(consent).not_to_be_checked()
     # One primary action per page: the chapter's buttons are secondary.
@@ -112,7 +113,7 @@ def test_download_chapter_signup_and_states(
     _shot(page, f"chapter-{label}-{theme}.png", locator=chapter)
 
     # The PDF needs nothing: no form, no cookie, no email.
-    fetched = page.request.get(f"{live_server.url}/downloads/ml-zoomcamp-roadmap-tracker.pdf")
+    fetched = page.request.get(f"{live_server.url}/resources/ml-zoomcamp-roadmap-tracker.pdf")
     assert fetched.status == 200 and fetched.headers["content-type"] == "application/pdf"
 
     # No consent: the browser keeps the form; the server refuses it too.
@@ -190,8 +191,8 @@ def test_de_page_has_no_tracker_chapter(page: Page, live_server, width, height, 
     _settle(page)
     expect(page.locator("#download, .family-download")).to_have_count(0)
     expect(page.get_by_role("heading", name="Data Engineering Roadmap Tracker")).to_have_count(0)
-    expect(page.locator('a[href*="/downloads/"]')).to_have_count(0)
-    expect(page.locator('form[action*="/downloads/"]')).to_have_count(0)
+    expect(page.locator('a[href*="/resources/data-engineering-roadmap-tracker"]')).to_have_count(0)
+    expect(page.locator('form[action*="/resources/"]')).to_have_count(0)
     expect(page.locator('a[href*="/resources/"]')).to_have_count(0)
     _no_overflow(page)
     _shot(page, f"de-without-tracker-{label}.png")

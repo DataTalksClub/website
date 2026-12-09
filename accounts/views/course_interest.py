@@ -1,22 +1,21 @@
 """The optional DataTalks.Club Weekly signup beside a course download.
 
-``POST /downloads/<slug>/subscribe`` takes the course page's form (CSRF-exempt
-like ``/newsletter``: it acts on no session, and the course page stays
-cacheable); ``/downloads/subscribe/confirm`` is the emailed link, a page
+``POST /resources/<slug>/subscribe`` takes the optional signup while the ungated
+fallback is enabled (CSRF-exempt like ``/newsletter`` as it acts on no session).
+``/resources/subscribe/confirm`` is the emailed link, a page
 whose one button confirms.  The logic is ``accounts.services.course_interest``.
 """
 
 from __future__ import annotations
 
-from django.conf import settings
-from django.http import Http404, HttpRequest, HttpResponse, HttpResponseRedirect
+from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import render
-from django.urls import reverse
 from django.utils.cache import add_never_cache_headers
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods, require_POST
 
 from accounts.services import course_interest
+from content import catalogue
 
 ERRORS = {
     "invalid_email": "Enter a valid email address.",
@@ -34,13 +33,8 @@ def _private(response: HttpResponse) -> HttpResponse:
 @csrf_exempt
 @require_POST
 def course_interest_subscribe(request: HttpRequest, slug: str) -> HttpResponse:
-    if getattr(settings, "DOWNLOADS_CATALOG_ENABLED", False):
-        from accounts.services import downloads_catalog
-
-        if downloads_catalog.resource(slug) is not None:
-            response = HttpResponseRedirect(reverse("download_detail", args=[slug]))
-            response.status_code = 303
-            return _private(response)
+    if not catalogue.public_worksheet_fallback_enabled():
+        raise Http404
     download = course_interest.resolve_download(slug)
     if download is None:
         raise Http404("No course download is offered here.")

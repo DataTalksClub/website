@@ -1,50 +1,29 @@
-# Downloads catalogue (intake 97facc21)
+# Resources catalog (intake 97facc21)
 
 The catalogue and its required newsletter checkbox use the shared
 first-touch email verification flow at launch (intake 223bd9d8).
 
 ## Page goals
 
-| Page | Path | Primary goal | One primary action |
+| Page | Path | Primary goal | Primary action |
 | --- | --- | --- | --- |
-| Index | `/downloads` | Pick a resource | none (cards link to detail pages) |
-| Detail | `/downloads/<slug>` | Get the file | `Download` (form submit) |
-| Ready | `POST /downloads/<slug>` reply | Save the file | `Download the PDF` (signed link) |
+| Resources | `/resources` | Pick a resource | Open a resource's page |
+| Resource | `/resources/<slug>` | Request the file | Send confirmation email |
+| Confirmation | Email confirmation link | Confirm the address | Get the file after confirmation |
 
-Paths reuse the namespace the worksheets already use (`/downloads/<slug>.pdf`,
-`/downloads/<slug>/subscribe`). `/resources/data-engineering-roadmap-tracker`
-does not exist on the site (404 on 2026-12-09), so there is nothing to reuse;
-the DE tracker's page is `/downloads/data-engineering-roadmap-tracker`.
+The catalog is under Learn. Category headings group title and description cards,
+each of which opens the corresponding landing page. Use that page's URL in
+articles, course pages, and promotional copy.
 
-## Layout plan (written before coding)
+Every resource page uses the same single-column layout. It presents the title,
+description, what's inside, and a small crop of the actual worksheet above the
+form. It uses the course form's field components, including the country picker
+and consent checkboxes. Keep promotional course information in the optional
+cohort checkbox.
 
-Index, mobile first (360 px):
-
-1. Site masthead, then the page head: `h1` "Free downloads" and two plain
-   sentences saying what they are and that they are free.
-2. One `section` per category, `h2` with the category name, then a single
-   column of cards (`.card`). A card: title (link to the detail page, whole
-   card is the target), the lead, and a quiet chip naming the course it goes
-   with (no chip when the resource has none).
-3. From 821 px the cards sit in a two-column grid, three from 1200 px.
-
-No download buttons on the index: the file is behind the form, so the card
-opens the detail page.
-
-Detail, mobile first:
-
-1. Breadcrumb back to `/downloads`, the category as an eyebrow, `h1` title, lead.
-2. The form card: the course registration fields (same form class and field
-   partial as the course page), then the two boxes, then one full-width
-   primary `Download` button. Fine print says what the fields are for.
-3. The preview below the form: the worksheet drawn as an HTML sheet from the
-   same record the PDF is drawn from (eyebrow, title, lead, every module's
-   title and focus). Capped height with a fade on phone so the form stays
-   near the top.
-
-From 821 px: two columns, preview on the left (wider), form on the right,
-sticky. Tokens only (`--space-*`, `--line`, `--surface`, `--ink`), neutral
-1 px borders, one accent (the primary button).
+For printable resources, the worksheet body is sourced from `downloads/<slug>.yaml`
+in the content repository. The website CLI owns landing page settings and the
+private delivery URL.
 
 ## The form
 
@@ -93,7 +72,7 @@ What a valid submit does:
 * A signed-in member who typed their own account address, already confirmed
   by one of our links (a provider login alone is not that proof), gets the
   file on the reply and continues normally (registered at once).
-* The file link (`/downloads/<slug>/file?token=...`, 7 days, `private,
+* The file link (`/resources/<slug>/file?token=...`, 7 days, `private,
   no-store`) names the resource and the address's verification row; it is
   minted only on those proofs and 404s otherwise.
 
@@ -104,26 +83,16 @@ existing account gets the registration on that account and is never signed in;
 an address already confirmed is registered at once only for its signed-in owner; Relay opt-outs are never
 overridden (the confirm step reads them first).
 
-## Asset gating and rollout
+## File access
 
-Today `/downloads/<slug>.pdf` is public with `Cache-Control: public,
-max-age=300` and is listed on course pages, so CloudFront may hold a copy for
-up to five minutes. The new file route is `private, no-store` and needs a
-signed token. Gating becomes real only when the legacy route stops serving the
-file. `DOWNLOADS_GATE_LEGACY_PDF` (off by default) turns
-`/downloads/<slug>.pdf` into a 302 to `/downloads/<slug>`, sent `no-store`.
-After turning it on, invalidate `/downloads/*` in CloudFront so no cached PDF
-outlives the switch. Enable the redirect with the confirmed-download flow.
+The live catalog releases the file only after email verification. The file
+endpoint checks the signed token and the verified address before rendering a
+PDF or redirecting to the private delivery URL configured for that resource.
 
-## Release split
+Earlier signed email confirmation and file links still use the same handlers.
+The previous public catalog, detail, and PDF paths have been retired.
 
-1. Safe now, invisible: the optional `category` field on worksheet records
-   (parser), catalogue helpers, the flag defaults (off). Must reach production
-   before the content repository adds `category`, because the parser rejects
-   unknown keys.
-2. Content: add `category` to the seven `downloads/*.yaml` files (prepared,
-   not pushed).
-3. Deploy the shared email confirmation flow and enable
-   `DOWNLOADS_CATALOG_ENABLED` and `DOWNLOADS_GATE_LEGACY_PDF` together.
-   Verify the file stays gated until confirmation.
-4. Separate intake 49497d1f: removing the course page download block.
+The ungated worksheet and optional signup are unavailable in the live catalog.
+They can be exercised at `/resources/<slug>.pdf` and
+`POST /resources/<slug>/subscribe` when both `DOWNLOADS_CATALOG_ENABLED` and
+`DOWNLOADS_GATE_LEGACY_PDF` are explicitly disabled.

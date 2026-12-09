@@ -177,6 +177,10 @@ COURSE_PAGE_HIDDEN_DOWNLOADS = frozenset({("de-zoomcamp", "data-engineering-road
 def course_page_downloads(course_slug: str, course_title: str) -> tuple[CourseDownload, ...]:
     """The worksheets the course page shows: its downloads minus the hidden pairs."""
 
+    from content import catalogue
+
+    if not settings.DOWNLOADS_CATALOG_ENABLED and not catalogue.public_worksheet_fallback_enabled():
+        return ()
     return tuple(
         download
         for download in downloads_for_course(course_slug, course_title)
