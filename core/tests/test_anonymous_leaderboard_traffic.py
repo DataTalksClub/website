@@ -18,7 +18,7 @@ from typing import Any
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.db import connection
-from django.test import TestCase, override_settings
+from django.test import RequestFactory, SimpleTestCase, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
@@ -163,3 +163,28 @@ class AnonymousLeaderboardRateLimitTests(LeaderboardFixture):
     def test_other_paths_are_never_counted(self) -> None:
         for _ in range(8):
             self.assertNotEqual(self.client.get("/sponsors", **VIEWER).status_code, 429)
+
+
+class ClientIdentityTests(SimpleTestCase):
+    def _source(self, **meta: str) -> tuple[str, str]:
+        from core.anonymous_rate_limit import client_identity
+
+        request = RequestFactory().get("/courses/x/2026/leaderboard/1/")
+        request.META.update(meta)
+        return client_identity(request), request.META["dtc.vip"]
+
+    def test_cloudfront_viewer_address_wins_and_ignores_the_port(self) -> None:
+        first, source = self._source(
+            HTTP_CLOUDFRONT_VIEWER_ADDRESS="203.0.113.7:51234",
+            HTTP_X_FORWARDED_FOR="198.51.100.1",
+        )
+        second, _ = self._source(HTTP_CLOUDFRONT_VIEWER_ADDRESS="203.0.113.7:40000")
+        self.assertEqual(source, "cfva")
+        self.assertEqual(first, second)
+        ipv6, _ = self._source(HTTP_CLOUDFRONT_VIEWER_ADDRESS="2001:db8::7:443")
+        self.assertEqual(ipv6, self._source(HTTP_CLOUDFRONT_VIEWER_ADDRESS="2001:db8::7:80")[0])
+
+    def test_forwarded_for_fallbacks(self) -> None:
+        self.assertEqual(self._source(HTTP_X_FORWARDED_FOR="203.0.113.7, 198.51.100.1")[1], "xff2")
+        self.assertEqual(self._source(HTTP_X_FORWARDED_FOR="198.51.100.1")[1], "xff1")
+        self.assertEqual(self._source()[1], "remote")

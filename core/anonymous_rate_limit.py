@@ -13,9 +13,9 @@ header or a non-anonymous cookie (``core.middleware._is_credential_bearing_reque
 so a signed-in learner paging through the leaderboard is never refused and the
 check costs no database read for them either.  Every other path is untouched.
 
-The client is the hop CloudFront appended to ``X-Forwarded-For`` (the viewer
-address, second from the right once the proxy in front of gunicorn appends
-the CloudFront edge; the only entry when there is one).  ``REMOTE_ADDR`` is
+The client is ``CloudFront-Viewer-Address`` when CloudFront forwards it, else
+``True-Client-IP``, else ``X-Forwarded-For`` (second hop from the right, or
+the only one); the access log's ``vip=`` names which one was used.  ``REMOTE_ADDR`` is
 the proxy here, not the visitor.  The counter lives in the shared default
 cache (Redis in production) in a fixed window; a cache outage admits.
 """
@@ -52,20 +52,44 @@ def _limit() -> tuple[int, int]:
     return int(limit), int(window)
 
 
-def client_identity(request: HttpRequest) -> str:
-    """A stable, hashed identity for the visitor; empty when there is none."""
+#: Access-log label naming which header gave the client address (never the address).
+IDENTITY_SOURCE_ENVIRON_KEY = "dtc.vip"
 
+
+def _client_address(request: HttpRequest) -> tuple[str, str]:
+    """``(address, source)``: the visitor's address and which header carried it.
+
+    ``CloudFront-Viewer-Address`` (``ip:port``, set by CloudFront when the
+    origin request policy forwards it) cannot be spoofed by the viewer.  The
+    proxy in front of gunicorn does not trust forwarded headers, so
+    ``X-Forwarded-For`` may hold only the CloudFront edge address; it is the
+    fallback, second from the right when the chain has two or more hops.
+    """
+
+    viewer = request.META.get("HTTP_CLOUDFRONT_VIEWER_ADDRESS", "").strip()
+    if viewer:
+        host = viewer.rsplit(":", 1)[0]  # "ip:port", IPv6 too
+        return host.strip("[]"), "cfva"
+    true_client = request.META.get("HTTP_TRUE_CLIENT_IP", "").strip()
+    if true_client:
+        return true_client, "tcip"
     forwarded = [
         part.strip()
         for part in request.META.get("HTTP_X_FORWARDED_FOR", "").split(",")
         if part.strip()
     ]
     if len(forwarded) >= 2:
-        address = forwarded[-2]
-    elif forwarded:
-        address = forwarded[0]
-    else:
-        address = request.META.get("REMOTE_ADDR", "")
+        return forwarded[-2], "xff2"
+    if forwarded:
+        return forwarded[0], "xff1"
+    return request.META.get("REMOTE_ADDR", ""), "remote"
+
+
+def client_identity(request: HttpRequest) -> str:
+    """A stable, hashed identity for the visitor; empty when there is none."""
+
+    address, source = _client_address(request)
+    request.META[IDENTITY_SOURCE_ENVIRON_KEY] = source
     if not address:
         return ""
     # Never keep a raw address as a cache key.
