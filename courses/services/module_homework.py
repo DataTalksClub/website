@@ -325,6 +325,9 @@ class HomeworkSections:
     intro_html: str = ""
     prompts: dict[str, str] = field(default_factory=dict)
     closing_html: str = ""
+    #: Each bound section's own heading ("Question 2: Training the model"),
+    #: which becomes the question's label instead of being drawn twice.
+    labels: dict[str, str] = field(default_factory=dict)
 
 
 def split_question_sections(markdown: str) -> tuple[str, list[tuple[int, str]], str]:
@@ -385,12 +388,18 @@ def homework_sections(homework: Homework) -> HomeworkSections:
         ):
             # Nothing to bind safely: the instructions stay one document.
             return HomeworkSections(intro_html=render_markdown(markdown))
+        prompts: dict[str, str] = {}
+        labels: dict[str, str] = {}
+        for number, section in sections:
+            key = questions[number - 1].key
+            heading, _, body = section.partition("\n")
+            labels[key] = heading.lstrip("#").strip()
+            prompts[key] = render_markdown(body.strip()) if body.strip() else ""
         return HomeworkSections(
             intro_html=render_markdown(intro) if intro else "",
-            prompts={
-                questions[number - 1].key: render_markdown(section) for number, section in sections
-            },
+            prompts=prompts,
             closing_html=render_markdown(closing) if closing else "",
+            labels=labels,
         )
 
     return shared_public_value("embedded-homework-sections", build, parts=(homework_id,))

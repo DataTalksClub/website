@@ -28,8 +28,8 @@
             <span class="eh-number" aria-hidden="true">{{ row.question.number }}</span>
           {% endif %}
           <span class="eh-title">
-            {% if row.prompt_html %}
-              <span class="eh-text" id="eh-label-{{ row.question.pk }}">Question {{ row.question.number }}</span>
+            {% if row.prompt_label %}
+              <span class="eh-text" id="eh-label-{{ row.question.pk }}">{{ row.prompt_label }}</span>
             {% else %}
               <span class="eh-text" id="eh-label-{{ row.question.pk }}">{{ row.question.text }}</span>
             {% endif %}
@@ -51,11 +51,13 @@
           {% endif %}
           {% if row.question.kind == "choice" or row.question.kind == "checkbox" %}
             {% if embedded_mode == "public" or embedded_mode == "blocked" %}
+              {% if not row.prompt_label %}
               <ul class="eh-option-list">
                 {% for option in row.question.options %}
                   <li>{{ option.label }}</li>
                 {% endfor %}
               </ul>
+              {% endif %}
             {% else %}
               <div class="eh-options">
                 {% for option in row.question.options %}

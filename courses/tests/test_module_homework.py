@@ -404,3 +404,20 @@ class SectionSplitTests(EmbeddedHomeworkTestCase):
         self.assertEqual([number for number, _ in sections], [1, 2])
         self.assertIn("## Question 9 in code", sections[0][1])
         self.assertTrue(closing.startswith("## Submit the results"))
+
+    def test_bound_prompt_is_drawn_once_with_its_heading_as_label(self) -> None:
+        self.homework.instructions_markdown = (
+            "Intro words.\n\n"
+            "### Question 1: Pick one\n\nPick the right option.\n\n"
+            "- Option alpha\n- Option beta\n\n"
+            "### Question 2: Magic\n\nType it.\n"
+        )
+        self.homework.save()
+
+        content = self.client.get(self.homework_page()).content.decode()
+
+        self.assertEqual(content.count("Question 1: Pick one"), 1)
+        self.assertEqual(content.count("Pick the right option."), 1)
+        self.assertEqual(content.count("Intro words."), 1)
+        # The authored prompt lists the options; the public view adds no second list.
+        self.assertEqual(content.count("Option gamma"), 0)

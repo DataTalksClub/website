@@ -156,5 +156,6 @@
 
 .eh-instructions {
   border-bottom: var(--rule);
+  margin-top: var(--space-6);
   padding-bottom: var(--space-5);
 }

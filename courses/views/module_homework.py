@@ -76,8 +76,10 @@ class QuestionRow:
     selected: frozenset[str] = frozenset()
     result: QuestionResult | None = None
     save_url: str = ""
-    #: The authored ``Question N`` section of the instructions, rendered.
+    #: The authored ``Question N`` section of the instructions, rendered,
+    #: and its heading, which labels the question.
     prompt_html: str = ""
+    prompt_label: str = ""
 
 
 @dataclass
@@ -177,6 +179,7 @@ def embedded_homework(
     found.sections = homework_sections(found.homework)
     for row in found.rows:
         row.prompt_html = found.sections.prompts.get(row.question.key, "")
+        row.prompt_label = found.sections.labels.get(row.question.key, "")
     return found
 
 
