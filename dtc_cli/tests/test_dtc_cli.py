@@ -773,3 +773,54 @@ def test_courses_project_show_and_update_commands() -> None:
     path = "/api/v1/admin/courses/ml/cohorts/2026/projects/midterm"
     fake_client.get.assert_called_once_with(path)
     fake_client.patch.assert_called_once_with(path, json_body={"instructions_url": url})
+
+
+def test_courses_sponsors_add_note_and_remove_replace_the_list() -> None:
+    runner = CliRunner()
+    fake_client = MagicMock()
+    fake_client.get.return_value = {
+        "course": "pai",
+        "sponsors": [{"sponsor": "acme", "note": "", "name": "Acme", "url": "", "position": 0}],
+    }
+    fake_client.post.return_value = {"course": "pai", "sponsors": [], "changed": True}
+    with patch("dtc_cli.commands.courses.get_client", return_value=fake_client):
+        added = runner.invoke(cli, ["courses", "sponsors", "add", "pai", "nebius", "--note", "GPU"])
+        noted = runner.invoke(cli, ["courses", "sponsors", "note", "pai", "acme", "Credits"])
+        removed = runner.invoke(cli, ["courses", "sponsors", "remove", "pai", "acme"])
+        missing = runner.invoke(cli, ["courses", "sponsors", "note", "pai", "nobody", "x"])
+    assert added.exit_code == 0, added.output
+    assert noted.exit_code == 0, noted.output
+    assert removed.exit_code == 0, removed.output
+    assert missing.exit_code != 0
+    bodies = [call.kwargs["json_body"]["sponsors"] for call in fake_client.post.call_args_list]
+    assert bodies == [
+        [{"sponsor": "acme", "note": ""}, {"sponsor": "nebius", "note": "GPU"}],
+        [{"sponsor": "acme", "note": "Credits"}],
+        [],
+    ]
+    assert fake_client.post.call_args_list[0].args == ("/api/v1/admin/courses/pai/sponsors/set",)
+
+
+def test_sponsors_list_and_create_use_the_directory_api() -> None:
+    runner = CliRunner()
+    fake_client = MagicMock()
+    fake_client.get.return_value = {"items": []}
+    fake_client.post.return_value = {"sponsor": {"key": "acme"}}
+    with patch("dtc_cli.commands.sponsors.get_client", return_value=fake_client):
+        listed = runner.invoke(cli, ["sponsors", "list", "--key", "acme"])
+        created = runner.invoke(
+            cli, ["sponsors", "create", "acme", "--name", "Acme", "--url", "https://acme.test"]
+        )
+    assert listed.exit_code == 0, listed.output
+    assert created.exit_code == 0, created.output
+    fake_client.get.assert_called_once_with("/api/v1/admin/sponsors", params={"key": "acme"})
+    fake_client.post.assert_called_once_with(
+        "/api/v1/admin/sponsors",
+        json_body={
+            "key": "acme",
+            "name": "Acme",
+            "url": "https://acme.test",
+            "lifecycle": "active",
+            "assignments": [],
+        },
+    )

@@ -3,23 +3,26 @@
 A family's ``courses.CourseSponsor`` links to the sponsor directory draw a
 Sponsors chapter after the instructors, with the same markup the event page
 uses (public/_event_sponsors.html) and each link's note under the heading.  A
-family without sponsors draws no chapter at all.  The reviewed-file importer
-(scripts/prod/import_course_sponsors.py) puts Nebius on the Production AI
-course and is safe to replay.
+family without sponsors draws no chapter at all.  The links are set through
+the ``courses.sponsors.*`` management API (what ``dtc courses sponsors`` calls):
+it replaces the list, refuses unknown sponsors and replays cleanly.
 """
 
 import json
-import tempfile
+import uuid
 from datetime import timedelta
-from pathlib import Path
 
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
 from core.models import Sponsor
 from courses.models import Course, CourseSponsor, RegistrationCampaign
-from scripts.prod import import_course_sponsors
+from accounts.development_owner import bootstrap_development_owner
+from accounts.studio_roles import MANAGE_API_CREDENTIALS
+from core.bootstrap import RuntimeEnvironment
+from management_auth.models import APIPrincipal
+from management_auth.services import issue_credential_once
 from test_support.course_catalog import make_cohort
 
 PAI_SLUG = "production-ai-agents-generative-media"
@@ -87,34 +90,83 @@ class CourseFamilySponsorsTests(TestCase):
         self.assertNotContains(response, 'id="sponsors-heading"')
         self.assertNotContains(response, "event-sponsor")
 
-    def test_importer_puts_nebius_on_production_ai_and_replays_cleanly(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "course_sponsors.json"
-            path.write_text(
-                json.dumps({PAI_SLUG: [{"sponsor": "nebius", "note": GPU_NOTE}]}),
-                encoding="utf-8",
-            )
-            dry = import_course_sponsors.run(path=path, apply=False)
-            self.assertEqual(dry["would_update_slugs"], [PAI_SLUG])
-            self.assertFalse(CourseSponsor.objects.exists())
 
-            report = import_course_sponsors.run(path=path)
-            self.assertEqual(report["updated"], 1)
-            self.assertEqual(import_course_sponsors.run(path=path)["would_update"], 0)
+@override_settings(RUNTIME_ENVIRONMENT=RuntimeEnvironment.TEST)
+class CourseSponsorsApiTests(TestCase):
+    def setUp(self):
+        bootstrap_development_owner(
+            email="course-sponsors-owner@example.test",
+            password="course-sponsors-owner-password-209",
+            reset_password=False,
+            allow_test=True,
+        )
+        human = APIPrincipal.objects.get(kind=APIPrincipal.Kind.HUMAN)
+        issued = issue_credential_once(
+            actor_principal=human,
+            target_principal_id=human.id,
+            name="Course sponsors actor",
+            scopes=("courses.sponsors.read", "courses.sponsors.write"),
+            idempotency_key="course-sponsors-actor",
+            actor_permission=MANAGE_API_CREDENTIALS,
+            created_by=human.user,
+        )
+        self.auth = {"HTTP_AUTHORIZATION": f"Bearer {issued.response['token']}"}
+        Sponsor.objects.create(
+            key="nebius",
+            name="Nebius",
+            url="https://nebius.com",
+            lifecycle=Sponsor.Lifecycle.ACTIVE,
+        )
+        self.family = _family(PAI_SLUG, "Production AI Agents for Generative Media")
+        self.url = f"/api/v1/admin/courses/{PAI_SLUG}/sponsors"
 
-        links = list(CourseSponsor.objects.filter(course=self.family))
-        self.assertEqual([(link.sponsor.key, link.note) for link in links], [("nebius", GPU_NOTE)])
-        self.assertFalse(CourseSponsor.objects.filter(course=self.other).exists())
+    def _set(self, sponsors):
+        return self.client.post(
+            f"{self.url}/set",
+            data=json.dumps({"sponsors": sponsors}),
+            content_type="application/json",
+            HTTP_IDEMPOTENCY_KEY=str(uuid.uuid4()),
+            **self.auth,
+        )
+
+    def test_set_puts_nebius_on_production_ai_and_replays_cleanly(self):
+        first = self._set([{"sponsor": "nebius", "note": GPU_NOTE}])
+        self.assertEqual(first.status_code, 200, first.content)
+        self.assertTrue(first.json()["changed"])
+        self.assertEqual(
+            first.json()["sponsors"][0],
+            {
+                "sponsor": "nebius",
+                "name": "Nebius",
+                "url": "https://nebius.com",
+                "position": 0,
+                "note": GPU_NOTE,
+            },
+        )
+        again = self._set([{"sponsor": "nebius", "note": GPU_NOTE}])
+        self.assertFalse(again.json()["changed"])
+
+        read = self.client.get(self.url, **self.auth)
+        self.assertEqual(read.status_code, 200)
+        self.assertEqual([item["sponsor"] for item in read.json()["sponsors"]], ["nebius"])
 
         response = self.client.get(reverse("course_family", args=[PAI_SLUG]))
         section = _sponsors_section(response.content.decode())
         self.assertIn("Nebius", section)
         self.assertIn(GPU_NOTE, section)
 
-    def test_importer_refuses_an_unknown_sponsor(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "course_sponsors.json"
-            path.write_text(json.dumps({PAI_SLUG: [{"sponsor": "nobody"}]}), encoding="utf-8")
-            with self.assertRaises(import_course_sponsors.CourseSponsorImportFailure):
-                import_course_sponsors.run(path=path)
+        cleared = self._set([])
+        self.assertTrue(cleared.json()["changed"])
         self.assertFalse(CourseSponsor.objects.exists())
+
+    def test_set_refuses_an_unknown_sponsor_or_course(self):
+        unknown = self._set([{"sponsor": "nobody"}])
+        self.assertEqual(unknown.status_code, 404)
+        self.assertFalse(CourseSponsor.objects.exists())
+
+        missing = self.client.get("/api/v1/admin/courses/no-such-course/sponsors", **self.auth)
+        self.assertEqual(missing.status_code, 404)
+
+    def test_a_token_without_the_scope_is_refused(self):
+        response = self.client.get(self.url, HTTP_AUTHORIZATION="Bearer nope")
+        self.assertIn(response.status_code, (401, 403))

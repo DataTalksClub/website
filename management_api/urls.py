@@ -6,6 +6,7 @@ from slack_access import admin_api as slack_api
 from . import (
     catalog_views,
     certificate_views,
+    course_sponsor_views,
     event_views,
     instructor_views,
     launch_views,
@@ -497,6 +498,16 @@ urlpatterns = [
         "courses/<slug:slug>/peer-reviews/assignments",
         csrf_exempt(peer_review_views.course_peer_review_assignments),
         name="admin-course-peer-review-assignments",
+    ),
+    path(
+        "courses/<slug:slug>/sponsors",
+        csrf_exempt(course_sponsor_views.course_sponsors),
+        name="admin-course-sponsors",
+    ),
+    path(
+        "courses/<slug:slug>/sponsors/set",
+        csrf_exempt(course_sponsor_views.course_sponsors_set),
+        name="admin-course-sponsors-set",
     ),
     path(
         "courses/<slug:slug>/certificate-template",

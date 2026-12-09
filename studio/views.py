@@ -107,6 +107,7 @@ _NAVIGATION_EXCLUDED_CAPABILITIES = frozenset(
         "courses.catalog.list",
         "courses.catalog.read",
         "courses.project.read",
+        "courses.sponsors.read",
     }
 )
 

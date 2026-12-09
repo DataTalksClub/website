@@ -545,8 +545,6 @@ PRODUCTION_IMPORT_PYTHON: Final = (
     "scripts/prod/import_event_duplicate_merges.py",
     # Reviewed /courses catalogue facets (site feedback 3.1).
     "scripts/prod/import_course_catalog_facets.py",
-    # Reviewed course-family sponsors (courses.CourseSponsor).
-    "scripts/prod/import_course_sponsors.py",
     # Every event is created with its picture.
     "scripts/prod/event_pictures.py",
     # Reviewed event backfill (pictures, fields, sponsors) from a staged manifest.

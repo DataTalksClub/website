@@ -218,3 +218,80 @@ def project_update_cmd(
         raise click.UsageError("Name at least one field to change.")
     data = get_client().patch(_project_path(course_slug, cohort, project_slug), json_body=body)
     emit(data, "json")
+
+
+# --- course-family sponsors (courses.sponsors.*) --------------------------
+
+
+@courses.group("sponsors")
+def course_sponsors() -> None:
+    """A course family's sponsors (from the sponsor directory) and their notes."""
+
+
+def _sponsors_path(course_slug: str) -> str:
+    return f"{API}/courses/{course_slug}/sponsors"
+
+
+def _current(course_slug: str) -> list[dict[str, str]]:
+    data = get_client().get(_sponsors_path(course_slug))
+    return [
+        {"sponsor": str(item.get("sponsor", "")), "note": str(item.get("note", ""))}
+        for item in data.get("sponsors", [])
+    ]
+
+
+def _replace(course_slug: str, sponsors: list[dict[str, str]]) -> None:
+    data = get_client().post(f"{_sponsors_path(course_slug)}/set", json_body={"sponsors": sponsors})
+    emit(data, "json")
+
+
+@course_sponsors.command("list")
+@click.argument("course_slug")
+def course_sponsors_list_cmd(course_slug: str) -> None:
+    """Show the course family's sponsors in order, with their notes."""
+    emit(get_client().get(_sponsors_path(course_slug)), "json")
+
+
+@course_sponsors.command("add")
+@click.argument("course_slug")
+@click.argument("sponsor_key")
+@click.option("--note", default=None, help="One line on what the sponsor provides.")
+def course_sponsors_add_cmd(course_slug: str, sponsor_key: str, note: str | None) -> None:
+    """Add a directory sponsor to the course family (or update its note)."""
+    sponsors = _current(course_slug)
+    for item in sponsors:
+        if item["sponsor"] == sponsor_key:
+            if note is not None:
+                item["note"] = note
+            break
+    else:
+        sponsors.append({"sponsor": sponsor_key, "note": note or ""})
+    _replace(course_slug, sponsors)
+
+
+@course_sponsors.command("note")
+@click.argument("course_slug")
+@click.argument("sponsor_key")
+@click.argument("note")
+def course_sponsors_note_cmd(course_slug: str, sponsor_key: str, note: str) -> None:
+    """Set the note line for one of the course family's sponsors ("" clears it)."""
+    sponsors = _current(course_slug)
+    for item in sponsors:
+        if item["sponsor"] == sponsor_key:
+            item["note"] = note
+            break
+    else:
+        raise click.ClickException(f"{sponsor_key} is not a sponsor of {course_slug}.")
+    _replace(course_slug, sponsors)
+
+
+@course_sponsors.command("remove")
+@click.argument("course_slug")
+@click.argument("sponsor_key")
+def course_sponsors_remove_cmd(course_slug: str, sponsor_key: str) -> None:
+    """Remove a sponsor from the course family."""
+    sponsors = _current(course_slug)
+    kept = [item for item in sponsors if item["sponsor"] != sponsor_key]
+    if len(kept) == len(sponsors):
+        raise click.ClickException(f"{sponsor_key} is not a sponsor of {course_slug}.")
+    _replace(course_slug, kept)

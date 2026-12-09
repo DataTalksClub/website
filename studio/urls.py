@@ -7,6 +7,7 @@ from surveys import studio_views as survey_views
 from . import (
     catalog_views,
     certificate_views,
+    course_sponsor_views,
     event_views,
     instructor_views,
     launch_views,
@@ -122,6 +123,16 @@ urlpatterns = [
         "courses/<slug:slug>/instructors/set/",
         instructor_views.course_instructors_set,
         name="course-instructors-set",
+    ),
+    path(
+        "courses/<slug:slug>/sponsors/",
+        course_sponsor_views.course_sponsors,
+        name="course-sponsors",
+    ),
+    path(
+        "courses/<slug:slug>/sponsors/set/",
+        course_sponsor_views.course_sponsors_set,
+        name="course-sponsors-set",
     ),
     path("events/", event_views.event_list, name="event-list"),
     path("events/create/", event_views.event_create, name="event-create"),

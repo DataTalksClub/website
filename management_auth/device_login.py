@@ -76,7 +76,22 @@ COURSE_CATALOG_SCOPES = (
     "courses.project.read",
     "courses.project.update",
 )
-DEVICE_LOGIN_SCOPES = (*LAUNCH_SCOPES, *EVENT_SCOPES, *COURSE_PAGE_SCOPES, *COURSE_CATALOG_SCOPES)
+#: Sponsor directory and course-family sponsors, so ``dtc sponsors`` and
+#: ``dtc courses sponsors`` work from the same device login (owner 2026-12-09:
+#: course landing data is set through the CLI).
+SPONSOR_SCOPES = (
+    "site.sponsors.read",
+    "site.sponsors.write",
+    "courses.sponsors.read",
+    "courses.sponsors.write",
+)
+DEVICE_LOGIN_SCOPES = (
+    *LAUNCH_SCOPES,
+    *EVENT_SCOPES,
+    *COURSE_PAGE_SCOPES,
+    *COURSE_CATALOG_SCOPES,
+    *SPONSOR_SCOPES,
+)
 _LAUNCH_MANAGE_PERMISSION = "courses.manage_course_launch"
 _EVENT_MANAGE_PERMISSION = "event_registrants.manage_events"
 

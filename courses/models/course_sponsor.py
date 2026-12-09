@@ -13,9 +13,9 @@ class CourseSponsor(models.Model):
     sponsor block (``public/_event_sponsors.html``).  ``position`` orders
     several sponsors of one family.  ``note`` is the one plain line on what the
     sponsor provides for this course (e.g. "GPU credits provided by Nebius."),
-    shown under the section heading; empty draws nothing.  Edited in the
-    Django admin on the course family, or loaded from a reviewed file by
-    ``scripts/prod/import_course_sponsors.py``.
+    shown under the section heading; empty draws nothing.  Set through the
+    ``courses.sponsors.*`` capabilities (management API, Studio, and
+    ``dtc courses sponsors``) or the Django admin on the course family.
     """
 
     course = models.ForeignKey(

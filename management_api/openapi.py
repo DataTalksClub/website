@@ -1083,6 +1083,47 @@ def generate_document() -> dict[str, Any]:
                         "last_project_deadline": {"type": ["string", "null"]},
                     },
                 },
+                "CourseSponsorsResponse": {
+                    "type": "object",
+                    "required": ["course", "course_title", "sponsors"],
+                    "properties": {
+                        "course": {"type": "string"},
+                        "course_title": {"type": "string"},
+                        "sponsors": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "sponsor": {"type": "string"},
+                                    "name": {"type": "string"},
+                                    "url": {"type": "string"},
+                                    "position": {"type": "integer"},
+                                    "note": {"type": "string"},
+                                },
+                            },
+                        },
+                        "changed": {"type": "boolean"},
+                    },
+                },
+                "CourseSponsorsSetRequest": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["sponsors"],
+                    "properties": {
+                        "sponsors": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "additionalProperties": False,
+                                "required": ["sponsor"],
+                                "properties": {
+                                    "sponsor": {"type": "string"},
+                                    "note": {"type": "string", "maxLength": 200},
+                                },
+                            },
+                        },
+                    },
+                },
                 "CoursePeerReviewsResponse": {
                     "type": "object",
                     "required": ["course_id", "course", "course_title", "projects"],
