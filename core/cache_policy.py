@@ -415,6 +415,9 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "courses.views.registration.registration_campaign_view": PRIVATE_DYNAMIC,
     "courses.views.registration.registration_csrf_token_view": PRIVATE_DYNAMIC,
     "courses.views.registration.registration_pending_confirm_view": PRIVATE_DYNAMIC,
+    "courses.views.self_paced.self_paced_stay_view": PRIVATE_DYNAMIC,
+    "courses.views.self_paced.self_paced_rollover_view": PRIVATE_DYNAMIC,
+    "courses.views.self_paced.continue_self_paced_view": PRIVATE_DYNAMIC,
     "courses.views.registration_confirmation.registration_confirm_view": (PRIVATE_DYNAMIC),
     "courses.views.registration_confirmation."
     "registration_confirmation_resend_view": PRIVATE_DYNAMIC,

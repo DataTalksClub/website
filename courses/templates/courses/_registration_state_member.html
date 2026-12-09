@@ -84,6 +84,12 @@
       {% include "courses/_registration_field.html" with field=form.ukraine_region %}
     {% endif %}
   {% endif %}
+  {% if form.rollover %}
+    {% include "courses/_registration_consent.html" with field=form.rollover %}
+  {% endif %}
+  {% if form.intent %}
+    {{ form.intent }}
+  {% endif %}
   {% if form.accepted_newsletter %}
     {% include "courses/_registration_consent.html" with field=form.accepted_newsletter %}
   {% endif %}

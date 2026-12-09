@@ -99,7 +99,12 @@ class AttachOnOpenTests(TestCase):
         self.assertEqual(CourseRegistration.objects.filter(course=self.previous).count(), 3)
         self.assertFalse(CourseRegistration.objects.filter(course__isnull=True).exists())
         self.assertEqual(mail.outbox, [])
-        self.assertEqual(JobIntent.objects.count(), jobs_before)
+        # The only new intent is the self-paced rollover job, which enrolls
+        # and emails rolled-over confirmed rows (courses.services.self_paced).
+        self.assertEqual(
+            JobIntent.objects.exclude(handler="courses.self_paced_rollover").count(),
+            jobs_before,
+        )
         self.campaign.refresh_from_db()
         self.assertEqual(_count(public_course_registration_count(self.campaign)), 7)
 

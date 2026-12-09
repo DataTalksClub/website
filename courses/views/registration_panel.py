@@ -168,6 +168,17 @@ def _start_course_url(campaign) -> str:
     return reverse("cohort", kwargs=canonical_cohort_url_kwargs(campaign.current_course))
 
 
+def _self_paced_start_url(registration) -> str:
+    if registration is None or registration.course_id is not None:
+        return ""
+    from courses.services import self_paced
+
+    enrollment = self_paced.self_paced_enrollment(registration)
+    if enrollment is None:
+        return ""
+    return self_paced.first_module_url(enrollment.course.course, enrollment.course)
+
+
 def _cohort_label(campaign) -> str:
     cohort = campaign.current_course
     if cohort is None:
@@ -370,6 +381,8 @@ def registration_panel_context(request, campaign, *, page_path: str) -> dict:
             f"{reverse('account_logout')}?next={quote(f'{page_path}#register')}"
         ),
         "registration_start_course_url": _start_course_url(campaign),
+        # A "next cohort" registration that started self-paced: "Start module 1".
+        "registration_self_paced_start_url": _self_paced_start_url(registration),
         "registration_start_date": (
             campaign.current_course.start_date if campaign.current_course_id else None
         ),

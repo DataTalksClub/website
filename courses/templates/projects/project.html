@@ -270,7 +270,9 @@
     {% if has_submission and submission.invalid_repository_flagged %}
       {% include "core/_callout.html" with tone="attention" role="status" title="Repository link flagged" message="This submission's repository link is not a GitHub repository URL. Your submission remains saved. Please wait for course staff to advise you about next steps." %}
     {% endif %}
-    {% if accepting_submissions %}
+    {% if practice_notice %}
+      {% include "core/_callout.html" with tone="info" role="status" message=practice_notice classes="practice-mode" %}
+    {% elif accepting_submissions %}
       {% if not is_authenticated %}
         {% if deadline_passed %}
           {% include "core/_callout.html" with tone="info" title="Log in to submit this project" message="The deadline has passed, but this form still accepts submissions until course staff close it." button_url=login_url button_label="Log in to submit" button_variant="primary" %}

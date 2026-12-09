@@ -25,6 +25,7 @@ from .views import (
     referrals,
     registration,
     registration_confirmation,
+    self_paced,
     shared_course,
     site_project_gallery,
     unit,
@@ -210,6 +211,21 @@ urlpatterns = [
         "register/finish/<str:token>/",
         registration.registration_pending_confirm_view,
         name="registration_pending_confirm",
+    ),
+    path(
+        "self-paced/stay/<str:token>/",
+        self_paced.self_paced_stay_view,
+        name="self_paced_stay",
+    ),
+    path(
+        "self-paced/registration/<int:registration_id>/",
+        self_paced.self_paced_rollover_view,
+        name="self_paced_rollover",
+    ),
+    path(
+        "self-paced/continue/<int:cohort_id>/",
+        self_paced.continue_self_paced_view,
+        name="continue_self_paced",
     ),
     path(
         "register/csrf/",

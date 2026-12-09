@@ -15,7 +15,9 @@
   </p>
   {% accessibility_error_summary form %}
   {% for field in form %}
-    {% if field.field.widget.input_type == 'checkbox' %}
+    {% if field.is_hidden %}
+      {{ field }}
+    {% elif field.field.widget.input_type == 'checkbox' %}
       {% include "courses/_registration_consent.html" %}
     {% else %}
       {% include "courses/_registration_field.html" %}

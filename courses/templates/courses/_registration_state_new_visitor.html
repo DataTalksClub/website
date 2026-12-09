@@ -43,7 +43,9 @@
           Fields marked <span class="a11y-required" aria-hidden="true">*</span> are required.
         </p>
         {% for field in form %}
-          {% if field.name != "accepted_newsletter" and field.name != "accepted_nebius_sharing" %}
+          {% if field.is_hidden %}
+            {{ field }}
+          {% elif field.name != "accepted_newsletter" and field.name != "accepted_nebius_sharing" %}
             {% if field.field.widget.input_type == 'checkbox' %}
               {% include "courses/_registration_consent.html" %}
             {% else %}
@@ -84,7 +86,9 @@
       Fields marked <span class="a11y-required" aria-hidden="true">*</span> are required.
     </p>
     {% for field in form %}
-      {% if field.name != "accepted_newsletter" and field.name != "accepted_nebius_sharing" %}
+      {% if field.is_hidden %}
+        {{ field }}
+      {% elif field.name != "accepted_newsletter" and field.name != "accepted_nebius_sharing" %}
         {% if field.field.widget.input_type == 'checkbox' %}
           {% include "courses/_registration_consent.html" %}
         {% else %}

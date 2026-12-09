@@ -777,9 +777,14 @@ class RegistrationCampaign(models.Model):
 
         from courses.services.registration_attach import attach_unlinked_registrations
 
+        from courses.services.self_paced import queue_rollover
+
         with transaction.atomic(using=using):
             super().save(*args, **kwargs)
             attach_unlinked_registrations(self, newly_promoted, apply=True, using=using)
+            # The rolled-over rows get their live enrollment and "the cohort
+            # is announced" email in one durable job (owner decision 2026-12-09).
+            queue_rollover(self, newly_promoted, using=using)
 
 
 class CourseRegistration(models.Model):
@@ -948,6 +953,21 @@ class CourseRegistration(models.Model):
         help_text="The registration whose success page suggested this one.",
     )
 
+    rollover = models.BooleanField(
+        default=True,
+        help_text=(
+            "For a registration made while the campaign promotes no cohort "
+            "(course empty): move it into the next live cohort when one is "
+            "opened (courses.services.self_paced). Only confirmed rows are "
+            "enrolled and emailed."
+        ),
+    )
+    rolled_over_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When opening a cohort rolled this confirmed registration into it.",
+    )
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -971,7 +991,10 @@ class CourseRegistration(models.Model):
         raw_email = self.email or ""
         email_stripped = raw_email.strip()
         self.email_normalized = email_stripped.lower()
-        if self.campaign and self.course_id is None:
+        # Only a new row takes the campaign's cohort: a saved row with no
+        # cohort is a "next cohort" registration, which only the rollover job
+        # (or the learner) moves into a cohort.
+        if self._state.adding and self.campaign and self.course_id is None:
             self.course = self.campaign.current_course
         super().save(*args, **kwargs)
 

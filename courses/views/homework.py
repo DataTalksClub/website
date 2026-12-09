@@ -16,6 +16,7 @@ from courses.models.homework import (
 )
 from courses.registration_wall import registration_wall_blocks_user, require_registration_approval
 from courses.services.cohort_url_policy import legacy_workspace
+from courses.services.self_paced import practice_notice
 from courses.views.homework_context import (
     AuthenticatedHomeworkContext,
     authenticated_homework_context,
@@ -166,6 +167,18 @@ def homework_view(
         )
         response = render(request, "homework/homework.html", context)
         return response
+
+    notice = practice_notice(user, course)
+    if notice:
+        # Self-paced: practice only, never a Submission or a leaderboard row
+        # (owner decision 2026-12-09, courses.services.self_paced).
+        if request.method == "POST":
+            return redirect(cohort_url(course, "cohort_homework", homework_slug=homework.slug))
+        context = homework_detail_build_context_not_authenticated(
+            course=course, homework=homework, questions=questions
+        )
+        context["practice_notice"] = notice
+        return render(request, "homework/homework.html", context)
 
     is_step_post = request.method == "POST" and "assignment_key" in request.POST
     if legacy_workspace(course) and not is_step_post:

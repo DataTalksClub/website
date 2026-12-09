@@ -105,6 +105,12 @@ class CohortCard:
     certificate_url: str | None = None
     next_edition_campaign: object | None = None
     invite_link: object | None = None
+    #: A self-paced edition: modules read and the "next cohort" choice
+    #: (``courses.services.self_paced.SelfPacedCard``).
+    self_paced: object | None = None
+    #: A finished, uncertified edition whose family runs self-paced while the
+    #: next cohort is not open: offer "Continue self-paced and join the next cohort".
+    offers_self_paced: bool = False
 
 
 @dataclass
@@ -511,6 +517,35 @@ def _finished_cohort_card(
     )
 
 
+def _attach_self_paced(user, active_cards, finished_cards, cohorts) -> None:
+    """Self-paced rows and the finished cards' "continue self-paced" offer (2026-12-09)."""
+
+    from courses.models.cohort import DeliveryMode
+    from courses.services import self_paced
+
+    self_paced_families = set()
+    for card in active_cards:
+        if card.cohort.delivery_mode == DeliveryMode.SELF_PACED:
+            card.self_paced = self_paced.self_paced_card(user, card.cohort)
+            self_paced_families.add(card.cohort.course_id)
+    candidates = [
+        card
+        for card in finished_cards
+        if card.next_edition_campaign is not None
+        and card.next_edition_campaign.current_course_id is None
+        and not card.certificate_url
+        and card.cohort.course_id not in self_paced_families
+    ]
+    if not candidates:
+        return
+    # One read for every candidate family, whatever the member holds.
+    offering = self_paced.families_with_self_paced_cohort(
+        {card.cohort.course_id for card in candidates}
+    )
+    for card in candidates:
+        card.offers_self_paced = card.cohort.course_id in offering
+
+
 @dataclass(frozen=True)
 class _PublicDiscoverCandidate:
     """One catalogue family card as every viewer sees it (no viewer state)."""
@@ -765,6 +800,7 @@ def _member_context(request) -> dict:
 
     # Newest first, matching the cohort page's own recency ordering.
     finished_cards.sort(key=lambda card: card.cohort.year, reverse=True)
+    _attach_self_paced(user, active_cards, finished_cards, cohorts)
 
     due_soon: list[DeadlineItem] = []
     if len(active_cards) >= 2:

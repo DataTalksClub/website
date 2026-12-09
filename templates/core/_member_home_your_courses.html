@@ -32,7 +32,7 @@
         <article class="list-row your-course-row interactive-card interactive-lift stretched-card-link">
           <div class="your-course-body">
             <h3>
-              <a class="course-link" href="{% if card.kind == "active" %}{{ card.cta_url }}{% else %}{{ card.course_url }}{% endif %}">{{ card.cohort.title }}</a>
+              <a class="course-link" href="{% if card.kind == "active" %}{{ card.cta_url }}{% else %}{{ card.course_url }}{% endif %}">{% if card.self_paced %}{{ card.cohort.course.title }} · Self-paced{% else %}{{ card.cohort.title }}{% endif %}</a>
             </h3>
             {% if card.progress %}
               <div
@@ -46,7 +46,24 @@
                 <div class="progress-fill" style="width: {{ card.progress.percent }}%"></div>
               </div>
             {% endif %}
-            {% if card.kind == "upcoming" %}
+            {% if card.self_paced %}
+              <p class="mono-note" data-self-paced-card>
+                {% if card.self_paced.modules_total %}{{ card.self_paced.modules_done }} of {{ card.self_paced.modules_total }} modules · {% endif %}{% if card.self_paced.rolled_into %}In the {{ card.self_paced.rolled_into.year }} cohort{% elif card.self_paced.rollover %}On the list for the next cohort{% else %}Not joining the next cohort{% endif %}
+              </p>
+              {% if card.self_paced.registration_id %}
+                <form method="post" action="{% url 'self_paced_rollover' card.self_paced.registration_id %}" class="mono-note your-course-invite">
+                  {% csrf_token %}
+                  <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                  {% if card.self_paced.rolled_into %}
+                    <button type="submit" name="action" value="stay" class="your-course-invite-copy" aria-label="Stay self-paced in {{ card.cohort.course.title }}">Stay self-paced</button>
+                  {% elif card.self_paced.rollover %}
+                    <button type="submit" name="action" value="off" class="your-course-invite-copy" aria-label="Change: don't move me into the next {{ card.cohort.course.title }} cohort">Change</button>
+                  {% else %}
+                    <button type="submit" name="action" value="on" class="your-course-invite-copy" aria-label="Change: move me into the next {{ card.cohort.course.title }} cohort">Change</button>
+                  {% endif %}
+                </form>
+              {% endif %}
+            {% elif card.kind == "upcoming" %}
               <p class="mono-note">
                 Starts {{ card.cohort.start_date|date }} · Materials aren't published yet. We'll email you when the course opens.
               </p>

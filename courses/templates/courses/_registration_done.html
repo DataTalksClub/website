@@ -67,6 +67,14 @@
       This address already has an account: <a href="{{ registration_login_url }}">sign in</a> to see the course in it.
     </p>
   {% endif %}
+  {% if registration_self_paced_start_url %}
+    <p class="registration-note" data-registration-self-paced>
+      You can start now, at your own pace.{% if registration.rollover %} We'll move you into the next live cohort when it's announced.{% endif %}
+    </p>
+    <div class="registration-actions">
+      <a class="cta cta-primary interactive-lift" href="{{ registration_self_paced_start_url }}">Start module 1</a>
+    </div>
+  {% endif %}
   {% if registration_start_course_url and registration.email_confirmed and registration.status != "rejected" %}
     {% if registration.status == "approved" or not registration_requires_approval %}
       <div class="registration-actions">

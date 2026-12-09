@@ -26,7 +26,13 @@
             {% if card.certificate_url %}
               <a class="band-link" href="{{ card.certificate_url }}" target="_blank" rel="noopener noreferrer">Certificate →</a>
             {% endif %}
-            {% if card.next_edition_campaign %}
+            {% if card.offers_self_paced %}
+              <form method="post" action="{% url 'continue_self_paced' card.cohort.pk %}">
+                {% csrf_token %}
+                <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                <button type="submit" class="cta cta-compact cta-primary interactive-lift" data-continue-self-paced>Continue self-paced and join the next cohort</button>
+              </form>
+            {% elif card.next_edition_campaign %}
               <a class="cta cta-compact cta-primary interactive-lift" href="{% url 'registration_campaign' card.next_edition_campaign.slug %}">
                 Register for the next edition
               </a>
