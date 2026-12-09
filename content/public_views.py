@@ -5,7 +5,7 @@ import json
 import re
 from collections.abc import Iterable
 from dataclasses import replace
-from datetime import timedelta
+from datetime import UTC, timedelta
 from functools import wraps
 from io import BytesIO
 from typing import Any
@@ -3010,9 +3010,14 @@ def _section_records(section: str) -> tuple[tuple[str, str], ...]:
             (record["public_path"], record["published"][:10]) for record in catalogue.articles()
         )
     if section == "podcast":
-        return (("/podcast", ""),) + tuple(
-            (record["public_path"], record["published"][:10]) for record in catalogue.podcasts()
-        )
+        # An episode with a transcript also publishes the transcript page: its
+        # own indexable URL with a self canonical (intake a76a3764).
+        podcast_entries: list[tuple[str, str]] = [("/podcast", "")]
+        for record in catalogue.podcasts():
+            podcast_entries.append((record["public_path"], record["published"][:10]))
+            if record.get("has_transcript"):
+                podcast_entries.append((f"{str(record['public_path']).rstrip('/')}/transcript", ""))
+        return tuple(podcast_entries)
     if section == "books":
         return (("/books", ""),) + tuple(
             (record["public_path"], record["published"][:10]) for record in catalogue.books()
@@ -3092,11 +3097,95 @@ def _section_records(section: str) -> tuple[tuple[str, str], ...]:
     raise Http404
 
 
+def _w3c_datetime(value: Any) -> str:
+    return value.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S+00:00")
+
+
+#: Section -> path prefix of the synced rows that render its pages.
+_SITEMAP_ROW_PREFIXES = {
+    "blog": "/blog/",
+    "podcast": "/podcast/",
+    "books": "/books/",
+    "people": "/people/",
+    "faq": "/faq/",
+}
+
+
+def _content_lastmods(section: str) -> dict[str, str]:
+    """When each page of ``section`` last changed, by public path.
+
+    The sync writers save a row only when its checksum moved
+    (``content.sync_parsers.base``), so a row's ``updated_at`` is when the
+    content it renders last changed -- not when the sync last ran.  Events are
+    database-owned rows with the same column; their date used to be the event
+    date, in the future for upcoming events (intake a76a3764).  Sections whose
+    pages have no content timestamp (the course catalogue, the static main
+    pages) return nothing.
+    """
+
+    from community_base.knowledge_base.models import KnowledgeBasePage
+
+    from content.models import SyncedDocument
+
+    stamps: dict[str, Any] = {}
+    if section in _SITEMAP_ROW_PREFIXES:
+        rows = SyncedDocument.objects.filter(
+            source__is_enabled=True,
+            is_published=True,
+            public_path__startswith=_SITEMAP_ROW_PREFIXES[section],
+        ).values_list("public_path", "updated_at")
+        for path, updated_at in rows:
+            if path and updated_at and (path not in stamps or updated_at > stamps[path]):
+                stamps[path] = updated_at
+        if section == "podcast":
+            for path, updated_at in list(stamps.items()):
+                stamps.setdefault(f"{path.rstrip('/')}/transcript", updated_at)
+    elif section in {"wiki", "docs"}:
+        prefix = "/wiki/" if section == "wiki" else "/docs/"
+        for path, updated_at in KnowledgeBasePage.objects.filter(
+            public_path__startswith=prefix
+        ).values_list("public_path", "updated_at"):
+            if path and updated_at:
+                stamps[path] = updated_at
+    elif section == "events":
+        from community_base.events.models import Event
+
+        by_public_id = dict(Event.objects.values_list("public_id", "updated_at"))
+        for record in published_event_records():
+            event_updated_at = by_public_id.get(record.get("public_id"))
+            if event_updated_at:
+                stamps[str(record["public_path"])] = event_updated_at
+    return {path: _w3c_datetime(value) for path, value in stamps.items()}
+
+
+def _sitemap_entries(section: str) -> list[tuple[str, str]]:
+    """The section's URLs with the real last change of each one's content.
+
+    A page with a content timestamp carries it; a hub or list page carries
+    the newest change among the pages below it; anything else keeps what
+    ``_section_records`` gave it.
+    """
+
+    records = _section_records(section)
+    lastmods = _content_lastmods(section)
+    entries: list[tuple[str, str]] = []
+    for path, fallback in records:
+        lastmod = lastmods.get(path, "")
+        if not lastmod and lastmods:
+            prefix = path.rstrip("/") + "/"
+            lastmod = max(
+                (value for key, value in lastmods.items() if key.startswith(prefix)),
+                default="",
+            )
+        entries.append((path, lastmod or fallback))
+    return entries
+
+
 @require_safe
 def section_sitemap(request: HttpRequest, section: str) -> HttpResponse:
     del request
     urls = []
-    for path, lastmod in _section_records(section):
+    for path, lastmod in _sitemap_entries(section):
         lastmod_xml = f"<lastmod>{xml_escape(lastmod)}</lastmod>" if lastmod else ""
         urls.append(f"<url><loc>{xml_escape(_canonical(path))}</loc>{lastmod_xml}</url>")
     return _xml_response(

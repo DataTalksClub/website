@@ -1824,6 +1824,7 @@ class PodcastSeasonNavigationTests(TestCase):
         self.assertIn("no-store", cache_directives(credentialed))
 
     def test_podcast_sitemap_is_the_hub_plus_every_detail(self) -> None:
+        # ... and the transcript page of every episode that has one (intake a76a3764).
         response = self.client.get("/sitemaps/podcast.xml")
         self.assertEqual(response.status_code, 200)
         document = ElementTree.fromstring(response.content)
@@ -1833,6 +1834,11 @@ class PodcastSeasonNavigationTests(TestCase):
             *(
                 f"https://datatalks.club{episode['public_path']}"
                 for episode in catalogue.podcasts()
+            ),
+            *(
+                f"https://datatalks.club{str(episode['public_path']).rstrip('/')}/transcript"
+                for episode in catalogue.podcasts()
+                if episode.get("has_transcript")
             ),
         }
         self.assertEqual(set(locations), expected)
