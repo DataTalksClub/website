@@ -124,6 +124,27 @@ class UnmatchedLeaderboardNotFoundTests(LeaderboardFixture):
         )
         self.assertNotContains(response, "dtc-404-sentinel", status_code=404)
 
+    @override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
+    def test_anonymous_unmatched_path_is_resolved_once(self) -> None:
+        from unittest import mock
+
+        from django.core.handlers.base import BaseHandler
+
+        path = f"/courses/{self.family.slug}/2026/leaderboard/{self.enrollment.id}"
+        self.client.get(path)  # The first 404 of a process renders once.
+        original = BaseHandler.resolve_request
+        with mock.patch.object(
+            BaseHandler, "resolve_request", autospec=True, side_effect=original
+        ) as second_resolve:
+            anonymous = self.client.get(path, **VIEWER)
+            with_cookie = self.client.get(path, HTTP_COOKIE="theme=dark", **VIEWER)
+        self.assertEqual(anonymous.status_code, 404)
+        self.assertEqual(with_cookie.status_code, 404)
+        self.assertEqual(anonymous.content, with_cookie.content)
+        self.assertIn("public", anonymous.headers.get("Cache-Control", ""))
+        # Only the request with a cookie went down the stack to Django's resolve.
+        self.assertEqual(second_resolve.call_count, 1)
+
     def test_cached_404_body_matches_a_fresh_render(self) -> None:
         from core import views
 

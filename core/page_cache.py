@@ -922,6 +922,24 @@ def _resolved_view_path(request: HttpRequest) -> str | None:
     return f"{module}.{name}"
 
 
+def _anonymous_unmatched_404(request: HttpRequest) -> HttpResponse | None:
+    """The 404 for an anonymous GET whose path matched no URL pattern, or ``None``.
+
+    The cache has just failed to resolve the path.  Passing the request on
+    would run the rest of the middleware stack only for Django to resolve the
+    same path again (a full scan of every pattern) and call the 404 handler.
+    For a cookie-free, query-free, credential-free request on a public prefix
+    nothing below this middleware can change that outcome, so the handler runs
+    here: crawlers walking missing URLs cost one resolve (intake 9da950e8).
+    """
+
+    from core.views import _anonymous_404_cacheable, page_not_found
+
+    if not _anonymous_404_cacheable(request):
+        return None
+    return page_not_found(request)
+
+
 def _query_is_cacheable(view_path: str, raw_query_string: str) -> bool:
     """Only the reviewed query grammar may address a stored page.
 
@@ -1416,6 +1434,10 @@ class AnonymousPageCacheMiddleware:
         key = lookup_key(request)
         if key is None:
             request.META[PAGE_CACHE_ENVIRON_KEY] = "bypass"
+            if request.META.get(UNRESOLVED_ENVIRON_KEY):
+                unmatched = _anonymous_unmatched_404(request)
+                if unmatched is not None:
+                    return unmatched
             return self.get_response(request)
         view_path = _resolved_view_path(request)
         families = view_families(view_path)
