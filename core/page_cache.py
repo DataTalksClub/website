@@ -321,6 +321,9 @@ _NON_PUBLIC_CACHE_MODELS = frozenset(
         # in b0acd217).  Unlisted, it caused every anonymous_page_cache_
         # invalidated event on 9 Dec 2026 (about one every 3 minutes).
         "courses.emailverification",
+        # Redacted evidence of one curriculum import attempt; no public view
+        # reads it, and the imported rows invalidate on their own commit.
+        "courses.coursecurriculumimportrun",
         "courses.cmphistoryimportprogress",
         "courses.wrappedshare",
         "courses.leaderboardcomplaint",
@@ -445,7 +448,6 @@ _PUBLIC_CACHE_MODELS = frozenset(
         "courses.cohortbuilditem",
         "courses.cohortsharedmodule",
         "courses.course",
-        "courses.coursecurriculumimportrun",
         "courses.curriculumflowitem",
         "courses.curriculumroutealias",
         "courses.homework",
@@ -613,12 +615,26 @@ def _handle_model_write(sender: Any = None, **kwargs: Any) -> None:
 
     meta = getattr(sender, "_meta", None)
     model_label = getattr(meta, "label_lower", "") if meta is not None else ""
-    callback = (
-        mark_public_counts_changed
-        if kind == "count"
-        else (lambda: invalidate_anonymous_page_cache(reason=model_label))
-    )
-    transaction.get_connection().on_commit(callback)
+    connection = transaction.get_connection()
+    if kind == "count":
+        connection.on_commit(mark_public_counts_changed)
+        return
+    # One bump per commit, not one per row: every callback registered until a
+    # commit runs them shares one batch, and only the first to run bumps.  On
+    # 9 Dec 2026 each course-repo curriculum import saved ~500 lessons and
+    # assets in one transaction and bumped the generation ~500 times.
+    batch = getattr(connection, "_page_cache_invalidation_batch", None)
+    if batch is None or batch["done"]:
+        batch = {"done": False}
+        connection._page_cache_invalidation_batch = batch
+
+    def callback() -> None:
+        if batch["done"]:
+            return
+        batch["done"] = True
+        invalidate_anonymous_page_cache(reason=model_label)
+
+    connection.on_commit(callback)
 
 
 def note_model_write(model: Any) -> None:

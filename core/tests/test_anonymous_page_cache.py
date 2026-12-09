@@ -375,6 +375,36 @@ class AnonymousPageCacheTests(TestCase):
         self.assertEqual(cache_generation(), generation_before)
         self.assertEqual(self.client.get("/sponsors").headers.get("X-Page-Cache"), "HIT")
 
+    def test_curriculum_import_bumps_the_generation_once_per_commit(self) -> None:
+        # On 9 Dec 2026 each curriculum import saved ~500 shared lessons and
+        # assets in one transaction and logged ~500 invalidations at commit.
+        from unittest import mock
+
+        from django.apps import apps
+
+        from core.page_cache import _handle_model_write
+
+        lesson = apps.get_model("courses", "SharedLesson")
+        asset = apps.get_model("courses", "SharedCurriculumAsset")
+        run = apps.get_model("courses", "CourseCurriculumImportRun")
+        with mock.patch("core.page_cache.invalidate_anonymous_page_cache") as invalidate:
+            with self.captureOnCommitCallbacks(execute=True):
+                _handle_model_write(sender=run)
+                for _ in range(200):
+                    _handle_model_write(sender=lesson)
+                    _handle_model_write(sender=asset)
+                _handle_model_write(sender=run)
+            self.assertEqual(invalidate.call_count, 1)
+            invalidate.assert_called_once_with(reason="courses.sharedlesson")
+            # The run row alone is bookkeeping and never invalidates.
+            with self.captureOnCommitCallbacks(execute=True):
+                _handle_model_write(sender=run)
+            self.assertEqual(invalidate.call_count, 1)
+            # The next commit with a content write bumps again.
+            with self.captureOnCommitCallbacks(execute=True):
+                _handle_model_write(sender=asset)
+            self.assertEqual(invalidate.call_count, 2)
+
     def test_background_job_writes_do_not_invalidate_anonymous_page_cache(self) -> None:
         from django.apps import apps
 
