@@ -166,6 +166,11 @@ CACHEABLE_VIEWS = frozenset(
         "courses.views.shared_course.shared_module_view",
         "courses.views.wrapped.wrapped_view",
         "courses.views.registration.registration_providers_fragment_view",
+        # Scores live in private learner rows that never bump the generation;
+        # courses.views.course_leaderboard_data.invalidate_leaderboard_cache
+        # drops the cohort's stored pages instead (intake 633ca85c).  Only the
+        # canonical path is stored: ``?page=`` is in no query grammar.
+        "courses.views.course_leaderboard.leaderboard_view",
     }
 )
 
@@ -527,6 +532,7 @@ COUNT_FREE_VIEWS = frozenset(
         "courses.views.site_project_gallery.site_project_gallery_view",
         "courses.views.wrapped.wrapped_view",
         "courses.views.registration.registration_providers_fragment_view",
+        "courses.views.course_leaderboard.leaderboard_view",
     }
 )
 
@@ -713,6 +719,10 @@ def lookup_key(request: HttpRequest) -> str | None:
             # The server renders these keys' pages byte-identically with or
             # without them, so every value shares the canonical entry.
             raw_query = ""
+    return _page_key(view_path, request.path_info, raw_query)
+
+
+def _page_key(view_path: str, path_info: str, raw_query: str) -> str:
     query_hash = hashlib.sha256(raw_query.encode("utf-8")).hexdigest()
     # The key carries no generation: invalidation is decided by comparing the
     # entry's stored generation against the shared token, so a bump orphans
@@ -720,8 +730,24 @@ def lookup_key(request: HttpRequest) -> str | None:
     # page_cache).
     return (
         f"{_CACHE_KEY_PREFIX}:v{PAGE_CACHE_KEY_VERSION}:{_release_identity()}"
-        f":{view_path}:{request.path_info}:{query_hash}"
+        f":{view_path}:{path_info}:{query_hash}"
     )
+
+
+def drop_stored_pages(view_path: str, paths: list[str]) -> None:
+    """Delete the stored canonical (query-free) pages of ``view_path`` at ``paths``.
+
+    For a page whose data lives in models that do not bump the generation
+    (the leaderboard's scores): its owner drops exactly its own pages when
+    that data changes, without orphaning every other page.
+    """
+
+    if not _enabled() or not paths:
+        return
+    try:
+        _backend().delete_many([_page_key(view_path, path, "") for path in paths])
+    except Exception:  # A cache backend outage must never fail the writer.
+        logger.warning("anonymous page drop failed view=%s", view_path, exc_info=True)
 
 
 #: Views whose page was reviewed for the session keys it reads (intake

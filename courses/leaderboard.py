@@ -72,6 +72,9 @@ def _invalidate_leaderboard_caches(course):
     cache.delete(f"leaderboard_yaml:{course.id}")
     version_key = f"leaderboard_cache_version:{course.id}"
     cache.set(version_key, cache.get(version_key, 1) + 1, None)
+    from courses.views.course_leaderboard_data import drop_leaderboard_pages
+
+    drop_leaderboard_pages(course.id)
     logger.info(f"Invalidated cache for leaderboard of course {course.id}")
 
 

@@ -73,6 +73,49 @@ def invalidate_leaderboard_cache(course_id: int) -> None:
     current_version = cache.get(version_key, 1)
     next_version = current_version + 1
     cache.set(version_key, next_version, None)
+    drop_leaderboard_pages(course_id)
+
+
+LEADERBOARD_VIEW_PATH = "courses.views.course_leaderboard.leaderboard_view"
+
+
+def drop_leaderboard_pages(course_id: int) -> None:
+    """Drop the cohort's anonymous leaderboard pages once the write commits.
+
+    Scores, positions and leaderboard visibility live in learner rows that
+    never bump the page-cache generation, so the anonymous page cache would
+    keep serving the previous ranking without this.
+    """
+
+    from django.conf import settings
+    from django.db import transaction
+
+    if not getattr(settings, "ANONYMOUS_PAGE_CACHE_ENABLED", False):
+        return
+
+    def _drop() -> None:
+        from django.urls import reverse
+
+        from core.page_cache import drop_stored_pages
+        from courses.models.cohort import Cohort
+
+        cohort = Cohort.objects.select_related("course").filter(pk=course_id).first()
+        if cohort is None:
+            return
+        paths = [reverse("leaderboard", kwargs={"course_slug": cohort.slug})]
+        if cohort.course_id is not None:
+            paths.append(
+                reverse(
+                    "cohort_leaderboard",
+                    kwargs={
+                        "course_slug": cohort.course.slug,
+                        "cohort_identifier": cohort.identifier,
+                    },
+                )
+            )
+        drop_stored_pages(LEADERBOARD_VIEW_PATH, paths)
+
+    transaction.on_commit(_drop)
 
 
 def current_student_leaderboard_enrollment(course, user):
