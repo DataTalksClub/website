@@ -21,6 +21,11 @@
   autosave script (embedded_homework.js) sends with every save.
 {% endcomment %}
 {% for row in embedded_rows %}
+  {% if row.lead_html %}
+    <div class="eh-lead">
+      {{ row.lead_html|safe }}
+    </div>
+  {% endif %}
   <section class="eh-q" id="question-{{ row.question.key }}" data-question-key="{{ row.question.key }}" data-question-kind="{{ row.question.kind }}"{% if embedded_editable %} data-save-url="{{ row.save_url }}" data-answered="{% if row.value or row.selected %}true{% else %}false{% endif %}"{% endif %} aria-labelledby="eh-label-{{ row.question.pk }}">
     {% if row.prompt_label %}
       <h3 id="eh-label-{{ row.question.pk }}">{{ row.prompt_label }}</h3>

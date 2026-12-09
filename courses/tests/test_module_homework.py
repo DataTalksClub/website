@@ -401,8 +401,22 @@ class SectionSplitTests(EmbeddedHomeworkTestCase):
         intro, sections, closing = split_question_sections(markdown)
 
         self.assertIn("Intro text.", intro)
-        self.assertEqual([number for number, _ in sections], [1, 2])
-        self.assertIn("## Question 9 in code", sections[0][1])
+        self.assertEqual([number for number, _, _ in sections], [1, 2])
+        self.assertIn("## Question 9 in code", sections[0][2])
+        self.assertTrue(closing.startswith("## Submit the results"))
+
+    def test_q_headings_and_parts_between_questions_keep_their_order(self) -> None:
+        markdown = (
+            "# Homework 1\n\nIntro.\n\n## Q1. Pandas version\n\nWhich version?\n\n"
+            "## Getting the data\n\nDownload it.\n\n## Q2. Records count\n\nHow many?\n\n"
+            "## Submit the results\n\nSubmit here.\n"
+        )
+        intro, sections, closing = split_question_sections(markdown)
+
+        self.assertEqual([number for number, _, _ in sections], [1, 2])
+        self.assertEqual(sections[0][1], "")
+        self.assertTrue(sections[1][1].startswith("## Getting the data"))
+        self.assertTrue(sections[1][2].startswith("## Q2. Records count"))
         self.assertTrue(closing.startswith("## Submit the results"))
 
     def test_bound_prompt_is_drawn_once_with_its_heading_as_label(self) -> None:

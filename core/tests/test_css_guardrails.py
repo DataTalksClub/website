@@ -159,7 +159,7 @@ BUNDLE_BUDGETS: dict[str, tuple[int, int]] = {
     # (2026-12-09: +544 B minified, +~40 B gzipped).
     "design-system.css": (83_000, 15_750),
     # Module homework page and anchored lesson questions (embedded homework).
-    "embedded-homework.css": (1750, 580),
+    "embedded-homework.css": (1820, 590),
     # The downloads catalogue, resource and reply pages' rules, moved out of
     # their page <style> blocks (intake 223bd9d8).
     "downloads.css": (2170, 770),

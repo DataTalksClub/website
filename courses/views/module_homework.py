@@ -81,6 +81,8 @@ class QuestionRow:
     #: and its heading, which labels the question.
     prompt_html: str = ""
     prompt_label: str = ""
+    #: Authored text between the previous question and this one.
+    lead_html: str = ""
     #: The authored section already lists every option, so the public view
     #: draws no second list.
     options_in_prompt: bool = False
@@ -184,6 +186,7 @@ def embedded_homework(
     for row in found.rows:
         row.prompt_html = found.sections.prompts.get(row.question.key, "")
         row.prompt_label = found.sections.labels.get(row.question.key, "")
+        row.lead_html = found.sections.leads.get(row.question.key, "")
         row.options_in_prompt = bool(row.prompt_html) and all(
             escape(option.label) in row.prompt_html for option in row.question.options
         )

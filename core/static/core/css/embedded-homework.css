@@ -48,20 +48,20 @@
 
 /* A question section is a wrapper inside the prose block, so it repeats the
    prose rhythm (design-system.css ".prose > * + *") for its own children. */
-.prose > * + .eh-q {
+.prose > * + :is(.eh-q, .eh-lead) {
   margin-top: var(--space-6);
 }
 
-.eh-q > * + * {
+:is(.eh-q, .eh-lead) > * + * {
   margin-top: var(--space-stack);
 }
 
-.eh-q > * + :is(pre, .code-block, .prose-scroll, blockquote, figure),
-.eh-q > :is(pre, .code-block, .prose-scroll, blockquote, figure) + * {
+:is(.eh-q, .eh-lead) > * + :is(pre, .code-block, .prose-scroll, blockquote, figure),
+:is(.eh-q, .eh-lead) > :is(pre, .code-block, .prose-scroll, blockquote, figure) + * {
   margin-top: var(--space-5);
 }
 
-.eh-q > h3 + * {
+:is(.eh-q, .eh-lead) > :is(h2, h3) + * {
   margin-top: var(--space-3);
 }
 
