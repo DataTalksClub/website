@@ -79,7 +79,13 @@ _EDGE_RETENTION_SECONDS = 86400
 # an upcoming event's page carries its registration card.  Home, upcoming
 # events and every unreviewed view keep the short window.  Logged-in learners
 # never reach the edge copy.
-_QUIET_EDGE_VIEWS = COUNT_FREE_VIEWS | {
+_QUIET_EDGE_VIEWS = frozenset(
+    # Count-free views that reach the edge at all: a private one (the signed-in
+    # leaderboard) has no shared copy to retain.
+    view
+    for view in COUNT_FREE_VIEWS
+    if ROUTE_CACHE_CLASSES.get(view, "") in SHAREABLE_CACHE_CLASSES
+) | {
     "academy.views.page",
     "content.legal_views.impressum",
     "content.legal_views.privacy",
