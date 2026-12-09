@@ -5,7 +5,7 @@ from collections.abc import Callable
 from django.contrib.auth import HASH_SESSION_KEY, SESSION_KEY
 from django.contrib.auth.models import AnonymousUser
 from django.http import HttpRequest, HttpResponse
-from django.urls import reverse
+from django.urls import NoReverseMatch, reverse
 
 from accounts.identity_resolution import (
     identity_state_eligible,
@@ -107,16 +107,20 @@ class PassiveTimezoneRejectionMiddleware:
 
     def __init__(self, get_response: Callable[[HttpRequest], HttpResponse]) -> None:
         self.get_response = get_response
-        self._path: str | None = None
 
     def __call__(self, request: HttpRequest) -> HttpResponse:
-        if request.method == "POST":
-            if self._path is None:
-                self._path = reverse("update_timezone_preference")
-            if request.path_info == self._path:
-                from accounts.views.timezone import passive_rejection_response
+        if request.method == "POST" and request.path_info == _timezone_preference_path(request):
+            from accounts.views.timezone import passive_rejection_response
 
-                ignored = passive_rejection_response(request)
-                if ignored is not None:
-                    return ignored
+            ignored = passive_rejection_response(request)
+            if ignored is not None:
+                return ignored
         return self.get_response(request)
+
+
+def _timezone_preference_path(request: HttpRequest) -> str | None:
+    try:
+        return reverse("update_timezone_preference", urlconf=getattr(request, "urlconf", None))
+    except NoReverseMatch:
+        # A URL configuration without the route (some test fixtures).
+        return None
