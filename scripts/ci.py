@@ -67,6 +67,12 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/services/certificates.py",
     "courses/tests/test_certificate_template_admin.py",
     "courses/tests/test_certificates.py",
+    # `dtc courses instructors`: a course family's instructor list (2026-12-09).
+    "courses/instructor_capabilities.py",
+    "courses/services/instructors_admin.py",
+    "courses/tests/test_course_instructors_admin.py",
+    "management_api/instructor_views.py",
+    "studio/instructor_views.py",
     "courses/registration_jobs.py",
     # Course signups join the cohort kickoff/series events (intake 19573163).
     "studio_courses/views/signup_events.py",

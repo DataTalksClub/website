@@ -103,6 +103,7 @@ _NAVIGATION_EXCLUDED_CAPABILITIES = frozenset(
         "site.sponsors.detail",
         "courses.certificate_template.read",
         "courses.peer_reviews.read",
+        "courses.instructors.read",
     }
 )
 

@@ -141,6 +141,16 @@ class DtcClient:
             headers.update(extra_headers)
         return self._request("POST", path, json=json_body or {}, headers=headers)
 
+    def put(
+        self,
+        path: str,
+        *,
+        json_body: dict[str, Any] | None = None,
+        idempotency_key: str | None = None,
+    ) -> dict[str, Any]:
+        headers = {"Idempotency-Key": idempotency_key or str(uuid.uuid4())}
+        return self._request("PUT", path, json=json_body or {}, headers=headers)
+
     def patch(
         self,
         path: str,

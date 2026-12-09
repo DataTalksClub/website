@@ -61,7 +61,12 @@ EVENT_SCOPES = (
     "events.manage.speakers.list",
     "events.manage.speakers.create",
 )
-DEVICE_LOGIN_SCOPES = (*LAUNCH_SCOPES, *EVENT_SCOPES)
+# The course page's own data the CLI edits (``dtc courses instructors``).
+COURSE_PAGE_SCOPES = (
+    "courses.instructors.read",
+    "courses.instructors.set",
+)
+DEVICE_LOGIN_SCOPES = (*LAUNCH_SCOPES, *EVENT_SCOPES, *COURSE_PAGE_SCOPES)
 _LAUNCH_MANAGE_PERMISSION = "courses.manage_course_launch"
 _EVENT_MANAGE_PERMISSION = "event_registrants.manage_events"
 

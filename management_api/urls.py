@@ -3,7 +3,14 @@ from django.views.decorators.csrf import csrf_exempt
 
 from slack_access import admin_api as slack_api
 
-from . import certificate_views, event_views, launch_views, peer_review_views, views
+from . import (
+    certificate_views,
+    event_views,
+    instructor_views,
+    launch_views,
+    peer_review_views,
+    views,
+)
 
 
 @csrf_exempt
@@ -115,6 +122,23 @@ course_certificate_template.management_capability_keys = (  # type: ignore[attr-
 course_certificate_template.management_capability_views = {  # type: ignore[attr-defined]
     "GET": certificate_views.course_certificate_template_read,
     "PUT": certificate_views.course_certificate_template_write,
+}
+
+
+@csrf_exempt
+def course_instructors(request, *args, **kwargs):
+    if request.method in {"GET", "HEAD"}:
+        return instructor_views.course_instructors_read(request, *args, **kwargs)
+    return instructor_views.course_instructors_set(request, *args, **kwargs)
+
+
+course_instructors.management_capability_keys = (  # type: ignore[attr-defined]
+    "courses.instructors.read",
+    "courses.instructors.set",
+)
+course_instructors.management_capability_views = {  # type: ignore[attr-defined]
+    "GET": instructor_views.course_instructors_read,
+    "PUT": instructor_views.course_instructors_set,
 }
 
 
@@ -443,6 +467,11 @@ urlpatterns = [
         "courses/<slug:slug>/certificate-template",
         course_certificate_template,
         name="admin-course-certificate-template",
+    ),
+    path(
+        "courses/<slug:slug>/instructors",
+        course_instructors,
+        name="admin-course-instructors",
     ),
     path("certificates", certificate_list, name="admin-certificate-list"),
     path(

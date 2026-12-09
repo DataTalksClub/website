@@ -4,7 +4,14 @@ from event_qna import studio_views as qna_views
 from slack_access import studio_views as slack_views
 from surveys import studio_views as survey_views
 
-from . import certificate_views, event_views, launch_views, peer_review_views, views
+from . import (
+    certificate_views,
+    event_views,
+    instructor_views,
+    launch_views,
+    peer_review_views,
+    views,
+)
 
 app_name = "studio"
 
@@ -87,6 +94,16 @@ urlpatterns = [
         "courses/<slug:slug>/peer-reviews/assignments/",
         peer_review_views.course_peer_review_assignments,
         name="course-peer-review-assignments",
+    ),
+    path(
+        "courses/<slug:slug>/instructors/",
+        instructor_views.course_instructors,
+        name="course-instructors",
+    ),
+    path(
+        "courses/<slug:slug>/instructors/set/",
+        instructor_views.course_instructors_set,
+        name="course-instructors-set",
     ),
     path("events/", event_views.event_list, name="event-list"),
     path("events/create/", event_views.event_create, name="event-create"),

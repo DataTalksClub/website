@@ -1118,6 +1118,38 @@ def generate_document() -> dict[str, Any]:
                         "projects": {"type": "array", "items": {"type": "object"}},
                     },
                 },
+                "CourseInstructor": {
+                    "type": "object",
+                    "required": ["name"],
+                    "additionalProperties": False,
+                    "properties": {
+                        "name": {"type": "string"},
+                        "url": {"type": "string"},
+                    },
+                },
+                "CourseInstructorsRequest": {
+                    "type": "object",
+                    "required": ["instructors"],
+                    "additionalProperties": False,
+                    "properties": {
+                        "instructors": {
+                            "type": "array",
+                            "items": {"$ref": "#/components/schemas/CourseInstructor"},
+                        },
+                    },
+                },
+                "CourseInstructorsResponse": {
+                    "type": "object",
+                    "required": ["course", "course_title", "instructors"],
+                    "properties": {
+                        "course": {"type": "string"},
+                        "course_title": {"type": "string"},
+                        "instructors": {
+                            "type": "array",
+                            "items": {"$ref": "#/components/schemas/CourseInstructor"},
+                        },
+                    },
+                },
                 "APIError": _error_schema(),
             },
         },

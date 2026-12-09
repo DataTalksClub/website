@@ -300,6 +300,40 @@ def test_courses_peer_reviews_and_assign_commands() -> None:
     assert json.loads(r2.output)["reviews_assigned"] == 3
 
 
+def test_courses_instructors_show_and_set_commands() -> None:
+    runner = CliRunner()
+    fake_client = MagicMock()
+    fake_client.get.return_value = {"course": "de-zoomcamp", "instructors": []}
+    fake_client.put.return_value = {"course": "de-zoomcamp", "instructors": []}
+    with patch("dtc_cli.commands.courses.get_client", return_value=fake_client):
+        r1 = runner.invoke(cli, ["courses", "instructors", "show", "de-zoomcamp"])
+        r2 = runner.invoke(
+            cli,
+            [
+                "courses",
+                "instructors",
+                "set",
+                "de-zoomcamp",
+                "--instructor",
+                "Ada Lovelace=https://example.com/ada",
+                "--instructor",
+                "Alan Turing",
+            ],
+        )
+    assert r1.exit_code == 0, r1.output
+    assert r2.exit_code == 0, r2.output
+    fake_client.get.assert_called_once_with("/api/v1/admin/courses/de-zoomcamp/instructors")
+    fake_client.put.assert_called_once_with(
+        "/api/v1/admin/courses/de-zoomcamp/instructors",
+        json_body={
+            "instructors": [
+                {"name": "Ada Lovelace", "url": "https://example.com/ada"},
+                {"name": "Alan Turing", "url": ""},
+            ]
+        },
+    )
+
+
 def test_certificates_preview_and_issue_commands(tmp_path) -> None:
     import base64
 
