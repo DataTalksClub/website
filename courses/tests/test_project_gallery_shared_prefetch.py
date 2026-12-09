@@ -108,10 +108,7 @@ class GalleryPrefetchManifestTests(GalleryDatasetTestBase):
             "project_list",
             kwargs={"course_slug": "de-zoomcamp-2025", "project_slug": "capstone"},
         )
-        for path in (
-            reverse("all_projects"),
-            reverse("family_projects", args=["de-zoomcamp"]),
-        ):
+        for path in (reverse("all_projects"),):
             with self.subTest(path=path):
                 for page in ("1", "2", "3", "1", "2"):
                     self._get(f"{path}?page={page}")
@@ -226,7 +223,7 @@ class GalleryUncachedPageStatementTests(GalleryDatasetTestBase):
                 with self.subTest(sort=sort, page=page):
 
                     class _Filters:
-                        cleaned_data = {"course": "", "year": "", "assignment": "", "sort": sort}
+                        cleaned_data = {"course": "", "cohort": "", "project": "", "sort": sort}
 
                         @staticmethod
                         def is_valid() -> bool:
@@ -256,7 +253,7 @@ class AnonymousGalleryStoresNoRowsValueTests(GalleryDatasetTestBase):
         super().tearDown()
 
     def test_a_stored_anonymous_page_writes_no_page_rows_value(self) -> None:
-        for path in (reverse("all_projects"), reverse("family_projects", args=["de-zoomcamp"])):
+        for path in (reverse("all_projects"),):
             for url in (path, f"{path}?page=2"):
                 with self.subTest(url=url):
                     recording = _RecordingBackend(shared_backend())

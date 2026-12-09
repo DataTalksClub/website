@@ -35,6 +35,10 @@ here.
   `gh workflow run deploy-coolify-prod.yml --ref main`; for an exact release
   or a rollback add `-f target_version=<YYYYMMDD-HHMMSS-sha7>`. Details:
   `_docs/runbooks/coolify-production-deployments.md`.
+- One learner-project gallery: `/courses/projects`, filtered by query params
+  (`?course=&cohort=&project=&sort=`). No per-course or per-cohort project
+  pages or views; old per-course paths only 301 there (owner, 2026-09-17,
+  restated 2026-12-09; spec 02).
 - Screenshots, downloads, previews and scratch data go in the project-local
   `.tmp/`.
 - A UI change is not done until you have screenshotted every page it touches

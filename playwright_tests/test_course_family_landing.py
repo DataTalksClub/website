@@ -185,7 +185,7 @@ def test_course_value_precedes_route_choice_and_anchors_work(
         expect(registration).to_be_visible()
         expect(page.locator("section#register #registration-form-heading")).to_have_count(1)
         proof = page.locator(".family-proof-section .band-more a")
-        family_gallery_url = reverse("family_projects", args=[family.slug])
+        family_gallery_url = f"{reverse('all_projects')}?course={family.slug}"
         expect(proof).to_have_attribute("href", family_gallery_url)
         # "cards like the rest of the cards - entire card clickable" (owner
         # feedback): the repository title link's ::after is the whole-card

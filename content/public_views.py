@@ -3412,23 +3412,16 @@ def _section_records(section: str) -> tuple[tuple[str, str], ...]:
         entries.extend(
             (f"/courses/{slug}", curriculum_lastmod.get(slug, "")) for slug in family_slugs
         )
-        # The learner-project galleries: the site-wide one and each course's
-        # own, for a course with passed public work to show. Cohort galleries
-        # and filtered or paginated states stay out.
-        gallery_slugs = tuple(
-            ProjectSubmission.objects.filter(
-                passed=True,
-                volunteer_review_only=False,
-                project__course__visible=True,
-                project__course__course__visible=True,
-            )
-            .order_by("project__course__course__slug")
-            .values_list("project__course__course__slug", flat=True)
-            .distinct()
-        )
-        if gallery_slugs:
+        # The one learner-project gallery, when any course has passed public
+        # work to show. Filtered or paginated states stay out.
+        has_gallery = ProjectSubmission.objects.filter(
+            passed=True,
+            volunteer_review_only=False,
+            project__course__visible=True,
+            project__course__course__visible=True,
+        ).exists()
+        if has_gallery:
             entries.append(("/courses/projects", ""))
-            entries.extend((f"/courses/{slug}/projects", "") for slug in gallery_slugs)
         # Families with a shared current curriculum also publish their
         # cohort-free module and lesson paths.  Query-context URLs, cohort
         # landings, homework/operations, and GitHub archives stay out.

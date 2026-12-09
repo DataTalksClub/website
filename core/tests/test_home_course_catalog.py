@@ -737,9 +737,8 @@ class CourseSitemapSourceTests(TestCase):
                 project__course__course__visible=True,
             ).values_list("project__course__course__slug", flat=True)
         )
-        galleries = {f"/courses/{slug}/projects" for slug in gallery_slugs}
-        if galleries:
-            galleries.add("/courses/projects")
+        # One gallery, /courses/projects; no per-course gallery entries.
+        galleries = {"/courses/projects"} if gallery_slugs else set()
         self.assertEqual(
             locations,
             {"/courses"} | {f"/courses/{slug}" for slug in family_slugs} | galleries,

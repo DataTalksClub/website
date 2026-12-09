@@ -32,6 +32,7 @@ from django.db.models import (
     Func,
     IntegerField,
     OuterRef,
+    Q,
     Subquery,
     Value,
     When,
@@ -227,6 +228,12 @@ def family_project_submissions(family: Course):
     )
 
 
+def has_repository_link_q() -> Q:
+    """Submissions that carry a repository link at all (not empty or blank)."""
+
+    return ~Q(github_link__regex=r"^\s*$")
+
+
 def site_project_submissions():
     """Every project submission anywhere on the site, across every visible
     family and every visible cohort, as one flat, newest-cohort-first
@@ -258,6 +265,10 @@ def site_project_submissions():
         project__course_id__in=cohort_ids,
         volunteer_review_only=False,
     ).select_related("project", "project__course", "project__course__course", "enrollment")
+    # A submission with no repository link has nothing to show (owner,
+    # 2026-12-09): it is left out of the rows and every count. A repository
+    # that existed and was later deleted still has its link and stays.
+    submissions = submissions.filter(has_repository_link_q())
     submissions = _with_repository_state(submissions.annotate(**_public_annotations()))
     return submissions.order_by(
         "repo_gone",

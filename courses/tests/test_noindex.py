@@ -1,18 +1,19 @@
 """Tests for noindex meta tag on thin pages."""
 
 import logging
-from django.test import TestCase, Client
-from django.utils import timezone
 from datetime import timedelta
+
+from django.test import Client, TestCase
+from django.utils import timezone
 
 from courses.models import (
     Cohort,
+    Enrollment,
     Homework,
     Project,
     ProjectState,
-    User,
-    Enrollment,
     ProjectSubmission,
+    User,
 )
 
 logger = logging.getLogger(__name__)
@@ -151,10 +152,7 @@ class NoIndexMetaTagTestCase(TestCase):
         family = self.course.course.slug
         cohort_path = f"/courses/{family}/{self.course.identifier}/projects"
         self.assertEqual(self.client.get(cohort_path).status_code, 404)
-        for url in (
-            f"/courses/{family}/projects?year={self.course.identifier}",
-            f"/courses/projects?course={family}&cohort={self.course.identifier}",
-        ):
+        for url in (f"/courses/projects?course={family}&cohort={self.course.identifier}",):
             with self.subTest(url=url):
                 response = self.client.get(url)
                 self.assertEqual(response.status_code, 200)

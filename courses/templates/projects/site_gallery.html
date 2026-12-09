@@ -4,8 +4,6 @@
 {% block document_title %}
   {% if project %}
     Projects for {{ project.title }}
-  {% elif course_family %}
-    {{ course_family.title }} projects
   {% else %}
     Explore learner projects
   {% endif %}
@@ -63,13 +61,6 @@
     display: grid;
     gap: var(--space-3);
     grid-template-columns: minmax(0, 1.75fr) minmax(0, 0.85fr) minmax(0, 1.1fr) minmax(0, 1.25fr);
-  }
-
-  /* A course's own gallery has no Course select (the course is its path),
-     so its three filters split the whole bar evenly and keep one row down to
-     a tablet: no empty fourth column, no lone Sort on a second row. */
-  .gallery-filter-bar.is-course-scoped {
-    grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.25fr) minmax(0, 1fr);
   }
 
   .gallery-filter-bar .field {
@@ -135,12 +126,23 @@
     outline-offset: -3px;
   }
 
+  /* A fixed layout: the fact columns get set widths from the header row and
+     the project column takes the rest, so the table always fits its
+     container on a desktop (no horizontal scroll, no clipped Status pill)
+     whatever a row's topics or summary hold. */
   .gallery-table {
     border-collapse: collapse;
     font-size: 0.88rem;
+    table-layout: fixed;
     text-align: left;
     width: 100%;
   }
+
+  .gallery-table .gallery-col-course { width: 9.5rem; }
+  .gallery-table .gallery-col-cohort { width: 5rem; }
+  .gallery-table .gallery-col-author { width: 10rem; }
+  .gallery-table .gallery-col-status { width: 8.5rem; }
+  .gallery-table .gallery-col-actions { width: 11rem; }
 
   .gallery-table th,
   .gallery-table td {
@@ -181,7 +183,6 @@
      may break inside itself, and only when nothing else fits. */
   .gallery-table .gallery-cell-repository {
     overflow-wrap: break-word;
-    width: 100%;
   }
 
   .gallery-table .gallery-cell-fact {
@@ -189,7 +190,7 @@
   }
 
   .gallery-table .gallery-cell-words {
-    min-width: 8rem;
+    overflow-wrap: anywhere;
   }
 
   .gallery-table tbody tr:last-child th,
@@ -207,7 +208,6 @@
 
   .gallery-cell-repository {
     font-weight: 700;
-    min-width: 16rem;
   }
 
   .gallery-cell-repository > .chip {
@@ -299,6 +299,16 @@
     white-space: nowrap;
   }
 
+  /* The final project score sits under the status pill: "21 / 24". */
+  .gallery-score {
+    color: var(--muted);
+    display: block;
+    font-size: 0.8rem;
+    font-variant-numeric: tabular-nums;
+    margin-top: var(--space-1);
+    white-space: nowrap;
+  }
+
   .gallery-status.is-passed {
     background: var(--mint);
   }
@@ -333,16 +343,6 @@
 
   @media (max-width: 62rem) {
     .gallery-filter-bar {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-
-    .gallery-filter-bar.is-course-scoped {
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-    }
-  }
-
-  @media (max-width: 40rem) {
-    .gallery-filter-bar.is-course-scoped {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
   }
@@ -429,8 +429,7 @@
   }
 
   @media (max-width: 28rem) {
-    .gallery-filter-bar,
-    .gallery-filter-bar.is-course-scoped {
+    .gallery-filter-bar {
       grid-template-columns: minmax(0, 1fr);
     }
   }
@@ -465,12 +464,9 @@
         {% cohort_projects_url course as project_submissions_url %}
         <a class="band-link" href="{{ project_submissions_url }}">All cohort projects →</a>
       </div>
-    {% elif course_family %}
-      <h1>{{ course_family.title }} projects</h1>
-      <p class="gallery-intro">Explore project repositories from every visible cohort of this course.</p>
     {% else %}
       <h1>Explore learner projects</h1>
-      <p class="gallery-intro">Find a repository to learn from, then explore the course and assignment behind the work.</p>
+      <p class="gallery-intro">Find a repository to learn from, then explore its course and project.</p>
     {% endif %}
     <p class="gallery-totals">
       <strong>{{ gallery_total|floatformat:"0g" }}</strong> submission{{ gallery_total|pluralize }}
@@ -481,30 +477,33 @@
   </div>
   <form class="gallery-filters" action="{{ gallery_scope_url }}" method="get" aria-label="Filter learner projects">
     {% include "accessibility/error_summary.html" with form=gallery_filters %}
-    <div class="gallery-filter-bar{% if gallery_scope_fields %} is-course-scoped{% endif %}">
+    <div class="gallery-filter-bar">
       {% for field in gallery_filters %}
-        {% if field.name not in gallery_scope_fields %}
-          <div class="field">
-            <label class="field-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
-            {{ field }}
-            {{ field.errors }}
-          </div>
-        {% endif %}
+        <div class="field">
+          <label class="field-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
+          {{ field }}
+          {{ field.errors }}
+        </div>
       {% endfor %}
     </div>
-    <div class="gallery-filter-actions">
-      <button class="cta cta-primary cta-compact interactive-lift" type="submit">Apply filters</button>
-      {% if gallery_has_filters %}
+    {# Filters apply on change (script below); without JavaScript a submit button does the same. #}
+    <noscript>
+      <div class="gallery-filter-actions">
+        <button class="cta cta-primary cta-compact interactive-lift" type="submit">Show projects</button>
+      </div>
+    </noscript>
+    {% if gallery_has_filters %}
+      <div class="gallery-filter-actions">
         <a class="band-link" href="{{ gallery_url }}">Clear filters</a>
-      {% endif %}
-    </div>
-    {% if gallery_filters.year.field.widget.attrs.disabled or gallery_filters.assignment.field.widget.attrs.disabled %}
+      </div>
+    {% endif %}
+    {% if gallery_filters.cohort.field.widget.attrs.disabled or gallery_filters.project.field.widget.attrs.disabled %}
       <p class="gallery-filter-hints">
-        {% if gallery_filters.year.field.widget.attrs.disabled %}
-          <span id="id_year-help">Pick a course to see its cohorts.</span>
+        {% if gallery_filters.cohort.field.widget.attrs.disabled %}
+          <span id="id_cohort-help">Pick a course to see its cohorts.</span>
         {% endif %}
-        {% if gallery_filters.assignment.field.widget.attrs.disabled %}
-          <span id="id_assignment-help">Pick a cohort to see its assignments.</span>
+        {% if gallery_filters.project.field.widget.attrs.disabled %}
+          <span id="id_project-help">Pick a cohort to see its projects.</span>
         {% endif %}
       </p>
     {% endif %}
@@ -530,17 +529,17 @@
           <table class="gallery-table">
             <thead>
               <tr>
-                {% if not course_family %}
-                  <th scope="col">Course</th>
+                {% if gallery_show_course %}
+                  <th class="gallery-col-course" scope="col">Course</th>
                 {% endif %}
-                {% if not course %}
-                  <th scope="col">Cohort</th>
+                {% if gallery_show_cohort %}
+                  <th class="gallery-col-cohort" scope="col">Cohort</th>
                 {% endif %}
                 <th scope="col">Project</th>
-                <th scope="col">Author</th>
-                <th scope="col">Status</th>
+                <th class="gallery-col-author" scope="col">Author</th>
+                <th class="gallery-col-status" scope="col">Status</th>
                 {% if project %}
-                  <th scope="col">Actions</th>
+                  <th class="gallery-col-actions" scope="col">Actions</th>
                 {% endif %}
               </tr>
             </thead>
@@ -552,10 +551,10 @@
                   </tr>
                 {% endif %}
                 <tr class="gallery-submission-row">
-                  {% if not course_family %}
+                  {% if gallery_show_course %}
                     <td class="gallery-cell-words" data-label="Course">{{ submission.family.title }}</td>
                   {% endif %}
-                  {% if not course %}
+                  {% if gallery_show_cohort %}
                     <td class="gallery-cell-fact" data-label="Cohort">{{ submission.cohort.identifier }}</td>
                   {% endif %}
                   <td class="gallery-cell-repository" data-label="Project">
@@ -578,9 +577,6 @@
                         {% if not project %}
                           <span class="repo-assignment">{{ submission.assignment.title }}</span>
                         {% endif %}
-                        {% if enrichment and enrichment.is_coursework %}
-                          <span class="chip">coursework</span>
-                        {% endif %}
                       </p>
                       {% if enrichment.public_summary %}
                         <p class="repo-summary">{{ enrichment.public_summary }}</p>
@@ -600,6 +596,7 @@
                     </a>
                   </td>
                   <td class="gallery-cell-fact" data-label="Status">
+                    <div>
                     {% if submission.passed %}
                       <span class="status-pill gallery-status is-passed">Passed</span>
                     {% elif submission.assignment.results_final %}
@@ -607,6 +604,10 @@
                     {% else %}
                       <span class="status-pill gallery-status is-pending">In review</span>
                     {% endif %}
+                    {% if submission.score_label %}
+                      <span class="gallery-score">{{ submission.score_label }}</span>
+                    {% endif %}
+                    </div>
                   </td>
                   {% if project %}
                     <td class="gallery-cell-actions" data-label="Actions">
@@ -664,7 +665,7 @@
         <div class="card gallery-empty">
           {% if gallery_empty_is_filtered %}
             <h3>No submissions match these filters</h3>
-            <p>Choose another course, cohort, or assignment to explore more learner work.</p>
+            <p>Try another course, cohort or project.</p>
             <a class="cta cta-secondary cta-compact interactive-lift" href="{{ gallery_url }}">Clear filters</a>
           {% else %}
             <h3>No project submissions yet</h3>
@@ -687,9 +688,9 @@
     (function () {
       // Progressive enhancement: every filter change reloads this same page
       // with the picked filters as plain GET parameters -- the path never
-      // changes. A new course drops the cohort and assignment it no longer
-      // has, and a new cohort drops the assignment. Without JavaScript the
-      // Apply button submits the same fields to the same path.
+      // changes. A new course drops the cohort and project it no longer
+      // has, and a new cohort drops the project. Without JavaScript the
+      // <noscript> button submits the same fields to the same path.
       const form = document.querySelector('.gallery-filters');
       if (!form) return;
       const fields = form.elements;
@@ -698,10 +699,10 @@
         const query = new URLSearchParams();
         const course = value('course');
         if (course) query.set('course', course);
-        const year = keepCohort ? value('year') : '';
-        if (year) query.set('year', year);
-        const assignment = keepProject ? value('assignment') : '';
-        if (assignment) query.set('assignment', assignment);
+        const cohort = keepCohort ? value('cohort') : '';
+        if (cohort) query.set('cohort', cohort);
+        const project = keepProject ? value('project') : '';
+        if (project) query.set('project', project);
         const sort = value('sort');
         if (sort && sort !== 'cohort') query.set('sort', sort);
         const search = query.toString();
@@ -712,8 +713,8 @@
         if (field) field.addEventListener('change', () => go(options));
       };
       on('course', { keepCohort: false, keepProject: false });
-      on('year', { keepCohort: true, keepProject: false });
-      on('assignment', { keepCohort: true, keepProject: true });
+      on('cohort', { keepCohort: true, keepProject: false });
+      on('project', { keepCohort: true, keepProject: true });
       on('sort', { keepCohort: true, keepProject: true });
       form.addEventListener('submit', (event) => {
         event.preventDefault();

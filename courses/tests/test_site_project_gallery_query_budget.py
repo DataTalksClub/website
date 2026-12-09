@@ -117,17 +117,8 @@ class GalleryDatasetTestBase(TestCase):
 
 class GalleryQueryBudgetTests(GalleryDatasetTestBase):
     def _queries(self, query):
-        # The course is the path; the rest stays a query.
-        query = dict(query)
-        course = query.pop("course", None)
-        if "cohort" in query:
-            query["year"] = query.pop("cohort")
-        if "project" in query:
-            query["assignment"] = query.pop("project")
-        if course:
-            url = reverse("family_projects", args=[course])
-        else:
-            url = reverse("all_projects")
+        # Every filter is a query on the one gallery path.
+        url = reverse("all_projects")
         self.client.get(url, query)  # warm per-process caches (settings, navigation)
         with CaptureQueriesContext(connection) as captured:
             response = self.client.get(url, query)

@@ -83,16 +83,15 @@ QUERY_ALLOWLISTS: dict[str, frozenset[str]] = {
     # stays uncacheable (the canonical path is the whole contract otherwise).
     "content.public_views.podcast_detail": frozenset({"t"}),
     "content.public_views.podcast_transcript": frozenset({"t"}),
-    # The project galleries share their pagination and their bounded filters
-    # (intake 949f18e6): a course gallery's ``year`` (a visible cohort, else
-    # 404), ``assignment`` (one of that cohort's projects) and ``sort`` (three
-    # values); the site gallery's ``sort``.  A value the view does not accept
+    # The project gallery shares its pagination and its bounded filters
+    # (intake 949f18e6): ``course`` (a visible course, else 404), ``cohort``
+    # (one of its visible cohorts, else 404), ``project`` (one of that
+    # cohort's projects) and ``sort`` (four values).  A value the view does not accept
     # as-is makes the response private (``site_project_gallery.
     # _keep_unbounded_filters_private``), so an unknown value never becomes a
     # stored page and the key space stays bounded by the catalogue.
-    "courses.views.site_project_gallery.site_project_gallery_view": frozenset({"page", "sort"}),
-    "courses.views.site_project_gallery.family_projects_view": frozenset(
-        {"page", "year", "assignment", "sort"}
+    "courses.views.site_project_gallery.site_project_gallery_view": frozenset(
+        {"page", "course", "cohort", "project", "sort"}
     ),
 }
 
@@ -261,10 +260,6 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     # bypasses every shared cache). The assignment-scoped gallery routes
     # (`project_gallery_view`) carry viewer state and stay private below.
     "courses.views.site_project_gallery.site_project_gallery_view": PUBLIC_CATALOG_DETAIL,
-    # The course gallery (`/courses/<course>/projects`) is the same page one
-    # level down and shares the same `?page=N` grammar; a filtered (?year=, ?assignment=,
-    # ?sort=) variant is outside the allowlist, so it is never shared.
-    "courses.views.site_project_gallery.family_projects_view": PUBLIC_CATALOG_DETAIL,
     "courses.views.shared_course.shared_lesson_view": PUBLIC_CATALOG_DETAIL,
     "courses.views.shared_course.shared_module_view": PUBLIC_CATALOG_DETAIL,
     "courses.views.module_homework.module_homework_view": PUBLIC_CATALOG_DETAIL,
@@ -296,10 +291,11 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "content.public_views.wiki_slash_alias": PERMANENT_REDIRECT,
     "courses.views.course_aliases.course_page_slash_redirect": PERMANENT_REDIRECT,
     "courses.views.course_aliases.shared_lesson_slash_redirect": PERMANENT_REDIRECT,
-    # The family gallery's old "projects/all" path: a GET/HEAD one-hop 301 to
-    # /courses/<course>/projects that resolves only a visible course and emits
-    # stable slug/query values, so the Location carries no viewer state.
-    "courses.views.site_project_gallery.family_projects_all_redirect": PERMANENT_REDIRECT,
+    # A course's old gallery paths (/courses/<course>/projects and
+    # .../projects/all): a GET/HEAD one-hop 301 to /courses/projects?course=
+    # that resolves only a visible course and emits stable slug/query values,
+    # so the Location carries no viewer state.
+    "courses.views.site_project_gallery.family_projects_redirect": PERMANENT_REDIRECT,
     "django.views.generic.base.RedirectView": PERMANENT_REDIRECT,
     # -- Operational: health, webhooks, jobs/mail ingress, token trackers.
     "api.openapi.spec.openapi_json_view": OPERATIONAL,
