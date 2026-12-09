@@ -53,6 +53,23 @@ authority: `_docs/ci-cd-release-design.md`. The legacy AWS ECS workflows
    about 6 production rollouts and 20-26 gunicorn boots an hour on a CPU-starved
    host (intake `0f5c8c4d`).
 
+### The 30-minute release timer
+
+GitHub's `schedule` trigger is best effort; for this workflow the old
+15-minute cron fired about twice a day. The schedule is therefore the Hetzner
+user timer `dtc-website-promote.timer` (alexeygrigorev/machine-management
+`deployments/`, installed with `deployments/install-dtc-website-promote.sh`).
+It runs `gh workflow run deploy-coolify-prod.yml --repo DataTalksClub/website
+--ref main -f scheduled=true` at minutes 07 and 37; `scheduled=true` adds
+the 45-minute lag guard after the promotion. A failed dispatch emails
+`dev@dtcdev.click`. The workflow's own cron at the same minutes stays as a
+backup; a promotion with nothing new to release ends `already_serving` and
+restarts nothing.
+
+Check it on the operator host with
+`systemctl --user list-timers dtc-website-promote.timer` and
+`journalctl --user -u dtc-website-promote.service`.
+
 ### Release immediately
 
 Once `Certify Green Release Digest` is green for your commit (about 3-5

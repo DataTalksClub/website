@@ -24,8 +24,9 @@ here.
   prints usage.
 - Production releases are batched: a pushed fix is live on dev.datatalks.club
   within minutes and reaches production within 30 minutes of its
-  certification, when the 30-minute schedule of `deploy-coolify-prod.yml`
-  promotes the newest certified release in one rollout. To release at once
+  certification, when the 30-minute release timer (Hetzner
+  `dtc-website-promote.timer`) runs `deploy-coolify-prod.yml`, which promotes
+  the newest certified release in one rollout. To release at once
   (once `Certify Green Release Digest` is green for your commit), run
   `gh workflow run deploy-coolify-prod.yml --ref main`; for an exact release
   or a rollback add `-f target_version=<YYYYMMDD-HHMMSS-sha7>`. Details:
