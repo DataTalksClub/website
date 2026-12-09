@@ -698,9 +698,13 @@ def page_not_found(request: HttpRequest, exception: Exception | None = None) -> 
 #: once per process (per release, at most every ``_ANONYMOUS_404_TTL_SECONDS``)
 #: for a sentinel path and each request swaps its own ``next=`` in, so a
 #: crawler walking thousands of missing URLs costs a string replace instead of
-#: a template render (intake 9da950e8: leaderboard enumeration).
+#: a template render (intake 9da950e8: leaderboard enumeration).  The key
+#: already changes with the release, navigation and announcement, so the TTL
+#: only bounds anything else the template reads.  At 60 s each of the eight
+#: production processes saw well under one 404 a minute, so nearly every 404
+#: rendered the template again (median cpu_ms 10-16 instead of a few).
 _ANONYMOUS_404_SENTINEL_PATH = "/dtc-404-sentinel-path"
-_ANONYMOUS_404_TTL_SECONDS = 60.0
+_ANONYMOUS_404_TTL_SECONDS = 900.0
 #: (key, rendered at, body, sentinel next query); replaced whole, never mutated,
 #: so the two gunicorn threads never see a half-built entry.  The key holds the
 #: release and the navigation and announcement the body was rendered with.
