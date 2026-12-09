@@ -639,11 +639,6 @@
           grid-template-columns: minmax(0, 1.45fr) minmax(15rem, 1fr);
         }
 
-        /* No build-items panel to sit beside -- let the main column take the row
-           instead of leaving an empty second track. */
-        .featured.featured-solo {
-          grid-template-columns: minmax(0, 1fr);
-        }
       }
 
       @media (min-width: 75rem) {
@@ -719,11 +714,7 @@
             </div>
           </div>
           {% if featured_catalog_entry %}
-          {% if featured_build_items %}
           <div class="featured" data-featured-course>
-          {% else %}
-          <div class="featured featured-solo" data-featured-course>
-          {% endif %}
             <div class="featured-main">
               <span class="chip chip-ink">New cohort</span>
               <h3>{{ featured_catalog_entry.title }}</h3>
@@ -766,6 +757,11 @@
                 </a>
               </div>
             </div>
+            {% comment %}
+              The second track is never left empty: with no build items the
+              course's own drawing sits there (`.featured-art`), so the short
+              story does not stretch across a half-empty slab.
+            {% endcomment %}
             {% if featured_build_items %}
               <aside class="featured-build">
                 <h4>What you'll build</h4>
@@ -777,6 +773,10 @@
                   {% endfor %}
                 </ul>
               </aside>
+            {% else %}
+              <div class="featured-art" aria-hidden="true">
+                {% include "core/_course_illustration.html" with family_slug=featured_catalog_entry.family sizes="(max-width: 55.99rem) 15rem, 240px" loading="lazy" only %}
+              </div>
             {% endif %}
           </div>
           {% endif %}
