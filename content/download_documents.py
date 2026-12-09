@@ -2,11 +2,11 @@
 
 The worksheet is its synced ``download_worksheet`` record (authored as
 ``downloads/<slug>.yaml`` in the structured content repository), word for word.
-Each module is one card: its number and title with three status boxes, what
-the module is for, the checklist as tick boxes, the mini task, and a ruled
-line for the link to the learner's code.  The type, palette and page frame are the
-site's own, shared with the Academy documents (``academy.pdf``), so the same
-record always draws the same bytes.
+Each module is one block under a thin rule: its number in the margin, its
+title and what it is for, the checklist as tick boxes, the mini task as one
+more tick box, and, when the record names one, a link to where to learn it.
+The type, palette and page frame are the site's own, shared with the Academy
+documents (``academy.pdf``), so the same record always draws the same bytes.
 """
 
 from __future__ import annotations
@@ -24,12 +24,14 @@ AUTHOR = "DataTalks.Club"
 BRAND = "DataTalks.Club"
 CONTENT_WIDTH = pdf.PAGE_WIDTH - 2 * pdf.MARGIN
 BOX = 7.5
-STATUSES = ("Not started", "In progress", "Done")
 #: The palette as reportlab's inline ``<font color>`` markup spells it.
 INDIGO_HEX = "#5a62c4"
 INK_HEX = "#1e2136"
 
 STYLES: dict[str, ParagraphStyle] = {
+    "number": ParagraphStyle(
+        "number", fontName=pdf.HEAD_BOLD, fontSize=18, leading=20, textColor=pdf.INDIGO
+    ),
     "module_title": ParagraphStyle(
         "module_title", fontName=pdf.HEAD_BOLD, fontSize=12, leading=14.5, textColor=pdf.INK
     ),
@@ -75,24 +77,6 @@ class Box(Flowable):
         self.canv.roundRect(0, 0, self.size, self.size, 1.2, stroke=1, fill=0)
 
 
-class WriteLines(Flowable):
-    """Ruled lines to write on."""
-
-    def __init__(self, width: float, count: int, spacing: float = 15) -> None:
-        super().__init__()
-        self.width = width
-        self.count = count
-        self.spacing = spacing
-        self.height = count * spacing
-
-    def draw(self) -> None:
-        self.canv.setStrokeColor(pdf.LINE_SOFT)
-        self.canv.setLineWidth(0.6)
-        for index in range(self.count):
-            y = index * self.spacing
-            self.canv.line(0, y, self.width, y)
-
-
 def _ticks(items: Sequence[str], width: float, style: str = "item") -> Table:
     """The items as tick-box rows."""
 
@@ -113,83 +97,64 @@ def _ticks(items: Sequence[str], width: float, style: str = "item") -> Table:
     return held
 
 
-def _status() -> Table:
-    """Three status boxes on one line: not started, in progress, done."""
+def _module(number: int, module: Mapping[str, Any]) -> Flowable:
+    """One concept: number in the margin, then title, focus, checklist, task and learn link."""
 
-    cells: list[Flowable] = []
-    widths: list[float] = []
-    for status in STATUSES:
-        cells += [Box(), Paragraph(escape(status), STYLES["status"])]
-        widths += [BOX + 4, pdf.pdfmetrics.stringWidth(status, pdf.TEXT, 8) + 10]
-    held = Table([cells], colWidths=widths, hAlign="RIGHT")
-    held.setStyle(
+    margin = 30
+    text = CONTENT_WIDTH - margin
+    task = Paragraph(
+        f"<font name='{pdf.TEXT_BOLD}'>Mini task.</font> {escape(module['task'])}", STYLES["item"]
+    )
+    # The mini task is one more tick box, its text led by a bold label.
+    task_row = Table([[Box(), task]], colWidths=[BOX + 6, text - BOX - 6], hAlign="LEFT")
+    task_row.setStyle(
         TableStyle(
             [
                 ("VALIGN", (0, 0), (-1, -1), "TOP"),
                 ("LEFTPADDING", (0, 0), (-1, -1), 0),
                 ("RIGHTPADDING", (0, 0), (-1, -1), 0),
-                ("TOPPADDING", (0, 0), (-1, -1), 1),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+                ("TOPPADDING", (0, 0), (0, 0), 2.6),
+                ("TOPPADDING", (1, 0), (1, 0), 0),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
             ]
         )
     )
-    return held
-
-
-def _module(number: int, module: Mapping[str, Any]) -> Flowable:
-    """One module as a card: heading band, then the checklist beside the task and its link line."""
-
-    padding = 9
-    gutter = 8
-    left = CONTENT_WIDTH * 0.57
-    right = CONTENT_WIDTH - left
-    left_text = left - padding - gutter
-    right_text = right - gutter - padding
-    rows: list[list[Any]] = [
-        [
-            Paragraph(
-                f"<font color='{INDIGO_HEX}'>{number}</font>&nbsp;&nbsp;{escape(module['title'])}",
-                STYLES["module_title"],
-            ),
-            _status(),
-        ],
-        [Paragraph(escape(module["focus"]), STYLES["focus"]), ""],
-        [
-            [Paragraph("CHECKLIST", STYLES["label"]), _ticks(module["checks"], left_text)],
-            [
-                Paragraph("MINI TASK", STYLES["label"]),
-                Paragraph(escape(module["task"]), STYLES["item"]),
-                pdf.gap(8),
-                Paragraph("LINK TO YOUR CODE", STYLES["label"]),
-                pdf.gap(12),
-                WriteLines(right_text, 1),
-            ],
-        ],
+    body = [
+        Paragraph(escape(module["title"]), STYLES["module_title"]),
+        Paragraph(escape(module["focus"]), STYLES["focus"]),
+        pdf.gap(6),
+        _ticks(module["checks"], text),
+        pdf.gap(3),
+        task_row,
     ]
-    card = Table(rows, colWidths=[left, right], hAlign="LEFT")
-    card.setStyle(
+    learn = module.get("learn")
+    if learn:
+        url = escape(learn["url"])
+        body.append(
+            Paragraph(
+                f"<font name='{pdf.TEXT_BOLD}' color='{INK_HEX}'>Learn it:</font>&nbsp;"
+                f'<a href="{url}" color="{pdf.LINK}">{escape(learn["label"])}</a>',
+                STYLES["link"],
+            )
+        )
+    block = Table(
+        [[Paragraph(str(number), STYLES["number"]), body]],
+        colWidths=[margin, text],
+        hAlign="LEFT",
+    )
+    block.setStyle(
         TableStyle(
             [
-                ("SPAN", (0, 1), (1, 1)),
                 ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                ("VALIGN", (1, 0), (1, 0), "BOTTOM"),
-                ("BOX", (0, 0), (-1, -1), 0.8, pdf.LINE_SOFT),
-                ("LINEBEFORE", (0, 0), (0, -1), 3, pdf.GREEN),
-                ("BACKGROUND", (0, 0), (-1, 1), pdf.LAVENDER),
-                ("LEFTPADDING", (0, 0), (0, -1), padding),
-                ("RIGHTPADDING", (0, 0), (0, -1), gutter),
-                ("LEFTPADDING", (1, 0), (1, -1), gutter),
-                ("RIGHTPADDING", (1, 0), (1, -1), padding),
-                ("TOPPADDING", (0, 0), (-1, 0), 6),
-                ("BOTTOMPADDING", (0, 0), (-1, 0), 1),
-                ("TOPPADDING", (0, 1), (-1, 1), 0),
-                ("BOTTOMPADDING", (0, 1), (-1, 1), 6),
-                ("TOPPADDING", (0, 2), (-1, 2), 7),
-                ("BOTTOMPADDING", (0, 2), (-1, 2), 7),
+                ("LINEABOVE", (0, 0), (-1, 0), 0.6, pdf.LINE_SOFT),
+                ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                ("TOPPADDING", (0, 0), (-1, -1), 10),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 10),
             ]
         )
     )
-    return KeepTogether([card, pdf.gap(8)])
+    return KeepTogether([block])
 
 
 def _links(links: Sequence[Mapping[str, str]]) -> list[Flowable]:
@@ -221,7 +186,7 @@ def blocks(record: Mapping[str, Any]) -> list[Flowable]:
     for number, module in enumerate(record["modules"], start=1):
         held.append(_module(number, module))
     held += [
-        pdf.rule(space_before=4, space_after=8, color=pdf.GREEN, width=1.5),
+        pdf.rule(space_before=0, space_after=10, color=pdf.LINE_SOFT, width=0.6),
         Paragraph(escape(record["closing"]), STYLES["closing"]),
         pdf.gap(6),
         *_links(record["links"]),

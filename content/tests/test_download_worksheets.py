@@ -136,11 +136,28 @@ class DownloadWorksheetParserTests(TestCase):
             "too many modules": _yaml(_worksheet(modules=[_module(n) for n in range(1, 18)])),
             "no checks": _yaml(_worksheet(modules=[{**_module(1), "checks": []}])),
             "empty task": _yaml(_worksheet(modules=[{**_module(1), "task": " "}])),
+            "plain http learn link": _yaml(
+                _worksheet(
+                    modules=[{**_module(1), "learn": {"label": "x", "url": "http://x.test/"}}]
+                )
+            ),
         }
         for name, body in cases.items():
             with self.subTest(name), self.checkout({"downloads/tracker.yaml": body}) as checkout:
                 with self.assertRaises(REJECTED):
                     self.parser.discover(checkout, self.source)
+
+    def test_a_module_may_name_where_to_learn_it(self) -> None:
+        learn = {"label": "Lesson one", "url": "https://example.test/lesson-1"}
+        modules = [{**_module(1), "learn": learn}, _module(2)]
+        tree = {"downloads/tracker.yaml": _yaml(_worksheet(modules=modules))}
+        with self.checkout(tree) as checkout:
+            record = self.parser.discover(checkout, self.source)[0].data["record"]
+        self.assertEqual(record["modules"][0]["learn"], learn)
+        self.assertIsNone(record["modules"][1]["learn"])
+        drawn = _words(download_documents.blocks(record))
+        self.assertIn("Learn it:", drawn)
+        self.assertIn("Lesson one", drawn)
 
     def test_bad_paths_are_rejected(self) -> None:
         for path in (
@@ -194,11 +211,7 @@ class WorksheetPdfRouteTests(TestCase):
             "A synthetic lead.",
             "Step three.",
             "A synthetic closing line.",
-            "CHECKLIST",
-            "MINI TASK",
-            "LINK TO YOUR CODE",
-            "Not started",
-            "In progress",
+            "Mini task.",
         ):
             self.assertIn(expected, drawn)
         for number in range(1, 7):
