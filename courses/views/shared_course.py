@@ -281,8 +281,8 @@ def _module_action(
         return {
             "label": label,
             "url": next_module_url,
-            "note": next_module.module.title,
-            "aria": f"{label}: {next_module.module.title}",
+            "note": next_module.module.display_title,
+            "aria": f"{label}: {next_module.module.display_title}",
         }
     if homework is not None and homework_url:
         return {
