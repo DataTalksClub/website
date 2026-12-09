@@ -592,6 +592,10 @@ _NON_PUBLIC_CACHE_MODELS = frozenset(
         "events.seriesoccurrenceoptout",
         "management_auth.apicredential",
         "management_auth.apiprincipal",
+        # Partner links route a visitor through their session; staff manage
+        # the codes in Studio and no public page renders one.
+        "partners.partnercode",
+        "partners.partnerredemption",
     }
 )
 
