@@ -2269,8 +2269,9 @@ deploy/oneoff.sh run --name sync-dtc-content -- python manage.py sync_content --
 deploy/oneoff.sh run --name sync-dtc-main-site -- python manage.py sync_content --source dtc-main-site
 ```
 
-Without `--from-disk` the engine resolves the default branch's HEAD through the GitHub API,
-streams that commit's tarball to a private temporary directory, and extracts it under the
+Without `--from-disk` the engine resolves the default branch's HEAD from the git ref
+advertisement (`github.com/<repo>.git/info/refs`), streams that commit's tarball from
+`codeload.github.com` to a private temporary directory, and extracts it under the
 same rules as a checkout: no absolute or `..` paths, no hard links or special files, and no
 symlinks outside a top-level dot-directory (issue #462). It needs no `git` binary, which the
 production container does not have. Do not stream commits into a scratch directory, and do
@@ -2279,6 +2280,21 @@ not put a fake `git` on `PATH` to satisfy `--from-disk`: `--from-disk` reads the
 `last_synced_commit` is already HEAD reports `skipped`; pass `--force` to re-run the parsers
 at the same commit (`--force` also includes disabled sources, so always pair it with
 `--source`).
+
+**GitHub quota and failures (community-base v0.5.46).** Production has no GitHub App
+credentials (`CONTENT_SYNC_GITHUB_*` are unset), so the public sources are read
+anonymously. A CI-started sync uses the HEAD the workflow resolved with its own token and
+downloads it from codeload (`content_sync.ci_trigger.PinnedCommitGitHubClient`); a manual
+sync resolves HEAD from the ref advertisement. Neither path is charged against the REST
+API's anonymous quota of 60 requests an hour per IP, which every container on contabo-a shares;
+on 2026-12-09 15:52–16:09 UTC that exhausted quota failed every sync with `GitHub request
+failed with status 403`. A refused request now records why on the `SyncLog` error:
+`(rate limited)` with `quota 0/60`, the UTC reset time and GitHub's message, or
+`(credentials rejected)` / `(forbidden: credentials lack access)` for an auth problem. A
+failed CI-started sync also logs `content_sync_failed source=… sync_log_id=… errors=…` and
+queues an ops-alert mail (`core.operator_alerts`, event `content_sync_failed`) to
+`OPS_ALERT_EMAIL`. A private source would need a GitHub App installation token (the
+three `CONTENT_SYNC_GITHUB_*` settings), never a personal token.
 
 **Archive bound.** `COMMUNITY_BASE["CONTENT_SYNC_MAX_ARCHIVE_BYTES"]` caps both the
 compressed tarball and the summed size of its extracted files; a larger archive fails the

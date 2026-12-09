@@ -490,6 +490,28 @@ def _heartbeat(source_id, stop: threading.Event) -> None:
         connection.close()
 
 
+def _alert_failed_sync(log: SyncLog) -> None:
+    """Make a failed sync loud: an error log line and an ops-alert mail.
+
+    The sync log's errors (for a GitHub refusal: status, rate limit or
+    credential reason, quota and reset time) stay on the log, readable through
+    the workflow's state GET; the mail names only the log id.
+    """
+
+    from core.operator_alerts import notify_operator_alert, safe_error_fields
+
+    logger.error(
+        "content_sync_failed source=%s sync_log_id=%s errors=%s",
+        log.source.slug,
+        log.pk,
+        json.dumps(log.errors, default=str)[:1000],
+    )
+    try:
+        notify_operator_alert("content_sync_failed", {"sync_log_id": log.pk})
+    except Exception as error:
+        logger.warning("content_sync_failed alert not queued", extra=safe_error_fields(error))
+
+
 def run_sync(source_id, force: bool, commit: str | None = None) -> None:
     """Run one sync with its heartbeat; never raises (the workflow re-requests)."""
     try:
@@ -510,6 +532,8 @@ def run_sync(source_id, force: bool, commit: str | None = None) -> None:
             finally:
                 stop.set()
                 beat.join(timeout=HEARTBEAT_SECONDS)
+            if log.status == SyncStatus.FAILED:
+                _alert_failed_sync(log)
             if log.status in {SyncStatus.SUCCESS, SyncStatus.PARTIAL}:
                 from content.jobs import (
                     enqueue_media_variants_pregeneration,
