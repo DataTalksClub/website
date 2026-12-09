@@ -7,11 +7,14 @@ from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 from community_base.jobs.models import JobIntent
+from community_base.jobs.registry import registered_schedules
 from django.test import override_settings
 from django.urls import reverse
 
 from accounts.models import User
-from courses.genmedia_approval import approve_pending_registrations
+from core.tests import test_bootstrap_context
+from courses import genmedia_approval
+from courses.genmedia_approval import AUTO_APPROVAL_SCHEDULE, decide_pending_registrations
 from courses.genmedia_policy import (
     AUTO_APPROVAL_LIMIT,
     CAMPAIGN_SLUG,
@@ -22,6 +25,10 @@ from courses.genmedia_policy import (
 )
 from courses.models import CourseRegistration
 from courses.tests.registration_campaign_base import RegistrationCampaignBase
+from courses.tests.test_application_notifications import (
+    approved_deliveries,
+    rejected_deliveries,
+)
 
 
 class GenmediaPolicyTests(RegistrationCampaignBase):
@@ -73,7 +80,9 @@ class GenmediaPolicyTests(RegistrationCampaignBase):
         )
 
 
-@override_settings(REGISTRATION_REQUIRES_ACCOUNT=False)
+@override_settings(
+    REGISTRATION_REQUIRES_ACCOUNT=False, PUBLIC_BASE_URL="https://courses.example.com"
+)
 class GenmediaNightlyApprovalTests(RegistrationCampaignBase):
     def setUp(self):
         super().setUp()
@@ -94,7 +103,9 @@ class GenmediaNightlyApprovalTests(RegistrationCampaignBase):
             status=CourseRegistration.Status.PENDING,
         )
 
-    def test_nightly_approval_excludes_restricted_applicants_and_writes_preview(self):
+    BERLIN_EVENING = datetime(2026, 11, 3, 20, tzinfo=ZoneInfo("Europe/Berlin"))
+
+    def test_nightly_decisions_approve_eligible_and_reject_restricted_through_review(self):
         eligible = self.registration(
             email="eligible@example.test", country="Ukraine", ukraine_region="lviv"
         )
@@ -102,58 +113,124 @@ class GenmediaNightlyApprovalTests(RegistrationCampaignBase):
         excluded_region = self.registration(
             email="region@example.test", country="Ukraine", ukraine_region="crimea"
         )
-        berlin_now = datetime(2026, 11, 3, 20, tzinfo=ZoneInfo("Europe/Berlin"))
 
         with TemporaryDirectory(dir=Path(".tmp")) as scratch:
             destination = Path(scratch) / "nightly.csv"
-            mail_before = JobIntent.objects.filter(handler="cb_mail.deliver").count()
-            result = approve_pending_registrations(now=berlin_now, output_path=destination)
+            result = decide_pending_registrations(now=self.BERLIN_EVENING, output_path=destination)
             rows = list(csv.DictReader(destination.open(encoding="utf-8", newline="")))
-            mail_after = JobIntent.objects.filter(handler="cb_mail.deliver").count()
 
-        self.assertEqual(result["approved"], 1)
-        self.assertEqual(result["excluded"], 2)
+        self.assertEqual(
+            (result["approved"], result["rejected"], result["excluded"], result["failed"]),
+            (1, 2, 2, 0),
+        )
         eligible.refresh_from_db()
         excluded_country.refresh_from_db()
         excluded_region.refresh_from_db()
         self.assertEqual(eligible.status, CourseRegistration.Status.APPROVED)
         self.assertIsNotNone(eligible.auto_approved_at)
-        self.assertEqual(excluded_country.status, CourseRegistration.Status.PENDING)
-        self.assertEqual(excluded_region.status, CourseRegistration.Status.PENDING)
+        self.assertEqual(excluded_country.status, CourseRegistration.Status.REJECTED)
+        self.assertEqual(excluded_region.status, CourseRegistration.Status.REJECTED)
+        self.assertIsNone(excluded_country.auto_approved_at)
         self.assertEqual([row["email"] for row in rows], ["eligible@example.test"])
-        self.assertEqual(mail_after, mail_before)
+        # The standard review path: one decision email per applicant.
+        self.assertEqual(
+            sorted(approved_deliveries().values_list("idempotency_key", flat=True)),
+            [f"application-approved:{eligible.pk}"],
+        )
+        self.assertEqual(
+            sorted(rejected_deliveries().values_list("idempotency_key", flat=True)),
+            sorted(
+                f"application-rejected:{pk}" for pk in (excluded_country.pk, excluded_region.pk)
+            ),
+        )
+
+    def test_a_repeated_run_decides_and_sends_nothing_twice(self):
+        eligible = self.registration(email="eligible@example.test", country="Germany")
+        self.registration(email="country@example.test", country="Pakistan")
+        scratch = Path(".tmp") / "genmedia-repeat.csv"
+        decide_pending_registrations(now=self.BERLIN_EVENING, output_path=scratch)
+        eligible.refresh_from_db()
+        first_approved_at = eligible.auto_approved_at
+        mail_before = JobIntent.objects.filter(handler="cb_mail.deliver").count()
+        deliveries_before = approved_deliveries().count() + rejected_deliveries().count()
+
+        again = decide_pending_registrations(now=self.BERLIN_EVENING, output_path=scratch)
+
+        self.assertEqual((again["approved"], again["rejected"]), (0, 0))
+        self.assertEqual(JobIntent.objects.filter(handler="cb_mail.deliver").count(), mail_before)
+        self.assertEqual(
+            approved_deliveries().count() + rejected_deliveries().count(), deliveries_before
+        )
+        eligible.refresh_from_db()
+        self.assertEqual(eligible.auto_approved_at, first_approved_at)
+
+    def test_a_row_decided_by_an_overlapping_run_is_left_alone(self):
+        row = self.registration(email="eligible@example.test", country="Germany")
+        original = genmedia_approval._decide
+
+        def decided_meanwhile(pk, decision, decided_at):
+            # Another run (or an operator) decides the row after this run
+            # listed it as pending and before it takes the row lock.
+            CourseRegistration.objects.filter(pk=pk).update(
+                status=CourseRegistration.Status.REJECTED
+            )
+            return original(pk, decision, decided_at)
+
+        with patch("courses.genmedia_approval._decide", side_effect=decided_meanwhile):
+            result = decide_pending_registrations(
+                now=self.BERLIN_EVENING, output_path=Path(".tmp") / "not-written.csv"
+            )
+
+        self.assertEqual(result["approved"], 0)
+        row.refresh_from_db()
+        self.assertEqual(row.status, CourseRegistration.Status.REJECTED)
+        self.assertIsNone(row.auto_approved_at)
+        self.assertEqual(approved_deliveries().count(), 0)
 
     def test_non_approval_utc_window_does_not_touch_pending_rows(self):
         pending = self.registration(email="pending@example.test", country="Germany")
+        restricted = self.registration(email="restricted@example.test", country="Russia")
         before_window = datetime(2026, 11, 3, 19, tzinfo=ZoneInfo("Europe/Berlin"))
 
-        result = approve_pending_registrations(
+        result = decide_pending_registrations(
             now=before_window,
             output_path=Path(".tmp") / "not-written.csv",
         )
 
-        self.assertEqual(result["approved"], 0)
+        self.assertEqual((result["approved"], result["rejected"]), (0, 0))
         pending.refresh_from_db()
+        restricted.refresh_from_db()
         self.assertEqual(pending.status, CourseRegistration.Status.PENDING)
+        self.assertEqual(restricted.status, CourseRegistration.Status.PENDING)
 
-    def test_limit_stops_approval_and_preserves_pending_rows(self):
+    def test_limit_stops_approval_but_still_rejects_restricted(self):
         pending = self.registration(email="pending@example.test", country="Germany")
-        self.registration(
-            email="already@example.test", country="Germany"
-        ).status = CourseRegistration.Status.APPROVED
-        CourseRegistration.objects.filter(email_normalized="already@example.test").update(
-            status=CourseRegistration.Status.APPROVED
-        )
+        restricted = self.registration(email="restricted@example.test", country="Iran")
 
         with patch("courses.genmedia_approval.AUTO_APPROVAL_LIMIT", 2):
-            result = approve_pending_registrations(
-                now=datetime(2026, 11, 3, 20, tzinfo=ZoneInfo("Europe/Berlin")),
+            result = decide_pending_registrations(
+                now=self.BERLIN_EVENING,
                 output_path=Path(".tmp") / "not-written.csv",
             )
 
         self.assertTrue(result["stopped_at_limit"])
+        self.assertEqual((result["approved"], result["rejected"]), (0, 1))
         pending.refresh_from_db()
+        restricted.refresh_from_db()
         self.assertEqual(pending.status, CourseRegistration.Status.PENDING)
+        self.assertEqual(restricted.status, CourseRegistration.Status.REJECTED)
+
+    def test_production_worker_fires_the_nightly_decisions(self):
+        definition = {item.name: item for item in registered_schedules()}[AUTO_APPROVAL_SCHEDULE]
+        self.assertEqual(definition.cron, "0 18,19 * * *")
+        result = test_bootstrap_context.BootstrapParserTests().import_deployed_settings(
+            "production",
+            command=(
+                "from website.settings import worker; "
+                f"assert {AUTO_APPROVAL_SCHEDULE!r} in worker.WORKER_LOCAL_SCHEDULES"
+            ),
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_latest_preview_is_staff_only_and_downloadable_as_csv(self):
         approved = self.registration(email="approved@example.test", country="Germany")

@@ -114,6 +114,13 @@ BACKEND_PATTERN_EXCEPTIONS: dict[Path, frozenset[str]] = {
     # Keep the lock so concurrent approve/reject decisions cannot lose updates;
     # application-notification tests cover replay and rollback of mail failures.
     Path("courses/services/application_notifications.py"): frozenset({"select_for_update"}),
+    # The GenMedia nightly decisions and the CMP decision import lock each
+    # row and re-read it as pending before deciding it, so an overlapping run
+    # or an operator decision is never overwritten or announced twice.
+    # PostgreSQL locks the row; SQLite serializes the transaction at database
+    # level.
+    Path("courses/genmedia_approval.py"): frozenset({"select_for_update"}),
+    Path("courses/services/cmp_genmedia_decision_import.py"): frozenset({"select_for_update"}),
     # Attaching a campaign's waiting registrations to the cohort it opens
     # locks the unlinked rows for the batch update, so a concurrent signup or
     # a second attach run cannot double-count them. PostgreSQL locks the
