@@ -1085,7 +1085,7 @@ def _legacy_event_changes(
         changes["materials"] = [*current, *added]
     if entry.event_type and decode_event_tags(event.tags)[0] is None:
         changes["type"] = entry.event_type
-    if entry.speakers and not EventHost.objects.filter(event=event).exists():
+    if entry.speakers and not EventHost.objects.filter(event=event).exclude(role="host").exists():
         changes["speakers"] = list(entry.speakers)
     config = EventOperatorConfig.objects.filter(event=event).first()
     has_picture = config is not None and bool(config.banner_object_key)

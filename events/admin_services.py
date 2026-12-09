@@ -165,7 +165,9 @@ def serialize_admin_event(event: Event, *, include_registrations: bool = False) 
     config = _get_config(event)
     links = [
         {"label": link.host.external_ref or link.host.slug, "host": link.host}
-        for link in event.event_host_links.select_related("host").order_by("position", "pk")
+        for link in event.event_host_links.exclude(role="host")
+        .select_related("host")
+        .order_by("position", "pk")
     ]
     speakers = [
         {
@@ -361,8 +363,10 @@ _package_services.enroll_series_registrants_in_event = (
 
 def _sync_event_speakers(event: Event, speaker_shorts: list[str]) -> None:
     hosts = [_resolve_or_create_speaker(short) for short in speaker_shorts]
-    EventHost.objects.filter(event=event).delete()
-    for position, host in enumerate(hosts):
+    links = event.event_host_links
+    links.exclude(role="host").delete()
+    start = max(links.values_list("position", flat=True), default=-1) + 1
+    for position, host in enumerate(hosts, start=start):
         EventHost.objects.create(event=event, host=host, position=position, role="speaker")
 
 
@@ -445,6 +449,7 @@ def _audit_snapshot(event: Event) -> dict[str, Any]:
         "materials": list(event.materials or []),
         "speakers": list(
             EventHost.objects.filter(event=event)
+            .exclude(role="host")
             .order_by("position", "pk")
             .values_list("host__slug", flat=True)
         ),

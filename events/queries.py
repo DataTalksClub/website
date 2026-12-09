@@ -156,6 +156,7 @@ def _record(event: Event, *, registration_count: int = 0) -> dict[str, Any]:
                 "public_path": host_profile_url(link.host),
             }
             for link in event.event_host_links.all()
+            if link.role != "host"
         ],
         "links": [
             {"label": entry.get("label", ""), "url": entry.get("url", "")}

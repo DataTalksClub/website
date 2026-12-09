@@ -61,8 +61,8 @@ def _seed_series_fixture() -> tuple[EventSeries, Event, Event]:
         event_series=series,
         series_position=2,
     )
-    EventHost.objects.create(event=upcoming, host=host, position=0)
-    EventHost.objects.create(event=past, host=host, position=0)
+    EventHost.objects.create(event=upcoming, host=host, position=0, role="speaker")
+    EventHost.objects.create(event=past, host=host, position=0, role="speaker")
     _cached_published_records.cache_clear()
     return series, upcoming, past
 

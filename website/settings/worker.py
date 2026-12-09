@@ -27,7 +27,8 @@ WORKER_LOCAL_SCHEDULES = tuple(
             "content.social-images-regenerate,"
             "content.media-variants-pregenerate,"
             "courses.registration-digest,"
-            "slack_access.rate-limit-purge"
+            "slack_access.rate-limit-purge,"
+            "event_registrants.plan_host_reminders.every_minute"
         ),
     ).split(",")
     if name.strip()

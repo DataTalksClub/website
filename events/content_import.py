@@ -448,13 +448,10 @@ def _matches(event: Event, record: ReviewedEventContent | NewEventContent) -> bo
             # export carries no reviewed list) and leaves the row's own alone.
             not record.speakers
             or [
-                (link.host.external_ref, link.host.name, link.position)
-                for link in event.event_host_links.all()
+                (link.host.external_ref, link.host.name)
+                for link in event.event_host_links.exclude(role="host")
             ]
-            == [
-                (speaker.key, speaker.name, position)
-                for position, speaker in enumerate(record.speakers)
-            ]
+            == [(speaker.key, speaker.name) for speaker in record.speakers]
         )
         and (event.materials or [])
         == [{"label": link.label, "url": link.url} for link in record.links]
@@ -495,8 +492,10 @@ def _apply(event: Event, record: ReviewedEventContent | NewEventContent) -> None
     # description) keeps the row's: no event may be left without one.
     if not record.speakers:
         return
-    event.event_host_links.all().delete()
-    for position, speaker in enumerate(record.speakers):
+    links = event.event_host_links
+    links.exclude(role="host").delete()
+    start = max(links.values_list("position", flat=True), default=-1) + 1
+    for position, speaker in enumerate(record.speakers, start=start):
         # The display name is the host's own attribute, global across every
         # event that credits the key, so the first import to mint the row
         # decides it and later records never flip it back.
@@ -630,7 +629,7 @@ def _row_has_content(event: Event) -> bool:
     content rather than updating something that was never there.
     """
 
-    return bool(event.description_html) or event.event_host_links.exists()
+    return bool(event.description_html) or event.event_host_links.exclude(role="host").exists()
 
 
 def _new_event_provenance(value: Any) -> NewEventSourceIdentity:

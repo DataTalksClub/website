@@ -273,9 +273,11 @@ def _podcast_event_records() -> tuple[dict[str, Any], ...]:
         )
     )
     speakers: dict[Any, set[str]] = {}
-    for content_id, key in EventHost.objects.filter(
-        event__status__in=PUBLISHED_STATUSES
-    ).values_list("event__content_id", "host__external_ref"):
+    for content_id, key in (
+        EventHost.objects.filter(event__status__in=PUBLISHED_STATUSES)
+        .exclude(role="host")
+        .values_list("event__content_id", "host__external_ref")
+    ):
         speakers.setdefault(content_id, set()).add(str(key))
     records: list[dict[str, Any]] = []
     for content_id, title, tags, start_datetime, public_id, slug, materials in rows:

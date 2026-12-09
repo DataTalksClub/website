@@ -15,6 +15,16 @@ from django.db import models
 from django.db.models import Q
 
 
+class DefaultEventHost(models.Model):
+    """A host assigned to published events and their verified delivery identity."""
+
+    host = models.OneToOneField("events.Host", on_delete=models.CASCADE)
+    email_address = models.OneToOneField("account.EmailAddress", on_delete=models.CASCADE)
+
+    def __str__(self) -> str:
+        return f"default-event-host:{self.host_id}"
+
+
 class EventRegistrantIdentity(models.Model):
     """The consolidated real person behind one or more provider event registrations.
 

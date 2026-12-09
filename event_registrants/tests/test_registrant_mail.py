@@ -3,17 +3,21 @@
 from __future__ import annotations
 
 from datetime import timedelta
+from unittest.mock import patch
 
+from allauth.account.models import EmailAddress
 from community_base.events.models import Event, EventRegistration, EventReminder
 from community_base.events.reminders import claim_due_reminders
+from community_base.jobs.models import JobIntent
 from community_base.jobs.registry import registered_schedules
 from community_base.mail.models import EmailDelivery
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.utils import timezone
 
-from event_registrants import registrant_mail
-from event_registrants.models import EventOperatorConfig
+from event_registrants import host_reminders, registrant_mail
+from event_registrants.models import DefaultEventHost, EventOperatorConfig
+from events.admin_services import _sync_event_speakers, serialize_admin_event
 from events.identity import create_event_identity
 from test_support.event_pictures import TEST_EVENT_PICTURE
 
@@ -121,6 +125,74 @@ class ConfirmationTests(RegistrantMailTestCase):
         Event.objects.filter(pk=self.event.pk).update(platform="")
         confirmed.refresh_from_db()
         self.assertNotIn("join_url", registrant_mail.seat_context(confirmed))
+
+
+class HostReminderTests(RegistrantMailTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.host = self.event.event_host_links.get().host
+        self.user = get_user_model().objects.create_user(
+            username="host", email="host@example.invalid"
+        )
+        self.address = EmailAddress.objects.create(
+            user=self.user, email=self.user.email, verified=True, primary=True
+        )
+        DefaultEventHost.objects.create(host=self.host, email_address=self.address)
+
+    def jobs(self):
+        return JobIntent.objects.filter(handler=host_reminders.SEND_HANDLER)
+
+    def test_existing_and_new_events_get_host_links_and_future_intervals(self) -> None:
+        with patch.object(timezone, "now", return_value=self.starts_at - timedelta(hours=2)):
+            self.assertEqual(host_reminders.plan_host_reminders(), 1)
+            self.assertEqual(host_reminders.plan_host_reminders(), 0)
+        self.assertEqual(self.jobs().get().available_at, self.starts_at - timedelta(minutes=20))
+        self.assertCountEqual(
+            self.event.event_host_links.values_list("host_id", "role"),
+            [(self.host.pk, "speaker"), (self.host.pk, "host")],
+        )
+        _sync_event_speakers(self.event, ["janedoe"])
+        self.assertEqual(self.event.event_host_links.filter(role="host").count(), 1)
+        self.assertEqual(len(serialize_admin_event(self.event)["speakers"]), 1)
+        with self.captureOnCommitCallbacks(execute=True):
+            other = create_event_identity(
+                title="Another event",
+                event_type="webinar",
+                speakers=[("janedoe", "Jane Doe")],
+                description="A published event.",
+                starts_at=self.starts_at,
+                operator_config={"reminder_intervals": ["3h", "15m"]},
+            )
+        self.assertEqual(self.jobs().filter(payload__event_id=other.pk).count(), 2)
+        self.assertTrue(other.event_host_links.filter(host=self.host, role="host").exists())
+        self.assertFalse(EventRegistration.objects.exists())
+
+    def test_due_job_only_queues_one_delivery_for_verified_host(self) -> None:
+        self.seat("attendee@example.invalid")
+        host_reminders.plan_host_reminders()
+        job = self.jobs().earliest("available_at")
+        with patch.object(timezone, "now", return_value=job.available_at):
+            host_reminders.send_host_reminder_job(None, job.payload)
+            host_reminders.send_host_reminder_job(None, job.payload)
+        mail = EmailDelivery.objects.get(purpose=registrant_mail.REMINDER_PURPOSE)
+        self.assertEqual(mail.recipient_user_id, self.user.pk)
+        self.assertFalse(EventReminder.objects.exists())
+        self.assertEqual(EventRegistration.objects.count(), 1)
+
+    def test_stale_jobs_and_unverified_addresses_do_not_send(self) -> None:
+        host_reminders.plan_host_reminders()
+        job = self.jobs().earliest("available_at")
+        with patch.object(timezone, "now", return_value=job.available_at + timedelta(minutes=6)):
+            host_reminders.send_host_reminder_job(None, job.payload)
+        with patch.object(timezone, "now", return_value=job.available_at):
+            self.address.verified = False
+            self.address.save(update_fields=["verified"])
+            host_reminders.send_host_reminder_job(None, job.payload)
+            self.address.verified = True
+            self.address.save(update_fields=["verified"])
+            EventOperatorConfig.objects.filter(event=self.event).update(reminders_enabled=False)
+            host_reminders.send_host_reminder_job(None, job.payload)
+        self.assertFalse(EmailDelivery.objects.filter(purpose=registrant_mail.REMINDER_PURPOSE))
 
 
 class ReminderTests(RegistrantMailTestCase):

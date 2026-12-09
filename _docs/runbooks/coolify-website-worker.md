@@ -1,10 +1,10 @@
 # Coolify website worker
 
-Live production currently runs the `website-production-rolling-web` Dockerfile
-application and has no worker resource. This Compose stack is used for staging
-and other Compose deployments; it is not evidence that production jobs are
-running. See [`coolify-production-deployments.md`](coolify-production-deployments.md)
-for the live topology and production worker activation gate.
+Production runs the dedicated `website-production-worker` alongside the
+rolling web applications. The Compose stack below is used for staging and
+other Compose deployments. See
+[`coolify-production-deployments.md`](coolify-production-deployments.md)
+for the production release path.
 
 Use the Docker Compose build pack with `/docker-compose.coolify.yaml`. Enable
 Coolify's source-commit build variable so both services build and use the same
@@ -82,3 +82,12 @@ Retain the previous image and application configuration on the host before
 deployment. For rollback, stop the worker before restoring the previous web
 release; preserve durable intent rows for reconciliation. No DNS/CDN changes
 or secret deletion is needed.
+
+The host reminder schedule reconciles upcoming published events every minute.
+Provision each `event_registrants.DefaultEventHost` with the existing
+`events.Host` and the account's verified work `account.EmailAddress`.
+The planner assigns `EventHost(role="host")` and queues future configured
+intervals. Confirm the worker has
+`event_registrants.plan_host_reminders.every_minute` on its local allowlist
+when Relay schedule sync is off. Check the host send jobs and resulting mail
+delivery states using account IDs and job IDs only.

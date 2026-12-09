@@ -59,7 +59,7 @@ def publication_gaps(event: Any) -> tuple[str, ...]:
     gaps: list[str] = []
     if not event_type:
         gaps.append(TYPE)
-    if event.pk is None or not event.event_host_links.exists():
+    if event.pk is None or not event.event_host_links.exclude(role="host").exists():
         gaps.append(SPEAKERS)
     return tuple(gaps)
 
@@ -94,7 +94,7 @@ def incomplete_published_events() -> list[dict[str, Any]]:
     for event in events:
         event_type, _season, _episode = decode_event_tags(event.tags)
         gaps = [TYPE] if not event_type else []
-        if not event.event_host_links.all():
+        if not any(link.role != "host" for link in event.event_host_links.all()):
             gaps.append(SPEAKERS)
         if gaps:
             incomplete.append(
@@ -157,11 +157,9 @@ def incomplete_events() -> list[dict[str, Any]]:
     Identified by row id, public id, title and status only.
     """
 
-    from community_base.events.models import Event
+    from community_base.events.models import Event, EventHost
 
-    with_speakers = set(
-        Event.objects.filter(event_host_links__isnull=False).values_list("pk", flat=True)
-    )
+    with_speakers = set(EventHost.objects.exclude(role="host").values_list("event_id", flat=True))
     incomplete: list[dict[str, Any]] = []
     # Archived events are retired and exempt from the rule.
     for row in (
