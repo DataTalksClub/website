@@ -694,8 +694,11 @@ COMMUNITY_BASE: dict[str, Any] = {
     "RELAY_WEBHOOK_SECRET": os.getenv("RELAY_WEBHOOK_SECRET", ""),
     # Scope of every service-announcement batch request; both are required at
     # submission time (an unset one fails the job closed before any request).
-    "RELAY_AUDIENCE": os.getenv("RELAY_AUDIENCE", ""),
-    "RELAY_CLIENT": os.getenv("RELAY_CLIENT", ""),
+    # The website's documented gateway scope (_docs/runbooks/event-cli.md §7);
+    # the existing RELAY_API_KEY authorizes it. A transient batch creates no
+    # membership or subscription.
+    "RELAY_AUDIENCE": os.getenv("RELAY_AUDIENCE", "dtc"),
+    "RELAY_CLIENT": os.getenv("RELAY_CLIENT", "dtc-website"),
     # Bound on one GitHub source tarball, applied twice by the engine: to the
     # compressed bytes streamed to disk and to the summed size of the regular
     # files extracted from it. The package default (100 MB) is below the two

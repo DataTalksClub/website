@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from datetime import timedelta
 
-from community_base.events.models import Event, EventRegistration, EventReminder
+from community_base.events.models import Event, EventHost, EventRegistration, EventReminder, Host
 from django.test import TestCase
 from django.utils import timezone
 
@@ -11,6 +11,7 @@ from event_registrants.registrant_mail import (
     plan_due_reminders,
     reconcile_pending_reminders,
 )
+from events.identity import encode_event_tags
 
 
 class ReminderReconciliationTests(TestCase):
@@ -23,6 +24,15 @@ class ReminderReconciliationTests(TestCase):
             title="Reminder Test Event",
             start_datetime=self.now + timedelta(hours=20),
             status="upcoming",
+            # A complete event (type, speaker, description): PostgreSQL checks
+            # the rule at COMMIT, which TestCase forces at teardown.
+            description="What the event is about.",
+            tags=encode_event_tags(event_type="webinar", season=None, episode=None),
+        )
+        EventHost.objects.create(
+            event=self.event,
+            host=Host.objects.create(name="Jane Doe", slug="reminder-test-speaker"),
+            role="speaker",
         )
         self.registration = EventRegistration.objects.create(
             event=self.event,

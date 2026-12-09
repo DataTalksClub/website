@@ -292,3 +292,45 @@ class DtcServiceAnnouncementAdapterTests(TestCase):
             delivered,
             {"a@dtc.test", "approved_campaign@dtc.test", "approved_direct@dtc.test"},
         )
+
+
+class EventBlastExcludesUnverifiedSeatsTests(TestCase):
+    """No blast mode reaches an address that never confirmed its seat."""
+
+    def test_pending_verification_is_in_no_event_mode(self):
+        from studio.announcement_adapter import DtcAnnouncementAdapter
+
+        event = Event.objects.create(
+            content_id=uuid.uuid4(),
+            public_id=931,
+            slug="blast-audience-event",
+            title="Blast Audience Event",
+            start_datetime=timezone.now() + timedelta(days=1),
+            status="upcoming",
+        )
+        for email, status in (
+            ("pending@dtc.test", EventRegistration.Status.PENDING_VERIFICATION),
+            ("confirmed@dtc.test", EventRegistration.Status.CONFIRMED),
+            ("attended@dtc.test", EventRegistration.Status.ATTENDED),
+            ("noshow@dtc.test", EventRegistration.Status.NO_SHOW),
+            ("cancelled@dtc.test", EventRegistration.Status.CANCELLED),
+        ):
+            EventRegistration.objects.create(event=event, normalized_email=email, status=status)
+
+        adapter = DtcAnnouncementAdapter()
+        expected = {
+            "confirmed": {"confirmed@dtc.test", "attended@dtc.test"},
+            "attended": {"attended@dtc.test"},
+            "all_active": {"confirmed@dtc.test", "attended@dtc.test", "noshow@dtc.test"},
+        }
+        for mode, emails in expected.items():
+            with self.subTest(mode=mode):
+                resolved = adapter.resolve_audience(
+                    scope_type="event", scope_id=str(event.content_id), audience_mode=mode
+                )
+                self.assertEqual({r.email for r in resolved.recipients}, emails)
+        resolved = adapter.resolve_audience(
+            scope_type="event", scope_id=str(event.content_id), audience_mode="all_active"
+        )
+        self.assertEqual(resolved.audience_label, "All verified registrants")
+        self.assertTrue(all(option.count <= 3 for option in resolved.options))

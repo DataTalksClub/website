@@ -242,6 +242,11 @@ class IncompleteLegacyEventTests(TestCase):
     """An incomplete legacy event never reaches the cohort transaction."""
 
     def setUp(self):
+        super().setUp()
+        # On PostgreSQL the completeness triggers are deferred to COMMIT, which
+        # Django's TestCase forces at teardown; deleting a whole event is
+        # always allowed, so leave no incomplete row behind.
+        self.addCleanup(lambda: Event.objects.filter(pk=self.legacy.pk).delete())
         now = timezone.now()
         course = Course.objects.create(
             slug="production-ai-agents-generative-media",
@@ -351,8 +356,17 @@ class IncompleteLegacyEventPostgresTests(IncompleteLegacyEventTests):
     """
 
     def setUp(self):
+        # Production's legacy row was committed before the rule existed, so
+        # it never queues a check of its own. Model that: write the fixtures
+        # with the triggers disabled, flush the other deferred checks, then
+        # enable them (ALTER TABLE refuses pending trigger events). From here
+        # on only the backfill's own writes are checked at the commit point.
+        with connection.cursor() as cursor:
+            cursor.execute(TRIGGERS.ENABLE_SQL.replace(" ENABLE TRIGGER ", " DISABLE TRIGGER "))
         super().setUp()
         with connection.cursor() as cursor:
+            cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
+            cursor.execute("SET CONSTRAINTS ALL DEFERRED")
             cursor.execute(TRIGGERS.ENABLE_SQL)
 
     def _commit_point(self) -> None:
@@ -365,5 +379,3 @@ class IncompleteLegacyEventPostgresTests(IncompleteLegacyEventTests):
         self._commit_point()
         self.assertEqual(totals["events_linked"], 1)
         self.assertEqual(totals["cohorts_failed"], 0)
-        # Leave no incomplete row for teardown's deferred check.
-        Event.objects.filter(pk=self.legacy.pk).delete()

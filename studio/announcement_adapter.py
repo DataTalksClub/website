@@ -65,15 +65,18 @@ class DtcAnnouncementAdapter:
             EventRegistration.Status.ATTENDED,
         )
         attended_statuses = (EventRegistration.Status.ATTENDED,)
+        # Verified seats only: a pending-verification address never proved it
+        # belongs to the registrant, so no staff blast reaches it. A no-show
+        # was confirmed before the event.
         all_active_statuses = (
-            EventRegistration.Status.PENDING_VERIFICATION,
             EventRegistration.Status.CONFIRMED,
             EventRegistration.Status.ATTENDED,
+            EventRegistration.Status.NO_SHOW,
         )
         status_map = {
             "confirmed": (confirmed_statuses, "Confirmed registrants"),
             "attended": (attended_statuses, "Attended participants"),
-            "all_active": (all_active_statuses, "All active registrants"),
+            "all_active": (all_active_statuses, "All verified registrants"),
         }
         statuses, audience_label = status_map[mode]
 
@@ -120,7 +123,7 @@ class DtcAnnouncementAdapter:
                 ),
                 AudienceOption(
                     "all_active",
-                    "All active registrants",
+                    "All verified registrants",
                     EventRegistration.objects.filter(
                         event=event, status__in=all_active_statuses
                     ).count(),
