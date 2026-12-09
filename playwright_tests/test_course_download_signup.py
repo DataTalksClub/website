@@ -161,3 +161,41 @@ def test_confirm_page_asks_before_subscribing(
     _no_overflow(page)
     _shot(page, f"confirm-{label}-{theme}.png")
     assert CourseInterestSignup.objects.get().confirmed_at is None
+
+
+@pytest.mark.parametrize("width,height,label", [(1440, 900, "desktop"), (360, 800, "mobile")])
+def test_de_page_has_no_tracker_chapter(page: Page, live_server, width, height, label) -> None:
+    """The owner pulled the DE tracker off /courses/de-zoomcamp (intake 49497d1f)."""
+
+    _seed()
+    de = Course.objects.create(slug="de-zoomcamp", title="Data Engineering Zoomcamp")
+    make_cohort(de, 2026, project_count=1)
+    publish(
+        {
+            "ml-zoomcamp-roadmap-tracker": _worksheet(
+                title="Machine Learning Roadmap Tracker", course_slug="ml-zoomcamp"
+            ),
+            "data-engineering-roadmap-tracker": _worksheet(
+                title="Data Engineering Roadmap Tracker", course_slug="de-zoomcamp"
+            ),
+        }
+    )
+    page.set_viewport_size({"width": width, "height": height})
+    page.emulate_media(reduced_motion="reduce")
+    response = page.goto(f"{live_server.url}{reverse('course_family', args=[de.slug])}")
+    assert response is not None and response.status == 200
+    _settle(page)
+    expect(page.locator("#download, .family-download")).to_have_count(0)
+    expect(page.get_by_role("heading", name="Data Engineering Roadmap Tracker")).to_have_count(0)
+    expect(page.locator('a[href*="/downloads/"]')).to_have_count(0)
+    expect(page.locator('form[action*="/downloads/"]')).to_have_count(0)
+    _no_overflow(page)
+    _shot(page, f"de-without-tracker-{label}.png")
+
+    # Another course keeps its worksheet chapter.
+    page.goto(f"{live_server.url}{reverse('course_family', args=['ml-zoomcamp'])}")
+    chapter = page.locator("#download")
+    expect(chapter.get_by_role("heading", name="Machine Learning Roadmap Tracker")).to_be_visible()
+    expect(chapter.get_by_role("link", name="Download the PDF")).to_have_attribute(
+        "href", "/downloads/ml-zoomcamp-roadmap-tracker.pdf"
+    )

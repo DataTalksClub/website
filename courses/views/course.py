@@ -5,7 +5,7 @@ from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import render
 from django.urls import reverse
 
-from accounts.services.course_interest import downloads_for_course
+from accounts.services.course_interest import course_page_downloads
 from content.social_images.subjects import course_card_from_course, og_image_url
 from courses.services.invite_links import (
     INVITE_QUERY_PARAM,
@@ -101,8 +101,9 @@ def course_family_view(request: HttpRequest, course_slug: str) -> HttpResponse:
         action = context.get("family_action")
         if action is not None and getattr(action, "href", "") == campaign_url:
             context["family_action"] = dataclasses.replace(action, href="#register")
-    # The course's printable worksheet(s), each with the optional Weekly signup.
-    context["course_downloads"] = downloads_for_course(family.slug, family.title)
+    # The course's printable worksheet(s), each with the optional Weekly signup
+    # (minus any the owner pulled off this page).
+    context["course_downloads"] = course_page_downloads(family.slug, family.title)
     # The link preview: the course's in-app social card (/courses/<slug>/social).
     context["og_image_url"] = og_image_url("course", family.slug, course_card_from_course(family))
     return render(

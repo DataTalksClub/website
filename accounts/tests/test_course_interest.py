@@ -145,6 +145,50 @@ class AssociationTests(CourseInterestBase):
             "family-download", self.client.get("/courses/llm-zoomcamp").content.decode()
         )
 
+    def test_the_de_page_drops_its_tracker_but_keeps_the_association(self):
+        # Intake 49497d1f: the owner pulled the DE tracker off /courses/de-zoomcamp.
+        de = Course.objects.create(slug="de-zoomcamp", title="Data Engineering Zoomcamp")
+        make_cohort(de, 2026, project_count=1)
+        publish(
+            {
+                "ml-zoomcamp-roadmap-tracker": _worksheet(
+                    title="ML Roadmap Tracker", course_slug="ml-zoomcamp"
+                ),
+                "data-engineering-roadmap-tracker": _worksheet(
+                    title="Data Engineering Roadmap Tracker", course_slug="de-zoomcamp"
+                ),
+            }
+        )
+        response = self.client.get("/courses/de-zoomcamp")
+        self.assertEqual(response.status_code, 200)
+        page = response.content.decode()
+        for absent in (
+            "family-download",
+            'id="download"',
+            "Data Engineering Roadmap Tracker",
+            "/downloads/data-engineering-roadmap-tracker",
+            "Get DataTalks.Club Weekly",
+            "/subscribe",
+            "course-download",
+        ):
+            with self.subTest(absent):
+                self.assertNotIn(absent, page)
+        # Another course keeps its worksheet chapter.
+        other = self.client.get("/courses/ml-zoomcamp").content.decode()
+        self.assertIn('href="/downloads/ml-zoomcamp-roadmap-tracker.pdf" download', other)
+        self.assertIn('action="/downloads/ml-zoomcamp-roadmap-tracker/subscribe"', other)
+        # The worksheet stays associated with its course for the Downloads catalogue.
+        self.assertEqual(
+            [d.slug for d in course_interest.downloads_for_course("de-zoomcamp", de.title)],
+            ["data-engineering-roadmap-tracker"],
+        )
+        de_download = course_interest.resolve_download("data-engineering-roadmap-tracker")
+        assert de_download is not None
+        self.assertEqual(de_download.course_slug, "de-zoomcamp")
+        self.assertEqual(
+            self.client.get("/downloads/data-engineering-roadmap-tracker.pdf").status_code, 200
+        )
+
     def test_every_worksheet_pdf_still_downloads_directly(self):
         for slug in (
             "ml-zoomcamp-roadmap-tracker",

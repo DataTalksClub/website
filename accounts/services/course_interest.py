@@ -146,6 +146,23 @@ def downloads_for_course(course_slug: str, course_title: str) -> tuple[CourseDow
     )
 
 
+#: (course slug, worksheet slug) pairs the course page leaves out.  The owner
+#: pulled the Data Engineering tracker off /courses/de-zoomcamp (intake
+#: 49497d1f): its content is out of date.  The worksheet keeps its
+#: ``course_slug`` and PDF for the Downloads catalogue; only this page drops it.
+COURSE_PAGE_HIDDEN_DOWNLOADS = frozenset({("de-zoomcamp", "data-engineering-roadmap-tracker")})
+
+
+def course_page_downloads(course_slug: str, course_title: str) -> tuple[CourseDownload, ...]:
+    """The worksheets the course page shows: its downloads minus the hidden pairs."""
+
+    return tuple(
+        download
+        for download in downloads_for_course(course_slug, course_title)
+        if (course_slug, download.slug) not in COURSE_PAGE_HIDDEN_DOWNLOADS
+    )
+
+
 # --- helpers -------------------------------------------------------------------------
 
 
