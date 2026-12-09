@@ -1082,6 +1082,13 @@ class WikiHubGraphTests(TestCase):
             self.assertNotIn(f'href="{topic.public_path}"', section.group(0))
         self.assertIn(f'href="{reverse("wiki-home")}"', section.group(0))
         self.assertIn("topics A–Z →", section.group(0))
+        # Owner copy 2026-12-06: the count stays computed, the tail sentence is gone.
+        intro = " ".join(section.group(0).split())
+        self.assertRegex(
+            intro,
+            r"<p> \d+ topics created from our podcast episodes and community knowledge\. </p>",
+        )
+        self.assertNotIn("linked to each other", intro)
 
 
 class HomeQueryBudgetTests(TestCase):
