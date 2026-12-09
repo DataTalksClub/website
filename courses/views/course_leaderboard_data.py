@@ -3,6 +3,7 @@ from dataclasses import dataclass
 
 from django.core.cache import cache
 from django.core.paginator import Paginator
+
 from courses.leaderboard_ranking import competition_ranks, rank_among
 from courses.models.cohort import Enrollment
 from courses.models.project import Project, ProjectState, ProjectSubmission
@@ -320,8 +321,28 @@ def get_leaderboard_data(
         current_student,
     ):
         return build_leaderboard_data(course, cache_key)
+    if not leaderboard_rows_ranked(enrollments_data):
+        # An entry stored before positions were numbered over the visible
+        # rows (or in another order) carries the old numbering for up to its
+        # whole TTL; rebuild it rather than draw gaps.
+        return build_leaderboard_data(course, cache_key)
 
     return enrollments_data
+
+
+def leaderboard_rows_ranked(enrollments_data) -> bool:
+    """Whether cached rows carry the positions the shared rule gives them."""
+
+    if not isinstance(enrollments_data, list):
+        return False
+    try:
+        scores = [row["total_score"] for row in enrollments_data]
+        positions = [row["position_on_leaderboard"] for row in enrollments_data]
+    except (KeyError, TypeError):
+        return False
+    if scores != sorted(scores, key=lambda score: -(score or 0)):
+        return False
+    return positions == competition_ranks(scores)
 
 
 def current_student_page_number_for_leaderboard(

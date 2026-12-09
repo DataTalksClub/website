@@ -317,3 +317,28 @@ class ScoreBreakdownReadabilityTests(CourseLeaderboardViewTestBase):
             response,
             ">linkedin.com/posts/learner_mlzoomcamp-activity-1</a>",
         )
+
+
+class StaleLeaderboardCacheTests(LeaderboardFixture):
+    def test_rows_cached_with_the_old_numbering_are_rebuilt(self):
+        first = self.enroll("first", 85)
+        tie_a = self.enroll("tie-a", 66)
+        tie_b = self.enroll("tie-b", 66)
+        update_leaderboard(self.course)
+        # The shape the previous build cached: one position per row, ties
+        # numbered apart.
+        stale = [
+            {
+                "id": e.id,
+                "display_name": e.display_name,
+                "total_score": score,
+                "position_on_leaderboard": position,
+                "passed_projects": [],
+            }
+            for e, score, position in ((first, 85, 1), (tie_a, 66, 2), (tie_b, 66, 3))
+        ]
+        cache.set(f"leaderboard:{self.course.id}", stale, 3600)
+
+        response = self.leaderboard()
+
+        self.assertEqual(self.ranks_on_page(response), ["1", "2", "2"])
