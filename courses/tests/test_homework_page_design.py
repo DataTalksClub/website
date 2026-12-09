@@ -249,8 +249,9 @@ class HomeworkSharedModuleRailTests(HomeworkDetailViewTestBase):
         assert breadcrumb is not None
         self.assertIn(module.title, breadcrumb.group(1))
         self.assertNotIn("aria-current", breadcrumb.group(1))
-        module_url = f"/{self.course.course.slug}/{module.slug}?cohort={self.course.identifier}"
-        self.assertIn(module_url, breadcrumb.group(1))
+        module_url = f"/{self.course.course.slug}/{module.slug}"
+        self.assertIn(f'{module_url}"', breadcrumb.group(1))
+        self.assertNotIn("cohort=", breadcrumb.group(1))
 
         # The course rail, open on this module: the module's lesson and this homework's
         # own row, both navigable, the way `shared_module.html`/

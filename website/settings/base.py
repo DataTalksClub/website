@@ -120,10 +120,6 @@ CANONICAL_ORIGIN = os.getenv("CANONICAL_ORIGIN", "https://datatalks.club").rstri
 INDEXNOW_KEY = os.getenv("INDEXNOW_KEY", "").strip()
 INDEXNOW_ENDPOINT = os.getenv("INDEXNOW_ENDPOINT", "https://api.indexnow.org/indexnow").strip()
 INDEXNOW_PING_ON_BOOT = env_flag("INDEXNOW_PING_ON_BOOT", default=True)
-# Course families whose cohort lives only in the URL path, never in a
-# ``?cohort=`` query (the cohort-param SEO/UX pilot; see
-# courses/services/cohort_url_policy.py).  Other families keep the query.
-COHORT_PATH_ONLY_COURSES = frozenset(env_list("COHORT_PATH_ONLY_COURSES", "ml-zoomcamp"))
 # Source-managed homework answer keys are injected by the runtime secret boundary.  An empty
 # value deliberately fails closed when encrypted curriculum is used without configuration.
 COURSE_HOMEWORK_ANSWER_KEYRING = os.getenv("COURSE_HOMEWORK_ANSWER_KEYRING", "")
@@ -254,8 +250,8 @@ MIDDLEWARE = [
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     "allauth.account.middleware.AccountMiddleware",
-    # Path-only course families (COHORT_PATH_ONLY_COURSES): a signed-in
-    # learner's /courses/<family>/<cohort>/... visit sets their session cohort.
+    # A signed-in learner's /courses/<family>/<cohort>/... visit sets their
+    # session cohort (courses.middleware).
     "courses.middleware.CohortPathContextMiddleware",
 ]
 

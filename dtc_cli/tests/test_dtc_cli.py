@@ -824,3 +824,27 @@ def test_sponsors_list_and_create_use_the_directory_api() -> None:
             "assignments": [],
         },
     )
+
+
+def test_courses_cohorts_and_set_format_commands() -> None:
+    runner = CliRunner()
+    fake_client = MagicMock()
+    fake_client.get.return_value = {
+        "courses": [
+            {"slug": "sma-zoomcamp-2026", "curriculum_format": "legacy"},
+            {"slug": "ml-zoomcamp-2026", "curriculum_format": "shared"},
+        ]
+    }
+    fake_client.patch.return_value = {"slug": "sma-zoomcamp-2026", "curriculum_format": "legacy"}
+    with patch("dtc_cli.commands.courses.get_client", return_value=fake_client):
+        listed = runner.invoke(cli, ["courses", "cohorts", "sma-zoomcamp"])
+        updated = runner.invoke(cli, ["courses", "set-format", "sma-zoomcamp-2026", "legacy"])
+        rejected = runner.invoke(cli, ["courses", "set-format", "sma-zoomcamp-2026", "flat"])
+    assert listed.exit_code == 0, listed.output
+    assert [row["slug"] for row in json.loads(listed.output)["cohorts"]] == ["sma-zoomcamp-2026"]
+    assert updated.exit_code == 0, updated.output
+    fake_client.patch.assert_called_once_with(
+        "/api/courses/sma-zoomcamp-2026/",
+        json_body={"curriculum_format": "legacy"},
+    )
+    assert rejected.exit_code != 0

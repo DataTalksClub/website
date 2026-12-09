@@ -19,8 +19,6 @@ from courses.models.homework import (
 from courses.models.homework_solution import HomeworkSolution
 from courses.models.shared_curriculum import CohortSharedModule, SharedLesson
 from courses.registration_wall import registration_wall_context
-from courses.services.cohort_url_policy import legacy_workspace
-from courses.services.course_context import context_query
 from courses.services.enrollment import enroll_learner
 from courses.services.enrollment_flags import learning_in_public_disabled
 from courses.services.registration_campaigns import active_campaign_for_cohort
@@ -239,11 +237,10 @@ def homework_navigation_context(
         "homework_module": homework_terminal_module(homework),
         "shared_homework_module": shared_homework_module,
         "shared_homework_module_lessons": shared_homework_module_lessons,
-        "context_q": context_query(course),
-        # A closed cohort of a path-only family is a legacy workspace: the
+        # A closed shared-curriculum cohort is a legacy workspace: the
         # current edition's lesson rail is not its own, and the page keeps
-        # the classic one-page form (courses.services.cohort_url_policy).
-        "legacy_workspace": legacy_workspace(course),
+        # the classic one-page form (Cohort.legacy_workspace).
+        "legacy_workspace": course.legacy_workspace,
     }
 
 

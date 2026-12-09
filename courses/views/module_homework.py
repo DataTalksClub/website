@@ -339,7 +339,6 @@ def module_homework_view(request: HttpRequest, course_slug: str, module_slug: st
                 if request.user.is_authenticated
                 else None
             ),
-            "context_q": "",
             "homework": homework,
             "module_url": reverse("shared_module", args=[course.slug, module.slug]),
             "previous_lesson": previous_lesson,

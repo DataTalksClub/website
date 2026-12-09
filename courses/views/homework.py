@@ -15,7 +15,6 @@ from courses.models.homework import (
     Submission,
 )
 from courses.registration_wall import registration_wall_blocks_user, require_registration_approval
-from courses.services.cohort_url_policy import legacy_workspace
 from courses.services.self_paced import practice_notice
 from courses.services.module_homework import embedded_homework_enabled, module_homework_path
 from courses.views.homework_context import (
@@ -34,7 +33,6 @@ from courses.views.homework_steps import (
     assignment_key,
     build_assignment,
     homework_step_url,
-    step_context_query_params,
 )
 from courses.views.homework_submission import (
     HomeworkPostData,
@@ -212,8 +210,8 @@ def homework_view(
         return render(request, "homework/homework.html", context)
 
     is_step_post = request.method == "POST" and "assignment_key" in request.POST
-    if legacy_workspace(course) and not is_step_post:
-        # A closed cohort of a path-only family is a legacy workspace: the
+    if course.legacy_workspace and not is_step_post:
+        # A closed shared-curriculum cohort is a legacy workspace: the
         # classic one-page form only, never the stepper (a bookmarked step
         # URL lands on the homework page itself).
         if homework_step is not None and request.method == "GET":
@@ -273,7 +271,6 @@ def homework_view(
                 submission_loaded=submission_loaded,
             )
             adapter = DtcHomeworkStepsAdapter(course, homework, questions, wall_checked_clear=True)
-            query_params = step_context_query_params(request, course)
             step_url_builder = lambda step: homework_step_url(course, homework, step)
             if (
                 request.method == "GET"
@@ -283,10 +280,7 @@ def homework_view(
                 bookmarked_step = request.GET["homework_step"]
                 valid_steps = {"intro", "review"} | {item.key for item in assignment.questions}
                 if bookmarked_step in valid_steps:
-                    destination = step_url_builder(bookmarked_step)
-                    if query_params:
-                        destination = f"{destination}?{urlencode(query_params)}"
-                    return redirect(destination)
+                    return redirect(step_url_builder(bookmarked_step))
             return handle_stepper(
                 request,
                 assignment,
@@ -294,7 +288,6 @@ def homework_view(
                 action=request.path,
                 template_name="homework/steps.html",
                 step_param="homework_step",
-                query_params=query_params,
                 route_step=homework_step,
                 step_url_builder=step_url_builder,
             )

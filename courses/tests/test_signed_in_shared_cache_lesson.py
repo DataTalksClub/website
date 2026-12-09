@@ -178,14 +178,22 @@ class SignedInLessonSharedCacheTests(SharedWorldTestCase):
             self.assertEqual(self.client.get(self.lesson_url()).status_code, 200)
         self.assertLessEqual(len(reads), 1)
 
-    def test_repeat_cohort_lesson_view_writes_nothing(self) -> None:
-        # remember_cohort used to assign on every ?cohort= view, and a
+    def _cohort_page(self, cohort) -> str:
+        return reverse(
+            "cohort",
+            kwargs={"course_slug": self.course.slug, "cohort_identifier": cohort.identifier},
+        )
+
+    def test_repeat_cohort_page_view_writes_nothing(self) -> None:
+        # remember_path_cohort assigns only when the cohort changes: a
         # modified session is an UPDATE plus a WAL position read on the
         # primary (prod dbp_n=2 on 26% of signed-in lesson renders).
-        path = f"{self.lesson_url()}?cohort={self.cohort_2026.identifier}"
-        self._get(self.alice, path)
+        Enrollment.objects.create(student=self.alice, course=self.cohort_self_paced)
+        self._get(self.alice, self._cohort_page(self.cohort_2026))
+        self._get(self.alice, self.lesson_url())
+        self._get(self.alice, self._cohort_page(self.cohort_2026))
         with CaptureQueriesContext(connection) as warm:
-            self.assertEqual(self.client.get(path).status_code, 200)
+            self.assertEqual(self.client.get(self._cohort_page(self.cohort_2026)).status_code, 200)
         writes = [
             query["sql"]
             for query in warm
@@ -196,8 +204,9 @@ class SignedInLessonSharedCacheTests(SharedWorldTestCase):
         self.assertEqual(self.client.session.get(key), self.cohort_2026.identifier)
 
     def test_changing_the_cohort_still_remembers_it(self) -> None:
-        self._get(self.alice, f"{self.lesson_url()}?cohort={self.cohort_2026.identifier}")
-        self._get(self.alice, f"{self.lesson_url()}?cohort={self.cohort_self_paced.identifier}")
+        Enrollment.objects.create(student=self.alice, course=self.cohort_self_paced)
+        self._get(self.alice, self._cohort_page(self.cohort_2026))
+        self._get(self.alice, self._cohort_page(self.cohort_self_paced))
         key = f"{COHORT_SESSION_KEY_PREFIX}{self.course.slug}"
         self.assertEqual(self.client.session.get(key), self.cohort_self_paced.identifier)
 

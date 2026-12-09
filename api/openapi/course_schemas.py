@@ -47,6 +47,7 @@ COURSE_SUMMARY_SCHEMA = model_object_schema(
         "github_repo_url",
         "finished",
         "visible",
+        "curriculum_format",
     ],
     required_fields=["slug", "title", "description", "finished"],
 )
@@ -90,6 +91,7 @@ COURSE_PATCH_PROPERTIES = model_properties(
         "project_passing_score",
         "finished",
         "visible",
+        "curriculum_format",
     ],
 )
 COURSE_PATCH_PROPERTIES["identifier"] = COURSE_IDENTIFIER_PROPERTY
@@ -113,6 +115,7 @@ COURSE_DETAIL_SCHEMA = model_object_schema(
         "min_projects_to_pass",
         "homework_problems_comments_field",
         "project_passing_score",
+        "curriculum_format",
     ],
     extra_properties=COURSE_DETAIL_EXTRA_PROPERTIES,
 )

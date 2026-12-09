@@ -229,7 +229,7 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "core.views.sitemap": PUBLIC_HUB_FEED,
     # -- Public: anonymous-stable catalogue/detail surfaces (cohort-specific
     # paths stay private: shared lessons are canonical at the cohort-free
-    # path and `?cohort=` context is a private variant).
+    # path, and a session/enrollment context makes the response private).
     "courses.views.course.course_view": PUBLIC_CATALOG_DETAIL,
     "courses.views.course_list.course_list": PUBLIC_CATALOG_DETAIL,
     # `/courses/projects` and its `?page=N` pages: identical for every

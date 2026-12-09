@@ -295,3 +295,30 @@ def course_sponsors_remove_cmd(course_slug: str, sponsor_key: str) -> None:
     if len(kept) == len(sponsors):
         raise click.ClickException(f"{sponsor_key} is not a sponsor of {course_slug}.")
     _replace(course_slug, kept)
+
+
+CURRICULUM_FORMATS = ("legacy", "modules", "shared")
+
+
+@courses.command("cohorts")
+@click.argument("course_slug", required=False, default="")
+def cohorts_cmd(course_slug: str) -> None:
+    """List cohorts with their curriculum format (optionally one course's)."""
+    data = get_client().get("/api/courses/")
+    rows = data.get("courses", [])
+    if course_slug:
+        prefix = f"{course_slug}-"
+        rows = [row for row in rows if str(row.get("slug", "")).startswith(prefix)]
+    emit({"cohorts": rows}, "json")
+
+
+@courses.command("set-format")
+@click.argument("cohort_slug")
+@click.argument("curriculum_format", type=click.Choice(CURRICULUM_FORMATS))
+def set_format_cmd(cohort_slug: str, curriculum_format: str) -> None:
+    """Set a cohort's curriculum format (legacy keeps the old page format)."""
+    data = get_client().patch(
+        f"/api/courses/{cohort_slug}/",
+        json_body={"curriculum_format": curriculum_format},
+    )
+    emit(data, "json")

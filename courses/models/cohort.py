@@ -506,6 +506,18 @@ class Cohort(TimingOwner, SourceProvenanceModel):
     def canonical_url_path(self) -> str:
         return f"/courses/{self.course.slug}/{self.identifier}"
 
+    @property
+    def legacy_workspace(self) -> bool:
+        """A closed shared-curriculum cohort: its own classic pages, no current rail.
+
+        The cohort-free module and lesson pages are the current edition; a
+        finished cohort's homework and project pages keep the classic
+        one-page form and link to the current edition instead of drawing its
+        lesson rail.  Cohorts of any other curriculum format render as before.
+        """
+
+        return self.finished and self.curriculum_format == CurriculumFormat.SHARED
+
     def save(self, *args, **kwargs):
         # Existing copied fixtures create Cohort rows directly.  Keep that
         # construction ergonomic while the persisted schema remains a

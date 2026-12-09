@@ -53,7 +53,11 @@ def _render_cohort_page(
     course_slug: str,
     cohort_identifier: str | int | None,
 ) -> HttpResponse:
+    from .shared_course import remember_path_cohort
+
     data = course_page_data(course_slug, request.user, cohort_identifier)
+    # A signed-in learner on this cohort's page now views this cohort.
+    remember_path_cohort(request, data.course.course.slug, data.course.identifier)
     # The canonical-URL context processor reads the routed cohort from here
     # instead of loading the same row again.
     request._resolved_cohort = data.course  # type: ignore[attr-defined]

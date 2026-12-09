@@ -43,7 +43,7 @@
   {% endcomment %}
   {% if shared_homework_module %}
     {% url 'shared_module' course_family.slug shared_homework_module.slug as shared_homework_module_url %}
-    {% breadcrumbs "Courses" course_list_url course_family.short_title course_family_url course.identifier cohort_url shared_homework_module.display_title shared_homework_module_url|add:context_q %}
+    {% breadcrumbs "Courses" course_list_url course_family.short_title course_family_url course.identifier cohort_url shared_homework_module.display_title shared_homework_module_url %}
   {% else %}
     {% url 'cohort_module' course.course.slug course.identifier homework_module.slug as homework_module_url %}
     {% breadcrumbs "Courses" course_list_url course_family.short_title course_family_url course.identifier cohort_url homework_module.title homework_module_url %}
@@ -744,7 +744,7 @@
 {% block page_content %}
   {% if shared_homework_module and legacy_workspace %}
     {% comment %}
-      A closed cohort of a path-only family (courses.services.cohort_url_policy)
+      A closed shared-curriculum cohort (Cohort.legacy_workspace)
       is a legacy workspace: its own classic form, no current-edition rail,
       and one way to the current edition's lessons at the clean module path.
     {% endcomment %}
@@ -768,14 +768,14 @@
           {% with previous_lesson=shared_homework_module_lessons|last %}
             {% if previous_lesson %}
               {% url 'shared_lesson' course_family.slug shared_homework_module.slug previous_lesson.slug as previous_lesson_url %}
-              {% include "core/_button.html" with href=previous_lesson_url|add:context_q label="← "|add:previous_lesson.title variant="secondary" compact=True aria_label="Previous lesson: "|add:previous_lesson.title %}
+              {% include "core/_button.html" with href=previous_lesson_url label="← "|add:previous_lesson.title variant="secondary" compact=True aria_label="Previous lesson: "|add:previous_lesson.title %}
             {% endif %}
           {% endwith %}
           {% url 'shared_module' course_family.slug shared_homework_module.slug as shared_module_url %}
-          {% include "core/_button.html" with href=shared_module_url|add:context_q label="Module overview" variant="secondary" compact=True aria_label="Back to module overview: "|add:shared_homework_module.display_title %}
+          {% include "core/_button.html" with href=shared_module_url label="Module overview" variant="secondary" compact=True aria_label="Back to module overview: "|add:shared_homework_module.display_title %}
         </nav>
       </div>
-      {% include "courses/_shared_module_rail.html" with module=shared_homework_module lessons=shared_homework_module_lessons course_family=course_family context_q=context_q delivery_cohort=course terminal_homework=homework current_homework=homework %}
+      {% include "courses/_shared_module_rail.html" with module=shared_homework_module lessons=shared_homework_module_lessons course_family=course_family delivery_cohort=course terminal_homework=homework current_homework=homework %}
     </div>
   {% else %}
     {{ block.super }}

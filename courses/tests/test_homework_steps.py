@@ -105,17 +105,14 @@ class HomeworkStepsTests(HomeworkDetailViewTestBase):
             ).exists()
         )
 
-    def test_legacy_query_bookmark_redirects_to_canonical_path_and_keeps_cohort_context(self):
+    def test_query_bookmark_redirects_to_canonical_path_without_a_cohort_query(self):
         response = self.client.get(
             f"{self.homework_url()}?homework_step=q-{self.question1.pk}"
             f"&cohort={self.course.identifier}"
         )
 
         self.assertEqual(response.status_code, 302)
-        self.assertEqual(
-            response["Location"],
-            f"{self.step_url(f'q-{self.question1.pk}')}?cohort={self.course.identifier}",
-        )
+        self.assertEqual(response["Location"], self.step_url(f"q-{self.question1.pk}"))
 
     def test_stale_query_bookmark_redirects_with_explanation(self):
         response = self.client.get(f"{self.homework_url()}?homework_step=removed-question")

@@ -377,7 +377,7 @@
               <div class="module-work">
                 {% if rail_homework %}
                   <article class="card module-work-card" data-testid="module-homework">
-                    <h3><a href="{{ homework_url }}{{ context_q }}">{{ rail_homework.title }}</a></h3>
+                    <h3><a href="{{ homework_url }}">{{ rail_homework.title }}</a></h3>
                     {% if rail_homework_state %}
                       {% include "courses/_homework_state_pill.html" with homework_state=rail_homework_state score=None %}
                     {% elif rail_homework.state == "OP" %}

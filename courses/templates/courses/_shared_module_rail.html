@@ -27,7 +27,7 @@ On a phone the rail is a "Course contents" fold above the page content,
 collapsed by default with the current module named on it; on wider screens
 the fold is always open and its summary is not drawn.
 {% endcomment %}
-{% course_rail_outline module context_q as outline %}
+{% course_rail_outline module as outline %}
 {% rail_lesson_window lessons outline current_lesson as lesson_window %}
 {% rail_homework_and_cohort as rail_target %}
 {% with rail_hw=rail_target.homework rail_co=rail_target.cohort %}
@@ -50,8 +50,8 @@ the fold is always open and its summary is not drawn.
         <p class="mono-note">{{ outline.modules|length }} module{{ outline.modules|length|pluralize }} · {{ outline.lesson_total }} lesson{{ outline.lesson_total|pluralize }}</p>
         {% if viewing_as_choices|length > 1 %}
           {% comment %}
-            A learner enrolled in several deliveries of a path-only family
-            (courses.services.cohort_url_policy) switches between them here:
+            A learner enrolled in several deliveries of the course
+            switches between them here:
             the choice is a session POST, so the clean URL never changes.
           {% endcomment %}
           <form class="course-rail-viewing-as mono-note" method="post" action="{% url 'course_viewing_as' course_family.slug %}" data-testid="rail-viewing-as">
@@ -91,7 +91,7 @@ the fold is always open and its summary is not drawn.
                   <li class="rail-unit{% if rail_lesson.pk == current_lesson.pk %} is-current{% endif %}{% if lesson_window.capped and rail_lesson.pk not in lesson_window.visible_ids %} rail-unit-extra{% endif %}">
                     <a
                       class="rail-unit-link"
-                      href="{% url 'shared_lesson' course_family.slug module.slug rail_lesson.slug %}{{ context_q }}"
+                      href="{% url 'shared_lesson' course_family.slug module.slug rail_lesson.slug %}"
                       {% if rail_lesson.pk == current_lesson.pk %}aria-current="page"{% endif %}
                     >
                       {% if rail_lesson.pk in outline.read_lesson_ids %}
@@ -113,8 +113,7 @@ the fold is always open and its summary is not drawn.
                     {% if course_family.embedded_homework %}
                       {% url 'shared_module_homework' course_family.slug module.slug as rail_homework_url %}
                     {% else %}
-                      {% url 'cohort_homework' course_family.slug rail_co.identifier rail_hw.slug as rail_cohort_homework_url %}
-                      {% firstof rail_cohort_homework_url|add:context_q as rail_homework_url %}
+                      {% url 'cohort_homework' course_family.slug rail_co.identifier rail_hw.slug as rail_homework_url %}
                     {% endif %}
                     <a
                       class="rail-unit-link"

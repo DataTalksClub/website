@@ -97,7 +97,7 @@ def curriculum_modules(curriculum_id: int) -> list:
     return _CURRICULUM_MODULES_CACHE.get_or_compute((curriculum_id, scope), compute)
 
 
-def course_rail(user, module: SharedModule, context_q: str = "") -> CourseRail:
+def course_rail(user, module: SharedModule) -> CourseRail:
     """Every published module of ``module``'s curriculum, with the reader's progress."""
 
     if module is None:
@@ -124,7 +124,7 @@ def course_rail(user, module: SharedModule, context_q: str = "") -> CourseRail:
             # place in this list: ML Zoomcamp has no 07 module folder, and
             # 08-deep-learning is "Module 8" in its homework and FAQ.
             number=module_number(item.slug, index) or index,
-            url=reverse("shared_module", args=[course_slug, item.slug]) + context_q,
+            url=reverse("shared_module", args=[course_slug, item.slug]),
             lesson_count=item.lesson_count,
             read_count=read_by_module.get(item.pk, 0),
             is_current=item.pk == module.pk,
