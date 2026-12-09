@@ -125,3 +125,13 @@ def clear_all_read_caches() -> None:
         _request_memo.set(None)
     except Exception:
         pass
+
+    # Management API rate counters and verified-credential markers live in a
+    # process-local LocMemCache under test (Redis in production); a counter
+    # left by one test would refuse the next test's calls.
+    try:
+        from management_auth.rate_counters import clear_all as clear_management_rate
+
+        clear_management_rate()
+    except Exception:
+        pass

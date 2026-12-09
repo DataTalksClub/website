@@ -206,6 +206,12 @@ def _index() -> _Index:
     return built
 
 
+def warm_index() -> None:
+    """Build this process's search index now (gunicorn worker warm-up)."""
+
+    _index()
+
+
 def _build(pages: tuple[dict, ...], graph: dict, corpus: dict) -> _Index:
     node_types = {str(node.get("id")): str(node.get("type", "")) for node in graph.get("nodes", ())}
     neighbours: dict[str, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))

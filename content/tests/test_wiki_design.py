@@ -249,6 +249,14 @@ class WikiHubTests(TestCase):
 
 
 class WikiSearchTests(TestCase):
+    def test_worker_warmup_builds_the_search_index_the_first_search_reuses(self) -> None:
+        wiki_hub._cached = None
+        wiki_hub.warm_index()
+        warmed = wiki_hub._cached
+        self.assertIsNotNone(warmed)
+        wiki_hub.search("data pipelines")
+        self.assertIs(wiki_hub._cached, warmed)
+
     def test_a_query_lists_its_ranked_topics_as_cards_on_a_private_page(self) -> None:
         response = self.client.get(reverse("wiki-search"), {"q": "data pipelines"})
         body = response.content.decode()

@@ -23,6 +23,7 @@ from management_auth.models import (
     APIRateAdmission,
     ManagementIdempotencyRecord,
 )
+from management_auth.rate_counters import clear_all as clear_management_rate_counters
 from management_auth.services import issue_credential_once
 from management_auth.tokens import parse_token, verify_secret
 
@@ -187,6 +188,7 @@ class RuntimeCredentialAPITests(RuntimeCredentialAPIBase):
             principal=self.human,
             cost_class=APIRateAdmission.CostClass.WRITE,
         ).delete()
+        clear_management_rate_counters()
 
         rotated = self.api_post(
             f"/api/v1/admin/credentials/{credential.id}/rotate",
@@ -224,6 +226,7 @@ class RuntimeCredentialAPITests(RuntimeCredentialAPIBase):
             principal=self.human,
             cost_class=APIRateAdmission.CostClass.WRITE,
         ).delete()
+        clear_management_rate_counters()
 
         revoked = self.api_post(
             f"/api/v1/admin/credentials/{successor.id}/revoke",
@@ -307,6 +310,7 @@ class RuntimeCredentialAPITests(RuntimeCredentialAPIBase):
             principal=self.human,
             cost_class=APIRateAdmission.CostClass.WRITE,
         ).delete()
+        clear_management_rate_counters()
 
         created = self.api_post(
             "/api/v1/admin/credentials",

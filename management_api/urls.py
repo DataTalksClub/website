@@ -427,31 +427,41 @@ urlpatterns = [
     path(
         "events/speakers/<str:short>", event_views.speaker_update, name="admin-event-speaker-update"
     ),
-    path("events/<uuid:event_id>", event_item, name="admin-event-detail"),
-    path("events/<uuid:event_id>/publish", event_views.event_publish, name="admin-event-publish"),
-    path("events/<uuid:event_id>/cancel", event_views.event_cancel, name="admin-event-cancel"),
+    # Literal ``events/...`` routes come before ``events/<str:event_id>``: an event
+    # route accepts the event's UUID, public id or slug (intake cc786590).
     path(
-        "events/<uuid:event_id>/complete", event_views.event_complete, name="admin-event-complete"
+        "events/identities",
+        event_identity_collection,
+        name="event-identity-list",
     ),
-    path("events/<uuid:event_id>/banner", event_views.event_banner, name="admin-event-banner"),
     path(
-        "events/<uuid:event_id>/pictures",
+        "events/identities/<uuid:event_id>",
+        views.event_identity_detail,
+        name="event-identity-detail",
+    ),
+    path("events/<str:event_id>", event_item, name="admin-event-detail"),
+    path("events/<str:event_id>/publish", event_views.event_publish, name="admin-event-publish"),
+    path("events/<str:event_id>/cancel", event_views.event_cancel, name="admin-event-cancel"),
+    path("events/<str:event_id>/complete", event_views.event_complete, name="admin-event-complete"),
+    path("events/<str:event_id>/banner", event_views.event_banner, name="admin-event-banner"),
+    path(
+        "events/<str:event_id>/pictures",
         event_views.event_pictures,
         name="admin-event-pictures",
     ),
     path(
-        "events/<uuid:event_id>/registrants",
+        "events/<str:event_id>/registrants",
         event_views.event_registrants,
         name="admin-event-registrants",
     ),
     path(
-        "events/<uuid:event_id>/attendance",
+        "events/<str:event_id>/attendance",
         event_views.event_attendance,
         name="admin-event-attendance",
     ),
-    path("events/<uuid:event_id>/message", event_views.event_message, name="admin-event-message"),
+    path("events/<str:event_id>/message", event_views.event_message, name="admin-event-message"),
     path(
-        "events/<uuid:event_id>/reminders",
+        "events/<str:event_id>/reminders",
         event_views.event_reminders,
         name="admin-event-reminders",
     ),
@@ -490,16 +500,6 @@ urlpatterns = [
         name="admin-sponsor-export",
     ),
     path("credentials", credential_collection, name="admin-credential-list"),
-    path(
-        "events/identities",
-        event_identity_collection,
-        name="event-identity-list",
-    ),
-    path(
-        "events/identities/<uuid:event_id>",
-        views.event_identity_detail,
-        name="event-identity-detail",
-    ),
     path(
         "events/<int:event_id>/qna",
         event_qna_collection,

@@ -29,6 +29,7 @@ DEFAULT_SOCKET_TIMEOUT = 0.5
 DEFAULT_HEALTH_CHECK_INTERVAL = 30
 _OUTAGE_LOG_INTERVAL_SECONDS = 30.0
 _ALLOWED_REDIS_SCHEMES = frozenset({"redis", "rediss", "unix"})
+MANAGEMENT_RATE_CACHE_ALIAS = "management_rate"
 
 
 class FailOpenRedisCache(RedisCache):
@@ -234,7 +235,30 @@ def cache_configuration(
             "OPTIONS": {"max_entries": 10000, "CULL_FREQUENCY": 3},
         }
     )
+    # Management API rate counters and verified-credential markers (intake
+    # cc786590).  Plain RedisCache, not fail-open: the caller must see an
+    # outage so it can fall back to the database limiter instead of admitting
+    # everything.  Same Redis database as ``default``, own key prefix.
+    management_rate_cache: dict[str, Any] = (
+        {
+            "BACKEND": "django.core.cache.backends.redis.RedisCache",
+            "LOCATION": default_url,
+            "KEY_PREFIX": f"dtc:{environment}:management_rate",
+            "OPTIONS": {
+                "socket_connect_timeout": DEFAULT_SOCKET_CONNECT_TIMEOUT,
+                "socket_timeout": DEFAULT_SOCKET_TIMEOUT,
+                "retry_on_timeout": False,
+                "health_check_interval": DEFAULT_HEALTH_CHECK_INTERVAL,
+            },
+        }
+        if default_url
+        else {
+            "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+            "LOCATION": "management-rate",
+        }
+    )
     return {
         "default": default_cache,
         "anonymous_pages": anonymous_pages_cache,
+        MANAGEMENT_RATE_CACHE_ALIAS: management_rate_cache,
     }

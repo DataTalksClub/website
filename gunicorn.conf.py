@@ -348,6 +348,15 @@ def _warm_worker() -> None:
             faq_data.faq_courses()
             docs_reader.docs_page(docs_reader.DOCS_ROOT_PATH)
             tour_content.tour_page()
+            # The wiki hub's search index is per process: /wiki/search went
+            # from p50 54 ms to 300-434 ms while each restarted worker rebuilt
+            # it on its first search (intake cc786590).
+            try:
+                from content import wiki_hub
+
+                wiki_hub.warm_index()
+            except Exception:
+                pass
         finally:
             reset_request_memo(token)
         # /courses/<slug> was the slowest signed-in route: a fresh worker's

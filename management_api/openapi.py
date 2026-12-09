@@ -442,6 +442,8 @@ def generate_document() -> dict[str, Any]:
             )
         parameters = launch_parameters(capability.key, parameters)
         parameters = slack_parameters(capability.key, parameters)
+        if capability.key == "events.manage.list":
+            parameters.extend(_event_list_parameters())
         if capability.key == "events.manage.speakers.update":
             parameters.append(
                 {"name": "short", "in": "path", "required": True, "schema": {"type": "string"}}
@@ -1331,6 +1333,37 @@ def generate_document() -> dict[str, Any]:
             },
         },
     }
+
+
+def _event_list_parameters() -> list[dict[str, Any]]:
+    """Query parameters of ``GET /api/v1/admin/events`` (``events.admin_services.list_events``)."""
+
+    from events.admin_services import DEFAULT_EVENT_LIST_LIMIT, MAX_EVENT_LIST_LIMIT
+
+    flag = {"type": "string", "enum": ["true", "false", "1", "0", "yes", "no"]}
+    return [
+        {
+            "name": "limit",
+            "in": "query",
+            "required": False,
+            "description": (
+                f"Rows to return, newest first (soonest first with upcoming). "
+                f"Default {DEFAULT_EVENT_LIST_LIMIT}; the response's has_more says whether "
+                "more rows matched."
+            ),
+            "schema": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": MAX_EVENT_LIST_LIMIT,
+                "default": DEFAULT_EVENT_LIST_LIMIT,
+            },
+        },
+        {"name": "status", "in": "query", "required": False, "schema": {"type": "string"}},
+        {"name": "upcoming", "in": "query", "required": False, "schema": flag},
+        {"name": "past", "in": "query", "required": False, "schema": flag},
+        {"name": "public_id", "in": "query", "required": False, "schema": {"type": "integer"}},
+        {"name": "slug", "in": "query", "required": False, "schema": {"type": "string"}},
+    ]
 
 
 def render_document() -> str:
