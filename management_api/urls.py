@@ -17,23 +17,6 @@ from . import (
 
 
 @csrf_exempt
-def slack_member_ban(request, *args, **kwargs):
-    if request.method in {"GET", "HEAD"}:
-        return slack_api.member_preview(request, *args, **kwargs)
-    return slack_api.member_ban(request, *args, **kwargs)
-
-
-slack_member_ban.management_capability_keys = (  # type: ignore[attr-defined]
-    "slack.members.preview",
-    "slack.members.ban",
-)
-slack_member_ban.management_capability_views = {  # type: ignore[attr-defined]
-    "GET": slack_api.member_preview,
-    "POST": slack_api.member_ban,
-}
-
-
-@csrf_exempt
 def slack_destination(request, *args, **kwargs):
     if request.method in {"GET", "HEAD"}:
         return slack_api.destination_status(request, *args, **kwargs)
@@ -410,7 +393,21 @@ urlpatterns = [
         slack_api.application_review,
         name="admin-slack-review",
     ),
-    path("slack/members/<uuid:member_id>/ban", slack_member_ban, name="admin-slack-ban"),
+    path(
+        "slack/branches/<str:slack_user_id>/",
+        slack_api.branch_preview,
+        name="admin-slack-branch",
+    ),
+    path(
+        "slack/branches/<str:slack_user_id>/suspend",
+        slack_api.branch_suspend,
+        name="admin-slack-branch-suspend",
+    ),
+    path(
+        "slack/members/<str:slack_user_id>/slack-status",
+        slack_api.slack_status,
+        name="admin-slack-member-status",
+    ),
     path("slack/joins", slack_api.join_report, name="admin-slack-joins"),
     path("slack/destination", slack_destination, name="admin-slack-destination"),
     path("events", events_collection, name="admin-event-list"),

@@ -3,8 +3,8 @@
 The approved design is `_docs/specs/slack-invite-approval.md` (issue #521).
 
 Entry: `/community/slack/`; review: `/studio/slack/applications/`; report:
-`/studio/slack/joins/`; explicit website moderation: `/studio/slack/members/ban/`;
-protected upstream invite: `/studio/slack/destination/`.
+`/studio/slack/joins/`; branch preview and website suspension:
+`/studio/slack/members/ban/`; protected upstream invite: `/studio/slack/destination/`.
 The public `/slack` page links to the application. No existing signup mail,
 join.datatalks.club route, or Slack workspace setting is changed.
 
@@ -46,12 +46,30 @@ no Studio value exists; an undecryptable value (for example after a
 `SECRET_KEY` change) fails closed until it is set again. Rotating here does not
 deactivate the previous Slack link; do that in Slack.
 
-Run `uv run --frozen python manage.py monitor_slack_joins` in the deployed
-application environment on a serialized periodic schedule. It fetches every page
+## Roster baseline (#670)
+
+`uv run --frozen python manage.py slack_roster_baseline --dry-run|--import` reads
+the complete roster with the same read-only token (`users.list`, `auth.test`; no
+new scopes). Every human account is kept with its state, active or deactivated;
+bots, apps, Slackbot, invited-but-not-joined accounts, strangers and other-workspace
+rows are only counted. `--dry-run` writes nothing. `--import` writes one
+`RosterSnapshot` run record (capture time, complete flag, aggregate counts) and
+upserts one `RosterMember` per (workspace, Slack member ID) in the database only.
+A failed or partial fetch is recorded as incomplete and never becomes the
+baseline. Re-runs are idempotent and print a readback of the stored counts. The
+first complete import is the baseline: active humans are baseline-validated,
+deactivated accounts keep their suspended state, and existing website bans are
+never cleared. A DTC account is bound only through a unique verified email;
+ambiguous identities stay unmatched. Output is aggregate counts, the capture time
+and the readback only.
+
+This import is also the join monitor's only baseline: it records active humans as
+historical joins and sets the monitor baseline. Run
+`uv run --frozen python manage.py monitor_slack_joins` afterwards on a serialized
+periodic schedule; it refuses to run without the baseline. It fetches every page
 before any database mutation. A failed or incomplete fetch preserves the last
-successful state. Output is aggregate counts only. The first complete fetch is
-a historical baseline, never a mass bypass alert. Subsequent unseen members appear
-in the authorized report. No emails, tokens, raw provider responses or snapshots
+successful state. Output is aggregate counts only. Unseen members, including a
+reactivated baseline suspension, appear in the authorized report. No emails, tokens, raw provider responses or snapshots
 are logged or written to files. Existing members are bound only to a unique
 verified website email. Missing/ambiguous identity never grants sponsor authority.
 
@@ -63,9 +81,28 @@ documented guest inviter evidence is retained separately from website sponsors.
 Review the report's last-success time: an old timestamp means a coverage gap.
 A first snapshot and polling cannot recover join-and-leave activity between polls.
 
-The monitor has no Slack write method. Ban is an explicit website operation,
-including accountable ancestors and all descendants, and does not deactivate
-Slack accounts. HTTP redirects expose the Slack destination to the redeeming
+The monitor has no Slack write method.
+
+## Invitation graph and branch suspension
+
+`InvitationEdge` records voucher Membership -> invitee Membership when a vouched
+applicant's membership is confirmed (source `vouch`), or from Slack's documented
+guest inviter during an import (`historical_evidence`). Baseline members and
+approvals without a voucher get no inferred edge. Edges are never reparented or
+deleted on suspension. Suspended (website-banned) members and members whose Slack
+account is recorded as deactivated cannot vouch.
+
+A suspension starts from a confirmed incident. Its branch is the incident's direct
+voucher when an edge is known (otherwise the incident) plus every downstream
+invitee at any depth, deduplicated. It never walks above the direct voucher or into
+unrelated branches; a member without an edge pulls in nobody. Pending vouched
+requests of branch members are revoked with it. Preview returns a scope token; the
+confirmation must repeat the count and token (409 `scope_conflict` if the branch
+changed). Moderator uses the bearer API (explicit `slack_access.ban_members`):
+`GET /api/v1/admin/slack/branches/<slack_user_id>/`,
+`POST .../branches/<slack_user_id>/suspend`, and
+`POST /api/v1/admin/slack/members/<slack_user_id>/slack-status` to record each
+confirmed Slack outcome. Website suspension does not deactivate Slack accounts. HTTP redirects expose the Slack destination to the redeeming
 browser; consuming the website link cannot revoke a copied shared Slack URL.
 Additional provider access and owner decisions are required for stronger guarantees.
 

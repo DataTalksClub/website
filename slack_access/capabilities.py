@@ -9,6 +9,7 @@ from core.capabilities import (
     staff_or_active_principal,
 )
 
+from . import branch_management
 from . import management_services as services
 
 
@@ -78,6 +79,7 @@ def _capability(
             "vouch_key",
             "scope_token",
             "invite_url",
+            "dtc_display_name",
         ),
         test_factory=_factory,
         function_policy=staff_or_active_principal,
@@ -104,25 +106,37 @@ APPLICATION_REVIEW = _capability(
     request_schema="SlackReviewRequest",
     fields=("action", "expected_state"),
 )
-BAN_PREVIEW = _capability(
-    "slack.members.preview",
-    "Preview the accountable membership ban cascade",
-    services.ban_preview,
+BRANCH_PREVIEW = _capability(
+    "slack.branches.preview",
+    "Preview the invitation branch of a confirmed Slack incident",
+    branch_management.branch_preview,
     "studio:slack-moderation",
-    "members/{member_id}/ban",
-    "SlackBanPreview",
+    "branches/{slack_user_id}/",
+    "SlackBranchPreview",
     ban=True,
 )
-MEMBER_BAN = _capability(
-    "slack.members.ban",
-    "Confirm a reviewed website accountability ban cascade",
-    services.ban_member,
+BRANCH_SUSPEND = _capability(
+    "slack.branches.suspend",
+    "Confirm website suspension of exactly the previewed invitation branch",
+    branch_management.branch_suspend,
     "studio:slack-moderation-action",
-    "members/{member_id}/ban",
-    "SlackBanResult",
+    "branches/{slack_user_id}/suspend",
+    "SlackBranchSuspendResult",
     command=True,
-    request_schema="SlackBanRequest",
-    fields=("confirmed", "expected_count", "scope_token"),
+    request_schema="SlackBranchSuspendRequest",
+    fields=("confirmed", "expected_count", "scope_token", "moderator_ref"),
+    ban=True,
+)
+SLACK_STATUS = _capability(
+    "slack.members.slack_status",
+    "Record the confirmed Slack account outcome for one member",
+    branch_management.record_slack_status,
+    "studio:slack-member-status",
+    "members/{slack_user_id}/slack-status",
+    "SlackStatusResult",
+    command=True,
+    request_schema="SlackStatusRequest",
+    fields=("slack_state", "moderator_ref"),
     ban=True,
 )
 JOIN_REPORT = _capability(
@@ -157,8 +171,9 @@ DESTINATION_ROTATE = _capability(
 SLACK_CAPABILITIES = (
     APPLICATION_LIST,
     APPLICATION_REVIEW,
-    BAN_PREVIEW,
-    MEMBER_BAN,
+    BRANCH_PREVIEW,
+    BRANCH_SUSPEND,
+    SLACK_STATUS,
     JOIN_REPORT,
     DESTINATION_STATUS,
     DESTINATION_ROTATE,

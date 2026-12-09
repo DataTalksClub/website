@@ -26,6 +26,11 @@ urlpatterns = [
     path(
         "slack/members/ban/confirm/", slack_views.moderation_action, name="slack-moderation-action"
     ),
+    path(
+        "slack/members/slack-status/",
+        slack_views.member_status,
+        name="slack-member-status",
+    ),
     path("slack/joins/", slack_views.report, name="slack-report"),
     path("slack/destination/", slack_views.destination, name="slack-destination"),
     path(

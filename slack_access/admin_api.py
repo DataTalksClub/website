@@ -65,16 +65,25 @@ def application_review(request, application_id):
     )
 
 
-@admin_capability("slack.members.preview")
-def member_preview(request, member_id):
+@admin_capability("slack.branches.preview")
+def branch_preview(request, slack_user_id):
     if request.GET:
         raise APIError(400, "invalid_fields", "The preview accepts only the route identifier.")
-    return _invoke(request, "slack.members.preview", {"member_id": str(member_id)})
+    return _invoke(request, "slack.branches.preview", {"slack_user_id": slack_user_id})
 
 
-@admin_capability("slack.members.ban")
-def member_ban(request, member_id):
-    return _invoke(request, "slack.members.ban", _body(request, "member_id", member_id))
+@admin_capability("slack.branches.suspend")
+def branch_suspend(request, slack_user_id):
+    return _invoke(
+        request, "slack.branches.suspend", _body(request, "slack_user_id", slack_user_id)
+    )
+
+
+@admin_capability("slack.members.slack_status")
+def slack_status(request, slack_user_id):
+    return _invoke(
+        request, "slack.members.slack_status", _body(request, "slack_user_id", slack_user_id)
+    )
 
 
 @admin_capability("slack.joins.report")

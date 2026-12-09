@@ -27,8 +27,16 @@ def _invoke(request, key, payload):
         allowed = {"csrfmiddlewaretoken", "idempotency_key"}
         if key == "slack.applications.review":
             allowed |= {"application_id", "action", "expected_state"}
-        elif key == "slack.members.ban":
-            allowed |= {"member_id", "confirmed", "expected_count", "scope_token"}
+        elif key == "slack.branches.suspend":
+            allowed |= {
+                "slack_user_id",
+                "confirmed",
+                "expected_count",
+                "scope_token",
+                "moderator_ref",
+            }
+        elif key == "slack.members.slack_status":
+            allowed |= {"slack_user_id", "slack_state", "moderator_ref"}
         elif key == "slack.destination.rotate":
             allowed |= {"invite_url"}
         if set(request.POST) - allowed:
@@ -122,57 +130,80 @@ def review_action(request):
     return redirect("studio:slack-review")
 
 
+_ACTION_ERRORS = (
+    SlackManagementError,
+    IdempotencyConflict,
+    IdempotencyInProgress,
+    ValueError,
+    PermissionDenied,
+)
+
+
 @private
-@capability_required("slack.members.preview")
+@capability_required("slack.branches.preview")
 @require_http_methods(["GET", "HEAD"])
 def moderation(request):
     preview = None
-    if request.GET.get("member_id"):
+    if request.GET.get("slack_user_id"):
         try:
             preview = _invoke(
                 request,
-                "slack.members.preview",
-                {
-                    "member_id": request.GET.get("member_id"),
-                },
+                "slack.branches.preview",
+                {"slack_user_id": request.GET.get("slack_user_id")},
             )
         except SlackManagementError as error:
             return _error(error, request)
     return render(
         request,
         "slack_access/moderation.html",
-        {
-            "preview": preview,
-            "idempotency_key": uuid.uuid4(),
-        },
+        {"preview": preview, "idempotency_key": uuid.uuid4()},
     )
 
 
 @private
-@capability_required("slack.members.ban")
+@capability_required("slack.branches.suspend")
 @business_rate
 @require_http_methods(["POST"])
 def moderation_action(request):
     try:
         result = _invoke(
             request,
-            "slack.members.ban",
+            "slack.branches.suspend",
             {
-                "member_id": request.POST.get("member_id"),
+                "slack_user_id": request.POST.get("slack_user_id"),
                 "confirmed": request.POST.get("confirmed") == "true",
                 "expected_count": _integer(request.POST.get("expected_count")),
                 "scope_token": request.POST.get("scope_token"),
+                "moderator_ref": request.POST.get("moderator_ref", ""),
             },
         )
-    except (
-        SlackManagementError,
-        IdempotencyConflict,
-        IdempotencyInProgress,
-        ValueError,
-        PermissionDenied,
-    ) as error:
+    except _ACTION_ERRORS as error:
         return _error(error, request)
-    return render(request, "slack_access/moderation.html", {"count": result["affected_count"]})
+    return render(
+        request,
+        "slack_access/moderation.html",
+        {"suspended": result, "idempotency_key": uuid.uuid4()},
+    )
+
+
+@private
+@capability_required("slack.members.slack_status")
+@business_rate
+@require_http_methods(["POST"])
+def member_status(request):
+    try:
+        result = _invoke(
+            request,
+            "slack.members.slack_status",
+            {
+                "slack_user_id": request.POST.get("slack_user_id"),
+                "slack_state": request.POST.get("slack_state"),
+                "moderator_ref": request.POST.get("moderator_ref", ""),
+            },
+        )
+    except _ACTION_ERRORS as error:
+        return _error(error, request)
+    return render(request, "slack_access/moderation.html", {"status": result})
 
 
 @private

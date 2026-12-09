@@ -48,7 +48,9 @@ approval-request emails to Alexey by default.
 
 Persist the inviter-to-invitee chain. Banning a member revokes their website Slack
 access and every descendant's access, transitively, and prevents further inviting
-or vouching. Apply the mutation atomically and safely on repeated requests. Retain
+or vouching. Since #670 the scope is the incident's branch: the direct voucher when
+known (otherwise the incident member) and all downstream invitees, never further up
+and never unrelated branches (`slack_access/graph.py`). Apply the mutation atomically and safely on repeated requests. Retain
 the chain for review; do not erase its evidence by reparenting an approved member.
 This explicit website moderation action is separate from read-only Slack join
 monitoring. Actual Slack account deactivation must be reported separately from

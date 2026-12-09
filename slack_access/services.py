@@ -22,6 +22,7 @@ from accounts.studio_authorization import has_explicit_permission
 from management_auth.models import APIPrincipal
 from management_auth.services import principal_has_permission
 
+from . import graph
 from .models import (
     Application,
     Decision,
@@ -29,6 +30,7 @@ from .models import (
     JoinObservation,
     Membership,
     MonitorState,
+    RosterMember,
 )
 
 
@@ -127,9 +129,20 @@ def _actor_user(actor):
     return actor.user if isinstance(actor, APIPrincipal) else actor
 
 
+def _suspended_in_slack(member_id):
+    return RosterMember.objects.filter(
+        membership_id=member_id, slack_state=RosterMember.SlackState.DEACTIVATED
+    ).exists()
+
+
 def active_member(user):
     _verified_unbanned(user)
-    member = Membership.objects.filter(user=user, banned_at__isnull=True, present=True).first()
+    # One query: a member whose Slack account is recorded as deactivated cannot vouch.
+    member = (
+        Membership.objects.filter(user=user, banned_at__isnull=True, present=True)
+        .exclude(roster_account__slack_state=RosterMember.SlackState.DEACTIVATED)
+        .first()
+    )
     if member is None:
         raise PermissionDenied("Verified Slack membership is required.")
     return member
@@ -140,7 +153,9 @@ def _approve(application, actor):
     if application.state != Application.State.PENDING:
         raise PermissionDenied("This application is no longer pending.")
     if application.sponsor_id and (
-        application.sponsor.banned_at or not application.sponsor.present
+        application.sponsor.banned_at
+        or not application.sponsor.present
+        or _suspended_in_slack(application.sponsor_id)
     ):
         raise PermissionDenied("Sponsor access has been revoked.")
     application.state = Application.State.APPROVED
@@ -170,7 +185,12 @@ def apply(user, *, who, work, what, sponsor=None):
         raise ValueError("Questionnaire answer too long.")
     if sponsor is not None:
         sponsor = Membership.objects.select_for_update().get(pk=sponsor.pk)
-        if sponsor.banned_at or not sponsor.present or sponsor.user_id == user.pk:
+        if (
+            sponsor.banned_at
+            or not sponsor.present
+            or sponsor.user_id == user.pk
+            or _suspended_in_slack(sponsor.pk)
+        ):
             raise PermissionDenied("Invalid sponsor.")
     # Every Application is created here, under the graph lock, so a plain
     # read-then-insert cannot race and needs no savepoint pair.
@@ -433,40 +453,13 @@ def rotate_destination(actor, value):
 
 
 def ban_scope(member_id):
-    root = Membership.objects.get(pk=member_id)
-    affected = {root.pk}
-    frontier = affected
-    while frontier:
-        # The application edge already records responsibility before a later roster poll
-        # binds the invitee's Membership. Traverse both durable edges in both directions.
-        parents = set(
-            Membership.objects.filter(pk__in=frontier)
-            .exclude(sponsor_id=None)
-            .values_list("sponsor_id", flat=True)
-        )
-        users = Membership.objects.filter(pk__in=frontier).values_list("user_id", flat=True)
-        parents.update(
-            Application.objects.filter(user_id__in=users)
-            .exclude(sponsor_id=None)
-            .values_list("sponsor_id", flat=True)
-        )
-        children = set(
-            Membership.objects.filter(sponsor_id__in=frontier).values_list("pk", flat=True)
-        )
-        application_users = Application.objects.filter(sponsor_id__in=frontier).values_list(
-            "user_id", flat=True
-        )
-        children.update(
-            Membership.objects.filter(user_id__in=application_users).values_list("pk", flat=True)
-        )
-        frontier = (parents | children) - affected
-        affected.update(frontier)
-    return affected
+    """The incident's branch: direct voucher (or the incident) and every descendant."""
+    return graph.branch(Membership.objects.get(pk=member_id)).membership_ids
 
 
 @transaction.atomic
 def ban(user, member_id):
-    """Explicit site moderation: ban accountable ancestors and all their descendants.
+    """Explicit site moderation of one incident's branch (see ``graph.branch``).
 
     This does not call Slack. Monitoring never invokes this service.
     """
@@ -475,11 +468,7 @@ def ban(user, member_id):
     affected = ban_scope(member_id)
     now = timezone.now()
     Membership.objects.filter(pk__in=affected, banned_at__isnull=True).update(banned_at=now)
-    users = Membership.objects.filter(pk__in=affected).values_list("user_id", flat=True)
-    applications = Application.objects.filter(user_id__in=users) | Application.objects.filter(
-        sponsor_id__in=affected
-    )
-    for application in applications.distinct():
+    for application in graph.branch_applications(affected).distinct():
         application.state = Application.State.BANNED
         application.redirect_digest = ""
         application.save(update_fields=["state", "redirect_digest"])
@@ -537,6 +526,7 @@ def observe_join(slack_user_id, email="", inviter_slack_id="", joined_at=None, h
         ):
             member.sponsor = application.sponsor
         member.save()
+        graph.record_confirmed_vouch(member, application)
     if application:
         application.joined_at = application.joined_at or joined_at or timezone.now()
         application.redirect_digest = ""

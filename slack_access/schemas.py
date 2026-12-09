@@ -31,10 +31,21 @@ def slack_schemas():
         # "course" remains only on historical rows approved before #670.
         "approval_source": {"type": "string", "enum": ["", "course", "staff"]},
     }
-    preview = {
-        "member_id": uuid_identifier,
+    slack_id = {"type": "string", "pattern": "^[UW][A-Z0-9]{5,31}$"}
+    token = {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+    moderator_ref = {"type": "string", "pattern": "^[A-Za-z0-9._:/#-]{1,128}$"}
+    slack_state = {"type": "string", "enum": ["active", "deactivated"]}
+    branch = {
+        "workspace_id": {"type": "string", "maxLength": 32},
+        "incident_slack_user_id": slack_id,
+        "root_slack_user_id": slack_id,
+        "root_relation": {"type": "string", "enum": ["direct_voucher", "incident"]},
         "affected_count": {"type": "integer", "minimum": 1},
-        "scope_token": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "members": {
+            "type": "array",
+            "minItems": 1,
+            "items": _reference("SlackBranchMember"),
+        },
     }
     destination = {
         "source": {"type": "string", "enum": ["studio", "environment", "missing", "unreadable"]},
@@ -86,18 +97,42 @@ def slack_schemas():
                 "replayed": {"type": "boolean"},
             }
         ),
-        "SlackBanPreview": _object(preview),
-        "SlackBanRequest": _object(
+        "SlackBranchMember": _object(
+            {
+                "slack_user_id": slack_id,
+                "depth": {"type": "integer", "minimum": 0},
+                "invited_by": {**slack_id, "type": ["string", "null"]},
+                "edge_source": {
+                    "type": ["string", "null"],
+                    "enum": ["vouch", "historical_evidence", None],
+                },
+                "dtc_display_name": {"type": ["string", "null"], "maxLength": 300},
+                "slack_state": slack_state,
+                "website_banned": {"type": "boolean"},
+            }
+        ),
+        "SlackBranchPreview": _object({**branch, "scope_token": token}),
+        "SlackBranchSuspendRequest": _object(
             {
                 "confirmed": {"type": "boolean", "const": True},
                 "expected_count": {"type": "integer", "minimum": 1, "maximum": 200000},
-                "scope_token": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
-            }
+                "scope_token": token,
+                "moderator_ref": moderator_ref,
+            },
+            required=["confirmed", "expected_count", "scope_token"],
         ),
-        "SlackBanResult": _object(
+        "SlackBranchSuspendResult": _object({**branch, "replayed": {"type": "boolean"}}),
+        "SlackStatusRequest": _object(
+            {"slack_state": slack_state, "moderator_ref": moderator_ref},
+            required=["slack_state"],
+        ),
+        "SlackStatusResult": _object(
             {
-                "member_id": uuid_identifier,
-                "affected_count": {"type": "integer", "minimum": 1},
+                "workspace_id": {"type": "string", "maxLength": 32},
+                "slack_user_id": slack_id,
+                "slack_state": slack_state,
+                "recorded_at": {"type": "string", "format": "date-time"},
+                "changed": {"type": "boolean"},
                 "replayed": {"type": "boolean"},
             }
         ),
@@ -150,14 +185,14 @@ def slack_parameters(key, parameters):
                 "schema": {"type": "string", "format": "uuid"},
             },
         ]
-    if key in {"slack.members.preview", "slack.members.ban"}:
+    if key in {"slack.branches.preview", "slack.branches.suspend", "slack.members.slack_status"}:
         return [
             *parameters,
             {
-                "name": "member_id",
+                "name": "slack_user_id",
                 "in": "path",
                 "required": True,
-                "schema": {"type": "string", "format": "uuid"},
+                "schema": {"type": "string", "pattern": "^[UW][A-Z0-9]{5,31}$"},
             },
         ]
     if key not in {"slack.applications.list", "slack.joins.report"}:

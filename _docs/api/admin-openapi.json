@@ -2805,30 +2805,114 @@
         ],
         "type": "object"
       },
-      "SlackBanPreview": {
+      "SlackBranchMember": {
+        "additionalProperties": false,
+        "properties": {
+          "depth": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "dtc_display_name": {
+            "maxLength": 300,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "edge_source": {
+            "enum": [
+              "vouch",
+              "historical_evidence",
+              null
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "invited_by": {
+            "pattern": "^[UW][A-Z0-9]{5,31}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "slack_state": {
+            "enum": [
+              "active",
+              "deactivated"
+            ],
+            "type": "string"
+          },
+          "slack_user_id": {
+            "pattern": "^[UW][A-Z0-9]{5,31}$",
+            "type": "string"
+          },
+          "website_banned": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "slack_user_id",
+          "depth",
+          "invited_by",
+          "edge_source",
+          "dtc_display_name",
+          "slack_state",
+          "website_banned"
+        ],
+        "type": "object"
+      },
+      "SlackBranchPreview": {
         "additionalProperties": false,
         "properties": {
           "affected_count": {
             "minimum": 1,
             "type": "integer"
           },
-          "member_id": {
-            "format": "uuid",
+          "incident_slack_user_id": {
+            "pattern": "^[UW][A-Z0-9]{5,31}$",
+            "type": "string"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/SlackBranchMember"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "root_relation": {
+            "enum": [
+              "direct_voucher",
+              "incident"
+            ],
+            "type": "string"
+          },
+          "root_slack_user_id": {
+            "pattern": "^[UW][A-Z0-9]{5,31}$",
             "type": "string"
           },
           "scope_token": {
             "pattern": "^[0-9a-f]{64}$",
             "type": "string"
+          },
+          "workspace_id": {
+            "maxLength": 32,
+            "type": "string"
           }
         },
         "required": [
-          "member_id",
+          "workspace_id",
+          "incident_slack_user_id",
+          "root_slack_user_id",
+          "root_relation",
           "affected_count",
+          "members",
           "scope_token"
         ],
         "type": "object"
       },
-      "SlackBanRequest": {
+      "SlackBranchSuspendRequest": {
         "additionalProperties": false,
         "properties": {
           "confirmed": {
@@ -2839,6 +2923,10 @@
             "maximum": 200000,
             "minimum": 1,
             "type": "integer"
+          },
+          "moderator_ref": {
+            "pattern": "^[A-Za-z0-9._:/#-]{1,128}$",
+            "type": "string"
           },
           "scope_token": {
             "pattern": "^[0-9a-f]{64}$",
@@ -2852,24 +2940,50 @@
         ],
         "type": "object"
       },
-      "SlackBanResult": {
+      "SlackBranchSuspendResult": {
         "additionalProperties": false,
         "properties": {
           "affected_count": {
             "minimum": 1,
             "type": "integer"
           },
-          "member_id": {
-            "format": "uuid",
+          "incident_slack_user_id": {
+            "pattern": "^[UW][A-Z0-9]{5,31}$",
             "type": "string"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/SlackBranchMember"
+            },
+            "minItems": 1,
+            "type": "array"
           },
           "replayed": {
             "type": "boolean"
+          },
+          "root_relation": {
+            "enum": [
+              "direct_voucher",
+              "incident"
+            ],
+            "type": "string"
+          },
+          "root_slack_user_id": {
+            "pattern": "^[UW][A-Z0-9]{5,31}$",
+            "type": "string"
+          },
+          "workspace_id": {
+            "maxLength": 32,
+            "type": "string"
           }
         },
         "required": [
-          "member_id",
+          "workspace_id",
+          "incident_slack_user_id",
+          "root_slack_user_id",
+          "root_relation",
           "affected_count",
+          "members",
           "replayed"
         ],
         "type": "object"
@@ -3104,6 +3218,65 @@
         },
         "required": [
           "application",
+          "replayed"
+        ],
+        "type": "object"
+      },
+      "SlackStatusRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "moderator_ref": {
+            "pattern": "^[A-Za-z0-9._:/#-]{1,128}$",
+            "type": "string"
+          },
+          "slack_state": {
+            "enum": [
+              "active",
+              "deactivated"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "slack_state"
+        ],
+        "type": "object"
+      },
+      "SlackStatusResult": {
+        "additionalProperties": false,
+        "properties": {
+          "changed": {
+            "type": "boolean"
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "replayed": {
+            "type": "boolean"
+          },
+          "slack_state": {
+            "enum": [
+              "active",
+              "deactivated"
+            ],
+            "type": "string"
+          },
+          "slack_user_id": {
+            "pattern": "^[UW][A-Z0-9]{5,31}$",
+            "type": "string"
+          },
+          "workspace_id": {
+            "maxLength": 32,
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspace_id",
+          "slack_user_id",
+          "slack_state",
+          "recorded_at",
+          "changed",
           "replayed"
         ],
         "type": "object"
@@ -13341,6 +13514,332 @@
         "x-rate-cost": 5
       }
     },
+    "/slack/branches/{slack_user_id}/": {
+      "get": {
+        "operationId": "slack.branches.preview",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slack_user_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[UW][A-Z0-9]{5,31}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SlackBranchPreview"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": [
+              "slack.branches.preview"
+            ]
+          }
+        ],
+        "summary": "Preview the invitation branch of a confirmed Slack incident",
+        "x-audit-action": "slack.branches.preview",
+        "x-capability-key": "slack.branches.preview",
+        "x-concurrency": "none",
+        "x-django-permission": "slack_access.ban_members",
+        "x-idempotency": "none",
+        "x-rate-class": "read",
+        "x-rate-cost": 1
+      }
+    },
+    "/slack/branches/{slack_user_id}/suspend": {
+      "post": {
+        "operationId": "slack.branches.suspend",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "slack_user_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[UW][A-Z0-9]{5,31}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SlackBranchSuspendRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SlackBranchSuspendResult"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": [
+              "slack.branches.suspend"
+            ]
+          }
+        ],
+        "summary": "Confirm website suspension of exactly the previewed invitation branch",
+        "x-audit-action": "slack.branches.suspend",
+        "x-capability-key": "slack.branches.suspend",
+        "x-concurrency": "none",
+        "x-django-permission": "slack_access.ban_members",
+        "x-idempotency": "required",
+        "x-rate-class": "write",
+        "x-rate-cost": 5
+      }
+    },
     "/slack/destination": {
       "get": {
         "operationId": "slack.destination.status",
@@ -13813,160 +14312,9 @@
         "x-rate-cost": 1
       }
     },
-    "/slack/members/{member_id}/ban": {
-      "get": {
-        "operationId": "slack.members.preview",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "member_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SlackBanPreview"
-                }
-              }
-            },
-            "description": "Success"
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/APIError"
-                }
-              }
-            },
-            "description": "Safe management API error"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/APIError"
-                }
-              }
-            },
-            "description": "Safe management API error"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/APIError"
-                }
-              }
-            },
-            "description": "Safe management API error"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/APIError"
-                }
-              }
-            },
-            "description": "Safe management API error"
-          },
-          "405": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/APIError"
-                }
-              }
-            },
-            "description": "Safe management API error"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/APIError"
-                }
-              }
-            },
-            "description": "Safe management API error"
-          },
-          "413": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/APIError"
-                }
-              }
-            },
-            "description": "Safe management API error"
-          },
-          "415": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/APIError"
-                }
-              }
-            },
-            "description": "Safe management API error"
-          },
-          "428": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/APIError"
-                }
-              }
-            },
-            "description": "Safe management API error"
-          },
-          "429": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/APIError"
-                }
-              }
-            },
-            "description": "Safe management API error"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/APIError"
-                }
-              }
-            },
-            "description": "Safe management API error"
-          }
-        },
-        "security": [
-          {
-            "BearerAuth": [
-              "slack.members.preview"
-            ]
-          }
-        ],
-        "summary": "Preview the accountable membership ban cascade",
-        "x-audit-action": "slack.members.preview",
-        "x-capability-key": "slack.members.preview",
-        "x-concurrency": "none",
-        "x-django-permission": "slack_access.ban_members",
-        "x-idempotency": "none",
-        "x-rate-class": "read",
-        "x-rate-cost": 1
-      },
+    "/slack/members/{slack_user_id}/slack-status": {
       "post": {
-        "operationId": "slack.members.ban",
+        "operationId": "slack.members.slack_status",
         "parameters": [
           {
             "in": "header",
@@ -13980,10 +14328,10 @@
           },
           {
             "in": "path",
-            "name": "member_id",
+            "name": "slack_user_id",
             "required": true,
             "schema": {
-              "format": "uuid",
+              "pattern": "^[UW][A-Z0-9]{5,31}$",
               "type": "string"
             }
           }
@@ -13992,7 +14340,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/SlackBanRequest"
+                "$ref": "#/components/schemas/SlackStatusRequest"
               }
             }
           },
@@ -14003,7 +14351,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SlackBanResult"
+                  "$ref": "#/components/schemas/SlackStatusResult"
                 }
               }
             },
@@ -14123,13 +14471,13 @@
         "security": [
           {
             "BearerAuth": [
-              "slack.members.ban"
+              "slack.members.slack_status"
             ]
           }
         ],
-        "summary": "Confirm a reviewed website accountability ban cascade",
-        "x-audit-action": "slack.members.ban",
-        "x-capability-key": "slack.members.ban",
+        "summary": "Record the confirmed Slack account outcome for one member",
+        "x-audit-action": "slack.members.slack_status",
+        "x-capability-key": "slack.members.slack_status",
         "x-concurrency": "none",
         "x-django-permission": "slack_access.ban_members",
         "x-idempotency": "required",

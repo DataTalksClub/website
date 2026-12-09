@@ -174,3 +174,100 @@ class ActionBucket(models.Model):
 
     def __str__(self):
         return "slack-action-counter"
+
+
+class RosterSnapshot(models.Model):
+    """One read of the complete Slack roster; only complete imports can be the baseline."""
+
+    workspace_id = models.CharField(max_length=32)
+    captured_at = models.DateTimeField()
+    complete = models.BooleanField(default=False)
+    is_baseline = models.BooleanField(default=False)
+    failure = models.CharField(max_length=32, blank=True)
+    # Aggregate counts only; never identities, emails or provider payloads.
+    counts = models.JSONField(default=dict)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["workspace_id"],
+                condition=models.Q(is_baseline=True),
+                name="slack_roster_one_baseline_per_workspace",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(is_baseline=False) | models.Q(complete=True),
+                name="slack_roster_baseline_is_complete",
+            ),
+        ]
+
+    def __str__(self):
+        return f"slack-roster-snapshot:{self.pk}"
+
+
+class RosterMember(models.Model):
+    """Protected per-account Slack state, keyed by workspace and Slack member ID."""
+
+    class SlackState(models.TextChoices):
+        ACTIVE = "active", "Active"
+        DEACTIVATED = "deactivated", "Deactivated"
+
+    workspace_id = models.CharField(max_length=32)
+    slack_user_id = models.CharField(max_length=32)
+    membership = models.OneToOneField(
+        Membership, on_delete=models.PROTECT, related_name="roster_account"
+    )
+    slack_state = models.CharField(max_length=16, choices=SlackState.choices)
+    # Active human at the cutover baseline: already validated, no approval needed.
+    baseline_validated = models.BooleanField(default=False)
+    baseline_snapshot = models.ForeignKey(
+        RosterSnapshot, null=True, blank=True, on_delete=models.PROTECT, related_name="+"
+    )
+    last_snapshot = models.ForeignKey(
+        RosterSnapshot, null=True, blank=True, on_delete=models.PROTECT, related_name="+"
+    )
+    state_source = models.CharField(
+        max_length=16, choices=[("roster", "Roster export"), ("moderator", "Moderator outcome")]
+    )
+    state_recorded_at = models.DateTimeField()
+    moderator_ref = models.CharField(max_length=128, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["workspace_id", "slack_user_id"], name="slack_roster_member_identity"
+            )
+        ]
+
+    def __str__(self):
+        return f"slack-roster-member:{self.pk}"
+
+
+class InvitationEdge(models.Model):
+    """Directed voucher -> invitee accountability; never deleted or reparented."""
+
+    class Source(models.TextChoices):
+        VOUCH = "vouch", "Member vouch"
+        HISTORICAL = "historical_evidence", "Historical evidence"
+
+    voucher = models.ForeignKey(
+        Membership, on_delete=models.PROTECT, related_name="invitation_edges"
+    )
+    invitee = models.OneToOneField(
+        Membership, on_delete=models.PROTECT, related_name="inviter_edge"
+    )
+    application = models.ForeignKey(
+        Application, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    source = models.CharField(max_length=24, choices=Source.choices)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=~models.Q(voucher=models.F("invitee")),
+                name="slack_invitation_edge_not_self",
+            )
+        ]
+
+    def __str__(self):
+        return f"slack-invitation-edge:{self.pk}"

@@ -12,11 +12,23 @@ from django.urls import reverse
 from django.utils import timezone
 
 from core.safe_logging import SafeJsonFormatter
-from slack_access import services
+from slack_access import roster, services
 from slack_access.forms import VOUCH_WARNING
-from slack_access.models import Application, Decision, JoinObservation, Membership
+from slack_access.models import (
+    Application,
+    Decision,
+    InvitationEdge,
+    JoinObservation,
+    Membership,
+)
 from slack_access.monitoring import poll_joins
-from slack_access.slack_api import SlackMember, SlackReadError
+from slack_access.slack_api import (
+    ACTIVE,
+    RosterAccount,
+    RosterExport,
+    SlackMember,
+    SlackReadError,
+)
 
 
 @override_settings(SLACK_INVITE_URL="https://join.slack.com/t/synthetic/shared_invite/test")
@@ -130,16 +142,18 @@ class FlowTests(TestCase):
         with self.assertRaises(PermissionDenied):
             services.redeem(self.applicant, token)
 
-    def test_cascade_ban_includes_voucher_and_siblings_and_pending(self):
+    def test_branch_ban_includes_voucher_siblings_descendants_and_pending(self):
         self.approved()
         token = self.invite_token()
         services.observe_join("U000002", self.applicant.email, joined_at=timezone.now())
         child = Membership.objects.get(user=self.applicant)
+        # Joining as a vouched applicant recorded the voucher -> invitee edge.
+        self.assertEqual(InvitationEdge.objects.get(invitee=child).voucher, self.member)
         sibling = self.person("sibling")
-        sibling_member = Membership.objects.create(
-            user=sibling, slack_user_id="U000003", sponsor=self.member
-        )
-        grandchild = Membership.objects.create(slack_user_id="U000004", sponsor=child)
+        sibling_member = Membership.objects.create(user=sibling, slack_user_id="U000003")
+        InvitationEdge.objects.create(voucher=self.member, invitee=sibling_member, source="vouch")
+        grandchild = Membership.objects.create(slack_user_id="U000004")
+        InvitationEdge.objects.create(voucher=child, invitee=grandchild, source="vouch")
         pending = self.apply(self.person("pending"))
         self.assertEqual(services.ban(self.staff, child.pk), 4)
         for member in (self.member, child, sibling_member, grandchild):
@@ -158,9 +172,14 @@ class FlowTests(TestCase):
     def test_monitor_classification_and_no_moderation_side_effects(self):
         self.approved()
         before = self.member.banned_at
-        with patch("slack_access.monitoring.SlackReadClient") as cls:
+        roster.import_roster(
+            RosterExport(
+                "TSYNTH1", [RosterAccount(SlackMember("U000001", self.sponsor.email), ACTIVE)], {}
+            )
+        )
+        self.assertEqual(JoinObservation.objects.get().classification, "historical")
+        with patch("slack_access.roster.SlackReadClient") as cls:
             cls.return_value.members.return_value = [SlackMember("U000001", self.sponsor.email)]
-            self.assertEqual(poll_joins()["historical"], 1)
             cls.return_value.members.return_value += [
                 SlackMember("U000002", self.applicant.email),
                 SlackMember("U000003", "dev+outside@dtcdev.click"),
@@ -183,7 +202,8 @@ class FlowTests(TestCase):
         self.assertEqual(observation.classification, "outside_flow")
 
     def test_monitor_failure_does_not_advance_baseline(self):
-        with patch("slack_access.monitoring.SlackReadClient") as cls:
+        roster.import_roster(RosterExport("TSYNTH1", [], {}))
+        with patch("slack_access.roster.SlackReadClient") as cls:
             cls.return_value.members.side_effect = SlackReadError("ratelimited")
             with self.assertRaises(SlackReadError):
                 poll_joins()
@@ -259,19 +279,22 @@ class FlowTests(TestCase):
         self.assertIsNone(Membership.objects.get(slack_user_id="U000006").user_id)
         self.assertEqual(services.redeem(self.applicant, token), services.destination())
 
-    def test_ban_follows_existing_member_application_edge_before_poll(self):
+    def test_pending_vouch_never_pulls_an_existing_member_without_an_edge_into_a_ban(self):
         existing = self.person("existing-member")
         existing_member = Membership.objects.create(user=existing, slack_user_id="U000007")
         self.apply(existing)
         pending_user = self.person("existing-child")
         pending = services.apply(pending_user, sponsor=existing_member, **self.answers)
-        self.assertEqual(services.ban(self.staff, self.member.pk), 2)
+        unconfirmed = self.apply(self.person("unconfirmed"))
+        self.assertEqual(services.ban(self.staff, self.member.pk), 1)
         existing_member.refresh_from_db()
         pending.refresh_from_db()
-        self.assertIsNotNone(existing_member.banned_at)
-        self.assertEqual(pending.state, "banned")
-        with self.assertRaises(PermissionDenied):
-            services.active_member(existing)
+        unconfirmed.refresh_from_db()
+        self.assertIsNone(existing_member.banned_at)
+        self.assertEqual(pending.state, "pending")
+        # The voucher's not-yet-confirmed applicant is downstream and is revoked.
+        self.assertEqual(unconfirmed.state, "banned")
+        self.assertEqual(services.active_member(existing), existing_member)
 
     @patch("slack_access.rate_limits.LIMIT", 2)
     def test_business_rate_limit_and_harmless_vouch_replay(self):

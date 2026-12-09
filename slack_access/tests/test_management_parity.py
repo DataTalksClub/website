@@ -20,10 +20,11 @@ from management_api.parity import parity_errors
 from management_auth.models import APICredential, APIPrincipal
 from management_auth.tokens import encode_secret, generate_token
 from management_registry import CAPABILITY_REGISTRY
-from slack_access import management_services
+from slack_access import branch_management, management_services
 from slack_access.models import (
     Application,
     Decision,
+    InvitationEdge,
     InviteDestination,
     JoinObservation,
     Membership,
@@ -77,8 +78,9 @@ class ManagementParityTests(TestCase):
             scopes=[
                 "slack.applications.list",
                 "slack.applications.review",
-                "slack.members.preview",
-                "slack.members.ban",
+                "slack.branches.preview",
+                "slack.branches.suspend",
+                "slack.members.slack_status",
                 "slack.joins.report",
                 "slack.destination.status",
                 "slack.destination.rotate",
@@ -124,8 +126,9 @@ class ManagementParityTests(TestCase):
         services = {
             "slack.applications.list": management_services.list_applications,
             "slack.applications.review": management_services.review_application,
-            "slack.members.preview": management_services.ban_preview,
-            "slack.members.ban": management_services.ban_member,
+            "slack.branches.preview": branch_management.branch_preview,
+            "slack.branches.suspend": branch_management.branch_suspend,
+            "slack.members.slack_status": branch_management.record_slack_status,
             "slack.joins.report": management_services.join_report,
             "slack.destination.status": management_services.destination_status,
             "slack.destination.rotate": management_services.rotate_destination,
@@ -239,84 +242,31 @@ class ManagementParityTests(TestCase):
         self.assertNotIn("join.slack.com", report.content.decode())
         self.assertContains(self.studio.get(reverse("studio:slack-report")), "UOUTPAR1")
 
-    def test_ban_preview_confirmation_scope_and_replay_preserve_api_html_parity(self):
-        member = Membership.objects.create(slack_user_id="UBANCH01", sponsor=self.sponsor)
-        path = f"/api/v1/admin/slack/members/{member.public_id}/ban"
-        preview = self.api("get", path)
-        self.assertEqual(preview.status_code, 200)
-        count = preview.json()["affected_count"]
-        self.assertEqual(count, 2)
-        payload = {
-            "confirmed": True,
-            "expected_count": count,
-            "scope_token": preview.json()["scope_token"],
-        }
-        self.assertEqual(self.api("post", path, {**payload, "confirmed": False}).status_code, 400)
-        self.assertEqual(
-            self.api("post", path, {**payload, "expected_count": count + 1}).status_code, 409
-        )
-        self.assertFalse(Membership.objects.filter(banned_at__isnull=False).exists())
-        banned = self.api("post", path, payload)
-        self.assertEqual(banned.status_code, 200, banned.content)
-        self.assertEqual(banned.json()["affected_count"], count)
-        self.assertTrue(self.api("post", path, payload).json()["replayed"])
-        self.assertEqual(Membership.objects.filter(banned_at__isnull=False).count(), count)
-
-        html_root = Membership.objects.create(slack_user_id="UBANHTML")
-        html_child = Membership.objects.create(slack_user_id="UBANHCH1", sponsor=html_root)
-        preview_html = self.studio.get(
-            reverse("studio:slack-moderation"), {"member_id": str(html_child.public_id)}
-        )
-        self.assertEqual(preview_html.status_code, 200)
-        self.assertContains(preview_html, 'name="scope_token"')
-        response = self.studio.post(
-            reverse("studio:slack-moderation-action"),
-            {
-                "member_id": str(html_child.public_id),
-                "confirmed": "true",
-                "expected_count": 2,
-                "scope_token": preview_html.context["preview"]["scope_token"],
-                "idempotency_key": "synthetic-html-ban",
-            },
-        )
-        self.assertEqual(response.status_code, 200, response.content)
-        html_root.refresh_from_db()
-        self.assertIsNotNone(html_root.banned_at)
-
-    def test_scope_fingerprint_rejects_same_count_reparenting_and_pending_application_changes(self):
-        member = Membership.objects.create(slack_user_id="USCOPE01", sponsor=self.sponsor)
-        replacement = Membership.objects.create(slack_user_id="USCOPE02")
-        path = f"/api/v1/admin/slack/members/{member.public_id}/ban"
+    def test_branch_scope_token_rejects_a_changed_branch_or_pending_request(self):
+        member = Membership.objects.create(slack_user_id="USCOPE01")
+        InvitationEdge.objects.create(voucher=self.sponsor, invitee=member, source="vouch")
+        path = "/api/v1/admin/slack/branches/USCOPE01/"
         preview = self.api("get", path).json()
         self.assertEqual(preview["affected_count"], 2)
-        member.sponsor = replacement
-        member.save(update_fields=["sponsor"])
         payload = {
             "confirmed": True,
             "expected_count": preview["affected_count"],
             "scope_token": preview["scope_token"],
         }
-        response = self.api("post", path, payload)
-        self.assertEqual(response.status_code, 409)
-        self.assertFalse(Membership.objects.filter(banned_at__isnull=False).exists())
-        preview = self.api("get", path).json()
         pending = self.application("pending-scope")
-        pending.sponsor = replacement
-        pending.save(update_fields=["sponsor"])
-        payload["scope_token"] = preview["scope_token"]
-        response = self.api("post", path, payload, key="pending-scope-added")
+        response = self.api("post", path + "suspend", payload, key="pending-scope-added")
         self.assertEqual(response.status_code, 409)
         self.assertFalse(Membership.objects.filter(banned_at__isnull=False).exists())
-        preview = self.api("get", path).json()
-        payload["scope_token"] = preview["scope_token"]
+        payload["scope_token"] = self.api("get", path).json()["scope_token"]
         pending.state = Application.State.REJECTED
         pending.save(update_fields=["state"])
         self.assertEqual(
-            self.api("post", path, payload, key="pending-state-changed").status_code, 409
+            self.api("post", path + "suspend", payload, key="pending-state-changed").status_code,
+            409,
         )
         self.assertEqual(
             self.api(
-                "post", path, {**payload, "scope_token": ""}, key="missing-scope-token"
+                "post", path + "suspend", {**payload, "scope_token": ""}, key="missing-scope-token"
             ).status_code,
             400,
         )
@@ -415,9 +365,6 @@ class ManagementParityTests(TestCase):
                 {"action": "approve", "expected_state": "pending"},
             ).status_code,
             404,
-        )
-        self.assertEqual(
-            self.api("get", f"/api/v1/admin/slack/members/{self.sponsor.pk}/ban").status_code, 404
         )
         unknown = self.api(
             "post",
