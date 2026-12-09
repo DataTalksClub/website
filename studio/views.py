@@ -104,6 +104,9 @@ _NAVIGATION_EXCLUDED_CAPABILITIES = frozenset(
         "courses.certificate_template.read",
         "courses.peer_reviews.read",
         "courses.instructors.read",
+        "courses.catalog.list",
+        "courses.catalog.read",
+        "courses.project.read",
     }
 )
 

@@ -93,6 +93,10 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/services/module_homework.py",
     "courses/views/module_homework.py",
     "courses/tests/test_module_homework.py",
+    # Course family catalogue fields and cohort project links through the dtc CLI.
+    "courses/catalog_capabilities.py",
+    "courses/services/course_catalog_admin.py",
+    "courses/tests/test_course_catalog_admin.py",
     "courses/registration_jobs.py",
     # Course signups join the cohort kickoff/series events (intake 19573163).
     "studio_courses/views/signup_events.py",

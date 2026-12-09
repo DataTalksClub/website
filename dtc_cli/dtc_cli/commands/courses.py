@@ -86,3 +86,135 @@ def instructors_set(course_slug: str, items: tuple[str, ...]) -> None:
     """Replace the instructor list of COURSE_SLUG with the given people, in order."""
     body = {"instructors": [_instructor(item) for item in items]}
     emit(get_client().put(f"{API}/courses/{course_slug}/instructors", json_body=body), "json")
+
+
+# -- Catalogue fields --------------------------------------------------------
+#
+# A course family's /courses card shows its one-line ``outcome`` under the title
+# and a facts line (level, length, format); the family page shows ``description``.
+# These are database-owned facts: change them here, never in code.
+
+CATALOG_COLUMNS = ["course", "title", "level", "duration_weeks", "outcome"]
+LEVELS = ("beginner", "experienced", "")
+
+
+def _split_list(value: str) -> list[str]:
+    return [item.strip() for item in value.split(",") if item.strip()]
+
+
+@courses.command("catalog")
+@click.option(
+    "--format", "fmt", type=click.Choice(["json", "table"]), default="table", show_default=True
+)
+@click.option("--missing-outcome", is_flag=True, help="Only families with no card outcome.")
+def catalog_cmd(fmt: str, missing_outcome: bool) -> None:
+    """List every course family's catalogue fields."""
+    rows = get_client().get(f"{API}/course-catalog")["courses"]
+    if missing_outcome:
+        rows = [row for row in rows if not (row.get("outcome") or "").strip()]
+    emit(rows, fmt, columns=CATALOG_COLUMNS)
+
+
+@courses.command("show")
+@click.argument("family_slug")
+def show_cmd(family_slug: str) -> None:
+    """Print one course family's catalogue fields (outcome, description, facts)."""
+    emit(get_client().get(f"{API}/courses/{family_slug}/catalog"), "json")
+
+
+@courses.command("update")
+@click.argument("family_slug")
+@click.option("--outcome", default=None, help="One-line summary shown on the /courses card.")
+@click.option("--description", default=None, help="Family page description.")
+@click.option("--topic", default=None, help="Catalogue topic key, e.g. llm-ai ('' clears).")
+@click.option("--level", type=click.Choice(LEVELS), default=None, help="'' clears.")
+@click.option("--duration-weeks", default=None, help="Typical cohort length; 'none' clears.")
+@click.option("--hours-per-week", default=None, help='Weekly time, e.g. "8–10".')
+@click.option("--tools", default=None, help='Comma-separated key tools, e.g. "Docker,dbt".')
+@click.option("--project", default=None, help='One line shown as "You will build ...".')
+@click.option("--fits", default=None, help="Comma-separated fit keys, e.g. developer,models.")
+def update_cmd(
+    family_slug: str,
+    outcome: str | None,
+    description: str | None,
+    topic: str | None,
+    level: str | None,
+    duration_weeks: str | None,
+    hours_per_week: str | None,
+    tools: str | None,
+    project: str | None,
+    fits: str | None,
+) -> None:
+    """Change only the named catalogue fields of a course family."""
+    body: dict[str, object] = {}
+    for key, value in (
+        ("outcome", outcome),
+        ("description", description),
+        ("topic", topic),
+        ("level", level),
+        ("hours_per_week", hours_per_week),
+        ("project", project),
+    ):
+        if value is not None:
+            body[key] = value
+    if duration_weeks is not None:
+        raw = duration_weeks.strip().lower()
+        if raw in {"", "none", "null"}:
+            body["duration_weeks"] = None
+        elif raw.isdigit() and int(raw) > 0:
+            body["duration_weeks"] = int(raw)
+        else:
+            raise click.BadParameter(
+                "use a positive whole number or 'none'", param_hint="--duration-weeks"
+            )
+    if tools is not None:
+        body["tools"] = _split_list(tools)
+    if fits is not None:
+        body["fits"] = _split_list(fits)
+    if not body:
+        raise click.UsageError("Name at least one field to change.")
+    data = get_client().patch(f"{API}/courses/{family_slug}/catalog", json_body=body)
+    emit(data, "json")
+
+
+# -- One cohort's project ----------------------------------------------------
+#
+# ``<cohort>`` is the cohort identifier (usually its year, e.g. 2026) or its slug.
+
+
+def _project_path(course_slug: str, cohort: str, project_slug: str) -> str:
+    return f"{API}/courses/{course_slug}/cohorts/{cohort}/projects/{project_slug}"
+
+
+@courses.command("project-show")
+@click.argument("course_slug")
+@click.argument("cohort")
+@click.argument("project_slug")
+def project_show_cmd(course_slug: str, cohort: str, project_slug: str) -> None:
+    """Print a cohort project's instructions link and summary."""
+    emit(get_client().get(_project_path(course_slug, cohort, project_slug)), "json")
+
+
+@courses.command("project-update")
+@click.argument("course_slug")
+@click.argument("cohort")
+@click.argument("project_slug")
+@click.option("--instructions-url", default=None, help="Project brief URL ('' clears it).")
+@click.option("--summary", default=None, help="What learners build (Markdown description).")
+def project_update_cmd(
+    course_slug: str,
+    cohort: str,
+    project_slug: str,
+    instructions_url: str | None,
+    summary: str | None,
+) -> None:
+    """Set a cohort project's instructions link and/or summary."""
+    body: dict[str, object] = {}
+    if instructions_url is not None:
+        body["instructions_url"] = instructions_url
+    if summary is not None:
+        body["description"] = summary
+    if not body:
+        raise click.UsageError("Name at least one field to change.")
+    data = get_client().patch(_project_path(course_slug, cohort, project_slug), json_body=body)
+    emit(data, "json")

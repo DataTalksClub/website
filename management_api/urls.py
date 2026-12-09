@@ -4,6 +4,7 @@ from django.views.decorators.csrf import csrf_exempt
 from slack_access import admin_api as slack_api
 
 from . import (
+    catalog_views,
     certificate_views,
     event_views,
     instructor_views,
@@ -139,6 +140,40 @@ course_instructors.management_capability_keys = (  # type: ignore[attr-defined]
 course_instructors.management_capability_views = {  # type: ignore[attr-defined]
     "GET": instructor_views.course_instructors_read,
     "PUT": instructor_views.course_instructors_set,
+}
+
+
+@csrf_exempt
+def course_catalog(request, *args, **kwargs):
+    if request.method in {"GET", "HEAD"}:
+        return catalog_views.course_catalog_read(request, *args, **kwargs)
+    return catalog_views.course_catalog_update(request, *args, **kwargs)
+
+
+course_catalog.management_capability_keys = (  # type: ignore[attr-defined]
+    "courses.catalog.read",
+    "courses.catalog.update",
+)
+course_catalog.management_capability_views = {  # type: ignore[attr-defined]
+    "GET": catalog_views.course_catalog_read,
+    "PATCH": catalog_views.course_catalog_update,
+}
+
+
+@csrf_exempt
+def cohort_project(request, *args, **kwargs):
+    if request.method in {"GET", "HEAD"}:
+        return catalog_views.cohort_project_read(request, *args, **kwargs)
+    return catalog_views.cohort_project_update(request, *args, **kwargs)
+
+
+cohort_project.management_capability_keys = (  # type: ignore[attr-defined]
+    "courses.project.read",
+    "courses.project.update",
+)
+cohort_project.management_capability_views = {  # type: ignore[attr-defined]
+    "GET": catalog_views.cohort_project_read,
+    "PATCH": catalog_views.cohort_project_update,
 }
 
 
@@ -474,6 +509,17 @@ urlpatterns = [
         name="admin-course-instructors",
     ),
     path("certificates", certificate_list, name="admin-certificate-list"),
+    path(
+        "courses/<slug:slug>/catalog",
+        course_catalog,
+        name="admin-course-catalog",
+    ),
+    path("course-catalog", catalog_views.course_catalog_list, name="admin-course-catalog-list"),
+    path(
+        "courses/<slug:slug>/cohorts/<slug:cohort>/projects/<slug:project>",
+        cohort_project,
+        name="admin-cohort-project",
+    ),
     path(
         "cohorts/<slug:slug>/certificates/preview",
         cohort_certificate_preview,

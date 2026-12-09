@@ -5,6 +5,7 @@ from slack_access import studio_views as slack_views
 from surveys import studio_views as survey_views
 
 from . import (
+    catalog_views,
     certificate_views,
     event_views,
     instructor_views,
@@ -84,6 +85,23 @@ urlpatterns = [
         "courses/<slug:slug>/certificate-template/write/",
         certificate_views.course_certificate_template_write,
         name="course-certificate-template-write",
+    ),
+    path("course-catalog/", catalog_views.course_catalog_list, name="course-catalog-list"),
+    path("courses/<slug:slug>/catalog/", catalog_views.course_catalog, name="course-catalog"),
+    path(
+        "courses/<slug:slug>/catalog/update/",
+        catalog_views.course_catalog_update,
+        name="course-catalog-update",
+    ),
+    path(
+        "courses/<slug:slug>/cohorts/<slug:cohort>/projects/<slug:project>/",
+        catalog_views.cohort_project,
+        name="cohort-project",
+    ),
+    path(
+        "courses/<slug:slug>/cohorts/<slug:cohort>/projects/<slug:project>/update/",
+        catalog_views.cohort_project_update,
+        name="cohort-project-update",
     ),
     path(
         "courses/<slug:slug>/peer-reviews/",

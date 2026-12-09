@@ -27,6 +27,7 @@ from core.navigation import SITE_NAVIGATION_CAPABILITIES
 from core.operational_settings_service import OPERATIONAL_SETTING_CAPABILITIES
 from core.site_settings import SITE_SETTING_CAPABILITIES
 from core.sponsors import SPONSOR_CAPABILITIES
+from courses.catalog_capabilities import COURSE_CATALOG_CAPABILITIES
 from courses.certificate_capabilities import CERTIFICATE_TEMPLATE_CAPABILITIES
 from courses.certificate_generation_capabilities import CERTIFICATE_GENERATION_CAPABILITIES
 from courses.instructor_capabilities import COURSE_INSTRUCTOR_CAPABILITIES
@@ -183,6 +184,7 @@ CAPABILITY_REGISTRY = CapabilityRegistry(
         *PEER_REVIEW_ADMIN_CAPABILITIES,
         *COURSE_INSTRUCTOR_CAPABILITIES,
         *CERTIFICATE_TEMPLATE_CAPABILITIES,
+        *COURSE_CATALOG_CAPABILITIES,
         *CERTIFICATE_GENERATION_CAPABILITIES,
         STUDIO_HOME,
         STUDIO_AUDIT,

@@ -411,3 +411,25 @@ linked to the correct current event.
   - Only confirmed holds/episodes (`hold.status == "approved"` / `recordingEventStatus == "approved"` -> `timeStatus == "confirmed"`) are eligible for newsletter event inclusion. Never treat all `proposed` events as `confirmed`.
   - A `reschedule` transition in DataOps returns a hold and `recordingEventStatus` to `proposed` until `approve` (or calendar-accept auto-approval) completes.
   - When a future event is already published on `datatalks.club` (`upcoming`) and `announced` on its DataOps Card while its DataOps hold/episode remains `proposed` (for example due to a pending/deferred `reschedule` operation), **DataOps** owns reconciling/approving that hold/episode.
+
+## 8. Course catalogue fields and cohort project links
+
+Course facts are database-owned; change them with `dtc`, never in code. The
+`/courses` card line under the title is the family's `outcome` (the same value
+`course.yaml` `outcome` carries); the facts line is level, `duration_weeks` and format.
+
+```bash
+dtc courses catalog [--missing-outcome] [--format json|table]   # every family
+dtc courses show <family-slug>
+dtc courses update <family-slug> --outcome "..." [--description "..."] \
+    [--level beginner|experienced] [--duration-weeks N|none] [--tools "a,b"] \
+    [--topic ...] [--hours-per-week ...] [--project "..."] [--fits "a,b"]
+dtc courses project-show <family-slug> <cohort-identifier|slug> <project-slug>
+dtc courses project-update <family-slug> <cohort> <project-slug> \
+    --instructions-url https://github.com/... [--summary "..."]
+```
+
+`update` changes only the flags you pass. Scopes: `courses.catalog.{list,read,update}`
+and `courses.project.{read,update}` (Django `courses.view_course`/`change_course`,
+`view_project`/`change_project`); device login grants them to an approver holding
+those permissions.

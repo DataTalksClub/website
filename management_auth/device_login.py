@@ -66,7 +66,17 @@ COURSE_PAGE_SCOPES = (
     "courses.instructors.read",
     "courses.instructors.set",
 )
-DEVICE_LOGIN_SCOPES = (*LAUNCH_SCOPES, *EVENT_SCOPES, *COURSE_PAGE_SCOPES)
+#: Course family catalogue fields and cohort project links (``dtc courses catalog|show|
+#: update|project-show|project-update``); each is granted only to an approver who holds
+#: its Django permission (``courses.view_course`` / ``change_course`` / ``*_project``).
+COURSE_CATALOG_SCOPES = (
+    "courses.catalog.list",
+    "courses.catalog.read",
+    "courses.catalog.update",
+    "courses.project.read",
+    "courses.project.update",
+)
+DEVICE_LOGIN_SCOPES = (*LAUNCH_SCOPES, *EVENT_SCOPES, *COURSE_PAGE_SCOPES, *COURSE_CATALOG_SCOPES)
 _LAUNCH_MANAGE_PERMISSION = "courses.manage_course_launch"
 _EVENT_MANAGE_PERMISSION = "event_registrants.manage_events"
 

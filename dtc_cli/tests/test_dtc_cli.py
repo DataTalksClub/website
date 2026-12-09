@@ -705,3 +705,71 @@ def test_events_series_cli_commands() -> None:
             "/api/v1/admin/event-series/modern-data-engineering/events/detach",
             json_body={"event_id": "477"},
         )
+
+
+def test_courses_catalog_show_and_update_commands() -> None:
+    runner = CliRunner()
+    fake_client = MagicMock()
+    rows = [
+        {"course": "de-zoomcamp", "title": "DE", "level": "beginner", "outcome": "Build."},
+        {"course": "media", "title": "Media", "level": "experienced", "outcome": ""},
+    ]
+    fake_client.get.side_effect = [{"courses": rows}, {"courses": rows}, rows[1]]
+    fake_client.patch.return_value = {**rows[1], "outcome": "Ship agents.", "changed": ["outcome"]}
+    with patch("dtc_cli.commands.courses.get_client", return_value=fake_client):
+        listed = runner.invoke(cli, ["courses", "catalog", "--format", "json"])
+        missing = runner.invoke(
+            cli, ["courses", "catalog", "--missing-outcome", "--format", "json"]
+        )
+        shown = runner.invoke(cli, ["courses", "show", "media"])
+        updated = runner.invoke(
+            cli,
+            [
+                "courses",
+                "update",
+                "media",
+                "--outcome",
+                "Ship agents.",
+                "--duration-weeks",
+                "4",
+                "--tools",
+                "Modal, Python",
+            ],
+        )
+        empty = runner.invoke(cli, ["courses", "update", "media"])
+        bad = runner.invoke(cli, ["courses", "update", "media", "--duration-weeks", "x"])
+    for result in (listed, missing, shown, updated):
+        assert result.exit_code == 0, result.output
+    assert len(json.loads(listed.output)) == 2
+    assert [row["course"] for row in json.loads(missing.output)] == ["media"]
+    assert json.loads(shown.output)["course"] == "media"
+    fake_client.get.assert_any_call("/api/v1/admin/course-catalog")
+    fake_client.get.assert_any_call("/api/v1/admin/courses/media/catalog")
+    fake_client.patch.assert_called_once_with(
+        "/api/v1/admin/courses/media/catalog",
+        json_body={"outcome": "Ship agents.", "duration_weeks": 4, "tools": ["Modal", "Python"]},
+    )
+    assert json.loads(updated.output)["changed"] == ["outcome"]
+    assert empty.exit_code != 0
+    assert bad.exit_code != 0
+
+
+def test_courses_project_show_and_update_commands() -> None:
+    runner = CliRunner()
+    fake_client = MagicMock()
+    fake_client.get.return_value = {"project": "midterm", "instructions_url": ""}
+    fake_client.patch.return_value = {"project": "midterm", "changed": ["instructions_url"]}
+    url = "https://github.com/x/y/blob/main/cohorts/2026/projects.md"
+    with patch("dtc_cli.commands.courses.get_client", return_value=fake_client):
+        shown = runner.invoke(cli, ["courses", "project-show", "ml", "2026", "midterm"])
+        updated = runner.invoke(
+            cli,
+            ["courses", "project-update", "ml", "2026", "midterm", "--instructions-url", url],
+        )
+        empty = runner.invoke(cli, ["courses", "project-update", "ml", "2026", "midterm"])
+    assert shown.exit_code == 0, shown.output
+    assert updated.exit_code == 0, updated.output
+    assert empty.exit_code != 0
+    path = "/api/v1/admin/courses/ml/cohorts/2026/projects/midterm"
+    fake_client.get.assert_called_once_with(path)
+    fake_client.patch.assert_called_once_with(path, json_body={"instructions_url": url})
