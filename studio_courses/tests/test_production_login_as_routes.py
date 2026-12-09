@@ -8,7 +8,7 @@ in production (ml-zoomcamp-2021 project-capstone, 2026-12-09).
 """
 
 import importlib.util
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from django.test import Client, TestCase, override_settings
@@ -65,8 +65,8 @@ class StudioPagesWithoutLoginAsRoutesTests(TestCase):
             course=self.cohort,
             slug="project-capstone",
             title="Capstone",
-            submission_due_date=datetime(2021, 12, 20, tzinfo=timezone.utc),
-            peer_review_due_date=datetime(2021, 12, 27, tzinfo=timezone.utc),
+            submission_due_date=datetime(2021, 12, 20, tzinfo=UTC),
+            peer_review_due_date=datetime(2021, 12, 27, tzinfo=UTC),
             state=ProjectState.COMPLETED.value,
         )
         self.student = User.objects.create_user(username="student-1", email="", password="x")

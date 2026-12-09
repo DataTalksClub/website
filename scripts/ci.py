@@ -467,6 +467,9 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/tests/test_homework_answer_batching.py",
     "scripts/build_course_platform_tailwind.py",
     "scripts/build_illustration_delivery.py",
+    # Studio routes with loginas unmounted; signed-in /courses shared cache.
+    "studio_courses/tests/test_production_login_as_routes.py",
+    "courses/tests/test_signed_in_shared_cache_course_list.py",
 )
 PRODUCTION_IMPORT_PYTHON: Final = (
     "scripts/prod",

@@ -522,6 +522,9 @@ module = [
     "courses.tests.test_homework_answer_batching",
     "scripts.build_course_platform_tailwind",
     "scripts.build_illustration_delivery",
+    # Studio routes with loginas unmounted; signed-in /courses shared cache.
+    "studio_courses.tests.test_production_login_as_routes",
+    "courses.tests.test_signed_in_shared_cache_course_list",
 ]
 ignore_errors = false
 
