@@ -86,6 +86,7 @@ from courses.models import (
     Submission,
 )
 from courses.models.cohort import Course, RegistrationCampaign
+from courses.models.project import decode_review_criteria_options
 from courses.services.course_family_identity import (
     UnparseableEditionSlug,
     family_and_year_from_edition_slug,
@@ -511,6 +512,10 @@ def _coerce(name: str, value: Any) -> Any:
         return _datetime(value)
     if value is None and name in _NULLABLE_TEXT_FIELDS:
         return ""
+    if name == "options":
+        # CMP's SQLite keeps JSON columns as TEXT; saving that text into the
+        # jsonb field stores a string instead of the option list.
+        return decode_review_criteria_options(value)
     if name == "possible_answers" and value == "":
         # CMP stores "no options" as an empty string; the course repository import
         # stores it as NULL and compares definitions exactly, so normalize at the

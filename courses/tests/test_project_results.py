@@ -1,12 +1,16 @@
+import json
+
 from courses.models import (
     Enrollment,
     ProjectEvaluationScore,
     ProjectSubmission,
+    ReviewCriteria,
     User,
 )
 from courses.project_assignment import ProjectActionStatus
 from courses.project_review_scores import calculate_median_score
 from courses.project_scoring import score_project
+from courses.services.cmp_content_import import _coerce
 from courses.tests.project_score_base import ProjectEvaluationTestBase
 
 non_submitter_credentials = dict(
@@ -29,6 +33,32 @@ class ProjectResultsTestCase(ProjectEvaluationTestBase):
         self.assertEqual(response.status_code, 200)
         self.assert_option_vote_counts(response)
         self.assert_option_vote_content(response)
+
+    def test_options_stored_as_json_string_still_render(self):
+        # Production rows imported from CMP hold the option list as a jsonb
+        # string (intake 22a67c49); the results page raised AttributeError.
+        checkbox_criteria = self.create_checkbox_criteria()
+        self.submit_checkbox_responses(checkbox_criteria)
+        status, _ = score_project(self.project)
+        self.assertEqual(status, ProjectActionStatus.OK)
+        ReviewCriteria.objects.filter(pk=checkbox_criteria.pk).update(
+            options=json.dumps(checkbox_criteria.options)
+        )
+        stored = ReviewCriteria.objects.values_list("options", flat=True).get(
+            pk=checkbox_criteria.pk
+        )
+        self.assertIsInstance(stored, str)
+
+        response = self.project_results_response()
+
+        self.assertEqual(response.status_code, 200)
+        self.assert_option_vote_counts(response)
+        self.assertContains(response, "Feature engineering")
+
+    def test_cmp_import_decodes_text_options(self):
+        options = [{"criteria": "Poor", "score": 0}]
+        self.assertEqual(_coerce("options", json.dumps(options)), options)
+        self.assertEqual(_coerce("options", options), options)
 
 
 class NoSubmissionResultsTests(ProjectEvaluationTestBase):
