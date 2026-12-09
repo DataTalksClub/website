@@ -123,6 +123,10 @@ def _page_record(page: KnowledgeBasePage, by_pk: Mapping[int, KnowledgeBasePage]
         "has_children": bool(record.get("has_children")),
         "has_toc": bool(record.get("has_toc", True)),
         "permalink": record.get("permalink"),
+        "hub_card": bool(record.get("hub_card")),
+        "hub_card_pages": tuple(
+            str(title) for title in record.get("hub_card_pages") or () if isinstance(title, str)
+        ),
     }
 
 

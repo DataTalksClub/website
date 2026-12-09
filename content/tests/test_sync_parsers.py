@@ -1073,6 +1073,34 @@ class DocsParserTests(_CheckoutCase):
                 ).exists()
             )
 
+    def test_hub_card_front_matter_is_stored_and_a_listed_title_must_exist(self) -> None:
+        source = _source("dtc-docs")
+        parser = get_parser("docs")
+        courses = (
+            b"---\ntitle: Courses\nhub_card_pages:\n  - Curriculum\n  - Project\n---\n\nBody.\n"
+        )
+        course = b"---\ntitle: Some Zoomcamp\nparent: Courses\nhub_card: true\n---\n\nBody.\n"
+        tree = {
+            "courses/index.md": courses,
+            "courses/some/index.md": course,
+            "courses/some/curriculum.md": _docs_page("Curriculum", parent="Some Zoomcamp"),
+            "courses/some/project.md": _docs_page("Project", parent="Some Zoomcamp"),
+        }
+        with self.checkout(tree) as checkout:
+            items = {item.key: item for item in parser.discover(checkout, source)}
+            self.assertEqual(
+                items["courses"].data["record"]["hub_card_pages"], ["Curriculum", "Project"]
+            )
+            self.assertTrue(items["courses/some"].data["record"]["hub_card"])
+            self.assertFalse(items["courses/some/project"].data["record"]["hub_card"])
+
+        del tree["courses/some/project.md"]
+        with (
+            self.checkout(tree) as checkout,
+            self.assertRaisesRegex(ContentParserError, "no hub card page has"),
+        ):
+            parser.discover(checkout, source)
+
     def test_rejects_colliding_public_paths(self) -> None:
         source = _source("dtc-docs")
         parser = get_parser("docs")

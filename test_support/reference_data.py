@@ -215,6 +215,8 @@ def load_synced_docs() -> int:
                 "has_toc": bool(page.get("has_toc", True)),
                 "permalink": page.get("permalink"),
                 "edit_url": page.get("edit_url") or "",
+                "hub_card": bool(page.get("hub_card")),
+                "hub_card_pages": list(page.get("hub_card_pages") or ()),
             },
             commit_sha=page.get("source_revision", ""),
             source_path=page["source_path"],

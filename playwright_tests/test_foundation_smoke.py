@@ -165,7 +165,7 @@ def test_docs_and_faq_root_trailing_slash_browser_contract(
     for final_path, alias_path, heading, self_links in (
         # The hub's own path appears once: the masthead link (the compact footer no
         # longer repeats the sections); FAQ deliberately left the primary navigation.
-        ("/docs/", "/docs", "DataTalks.Club Zoomcamps Notes and Resources", 1),
+        ("/docs/", "/docs", "DataTalks.Club Docs", 1),
         ("/faq/", "/faq", "Frequently Asked Questions", 0),
     ):
         alias = page.request.get(f"{origin}{alias_path}?{query}", max_redirects=0)

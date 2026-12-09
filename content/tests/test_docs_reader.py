@@ -79,7 +79,7 @@ class DocsReadModelTests(TestCase):
         self.assertNotIn("Location", home.headers)
         self.assertContains(home, '<link rel="canonical" href="https://datatalks.club/docs/">')
         self.assertContains(home, '<meta property="og:url" content="https://datatalks.club/docs/">')
-        self.assertContains(home, "DataTalks.Club Zoomcamps Notes and Resources")
+        self.assertContains(home, "DataTalks.Club Docs")
         self.assertContains(home, "/docs/courses/")
 
         detail_path = "/docs/courses/ai-dev-tools-zoomcamp/getting-started/"
@@ -265,7 +265,7 @@ class DocsReadModelTests(TestCase):
 
         response = self.client.get(DOCS_ROOT_PATH)
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "DataTalks.Club Zoomcamps Notes and Resources")
+        self.assertContains(response, "DataTalks.Club Docs")
         self.assertContains(response, "No documentation sections are available yet.")
         self.assertNotContains(response, 'aria-label="Documentation sections"')
 
