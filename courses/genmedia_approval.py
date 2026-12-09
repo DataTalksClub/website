@@ -11,18 +11,18 @@ restricted applicants are still rejected at the cap.
 Every row is locked and re-read as pending before its decision, and
 ``review_registration`` keys each email and signup job per decision, so an
 overlapping or repeated run neither decides a row twice nor sends twice.
+The night's approvals are the rows' ``auto_approved_at``; the admin's
+"Preview latest nightly approvals" page lists and downloads them.  Nothing is
+written to disk (the production image's tree is read-only).
 """
 
 from __future__ import annotations
 
-import csv
 import logging
-from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from community_base.jobs import schedule
 from community_base.jobs.registry import JobContext, JobPayload, register_handler
-from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
@@ -45,11 +45,6 @@ AUTO_APPROVAL_HANDLER = "courses.genmedia-nightly-approval"
 
 class GenmediaDecisionError(RuntimeError):
     """Some decisions failed; the rest committed and a rerun picks up the failures."""
-
-
-def preview_path(local_date) -> Path:
-    directory = Path(settings.BASE_DIR) / ".tmp" / "genmedia-approval-previews"
-    return directory / f"approved-{local_date.isoformat()}.csv"
 
 
 def _nightly_window(now=None):
@@ -78,8 +73,8 @@ def _decide(pk, decision, decided_at):
         return registration
 
 
-def decide_pending_registrations(*, now=None, output_path=None, ignore_window=False):
-    """Approve eligible and reject restricted pending applicants; write the approvals CSV.
+def decide_pending_registrations(*, now=None, ignore_window=False):
+    """Approve eligible and reject restricted pending applicants.
 
     Runs only in the 20:00 Europe/Berlin hour unless ``ignore_window`` (the
     an operator one-off reconciling the backlog).
@@ -94,7 +89,6 @@ def decide_pending_registrations(*, now=None, output_path=None, ignore_window=Fa
         "excluded": 0,
         "failed": 0,
         "stopped_at_limit": False,
-        "path": None,
     }
     if not ignore_window and local_now.hour != AUTO_APPROVAL_HOUR:
         return empty
@@ -134,37 +128,16 @@ def decide_pending_registrations(*, now=None, output_path=None, ignore_window=Fa
         else:
             rejected.append(registration)
 
-    destination = None
-    if approved:
-        destination = Path(output_path) if output_path else preview_path(local_now.date())
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        with destination.open("w", newline="", encoding="utf-8") as output:
-            writer = csv.DictWriter(
-                output,
-                fieldnames=("name", "email", "country", "ukraine_region", "approved_at"),
-            )
-            writer.writeheader()
-            for registration in approved:
-                writer.writerow(
-                    {
-                        "name": registration.name,
-                        "email": registration.email,
-                        "country": registration.country,
-                        "ukraine_region": registration.get_ukraine_region_display(),
-                        "approved_at": local_now.isoformat(),
-                    }
-                )
     result = {
         "approved": len(approved),
         "rejected": len(rejected),
         "excluded": len(restricted),
         "failed": len(failed),
         "stopped_at_limit": stopped_at_limit,
-        "path": str(destination) if destination else None,
     }
     logger.info(
         "genmedia_nightly_decisions",
-        extra={key: value for key, value in result.items() if key != "path"},
+        extra=result,
     )
     if failed:
         raise GenmediaDecisionError(f"{len(failed)} GenMedia decision(s) failed: ids {failed}")

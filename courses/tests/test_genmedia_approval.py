@@ -1,7 +1,4 @@
-import csv
 from datetime import datetime
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
@@ -114,10 +111,7 @@ class GenmediaNightlyApprovalTests(RegistrationCampaignBase):
             email="region@example.test", country="Ukraine", ukraine_region="crimea"
         )
 
-        with TemporaryDirectory(dir=Path(".tmp")) as scratch:
-            destination = Path(scratch) / "nightly.csv"
-            result = decide_pending_registrations(now=self.BERLIN_EVENING, output_path=destination)
-            rows = list(csv.DictReader(destination.open(encoding="utf-8", newline="")))
+        result = decide_pending_registrations(now=self.BERLIN_EVENING)
 
         self.assertEqual(
             (result["approved"], result["rejected"], result["excluded"], result["failed"]),
@@ -131,7 +125,14 @@ class GenmediaNightlyApprovalTests(RegistrationCampaignBase):
         self.assertEqual(excluded_country.status, CourseRegistration.Status.REJECTED)
         self.assertEqual(excluded_region.status, CourseRegistration.Status.REJECTED)
         self.assertIsNone(excluded_country.auto_approved_at)
-        self.assertEqual([row["email"] for row in rows], ["eligible@example.test"])
+        self.assertEqual(
+            list(
+                CourseRegistration.objects.filter(auto_approved_at__isnull=False).values_list(
+                    "email", flat=True
+                )
+            ),
+            ["eligible@example.test"],
+        )
         # The standard review path: one decision email per applicant.
         self.assertEqual(
             sorted(approved_deliveries().values_list("idempotency_key", flat=True)),
@@ -147,14 +148,13 @@ class GenmediaNightlyApprovalTests(RegistrationCampaignBase):
     def test_a_repeated_run_decides_and_sends_nothing_twice(self):
         eligible = self.registration(email="eligible@example.test", country="Germany")
         self.registration(email="country@example.test", country="Pakistan")
-        scratch = Path(".tmp") / "genmedia-repeat.csv"
-        decide_pending_registrations(now=self.BERLIN_EVENING, output_path=scratch)
+        decide_pending_registrations(now=self.BERLIN_EVENING)
         eligible.refresh_from_db()
         first_approved_at = eligible.auto_approved_at
         mail_before = JobIntent.objects.filter(handler="cb_mail.deliver").count()
         deliveries_before = approved_deliveries().count() + rejected_deliveries().count()
 
-        again = decide_pending_registrations(now=self.BERLIN_EVENING, output_path=scratch)
+        again = decide_pending_registrations(now=self.BERLIN_EVENING)
 
         self.assertEqual((again["approved"], again["rejected"]), (0, 0))
         self.assertEqual(JobIntent.objects.filter(handler="cb_mail.deliver").count(), mail_before)
@@ -177,9 +177,7 @@ class GenmediaNightlyApprovalTests(RegistrationCampaignBase):
             return original(pk, decision, decided_at)
 
         with patch("courses.genmedia_approval._decide", side_effect=decided_meanwhile):
-            result = decide_pending_registrations(
-                now=self.BERLIN_EVENING, output_path=Path(".tmp") / "not-written.csv"
-            )
+            result = decide_pending_registrations(now=self.BERLIN_EVENING)
 
         self.assertEqual(result["approved"], 0)
         row.refresh_from_db()
@@ -192,10 +190,7 @@ class GenmediaNightlyApprovalTests(RegistrationCampaignBase):
         restricted = self.registration(email="restricted@example.test", country="Russia")
         before_window = datetime(2026, 11, 3, 19, tzinfo=ZoneInfo("Europe/Berlin"))
 
-        result = decide_pending_registrations(
-            now=before_window,
-            output_path=Path(".tmp") / "not-written.csv",
-        )
+        result = decide_pending_registrations(now=before_window)
 
         self.assertEqual((result["approved"], result["rejected"]), (0, 0))
         pending.refresh_from_db()
@@ -208,10 +203,7 @@ class GenmediaNightlyApprovalTests(RegistrationCampaignBase):
         restricted = self.registration(email="restricted@example.test", country="Iran")
 
         with patch("courses.genmedia_approval.AUTO_APPROVAL_LIMIT", 2):
-            result = decide_pending_registrations(
-                now=self.BERLIN_EVENING,
-                output_path=Path(".tmp") / "not-written.csv",
-            )
+            result = decide_pending_registrations(now=self.BERLIN_EVENING)
 
         self.assertTrue(result["stopped_at_limit"])
         self.assertEqual((result["approved"], result["rejected"]), (0, 1))
