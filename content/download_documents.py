@@ -3,8 +3,8 @@
 The worksheet is its synced ``download_worksheet`` record (authored as
 ``downloads/<slug>.yaml`` in the structured content repository), word for word.
 Each module is one card: its number and title with three status boxes, what
-the module is for, the readiness checks as tick boxes, the mini task, and a
-ruled box for the evidence link.  The type, palette and page frame are the
+the module is for, the checklist as tick boxes, the mini task, and a ruled
+line for the link to the learner's code.  The type, palette and page frame are the
 site's own, shared with the Academy documents (``academy.pdf``), so the same
 record always draws the same bytes.
 """
@@ -28,12 +28,8 @@ STATUSES = ("Not started", "In progress", "Done")
 #: The palette as reportlab's inline ``<font color>`` markup spells it.
 INDIGO_HEX = "#5a62c4"
 INK_HEX = "#1e2136"
-MUTED_HEX = "#5c6076"
 
 STYLES: dict[str, ParagraphStyle] = {
-    "module_number": ParagraphStyle(
-        "module_number", fontName=pdf.HEAD_MEDIUM, fontSize=8, leading=10, textColor=pdf.INDIGO
-    ),
     "module_title": ParagraphStyle(
         "module_title", fontName=pdf.HEAD_BOLD, fontSize=12, leading=14.5, textColor=pdf.INK
     ),
@@ -141,7 +137,7 @@ def _status() -> Table:
 
 
 def _module(number: int, module: Mapping[str, Any]) -> Flowable:
-    """One module as a card: heading band, then checks beside the task, then evidence."""
+    """One module as a card: heading band, then the checklist beside the task and its link line."""
 
     padding = 9
     gutter = 8
@@ -151,30 +147,23 @@ def _module(number: int, module: Mapping[str, Any]) -> Flowable:
     right_text = right - gutter - padding
     rows: list[list[Any]] = [
         [
-            [
-                Paragraph(f"MODULE {number}", STYLES["module_number"]),
-                Paragraph(escape(module["title"]), STYLES["module_title"]),
-            ],
+            Paragraph(
+                f"<font color='{INDIGO_HEX}'>{number}</font>&nbsp;&nbsp;{escape(module['title'])}",
+                STYLES["module_title"],
+            ),
             _status(),
         ],
         [Paragraph(escape(module["focus"]), STYLES["focus"]), ""],
         [
-            [Paragraph("READY WHEN", STYLES["label"]), _ticks(module["checks"], left_text)],
+            [Paragraph("CHECKLIST", STYLES["label"]), _ticks(module["checks"], left_text)],
             [
                 Paragraph("MINI TASK", STYLES["label"]),
                 Paragraph(escape(module["task"]), STYLES["item"]),
+                pdf.gap(8),
+                Paragraph("LINK TO YOUR CODE", STYLES["label"]),
+                pdf.gap(12),
+                WriteLines(right_text, 1),
             ],
-        ],
-        [
-            [
-                Paragraph(
-                    f"EVIDENCE <font name='{pdf.TEXT}' color='{MUTED_HEX}'>"
-                    "a link someone else can open</font>",
-                    STYLES["label"],
-                ),
-                WriteLines(left_text, 1),
-            ],
-            [Paragraph("DONE ON", STYLES["label"]), WriteLines(right_text, 1)],
         ],
     ]
     card = Table(rows, colWidths=[left, right], hAlign="LEFT")
@@ -196,9 +185,7 @@ def _module(number: int, module: Mapping[str, Any]) -> Flowable:
                 ("TOPPADDING", (0, 1), (-1, 1), 0),
                 ("BOTTOMPADDING", (0, 1), (-1, 1), 6),
                 ("TOPPADDING", (0, 2), (-1, 2), 7),
-                ("BOTTOMPADDING", (0, 2), (-1, 2), 0),
-                ("TOPPADDING", (0, 3), (-1, 3), 2),
-                ("BOTTOMPADDING", (0, 3), (-1, 3), 7),
+                ("BOTTOMPADDING", (0, 2), (-1, 2), 7),
             ]
         )
     )
@@ -259,26 +246,28 @@ def worksheet(record: Mapping[str, Any]) -> bytes:
 
 
 def _steps(steps: Sequence[str]) -> Table:
-    """The how-to steps as one numbered row of three."""
+    """The how-to steps as a numbered list, one step per line."""
 
-    width = CONTENT_WIDTH / len(steps)
-    cells = [
-        Paragraph(
-            f"<font name='{pdf.HEAD_BOLD}' color='{INDIGO_HEX}'>"
-            f"{index}</font>&nbsp;&nbsp;{escape(step)}",
-            STYLES["step"],
-        )
+    number = 14
+    rows = [
+        [
+            Paragraph(
+                f"<font name='{pdf.HEAD_BOLD}' color='{INDIGO_HEX}'>{index}</font>",
+                STYLES["step"],
+            ),
+            Paragraph(escape(step), STYLES["step"]),
+        ]
         for index, step in enumerate(steps, start=1)
     ]
-    held = Table([cells], colWidths=[width] * len(steps), hAlign="LEFT")
+    held = Table(rows, colWidths=[number, CONTENT_WIDTH - number], hAlign="LEFT")
     held.setStyle(
         TableStyle(
             [
                 ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                ("LEFTPADDING", (0, 0), (0, 0), 0),
-                ("RIGHTPADDING", (0, 0), (-1, -1), 12),
+                ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 0),
                 ("TOPPADDING", (0, 0), (-1, -1), 0),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
             ]
         )
     )
