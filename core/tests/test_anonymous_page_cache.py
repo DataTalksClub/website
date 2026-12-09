@@ -610,6 +610,28 @@ class SessionCookieVisitorTests(TestCase):
                 self.assertEqual(response.status_code, 200)
                 self.assertNotIn("X-Page-Cache", response.headers)
 
+    def test_queued_flash_message_keeps_a_private_render_out_of_the_shared_entry(self) -> None:
+        from django.contrib.messages import constants
+        from django.contrib.messages.storage.base import Message
+        from django.contrib.messages.storage.session import SessionStorage
+        from django.test import RequestFactory
+
+        anonymous = self._anonymous_page()
+        holder = RequestFactory().get(self.path)
+        holder.session = {}  # type: ignore[attr-defined]
+        encoded = SessionStorage(holder).serialize_messages(
+            [Message(constants.SUCCESS, "flash-for-this-visitor-only")]
+        )
+        visitor = self._visitor(**{"course-context:ml-zoomcamp": "2026", "_messages": encoded})
+        own = visitor.get(self.path)
+        self.assertEqual(own.status_code, 200)
+        self.assertNotIn("X-Page-Cache", own.headers)
+        self.assertIn("no-store", own.headers.get("Cache-Control", ""))
+        stranger = self.client.get(self.path)
+        self.assertEqual(stranger.headers.get("X-Page-Cache"), "HIT")
+        self.assertEqual(stranger.content, anonymous)
+        self.assertNotContains(stranger, "flash-for-this-visitor-only")
+
     def test_session_plus_unknown_cookie_or_signed_in_user_never_hits(self) -> None:
         self._anonymous_page()
         visitor = self._visitor(**{"course-context:ml-zoomcamp": "2026"})
