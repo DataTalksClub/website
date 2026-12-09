@@ -618,7 +618,7 @@ class SessionCookieVisitorTests(TestCase):
 
         anonymous = self._anonymous_page()
         holder = RequestFactory().get(self.path)
-        holder.session = {}  # type: ignore[attr-defined]
+        holder.session = self.client.session
         encoded = SessionStorage(holder).serialize_messages(
             [Message(constants.SUCCESS, "flash-for-this-visitor-only")]
         )
