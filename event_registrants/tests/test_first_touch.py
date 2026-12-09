@@ -1,0 +1,170 @@
+"""Event registration is the website's one first touch (intake 223bd9d8).
+
+The address decides, as for a course registration
+(``courses.services.email_verification``): an unconfirmed address -- typed
+into the email form or a signed-in member's own -- holds a pending seat and
+gets exactly one kind of email, the confirmation link.  The "you're
+registered" email, reminders and the newsletter wait for the click.  A
+confirmed address continues as before.  Every message here goes to
+``example.invalid`` and stays in the test outbox.
+"""
+
+from __future__ import annotations
+
+from community_base.events.models import EventRegistration, EventReminder
+from community_base.mail.models import EmailDelivery
+from django.contrib.auth import get_user_model
+from django.utils import timezone
+
+from courses.models.email_verification import EmailVerification
+from courses.services import email_verification
+from event_registrants.tests.test_registrant_mail import RegistrantMailTestCase
+
+VERIFY = "event-registration-verify"
+NEWSLETTER_CONFIRM = "newsletter-confirm"
+
+
+class FirstTouchTests(RegistrantMailTestCase):
+    def purposes(self, email: str) -> list[str]:
+        return sorted(
+            EmailDelivery.objects.filter(recipient_email=email).values_list("purpose", flat=True)
+        )
+
+    def member(self, email: str, **fields):
+        user = get_user_model().objects.create_user(username=email, email=email, password="pw")
+        if fields:
+            get_user_model().objects.filter(pk=user.pk).update(**fields)
+            user.refresh_from_db()
+        self.client.force_login(user)
+        return user
+
+    def click(self, email: str) -> None:
+        verify_url = (
+            EmailDelivery.objects.filter(purpose=VERIFY, recipient_email=email)
+            .latest("pk")
+            .context_data["verify_url"]
+        )
+        with self.captureOnCommitCallbacks(execute=True):
+            self.client.get(verify_url[verify_url.index("/events/") :])
+
+    def seat_of(self, email: str) -> EventRegistration:
+        return EventRegistration.objects.get(event=self.event, normalized_email=email)
+
+    def test_unconfirmed_member_gets_only_the_link_then_everything_after_the_click(self):
+        email = "fresh-member@example.invalid"
+        user = self.member(email)
+
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(f"{self.path}/register", {"newsletter_consent": "on"})
+        # Retry / double click: still one pending seat, still only links.
+        with self.captureOnCommitCallbacks(execute=True):
+            self.client.post(f"{self.path}/register", {"newsletter_consent": "on"})
+
+        self.assertNotIn("registered=ok", response["Location"])
+        seat = self.seat_of(email)
+        self.assertEqual(seat.status, EventRegistration.Status.PENDING_VERIFICATION)
+        self.assertEqual(seat.user_id, user.pk)
+        self.assertEqual(set(self.purposes(email)), {VERIFY})
+        self.assertFalse(EventReminder.objects.filter(registration=seat).exists())
+        user.refresh_from_db()
+        self.assertFalse(user.newsletter_subscribed)
+        self.assertIsNone(user.newsletter_confirmation_sent_at)
+        page = self.client.get(self.path).content.decode()
+        self.assertIn("event-register-pending", page)
+        self.assertNotIn("Create a free DataTalks.Club account", page)
+
+        self.click(email)
+        self.click(email)  # replayed link: nothing new
+
+        seat.refresh_from_db()
+        self.assertEqual(seat.status, EventRegistration.Status.CONFIRMED)
+        self.assertEqual(self.purposes(email).count(registrant_mail_purpose()), 1)
+        self.assertNotIn(NEWSLETTER_CONFIRM, self.purposes(email))
+        user.refresh_from_db()
+        self.assertTrue(user.newsletter_subscribed)
+        self.assertTrue(email_verification.is_confirmed(email))
+        self.assertEqual(
+            EmailVerification.objects.get(email_normalized=email).confirmed_by,
+            EmailVerification.Method.EVENT_LINK,
+        )
+
+    def test_a_member_decision_is_never_changed_by_the_click(self):
+        email = "said-no@example.invalid"
+        user = self.member(
+            email, newsletter_subscribed=False, newsletter_preference_changed_at=timezone.now()
+        )
+
+        with self.captureOnCommitCallbacks(execute=True):
+            self.client.post(f"{self.path}/register")
+        self.assertEqual(set(self.purposes(email)), {VERIFY})
+        self.click(email)
+
+        user.refresh_from_db()
+        self.assertFalse(user.newsletter_subscribed)
+        self.assertIsNone(self.seat_of(email).newsletter_consent)
+        self.assertEqual(self.seat_of(email).status, EventRegistration.Status.CONFIRMED)
+
+    def test_confirmed_member_continues_in_one_click(self):
+        email = "known-member@example.invalid"
+        EmailVerification.objects.create(email_normalized=email, confirmed_at=timezone.now())
+        self.member(email, newsletter_subscribed=True)
+
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(f"{self.path}/register")
+
+        self.assertIn("registered=ok", response["Location"])
+        self.assertEqual(self.seat_of(email).status, EventRegistration.Status.CONFIRMED)
+        self.assertEqual(self.purposes(email), [registrant_mail_purpose()])
+
+    def test_email_form_for_a_confirmed_address_registers_without_taking_the_box(self):
+        email = "known-guest@example.invalid"
+        EmailVerification.objects.create(email_normalized=email, confirmed_at=timezone.now())
+
+        with self.captureOnCommitCallbacks(execute=True):
+            self.client.post(f"{self.path}/register", {"email": email, "newsletter_consent": "on"})
+
+        seat = self.seat_of(email)
+        self.assertEqual(seat.status, EventRegistration.Status.CONFIRMED)
+        # Nobody proved the address on this post: no consent is recorded.
+        self.assertIsNone(seat.newsletter_consent)
+        self.assertEqual(self.purposes(email), [registrant_mail_purpose()])
+
+    def test_email_form_retry_sends_only_links_within_the_cap(self):
+        email = "guest@example.invalid"
+        for _ in range(7):
+            with self.captureOnCommitCallbacks(execute=True):
+                self.client.post(
+                    f"{self.path}/register", {"email": email, "newsletter_consent": "on"}
+                )
+
+        self.assertEqual(self.seat_of(email).status, EventRegistration.Status.PENDING_VERIFICATION)
+        purposes = self.purposes(email)
+        self.assertEqual(set(purposes), {VERIFY})
+        self.assertLessEqual(len(purposes), 5)
+
+    def test_one_click_confirms_every_first_touch_waiting_on_the_address(self):
+        email = "two-places@example.invalid"
+        with self.captureOnCommitCallbacks(execute=True):
+            self.client.post(f"{self.path}/register", {"email": email, "newsletter_consent": "on"})
+        self.assertEqual(self.seat_of(email).status, EventRegistration.Status.PENDING_VERIFICATION)
+
+        # A course (or account) confirmation click proves the address too.
+        with self.captureOnCommitCallbacks(execute=True):
+            done = email_verification.confirm_address(
+                email, method=EmailVerification.Method.PENDING_LINK
+            )
+
+        self.assertEqual(done["event_seats"], [str(self.seat_of(email).pk)])
+        self.assertEqual(self.seat_of(email).status, EventRegistration.Status.CONFIRMED)
+        self.assertEqual(self.purposes(email).count(registrant_mail_purpose()), 1)
+        # A second click finds nothing left to confirm.
+        again = email_verification.confirm_address(
+            email, method=EmailVerification.Method.PENDING_LINK
+        )
+        self.assertEqual(again["event_seats"], [])
+
+
+def registrant_mail_purpose() -> str:
+    from event_registrants import registrant_mail
+
+    return registrant_mail.CONFIRMED_PURPOSE

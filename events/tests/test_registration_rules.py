@@ -209,6 +209,13 @@ class GatedRegisterPostTests(ReferralGateBase):
         self.assertFalse(Seat.objects.filter(event=self.event).exists())
 
     def test_at_threshold_registers_with_the_account_address(self) -> None:
+        from django.utils import timezone
+
+        from courses.models.email_verification import EmailVerification
+
+        EmailVerification.objects.create(
+            email_normalized="learner@example.com", confirmed_at=timezone.now()
+        )
         self.invite(3)
         response = self.signed_in().post(
             self.register_url, {"email": "other@example.com", "newsletter_consent": "on"}

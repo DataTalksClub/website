@@ -972,10 +972,12 @@
                           </form>
                         {% endif %}
                       </div>
-                      <p class="event-register-offer">
-                        Want one-click registration next time?
-                        <a href="{{ account_entry.create_url }}">Create a free DataTalks.Club account</a>
-                      </p>
+                      {% if not request.user.is_authenticated %}
+                        <p class="event-register-offer">
+                          Want one-click registration next time?
+                          <a href="{{ account_entry.create_url }}">Create a free DataTalks.Club account</a>
+                        </p>
+                      {% endif %}
                     {% elif registered == "closed" %}
                       <div
                         class="callout callout-attention event-register-notice"

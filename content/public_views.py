@@ -51,7 +51,6 @@ from courses.models import (
 )
 from event_registrants.newsletter_contacts import queue_event_newsletter_consent
 from event_registrants.registrant_mail import (
-    queue_registration_confirmed,
     send_registration_confirmed,
 )
 from events.cohorts import public_qna_link
@@ -870,7 +869,26 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
     # The email form's outcome for this browser: "pending" until the emailed
     # link is followed, then "confirmed".
     email_registration = None
-    if not viewer.is_authenticated:
+    if event_state == "upcoming" and viewer.is_authenticated and viewer.email:
+        # A member whose address is not confirmed yet holds a pending seat
+        # until the emailed link is clicked (intake 223bd9d8): the card says
+        # so instead of offering the one-click form again.
+        if not viewer_registered:
+            from community_base.events.models import EventRegistration
+            from django.db.models import Q
+
+            waiting = (
+                EventRegistration.objects.filter(
+                    Q(user=viewer) | Q(normalized_email=viewer.email.strip().lower()),
+                    event=identity,
+                    status=EventRegistration.Status.PENDING_VERIFICATION,
+                )
+                .only("original_email")
+                .first()
+            )
+            if waiting is not None:
+                email_registration = {"email": waiting.original_email, "pending": True}
+    elif not viewer.is_authenticated:
         from community_base.events.models import EventRegistration
 
         remembered = _remembered_email_registration(request, identity)
@@ -1279,8 +1297,6 @@ def event_register(request: HttpRequest, event_id: str, slug: str) -> HttpRespon
     if asked and UNDECIDED_REGISTRATION_CONSENT_REQUIRED and not agreed:
         return redirect(f"{canonical}?registered=newsletter_required")
     consent_required = asked and agreed
-    newsletter_consent: bool | None = True if consent_required else None
-    consent_version = settings.EVENT_NEWSLETTER_CONSENT_VERSION if consent_required else ""
     company = str(request.POST.get("company") or "").strip()[:200]
     try:
         config: EventOperatorConfig | None = identity.operator_config
@@ -1292,24 +1308,34 @@ def event_register(request: HttpRequest, event_id: str, slug: str) -> HttpRespon
         else None
     )
 
-    # An account registers at once: the address is the account's own.  The
-    # email form only holds a pending seat; the link emailed to that address
-    # confirms it (`event_registration_verify`).
+    # First touch (intake 223bd9d8), the course registration's rule
+    # (``courses.services.email_verification``): the address, not the account
+    # or the form, decides.  A confirmed address -- one of our links was
+    # clicked for it before -- registers at once.  Any other address, a
+    # signed-in member's included, holds a pending seat and gets one email:
+    # the confirmation link.  Nothing else (the "you're registered" email,
+    # reminders, the newsletter) goes out before that click.
+    from courses.services import email_verification
+
     Status = EventRegistration.Status
-    initial_status = Status.CONFIRMED if account is not None else Status.PENDING_VERIFICATION
     now = timezone.now()
-    expires_at = None if account is not None else now + EVENT_VERIFICATION_TTL
     with transaction.atomic():
-        if account is not None and consent_required:
-            # Owner rule (2026-12-06): a ticked box is an opt-in that our own
-            # confirmation click must confirm, also for a provider-verified
-            # account -- the account gets the newsletter-confirm email (an email +
-            # password account already clicked its verification link and is
-            # active at once).  Never subscribed directly here.
-            from accounts.services.newsletter_consent import record_signup_email_choice
-
-            record_signup_email_choice(account, subscribe=True, source="event registration")
-
+        _address, decision = email_verification.claim(normalized_email, now)
+        address_confirmed = decision == email_verification.CONFIRMED
+        if not address_confirmed and decision == email_verification.AWAITING:
+            # The seat's own link goes out: stamp it as the latest request.
+            email_verification.note_requested(_address, now)
+        # A box ticked on a form nobody proved now is not consent: an email
+        # form posted for an address confirmed earlier registers the seat,
+        # but the newsletter waits for an explicit opt-in (the course rule
+        # for a sign-up of a confirmed address, ``proven=False``).
+        if account is None and address_confirmed:
+            consent_required = False
+        newsletter_consent: bool | None = True if consent_required else None
+        consent_version = settings.EVENT_NEWSLETTER_CONSENT_VERSION if consent_required else ""
+        initial_status = Status.CONFIRMED if address_confirmed else Status.PENDING_VERIFICATION
+        verified_at = now if address_confirmed else None
+        expires_at = None if address_confirmed else now + EVENT_VERIFICATION_TTL
         registration, created = EventRegistration.objects.select_for_update().get_or_create(
             event=identity,
             normalized_email=normalized_email,
@@ -1318,13 +1344,13 @@ def event_register(request: HttpRequest, event_id: str, slug: str) -> HttpRespon
                 "original_email": email,
                 "display_name": display_name,
                 "status": initial_status,
-                "verified_at": now if account is not None else None,
+                "verified_at": verified_at,
                 "verification_expires_at": expires_at,
                 "newsletter_consent": newsletter_consent,
                 "newsletter_consent_version": consent_version,
                 "newsletter_consent_source": "event-registration" if newsletter_consent else "",
                 "newsletter_consented_at": now if newsletter_consent else None,
-                "abuse_metadata": {"verification_sends": 1} if account is None else {},
+                "abuse_metadata": {} if address_confirmed else {"verification_sends": 1},
             },
         )
         registration.event = identity
@@ -1335,7 +1361,7 @@ def event_register(request: HttpRequest, event_id: str, slug: str) -> HttpRespon
             registration.original_email = email
             registration.display_name = display_name
             registration.cancelled_at = None
-            registration.verified_at = now if account is not None else None
+            registration.verified_at = verified_at
             registration.verification_expires_at = expires_at
             registration.newsletter_consent = newsletter_consent
             registration.newsletter_consent_version = consent_version
@@ -1345,7 +1371,7 @@ def event_register(request: HttpRequest, event_id: str, slug: str) -> HttpRespon
             registration.newsletter_consented_at = now if newsletter_consent else None
             registration.save()
         elif not created and registration.status == Status.PENDING_VERIFICATION:
-            if account is not None:
+            if address_confirmed:
                 registration.status = Status.CONFIRMED
                 registration.verified_at = now
                 registration.verification_expires_at = None
@@ -1375,18 +1401,29 @@ def event_register(request: HttpRequest, event_id: str, slug: str) -> HttpRespon
                 registration=registration,
                 defaults=meta_defaults,
             )
-        if account is None and registration.status == Status.PENDING_VERIFICATION:
+        if registration.status == Status.PENDING_VERIFICATION:
+            # The only email before the click: the confirmation link.
             _send_event_registration_verification(
                 registration, identity, canonical, already_counted=created
             )
-        if confirmed_before is not True and registration.status == Status.CONFIRMED:
+        elif confirmed_before is not True and registration.status == Status.CONFIRMED:
+            if account is not None and consent_required:
+                # An already confirmed member continues as before (owner rule
+                # 2026-12-06): a ticked box is an opt-in our confirmation
+                # click must confirm -- the account gets the newsletter-confirm
+                # email (an email + password account already clicked its
+                # verification link and is active at once).
+                from accounts.services.newsletter_consent import record_signup_email_choice
+
+                record_signup_email_choice(account, subscribe=True, source="event registration")
             send_registration_confirmed(registration)
         # A confirmed seat with the box ticked is newsletter consent; Relay is
         # told after commit (once per registration version).
         queue_event_newsletter_consent(registration)
-    if account is not None:
-        return redirect(f"{canonical}?registered=ok")
     _remember_email_registration(request, registration)
+    if registration.status == Status.CONFIRMED:
+        if account is not None:
+            return redirect(f"{canonical}?registered=ok")
     return redirect(canonical)
 
 
@@ -1489,6 +1526,19 @@ def event_register_resend(request: HttpRequest, event_id: str, slug: str) -> Htt
     if request.method != "POST":
         return redirect(canonical)
     remembered = _remembered_email_registration(request, identity)
+    if remembered is None and request.user.is_authenticated and request.user.email:
+        # A member's pending seat (unconfirmed address), from any browser.
+        from django.db.models import Q
+
+        remembered = (
+            EventRegistration.objects.filter(
+                Q(user=request.user) | Q(normalized_email=request.user.email.strip().lower()),
+                event=identity,
+                status=EventRegistration.Status.PENDING_VERIFICATION,
+            )
+            .only("id")
+            .first()
+        )
     outcome = "resent"
     with transaction.atomic():
         registration = (
@@ -1524,7 +1574,18 @@ def event_registration_verify(request: HttpRequest) -> HttpResponse:
                 status=400,
             )
         )
+    from courses.services import email_verification
+
+    seat_email = (
+        EventRegistration.objects.filter(pk=payload["registration_id"])
+        .values_list("normalized_email", flat=True)
+        .first()
+    )
     with transaction.atomic():
+        # The address first, then the seat: every first-touch path takes the
+        # locks in this order (``courses.services.email_verification``).
+        if seat_email:
+            email_verification.lock_address(seat_email)
         # One locked read brings everything the confirmation needs: the event
         # (redirect target, mail context), its series (mail sender) and the
         # account (mail recipient, timezone), instead of a lazy round trip to
@@ -1549,16 +1610,20 @@ def event_registration_verify(request: HttpRequest) -> HttpResponse:
         if pending and not may_register(registration.user, registration.event):
             return redirect(f"{canonical_detail_path(registration.event)}?registered=not_eligible")
         if pending:
-            registration.status = EventRegistration.Status.CONFIRMED
-            registration.verified_at = timezone.now()
-            registration.verification_expires_at = None
-            registration.save(
-                update_fields=["status", "verified_at", "verification_expires_at", "updated_at"]
-            )
             # One durable intent, committed with the seat: the worker queues
             # the "you're registered" mail and, the click having confirmed the
             # address, the newsletter consent (a round trip each saved here).
-            queue_registration_confirmed(registration)
+            email_verification.confirm_event_seat(registration)
+        if registration.status == EventRegistration.Status.CONFIRMED:
+            # The click proves the address for every first touch: the
+            # address's other waiting event seats, course registrations and
+            # course sign-ups are confirmed with it, and it is never asked
+            # again (intake 223bd9d8).  Idempotent for a repeated click.
+            email_verification.confirm_address(
+                registration.normalized_email,
+                method=email_verification.EmailVerification.Method.EVENT_LINK,
+                exclude_seat_id=registration.pk,
+            )
     _remember_email_registration(request, registration)
     if registration.status == EventRegistration.Status.CONFIRMED:
         _grant_quick_account(request, registration)

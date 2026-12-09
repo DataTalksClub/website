@@ -239,6 +239,15 @@ class EventRegisterPostQueryBudgetTests(TestCase):
             password="pw",
             newsletter_subscribed=True,
         )
+        # A member whose address one of our links confirmed registers at
+        # once (intake 223bd9d8); an unconfirmed one is pinned in
+        # ``test_event_first_touch``.
+        from django.utils import timezone
+
+        from courses.models.email_verification import EmailVerification
+
+        for address in ("warm_u@example.com", "auth_u@example.com"):
+            EmailVerification.objects.create(email_normalized=address, confirmed_at=timezone.now())
         with (
             override_settings(COMMUNITY_BASE=relay_cfg),
             patch("community_base.jobs.backends.relay.submit_async", return_value=True),

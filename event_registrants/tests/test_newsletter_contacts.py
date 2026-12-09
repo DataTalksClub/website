@@ -49,6 +49,13 @@ class EventNewsletterContactsTests(RegistrantMailTestCase):
         )
         user.newsletter_subscribed = subscribed
         user.save(update_fields=["newsletter_subscribed"])
+        # One-click registration needs an address one of our links confirmed
+        # (intake 223bd9d8); an unconfirmed member waits on the event link.
+        from courses.models.email_verification import EmailVerification
+
+        EmailVerification.objects.create(
+            email_normalized="member@example.invalid", confirmed_at=timezone.now()
+        )
         self.client.force_login(user)
         return user
 

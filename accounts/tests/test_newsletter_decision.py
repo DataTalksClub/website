@@ -118,6 +118,9 @@ class EventRegistrationNewsletterTests(TestCase):
             newsletter_subscribed=False,
             newsletter_preference_changed_at=timezone.now(),
         )
+        from courses.models.email_verification import EmailVerification
+
+        EmailVerification.objects.create(email_normalized=member.email, confirmed_at=timezone.now())
         self.client.force_login(member)
         page = self.client.get(self.path).content.decode()
         self.assertNotIn('name="newsletter_consent"', page)

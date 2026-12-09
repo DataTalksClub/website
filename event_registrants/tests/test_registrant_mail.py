@@ -59,6 +59,13 @@ class ConfirmationTests(RegistrantMailTestCase):
         )
         member.newsletter_subscribed = True
         member.save(update_fields=["newsletter_subscribed"])
+        # One click needs an address confirmed by one of our links (intake
+        # 223bd9d8); ``test_first_touch`` pins the unconfirmed member.
+        from courses.models.email_verification import EmailVerification
+
+        EmailVerification.objects.create(
+            email_normalized="member@example.invalid", confirmed_at=timezone.now()
+        )
         self.client.force_login(member)
 
         self.client.post(f"{self.path}/register")

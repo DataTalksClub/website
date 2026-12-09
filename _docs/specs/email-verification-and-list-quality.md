@@ -53,6 +53,29 @@ Two separate facts are tracked, and they are easy to mix up:
 | Account address verified (allauth `EmailAddress.verified`) | our confirmation link, or a provider-verified social sign-in | sign-in, Slack, account features |
 | Address confirmed (double opt-in) | our confirmation link only (website, or CMP after the backfill window) | the states below, the newsletter, the in-mail prompt |
 
+### One first touch for events, courses and downloads (owner, 2026-12-09, intake 223bd9d8)
+
+"Ask them to confirm their email and don't send them anything before we get
+the confirmation. The first touch flow should be the same across all the
+resources -- events, courses, downloadables."
+
+The address-level state in `courses.services.email_verification` is the one
+first-touch gate. A website event registration, a course registration and a
+download form all ask it the same question (`claim`):
+
+- **Unconfirmed address** (typed into a form, or a signed-in member's own,
+  social sign-in included): the only email is the confirmation link. The
+  seat, registration or download waits; the "you're registered" email,
+  reminders, cohort welcome, newsletter activation and the file wait for the
+  click.
+- **Confirmed address**: continues as before -- one-click event seat, course
+  registration confirmed at once. A form nobody proved on this post never
+  turns its ticked newsletter box into consent.
+- **Any of our confirmation links** (event, course, new-visitor, account)
+  confirms the address and everything still waiting on it, across events and
+  courses (`confirm_address`), so one click is enough. A recorded newsletter
+  decision is never changed by the click.
+
 ## The owner's rules
 
 1. New sign-ups confirm their email. Email + password accounts already must
