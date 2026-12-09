@@ -33,7 +33,6 @@ from courses.course_page_content import (
     split_current_edition,
     submission_progress,
 )
-from courses.services.cohort_url_policy import cohort_path_only
 from courses.models.cohort import (
     Cohort,
     Course,
@@ -48,6 +47,7 @@ from courses.models.project import Project, ProjectState, ProjectSubmission
 from courses.models.shared_curriculum import CohortSharedModule, SharedModule
 from courses.models.testimonial import TestimonialPlacement
 from courses.registration_wall import application_status, registration_wall_context
+from courses.services.cohort_url_policy import cohort_path_only
 from courses.services.curriculum_flow import build_curriculum_flow
 from courses.services.invite_links import invite_link_for_family
 from courses.services.registration_campaigns import (
@@ -600,19 +600,41 @@ def visible_course_editions(course: Cohort) -> list[Cohort]:
     )
 
 
+#: The longest opening sentence a compact instructor card keeps.
+_INSTRUCTOR_LINE_MAX = 160
+
+
+def _instructor_line(record: dict[str, Any]) -> str:
+    """At most one short sentence under an instructor's name, or ``""``.
+
+    The role line is already the profile bio's first sentence distilled
+    ("Founder of DataTalks.Club"), so a person with a role gets nothing more;
+    one without gets the bio's opening sentence when it is short.
+    """
+
+    if record.get("role"):
+        return ""
+    for block in record.get("bio_blocks") or ():
+        if block.get("kind") == "paragraph":
+            first = re.split(r"(?<=[.!?])\s+", str(block.get("text", "")).strip(), maxsplit=1)[0]
+            return first if len(first) <= _INSTRUCTOR_LINE_MAX else ""
+    return ""
+
+
 def _family_instructors(family: Any) -> tuple[dict[str, Any], ...]:
-    """The family's instructors as event speakers, for the events' people block.
+    """The family's instructors, as compact people cards.
 
     ``Course.instructors`` carries ``{"name", "url"}`` from the course
     repository.  Each is matched by name to its published person record and
     turned into the same ``{key, name, public_path}`` credit an event speaker
-    is, then joined to that profile's role, bio and own links by the events'
-    own adapter (``content.event_speakers``), so the course page draws its
-    instructors exactly as ``/events/<slug>`` draws its speakers (owner
-    feedback 2026-12-09: "the usual way we include people to events").  An
-    instructor with no published profile keeps their name, unlinked, over the
-    initials disc -- the events' own fallback; a missing profile is a data
-    fix, not a silent drop.
+    is, then joined to that profile by the events' own adapter
+    (``content.event_speakers``), so the portrait, profile link and role are
+    the ones ``/events/<slug>`` shows.  The course page draws the compact
+    form of the shared ``public/_person_about.html`` block (owner feedback
+    2026-12-09, "too verbose"): face, linked name, role and at most one
+    short sentence -- no full bio, topics list or outside links.  An
+    instructor with no published profile keeps their name, unlinked, over
+    the initials disc; a missing profile is a data fix, not a silent drop.
     """
 
     from content import catalogue
@@ -644,8 +666,18 @@ def _family_instructors(family: Any) -> tuple[dict[str, Any], ...]:
                 "public_path": public_path if public_path.startswith("/") else "",
             }
         )
-    return event_speaker_records(
+    records = event_speaker_records(
         credits, people_by_slug=people_by_slug, people_by_path=people_by_path
+    )
+    return tuple(
+        {
+            "key": record["key"],
+            "name": record["name"],
+            "public_path": record["public_path"],
+            "role": record["role"],
+            "line": _instructor_line(record),
+        }
+        for record in records
     )
 
 

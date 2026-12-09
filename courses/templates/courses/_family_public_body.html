@@ -95,14 +95,16 @@
             </div>
           </div>
           {% comment %}
-            The events' people block (public/event_detail.html "Speakers"):
-            each instructor through public/_event_speaker.html -- the lead
-            chip with their role, their profile bio and own links -- in the
-            same .person-about-list (owner feedback 2026-12-09).
+            The shared people block events and podcast guests use
+            (public/_person_about.html) in its compact form: face, name
+            linked to the profile, role and at most one short sentence --
+            no full bio, topics or outside links (owner feedback 2026-12-09,
+            "too verbose").  A grid: three a row on a desktop, two on a
+            tablet, one on a phone (.card-grid-3).
           {% endcomment %}
-          <div class="person-about-list">
+          <div class="card-grid card-grid-3 person-about-list family-instructor-grid">
             {% for instructor in family_instructors %}
-              {% include "public/_event_speaker.html" with speaker=instructor only %}
+              {% include "public/_person_about.html" with person=instructor role=instructor.role bio_text=instructor.line only %}
             {% endfor %}
           </div>
         </section>

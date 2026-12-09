@@ -55,12 +55,27 @@ class FamilyInstructorsTests(SimpleTestCase):
         self.assertEqual(ada_record["key"], "ada-lovelace")
         self.assertEqual(ada_record["public_path"], "/people/ada-lovelace/")
         self.assertEqual(ada_record["role"], "Mathematician at the Analytical Engine")
-        self.assertEqual(ada_record["bio_blocks"][0]["text"], "Ada wrote the first program.")
-        self.assertEqual(ada_record["profile_links"][0].url, "https://linkedin.com/in/ada")
-        # No profile: the events' own fallback -- the name, unlinked, no bio.
+        # The role already distils the bio's first sentence: nothing more.
+        self.assertEqual(ada_record["line"], "")
+        self.assertNotIn("bio_blocks", ada_record)
+        self.assertNotIn("profile_links", ada_record)
+        # No profile: the name, unlinked, no line.
         self.assertEqual(none_record["name"], "No Profile")
         self.assertEqual(none_record["public_path"], "")
-        self.assertEqual(none_record["bio_blocks"], ())
+        self.assertEqual(none_record["line"], "")
+
+    def test_line_is_one_short_opening_sentence_only_without_a_role(self):
+        from courses.views.course_page_context import _instructor_line
+
+        def record(text, role=""):
+            return {"role": role, "bio_blocks": ({"kind": "paragraph", "text": text},)}
+
+        self.assertEqual(
+            _instructor_line(record("Builds data tools. Also teaches.")), "Builds data tools."
+        )
+        self.assertEqual(_instructor_line(record("Builds data tools.", role="Engineer")), "")
+        self.assertEqual(_instructor_line(record("A" * 200 + ". Short.")), "")
+        self.assertEqual(_instructor_line({"role": "", "bio_blocks": ()}), "")
 
 
 class FamilyCourseSectionsTests(SimpleTestCase):
@@ -194,18 +209,20 @@ class FamilyPageStructureTests(TestCase):
         ):
             self.assertNotContains(response, gone)
 
-    def test_instructors_use_the_event_speakers_people_block(self):
+    def test_instructors_are_the_compact_shared_people_block_in_a_grid(self):
         response = self.client.get(self.url)
         body = response.content.decode()
         section = body[body.index('class="family-chapter family-instructors"') :]
         section = section[: section.index("</section>")]
 
-        # The same markup /events/<slug> draws its speakers with
-        # (public/_event_speaker.html -> public/_person_about.html).
-        self.assertIn('<div class="person-about-list">', section)
+        # The shared people block (public/_person_about.html) events and
+        # podcast guests use, compact: no bio, topics or outside links.
+        self.assertIn(
+            '<div class="card-grid card-grid-3 person-about-list family-instructor-grid">', section
+        )
         self.assertEqual(section.count('<article class="person-about">'), 2)
         self.assertEqual(section.count('class="person-chip-lead person-about-credit"'), 2)
-        self.assertNotIn('class="person-chips"', section)
+        self.assertNotIn("person-about-links", section)
         # Without a published profile: initials disc, plain name, no outside link.
         self.assertIn('<span class="person-chip-name">Ada Lovelace</span>', section)
         self.assertIn('<span class="person-chip-name">Alan Turing</span>', section)
