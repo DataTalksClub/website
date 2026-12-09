@@ -2287,7 +2287,7 @@ anonymously. A CI-started sync uses the HEAD the workflow resolved with its own 
 downloads it from codeload (`content_sync.ci_trigger.PinnedCommitGitHubClient`); a manual
 sync resolves HEAD from the ref advertisement. Neither path is charged against the REST
 API's anonymous quota of 60 requests an hour per IP, which every container on contabo-a shares;
-on 2026-12-09 15:52–16:09 UTC that exhausted quota failed every sync with `GitHub request
+on 2026-12-09 from ~15:52 UTC the sign-in keep-warm (`HEAD https://api.github.com/` from every Gunicorn worker every 60-90 s, since fixed to the uncharged `/rate_limit`) exhausted that quota and failed every sync with `GitHub request
 failed with status 403`. A refused request now records why on the `SyncLog` error:
 `(rate limited)` with `quota 0/60`, the UTC reset time and GitHub's message, or
 `(credentials rejected)` / `(forbidden: credentials lack access)` for an auth problem. A
