@@ -8,6 +8,7 @@ raw ``correct_answer`` column, which a source-managed question leaves empty
 words instead of drawing an empty field.
 """
 
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest import mock
 
@@ -56,7 +57,7 @@ class ScoredHomeworkFreeFormViewTests(HomeworkDetailViewTestBase):
     def setUp(self):
         super().setUp()
         self.homework.state = HomeworkState.SCORED.value
-        self.homework.due_date = timezone.now() - timezone.timedelta(days=2)
+        self.homework.due_date = timezone.now() - timedelta(days=2)
         self.homework.save(update_fields=["state", "due_date"])
 
     def test_signed_out_reader_sees_the_expected_value_of_a_checked_question(self):

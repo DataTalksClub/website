@@ -343,7 +343,7 @@ def family_course_state(
         for cohort in ended
     )
     ended_cohort = ended[0] if ended else None
-    common = {
+    common: dict[str, Any] = {
         "ended_cohort": ended_cohort,
         "ended_on": past_editions[0].ended_on if past_editions else None,
         "self_paced_cohort": self_paced,

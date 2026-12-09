@@ -254,7 +254,9 @@ class LessonTitlesAreUniqueTests(SharedWorldTestCase):
         for lesson in SharedLesson.objects.filter(module__curriculum=self.shared):
             url = reverse("shared_lesson", args=[self.course.slug, lesson.module.slug, lesson.slug])
             body = self.client.get(url).content.decode()
-            titles.append(re.search(r"<title>(.*?)</title>", body, re.DOTALL).group(1).strip())
+            match = re.search(r"<title>(.*?)</title>", body, re.DOTALL)
+            assert match is not None, url
+            titles.append(match.group(1).strip())
 
         self.assertEqual(len(titles), 7)
         self.assertEqual(len(set(titles)), len(titles), titles)

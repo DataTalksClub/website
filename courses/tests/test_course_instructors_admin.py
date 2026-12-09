@@ -2,6 +2,7 @@
 
 import json
 from datetime import timedelta
+from typing import Any
 
 from django.contrib.auth.models import Permission
 from django.test import TestCase
@@ -87,6 +88,7 @@ class CourseInstructorsAdminApiTests(TestCase):
         )
 
     def test_set_rejects_a_bad_list(self):
+        body: Any
         for body in (
             {"instructors": "Ada"},
             {"instructors": [{"name": ""}]},

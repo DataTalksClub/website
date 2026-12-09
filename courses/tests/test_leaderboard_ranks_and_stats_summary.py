@@ -100,9 +100,7 @@ class LeaderboardFixture(TestCase):
 
     def ranks_on_page(self, response):
         content = response.content.decode()
-        return re.findall(
-            r'<span class="sr-only">Position</span>\s*(\S+)\s*</p>', content
-        )
+        return re.findall(r'<span class="sr-only">Position</span>\s*(\S+)\s*</p>', content)
 
 
 class LeaderboardRankTests(LeaderboardFixture):
@@ -162,9 +160,7 @@ class LeaderboardEmptyStateTests(LeaderboardFixture):
         response = self.leaderboard()
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(
-            response, "The leaderboard starts after the first homework is scored."
-        )
+        self.assertContains(response, "The leaderboard starts after the first homework is scored.")
         self.assertEqual(self.ranks_on_page(response), [])
         self.assertNotIn("None", _text(response))
         self.assertNotContains(response, "Position:")
@@ -176,9 +172,7 @@ class LeaderboardEmptyStateTests(LeaderboardFixture):
 
         response = self.leaderboard()
 
-        self.assertContains(
-            response, "The leaderboard starts after the first homework is scored."
-        )
+        self.assertContains(response, "The leaderboard starts after the first homework is scored.")
         self.assertNotIn("None", _text(response))
 
 

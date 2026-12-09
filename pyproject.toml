@@ -539,6 +539,22 @@ module = [
     "courses.tests.test_project_page_states",
     # Per-member cache of the signed-in home's context (intake 7e1c92f6).
     "courses.services.member_home_cache",
+    "courses.services.lesson_page_meta",
+    "courses.services.module_numbering",
+    "courses.services.self_paced",
+    "courses.tests.test_cohort_noindex",
+    "courses.tests.test_homework_free_form_expected_answer",
+    "courses.tests.test_module_numbering_and_lesson_meta",
+    "courses.tests.test_self_paced_rollover",
+    "courses.views.self_paced",
+    "courses.instructor_capabilities",
+    "courses.services.instructors_admin",
+    "courses.tests.test_course_instructors_admin",
+    "courses.course_state",
+    "courses.templatetags.course_dates",
+    "courses.tests.test_course_states",
+    "courses.leaderboard_ranking",
+    "courses.tests.test_leaderboard_ranks_and_stats_summary",
 ]
 ignore_errors = false
 

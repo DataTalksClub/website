@@ -524,8 +524,8 @@ def stay_self_paced(registration: CourseRegistration) -> None:
     """
 
     with transaction.atomic():
-        registration = (
-            CourseRegistration.objects.select_related("campaign", "user").get(pk=registration.pk)
+        registration = CourseRegistration.objects.select_related("campaign", "user").get(
+            pk=registration.pk
         )
         cohort_id = registration.course_id
         user = _account_for(registration)
