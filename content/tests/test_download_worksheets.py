@@ -133,7 +133,7 @@ class DownloadWorksheetParserTests(TestCase):
             "unknown field": _yaml(_worksheet(extra="x")),
             "missing field": _yaml({k: v for k, v in _worksheet().items() if k != "closing"}),
             "plain http link": _yaml(_worksheet(links=[{"label": "x", "url": "http://x.test/"}])),
-            "too many modules": _yaml(_worksheet(modules=[_module(n) for n in range(1, 10)])),
+            "too many modules": _yaml(_worksheet(modules=[_module(n) for n in range(1, 18)])),
             "no checks": _yaml(_worksheet(modules=[{**_module(1), "checks": []}])),
             "empty task": _yaml(_worksheet(modules=[{**_module(1), "task": " "}])),
         }
@@ -194,17 +194,15 @@ class WorksheetPdfRouteTests(TestCase):
             "A synthetic lead.",
             "Step three.",
             "A synthetic closing line.",
-            "READY WHEN",
+            "CHECKLIST",
             "MINI TASK",
-            "EVIDENCE",
-            "DONE ON",
+            "LINK TO YOUR CODE",
             "Not started",
             "In progress",
         ):
             self.assertIn(expected, drawn)
         for number in range(1, 7):
             module = _module(number)
-            self.assertIn(f"MODULE {number}", drawn)
             for text in (module["title"], module["focus"], module["task"], *module["checks"]):
                 self.assertIn(text, drawn)
 

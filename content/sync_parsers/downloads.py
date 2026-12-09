@@ -4,7 +4,7 @@ A worksheet is authored in the structured content repository as
 ``downloads/<slug>.yaml``; its public page is ``/resources/<slug>``, where the
 form hands out the PDF.  The
 record carries exactly what the document prints -- the heading copy, the
-how-to steps, the modules (each with its readiness checks and its mini task),
+how-to steps, the modules (each with its checklist and its mini task),
 the closing line and the links -- and the website draws the PDF from it at
 request time (``content.download_documents``).  Nothing stores a PDF.
 
@@ -62,8 +62,8 @@ _OPTIONAL_FIELDS = {"course_slug", "category", "inside", "page_lead"}
 MAX_COURSE_SLUG = 80
 MAX_CATEGORY = 60
 _MODULE_FIELDS = {"title": 80, "focus": 200, "task": 400}
-#: What fits a one-to-two page A4 worksheet.
-MAX_MODULES = 8
+#: What fits a printable A4 worksheet: one card per concept.
+MAX_MODULES = 16
 MAX_CHECKS = 4
 MAX_STEPS = 4
 MAX_LINKS = 4
