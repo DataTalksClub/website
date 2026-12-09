@@ -567,6 +567,11 @@ module = [
     "courses.services.module_homework",
     "courses.views.module_homework",
     "courses.tests.test_module_homework",
+    # Operator cohort package-mail preview and explicit test-send (intake 07d53653).
+    "course_management.package_mail_preview",
+    "api.views.course_package_mail",
+    "api.openapi.package_mail",
+    "api.tests.test_course_package_mail",
 ]
 ignore_errors = false
 

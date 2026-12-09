@@ -1,19 +1,22 @@
 from django.urls import path
 
 from .openapi.spec import openapi_json_view
-from .views import course_exports
-from .views import course_repository_webhooks
-from .views import courses
-from .views import enrollment_certificates
-from .views import enrollment_graduates
-from .views import health
-from .views import homework_exports
-from .views import homeworks
-from .views import leaderboard_exports
-from .views import project_exports
-from .views import projects
-from .views import questions
-from .views import registration_campaigns
+from .views import (
+    course_exports,
+    course_package_mail,
+    course_repository_webhooks,
+    courses,
+    enrollment_certificates,
+    enrollment_graduates,
+    health,
+    homework_exports,
+    homeworks,
+    leaderboard_exports,
+    project_exports,
+    projects,
+    questions,
+    registration_campaigns,
+)
 
 urlpatterns = [
     path(
@@ -72,6 +75,16 @@ urlpatterns = [
         "courses/<slug:course_slug>/",
         courses.course_detail_view,
         name="api_course_detail",
+    ),
+    path(
+        "courses/<slug:course_slug>/package-mail/preview/",
+        course_package_mail.course_package_mail_preview_view,
+        name="api_course_package_mail_preview",
+    ),
+    path(
+        "courses/<slug:course_slug>/package-mail/test-send/",
+        course_package_mail.course_package_mail_test_send_view,
+        name="api_course_package_mail_test_send",
     ),
     path(
         "registration-campaigns/",
@@ -157,10 +170,7 @@ urlpatterns = [
         name="api_questions",
     ),
     path(
-        (
-            "courses/<slug:course_slug>/homeworks/<int:homework_id>/"
-            "questions/<int:question_id>/"
-        ),
+        ("courses/<slug:course_slug>/homeworks/<int:homework_id>/questions/<int:question_id>/"),
         questions.question_detail_view,
         name="api_question_detail",
     ),

@@ -333,6 +333,8 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "allauth.socialaccount.views.LoginErrorView": PRIVATE_DYNAMIC,
     "allauth.socialaccount.views.SignupView": PRIVATE_DYNAMIC,
     "api.views.course_exports.course_criteria_yaml_view": PRIVATE_DYNAMIC,
+    "api.views.course_package_mail.course_package_mail_preview_view": PRIVATE_DYNAMIC,
+    "api.views.course_package_mail.course_package_mail_test_send_view": PRIVATE_DYNAMIC,
     "api.views.courses.course_detail_view": PRIVATE_DYNAMIC,
     "api.views.courses.courses_list_view": PRIVATE_DYNAMIC,
     "api.views.enrollment_certificates.bulk_update_enrollment_certificates_view": PRIVATE_DYNAMIC,
