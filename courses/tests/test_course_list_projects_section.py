@@ -44,7 +44,7 @@ class CourseListProjectsSectionTest(CourseListViewTestBase):
         content = response.content.decode()
 
         projects_index = content.index('class="courses-projects shell-breakout"')
-        faq_index = content.index('<section class="courses-faq', projects_index)
+        faq_index = content.index('class="faq courses-faq', projects_index)
         section_html = content[projects_index:faq_index]
 
         self.assertIn('class="courses-projects-art"', section_html)
@@ -93,3 +93,27 @@ class CourseListNoStatsStripTest(CourseListViewTestBase):
 
         self.assertNotContains(response, 'class="courses-stats"')
         self.assertNotContains(response, "now and always")
+
+
+class CourseListFaqSectionTest(CourseListViewTestBase):
+    """/courses draws its FAQ through the shared, centred section (owner, 2026-12-09)."""
+
+    def test_faq_is_the_shared_centred_section(self):
+        content = self.course_list_response().content.decode()
+        start = content.index('class="faq courses-faq shell-breakout"')
+        section = content[start : content.index("</section>", start)]
+        self.assertIn("data-faq", section)
+        self.assertIn('<div class="faq-column">', section)
+        self.assertIn('<h2 id="courses-faq-heading">Frequent questions</h2>', section)
+        self.assertIn('class="faq-list"', section)
+        self.assertIn('href="/slack">Join Slack</a>', section)
+        self.assertNotIn("ask away", content)
+        self.assertIn('"@type": "FAQPage"', section)
+
+    def test_certificate_answer_starts_with_the_answer(self):
+        content = self.course_list_response().content.decode()
+        question = content.index("Do I get a certificate?</h3>")
+        answer = content[question : content.index("</details>", question)]
+        self.assertRegex(
+            answer, r"<p>\s*Yes\. You get a certificate when you pass the final project"
+        )

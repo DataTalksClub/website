@@ -289,27 +289,12 @@
         </section>
       {% endif %}
 
-      {% if family_faq_questions or family_has_a_real_cohort or course_family.faq_document_url %}
-        <section class="family-chapter family-faq" aria-labelledby="faq-heading">
-          <div class="band-head">
-            <div>
-              <h2 id="faq-heading">Questions before you start?</h2>
-            </div>
-          </div>
-          {% if family_faq_questions or family_has_a_real_cohort %}
-            {% faq items=family_faq_questions closing_url=family_faq_url closing_label="See the full course FAQ →" %}
-              {% if family_has_a_real_cohort %}
-                {% include "courses/_common_faq_items.html" %}
-              {% endif %}
-            {% endfaq %}
-          {% elif course_family.faq_document_url %}
-            <p class="family-empty">This course keeps its own frequently asked questions.</p>
-            <a
-              class="band-link"
-              href="{{ course_family.faq_document_url }}"
-              target="_blank"
-              rel="noopener noreferrer"
-            >Course FAQ →</a>
+      {% if family_faq_questions or family_has_a_real_cohort %}
+        {% faq heading="Questions before you start?" section_class="family-chapter family-faq" items=family_faq_questions closing_url=family_faq_url closing_label="See the full course FAQ →" %}
+          {% if family_has_a_real_cohort %}
+            {% include "courses/_common_faq_items.html" %}
           {% endif %}
-        </section>
+        {% endfaq %}
+      {% elif course_family.faq_document_url %}
+        {% faq heading="Questions before you start?" section_class="family-chapter family-faq" closing="This course keeps its own frequently asked questions." closing_url=course_family.faq_document_url closing_label="Course FAQ →" closing_external=True %}{% endfaq %}
       {% endif %}

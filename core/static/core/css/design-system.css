@@ -663,16 +663,36 @@ a {
   padding: calc(var(--space-card) - var(--space-3)) var(--space-card);
 }
 
-/* The FAQ list (`core/_faq.html`): the site's one way of writing
+/* The FAQ section (`core/_faq.html`): the site's one way of writing
    questions and answers.  Each item is a native `<details>`: the question
    is the summary row with a chevron, closed by default, and the answer
-   stays in the DOM (indexed, found by find-in-page) until it opens.  One
-   column held to the reading width (`--reading-width`), left-aligned under
-   the section heading; the soft rule divides the items and closes the
-   list. */
+   stays in the DOM (indexed, found by find-in-page) until it opens.  The
+   heading, the list and the closing line are one column held to the
+   reading width (`--reading-width`) and centred in the column that holds
+   it, so the block sits in the middle of its band on every page (owner,
+   2026-12-09: "make it centered ... they all should look the same").
+   The soft rule divides the items and closes the list. */
+.faq-column {
+  margin-inline: auto;
+  max-width: var(--reading-width);
+  min-width: 0;
+}
+
+/* One heading size and one gap under it on every page, whatever the page
+   does to its other section headings. */
+.faq > .faq-column > .faq-head {
+  grid-template-columns: minmax(0, 1fr);
+  margin-bottom: var(--space-head);
+}
+
+.faq > .faq-column > .faq-head h2 {
+  font-size: clamp(1.4rem, 3vw, 1.87rem);
+  letter-spacing: -0.02em;
+  scroll-margin-top: 1.5rem;
+}
+
 .faq-list {
   border-bottom: var(--rule);
-  max-width: var(--reading-width);
 }
 
 .faq-list-item {
@@ -732,6 +752,19 @@ a {
 .faq-list-closing {
   color: var(--body-text);
   margin-top: var(--space-5);
+}
+
+.faq-list-closing + .faq-list-closing {
+  margin-top: var(--space-3);
+}
+
+/* A closing line written as a fragment (an Academy contact line) links the
+   way the band link does. */
+.faq-list-closing a {
+  color: var(--indigo);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
 }
 
 /* A wide element inside a reading column.  Some content genuinely cannot be

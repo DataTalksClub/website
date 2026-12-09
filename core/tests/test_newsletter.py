@@ -87,6 +87,15 @@ class NewsletterSignupTests(TestCase):
         self.assertEqual(body.count('<div class="search-row">'), 2)
         self.assertEqual(body.count(">Subscribe</button>"), 2)
 
+    def test_newsletter_faq_is_the_shared_section(self) -> None:
+        body = self.client.get(reverse("newsletter")).content.decode()
+        start = body.index('class="faq newsletter-chapter page-chapter"')
+        section = body[start : body.index("</section>", start)]
+        self.assertIn('<div class="faq-column">', section)
+        self.assertIn('<h2 id="newsletter-faq-heading">', section)
+        self.assertIn('class="faq-list"', section)
+        self.assertIn('href="/slack">Join Slack</a>', section)
+
     def test_newsletter_page_is_absent_without_its_row(self) -> None:
         from content.models import SyncedDocument
 

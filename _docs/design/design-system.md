@@ -1023,11 +1023,13 @@ wraps inside the pill and the pill grows, rather than pushing the page sideways.
 ### FAQ
 
 Every list of questions and answers on the site — the `/courses` catalogue, a
-course landing, `/newsletter`, `/slack`, a blog article's FAQ, the `/faq/<course>`
+course landing, `/newsletter`, a blog article's FAQ, the `/faq/<course>`
 pages, every Academy page with questions, and the "## FAQ" section that closes an
 Academy guide or recap — renders through **one partial, `templates/core/_faq.html`**,
-styled once in `design-system.css` (`.faq-list*`). No page writes its own question
-markup or CSS; `core/tests/test_design_faq_component.py` fails if one does.
+styled once in `design-system.css` (`.faq`, `.faq-column`, `.faq-head`, `.faq-list*`).
+The partial draws the whole section: the heading, the questions, the closing line and
+the JSON-LD. No page writes its own heading frame, question markup or CSS;
+`core/tests/test_design_faq_component.py` fails if one does.
 
 **Shape.** Questions fold. Each item is a native `<details>`: the question, a bold
 `h3`, is the `<summary>` row with the shared chevron (`.faq-list-marker`, the
@@ -1047,10 +1049,13 @@ wrote): collapsible questions across the whole site; then, after two columns cam
 uneven (long questions wrapping on one side, a gap on the other), "one column but
 maybe not full width".
 
-**Width.** One column, held to `--reading-width` (44rem) — wider than the prose
-measure, so most questions fit on one line, narrower than the container, so the
-chevron stays near the question — and left-aligned under the section heading. A page
-never sets the width or a column count.
+**Width.** One column (`.faq-column`), held to `--reading-width` (44rem) — wider than
+the prose measure, so most questions fit on one line, narrower than the container, so
+the chevron stays near the question — and **centred** in the column that holds it.
+The heading and the closing line share the list's left edge. A page never sets the
+width, the alignment or a column count. Owner, 2026-12-09: "faq on the courses page
+got pushed to the left, let's make it centered ... They all should look the same, use
+the same include."
 
 **Data.** Data stays where it lives: a synced row, the course FAQ document or an
 Academy record reaches the partial as a list of items; copy written in a template
@@ -1067,10 +1072,10 @@ move FAQ copy into Python to feed the partial. An item is:
 Items may be mappings or objects with those attributes.
 
 ```django
-{% include "core/_faq.html" with items=newsletter.faq %}
+{% include "core/_faq.html" with items=newsletter.faq heading="Questions before you subscribe" heading_id="newsletter-faq-heading" section_class="newsletter-chapter page-chapter" request=request only %}
 
 {% load faq %}
-{% faq items=family_faq_questions closing="Have more questions?" closing_url=slack_url closing_label="Join Slack" %}
+{% faq heading="Questions before you start?" section_class="family-chapter family-faq" items=family_faq_questions closing_url=family_faq_url closing_label="See the full course FAQ →" %}
   {% faqitem question="Is it really free?" unless_asked="free" %}
     Yes. Every video, homework and solution stays public.
   {% endfaqitem %}
@@ -1087,12 +1092,25 @@ thing twice. The catalogue's common questions live once in
 
 | Option | Meaning |
 | --- | --- |
-| `closing`, `closing_url`, `closing_label` | an optional closing line under the list: text, then a `.band-link` (a "Have more questions? Join Slack", a "See the full course FAQ →") |
+| `heading` | the section's `h2`; with it the block is a `<section>` labelled by it, without it a plain `<div>` (an article FAQ under the body's own heading, `/academy/faq/` under its `h1`, the invite rule) |
+| `heading_id` | the `h2`'s id (default `faq-heading`) |
+| `note`, `count=True` | a subline under the heading; `count=True` writes "N questions" |
+| `section_id`, `section_class` | the block's anchor (`questions`) and the page's band classes (background, seams) |
+| `more_questions` | the default closing line, "Have more questions? Join Slack" (only "Join Slack" is the link), closes every headed block with no closing line of its own; `False` leaves it off (the German guide) |
+| `closing`, `closing_url`, `closing_label`, `closing_external` | a page's own closing line instead: text, then a `.band-link` ("See the full course FAQ →", "Back to contents ↑") |
+| `closing_html` | a closing line as a rendered fragment (an Academy page's contact line) |
 | `permalinks=True` | a visible `#id` link under each answer (the `/faq/<course>` reference pages) |
 | `structured_data=False` | skip the block's own JSON-LD, for a page that draws several blocks and emits it once |
 
-The heading above the list is the page's own `.band-head` (`--space-head` below it);
-the partial draws no heading and no eyebrow, and renders nothing for an empty list.
+The heading is the partial's own `.band-head.faq-head`: one size
+(`clamp(1.4rem, 3vw, 1.87rem)`) and `--space-head` below it on every page, whatever the
+page does to its other section headings. The partial renders nothing when it has
+neither items nor a closing line. Pages include it with `only` (passing
+`request=request`), so a page variable never reaches an option by accident.
+
+**Answers.** Start with the direct answer — Yes, No, a number, a name — then explain
+how or why in one or two sentences ("Yes. You get a certificate when you pass the final
+project during a live cohort …"). Owner, 2026-12-09.
 
 **Structured data.** The partial emits one `FAQPage` JSON-LD script from the same
 items it draws (`faq_structured_data`), so the visible questions and the structured

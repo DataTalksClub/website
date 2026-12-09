@@ -1207,7 +1207,7 @@ class CourseFamilyFaqPreviewTests(TestCase):
         response = self.client.get(reverse("course_family", args=[family.slug]))
         body = response.content.decode()
 
-        self.assertContains(response, 'class="family-chapter family-faq"')
+        self.assertContains(response, 'class="faq family-chapter family-faq"')
         self.assertNotContains(response, 'class="panel panel-lavender panel-outlined family-faq"')
         self.assertContains(response, 'id="faq-heading"')
         # Last public content section: after "See what people have built",

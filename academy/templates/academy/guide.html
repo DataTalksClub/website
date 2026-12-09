@@ -145,14 +145,7 @@
   </section>
 
   {% if faq_items %}
-    <section class="academy-section" id="questions" aria-labelledby="faq-heading">
-      <div class="band-head">
-        <div>
-          <h2 id="faq-heading">{{ data.faq.heading }}</h2>
-        </div>
-      </div>
-      {% include "core/_faq.html" with items=faq_items %}
-    </section>
+    {% include "core/_faq.html" with items=faq_items heading=data.faq.heading section_id="questions" section_class="academy-section" more_questions=False request=request only %}
   {% endif %}
 
   <section class="academy-section" aria-labelledby="join-heading">
