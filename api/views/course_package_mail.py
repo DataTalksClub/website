@@ -108,10 +108,6 @@ def course_package_mail_test_send_view(request, course_slug: str):
     if name_error is not None or recipient_name is None:
         return name_error
 
-    idempotency_key, key_error = _optional_string(data, "idempotency_key", "")
-    if key_error is not None or idempotency_key is None:
-        return key_error
-
     cohort = get_object_or_404(Cohort, slug=course_slug)
     try:
         result = send_operator_test_package_mail(
@@ -119,7 +115,6 @@ def course_package_mail_test_send_view(request, course_slug: str):
             purpose,
             recipient_email=data.get("recipient"),
             recipient_name=recipient_name,
-            idempotency_suffix=idempotency_key,
         )
     except PackageMailPreviewError as exc:
         return error_response(str(exc), exc.code)

@@ -6,7 +6,6 @@ or mutating any learner, registration, or enrollment rows.
 
 from __future__ import annotations
 
-import uuid
 from dataclasses import dataclass
 from typing import Any
 
@@ -47,6 +46,10 @@ SUPPORTED_COHORT_MAIL_PURPOSES: tuple[str, ...] = (
 PREVIEW_TOKEN = "preview-token-not-valid"
 PREVIEW_RECIPIENT = "preview@example.invalid"
 OPERATOR_TEST_KEY_PREFIX = "operator-test"
+#: The only addresses an operator test-send may reach. A test must never be
+#: able to contact a learner or an arbitrary address; widening this tuple is a
+#: reviewed code change, not a request parameter.
+OPERATOR_TEST_RECIPIENTS: tuple[str, ...] = ("orin@datatalks.club",)
 
 
 class PackageMailPreviewError(ValueError):
@@ -123,6 +126,11 @@ def validate_single_recipient(recipient: object) -> str:
             "recipient must be a valid email address.",
             code="invalid_recipient",
         ) from exc
+    if cleaned not in OPERATOR_TEST_RECIPIENTS:
+        raise PackageMailPreviewError(
+            "recipient is not an approved operator test address.",
+            code="recipient_not_allowed",
+        )
     return cleaned
 
 
@@ -270,9 +278,10 @@ def send_operator_test_package_mail(
     *,
     recipient_email: object,
     recipient_name: str = "",
-    idempotency_suffix: str = "",
 ) -> dict[str, Any]:
-    """Send one audited operator test email without mutating cohort/learners."""
+    """Send one audited operator test email to an approved address, once.
+
+    Never creates or mutates a learner, registration or enrollment row."""
     valid_purpose = validate_purpose(purpose)
     email = validate_single_recipient(recipient_email)
     context, _ = build_cohort_mail_context(
@@ -285,14 +294,13 @@ def send_operator_test_package_mail(
         valid_purpose,
         recipient_name=recipient_name,
     )
-    suffix = (idempotency_suffix or "").strip()
-    if not suffix:
-        suffix = uuid.uuid4().hex[:12]
+    # One key per cohort, purpose and recipient: a repeated call replays the
+    # original delivery instead of sending a second email.
     key = mail_idempotency_key(
         OPERATOR_TEST_KEY_PREFIX,
         valid_purpose,
         cohort.slug,
-        suffix,
+        email,
     )
     delivery = send_package_mail(
         purpose=valid_purpose,

@@ -1,4 +1,7 @@
-from course_management.package_mail_preview import SUPPORTED_COHORT_MAIL_PURPOSES
+from course_management.package_mail_preview import (
+    OPERATOR_TEST_RECIPIENTS,
+    SUPPORTED_COHORT_MAIL_PURPOSES,
+)
 
 from .primitives import (
     OperationData,
@@ -56,10 +59,13 @@ PACKAGE_MAIL_SCHEMAS = {
                 "type": "string",
                 "enum": list(SUPPORTED_COHORT_MAIL_PURPOSES),
             },
-            "recipient": {"type": "string", "format": "email"},
+            "recipient": {
+                "type": "string",
+                "format": "email",
+                "enum": list(OPERATOR_TEST_RECIPIENTS),
+            },
             "confirm": {"type": "boolean"},
             "recipient_name": {"type": "string"},
-            "idempotency_key": {"type": "string"},
         },
     },
     "CoursePackageMailTestSendResponse": {

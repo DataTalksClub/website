@@ -38,6 +38,7 @@ class CoursePackageMailAPITests(TestCase):
             username="course_ops",
             email="ops@example.com",
             password="test-password",
+            is_staff=True,
         )
         cls.staff_auth = issue_staff_bearer(cls.staff_user)
 
@@ -179,6 +180,20 @@ class CoursePackageMailAPITests(TestCase):
         )
         self.assertEqual(multi_recipient.status_code, 400)
         self.assertEqual(multi_recipient.json()["code"], "invalid_recipient")
+
+        for arbitrary in ("learner@example.com", "alexey@datatalks.club"):
+            with self.subTest(recipient=arbitrary):
+                refused = self._post(
+                    self.test_send_url,
+                    {
+                        "purpose": "course-registration-confirmation",
+                        "recipient": arbitrary,
+                        "confirm": True,
+                    },
+                    auth=self.staff_auth,
+                )
+                self.assertEqual(refused.status_code, 400)
+                self.assertEqual(refused.json()["code"], "recipient_not_allowed")
         self.assertEqual(EmailDelivery.objects.count(), 0)
 
     def test_test_send_creates_single_audited_delivery_without_cohort_mutation(self):
@@ -190,7 +205,6 @@ class CoursePackageMailAPITests(TestCase):
                 "recipient": "orin@datatalks.club",
                 "confirm": True,
                 "recipient_name": "Orin",
-                "idempotency_key": "de2027-check-1",
             },
             auth=self.staff_auth,
         )
@@ -206,7 +220,7 @@ class CoursePackageMailAPITests(TestCase):
         self.assertIsNone(delivery.recipient_user_id)
         self.assertEqual(delivery.purpose, "course-registration-confirmation")
 
-        # Replay with the same idempotency_key returns the same delivery.
+        # A repeated call replays the same delivery: no second email is queued.
         replay = self._post(
             self.test_send_url,
             {
@@ -214,7 +228,6 @@ class CoursePackageMailAPITests(TestCase):
                 "recipient": "orin@datatalks.club",
                 "confirm": True,
                 "recipient_name": "Orin",
-                "idempotency_key": "de2027-check-1",
             },
             auth=self.staff_auth,
         )
@@ -235,7 +248,6 @@ class CoursePackageMailAPITests(TestCase):
                 "purpose": "course-registration-confirmation",
                 "recipient": "orin@datatalks.club",
                 "confirm": True,
-                "idempotency_key": "reg-check",
             },
             auth=self.staff_auth,
         )
@@ -247,7 +259,6 @@ class CoursePackageMailAPITests(TestCase):
                 "purpose": "enrollment-confirmation",
                 "recipient": "orin@datatalks.club",
                 "confirm": True,
-                "idempotency_key": "enr-check",
             },
             auth=self.staff_auth,
         )
