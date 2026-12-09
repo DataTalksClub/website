@@ -123,6 +123,16 @@ def test_course_value_precedes_route_choice_and_anchors_work(
         # Each stage carries its numbered disc beside its heading, so the
         # three stages read as a sequence.
         expect(page.locator(".journey-grid .stage-card-step .step-number")).to_have_count(3)
+        if width < 576:
+            # On a phone each stage is one compact row: the drawing sits
+            # beside its own numbered heading, never alone above it
+            # (owner feedback 2026-12-06).
+            for index in range(3):
+                art = journey_art.nth(index).bounding_box()
+                step = journey.nth(index).locator(".stage-card-step").bounding_box()
+                assert art is not None and step is not None
+                assert art["x"] + art["width"] <= step["x"]
+                assert art["y"] < step["y"] + step["height"] and step["y"] < art["y"] + art["height"]
         # Four modules, one numbered-steps list under the Program heading;
         # clean public overview without cohort LMS links; a summary that is
         # only a link is not drawn as a summary. The project is not a program

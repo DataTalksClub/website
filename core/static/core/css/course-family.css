@@ -537,9 +537,11 @@ a.family-attempt-title:focus-visible {
 
 /* --- narrow: reshape, not reflow ----------------------------------- */
 
-/* Phone only (below 36rem): each journey stage is one card with its
-   illustration and text together (t4340u) -- tighter than desktop,
-   with the shared numbering untouched (step 3 stays green). */
+/* Phone only (below 36rem): each journey stage is one compact card
+   (owner feedback 2026-12-06). The drawing shrinks to a thumbnail beside
+   its own numbered heading, so a picture can never read as belonging to
+   the step below it, and the description runs the card's full width
+   underneath. The shared numbering is untouched (step 3 stays green). */
 @media (max-width: 35.99rem) {
   .family-card-actions .cta,
   .family-proof .cta {
@@ -553,31 +555,41 @@ a.family-attempt-title:focus-visible {
   }
 
   .journey-grid .stage-card:not(.stage-card-rail) {
+    align-items: center;
     background: var(--card);
     border: var(--border);
     border-radius: var(--radius-card);
     box-shadow: none;
-    display: block;
+    column-gap: var(--space-3);
+    grid-template-columns: 7.5rem minmax(0, 1fr);
     padding: var(--space-4);
+    row-gap: var(--space-3);
   }
 
   .journey-grid .stage-card:not(.stage-card-rail) .doodle {
-    grid-column: auto;
-    margin-bottom: var(--space-2);
+    grid-column: 1;
+    grid-row: 1;
+    margin: 0;
   }
 
   .journey-grid .stage-card:not(.stage-card-rail) .stage-card-step {
+    align-items: flex-start;
     display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    grid-column: 2;
+    grid-row: 1;
     margin-top: 0;
   }
 
   .journey-grid .stage-card:not(.stage-card-rail) h3 {
-    grid-column: auto;
+    padding-top: 0;
   }
 
   .journey-grid .stage-card:not(.stage-card-rail) > p {
-    grid-column: auto;
-    margin-top: var(--space-1);
+    grid-column: 1 / -1;
+    grid-row: 2;
+    margin: 0;
   }
 
   .journey-grid > .stage-card:last-child {
