@@ -2,17 +2,19 @@ from __future__ import annotations
 
 import uuid
 from datetime import timedelta
+from io import StringIO
 
 from community_base.events.models import Event, EventRegistration, EventSeries
+from django.core.management import call_command
 from django.test import TestCase
 from django.utils import timezone
 
+from courses.management.commands.backfill_course_event_series import (
+    backfill_course_event_series,
+)
 from courses.models import Cohort, Course
 from event_registrants.models import CohortSignupEvents
 from events.cohorts import set_event_cohort
-from events.management.commands.backfill_course_event_series import (
-    backfill_course_event_series,
-)
 
 
 class CourseEventSeriesBackfillTests(TestCase):
@@ -181,6 +183,10 @@ class CourseEventSeriesBackfillTests(TestCase):
 
         dry = backfill_course_event_series(dry_run=True)
         self.assertEqual(dry["discovered_from_content"], 6)
+        # The operator entry point is a registered manage.py command.
+        out = StringIO()
+        call_command("backfill_course_event_series", "--dry-run", stdout=out)
+        self.assertIn("discovered_from_content", out.getvalue())
         ev_465.refresh_from_db()
         self.assertIsNone(ev_465.event_series_id)
 
