@@ -172,7 +172,11 @@
 {% endblock %}
 
 {% block page_header %}
-  <div class="tour-hero-inner landing-hero-inner">
+  {% comment %}
+    The hero breaks out to the shared breakout width, the same as every
+    chapter below it, so the title and the chapters share one left edge.
+  {% endcomment %}
+  <div class="tour-hero-inner landing-hero-inner shell-breakout">
     <div>
       <h1>About DataTalks.Club</h1>
       {% comment %}
