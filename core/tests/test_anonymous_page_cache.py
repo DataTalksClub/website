@@ -587,20 +587,61 @@ class AnonymousPageCacheTests(TestCase):
 
         self.assertEqual(set(COUNT_FREE_VIEWS) - set(CACHEABLE_VIEWS), set())
 
-    def test_a_new_release_never_serves_the_previous_release_pages(self) -> None:
-        # A deploy writes nothing to the database, so the generation never
-        # bumps; the release identity in the key is what keeps the new code
-        # from serving templates rendered by the old one.  Pages with live
-        # registration state (here /events) keep that key.
+    def test_a_release_keeps_every_page_unless_its_render_inputs_change(self) -> None:
+        # Intake 949f18e6: pages with live registration state (here /events)
+        # are keyed by the render fingerprint too, not the release; a release
+        # that changes templates or the static manifest (the fingerprint)
+        # misses, so an older page never names an asset that no longer exists.
+        from unittest import mock
+
+        from core import render_fingerprint
         from core.page_cache import RELEASE_STABLE_VIEWS
 
         self.assertNotIn("content.public_views.events", RELEASE_STABLE_VIEWS)
-        with override_settings(SOURCE_SHA="a" * 40):
-            self._miss_then_hit("/events")
-        with override_settings(SOURCE_SHA="b" * 40):
+        with mock.patch.object(render_fingerprint, "render_fingerprint", return_value="f1"):
+            with override_settings(SOURCE_SHA="a" * 40):
+                self._miss_then_hit("/events")
+            with override_settings(SOURCE_SHA="b" * 40):
+                kept = self.client.get("/events")
+            self.assertEqual(kept.headers.get("X-Page-Cache"), "HIT")
+        with mock.patch.object(render_fingerprint, "render_fingerprint", return_value="f2"):
+            with override_settings(SOURCE_SHA="b" * 40):
+                fresh = self.client.get("/events")
+        self.assertEqual(fresh.status_code, 200)
+        self.assertNotIn("X-Page-Cache", fresh.headers)
+
+    def test_a_key_version_bump_misses(self) -> None:
+        from unittest import mock
+
+        self._miss_then_hit("/events")
+        with mock.patch("core.page_cache.PAGE_CACHE_KEY_VERSION", 99):
+            fresh = self.client.get("/events")
+        self.assertNotIn("X-Page-Cache", fresh.headers)
+
+    def test_an_entry_that_does_not_unpickle_is_a_miss_not_a_5xx(self) -> None:
+        import base64
+
+        from django.db import connection
+
+        from core.page_cache import PAGE_CACHE_TABLE
+
+        self._miss_then_hit("/events")
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f"UPDATE {PAGE_CACHE_TABLE} SET value = %s "
+                "WHERE cache_key LIKE %s AND cache_key NOT LIKE %s",
+                [
+                    base64.b64encode(b"\x80\x05garbage").decode(),
+                    "%anon-page:v%/events:%",
+                    "%zzz-%",
+                ],
+            )
+            self.assertGreater(cursor.rowcount, 0)
+        with self.assertLogs("core.page_cache", level="WARNING"):
             fresh = self.client.get("/events")
         self.assertEqual(fresh.status_code, 200)
         self.assertNotIn("X-Page-Cache", fresh.headers)
+        self.assertEqual(self.client.get("/events").headers.get("X-Page-Cache"), "HIT")
 
     def test_content_only_pages_survive_a_release_with_the_same_render_inputs(self) -> None:
         # Intake a76a3764: a release that changes no template, tag, setting or

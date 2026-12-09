@@ -512,8 +512,14 @@ class MemberHomeQueryBudgetTests(TestCase):
         return len(captured)
 
 
+def pickle_error() -> Exception:
+    import pickle
+
+    return pickle.UnpicklingError("truncated entry")
+
+
 class MemberHomeContextCacheTests(TestCase):
-    """Intake 7e1c92f6: the built context is cached per member for 30-60 s.
+    """Intake 7e1c92f6: the built context is cached per member (15 min since 949f18e6).
 
     A warm request reads at most five statements (it was 13-15), the member's
     own enrolment, submission, registration, lesson-read and account writes
@@ -557,19 +563,93 @@ class MemberHomeContextCacheTests(TestCase):
         ]
         return response.content.decode(), statements
 
-    def test_ttl_is_between_thirty_and_sixty_seconds(self):
+    def test_ttl_is_fifteen_minutes(self):
+        # Intake 949f18e6: 45 s meant a repeat visit almost never hit.
         from unittest.mock import patch
 
         from courses.services import member_home_cache
 
-        self.assertGreaterEqual(member_home_cache.MEMBER_HOME_CONTEXT_TTL, 30)
-        self.assertLessEqual(member_home_cache.MEMBER_HOME_CONTEXT_TTL, 60)
+        self.assertEqual(member_home_cache.MEMBER_HOME_CONTEXT_TTL, 15 * 60)
         backend = member_home_cache._backend()
         with patch.object(backend, "set", wraps=backend.set) as stored:
             self.client.get(reverse("home"))
         key = member_home_cache.member_home_key(self.member.pk)
         ttls = [call.args[2] for call in stored.call_args_list if call.args[0] == key]
         self.assertEqual(ttls, [member_home_cache.MEMBER_HOME_CONTEXT_TTL])
+
+    def test_a_repeat_visit_ten_minutes_later_is_served_from_the_entry(self):
+        from unittest.mock import patch
+
+        self._get()
+        later = timezone.now() + timedelta(minutes=10)
+        with (
+            patch("django.core.cache.backends.locmem.time.time", return_value=later.timestamp()),
+            self.assertLogs("courses.services.member_home_cache", "INFO") as logs,
+        ):
+            _, statements = self._get()
+        self.assertLessEqual(len(statements), self.WARM_STATEMENT_BUDGET)
+        self.assertIn("hit", [getattr(r, "member_home_cache", None) for r in logs.records])
+
+    def test_a_release_that_keeps_the_context_shape_keeps_the_entry(self):
+        with override_settings(SOURCE_SHA="a" * 40):
+            self._get()
+        with (
+            override_settings(SOURCE_SHA="b" * 40),
+            self.assertLogs("courses.services.member_home_cache", "INFO") as logs,
+        ):
+            _, statements = self._get()
+        self.assertEqual(
+            [
+                getattr(r, "member_home_cache", None)
+                for r in logs.records
+                if r.msg == "member_home_context"
+            ],
+            ["hit"],
+        )
+        self.assertLessEqual(len(statements), self.WARM_STATEMENT_BUDGET)
+
+    def test_a_release_that_changes_the_context_shape_misses(self):
+        from unittest.mock import patch
+
+        self._get()
+        for target in (
+            "core.shared_public_cache.migration_fingerprint",
+            "core.shared_public_cache.source_digest",
+        ):
+            with (
+                self.subTest(target=target),
+                patch(target, return_value=f"changed-{target}"),
+                self.assertLogs("courses.services.member_home_cache", "INFO") as logs,
+            ):
+                self._get()
+            outcomes = [
+                getattr(r, "member_home_cache", None)
+                for r in logs.records
+                if r.msg == "member_home_context"
+            ]
+            self.assertEqual(outcomes, ["miss"])
+
+    def test_an_entry_that_does_not_unpickle_is_a_miss(self):
+        from unittest.mock import patch
+
+        from courses.services import member_home_cache
+
+        self._get()
+        backend = member_home_cache._backend()
+        with patch.object(backend, "get", side_effect=pickle_error()):
+            with self.assertLogs("courses.services.member_home_cache", "INFO") as logs:
+                body, _ = self._get()
+        self.assertIn("Cache Zoomcamp", body)
+        self.assertIn("miss", [getattr(r, "member_home_cache", None) for r in logs.records])
+
+    def test_the_members_profile_change_clears_the_entry(self):
+        from courses.services.member_home_cache import _backend, member_home_key
+
+        key = member_home_key(self.member.pk)
+        self._get()
+        self.assertIsNotNone(_backend().get(key))
+        LearnerProfile.objects.update_or_create(user=self.member, defaults={"role": "student"})
+        self.assertIsNone(_backend().get(key))
 
     def test_a_warm_request_runs_at_most_five_statements_and_renders_the_same_page(self):
         cold_body, cold = self._get()

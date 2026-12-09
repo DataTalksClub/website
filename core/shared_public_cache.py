@@ -11,9 +11,14 @@ recomputed it from the database.
 as the anonymous pages (``CACHES["anonymous_pages"]``) under the same
 freshness rules:
 
-* the key carries the running release and the page-cache invalidation
-  generation, so a deploy or any committed content write orphans every entry
-  exactly as it orphans the anonymous pages;
+* the key carries the page-cache invalidation generation, so any committed
+  content write orphans every entry exactly as it orphans the anonymous pages;
+* the key also carries the value's shape (intake 949f18e6), not the release:
+  ``SHARED_PUBLIC_CACHE_VERSION``, the migration state of every installed app
+  (a pickled model instance only loads into the fields it was pickled with)
+  and a digest of the source file defining the builder (a change to the code
+  that builds -- and therefore shapes -- the value).  A release that changes
+  none of them keeps every entry; ~6 releases an hour used to empty them all;
 * an optional ``bucket`` (for example today's date) keeps a value that is
   derived from the clock from outliving the period it was computed for;
 * every entry also carries a TTL, which is the backstop for values that move
@@ -26,19 +31,22 @@ id) as key parts.  Values must be plain picklable data or public model
 instances; anything derived from the viewer is applied per request on top of
 the cached value.
 
-Every backend failure fails open to calling the builder directly.
+Every backend failure -- a value that no longer unpickles included -- fails
+open to calling the builder directly.
 """
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import logging
+import os
 from collections.abc import Callable, Iterable
 from typing import Any
 
 from django.conf import settings
 
-from core.page_cache import _backend, _release_identity, cache_generation
+from core.page_cache import _backend, cache_generation
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +65,74 @@ def _enabled() -> bool:
     return bool(getattr(settings, "ANONYMOUS_PAGE_CACHE_ENABLED", False))
 
 
-def shared_public_key(name: str, parts: Iterable[Any] = (), bucket: str = "") -> str | None:
+@functools.lru_cache(maxsize=1)
+def migration_fingerprint() -> str:
+    """A digest of every installed app's migration file names (computed once).
+
+    A new migration is how a model's fields change, and a pickled model
+    instance only loads cleanly into the fields it was pickled with.
+    """
+
+    from django.apps import apps
+
+    names: list[str] = []
+    for config in apps.get_app_configs():
+        directory = os.path.join(config.path, "migrations")
+        try:
+            files = os.listdir(directory)
+        except OSError:
+            continue
+        names.extend(
+            f"{config.label}/{name}"
+            for name in files
+            if name.endswith(".py") and name != "__init__.py"
+        )
+    return hashlib.sha256("\n".join(sorted(names)).encode("utf-8")).hexdigest()[:12]
+
+
+@functools.lru_cache(maxsize=256)
+def source_digest(filename: str) -> str:
+    """A digest of one source file's bytes ("" when unreadable), once per process."""
+
+    try:
+        with open(filename, "rb") as handle:
+            return hashlib.sha256(handle.read()).hexdigest()[:12]
+    except OSError:
+        return ""
+
+
+def builder_fingerprint(builder: Callable[..., Any] | None) -> str:
+    """A digest of the source file that defines ``builder`` ("" when unknown)."""
+
+    target: Any = builder
+    for _ in range(8):
+        # A partial, a decorated function or a spy wrapping a function
+        # (``mock.patch(..., wraps=...)``) keys like the function inside.
+        inner = (
+            target.func
+            if isinstance(target, functools.partial)
+            else getattr(target, "__wrapped__", None) or getattr(target, "_mock_wraps", None)
+        )
+        if inner is None:
+            break
+        target = inner
+    code = getattr(target, "__code__", None)
+    filename = getattr(code, "co_filename", "")
+    return source_digest(filename) if filename else ""
+
+
+def value_scope(builder: Callable[..., Any] | None = None) -> str:
+    """The key segment naming the cached value's shape, never the release."""
+
+    return f"{migration_fingerprint()}-{builder_fingerprint(builder)}"
+
+
+def shared_public_key(
+    name: str,
+    parts: Iterable[Any] = (),
+    bucket: str = "",
+    builder: Callable[..., Any] | None = None,
+) -> str | None:
     """The cache key for ``name``/``parts``, or ``None`` while the backend is down."""
 
     generation = cache_generation()
@@ -66,7 +141,7 @@ def shared_public_key(name: str, parts: Iterable[Any] = (), bucket: str = "") ->
     raw_parts = "\x1f".join(str(part) for part in parts)
     digest = hashlib.sha256(raw_parts.encode("utf-8")).hexdigest()[:32]
     return (
-        f"{_KEY_PREFIX}:v{SHARED_PUBLIC_CACHE_VERSION}:{_release_identity()}"
+        f"{_KEY_PREFIX}:v{SHARED_PUBLIC_CACHE_VERSION}:{value_scope(builder)}"
         f":{generation}:{name}:{bucket}:{digest}"
     )
 
@@ -87,15 +162,15 @@ def shared_public_value[T](
 
     if not _enabled():
         return builder()
-    key = shared_public_key(name, parts, bucket)
+    key = shared_public_key(name, parts, bucket, builder)
     if key is None:
         return builder()
     backend = _backend()
     try:
         found = backend.get(key, _MISSING)
-    except Exception:  # A cache backend outage computes normally.
+    except Exception:  # An outage or a value that no longer unpickles: a miss.
         logger.warning("shared public cache lookup failed name=%s", name, exc_info=True)
-        return builder()
+        found = _MISSING
     if found is not _MISSING:
         return found
     value = builder()
@@ -123,7 +198,7 @@ def store_shared_public_value[T](
 
     if not _enabled():
         return None
-    key = shared_public_key(name, parts, bucket)
+    key = shared_public_key(name, parts, bucket, builder)
     if key is None:
         return None
     value = builder()

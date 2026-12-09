@@ -1,44 +1,39 @@
 """Fill the anonymous page cache for a new release before visitors ask for it.
 
-Stored anonymous pages are keyed by the running release
-(``core.page_cache._release_identity``), so every deploy starts with an empty
-page cache.  On 8 Dec 2026 production deployed every 5-15 minutes, and the
-long-tail anonymous pages -- shared lessons, podcast episodes and their
-transcripts, each requested a few times an hour, often by crawlers walking
-dozens of distinct paths in a minute -- were almost always the first request
-of their release: 3,276 of 3,315 anonymous episode requests in three hours
-were page-cache misses, rendered cold while competing with each other.
-
-This module renders those pages once per release, in a separate low-priority
-process started at gunicorn boot (``gunicorn.conf.py``), so the visitor's
-request is a page-cache hit instead of a render.  The warm request is an
-ordinary anonymous ``GET`` through the full middleware stack: no cookie, no
-credential header, no query string.  It therefore stores exactly the entry
-the first anonymous visitor's request would have stored, through the same
-``AnonymousPageCacheMiddleware`` lookup and store rules -- a credentialed or
-per-user response can never be produced here, and a token-bearing URL (such
-as ``/events/registration/verify``) is never addressed: only canonical public
+On 8 Dec 2026 production deployed every 5-15 minutes, and the long-tail
+anonymous pages -- shared lessons, podcast episodes and their transcripts,
+each requested a few times an hour, often by crawlers walking dozens of
+distinct paths in a minute -- were almost always the first request of their
+release.  This module renders those pages once per release, in a separate
+low-priority process started at gunicorn boot (``gunicorn.conf.py``), so the
+visitor's request is a page-cache hit instead of a render.  The warm request
+is an ordinary anonymous ``GET`` through the full middleware stack: no cookie,
+no credential header, no query string.  It therefore stores exactly the entry
+the first anonymous visitor's request would have stored -- a credentialed or
+per-user response can never be produced here, and a token-bearing URL (such as
+``/events/registration/verify``) is never addressed: only canonical public
 paths without a query are rendered.
 
-What is warmed, in order:
+Stored pages are keyed by the render fingerprint (``core.page_cache._key_scope``),
+so a release that changes no template, template tag, setting or static asset
+keeps every stored page and this warm finds them all as hits.  What is warmed,
+in order:
 
-1. the previous release's stored pages without a query (the pages visitors
-   actually asked for within the last page TTL), read from the shared Redis
-   backend's keys -- only on a backend that can list its keys;
+1. the pages stored under another render scope without a query (the pages
+   visitors actually asked for within the last page TTL), read from the shared
+   Redis backend's keys -- only on a backend that can list its keys;
 2. every published shared lesson page;
-3. every published podcast episode page and its transcript page;
-4. every other URL of every sitemap family (intake a76a3764): books, people,
-   wiki, docs, FAQ, events, courses, academy -- the whole surface a crawler
-   walks.
+3. every published podcast episode page and its transcript page.
 
-Content-only pages are keyed by the render fingerprint, not the release
-(``core.page_cache.RELEASE_STABLE_VIEWS``), so most of them are still stored
-when a release boots.  Their stored copy may come from older Python, so the
-warm re-renders each one whose entry names another release; visitors keep
-being served the stored copy meanwhile.
+The whole sitemap is not rendered at boot any more (intake 949f18e6: with ~6
+releases an hour it stored ~2,400 pages per release, took 8-10 minutes and two
+runs overlapped); the twice-daily edge warm (``deploy/sitemap_warm.py``) walks
+it instead.
 
 One release is warmed by one process: replicas booting the same release race
-for a short-lived claim in the shared backend and the losers exit.
+for a short-lived claim in the shared backend and the losers exit.  A newer
+release also takes over a global running mark, and an older run still going
+checks the mark after every batch of ``WARM_BATCH_SIZE`` pages and stops.
 """
 
 from __future__ import annotations
@@ -65,6 +60,10 @@ WARM_CLAIM_TTL_SECONDS = 30 * 60
 DEFAULT_MAX_PAGES = 5000
 DEFAULT_MAX_SECONDS = 15 * 60
 
+#: Pages rendered between two checks of the global running mark: a newer
+#: release's warm stops an older one within one batch.
+WARM_BATCH_SIZE = 20
+
 _EMPTY_QUERY_HASH = hashlib.sha256(b"").hexdigest()
 _EPISODE_PATH = re.compile(r"^/podcast/s[0-9]{2,4}/e[0-9]{2,4}-[-a-zA-Z0-9_]+$")
 
@@ -79,7 +78,9 @@ class WarmResult:
     not_stored: int = 0
     failed: int = 0
     seconds: float = 0.0
+    cpu_seconds: float = 0.0
     stopped_early: bool = False
+    superseded: bool = False
 
 
 def _claim_key(release: str) -> str:
@@ -87,19 +88,61 @@ def _claim_key(release: str) -> str:
     return f"{page_cache._CACHE_KEY_PREFIX}:zzz-warm:{release}"
 
 
-def claim_release(release: str) -> bool:
-    """Whether this process won the one warm run for ``release``."""
+#: The one global mark naming the release whose warm should be running now.
+RUNNING_KEY = f"{page_cache._CACHE_KEY_PREFIX}:zzz-warm-running"
 
+
+def claim_release(release: str) -> bool:
+    """Whether this process won the one warm run for ``release``.
+
+    The winner also takes the global running mark, so an older release's warm
+    still going sees it is superseded (``still_running``) and stops.
+    """
+
+    backend = page_cache._backend()
     try:
-        return bool(
-            page_cache._backend().add(_claim_key(release), time.time(), WARM_CLAIM_TTL_SECONDS)
-        )
+        if not backend.add(_claim_key(release), time.time(), WARM_CLAIM_TTL_SECONDS):
+            return False
     except Exception:  # A backend outage: nothing could be stored anyway.
         return False
+    try:
+        backend.set(RUNNING_KEY, release, WARM_CLAIM_TTL_SECONDS)
+    except Exception:
+        logger.warning("anonymous_page_cache_warm_mark_failed", exc_info=True)
+    return True
 
 
-def previous_release_paths(current_release: str) -> list[str]:
-    """Query-free paths the previous releases stored, newest release first.
+def still_running(release: str) -> bool:
+    """Whether ``release`` still holds the running mark (no newer warm took it).
+
+    An unreadable or expired mark keeps the run going: only a newer release's
+    explicit mark stops it.
+    """
+
+    try:
+        holder = page_cache._backend().get(RUNNING_KEY)
+    except Exception:
+        return True
+    return holder is None or holder == release
+
+
+def release_running_mark(release: str) -> None:
+    """Drop the running mark at the end of a run, unless a newer warm holds it."""
+
+    backend = page_cache._backend()
+    try:
+        if backend.get(RUNNING_KEY) == release:
+            backend.delete(RUNNING_KEY)
+    except Exception:
+        pass
+
+
+def previous_release_paths(current_scope: str) -> list[str]:
+    """Query-free paths stored under another key scope and not under ``current_scope``.
+
+    ``current_scope`` is the key scope this process stores under
+    (``page_cache.current_key_scope()``); a path already stored there needs no
+    render.
 
     Only the shared Redis backend can list its keys; any other backend (the
     database cache used locally and in tests) contributes nothing here.
@@ -115,23 +158,27 @@ def previous_release_paths(current_release: str) -> list[str]:
         pattern = f"{backend.make_key(marker)}*"
         paths: list[str] = []
         seen: set[str] = set()
+        current: set[str] = set()
         for raw in client.scan_iter(match=pattern, count=1000):
             key = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw)
             rest = key.split(marker, 1)[-1]
-            release, _, remainder = rest.partition(":")
+            scope, _, remainder = rest.partition(":")
             view_path, _, tail = remainder.partition(":")
             path, _, query_hash = tail.rpartition(":")
             if (
-                release == current_release
-                or query_hash != _EMPTY_QUERY_HASH
+                query_hash != _EMPTY_QUERY_HASH
                 or view_path not in page_cache.CACHEABLE_VIEWS
                 or not path.startswith("/")
-                or path in seen
             ):
+                continue
+            if scope == current_scope:
+                current.add(path)
+                continue
+            if path in seen:
                 continue
             seen.add(path)
             paths.append(path)
-        return paths
+        return [path for path in paths if path not in current]
     except Exception:
         logger.warning("anonymous_page_cache_warm_scan_failed", exc_info=True)
         return []
@@ -229,17 +276,22 @@ def _cacheable_path(path: str) -> bool:
     return view_path in page_cache.CACHEABLE_VIEWS
 
 
-def warm_candidates(current_release: str) -> list[str]:
+def warm_candidates(current_scope: str) -> list[str]:
+    """The boot warm's paths: other scopes' stored pages, lessons, episodes.
+
+    The full sitemap (``sitemap_paths``) is deliberately not here (intake
+    949f18e6); the twice-daily edge warm walks it.
+    """
+
     ordered: list[str] = []
     seen: set[str] = set()
     for source in (
         previous_release_paths,
-        lambda _release: lesson_paths(),
-        lambda _release: episode_paths(),
-        lambda _release: sitemap_paths(),
+        lambda _scope: lesson_paths(),
+        lambda _scope: episode_paths(),
     ):
         try:
-            found = source(current_release)
+            found = source(current_scope)
         except Exception:
             logger.warning("anonymous_page_cache_warm_source_failed", exc_info=True)
             continue
@@ -275,6 +327,7 @@ def warm_release(
     max_seconds: float = DEFAULT_MAX_SECONDS,
     pause_seconds: float = 0.0,
     claim: bool = True,
+    batch_size: int = WARM_BATCH_SIZE,
 ) -> WarmResult:
     """Render the release's long-tail anonymous pages into the page cache."""
 
@@ -286,16 +339,21 @@ def warm_release(
         return result
     result.claimed = True
     started = time.monotonic()
-    paths = warm_candidates(release)[:max_pages]
+    cpu_started = time.process_time()
+    paths = warm_candidates(page_cache.current_key_scope())[:max_pages]
     result.candidates = len(paths)
 
     from django.test import Client
 
     host = _canonical_host()
     client = Client(HTTP_HOST=host, raise_request_exception=False)
-    for path in paths:
+    for index, path in enumerate(paths):
         if time.monotonic() - started > max_seconds:
             result.stopped_early = True
+            break
+        if claim and index and index % max(batch_size, 1) == 0 and not still_running(release):
+            result.stopped_early = True
+            result.superseded = True
             break
         client.cookies.clear()
         try:
@@ -304,11 +362,7 @@ def warm_release(
             result.failed += 1
             continue
         outcome = _outcome(response)
-        if outcome == "hit" and _stored_by_older_release(response, release):
-            outcome = "refreshed" if _rerender(client, path, response) == "stored" else "skipped"
-        if outcome == "refreshed":
-            result.refreshed += 1
-        elif outcome == "hit":
+        if outcome == "hit":
             result.already_cached += 1
         elif outcome == "stored":
             result.stored += 1
@@ -316,10 +370,14 @@ def warm_release(
             result.not_stored += 1
         if pause_seconds:
             time.sleep(pause_seconds)
+    if claim:
+        release_running_mark(release)
     result.seconds = round(time.monotonic() - started, 1)
+    result.cpu_seconds = round(time.process_time() - cpu_started, 1)
     logger.info(
         "anonymous_page_cache_warmed release=%s candidates=%d stored=%d refreshed=%d "
-        "already_cached=%d not_stored=%d failed=%d seconds=%s stopped_early=%s",
+        "already_cached=%d not_stored=%d failed=%d seconds=%s cpu_seconds=%s "
+        "stopped_early=%s superseded=%s",
         release[:12],
         result.candidates,
         result.stored,
@@ -328,35 +386,11 @@ def warm_release(
         result.not_stored,
         result.failed,
         result.seconds,
+        result.cpu_seconds,
         result.stopped_early,
+        result.superseded,
     )
     return result
-
-
-def _stored_by_older_release(response: Any, release: str) -> bool:
-    """Whether a hit was a release-stable page rendered by another release."""
-
-    request = getattr(response, "wsgi_request", None)
-    key = page_cache.lookup_key(request) if request is not None else None
-    if key is None or f":{page_cache.RENDER_SCOPE_PREFIX}" not in key:
-        return False
-    stored = page_cache.stored_release(key)
-    return stored is not None and stored != release
-
-
-def _rerender(client: Any, path: str, response: Any) -> str:
-    """Drop the stored page and render it again with this release's code."""
-
-    request = getattr(response, "wsgi_request", None)
-    key = page_cache.lookup_key(request) if request is not None else None
-    if key is None:
-        return "skipped"
-    try:
-        page_cache._backend().delete(key)
-    except Exception:
-        return "skipped"
-    client.cookies.clear()
-    return _outcome(client.get(path, secure=True))
 
 
 def _outcome(response: Any) -> str:

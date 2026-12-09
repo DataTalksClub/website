@@ -85,7 +85,7 @@ class PageCacheWarmTests(SharedWorldTestCase):
         self.assertEqual(result.candidates, 0)
 
     def test_candidates_are_canonical_query_free_public_paths(self) -> None:
-        candidates = page_cache_warm.warm_candidates(page_cache._release_identity())
+        candidates = page_cache_warm.warm_candidates(page_cache.current_key_scope())
 
         self.assertIn(self.lesson_url(), candidates)
         self.assertIn(self._episode_path(), candidates)
@@ -96,36 +96,63 @@ class PageCacheWarmTests(SharedWorldTestCase):
                 self.assertFalse(path.startswith("/events/registration"))
                 self.assertFalse(path.startswith("/accounts"))
 
-    def test_candidates_cover_every_cacheable_sitemap_family(self) -> None:
-        # Intake a76a3764: books, people, wiki ... -- the whole crawler surface.
+    def test_boot_candidates_leave_the_full_sitemap_to_the_edge_warm(self) -> None:
+        # Intake 949f18e6: rendering every sitemap URL on every release took
+        # 8-10 minutes; the boot warm keeps lessons and episodes only.
         sitemap = page_cache_warm.sitemap_paths()
-        candidates = set(page_cache_warm.warm_candidates(page_cache._release_identity()))
+        candidates = set(page_cache_warm.warm_candidates(page_cache.current_key_scope()))
         self.assertTrue(sitemap)
-        self.assertLessEqual(set(sitemap), candidates)
-        for family in ("/books/", "/people/", "/blog/", "/podcast/"):
-            with self.subTest(family=family):
-                self.assertTrue(any(path.startswith(family) for path in sitemap))
-        for path in sitemap:
-            self.assertTrue(page_cache_warm._cacheable_path(path), path)
+        expected = set(page_cache_warm.lesson_paths()) | set(page_cache_warm.episode_paths())
+        self.assertEqual(candidates, expected)
+        books = [path for path in sitemap if path.startswith("/books/")]
+        self.assertTrue(books)
+        self.assertFalse(candidates.intersection(books))
 
-    def test_a_new_release_re_renders_content_only_pages_it_kept(self) -> None:
-        # The stored copy survives the deploy (same render fingerprint) and is
-        # served meanwhile, but the warm replaces it with the new code's render.
-        person = next(path for path in page_cache_warm.sitemap_paths() if "/people/" in path)
+    def test_a_release_with_the_same_render_inputs_finds_every_page_stored(self) -> None:
         with patch("core.render_fingerprint.render_fingerprint", return_value="f1"):
             with override_settings(SOURCE_SHA="a" * 40):
-                self.client.get(person)
-                self.assertEqual(self.client.get(person).headers.get("X-Page-Cache"), "HIT")
+                first = page_cache_warm.warm_release()
             with override_settings(SOURCE_SHA="b" * 40):
-                self.assertEqual(self.client.get(person).headers.get("X-Page-Cache"), "HIT")
-                key = page_cache.lookup_key(self.client.get(person).wsgi_request)
-                assert key is not None
-                self.assertEqual(page_cache.stored_release(key), "a" * 40)
-                result = page_cache_warm.warm_release()
-                self.assertGreater(result.refreshed, 0)
-                self.assertEqual(page_cache.stored_release(key), "b" * 40)
-                again = page_cache_warm.warm_release(claim=False)
-                self.assertEqual(again.refreshed, 0)
+                second = page_cache_warm.warm_release()
+        self.assertGreater(first.stored, 0)
+        self.assertEqual(second.stored, 0)
+        self.assertEqual(second.already_cached, first.stored + first.already_cached)
+
+    def test_a_newer_release_stops_an_older_warm_within_one_batch(self) -> None:
+        paths = [self.lesson_url()] * 50
+        requested: list[str] = []
+        original_get = page_cache_warm._outcome
+
+        def outcome(response: Any) -> str:
+            requested.append(response.wsgi_request.path)
+            if len(requested) == 3:
+                # A newer release boots mid-run and claims its own warm.
+                with override_settings(SOURCE_SHA="b" * 40):
+                    self.assertTrue(page_cache_warm.claim_release(page_cache._release_identity()))
+            return original_get(response)
+
+        with (
+            override_settings(SOURCE_SHA="a" * 40),
+            patch.object(page_cache_warm, "warm_candidates", return_value=paths),
+            patch.object(page_cache_warm, "_outcome", side_effect=outcome),
+        ):
+            result = page_cache_warm.warm_release(batch_size=5)
+
+        self.assertTrue(result.superseded)
+        self.assertTrue(result.stopped_early)
+        self.assertEqual(len(requested), 5)
+        # The older run leaves the newer release's mark in place.
+        self.assertEqual(page_cache._backend().get(page_cache_warm.RUNNING_KEY), "b" * 40)
+        self.assertTrue(page_cache_warm.still_running("b" * 40))
+        self.assertFalse(page_cache_warm.still_running("a" * 40))
+
+    def test_a_finished_warm_releases_its_mark_and_logs_cpu_seconds(self) -> None:
+        with self.assertLogs("core.page_cache_warm", level="INFO") as logs:
+            result = page_cache_warm.warm_release(max_pages=2)
+        self.assertFalse(result.superseded)
+        self.assertIsNone(page_cache._backend().get(page_cache_warm.RUNNING_KEY))
+        self.assertTrue(any("cpu_seconds=" in line for line in logs.output), logs.output)
+        self.assertGreaterEqual(result.cpu_seconds, 0.0)
 
     def test_signed_in_reader_is_never_served_the_warmed_entry(self) -> None:
         page_cache_warm.warm_release()
@@ -161,7 +188,7 @@ class PreviousReleasePathsTests(SharedWorldTestCase):
     def test_database_cache_backend_lists_nothing(self) -> None:
         self.assertEqual(page_cache_warm.previous_release_paths("current"), [])
 
-    def test_redis_keys_yield_only_older_query_free_cacheable_pages(self) -> None:
+    def test_redis_keys_yield_only_other_scope_query_free_cacheable_pages(self) -> None:
         marker = f"anon-page:v{page_cache.PAGE_CACHE_KEY_VERSION}:"
         prefix = f"dtc:production:anonymous_pages:1:{marker}"
         lesson_view = "courses.views.shared_course.shared_lesson_view"
@@ -169,7 +196,8 @@ class PreviousReleasePathsTests(SharedWorldTestCase):
             f"{prefix}old:{lesson_view}:/courses/a/b/c:{_EMPTY}",
             f"{prefix}old:{lesson_view}:/courses/a/b/c:{_EMPTY}",  # duplicate
             f"{prefix}old:content.public_views.podcast_detail:/podcast/s01/e01-x:{_EMPTY}",
-            f"{prefix}current:{lesson_view}:/courses/a/b/d:{_EMPTY}",  # this release
+            f"{prefix}current:{lesson_view}:/courses/a/b/d:{_EMPTY}",  # this scope
+            f"{prefix}old:{lesson_view}:/courses/a/b/d:{_EMPTY}",  # stored here already
             f"{prefix}old:{lesson_view}:/courses/a/b/e:{'f' * 64}",  # had a query
             f"{prefix}old:content.public_views.event_registration_verify:/events/registration/verify:{_EMPTY}",
             f"{prefix}old:{lesson_view}:/wiki/a:b:{_EMPTY}",  # a colon inside the path

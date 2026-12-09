@@ -114,8 +114,10 @@ RELEASE_STABLE_PAGE_TTL_SECONDS = 24 * 3600
 #: quiet site never expires its generation while pages are still valid.
 _GENERATION_TTL_SECONDS = 2 * RELEASE_STABLE_PAGE_TTL_SECONDS
 
-#: Code-owned key version.  Bump when the stored entry shape changes so older
-#: entries (which carry a different version in their key) stop matching.
+#: Code-owned key version.  Bump when the stored entry shape changes, or when a
+#: Python-only change alters public markup (keys are scoped by the render
+#: fingerprint, not the release; see ``_key_scope``), so older entries stop
+#: matching.
 PAGE_CACHE_KEY_VERSION = 4
 
 #: Largest body kept.  The biggest public page is a few hundred kilobytes;
@@ -751,12 +753,10 @@ COUNT_FREE_VIEWS = frozenset(
 _COUNTS_CHANGED_KEY = f"{_CACHE_KEY_PREFIX}:zzz-counts-changed-at"
 
 #: Views whose pages are made only of synced content and code-owned markup:
-#: the count-free views and person pages.  They are keyed by the render
-#: fingerprint (``core.render_fingerprint``) rather than the release, so a
-#: deploy that changes no template, template tag, setting or hashed asset
-#: keeps serving them; the boot warm-up re-renders every one stored by an
-#: older release (``core.page_cache_warm``).  Pages with live registration
-#: state (home, upcoming events, course pages) keep the release key.
+#: the count-free views and person pages.  They are kept for a day
+#: (``view_ttl``); pages with live registration state (home, upcoming events,
+#: course pages) for an hour.  Every page is keyed by the render fingerprint
+#: (``_key_scope``).
 RELEASE_STABLE_VIEWS = COUNT_FREE_VIEWS | {"content.public_views.person_detail"}
 
 #: A view sets this attribute on its response when this particular page may
@@ -783,6 +783,17 @@ PAGE_DEPENDENCIES_ATTR = "page_cache_dependencies"
 #: enrollment fields (display name) that bump no version key; ten minutes
 #: bounds how long such an edit can lag.
 VIEW_TTL_SECONDS: dict[str, int] = {BREAKDOWN_VIEW_PATH: 600}
+
+
+def view_ttl(view_path: str | None) -> int:
+    """How long a stored page of ``view_path`` is kept."""
+
+    path = view_path or ""
+    if path in VIEW_TTL_SECONDS:
+        return VIEW_TTL_SECONDS[path]
+    if path in RELEASE_STABLE_VIEWS:
+        return RELEASE_STABLE_PAGE_TTL_SECONDS
+    return PAGE_CACHE_TTL_SECONDS
 
 
 #: Framework bookkeeping models outside the app registry (so not on the
@@ -1153,20 +1164,39 @@ def drop_stored_pages(view_path: str, paths: list[str]) -> None:
         logger.warning("anonymous page drop failed view=%s", view_path, exc_info=True)
 
 
-#: Key scope prefix of release-stable pages; a release scope never starts so.
+#: Key scope prefix of pages keyed by the render fingerprint; a release scope
+#: (the fallback when no fingerprint can be computed) never starts so.
 RENDER_SCOPE_PREFIX = "render-"
 
 
 def _key_scope(view_path: str) -> str:
-    """The release, or for a release-stable view the render fingerprint."""
+    """The render fingerprint every stored page is keyed by (intake 949f18e6).
 
-    if view_path in RELEASE_STABLE_VIEWS:
-        from core.render_fingerprint import render_fingerprint
+    Keyed by the release, each of ~6 releases an hour emptied the page cache
+    and the boot warm re-rendered ~2,400 pages every time.  What makes an
+    anonymous page's bytes is the templates, template tags, settings and hashed
+    static names (``core.render_fingerprint``) -- so a release that changes
+    none of them keeps serving, and one that changes any (a new static
+    manifest included, so an older page never names a missing asset) misses.
+    A Python-only change to markup bumps ``PAGE_CACHE_KEY_VERSION``; content
+    writes still orphan pages through the generation, and the edge follows the
+    same rule (``deploy.edge_refresh`` purges only on render-input changes).
+    ``view_path`` is kept for callers; every view shares one scope.
+    """
 
-        fingerprint = render_fingerprint()
-        if fingerprint:
-            return f"{RENDER_SCOPE_PREFIX}{fingerprint}"
+    del view_path
+    from core.render_fingerprint import render_fingerprint
+
+    fingerprint = render_fingerprint()
+    if fingerprint:
+        return f"{RENDER_SCOPE_PREFIX}{fingerprint}"
     return _release_identity()
+
+
+def current_key_scope() -> str:
+    """The scope segment this process's page keys carry (the warm skips its own)."""
+
+    return _key_scope("")
 
 
 def stored_release(key: str) -> str | None:
@@ -1321,11 +1351,7 @@ def store_response(
     if dependencies:
         entry["dependencies"] = dict(dependencies)
     if ttl is None:
-        ttl = (
-            RELEASE_STABLE_PAGE_TTL_SECONDS
-            if f":{RENDER_SCOPE_PREFIX}" in key
-            else PAGE_CACHE_TTL_SECONDS
-        )
+        ttl = PAGE_CACHE_TTL_SECONDS
     try:
         _backend().set(key, entry, ttl)
     except Exception:  # A cache backend outage must never fail a page.
@@ -1507,7 +1533,7 @@ class AnonymousPageCacheMiddleware:
                 response,
                 families=families,
                 dependencies=getattr(request, PAGE_DEPENDENCIES_ATTR, None),
-                ttl=VIEW_TTL_SECONDS.get(_resolved_view_path(request) or ""),
+                ttl=view_ttl(view_path),
             )
         return response
 
