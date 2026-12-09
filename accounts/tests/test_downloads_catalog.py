@@ -485,3 +485,84 @@ class DownloadGateTests(DownloadsBase):
         address = self._confirmed()
         old = signing.dumps({"s": DE, "a": address.pk}, salt="dtc.downloads.file.v2", compress=True)
         self.assertEqual(self.client.get(f"/downloads/{DE}/file?token={old}").status_code, 404)
+
+
+class DownloadRetryReplayTests(DownloadsBase):
+    """Cross-form retry and replay around the token's expiry (intake 223bd9d8)."""
+
+    def _download_token(self, pending_mail) -> str:
+        with self.captureOnCommitCallbacks(execute=True):
+            self.post(DE, self.course_payload(email=MAILED))
+        return pending_mail.call_args.args[1]
+
+    @override_settings(REGISTRATION_REQUIRES_ACCOUNT=True)
+    def test_a_course_form_retry_keeps_the_download_on_the_fresh_link(self) -> None:
+        from django.urls import reverse
+
+        with patch(PENDING_MAIL) as pending_mail, patch(REGISTERED_MAIL) as registered:
+            first = self._download_token(pending_mail)
+            # The same address then uses the regular course form.
+            with self.captureOnCommitCallbacks(execute=True):
+                self.client.post(
+                    reverse("registration_campaign", args=[self.campaign.slug]),
+                    {
+                        "page": reverse("course_family", args=[self.family.slug]),
+                        "email": MAILED,
+                        "name": "Reader Person",
+                        "country": "Germany",
+                        "role": CourseRegistration.Role.DATA_ENGINEER,
+                        "accepted_newsletter": "on",
+                    },
+                )
+            self.assertEqual(pending_mail.call_count, 2)
+            second = pending_mail.call_args.args[1]
+            registered.assert_not_called()
+        self.assertNotEqual(first, second)
+        pending = PendingCourseRegistration.objects.get()
+        self.assertEqual(pending.payload["download_slug"], DE)
+        # The replaced link no longer works; the fresh one hands over the file.
+        stale = self.client.get(reverse("registration_pending_confirm", args=[first]))
+        self.assertEqual(stale.status_code, 404)
+        done = self.client.post(reverse("registration_pending_confirm", args=[second]))
+        self.assertEqual(done.status_code, 200)
+        self.assertIn("Download the PDF", done.content.decode())
+        self.assertEqual(CourseRegistration.objects.count(), 1)
+
+    def test_a_completed_link_hands_over_the_file_only_until_it_expires(self) -> None:
+        from django.urls import reverse
+
+        with patch(PENDING_MAIL) as pending_mail:
+            token = self._download_token(pending_mail)
+        path = reverse("registration_pending_confirm", args=[token])
+        with patch(REGISTERED_MAIL):
+            self.assertEqual(self.client.post(path).status_code, 200)
+        self.client.logout()
+        pending = PendingCourseRegistration.objects.get()
+        self.assertIsNotNone(pending.completed_at)
+        # Before expiry: a replay still hands over the file.
+        before = self.client.get(path)
+        self.assertEqual(before.status_code, 200)
+        self.assertIn("/file?token=", before.content.decode())
+        # After expiry: no fresh file link, a way to ask again instead.
+        PendingCourseRegistration.objects.filter(pk=pending.pk).update(
+            expires_at=timezone.now() - timedelta(seconds=1)
+        )
+        after = self.client.get(path)
+        body = after.content.decode()
+        self.assertEqual(after.status_code, 410)
+        self.assertNotIn("/file?token=", body)
+        self.assertNotIn("Download the PDF", body)
+        self.assertIn(f'href="/downloads/{DE}"', body)
+        self.assertEqual(CourseRegistration.objects.count(), 1)
+
+    def test_an_unconfirmed_download_link_past_expiry_offers_the_download_page(self) -> None:
+        from django.urls import reverse
+
+        with patch(PENDING_MAIL) as pending_mail:
+            token = self._download_token(pending_mail)
+        PendingCourseRegistration.objects.update(expires_at=timezone.now() - timedelta(seconds=1))
+        path = reverse("registration_pending_confirm", args=[token])
+        expired = self.client.post(path)
+        self.assertEqual(expired.status_code, 410)
+        self.assertIn(f'href="/downloads/{DE}"', expired.content.decode())
+        self.assertFalse(CourseRegistration.objects.exists())

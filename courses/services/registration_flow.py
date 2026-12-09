@@ -583,6 +583,7 @@ def start_pending_registration(
             )
             .first()
         )
+        existing = pending is not None
         if pending is None:
             pending = PendingCourseRegistration(
                 campaign=campaign, email=email.strip(), email_normalized=email_normalized
@@ -598,7 +599,14 @@ def start_pending_registration(
                     complete_pending_registration(pending, now=now, proven=False)
                     pending.refresh_from_db()
                 return pending
-        elif pending.send_count >= PENDING_MAX_SENDS:
+        else:
+            # A download asked on this row keeps its file through a later
+            # course-form submit (no slug) for the same course and address:
+            # the fresh link replaces the old one and must still hand it over.
+            kept_slug = (pending.payload or {}).get(DOWNLOAD_PAYLOAD_KEY)
+            if kept_slug and DOWNLOAD_PAYLOAD_KEY not in payload:
+                payload[DOWNLOAD_PAYLOAD_KEY] = kept_slug
+        if existing and pending.send_count >= PENDING_MAX_SENDS:
             pending.payload = payload
             pending.save(update_fields=["payload"])
             return pending
