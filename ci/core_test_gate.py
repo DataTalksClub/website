@@ -106,6 +106,9 @@ CORE_POSTGRES_TEST_MODULES: Final[tuple[str, ...]] = (
     # PostgreSQL refuses to lock), the default hosts' seats and their scoped
     # reminder claim (intake 6b7301bf).
     "event_registrants.tests.test_registrant_mail",
+    # The sign-in session write as one data-modifying WITH, the sign-up and
+    # first-link budgets and their takeover guards (intake 921b7eb3).
+    "accounts.tests.test_signin_primary_statements",
 )
 
 #: Fast offline pytest CI/deploy contract modules run in ``deploy-coolify.yml``'s

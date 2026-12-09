@@ -392,6 +392,9 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     # Registration POST primary statements (intake 921b7eb3): one-statement
     # claim, profile and job-intent writes; new integration code.
     "courses/tests/test_registration_primary_statements.py",
+    # Sign-in primary statements (intake 921b7eb3): one session write per
+    # sign-in, leaner sign-up and first link, timezone at sign-up.
+    "accounts/tests/test_signin_primary_statements.py",
     # Shared lesson read shape (intake 2a3f03c4): no sibling bodies or module
     # overviews on the lesson page; new integration code.
     "courses/tests/test_shared_lesson_query_shape.py",

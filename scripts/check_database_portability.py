@@ -182,6 +182,12 @@ BACKEND_PATTERN_EXCEPTIONS: dict[Path, frozenset[str]] = {
     # deploy gate's core-postgres job runs it.
     Path("accounts/services/course_interest.py"): frozenset({"select_for_update"}),
     Path("accounts/tests/test_course_interest.py"): frozenset({"connection.vendor"}),
+    # A sign-in's session write (intake 921b7eb3): on PostgreSQL one
+    # data-modifying WITH inserts the new session, deletes the pre-login one,
+    # records the UserSession row and stamps last_login; SQLite has no
+    # data-modifying WITH and writes the same rows in turn. Same rows, same
+    # fixation protection on both; only the round-trip count differs.
+    Path("accounts/session_store.py"): frozenset({"connection.vendor"}),
     # Two registrations claiming one address at the same instant (intake
     # 921b7eb3): the claim upsert's row lock needs real row locks, so that
     # thread test is skipped off PostgreSQL and the core-postgres job runs it.

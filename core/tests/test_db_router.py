@@ -137,6 +137,23 @@ class PrimaryReplicaRouterTests(SimpleTestCase):
             ReadReplicaMiddleware(lambda _request: HttpResponse("ok"))(self.factory.get("/"))
         self.assertEqual(connections["default"].execute_wrappers, before)
 
+    def test_parenthesised_union_read_is_not_a_write(self) -> None:
+        """PostgreSQL wraps UNION parts in parentheses; that read must not pin (921b7eb3)."""
+
+        for sql in (
+            '(SELECT "a"."id" FROM "a" WHERE x) UNION (SELECT "b"."id" FROM "b")',
+            " ( SELECT 1",
+            "SELECT 1",
+        ):
+            self.assertFalse(db_router._is_write_sql(sql), sql)
+        for sql in (
+            'INSERT INTO "a" VALUES (1)',
+            'UPDATE "a" SET x = 1',
+            'DELETE FROM "a"',
+            'WITH retired AS (DELETE FROM "a") INSERT INTO "a" VALUES (1)',
+        ):
+            self.assertTrue(db_router._is_write_sql(sql), sql)
+
     def test_post_that_writes_routes_to_primary_and_sets_cookie(self) -> None:
         observed: list[str] = []
 
