@@ -160,3 +160,54 @@ class ResponseTimeFieldsTests(TestCase):
         with_cookie = _render({"HTTP_COOKIE": "sessionid=secret-canary"}, path="/static/app.css")
         self.assertIn(" authenticated=true ", with_cookie)
         self.assertNotIn("secret-canary", with_cookie)
+
+
+class CrawlerLabelTests(TestCase):
+    """Crawler family, edge partition and query presence (intake a76a3764)."""
+
+    GOOGLEBOT = (
+        "Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X Build/MMB29P) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36 "
+        "(compatible; Googlebot/2.1; +http://www.google.com/bot.html)"
+    )
+
+    def test_family_partition_and_query_flag_reach_the_line_without_raw_values(self) -> None:
+        response = self.client.get(
+            "/sponsors?secret-query-canary=1",
+            HTTP_USER_AGENT=self.GOOGLEBOT,
+            HTTP_X_DTC_CACHE_PARTITION="private-request-id-canary",
+        )
+        meta = response.wsgi_request.META
+        self.assertEqual(meta["dtc.ua"], "googlebot")
+        self.assertEqual(meta["dtc.edge"], "private")
+        self.assertEqual(meta["dtc.qs"], "1")
+        line = _render({k: v for k, v in meta.items() if k.startswith("dtc.")}, path="/sponsors")
+        self.assertIn(" ua=googlebot edge=private qs=1 ", line)
+        for raw in ("Googlebot/2.1", "Nexus", "request-id-canary", "secret-query-canary"):
+            self.assertNotIn(raw, line)
+
+    def test_labels_for_other_clients(self) -> None:
+        for agent, partition, expected in (
+            (
+                "Mozilla/5.0 (compatible; DotBot/1.2; +https://opensiteexplorer.org/dotbot)",
+                "public-v1",
+                ("dotbot", "public"),
+            ),
+            (
+                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36",
+                "",
+                ("chrome", "none"),
+            ),
+            ("", "", ("unknown", "none")),
+        ):
+            with self.subTest(agent=agent):
+                extra = {"HTTP_USER_AGENT": agent}
+                if partition:
+                    extra["HTTP_X_DTC_CACHE_PARTITION"] = partition
+                meta = self.client.get("/sponsors", **extra).wsgi_request.META
+                self.assertEqual((meta["dtc.ua"], meta["dtc.edge"]), expected)
+                self.assertEqual(meta["dtc.qs"], "0")
+
+    def test_requests_answered_before_django_log_dashes(self) -> None:
+        line = _render({}, path="/static/app.css")
+        self.assertIn(" ua=- edge=- qs=- ", line)

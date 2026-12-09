@@ -31,6 +31,21 @@ latency into logged-in vs anonymous:
     ``true`` when the request resolved to an authenticated user, else ``false``.
     For requests that never reach this middleware (static files) the logger
     falls back to the presence of a session cookie, as no user is resolved.
+
+Three more make crawler traffic measurable (intake a76a3764):
+
+``ua``:
+    the coarse client family from ``core.redirect_usage.classify_user_agent``
+    (``googlebot``, ``bingbot``, ``dotbot``, ``chrome``, ``other-bot`` ...),
+    never the raw User-Agent.
+``edge``:
+    the CloudFront partition the edge function chose (``public`` or
+    ``private``; ``none`` when the request did not come through it), never the
+    per-request private id.  ``private`` explains why a request could not be
+    an edge hit.
+``qs``:
+    ``1`` when the request carried a query string, else ``0`` -- never the
+    query itself.
 """
 
 from __future__ import annotations
@@ -45,6 +60,9 @@ AUTH_ENVIRON_KEY = "dtc.auth"
 PAGE_CACHE_ENVIRON_KEY = "dtc.pcache"
 ROUTE_ENVIRON_KEY = "dtc.route"
 AUTHENTICATED_ENVIRON_KEY = "dtc.authenticated"
+USER_AGENT_FAMILY_ENVIRON_KEY = "dtc.ua"
+EDGE_PARTITION_ENVIRON_KEY = "dtc.edge"
+QUERY_PRESENT_ENVIRON_KEY = "dtc.qs"
 UNMATCHED_ROUTE = "unmatched"
 
 
@@ -76,6 +94,32 @@ def viewer_class(request: HttpRequest) -> str:
     return "session" if has_session_cookie else "anon"
 
 
+def edge_partition(request: HttpRequest) -> str:
+    """``public``, ``private`` or ``none``: the edge function's cache partition."""
+
+    value = request.META.get("HTTP_X_DTC_CACHE_PARTITION", "")
+    if not value:
+        return "none"
+    if value.startswith("public-"):
+        return "public"
+    if value.startswith("private-"):
+        return "private"
+    return "other"
+
+
+def crawler_labels(request: HttpRequest) -> dict[str, str]:
+    """The ``ua``, ``edge`` and ``qs`` labels; coarse and non-identifying."""
+
+    from core.redirect_usage import classify_user_agent
+
+    _ua_class, family = classify_user_agent(request.META.get("HTTP_USER_AGENT"))
+    return {
+        USER_AGENT_FAMILY_ENVIRON_KEY: family,
+        EDGE_PARTITION_ENVIRON_KEY: edge_partition(request),
+        QUERY_PRESENT_ENVIRON_KEY: "1" if request.META.get("QUERY_STRING") else "0",
+    }
+
+
 class AccessLogContextMiddleware:
     """Label each request's viewer class for the access log."""
 
@@ -94,4 +138,8 @@ class AccessLogContextMiddleware:
             request.META[ROUTE_ENVIRON_KEY] = route_template(request)
         except Exception:
             request.META[ROUTE_ENVIRON_KEY] = UNMATCHED_ROUTE
+        try:
+            request.META.update(crawler_labels(request))
+        except Exception:  # Logging context must never fail a response.
+            pass
         return response

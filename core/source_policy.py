@@ -11,6 +11,8 @@ GUNICORN_ACCESS_LOG_FORMAT = (
     "auth=%({dtc.auth}e)s pcache=%({dtc.pcache}e)s "
     'status=%(s)s duration_ms=%(M)s route="%({dtc.route}e)s" '
     "authenticated=%({dtc.authenticated}e)s "
+    # Crawler family, edge partition and query presence (intake a76a3764).
+    "ua=%({dtc.ua}e)s edge=%({dtc.edge}e)s qs=%({dtc.qs}e)s "
     # Per-request phases from core.request_phases (intake bc7fe144).
     "queue_ms=%({dtc.queue_ms}e)s inflight=%({dtc.inflight}e)s "
     "app_ms=%({dtc.app_ms}e)s cpu_ms=%({dtc.cpu_ms}e)s "
