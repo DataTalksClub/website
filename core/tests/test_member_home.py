@@ -585,6 +585,19 @@ class MemberHomeContextCacheTests(TestCase):
         _, statements = self._get()
         self.assertLessEqual(len(statements), self.WARM_STATEMENT_BUDGET)
 
+    def test_each_render_logs_whether_the_entry_was_served(self):
+        with self.assertLogs("courses.services.member_home_cache", "INFO") as logs:
+            self._get()
+            self._get()
+        outcomes = [
+            getattr(r, "member_home_cache", None)
+            for r in logs.records
+            if r.msg == "member_home_context"
+        ]
+        self.assertEqual(outcomes, ["miss", "hit"])
+        # The line names no member.
+        self.assertFalse(any(str(self.member.pk) in r.getMessage() for r in logs.records))
+
     def test_one_members_entry_is_never_served_to_another(self):
         from django.test import Client
 

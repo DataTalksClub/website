@@ -74,6 +74,16 @@ def _stamp() -> tuple[str, str] | None:
     return (_release_identity(), generation)
 
 
+def _note(outcome: str) -> None:
+    """One line per cached home render, joined to the access log by request id.
+
+    The access log's ``db_n`` alone cannot tell a warm request from a cold one;
+    this line can, without naming the member.
+    """
+
+    logger.info("member_home_context", extra={"member_home_cache": outcome})
+
+
 def cached_member_home_context(user: Any, build: Callable[[], dict]) -> dict:
     """``build()`` for ``user``, served from the member's entry while it is current."""
 
@@ -97,7 +107,9 @@ def cached_member_home_context(user: Any, build: Callable[[], dict]) -> dict:
         and entry.get("stamp") == stamp
         and entry.get("fingerprint") == fingerprint
     ):
+        _note("hit")
         return dict(entry["context"])
+    _note("miss")
     context = build()
     try:
         backend.set(
