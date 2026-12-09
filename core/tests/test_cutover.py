@@ -88,16 +88,16 @@ class ApexCutoverTests(TestCase):
         self.assertFalse(_public_success(request, response))
 
     def test_only_secure_apex_public_pages_opt_in_to_shared_cache(self):
-        # Quiet pages keep the edge copy up to an hour in total (intake
-        # 62054647); home and events carry live registration state and keep
-        # the short window.
+        # Quiet pages keep the edge copy up to a day in total (intakes
+        # 62054647, a76a3764); home and events carry live registration state
+        # and keep the short window.
         for path, stale in (
             ("/", 300),
             ("/events", 300),
-            ("/blog", 3300),
-            ("/courses", 3300),
-            ("/podcast", 3300),
-            ("/wiki", 3300),
+            ("/blog", 86100),
+            ("/courses", 86100),
+            ("/podcast", 86100),
+            ("/wiki", 86100),
         ):
             expected_directives = (
                 "public",
@@ -237,7 +237,7 @@ class ApexCutoverTests(TestCase):
             "public",
             "max-age=0",
             "s-maxage=600",
-            "stale-while-revalidate=3000",
+            "stale-while-revalidate=85800",
             "stale-if-error=86400",
         ):
             self.assertIn(directive, response["Cache-Control"].split(", "))
@@ -253,7 +253,7 @@ class ApexCutoverTests(TestCase):
             "public",
             "max-age=0",
             "s-maxage=300",
-            "stale-while-revalidate=3300",
+            "stale-while-revalidate=86100",
             "stale-if-error=86400",
         ):
             self.assertIn(directive, legacy["Cache-Control"].split(", "))
@@ -332,7 +332,7 @@ class ApexCutoverTests(TestCase):
                     "max-age=0",
                     "public",
                     "s-maxage=600",
-                    "stale-while-revalidate=3000",
+                    "stale-while-revalidate=85800",
                     "stale-if-error=86400",
                 ):
                     self.assertIn(directive, directives)

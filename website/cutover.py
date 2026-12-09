@@ -33,7 +33,7 @@ from core.middleware import (
     has_sensitive_query_key,
     response_may_stay_shareable,
 )
-from core.page_cache import COUNT_FREE_VIEWS
+from core.page_cache import COUNT_FREE_VIEWS, QUIET_RESPONSE_ATTR
 
 _PUBLIC_HTML_CLASSES = frozenset({EDITORIAL_DETAIL, PUBLIC_HUB_FEED, PUBLIC_CATALOG_DETAIL})
 # Per-class edge TTLs (spec 02):
@@ -52,26 +52,36 @@ _EDGE_TTL_BY_CLASS: dict[str, int] = {
     PUBLIC_CATALOG_DETAIL: 300,
 }
 _STALE_WHILE_REVALIDATE_SECONDS = 300
-# Quiet public pages (intake 62054647): a page requested less often than every
-# s-maxage per edge location used to miss the edge on every visit.  For pages
-# without live registration state the edge may keep serving its copy for up to
-# an hour in total while it refetches the page in the background, so a quiet
-# page is still an edge hit and the next reader gets the refreshed copy.
+# Quiet public pages (intakes 62054647, a76a3764): a page requested less often
+# than every s-maxage per edge location used to miss the edge on every visit,
+# and the long tail of the sitemap (books, people, wiki, past events) is exactly
+# that: a crawler meets each URL a few times a day.  For pages without live
+# registration state the edge keeps its copy for up to a day in total while
+# it refetches the page in the background once s-maxage has passed, so a quiet
+# page is still an edge hit and the next reader after that refetch gets the
+# refreshed copy: a change is visible within minutes of the next visit.
 # s-maxage + this window stays within the CloudFront cache policy's max TTL
-# (3600 s, aws-infra main/edge-live/website-cache.tf); deploys and content
+# (86400 s, aws-infra main/edge-live/website-cache.tf); deploys and content
 # syncs that change a page refresh its edge family (.github/workflows/edge-refresh.yml,
-# deploy/edge_refresh.py; never /* or hashed assets, intake 29d35506).
-_EDGE_RETENTION_SECONDS = 3600
+# deploy/edge_refresh.py: every family below is under one of its
+# HTML_DOCUMENT_PATHS; never /* or hashed assets, intake 29d35506).
+_EDGE_RETENTION_SECONDS = 86400
 # Views whose anonymous bytes hold no live registration state or other
 # time-critical content: the page cache's count-free views plus the reviewed
-# editorial and course catalogue pages below.  Home, events, event detail,
-# person pages (event timeline) and every unreviewed view keep the short
-# window.  Logged-in learners never reach the edge copy.
+# editorial, people and course catalogue pages below.  A past event page is
+# quiet too, but the view decides that per response (``QUIET_RESPONSE_ATTR``):
+# an upcoming event's page carries its registration card.  Home, upcoming
+# events and every unreviewed view keep the short window.  Logged-in learners
+# never reach the edge copy.
 _QUIET_EDGE_VIEWS = COUNT_FREE_VIEWS | {
     "academy.views.page",
     "content.legal_views.impressum",
     "content.legal_views.privacy",
     "content.legal_views.terms",
+    # A person page lists the talks a person gave; an upcoming talk appears
+    # there, but without a registration count or form, and a stale copy only
+    # lasts until the next visit after s-maxage.
+    "content.public_views.person_detail",
     "core.views.newsletter",
     "courses.views.course.course_family_view",
     "courses.views.course.course_view",
@@ -192,7 +202,7 @@ def _enable_public_edge_cache(request, response, view):
             s_maxage=s_maxage,
             stale_while_revalidate=(
                 _EDGE_RETENTION_SECONDS - s_maxage
-                if view in _QUIET_EDGE_VIEWS
+                if view in _QUIET_EDGE_VIEWS or getattr(response, QUIET_RESPONSE_ATTR, False)
                 else _STALE_WHILE_REVALIDATE_SECONDS
             ),
             stale_if_error=_STALE_IF_ERROR_SECONDS,

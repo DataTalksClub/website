@@ -496,6 +496,12 @@ COUNT_FREE_VIEWS = frozenset(
 
 _COUNTS_CHANGED_KEY = f"{_CACHE_KEY_PREFIX}:zzz-counts-changed-at"
 
+#: A view sets this attribute on its response when this particular page may
+#: stay at the edge for the long quiet window although its view does not (a
+#: past event; ``website.cutover._QUIET_EDGE_VIEWS``).  A stored entry keeps
+#: the mark so a page-cache hit is retained the same way.
+QUIET_RESPONSE_ATTR = "dtc_quiet_edge_page"
+
 
 def _write_kind(sender: Any) -> str:
     """``"private"``, ``"count"`` or ``"content"`` for a model write."""
@@ -768,6 +774,7 @@ def store_response(key: str, response: HttpResponse) -> None:
         "content_type": response.get("Content-Type", "text/html; charset=utf-8"),
         "cache_control": response.get("Cache-Control", ""),
         "vary": response.get("Vary", ""),
+        "quiet": bool(getattr(response, QUIET_RESPONSE_ATTR, False)),
     }
     try:
         _backend().set(key, entry, PAGE_CACHE_TTL_SECONDS)
@@ -813,6 +820,8 @@ def cached_response(key: str, *, count_sensitive: bool = True) -> HttpResponse |
     vary = entry.get("vary", "")
     if vary:
         response["Vary"] = vary
+    if entry.get("quiet"):
+        setattr(response, QUIET_RESPONSE_ATTR, True)
     response["X-Page-Cache"] = "HIT"
     return response
 

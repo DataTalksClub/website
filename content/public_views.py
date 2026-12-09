@@ -949,6 +949,12 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
             ),
         },
     )
+    if event_state == "past":
+        # No registration card on a past event: the edge may keep it for the
+        # long quiet window (website.cutover).
+        from core.page_cache import QUIET_RESPONSE_ATTR
+
+        setattr(response, QUIET_RESPONSE_ATTR, True)
     return response
 
 
