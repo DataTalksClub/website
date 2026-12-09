@@ -2969,13 +2969,24 @@
             "enum": [
               "",
               "course",
-              "staff"
+              "staff",
+              "linkedin"
             ],
             "type": "string"
           },
           "id": {
             "format": "uuid",
             "type": "string"
+          },
+          "linkedin": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SlackLinkedInEvidence"
+              }
+            ]
           },
           "sponsor_id": {
             "format": "uuid",
@@ -3019,7 +3030,8 @@
           "approval_source",
           "who",
           "work",
-          "what"
+          "what",
+          "linkedin"
         ],
         "type": "object"
       },
@@ -3030,7 +3042,8 @@
             "enum": [
               "",
               "course",
-              "staff"
+              "staff",
+              "linkedin"
             ],
             "type": "string"
           },
@@ -3470,6 +3483,163 @@
           "joins",
           "next_after",
           "monitor"
+        ],
+        "type": "object"
+      },
+      "SlackLinkedInEvidence": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "pattern": "^DTC-[2-9A-Z]{6}$",
+            "type": "string"
+          },
+          "issue": {
+            "enum": [
+              "",
+              "missing",
+              "private",
+              "mismatched"
+            ],
+            "type": "string"
+          },
+          "post_url": {
+            "maxLength": 500,
+            "type": "string"
+          },
+          "profile_url": {
+            "maxLength": 500,
+            "type": "string"
+          },
+          "reviewed_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reviewed_by_id": {
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "status": {
+            "enum": [
+              "awaiting",
+              "submitted",
+              "verified",
+              "mismatched"
+            ],
+            "type": "string"
+          },
+          "submitted_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "status",
+          "code",
+          "profile_url",
+          "post_url",
+          "issue",
+          "submitted_at",
+          "reviewed_at",
+          "reviewed_by_id"
+        ],
+        "type": "object"
+      },
+      "SlackLinkedInReviewRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "checklist": {
+            "additionalProperties": false,
+            "properties": {
+              "author_is_claimed_profile": {
+                "type": "boolean"
+              },
+              "post_matches_template_and_code": {
+                "type": "boolean"
+              },
+              "post_public": {
+                "type": "boolean"
+              },
+              "profile_identity_verified": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "post_public",
+              "author_is_claimed_profile",
+              "profile_identity_verified",
+              "post_matches_template_and_code"
+            ],
+            "type": "object"
+          },
+          "expected_status": {
+            "const": "submitted",
+            "type": "string"
+          },
+          "issue": {
+            "enum": [
+              "",
+              "missing",
+              "private",
+              "mismatched"
+            ],
+            "type": "string"
+          },
+          "outcome": {
+            "enum": [
+              "verify",
+              "mismatch"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "outcome",
+          "expected_status"
+        ],
+        "type": "object"
+      },
+      "SlackLinkedInReviewResult": {
+        "additionalProperties": false,
+        "properties": {
+          "application": {
+            "$ref": "#/components/schemas/SlackApplicationSummary"
+          },
+          "issue": {
+            "enum": [
+              "",
+              "missing",
+              "private",
+              "mismatched"
+            ],
+            "type": "string"
+          },
+          "linkedin_status": {
+            "enum": [
+              "awaiting",
+              "submitted",
+              "verified",
+              "mismatched"
+            ],
+            "type": "string"
+          },
+          "replayed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "application",
+          "linkedin_status",
+          "issue",
+          "replayed"
         ],
         "type": "object"
       },
@@ -14425,6 +14595,179 @@
         "x-idempotency": "none",
         "x-rate-class": "read",
         "x-rate-cost": 1
+      }
+    },
+    "/slack/applications/{application_id}/linkedin-review": {
+      "post": {
+        "operationId": "slack.applications.linkedin_review",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "application_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SlackLinkedInReviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SlackLinkedInReviewResult"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": [
+              "slack.applications.linkedin_review"
+            ]
+          }
+        ],
+        "summary": "Verify or mark mismatched one application's LinkedIn ownership evidence",
+        "x-audit-action": "slack.applications.linkedin_review",
+        "x-capability-key": "slack.applications.linkedin_review",
+        "x-concurrency": "none",
+        "x-django-permission": "slack_access.review_applications",
+        "x-idempotency": "required",
+        "x-rate-class": "write",
+        "x-rate-cost": 5
       }
     },
     "/slack/applications/{application_id}/review": {

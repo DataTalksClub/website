@@ -22,6 +22,11 @@ app_name = "studio"
 urlpatterns = [
     path("slack/applications/", slack_views.review, name="slack-review"),
     path("slack/applications/review/", slack_views.review_action, name="slack-review-action"),
+    path(
+        "slack/applications/linkedin-review/",
+        slack_views.linkedin_review_action,
+        name="slack-linkedin-review",
+    ),
     path("slack/members/ban/", slack_views.moderation, name="slack-moderation"),
     path(
         "slack/members/ban/confirm/", slack_views.moderation_action, name="slack-moderation-action"

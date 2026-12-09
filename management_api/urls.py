@@ -396,6 +396,11 @@ urlpatterns = [
         name="admin-slack-review",
     ),
     path(
+        "slack/applications/<uuid:application_id>/linkedin-review",
+        slack_api.linkedin_review,
+        name="admin-slack-linkedin-review",
+    ),
+    path(
         "slack/branches/<str:slack_user_id>/",
         slack_api.branch_preview,
         name="admin-slack-branch",

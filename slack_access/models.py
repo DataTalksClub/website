@@ -94,6 +94,49 @@ class Application(models.Model):
         return "expired"
 
 
+class LinkedInEvidence(models.Model):
+    """The second approval route: proof of ownership of a verified LinkedIn profile.
+
+    One row per application. The short one-time ``code`` is bound to that request
+    and shown to the applicant, who publishes it in a public LinkedIn post; it is
+    not a secret, so it is stored as is. A reviewer checks the submitted post and
+    profile and records the outcome. Evidence never creates an invitation edge.
+    """
+
+    class Status(models.TextChoices):
+        AWAITING = "awaiting", "Awaiting the applicant's post"
+        SUBMITTED = "submitted", "Submitted for review"
+        VERIFIED = "verified", "Verified by a reviewer"
+        MISMATCHED = "mismatched", "Needs resubmission"
+
+    class Issue(models.TextChoices):
+        MISSING = "missing", "We could not find the post"
+        PRIVATE = "private", "The post is not public"
+        MISMATCHED = "mismatched", "The post does not match"
+
+    application = models.OneToOneField(
+        Application, on_delete=models.CASCADE, related_name="linkedin_evidence"
+    )
+    code = models.CharField(max_length=16, unique=True)
+    profile_url = models.URLField(max_length=500, blank=True)
+    post_url = models.URLField(max_length=500, blank=True)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.AWAITING)
+    issue = models.CharField(max_length=16, choices=Issue.choices, blank=True)
+    submitted_at = models.DateTimeField(null=True, blank=True)
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"slack-linkedin-evidence:{self.pk}"
+
+
 class JoinObservation(models.Model):
     slack_user_id = models.CharField(max_length=32, unique=True)
     inviter_slack_id = models.CharField(max_length=32, blank=True)

@@ -16,6 +16,7 @@ from studio.auth import audit_capability_denial, capability_required
 
 from .management_services import SlackManagementError
 from .rate_limits import business_rate
+from .services import LINKEDIN_CHECKLIST
 from .views import private
 
 
@@ -27,6 +28,8 @@ def _invoke(request, key, payload):
         allowed = {"csrfmiddlewaretoken", "idempotency_key"}
         if key == "slack.applications.review":
             allowed |= {"application_id", "action", "expected_state"}
+        elif key == "slack.applications.linkedin_review":
+            allowed |= {"application_id", "outcome", "issue", "expected_status", *LINKEDIN_CHECKS}
         elif key == "slack.branches.suspend":
             allowed |= {
                 "slack_user_id",
@@ -139,6 +142,34 @@ _ACTION_ERRORS = (
 )
 
 
+#: The reviewer checklist checkboxes, one per ``services.LINKEDIN_CHECKLIST`` item.
+LINKEDIN_CHECKS = tuple(f"check_{item}" for item in LINKEDIN_CHECKLIST)
+
+
+@private
+@capability_required("slack.applications.linkedin_review")
+@business_rate
+@require_http_methods(["POST"])
+def linkedin_review_action(request):
+    outcome = request.POST.get("outcome")
+    payload = {
+        "application_id": request.POST.get("application_id"),
+        "outcome": outcome,
+        "expected_status": request.POST.get("expected_status"),
+    }
+    if outcome == "verify":
+        payload["checklist"] = {
+            item: request.POST.get(f"check_{item}") == "on" for item in LINKEDIN_CHECKLIST
+        }
+    else:
+        payload["issue"] = request.POST.get("issue", "")
+    try:
+        _invoke(request, "slack.applications.linkedin_review", payload)
+    except _ACTION_ERRORS as error:
+        return _error(error, request)
+    return redirect("studio:slack-review")
+
+
 @private
 @capability_required("slack.branches.preview")
 @require_http_methods(["GET", "HEAD"])
@@ -156,7 +187,13 @@ def moderation(request):
     return render(
         request,
         "slack_access/moderation.html",
-        {"preview": preview, "idempotency_key": uuid.uuid4()},
+        {
+            "preview": preview,
+            # The Slack-outcome form follows the website suspension, never precedes it.
+            "preview_suspended": preview is not None
+            and all(member["website_banned"] for member in preview["members"]),
+            "idempotency_key": uuid.uuid4(),
+        },
     )
 
 

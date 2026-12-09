@@ -13,8 +13,14 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
 from . import services
-from .forms import VOUCH_WARNING, ApplicationForm, VouchForm
-from .models import Application, Membership
+from .forms import (
+    VOUCH_WARNING,
+    ApplicationForm,
+    LinkedInEvidenceForm,
+    VouchForm,
+    linkedin_post_lines,
+)
+from .models import Application, LinkedInEvidence, Membership
 from .rate_limits import business_rate
 
 
@@ -64,6 +70,18 @@ def application(request):
     if action == "reissue":
         services.reissue(request.user)
         return redirect("slack-access:application")
+    if action == "linkedin_code":
+        services.linkedin_code(request.user)
+        return redirect("slack-access:application")
+    if action == "linkedin":
+        linkedin_form = LinkedInEvidenceForm(request.POST)
+        if linkedin_form.is_valid():
+            services.submit_linkedin(request.user, **linkedin_form.cleaned_data)
+            return redirect("slack-access:application")
+        # Like the questionnaire, an invalid form re-renders with its errors.
+        return _application_page(
+            request, _own_application(request.user), linkedin_form=linkedin_form
+        )
     if request.method == "POST":
         # A valid questionnaire goes straight to the service, which reads the
         # Application under the graph lock and leaves an existing one as it
@@ -90,7 +108,17 @@ def _own_application(user):
     return Application.objects.filter(user=user).first()
 
 
-def _application_page(request, current, *, form=None, error="", status=200):
+def _application_page(request, current, *, form=None, linkedin_form=None, error="", status=200):
+    evidence = (
+        LinkedInEvidence.objects.filter(application=current).first()
+        if current is not None and current.state == Application.State.PENDING
+        else None
+    )
+    if linkedin_form is None and evidence is not None:
+        # A resubmission starts from what the applicant sent before.
+        linkedin_form = LinkedInEvidenceForm(
+            initial={"post_url": evidence.post_url, "profile_url": evidence.profile_url}
+        )
     return render(
         request,
         "slack_access/application.html",
@@ -102,6 +130,9 @@ def _application_page(request, current, *, form=None, error="", status=200):
             # Only the no-application page shows the questionnaire.
             "form": form if form is not None or current else ApplicationForm(),
             "error": error,
+            "evidence": evidence,
+            "linkedin_form": linkedin_form,
+            "linkedin_post_lines": linkedin_post_lines(evidence.code) if evidence else (),
             "vouch_url": request.build_absolute_uri(
                 reverse("slack-access:vouch", args=[current.vouch_key])
             )

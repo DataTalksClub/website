@@ -417,7 +417,7 @@ class ApplicationPageStateTests(Base):
     def test_pending_without_vouch_asks_for_one(self):
         self.apply(sponsor=False)
         page = self.page()
-        self.assertContains(page, "Ask someone you know to vouch")
+        self.assertContains(page, "Option 1: ask a member to vouch for you")
         self.assertContains(page, "/community/slack/vouch/")
         self.assertNotContains(page, "A member has vouched for you")
 
@@ -425,7 +425,7 @@ class ApplicationPageStateTests(Base):
         self.apply()
         page = self.page()
         self.assertContains(page, "A member has vouched for you")
-        self.assertNotContains(page, "Ask someone you know to vouch")
+        self.assertNotContains(page, "Option 1: ask a member to vouch for you")
         self.assertNotContains(page, "/community/slack/vouch/")
 
     @override_settings(SITE_CONTACT_EMAIL="dev+contact@dtcdev.click")

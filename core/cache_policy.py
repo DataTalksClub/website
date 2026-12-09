@@ -103,6 +103,7 @@ QUERY_ALLOWLISTS: dict[str, frozenset[str]] = {
 ROUTE_CACHE_CLASSES: dict[str, str] = {
     "slack_access.studio_views.review": PRIVATE_DYNAMIC,
     "slack_access.studio_views.review_action": PRIVATE_DYNAMIC,
+    "slack_access.studio_views.linkedin_review_action": PRIVATE_DYNAMIC,
     "slack_access.studio_views.moderation": PRIVATE_DYNAMIC,
     "slack_access.studio_views.moderation_action": PRIVATE_DYNAMIC,
     "slack_access.studio_views.report": PRIVATE_DYNAMIC,
@@ -110,6 +111,7 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "slack_access.studio_views.destination_rotate": PRIVATE_DYNAMIC,
     "slack_access.admin_api.application_list": PRIVATE_DYNAMIC,
     "slack_access.admin_api.application_review": PRIVATE_DYNAMIC,
+    "slack_access.admin_api.linkedin_review": PRIVATE_DYNAMIC,
     "slack_access.admin_api.join_report": PRIVATE_DYNAMIC,
     "management_api.urls.slack_destination": PRIVATE_DYNAMIC,
     "slack_access.admin_api.branch_preview": PRIVATE_DYNAMIC,

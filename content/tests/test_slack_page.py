@@ -134,6 +134,22 @@ class SlackPageTests(TestCase):
         self.assertEqual(self.body.count("slack-guide-link"), 1)
         self.assertNotIn("slack-communities", self.body)
 
+    def test_the_page_explains_the_spam_context_and_both_approval_routes(self) -> None:
+        """#670: the arXiv-style endorsement and the LinkedIn alternative, no new action."""
+
+        for text in (
+            "Two ways to get approved",
+            "high volume of spam and scam messages in DataTalks.Club Slack",
+            "an endorsement process inspired by arXiv",
+            "people who don't know a current member",
+            "A Slack member vouches for you",
+            "both accounts can be suspended",
+            "You prove you own a verified LinkedIn profile",
+        ):
+            with self.subTest(text=text):
+                self.assertIn(text, self.body)
+        self.assertNotIn("airtable", self.body.lower())
+
     def test_the_three_joining_steps_render(self) -> None:
         for step in self.page["steps"]:
             self.assertIn(escape(step["title"]), self.body)

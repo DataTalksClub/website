@@ -74,8 +74,10 @@ class SlackPostRoundTripTests(TestCase):
         # application read + insert, decision.  Was 29, then 13 with the
         # in-request retention DELETE, then 12 with the view's own Application
         # read before the service's locked one (intake 7e1c92f6), then 11 with
-        # course eligibility still checked here (removed by #670).
-        self.assertLessEqual(len(ctx), 10, msg=f"Expected <= 10 queries, got {len(ctx)}")
+        # course eligibility still checked here (removed by #670), and 11 again
+        # with the request's LinkedIn evidence row (one insert; its code is
+        # unique by construction, so no lookup or retry).
+        self.assertLessEqual(len(ctx), 11, msg=f"Expected <= 11 queries, got {len(ctx)}")
         self.assertEqual(len(self._application_reads(ctx)), 1)
         self.assertFalse(any(q["sql"].startswith("DELETE") for q in ctx.captured_queries))
         application = Application.objects.get(user=self.applicant)
@@ -257,7 +259,7 @@ class SlackPostRoundTripTests(TestCase):
         applied = self.client.post(url, {"who": "a", "work": "b", "what": "c"})
         self.assertEqual(applied.status_code, 302)
         pending = self.client.get(url)
-        self.assertContains(pending, "Ask someone you know to vouch")
+        self.assertContains(pending, "Option 1: ask a member to vouch for you")
         self.assertNotContains(pending, "Request access")
 
     def test_questionnaire_post_with_an_application_keeps_it(self):
@@ -271,7 +273,7 @@ class SlackPostRoundTripTests(TestCase):
         self.assertEqual((application.who, application.work, application.what), ("a", "b", "c"))
         invalid = self.client.post(url, {"who": "", "work": "", "what": ""})
         self.assertEqual(invalid.status_code, 200)
-        self.assertContains(invalid, "Ask someone you know to vouch")
+        self.assertContains(invalid, "Option 1: ask a member to vouch for you")
         self.assertNotContains(invalid, "Request access")
 
     def test_refused_applicant_posting_the_questionnaire_sees_the_status_page(self):

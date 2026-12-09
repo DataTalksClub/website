@@ -22,7 +22,27 @@ A reviewer needs an active staff session, `core.access_studio`, and explicit
 Approval is staff-only for everyone (#670). Nothing else approves: course
 enrollment or registration, events, downloads, newsletter signup and partner
 codes leave a request pending. Staff approval requires a member invitation or
-vouch (`review()` refuses an application with no accountable sponsor).
+vouch, or reviewer-verified LinkedIn ownership evidence (`review()` refuses an
+application with neither).
+
+## LinkedIn ownership route (#670)
+
+Every request gets one `LinkedInEvidence` row with a short one-time code
+(`DTC-XXXXXX`, a bijection of the application pk, so unique without a lookup;
+older requests get theirs from a POST on the request page). The request page
+shows the exact post template with the code on the final line and the daily
+review note, and takes the post URL (required) and profile URL (optional) (`services.clean_linkedin_url`: `https` on `linkedin.com`,
+`/posts/` or `/feed/update/urn:li:` for posts, `/in/` for profiles; query and
+fragment dropped). Reviewers verify (every `services.LINKEDIN_CHECKLIST` SOP item true, the
+same keys as a `checklist` object in the API; reviewer
+and time recorded) or mark mismatched with `missing`, `private` or `mismatched`
+in the Studio queue or through
+`POST /api/v1/admin/slack/applications/<id>/linkedin-review`
+(`slack.applications.linkedin_review`, `slack_access.review_applications`). A
+mismatched request stays pending and the applicant resubmits. Approval on
+verified evidence without a sponsor records `approval_source="linkedin"`, sends
+the same approval email and 24-hour invite, and never creates an invitation
+edge. The audit row and replay record carry no URLs or code.
 
 On approval the site mints one **DTC invite** (account-bound, single-use, valid
 24 hours from issue) and records one `slack-access` approval email carrying it.

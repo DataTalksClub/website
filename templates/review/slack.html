@@ -227,6 +227,30 @@
     </p>
   </section>
 
+  {% comment %}
+    The access policy the request flow enforces (#670): it describes the site's
+    own approval mechanism, like the request page itself, so it lives with the
+    template rather than in the editorial row.
+  {% endcomment %}
+  <section class="slack-chapter page-chapter" aria-labelledby="slack-approval-heading">
+    <div class="band-head">
+      <div>
+        <h2 id="slack-approval-heading">Two ways to get approved</h2>
+        <p>We have seen a high volume of spam and scam messages in DataTalks.Club Slack. The community now uses an endorsement process inspired by arXiv, plus an alternative for people who don't know a current member. The community team reviews every request.</p>
+      </div>
+    </div>
+    <ol class="slack-benefits slack-routes">
+      <li class="card slack-benefit">
+        <h3>A Slack member vouches for you</h3>
+        <p>A member who knows you signs in to DataTalks.Club and endorses your request. Members vouch only for people they know and trust: if someone they vouched for is confirmed to be a spammer, both accounts can be suspended.</p>
+      </li>
+      <li class="card slack-benefit">
+        <h3>You prove you own a verified LinkedIn profile</h3>
+        <p>Don't know a member? Publish a short public post with a one-time code from your verified LinkedIn profile, then add its link to your request. Nothing private goes in the post.</p>
+      </li>
+    </ol>
+  </section>
+
   <section class="slack-chapter page-chapter" aria-labelledby="slack-close-heading">
     <div class="panel panel-mint panel-outlined slack-close-panel">
       <div>

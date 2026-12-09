@@ -15,7 +15,7 @@ from slack_access.models import InvitationEdge, Membership, RosterMember
 
 pytestmark = [pytest.mark.core, pytest.mark.django_db(transaction=True)]
 
-SCREENSHOTS = Path(django_settings.BASE_DIR) / ".tmp" / "screenshots" / "w6-slack-branch"
+SCREENSHOTS = Path(django_settings.BASE_DIR) / ".tmp" / "screenshots" / "w5-slack-branch"
 
 
 def _person(name, *, staff=False, first_name=""):
@@ -36,7 +36,9 @@ def _sign_in(page, live_server, user):
                 "name": django_settings.SESSION_COOKIE_NAME,
                 "value": client.cookies[django_settings.SESSION_COOKIE_NAME].value,
                 "url": live_server.url,
-            }
+            },
+            # "Keep analytics off", so the consent banner never covers a screenshot.
+            {"name": "dtc_analytics_consent", "value": "v1.deny", "url": live_server.url},
         ]
     )
 
@@ -75,18 +77,27 @@ def test_branch_preview_suspend_and_record_slack_outcome(page, live_server, sett
     table = page.get_by_role("region", name="Branch members")
     expect(table).to_be_visible()
     for member in (voucher, incident, child):
-        expect(
-            table.get_by_role("cell", name=member.slack_user_id, exact=True).first
-        ).to_be_visible()
+        expect(table.get_by_role("cell", name=member.slack_user_id).first).to_be_visible()
     expect(table).not_to_contain_text(upstream.slack_user_id)
     expect(table).not_to_contain_text(unrelated.slack_user_id)
     expect(table).to_contain_text("Synthetic Voucher")
     expect(page.get_by_text("3 members are in scope", exact=False)).to_be_visible()
+    # #670 copy: the incident and its direct voucher (the root) are labelled, and
+    # the Slack-outcome form waits for the website suspension.
+    expect(table.get_by_role("row", name="Incident")).to_contain_text(incident.slack_user_id)
+    expect(table.get_by_role("row", name="Direct voucher")).to_contain_text(voucher.slack_user_id)
+    expect(table).to_contain_text("Root (not walked up)")
+    expect(page.get_by_role("button", name="Record Slack outcome")).to_have_count(0)
     _shot(page, f"{width}-preview")
 
     page.get_by_label("I confirm the incident and the suspension of this branch.").check()
     page.get_by_role("button", name="Suspend website access", exact=True).click()
     expect(page.get_by_role("status")).to_contain_text("Website access suspended for 3 members")
+    expect(
+        page.get_by_text(
+            "Deactivate the Slack accounts in Moderator, then record each outcome here."
+        )
+    ).to_be_visible()
     _shot(page, f"{width}-suspended")
     assert set(
         Membership.objects.exclude(banned_at=None).values_list("slack_user_id", flat=True)
@@ -100,6 +111,6 @@ def test_branch_preview_suspend_and_record_slack_outcome(page, live_server, sett
     page.get_by_label("Slack member ID", exact=False).last.select_option(incident.slack_user_id)
     page.get_by_label("Slack account state").select_option("deactivated")
     page.get_by_role("button", name="Record Slack outcome", exact=True).click()
-    expect(page.get_by_role("status")).to_contain_text("Recorded Slack state deactivated")
+    expect(page.get_by_role("status").first).to_contain_text("Recorded Slack state deactivated")
     _shot(page, f"{width}-status")
     assert RosterMember.objects.get(membership=incident).slack_state == "deactivated"

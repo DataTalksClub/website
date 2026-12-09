@@ -10,10 +10,15 @@
   <p><a href="{% url 'studio:slack-moderation' %}?slack_user_id={{ status.slack_user_id }}">Preview this branch again</a></p>
 {% elif suspended %}
   <p role="status">Website access suspended for {{ suspended.affected_count }} members of the branch rooted at {{ suspended.root_slack_user_id }}.</p>
-  {% include "slack_access/_branch_members.html" with members=suspended.members %}
+  {% include "slack_access/_branch_members.html" with members=suspended.members incident=suspended.incident_slack_user_id root=suspended.root_slack_user_id root_relation=suspended.root_relation %}
+  {% include "slack_access/_slack_outcome_form.html" with members=suspended.members %}
 {% elif preview %}
   <p>Incident {{ preview.incident_slack_user_id }}. Root {{ preview.root_slack_user_id }} ({% if preview.root_relation == "direct_voucher" %}the incident's direct voucher{% else %}the incident itself: no voucher is recorded{% endif %}). {{ preview.affected_count }} members are in scope.</p>
-  {% include "slack_access/_branch_members.html" with members=preview.members %}
+  {% include "slack_access/_branch_members.html" with members=preview.members incident=preview.incident_slack_user_id root=preview.root_slack_user_id root_relation=preview.root_relation %}
+  {% if preview_suspended %}
+  <p role="status">Website access is already suspended for every member of this branch.</p>
+  {% include "slack_access/_slack_outcome_form.html" with members=preview.members %}
+  {% else %}
   <form method="post" action="{% url 'studio:slack-moderation-action' %}" class="cmp-form">
     {% csrf_token %}
     <input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">
@@ -32,28 +37,7 @@
     </div>
     <div class="cmp-form-actions"><button class="cta cta-primary interactive-lift" type="submit">Suspend website access</button></div>
   </form>
-  <h2>Record a confirmed Slack outcome</h2>
-  <form method="post" action="{% url 'studio:slack-member-status' %}" class="cmp-form">
-    {% csrf_token %}
-    <input type="hidden" name="idempotency_key" value="{{ idempotency_key }}-status">
-    <p class="fineprint"><span class="a11y-required" aria-hidden="true">*</span> Required fields.</p>
-    <div class="cmp-form-fields">
-      <div class="field">
-        <label class="field-label" for="slack-status-member">Slack member ID <span class="a11y-required" aria-hidden="true">*</span><span class="sr-only">(required)</span></label>
-        <select class="field-input" id="slack-status-member" name="slack_user_id" required>
-          {% for member in preview.members %}<option value="{{ member.slack_user_id }}">{{ member.slack_user_id }}</option>{% endfor %}
-        </select>
-      </div>
-      <div class="field">
-        <label class="field-label" for="slack-status-state">Slack account state <span class="a11y-required" aria-hidden="true">*</span><span class="sr-only">(required)</span></label>
-        <select class="field-input" id="slack-status-state" name="slack_state" required>
-          <option value="deactivated">Deactivated</option>
-          <option value="active">Active</option>
-        </select>
-      </div>
-    </div>
-    <div class="cmp-form-actions"><button class="cta cta-secondary interactive-lift" type="submit">Record Slack outcome</button></div>
-  </form>
+  {% endif %}
 {% else %}
   <form method="get" class="cmp-form">
     <p class="fineprint"><span class="a11y-required" aria-hidden="true">*</span> Required fields.</p>
