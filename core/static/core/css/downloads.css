@@ -70,28 +70,6 @@
   max-width: 100%;
 }
 
-.resource-form {
-  gap: var(--space-4);
-}
-
-.resource-boxes {
-  display: grid;
-  gap: var(--space-3);
-}
-
-.resource-submit {
-  justify-content: center;
-  width: 100%;
-}
-
-.download-honeypot {
-  height: 1px;
-  left: -10000px;
-  overflow: hidden;
-  position: absolute;
-  width: 1px;
-}
-
 /* --- the form's reply ---------------------------------------------- */
 
 .ready-card {

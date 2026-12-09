@@ -516,7 +516,7 @@ borders (a chevron, a tick, a chart key) are reviewed rows in that test.
 | Media frame | `--border-soft` | `--radius-media` | none | `.prose img`, `.prose-chart-card`, `.prose-scroll` (tables), `.prose pre`, `.player-frame`, `.unit-video`, `.book-cover`, event media, instructor photos |
 | In-content block | `--border-soft` (or `--border-quiet`) | `--radius-media` | none | `.callout`, `.prose blockquote`, `.cb-alert`, `.book-replies`, empty states |
 | Input | `--border-field` | `--radius-control` | none | `.field-input`, `.form-control`, `.cb-field`, entrance and event-register fields; read-only values use `--border-soft` |
-| Search field | `--border-strong` | `--radius-control` | none (the button beside it keeps `--shadow-cta`) | `.search-row` (`core/_search_row.html`): the field takes its Search button's ink edge, radius and 3.25rem height so the pair reads as one control; focus is `--outline-focus`. Every search box is this partial. The newsletter signup (`.newsletter-form-row`, `core/_newsletter_signup_form.html`) is the same pairing with Subscribe, and `.copy-field` the same pairing joined edge to edge with Copy |
+| Search field | `--border-strong` | `--radius-control` | none (the button beside it keeps `--shadow-cta`) | `.search-row` (`core/_search_row.html`): the field takes its Search button's ink edge, radius and 3.25rem height so the pair reads as one control; focus is `--outline-focus`. Every search box is this partial. `.copy-field` is the same pairing joined edge to edge with Copy (the newsletter signup is the shared signup form, see Forms) |
 | Button / CTA | `--border-strong` | `--radius-control` or `--radius-pill` | a `--shadow-cta*` token | `.cta`, `.signup-button`, `.pill-button`, `.cohort-tab`, nav toggles |
 | Filter pill / page number | `--border-soft`; the current one is filled `--ink` | `--radius-pill` (page numbers `--drawn-circle*`) | none; hover tints the edge to `--indigo-soft` | `.filter-pill` rows: podcast seasons, `/events` Upcoming/Past, course filters, and `.pagination` numbers. A choice among soft things, not a call to action |
 | Carousel arrow | `--border-soft` | `--radius-pill` | none; hover tints the edge to `--indigo-soft` like a soft card | `.scroller-button`: it pages through soft cards, so it wears their edge, not the CTA's ink. Ink chevron, 2.75rem (44px) disc, shared focus ring. Every carousel puts its arrows at the top right of the band head |
@@ -1280,6 +1280,21 @@ outside the reviewed non-step lists.
 <!-- END numbered steps -->
 
 ## Forms
+
+**Every signup and registration form is `forms/_signup_form.html`.** Course
+registration, a resource's download form, the course page's Weekly signup, the
+newsletter signup and the event email registration all draw
+`core/templates/forms/_signup_form.html`: the course registration form, the
+approved one (owner, 2026-12-09). It draws each field with
+`courses/_registration_field.html` (label over a `.form-control`), each checkbox with
+`courses/_registration_consent.html` (the 24px consent square), the fineprint lines,
+and the `.registration-actions` button row; its CSS is the `.registration-form`
+block in `design-system.css`. Pass a Django form (a rendering-only one is fine when
+a view reads `request.POST` itself) and the parameters listed in the include's
+header. No one-off lead-form markup: a new signup form is a new set of fields,
+never a new form design. Search boxes (`core/_search_row.html`), filters, sign-in
+and account settings are other kinds of form and keep their own components, built
+from the same `.form-control`/`.field-input`, label and `.cta` primitives.
 
 ```html
 <div class="field">

@@ -1373,6 +1373,68 @@ def _newsletter_consent_required() -> bool:
     return UNDECIDED_REGISTRATION_CONSENT_REQUIRED
 
 
+def event_signup_form(
+    event: dict, *, asks_newsletter: bool, newsletter_required: bool, outcome: str = ""
+):
+    """The event registration fields for ``forms/_signup_form.html``.
+
+    Rendering only: ``event_register`` reads the POST under these exact names
+    (``email``, ``display_name``, ``company``, ``newsletter_consent=true``,
+    ``sponsor_sharing_consent=true``).  The signed-out card draws every field;
+    the signed-in one-click card skips ``email`` and ``display_name``.  The
+    ``?registered=`` refusal is shown on its field.
+    """
+
+    from django import forms
+
+    fields: dict[str, forms.Field] = {
+        "email": forms.EmailField(
+            label="Email",
+            widget=forms.EmailInput(attrs={"class": "form-control", "autocomplete": "email"}),
+        ),
+        "display_name": forms.CharField(
+            label="Name (optional)",
+            required=False,
+            widget=forms.TextInput(
+                attrs={"class": "form-control", "autocomplete": "name", "id": "id_reg_name"}
+            ),
+        ),
+    }
+    if event.get("collect_company"):
+        fields["company"] = forms.CharField(
+            label="Company",
+            required=False,
+            widget=forms.TextInput(attrs={"class": "form-control", "autocomplete": "organization"}),
+        )
+    if asks_newsletter:
+        fields["newsletter_consent"] = forms.BooleanField(
+            label="I agree to subscribe to the newsletter (you can unsubscribe at any time)",
+            required=newsletter_required,
+            widget=forms.CheckboxInput(attrs={"class": "form-check-input", "value": "true"}),
+        )
+    if event.get("sponsor_sharing_enabled"):
+        sponsor = event.get("sponsor_name")
+        fields["sponsor_sharing_consent"] = forms.BooleanField(
+            label="Share my email with the event sponsor" + (f" ({sponsor})" if sponsor else ""),
+            required=False,
+            widget=forms.CheckboxInput(attrs={"class": "form-check-input", "value": "true"}),
+        )
+    form_class = type("EventSignupForm", (forms.Form,), dict(fields))
+    errors = {
+        "invalid_email": ("email", "Please enter a valid email address."),
+        "newsletter_required": (
+            "newsletter_consent",
+            "Please agree to subscribe to the newsletter to register.",
+        ),
+    }
+    form = form_class(auto_id="id_reg_%s")
+    if outcome in errors and errors[outcome][0] in fields:
+        form = form_class({}, auto_id="id_reg_%s")
+        form.errors.clear()
+        form.add_error(*errors[outcome])
+    return form
+
+
 def _event_asks_newsletter(viewer) -> bool:
     """Whether the signed-in one-click event form shows the newsletter box."""
 

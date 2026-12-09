@@ -5006,6 +5006,92 @@ select.form-control.is-invalid {
   }
 }
 
+/* --- the signup form ----------------------------------------------- *
+ * The course registration form is the one approved signup form (owner,
+ * 2026-12-09).  core/templates/forms/_signup_form.html draws it for every
+ * lead form -- course registration, resource downloads, the Weekly
+ * signup, event email registration -- so its rules live here, once, and
+ * load on every page.  Moved verbatim from course-registration.css. */
+
+.registration-form {
+  display: grid;
+  gap: var(--space-4);
+  /* One column that may shrink below its widest child: without it the
+     implicit auto column grows to the error summary's longest line and
+     pushes the page wider than a 320px screen under text spacing. */
+  grid-template-columns: minmax(0, 1fr);
+  margin: 0;
+}
+
+.registration-field-label {
+  color: var(--ink);
+  display: block;
+  font-size: 0.9rem;
+  font-weight: 700;
+  margin-bottom: var(--space-2);
+}
+
+/* The bound fields keep their `.form-control` widget class, whose shared
+   rule above draws them; only a textarea needs more room here. */
+.registration-form textarea.form-control {
+  min-height: 7rem;
+}
+
+/* The consent checkbox row.  The square and its centred tick are the
+   shared rule in design-system.css. */
+.checkbox-row {
+  align-items: start;
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: 1.5rem minmax(0, 1fr);
+}
+
+/* The label's first line box is exactly as tall as the 1.5rem square beside
+   it, so the ``align-items: start`` row above aligns the box with the first
+   line of a consent sentence that wraps rather than with the top of the
+   wrapped block.  Pinning the line box here rather than nudging the input
+   with a margin keeps the alignment correct if the body line-height or this
+   label's size ever changes. */
+.checkbox-label {
+  color: var(--ink);
+  font-size: 0.92rem;
+  font-weight: 600;
+  line-height: 1.5rem;
+}
+
+.checkbox-help {
+  color: var(--body-text);
+  font-size: 0.85rem;
+  margin-top: var(--space-2);
+}
+
+/* The accessible form primitives (.a11y-error-summary, .a11y-required,
+   .a11y-help, .a11y-error) are styled once, in design-system.css; a
+   field error there carries the dakit danger status text. */
+
+.registration-fineprint {
+  color: var(--body-text);
+  font-size: 0.85rem;
+  /* "Registering as <email>": the address is one long unbreakable token
+     and wraps inside the measure at 320px under text spacing. */
+  overflow-wrap: anywhere;
+}
+
+
+.registration-actions {
+  border-top: var(--seam);
+  padding-top: var(--space-5);
+}
+
+
+.signup-honeypot {
+  height: 1px;
+  left: -10000px;
+  overflow: hidden;
+  position: absolute;
+  width: 1px;
+}
+
 /* The shared accessible form primitives.  `core/templates/accessibility/`
    renders these class names (the error summary partial and the field
    help/required/error marks a page writes beside `accessible_widget`),
@@ -5523,20 +5609,6 @@ select.form-control.is-invalid {
   border-radius: var(--radius-control);
   outline: var(--outline-focus);
   outline-offset: 2px;
-}
-
-.newsletter-form {
-  container: newsletter-form / inline-size;
-}
-
-@container newsletter-form (inline-size < 18.5rem) {
-  .search-row {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .search-row > .cta {
-    justify-self: start;
-  }
 }
 
 /* Copy field: a read-only value (a personal link) with the button that

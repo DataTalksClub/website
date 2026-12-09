@@ -422,3 +422,44 @@ def confirm(token: object, *, now=None) -> Confirmation:
         extra={"signup_id": row.pk, "course_slug": row.course_slug, "outcome": row.outcome},
     )
     return result if reason is None else opted_out
+
+
+# --- the form's rendering ---------------------------------------------------------------
+
+
+def weekly_signup_form(
+    download: CourseDownload,
+    *,
+    email: str = "",
+    error: str = "",
+    error_field: str = "",
+):
+    """The Weekly signup for ``forms/_signup_form.html``: ``email`` and ``consent``.
+
+    Rendering only: :func:`submit` reads the POST (``email``, ``consent=yes``,
+    the ``company`` honeypot).  On the retry page the refusal is shown on its
+    field.
+    """
+
+    from django import forms
+
+    class WeeklySignupForm(forms.Form):
+        email = forms.EmailField(
+            label="Email",
+            widget=forms.EmailInput(attrs={"class": "form-control", "autocomplete": "email"}),
+        )
+        consent = forms.BooleanField(
+            label=(
+                "Send me DataTalks.Club Weekly and note my interest in "
+                f"{download.course_title}. I can unsubscribe anytime."
+            ),
+            widget=forms.CheckboxInput(attrs={"class": "form-check-input", "value": "yes"}),
+        )
+
+    auto_id = f"download-{download.slug}-%s"
+    if not error:
+        return WeeklySignupForm(auto_id=auto_id, initial={"email": email})
+    form = WeeklySignupForm({"email": email}, auto_id=auto_id)
+    form.errors.clear()
+    form.add_error("consent" if error_field == "consent" else "email", error)
+    return form

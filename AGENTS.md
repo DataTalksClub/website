@@ -96,6 +96,12 @@ roles it plays (see `_docs/design/page-goals.md`). One primary CTA per page
 that serves that goal; everything else is secondary or moved elsewhere. Course
 pages: the primary goal is registration.
 
+## Forms
+
+Every signup, registration, download and newsletter form uses the shared include
+`core/templates/forms/_signup_form.html` (the course registration form). No
+one-off form markup for lead forms; see "Forms" in `_docs/design/design-system.md`.
+
 ## Throwaway containers
 
 Use `docker run --rm` for throwaway/test containers and add a unique

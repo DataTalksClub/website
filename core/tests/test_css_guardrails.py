@@ -68,9 +68,8 @@ DUPLICATE_BLOCKS: dict[str, int] = {
     "academy/templates/academy/_styles.html": 8,
     "accounts/templates/account/_auth_card_styles.html": 1,
     "accounts/templates/account/_entrance_styles.html": 3,
-    "content/faq_assets/css/main.css": 1,
     "core/static/core/css/course-family.css": 6,
-    "core/static/core/css/course-registration.css": 6,
+    "core/static/core/css/course-registration.css": 5,
     "core/static/core/css/design-system.css": 37,
     "core/static/core/css/event-art.css": 1,
     "core/static/core/css/graph.css": 2,
@@ -113,7 +112,7 @@ DUPLICATE_BLOCKS: dict[str, int] = {
     "templates/public/article_detail.html": 6,
     "templates/public/book_detail.html": 3,
     "templates/public/collection_hub.html": 1,
-    "templates/public/event_detail.html": 5,
+    "templates/public/event_detail.html": 4,
     "templates/public/events.html": 2,
     "templates/public/person_detail.html": 1,
     "templates/public/podcast_detail.html": 3,
@@ -142,7 +141,8 @@ BUNDLE_BUDGETS: dict[str, tuple[int, int]] = {
     "course-family.css": (8790, 2290),
     # The worksheet chapter and the optional Weekly signup's retry form.
     "course-download.css": (640, 320),
-    "course-registration.css": (7200, 1800),
+    # The signup form rules moved to design-system.css (2026-12-09).
+    "course-registration.css": (5500, 1420),
     # The cohort "Invite friends" page (intake 8c371ed0); its redesign with the
     # milestone track, grouped rewards and the separate invite leaderboard page
     # (2026-12-09: +1229 B minified, +235 B gzipped).
@@ -162,13 +162,16 @@ BUNDLE_BUDGETS: dict[str, tuple[int, int]] = {
     # minified, +10 B gzipped).  The "Filling the box" primitives -- the
     # `.media-split` picture + words panel and the featured slab's
     # `.featured-art` second track (owner, 2026-12-09) -- reset 2% above
-    # 83_595 / 15_859.
+    # 83_595 / 15_859.  The shared signup form (.registration-form, its
+    # labels, consent rows, fineprint and actions) moved here out of
+    # course-registration.css so every lead form loads it (2026-12-09:
+    # +1.6 kB minified, +60 B gzipped; course-registration.css -1.7 kB).
     "design-system.css": (85_300, 16_180),
     # Module homework page and anchored lesson questions (embedded homework).
     "embedded-homework.css": (1820, 590),
     # The downloads catalogue, resource and reply pages' rules, moved out of
     # their page <style> blocks (intake 223bd9d8).
-    "downloads.css": (2170, 770),
+    "downloads.css": (1010, 410),
     "event-art.css": (4800, 1050),
     # The event series page's rules, moved out of its page <style> (intake 4a32dad2).
     "event-series.css": (1300, 500),

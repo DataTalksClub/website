@@ -334,7 +334,15 @@ def _registration_form_class():
             super().__init__(*args, **kwargs)
             self.already_registered = False
             self.fields["name"].help_text = ""
-            self.fields.pop("accepted_nebius_sharing", None)
+            # The download asks one cohort question, its own "Add me to the
+            # next cohort" box.  The campaign's "Do you want to be enrolled
+            # in the next cohort?" (``rollover``, defaulted on when absent)
+            # and its per-course questions are never drawn here (spec:
+            # downloads-catalog.md), or the form shows the question twice.
+            from courses.registration_questions import REGISTRATION_QUESTION_KEYS
+
+            for name in ("rollover", *REGISTRATION_QUESTION_KEYS):
+                self.fields.pop(name, None)
             # A worksheet has no certificate: the course form's "As it should
             # appear on your certificate." hint does not apply here.
             if "name" in self.fields:

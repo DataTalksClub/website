@@ -1,5 +1,5 @@
 {% extends "core/content_page.html" %}
-{% load seo design_system breadcrumbs accessibility static %}
+{% load seo design_system breadcrumbs static %}
 {% comment %}
   /resources/<slug>: one resource, the same single column for every resource
   at every width (_docs/design/specs/downloads-catalog.md).  The page's one
@@ -7,9 +7,9 @@
   comes from the emailed link. The page uses site-managed metadata with
   defaults from the synced worksheet, plus an optional preview image.
 
-  All forms use the course registration contact fields. The cohort offer is
-  selected by default when available. The required newsletter box starts
-  unchecked.
+  The form is the shared signup include (forms/_signup_form.html) with the
+  course registration contact fields. The cohort offer is selected by
+  default when available. The required newsletter box starts unchecked.
 
   No CSRF token on purpose, like the course page's registration form: this
   render stays cacheable, and the submit only stores pending rows and emails
@@ -83,32 +83,7 @@
 
     <section class="resource-get" aria-labelledby="get-heading">
       <h2 id="get-heading">{% if resource.has_custom_target %}Get the resource{% else %}Get the PDF{% endif %}</h2>
-      <form method="post" action="{{ resource.path }}" class="registration-form resource-form" novalidate>
-        {% if form_error %}
-          <p class="a11y-error" role="alert">
-            <span class="sr-only">Error:</span>
-            {{ form_error }}
-          </p>
-        {% endif %}
-        {% accessibility_error_summary form %}
-        <p class="registration-fineprint">
-          Fields marked <span class="a11y-required" aria-hidden="true">*</span> are required.
-        </p>
-        {% for field in contact_fields %}
-          {% include "courses/_registration_field.html" %}
-        {% endfor %}
-        <div class="download-honeypot" aria-hidden="true">
-          <input type="text" name="company" tabindex="-1" autocomplete="off" value="">
-        </div>
-        <div class="resource-boxes">
-          {% if form.enroll %}
-            {% include "courses/_registration_consent.html" with field=form.enroll %}
-          {% endif %}
-          {% include "courses/_registration_consent.html" with field=form.newsletter %}
-        </div>
-        <button class="cta cta-primary resource-submit interactive-lift" type="submit">Send confirmation email</button>
-        <p class="registration-fineprint">Confirm your email to {% if resource.has_custom_target %}open the resource{% else %}get the PDF{% endif %}.</p>
-      </form>
+      {% include "account/downloads/_get.html" %}
     </section>
   </div>
 {% endblock %}

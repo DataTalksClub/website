@@ -166,7 +166,26 @@ class DetailTests(DownloadsBase):
         self.assertNotIn("csrfmiddlewaretoken", page)
         self.assertNotIn('name="accepted_newsletter"', page)
         self.assertIn(f'<link rel="canonical" href="https://datatalks.club/resources/{DE}">', page)
-        self.assertIn('<button class="cta cta-primary', page)
+        self.assertRegex(page, r'<button\s+class="cta cta-primary')
+        # The shared signup form, not one-off markup (owner, 2026-12-09).
+        self.assertIn("data-signup-form", page)
+        # One cohort question: the campaign's "Do you want to be enrolled in
+        # the next cohort?" (rollover) is never drawn beside the enroll box.
+        self.assertNotIn('name="rollover"', page)
+
+    def test_a_campaign_with_no_cohort_yet_asks_the_cohort_question_once(self) -> None:
+        # Alexey 2026-12-09 ("remove these extra ticks"): with "the next
+        # cohort" open, the course form's own "Do you want to be enrolled in
+        # the next cohort?" (rollover) duplicated the enroll box.
+        self.cohort.registration_url = "https://courses.datatalks.club/register/de-zoomcamp/"
+        self.cohort.save()
+        self.campaign.current_course = None
+        self.campaign.save()
+        page = self.client.get(f"/resources/{DE}").content.decode()
+        self.assertIn('name="enroll"', page)
+        self.assertNotIn('name="rollover"', page)
+        self.assertNotIn("Do you want to be enrolled in the next cohort?", page)
+        self.assertNotIn('name="intent"', page)
 
     def test_no_course_or_no_eligible_cohort_still_asks_for_contact_fields(self) -> None:
         for slug in (STANDALONE, "ml-zoomcamp-roadmap-tracker"):

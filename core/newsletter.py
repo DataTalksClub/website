@@ -372,3 +372,22 @@ def _result(status: str, *, ok: bool, http_status: int) -> NewsletterSubscribeRe
     return NewsletterSubscribeResult(
         ok=ok, status=status, message=MESSAGES[status], http_status=http_status
     )
+
+
+def newsletter_signup_form(*, input_id: str, email: str = ""):
+    """The newsletter signup for ``forms/_signup_form.html``: one ``email`` field.
+
+    Rendering only: ``core/newsletter_signup.js`` posts it to ``/newsletter``.
+    """
+
+    from django import forms
+
+    class NewsletterSignupForm(forms.Form):
+        email = forms.EmailField(
+            label="Email",
+            widget=forms.EmailInput(
+                attrs={"class": "form-control", "autocomplete": "email", "id": input_id}
+            ),
+        )
+
+    return NewsletterSignupForm(initial={"email": email})

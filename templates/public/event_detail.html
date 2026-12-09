@@ -479,63 +479,6 @@
         max-width: none;
       }
 
-      .event-register .cmp-form-fields {
-        gap: var(--space-3);
-      }
-
-      .event-register .field {
-        align-content: start;
-        gap: var(--space-1);
-      }
-
-      .event-register .field-label {
-        font-size: 0.82rem;
-      }
-
-      .event-register .field-input {
-        border: var(--border-field);
-        border-radius: var(--radius-control);
-        font-size: 0.95rem;
-        min-height: 2.5rem;
-        padding: var(--space-2) var(--space-3);
-      }
-
-      .event-register .field-input:focus-visible {
-        border-color: var(--indigo);
-      }
-
-      .event-register .field-input.is-invalid {
-        border-color: var(--olive);
-      }
-
-      .event-register .form-check {
-        font-size: 0.88rem;
-        min-height: 2rem;
-      }
-
-      .event-register .form-check-input {
-        height: 1.1rem;
-        width: 1.1rem;
-      }
-
-      .event-register .cmp-form-actions {
-        border-top: 0;
-        margin-top: 0;
-        padding-top: 0;
-      }
-
-      @media (min-width: 48rem) {
-        .event-register-email .cmp-form-fields {
-          grid-template-columns: 1fr 1fr;
-          row-gap: var(--space-2);
-        }
-
-        .event-register-email .form-check,
-        .event-register-email .event-register-agree {
-          grid-column: 1 / -1;
-        }
-      }
-
       /* The two ways to register share a row from the tablet tier up; only a
          phone stacks them full width. */
       @media (min-width: 36rem) {
