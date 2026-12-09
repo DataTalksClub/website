@@ -648,6 +648,7 @@ COMMUNITY_BASE: dict[str, Any] = {
     "MAIL_BACKEND": "relay",
     "STUDIO_TITLE": "DataTalks.Club Studio",
     "STUDIO_AUTHORIZER": "studio.auth.package_studio_authorizer",
+    "SERVICE_ANNOUNCEMENT_ADAPTER": "studio.announcement_adapter.DtcAnnouncementAdapter",
     # Admin CLI device login (community_base.device_login): approval mints a
     # management credential with the course-launch scopes, so the CLI works
     # like a Studio-issued scoped token. Only launch managers approve: the

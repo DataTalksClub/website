@@ -1,0 +1,61 @@
+from __future__ import annotations
+
+import uuid
+from datetime import timedelta
+
+from community_base.events.models import Event, EventRegistration, EventReminder
+from django.test import TestCase
+from django.utils import timezone
+
+from event_registrants.registrant_mail import (
+    plan_due_reminders,
+    reconcile_pending_reminders,
+)
+
+
+class ReminderReconciliationTests(TestCase):
+    def setUp(self):
+        self.now = timezone.now()
+        self.event = Event.objects.create(
+            content_id=uuid.uuid4(),
+            public_id=950,
+            slug="reminder-test-event",
+            title="Reminder Test Event",
+            start_datetime=self.now + timedelta(hours=20),
+            status="upcoming",
+        )
+        self.registration = EventRegistration.objects.create(
+            event=self.event,
+            normalized_email="attendee@dtc.test",
+            status=EventRegistration.Status.CONFIRMED,
+            verified_at=self.now - timedelta(days=2),
+        )
+
+    def test_reschedule_and_cancel_reconcile_without_double_sends(self):
+        created = plan_due_reminders(now=self.now)
+        self.assertEqual(created, 1)
+        reminder = EventReminder.objects.get(registration=self.registration, interval="24h")
+        self.assertEqual(reminder.status, EventReminder.Status.PENDING)
+
+        # Reschedule event forward by 3 hours -> pending reminder updates scheduled_for.
+        self.event.start_datetime = self.event.start_datetime + timedelta(hours=3)
+        self.event.save(update_fields=("start_datetime",))
+        reconciled, skipped = reconcile_pending_reminders(now=self.now)
+        self.assertEqual(reconciled, 1)
+        self.assertEqual(skipped, 0)
+        reminder.refresh_from_db()
+        self.assertEqual(reminder.scheduled_for, self.event.start_datetime - timedelta(hours=24))
+
+        # Planning again does not duplicate.
+        self.assertEqual(plan_due_reminders(now=self.now), 0)
+        self.assertEqual(EventReminder.objects.filter(registration=self.registration).count(), 1)
+
+        # Cancel event -> pending reminder becomes SKIPPED.
+        self.event.status = "cancelled"
+        self.event.save(update_fields=("status",))
+        reconciled2, skipped2 = reconcile_pending_reminders(now=self.now)
+        self.assertEqual(reconciled2, 0)
+        self.assertEqual(skipped2, 1)
+        reminder.refresh_from_db()
+        self.assertEqual(reminder.status, EventReminder.Status.SKIPPED)
+        self.assertEqual(reminder.reason, "event_inactive")

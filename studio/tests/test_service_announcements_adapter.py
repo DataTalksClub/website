@@ -1,0 +1,146 @@
+from __future__ import annotations
+
+import uuid
+from datetime import timedelta
+
+from community_base.events.models import Event, EventRegistration, EventSeries
+from community_base.mail.models import EmailDelivery, ServiceAnnouncement
+from django.contrib.auth import get_user_model
+from django.test import TestCase, override_settings
+from django.urls import reverse
+from django.utils import timezone
+
+from courses.models import Cohort, Course, Enrollment
+
+User = get_user_model()
+
+
+class DtcServiceAnnouncementAdapterTests(TestCase):
+    def setUp(self):
+        self.staff = User.objects.create_user(
+            username="staff_dtc", email="staff@dtc.test", password="pw", is_staff=True
+        )
+        self.user_a = User.objects.create_user(
+            username="user_a", email="a@dtc.test", password="pw"
+        )
+        self.user_b = User.objects.create_user(
+            username="user_b", email="b@dtc.test", password="pw"
+        )
+        self.user_other = User.objects.create_user(
+            username="user_other", email="other@dtc.test", password="pw"
+        )
+
+        now = timezone.now()
+        self.series = EventSeries.objects.create(name="DTC Series", slug="dtc-series")
+        self.event = Event.objects.create(
+            content_id=uuid.uuid4(),
+            public_id=901,
+            slug="dtc-qa",
+            title="DTC Q&A",
+            start_datetime=now + timedelta(days=1),
+            status="upcoming",
+            event_series=self.series,
+        )
+        self.other_event = Event.objects.create(
+            content_id=uuid.uuid4(),
+            public_id=902,
+            slug="other-dtc-event",
+            title="Other Event",
+            start_datetime=now + timedelta(days=2),
+            status="upcoming",
+        )
+        EventRegistration.objects.create(
+            event=self.event,
+            user=self.user_a,
+            normalized_email="a@dtc.test",
+            status=EventRegistration.Status.ATTENDED,
+        )
+        EventRegistration.objects.create(
+            event=self.event,
+            user=self.user_b,
+            normalized_email="b@dtc.test",
+            status=EventRegistration.Status.CONFIRMED,
+        )
+        EventRegistration.objects.create(
+            event=self.other_event,
+            user=self.user_other,
+            normalized_email="other@dtc.test",
+            status=EventRegistration.Status.CONFIRMED,
+        )
+
+        self.course = Course.objects.create(slug="ml-zoomcamp", title="ML Zoomcamp")
+        self.cohort_1 = Cohort.objects.create(
+            course=self.course,
+            identifier="2026",
+            year=2026,
+            slug="ml-zoomcamp-2026",
+            title="ML Zoomcamp 2026",
+        )
+        self.cohort_2 = Cohort.objects.create(
+            course=self.course,
+            identifier="2025",
+            year=2025,
+            slug="ml-zoomcamp-2025",
+            title="ML Zoomcamp 2025",
+        )
+        Enrollment.objects.create(course=self.cohort_1, student=self.user_a)
+        Enrollment.objects.create(course=self.cohort_2, student=self.user_other)
+
+    @override_settings(
+        COMMUNITY_BASE={
+            "SITE_KEY": "dtc",
+            "MAIL_BACKEND": "memory",
+            "JOBS_BACKEND": "sync",
+            "SERVICE_ANNOUNCEMENT_ADAPTER": (
+                "studio.announcement_adapter.DtcAnnouncementAdapter"
+            ),
+            "MAIL_PREFERENCE_RESOLVER": (
+                "community_base.accounts.preferences.resolve_mail_preference"
+            ),
+        }
+    )
+    def test_cohort_and_event_recipient_isolation(self):
+        self.client.force_login(self.staff)
+        cohort_url = reverse(
+            "community_base_mail_announcement_compose",
+            kwargs={"scope_type": "course_cohort", "scope_id": str(self.cohort_1.pk)},
+        )
+        resp = self.client.get(cohort_url)
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "ML Zoomcamp - ML Zoomcamp 2026")
+
+        with self.captureOnCommitCallbacks(execute=True):
+            send_resp = self.client.post(
+                cohort_url,
+                {
+                    "audience_mode": "enrolled_cohort",
+                    "subject": "Cohort 2026 update",
+                    "body": "Hello 2026!",
+                    "action": "send",
+                },
+            )
+        self.assertEqual(send_resp.status_code, 302)
+        ann = ServiceAnnouncement.objects.get()
+        self.assertEqual(ann.recipient_count, 1)
+        self.assertTrue(
+            EmailDelivery.objects.filter(recipient_email="a@dtc.test").exists()
+        )
+        self.assertFalse(
+            EmailDelivery.objects.filter(recipient_email="other@dtc.test").exists()
+        )
+
+        event_url = reverse(
+            "community_base_mail_announcement_compose",
+            kwargs={"scope_type": "event", "scope_id": str(self.event.content_id)},
+        )
+        preview = self.client.post(
+            event_url,
+            {
+                "audience_mode": "attended",
+                "subject": "Slides",
+                "body": "Here are the slides.",
+                "action": "preview",
+            },
+        )
+        self.assertEqual(preview.status_code, 200)
+        self.assertContains(preview, "Send to 1 recipient")

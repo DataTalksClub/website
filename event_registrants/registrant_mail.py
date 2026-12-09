@@ -46,6 +46,12 @@ from urllib.parse import urlencode
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from community_base.events.reminder_engine import (
+    format_reminder_content,
+)
+from community_base.events.reminder_engine import (
+    parse_interval as _shared_parse_interval,
+)
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
@@ -83,10 +89,7 @@ def is_imported(registration: Any) -> bool:
 
 
 def parse_interval(value: str) -> timedelta | None:
-    match = _INTERVAL.fullmatch(str(value).strip().lower())
-    if match is None or int(match.group(1)) == 0:
-        return None
-    return timedelta(**{_UNITS[match.group(2)]: int(match.group(1))})
+    return _shared_parse_interval(value)
 
 
 def reminder_intervals(event: Any) -> dict[str, timedelta]:
@@ -313,6 +316,39 @@ def _starts_in(delta: timedelta) -> str:
     return f"in {minutes} minutes"
 
 
+def reconcile_pending_reminders(*, now: datetime | None = None) -> tuple[int, int]:
+    """Reconcile pending EventReminder rows for rescheduled or cancelled events."""
+    from community_base.events.models import EventReminder
+
+    from events.lifecycle import PUBLISHED_STATUSES
+
+    current = now or timezone.now()
+    reconciled = 0
+    skipped_cancelled = 0
+    pending = (
+        EventReminder.objects.select_for_update()
+        .select_related("registration__event")
+        .filter(status=EventReminder.Status.PENDING)
+    )
+    for reminder in pending:
+        event = reminder.registration.event
+        if event.status not in PUBLISHED_STATUSES or event.effective_end_datetime <= current:
+            reminder.status = EventReminder.Status.SKIPPED
+            reminder.reason = "event_inactive"
+            reminder.completed_at = current
+            reminder.save(update_fields=("status", "reason", "completed_at", "updated_at"))
+            skipped_cancelled += 1
+            continue
+        delta = parse_interval(reminder.interval)
+        if delta is not None:
+            expected_for = event.start_datetime - delta
+            if reminder.scheduled_for != expected_for:
+                reminder.scheduled_for = expected_for
+                reminder.save(update_fields=("scheduled_for", "updated_at"))
+                reconciled += 1
+    return reconciled, skipped_cancelled
+
+
 def plan_due_reminders(*, now: datetime | None = None, seats: Any = None) -> int:
     """Write the ``EventReminder`` rows that have come due; return how many.
 
@@ -330,6 +366,7 @@ def plan_due_reminders(*, now: datetime | None = None, seats: Any = None) -> int
     from events.lifecycle import PUBLISHED_STATUSES
 
     now = now or timezone.now()
+    reconcile_pending_reminders(now=now)
     created = 0
     events = Event.objects.filter(status__in=PUBLISHED_STATUSES, start_datetime__gt=now)
     for event in events.filter(start_datetime__lte=now + timedelta(days=8)):
@@ -471,10 +508,19 @@ def send_reminder(reminder_id: str) -> str:
             reminder.save(update_fields=("status", "reason", "completed_at", "updated_at"))
             return stale
         delta = parse_interval(reminder.interval) or (event.start_datetime - reminder.scheduled_for)
+        base_context = seat_context(registration)
+        reminder_title, reminder_body = format_reminder_content(
+            event.title, reminder.interval, base_context["event_when"]
+        )
         delivery = send_package_mail(
             purpose=REMINDER_PURPOSE,
             to=registration.normalized_email,
-            context={**seat_context(registration), "starts_in": _starts_in(delta)},
+            context={
+                **base_context,
+                "starts_in": _starts_in(delta),
+                "reminder_title": reminder_title,
+                "reminder_body": reminder_body,
+            },
             idempotency_key=mail_idempotency_key(REMINDER_PURPOSE, str(reminder.pk)),
             category=MAIL_CATEGORY,
             user=registration.user,

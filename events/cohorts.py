@@ -139,6 +139,19 @@ def set_event_cohort(
         ).update(hosts_cohort_qna=False, updated_at=timezone.now())
     link.hosts_cohort_qna = flag
     link.save()
+    if event.event_series_id is None:
+        from event_registrants.models import CohortSignupEvents
+
+        signup_link = (
+            CohortSignupEvents.objects.filter(cohort=cohort, event_series__isnull=False)
+            .select_related("event_series")
+            .first()
+        )
+        if signup_link is not None:
+            Event.objects.filter(pk=event.pk, event_series__isnull=True).update(
+                event_series=signup_link.event_series
+            )
+            event.event_series = signup_link.event_series
     _touch(event)
     return link
 
