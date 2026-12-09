@@ -18,13 +18,13 @@ from django.urls import reverse
 
 from core.shared_public_cache import shared_public_value
 from core.ttl_cache import SharedTTLCache
-from courses.services.module_numbering import module_number
 from courses.models import (
     CohortSharedModule,
     SharedLesson,
     SharedLessonReadState,
     SharedModule,
 )
+from courses.services.module_numbering import module_number
 
 #: Wide module columns (the README overview, its parsed parts and the JSON link
 #: lists) that no rail row draws: the rail shows each module's title, slug and
