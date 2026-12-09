@@ -529,6 +529,7 @@ module = [
     # Studio routes with loginas unmounted; signed-in /courses shared cache.
     "studio_courses.tests.test_production_login_as_routes",
     "courses.tests.test_signed_in_shared_cache_course_list",
+    "courses.tests.test_leaderboard_page_cache",
 ]
 ignore_errors = false
 
