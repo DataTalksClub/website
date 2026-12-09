@@ -1,11 +1,25 @@
-"""Send bounded operational failure notices without recipient or provider data."""
+"""Send bounded operational failure notices without recipient or provider data.
+
+Notices go to the ops mailbox (``settings.OPS_ALERT_EMAIL``) as durable
+``ops-alert`` package mail, the same proven channel as the newsletter and
+transactional health alerts.  The Telegram transport this replaced was never
+configured in any deployed container, so every alert failed in the same
+millisecond as the failure it reported (intake a7543ac4, 9 Dec 2026).
+
+Deduplication: one mail per event per UTC hour, keyed by the mail idempotency
+key, carrying the first occurrence's identifiers; every occurrence is still
+logged with its id by the caller.  A notice that went dead (for example the
+Relay edge refusing the worker's IP during the very burst being reported)
+does not silence the rest of the hour: the next occurrence queues a fresh
+notice, up to ``NOTICES_PER_EVENT_HOUR``.
+"""
 
 import re
 from collections.abc import Mapping
 from uuid import UUID
 
-import requests
-from django.conf import settings
+from django.db import IntegrityError, transaction
+from django.utils import timezone
 
 EVENTS = frozenset(
     {
@@ -28,10 +42,36 @@ IDENTIFIERS = frozenset(
         "homework_id",
     }
 )
+NOTICES_PER_EVENT_HOUR = 6
+_SAFE_CODE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 
 
 class OperatorAlertError(RuntimeError):
-    """Only a fixed diagnostic code may escape the alert transport boundary."""
+    """Only a fixed diagnostic code may escape the alert boundary."""
+
+    def __init__(self, code: str):
+        self.code = code
+        super().__init__(code)
+
+
+def safe_error_fields(error: BaseException) -> dict[str, str | int]:
+    """Log fields for a failure: the exception class and a fixed code only.
+
+    ``reason`` is the error's own diagnostic code (Relay clients, this module)
+    when it is a plain snake_case token, else ``unexpected``; ``status`` is the
+    HTTP status a Relay client error carries.  Exception text never appears:
+    it can hold recipient addresses, provider bodies or credential-bearing URLs.
+    """
+
+    code = getattr(error, "code", None)
+    fields: dict[str, str | int] = {
+        "error_type": type(error).__name__,
+        "reason": code if isinstance(code, str) and _SAFE_CODE.fullmatch(code) else "unexpected",
+    }
+    status = getattr(error, "status", None)
+    if isinstance(status, int) and not isinstance(status, bool) and 100 <= status <= 599:
+        fields["status"] = status
+    return fields
 
 
 def _identifier(value):
@@ -50,54 +90,75 @@ def _identifier(value):
     raise OperatorAlertError("invalid_identifier")
 
 
-def notify_operator_alert(event: str, identifiers: Mapping) -> None:
-    """Return only after Telegram acknowledges a safe notice; otherwise raise.
+def notify_operator_alert(event: str, identifiers: Mapping, *, now=None) -> None:
+    """Queue one deduplicated ops-alert mail for ``event``; raise if impossible.
 
-    Callers retain their failed state and handle this error independently of
-    registration submission. Never pass request bodies or exception text here.
+    Returns when a notice for this event and hour is queued or already
+    queued/delivered.  Callers keep their failed state and handle this error
+    independently. Never pass request bodies or exception text here.
     """
     if not isinstance(event, str) or event not in EVENTS or not isinstance(identifiers, Mapping):
         raise OperatorAlertError("invalid_event")
     if not identifiers or not identifiers.keys() <= IDENTIFIERS:
         raise OperatorAlertError("invalid_identifiers")
-    lines = [f"Website operational alert: {event}"]
-    for key, value in sorted(identifiers.items()):
-        lines.append(f"{key}={_identifier(value)}")
+    lines = [f"- {key}: {_identifier(value)}" for key, value in sorted(identifiers.items())]
+    summary = "\n".join(
+        [
+            "First occurrence this hour:",
+            *lines,
+            "Later occurrences in the same hour are not mailed again;"
+            f" search the website worker logs for {event} for every id.",
+        ]
+    )
 
-    token = getattr(settings, "OPERATOR_ALERT_TELEGRAM_BOT_TOKEN", "")
-    chat = getattr(settings, "OPERATOR_ALERT_TELEGRAM_CHAT_ID", "")
-    if not token or not chat:
-        raise OperatorAlertError("missing_configuration")
-    if (
-        not isinstance(token, str)
-        or not isinstance(chat, str)
-        or not re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]+", token)
-        or not re.fullmatch(r"-?[0-9]+", chat)
-    ):
-        raise OperatorAlertError("invalid_configuration")
+    from community_base.mail.models import EmailDelivery
+    from community_base.mail.service import MailConflict
+    from django.conf import settings
+
+    from accounts.services.newsletter_sync_health import (
+        PURPOSE_OPS_ALERT,
+        OpsAlertRecipientError,
+        ops_recipient,
+    )
+    from course_management.package_mail import mail_idempotency_key, send_package_mail
+
     try:
-        response = requests.post(
-            f"https://api.telegram.org/bot{token}/sendMessage",
-            json={"chat_id": chat, "text": "\n".join(lines)},
-            timeout=10,
-            allow_redirects=False,
+        recipient = ops_recipient()
+    except OpsAlertRecipientError:
+        raise OperatorAlertError("invalid_recipient") from None
+    sender = (getattr(settings, "OPS_ALERT_RELAY_SENDER_ID", "") or "").strip() or None
+    hour = (now or timezone.now()).strftime("%Y%m%d%H")
+    for slot in range(1, NOTICES_PER_EVENT_HOUR + 1):
+        period = hour if slot == 1 else f"{hour}-{slot}"
+        key = mail_idempotency_key("operator-alert", event, period)
+        state = (
+            EmailDelivery.objects.filter(idempotency_key=key)
+            .values_list("state", flat=True)
+            .first()
         )
-        if response.status_code != 200:
-            raise OperatorAlertError("rejected")
-        result = response.json()
-    except OperatorAlertError:
-        raise
-    except Exception:
-        # Requests errors contain the credential-bearing URL; Telegram bodies
-        # can contain arbitrary data. Neither may escape, even as a cause.
-        raise OperatorAlertError("transport_failed") from None
-    if not isinstance(result, dict) or result.get("ok") is not True:
-        raise OperatorAlertError("unacknowledged")
-    message = result.get("result")
-    if (
-        not isinstance(message, dict)
-        or not isinstance(message.get("message_id"), int)
-        or isinstance(message["message_id"], bool)
-        or message["message_id"] < 1
-    ):
-        raise OperatorAlertError("unacknowledged")
+        if state == EmailDelivery.State.DEAD:
+            continue
+        if state is not None:
+            return
+        try:
+            # Own savepoint: a lost race on the key must not poison a caller's
+            # outer transaction.
+            with transaction.atomic():
+                delivery = send_package_mail(
+                    purpose=PURPOSE_OPS_ALERT,
+                    to=recipient,
+                    context={"alert_kind": event, "alert_summary": summary},
+                    idempotency_key=key,
+                    category="",
+                    user=None,
+                    sender=sender,
+                )
+        except (MailConflict, IntegrityError):
+            # A concurrent failure queued this hour's notice first.
+            return
+        except Exception:
+            raise OperatorAlertError("queue_failed") from None
+        if delivery.state == EmailDelivery.State.SUPPRESSED:
+            raise OperatorAlertError("suppressed")
+        return
+    raise OperatorAlertError("hourly_budget_exhausted")

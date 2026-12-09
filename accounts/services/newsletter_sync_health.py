@@ -151,18 +151,30 @@ def sync_problems(now=None) -> dict[str, int]:
 def send_ops_alert(kind: str, counts: dict[str, int], *, period: str) -> object:
     """Queue one ``ops-alert`` mail to the ops mailbox; replay-safe per period."""
 
+    from community_base.mail.models import EmailDelivery
+    from community_base.mail.service import MailConflict
+
     from course_management.package_mail import mail_idempotency_key, send_package_mail
 
     summary = "\n".join(f"- {key}: {int(value)}" for key, value in sorted(counts.items()))
-    return send_package_mail(
-        purpose=PURPOSE_OPS_ALERT,
-        to=ops_recipient(),
-        context={"alert_kind": kind, "alert_summary": summary},
-        idempotency_key=mail_idempotency_key(PURPOSE_OPS_ALERT, kind, period),
-        category="",
-        user=None,
-        sender=(getattr(settings, "OPS_ALERT_RELAY_SENDER_ID", "") or "").strip() or None,
-    )
+    key = mail_idempotency_key(PURPOSE_OPS_ALERT, kind, period)
+    try:
+        return send_package_mail(
+            purpose=PURPOSE_OPS_ALERT,
+            to=ops_recipient(),
+            context={"alert_kind": kind, "alert_summary": summary},
+            idempotency_key=key,
+            category="",
+            user=None,
+            sender=(getattr(settings, "OPS_ALERT_RELAY_SENDER_ID", "") or "").strip() or None,
+        )
+    except MailConflict:
+        # This period's alert already went out with the counts of its first
+        # firing; counts that changed since are reported next period.  Raising
+        # here killed every health run (and the transactional check after it)
+        # from 7 Dec 2026 on (intake a7543ac4).
+        logger.info("ops_alert_already_sent", extra={"alert_kind": kind})
+        return EmailDelivery.objects.filter(idempotency_key=key).first()
 
 
 def check_and_alert(now=None) -> dict[str, int]:

@@ -44,7 +44,7 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
-from core.operator_alerts import notify_operator_alert
+from core.operator_alerts import notify_operator_alert, safe_error_fields
 
 logger = logging.getLogger(__name__)
 
@@ -260,12 +260,24 @@ def push_opt_out(email: str) -> None:
     )
 
 
-def report_failure(identifiers: Mapping[str, int | str]) -> None:
-    logger.error(FAILURE_EVENT, extra=dict(identifiers))
+def report_failure(
+    identifiers: Mapping[str, int | str], error: BaseException | None = None
+) -> None:
+    """Log the failure with its class and safe code, then alert ops (deduplicated)."""
+
+    reason = (
+        safe_error_fields(error)
+        if error is not None
+        else {"error_type": "none", "reason": "submission_pending"}
+    )
+    logger.error(FAILURE_EVENT, extra={**identifiers, **reason})
     try:
         notify_operator_alert(FAILURE_EVENT, identifiers)
-    except Exception:
-        logger.error("newsletter_contacts_alert_failed", extra=dict(identifiers))
+    except Exception as alert_error:
+        logger.error(
+            "newsletter_contacts_alert_failed",
+            extra={**identifiers, **safe_error_fields(alert_error)},
+        )
 
 
 def queue_contacts_job(
@@ -288,8 +300,8 @@ def queue_contacts_job(
                 # surface that outcome too. In async mode, failures are logged
                 # and stamped by core.relay_diagnostics off the request thread.
                 transaction.on_commit(partial(_check_submission, intent.pk, identifiers))
-    except Exception:
-        report_failure(identifiers)
+    except Exception as error:
+        report_failure(identifiers, error)
 
 
 def _check_submission(intent_id: UUID, identifiers: Mapping[str, int | str]) -> None:

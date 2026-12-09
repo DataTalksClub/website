@@ -370,6 +370,16 @@ class NewsletterReconcileTests(RegistrantMailTestCase):
         health.check_and_alert()
         self.assertEqual(self.alerts().count(), 1)
 
+    def test_changed_counts_in_the_same_period_do_not_crash_the_health_run(self):
+        # Production 7-9 Dec 2026 (intake a7543ac4): the daily gap count
+        # changed between runs, the period key collided with a new context,
+        # MailConflict killed every health run and the transactional check
+        # after it.
+        first = health.send_ops_alert(health.ALERT_KIND, {"gaps": 2}, period="gaps-20261209")
+        again = health.send_ops_alert(health.ALERT_KIND, {"gaps": 7}, period="gaps-20261209")
+        self.assertEqual(getattr(again, "pk", None), getattr(first, "pk", object()))
+        self.assertEqual(self.alerts().count(), 1)
+
     def test_push_job_failed_or_pending_over_30_minutes_alerts_ops(self):
         self.run_reconcile(apply=True)
         for status in (JobIntent.Status.FAILED, JobIntent.Status.PENDING):

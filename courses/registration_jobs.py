@@ -31,8 +31,8 @@ def dispatch_registration_contacts(context: JobContext, payload: JobPayload) -> 
         raise ValueError("invalid_registration_id")
     try:
         sync_registration_to_relay(registration_id)
-    except Exception:
-        report_contacts_failure(registration_id)
+    except Exception as error:
+        report_contacts_failure(registration_id, error)
         # No provider text, recipient data or configuration in job diagnostics.
         raise RetryableJobError("registration_contacts_failed") from None
 

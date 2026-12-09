@@ -172,6 +172,11 @@ class RegistrationContactsTests(RegistrationCampaignBase):
         alert.assert_called_once_with(
             "registration_contacts_failed", {"registration_id": registration.pk}
         )
+        (failed,) = [r for r in logs.records if r.getMessage() == "registration_contacts_failed"]
+        self.assertEqual(
+            (vars(failed)["error_type"], vars(failed)["reason"]),
+            ("RelayContactsError", "relay_timeout"),
+        )
         self.assertNotIn(private, str(logs.output))
         self.assertNotIn(registration.email, str(logs.output))
         self.assertTrue(all(record.exc_info is None for record in logs.records))
@@ -212,8 +217,19 @@ class RegistrationContactsTests(RegistrationCampaignBase):
             response = self.submit()
         self.assertIn(response.status_code, {200, 302})
         self.assertEqual(CourseRegistration.objects.count(), 1)
-        self.assertIn("registration_contacts_alert_failed", str(logs.output))
-        self.assertNotIn("private", str(logs.output))
+        (alert_failed,) = [
+            r for r in logs.records if r.getMessage() == "registration_contacts_alert_failed"
+        ]
+        self.assertEqual(
+            (vars(alert_failed)["error_type"], vars(alert_failed)["reason"]),
+            ("RuntimeError", "unexpected"),
+        )
+        (failed,) = [r for r in logs.records if r.getMessage() == "registration_contacts_failed"]
+        self.assertEqual(
+            (vars(failed)["error_type"], vars(failed)["reason"]), ("RuntimeError", "unexpected")
+        )
+        for record in logs.records:
+            self.assertNotIn("private", str(vars(record)))
 
     @patch("courses.services.registration_contacts.notify_operator_alert")
     @override_settings(COMMUNITY_BASE={**RELAY_SETTINGS, "RELAY_BASE_URL": ""})

@@ -34,8 +34,8 @@ def dispatch_newsletter_consent(context: JobContext, payload: JobPayload) -> Non
     user_id = _user_id(payload)
     try:
         sync_account_consent(user_id)
-    except Exception:
-        report_failure({"user_id": user_id})
+    except Exception as error:
+        report_failure({"user_id": user_id}, error)
         # No provider text, recipient data or configuration in job diagnostics.
         raise RetryableJobError("newsletter_contacts_failed") from None
 
@@ -46,8 +46,8 @@ def dispatch_newsletter_opt_out(context: JobContext, payload: JobPayload) -> Non
     user_id = _user_id(payload)
     try:
         sync_account_opt_out(user_id)
-    except Exception:
-        report_failure({"user_id": user_id})
+    except Exception as error:
+        report_failure({"user_id": user_id}, error)
         raise RetryableJobError("newsletter_contacts_failed") from None
 
 

@@ -1,13 +1,11 @@
-"""Operator alert credentials are supplied only by the deployment environment."""
+"""Operator alert settings are supplied only by the deployment environment."""
 
 import os
 
-OPERATOR_ALERT_TELEGRAM_BOT_TOKEN = os.getenv("OPERATOR_ALERT_TELEGRAM_BOT_TOKEN", "")
-OPERATOR_ALERT_TELEGRAM_CHAT_ID = os.getenv("OPERATOR_ALERT_TELEGRAM_CHAT_ID", "")
-
 # The ops channel: the shared ops bot mailbox that also receives Relay's ops
 # alerts (never the owner's personal address).  Newsletter-sync alerts
-# (``accounts.services.newsletter_sync_health``) go only here.
+# (``accounts.services.newsletter_sync_health``) and operational failure
+# notices (``core.operator_alerts``) go only here.
 OPS_ALERT_EMAIL = os.getenv("OPS_ALERT_EMAIL", "dev@dtcdev.click").strip()
 
 # Relay sender id of ``DTC Alerts <alerts@dtcdev.click>`` on the site's Relay

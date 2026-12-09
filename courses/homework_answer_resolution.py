@@ -114,9 +114,12 @@ def report_unavailable_answer(question: Question, error: HomeworkAnswerCryptoErr
     )
     if not cache.add(f"{ANSWER_KEY_UNAVAILABLE_EVENT}:{question.pk}", 1, _ALERT_INTERVAL_SECONDS):
         return
-    from core.operator_alerts import notify_operator_alert
+    from core.operator_alerts import notify_operator_alert, safe_error_fields
 
     try:
         notify_operator_alert(ANSWER_KEY_UNAVAILABLE_EVENT, identifiers)
-    except Exception:
-        logger.error(f"{ANSWER_KEY_UNAVAILABLE_EVENT}_alert_failed", extra=identifiers)
+    except Exception as alert_error:
+        logger.error(
+            f"{ANSWER_KEY_UNAVAILABLE_EVENT}_alert_failed",
+            extra={**identifiers, **safe_error_fields(alert_error)},
+        )
