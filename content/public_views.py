@@ -71,6 +71,8 @@ from events.queries import (
     event_series_public_detail,
     public_event_series_for_sitemap,
     published_event_records,
+    speaker_titles_by_id,
+    speaker_titles_by_short,
 )
 
 from . import catalogue, legacy_redirects, media_variants, wiki_content, wiki_reader
@@ -812,6 +814,9 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
         event["speakers"],
         people_by_slug=catalogue.people_by_slug(),
         people_by_path=catalogue.people_by_path(),
+        speaker_titles=speaker_titles_by_id(
+            speaker["host_id"] for speaker in event["speakers"] if "host_id" in speaker
+        ),
     )
     # A past podcast's next step is the published episode it recorded.
     episode = event_episodes().get(str(identity.content_id)) if event_state == "past" else None
@@ -2273,7 +2278,10 @@ def _render_podcast_detail(request: HttpRequest, episode: dict) -> HttpResponse:
             "record": episode,
             "episode": episode_page,
             "guest_cards": guest_cards(
-                episode_page.guests, records=podcasts, current_slug=episode["slug"]
+                episode_page.guests,
+                records=podcasts,
+                current_slug=episode["slug"],
+                speaker_titles=speaker_titles_by_short(guest.key for guest in episode_page.guests),
             ),
             "previous_episode": previous_episode,
             "next_episode": next_episode,

@@ -1037,6 +1037,61 @@
         ],
         "type": "object"
       },
+      "EventSpeakerDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "speaker": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "public_path": {
+                "type": "string"
+              },
+              "short": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "short",
+              "name",
+              "kind",
+              "title",
+              "public_path"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "speaker"
+        ],
+        "type": "object"
+      },
+      "EventSpeakerTitleUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "description": "Plain text, 1\u201380 characters after trimming. Control characters, angle brackets and Cyrillic are disallowed.",
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "type": "object"
+      },
       "LaunchCommand": {
         "oneOf": [
           {
@@ -9175,6 +9230,168 @@
         "summary": "Create or update an event speaker",
         "x-audit-action": "events.admin.speaker_created",
         "x-capability-key": "events.manage.speakers.create",
+        "x-concurrency": "none",
+        "x-django-permission": "event_registrants.manage_events",
+        "x-idempotency": "optional",
+        "x-rate-class": "write",
+        "x-rate-cost": 1
+      }
+    },
+    "/events/speakers/{short}": {
+      "patch": {
+        "operationId": "events.manage.speakers.update",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "short",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EventSpeakerTitleUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventSpeakerDetail"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": [
+              "events.manage.speakers.update"
+            ]
+          }
+        ],
+        "summary": "Update an event speaker's title",
+        "x-audit-action": "events.admin.speaker_title_updated",
+        "x-capability-key": "events.manage.speakers.update",
         "x-concurrency": "none",
         "x-django-permission": "event_registrants.manage_events",
         "x-idempotency": "optional",

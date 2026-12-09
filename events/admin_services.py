@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
+import unicodedata
 import uuid
 from collections.abc import Mapping
 from datetime import datetime, timedelta
@@ -19,6 +20,7 @@ from community_base.kernel.services import ServiceContext
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.mail import send_mail
 from django.db import IntegrityError, transaction
+from django.db.models import QuerySet
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from django.utils.text import slugify
@@ -276,13 +278,15 @@ def _apply_cohort(event: Event, data: Mapping[str, Any]) -> None:
         raise EventAdminError(str(exc), code="unknown_cohort") from exc
 
 
+def _find_speaker(hosts: QuerySet[Host], short: str) -> Host | None:
+    return hosts.filter(external_ref=short).first() or hosts.filter(slug=short).first()
+
+
 def _resolve_or_create_speaker(short: str) -> Host:
     key = short.strip().lstrip("@")
     if not key:
         raise EventAdminError("Speaker short key cannot be blank.")
-    existing = (
-        Host.objects.filter(external_ref=key).first() or Host.objects.filter(slug=key).first()
-    )
+    existing = _find_speaker(Host.objects.all(), key)
     if existing is not None:
         return existing
     catalogue_people = people_by_slug()
@@ -1657,6 +1661,17 @@ def manage_event_reminders(
     }
 
 
+def _speaker_detail(host: Host) -> dict[str, Any]:
+    return {
+        "id": host.pk,
+        "short": host.external_ref or host.slug,
+        "name": host.name,
+        "kind": host.kind,
+        "title": host.title,
+        "public_path": host_profile_url(host) or "",
+    }
+
+
 def list_speakers(
     payload: Mapping[str, Any] | None = None, *, context: ServiceContext | None = None
 ) -> dict[str, Any]:
@@ -1668,16 +1683,7 @@ def list_speakers(
         short = host.external_ref or host.slug
         if search and search not in short.lower() and search not in host.name.lower():
             continue
-        items.append(
-            {
-                "id": host.pk,
-                "short": short,
-                "name": host.name,
-                "kind": host.kind,
-                "title": host.title,
-                "public_path": host_profile_url(host) or "",
-            }
-        )
+        items.append(_speaker_detail(host))
     return {"items": items[:200], "total_count": len(items)}
 
 
@@ -1712,16 +1718,30 @@ def create_speaker(
             "is_active": True,
         },
     )
-    return {
-        "speaker": {
-            "id": host.pk,
-            "short": host.external_ref or host.slug,
-            "name": host.name,
-            "kind": host.kind,
-            "title": host.title,
-            "public_path": host_profile_url(host) or "",
-        }
-    }
+    return {"speaker": _speaker_detail(host)}
+
+
+@transaction.atomic
+def update_speaker_title(
+    payload: Mapping[str, Any], *, short: str, context: ServiceContext | None = None
+) -> dict[str, Any]:
+    del context
+    raw_title = payload.get("title")
+    if set(payload) != {"title"} or not isinstance(raw_title, str):
+        raise EventAdminError("The request must contain only a text title.")
+    title = raw_title.strip()
+    if not 1 <= len(title) <= 80 or any(
+        char in "<>" or unicodedata.category(char) in {"Cc", "Cs"} for char in raw_title
+    ):
+        raise EventAdminError("Title must be 1–80 characters of plain text.")
+    _reject_cyrillic({"speaker title": title})
+    host = _find_speaker(Host.objects.select_for_update(), short)
+    if host is None:
+        raise EventAdminError("Speaker not found.", status=404, code="speaker_not_found")
+    if title != host.title:
+        host.title = title
+        host.save(update_fields=("title",))
+    return {"speaker": _speaker_detail(host)}
 
 
 @transaction.atomic

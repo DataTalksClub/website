@@ -427,6 +427,9 @@ urlpatterns = [
         name="admin-event-series-detach",
     ),
     path("events/speakers", speakers_collection, name="admin-event-speaker-list"),
+    path(
+        "events/speakers/<str:short>", event_views.speaker_update, name="admin-event-speaker-update"
+    ),
     path("events/<uuid:event_id>", event_item, name="admin-event-detail"),
     path("events/<uuid:event_id>/publish", event_views.event_publish, name="admin-event-publish"),
     path("events/<uuid:event_id>/cancel", event_views.event_cancel, name="admin-event-cancel"),

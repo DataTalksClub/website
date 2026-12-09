@@ -17,6 +17,7 @@ from community_base.events.models import Event, EventHost, Host
 from django.test import TestCase
 
 from event_registrants.models import EventOperatorConfig, EventRegistrantIdentity, EventRegistration
+from events.admin_services import update_speaker_title
 from events.queries import event_public_record, published_event_record, published_event_records
 from test_support.event_pictures import TEST_EVENT_PICTURE
 
@@ -98,6 +99,16 @@ class PublishedEventRecordTests(TestCase):
         self.assertEqual(record["starts_at"], STARTS_AT.isoformat())
         self.assertEqual(record["season"], 24)
         self.assertEqual(record["episode"], 6)
+
+    def test_event_renders_the_stored_speaker_title_verbatim(self) -> None:
+        title = "Staff Engineer at R&D"
+        path = "/events/9001/a-synthetic-event"
+        self.assertNotContains(self.client.get(path), "Staff Engineer at R&amp;D")
+        update_speaker_title({"title": title}, short="ada")
+        response = self.client.get(path)
+        self.assertContains(
+            response, '<span class="person-chip-role">Staff Engineer at R&amp;D</span>', html=True
+        )
 
     def test_registration_provider_links_never_reach_the_page(self) -> None:
         """Luma and Eventbrite links are dropped; registration is on the page."""

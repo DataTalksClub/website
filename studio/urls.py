@@ -167,6 +167,11 @@ urlpatterns = [
     path("events/create/", event_views.event_create, name="event-create"),
     path("events/speakers/", event_views.speaker_list, name="event-speaker-list"),
     path("events/speakers/create/", event_views.speaker_create, name="event-speaker-create"),
+    path(
+        "events/speakers/<str:short>/title/",
+        event_views.speaker_update,
+        name="event-speaker-update",
+    ),
     path("event-series/", event_views.series_list, name="event-series-list"),
     path("event-series/create/", event_views.series_create, name="event-series-create"),
     path(

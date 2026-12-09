@@ -27,6 +27,7 @@ def _invoke(
     *,
     event_id: uuid.UUID | None = None,
     series_ref: str | None = None,
+    short: str | None = None,
     status: int = 200,
 ) -> JsonResponse:
     capability = CAPABILITY_REGISTRY.require(key)
@@ -40,6 +41,8 @@ def _invoke(
             result = capability.service(payload, event_id=event_id, context=context)
         elif series_ref is not None:
             result = capability.service(payload, series_ref=series_ref, context=context)
+        elif short is not None:
+            result = capability.service(payload, short=short, context=context)
         else:
             result = capability.service(payload, context=context)
     except EventAdminError as exc:
@@ -170,6 +173,13 @@ def speaker_list(request: Any) -> JsonResponse:
 @admin_capability("events.manage.speakers.create")
 def speaker_create(request: Any) -> JsonResponse:
     return _invoke(request, "events.manage.speakers.create", parse_json_object(request), status=201)
+
+
+@admin_capability("events.manage.speakers.update")
+def speaker_update(request: Any, short: str) -> JsonResponse:
+    return _invoke(
+        request, "events.manage.speakers.update", parse_json_object(request), short=short
+    )
 
 
 @admin_capability("events.series.list")

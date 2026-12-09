@@ -62,10 +62,14 @@ This document answers all 10 open questions in `bots-management/agents/contracts
   `principal_id`, `credential_id`, `expires_at` and `scopes`. The token belongs to
   the service principal `service:orin-events-publisher` and carries only
   `studio.home.read` plus the `events.manage.{list,detail,create,update,publish,banner}`
-  and `events.manage.speakers.{list,create}` scopes. Registrant export,
+  and `events.manage.speakers.{list,create,update}` scopes. Registrant export,
   attendance import, messaging, cancel and complete are outside its scope and
   return `permission_denied`. It expires after 89 days (see `expires_at`); rotate
   it before then and replace the secret.
+
+  To update an existing speaker's headline, send
+  `PATCH /api/v1/admin/events/speakers/<short>` with `{"title": "Engineer at Example"}`.
+  This writes only the headline, which is shown on event and podcast detail pages.
 
 - **Event commands** (`<event>` accepts numeric `public_id` e.g. `448`, `slug`, or UUID):
   - **List:** `dtc events list [--status draft|upcoming|in_progress|past|cancelled|archived] [--upcoming] [--past] [--format json|table]`

@@ -442,6 +442,10 @@ def generate_document() -> dict[str, Any]:
             )
         parameters = launch_parameters(capability.key, parameters)
         parameters = slack_parameters(capability.key, parameters)
+        if capability.key == "events.manage.speakers.update":
+            parameters.append(
+                {"name": "short", "in": "path", "required": True, "schema": {"type": "string"}}
+            )
         if parameters:
             operation["parameters"] = parameters
         if adapter.request_schema:
@@ -472,6 +476,41 @@ def generate_document() -> dict[str, Any]:
             },
             "schemas": {
                 **slack_schemas(),
+                "EventSpeakerTitleUpdate": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["title"],
+                    "properties": {
+                        "title": {
+                            "type": "string",
+                            "description": (
+                                "Plain text, 1–80 characters after trimming. "
+                                "Control characters, angle brackets and Cyrillic are disallowed."
+                            ),
+                            "minLength": 1,
+                        },
+                    },
+                },
+                "EventSpeakerDetail": {
+                    "type": "object",
+                    "required": ["speaker"],
+                    "additionalProperties": False,
+                    "properties": {
+                        "speaker": {
+                            "type": "object",
+                            "additionalProperties": False,
+                            "required": ["id", "short", "name", "kind", "title", "public_path"],
+                            "properties": {
+                                "id": {"type": "integer"},
+                                "short": {"type": "string"},
+                                "name": {"type": "string"},
+                                "kind": {"type": "string"},
+                                "title": {"type": "string"},
+                                "public_path": {"type": "string"},
+                            },
+                        },
+                    },
+                },
                 "AdminHealth": {
                     "type": "object",
                     "additionalProperties": False,
