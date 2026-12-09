@@ -13,7 +13,7 @@ one partial::
 
     {% load steps %}
     {% steps %}
-      {% step title="Register, free" %}
+      {% step title="Register" %}
         One form gets you the schedule.
       {% endstep %}
       {% for item in record.steps %}
