@@ -62,6 +62,7 @@ from .faq_data import (
 from .faq_data import (
     faq_course as faq_course_data,
 )
+from .legacy_redirects import docs_retired_target
 from .topic_reading import articles_citing, topic_reading
 from .tour_content import tour_page
 
@@ -207,6 +208,9 @@ def docs_page(request: HttpRequest, doc_path: str) -> HttpResponse:
         public_path += "/"
     document = published_docs_page(public_path)
     if document is None:
+        retired = docs_retired_target(doc_path)
+        if retired is not None:
+            return HttpResponsePermanentRedirect(retired)
         raise Http404("Documentation page is unavailable.")
     rendered, headings = _stored_html(document)
     _heading_id, rendered_body = docs_body_without_primary_heading(rendered)
