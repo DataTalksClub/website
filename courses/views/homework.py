@@ -174,7 +174,14 @@ def homework_view(
         # URL lands on the homework page itself).
         if homework_step is not None and request.method == "GET":
             return redirect(cohort_url(course, "cohort_homework", homework_slug=homework.slug))
-        return authenticated_homework_response(request_data)
+        return authenticated_homework_response(
+            HomeworkRequestData(
+                request=request,
+                course=course,
+                homework=homework,
+                questions=questions,
+            )
+        )
     # `?homework_view=classic` keeps the one-page form reachable for the
     # paths that still post it.
     submission = None
