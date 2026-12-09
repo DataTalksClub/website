@@ -1,7 +1,7 @@
 {% load faq project_gallery static %}
 {% comment %}
   The family landing's viewer-independent chapters (intro, dates, program,
-  projects, audience, journey, instructors, proof, stories, certificate,
+  audience, course project, journey, instructors, proof, stories, certificate,
   questions).  courses.views.course_page_context renders this once per
   family/day/generation into the shared public cache, so signed-in readers
   reuse it (intake 912defc0).  It must never read the request, the user or a
@@ -13,61 +13,16 @@
         from the campaign intro and the family and cohort records. Dates and
         program are always the one timeline from cohort start/end, modules,
         homework and project attempts (t4333u) -- never campaign Dates/Program
-        copy. Projects are not program steps; they have their own block below
-        (t4339u). The docs link closes them.
+        copy. Each project is one program step with a one-line summary and no
+        brief link; what it asks of a learner is the "Course project" chapter
+        after "Who it's for" (owner feedback 2026-12-06). The docs link closes
+        them.
       {% endcomment %}
       {% include "courses/_course_sections.html" with marketing=family_marketing course_title=course_family.title %}
       {% if family_docs_path %}
         <p class="band-more">
           <a class="band-link" href="{{ family_docs_path }}">Read the course docs →</a>
         </p>
-      {% endif %}
-
-      {% if family_projects %}
-        <section class="family-chapter family-project" aria-labelledby="project-heading">
-          <div class="band-head">
-            <div>
-              <h2 id="project-heading">{% if family_projects|length > 1 %}Projects{% else %}Project{% endif %}</h2>
-            </div>
-          </div>
-          {% for project in family_projects %}
-            <article class="card family-project-card">
-              <h3>{{ project.title }}</h3>
-              {% if project.summary %}
-                <p>{{ project.summary }}</p>
-              {% endif %}
-              <ul class="family-attempts">
-                {% for attempt in project.attempts %}
-                  <li class="family-attempt">
-                    {% if attempt.url %}
-                      <a class="family-attempt-title" href="{{ attempt.url }}">{{ attempt.title }}</a>
-                    {% else %}
-                      <span class="family-attempt-title">{{ attempt.title }}</span>
-                    {% endif %}
-                    <span class="family-attempt-dates">
-                      {% if attempt.submission_due %}
-                        <span class="family-attempt-date">submit by {{ attempt.submission_due|date:"D j M Y" }}</span>
-                      {% endif %}
-                      {% if attempt.peer_review_due %}
-                        <span class="family-attempt-date">peer review by {{ attempt.peer_review_due|date:"D j M Y" }}</span>
-                      {% endif %}
-                    </span>
-                  </li>
-                {% endfor %}
-              </ul>
-              <p class="band-more">
-                {% if project.url %}
-                  <a class="band-link" href="{{ project.url }}">Open the project page →</a>
-                {% elif project.attempts.0.url %}
-                  <a class="band-link" href="{{ project.attempts.0.url }}">Open the project page →</a>
-                {% endif %}
-                {% if project.brief_url %}
-                  <a class="band-link" href="{{ project.brief_url }}" target="_blank" rel="noopener noreferrer">Read the project brief →<span class="sr-only"> (opens in a new tab)</span></a>
-                {% endif %}
-              </p>
-            </article>
-          {% endfor %}
-        </section>
       {% endif %}
 
       {% if family_starting_point or family_prerequisites %}
@@ -91,6 +46,22 @@
               </article>
             {% endif %}
           </div>
+        </section>
+      {% endif %}
+
+      {% if family_project_summary %}
+        {% comment %}
+          What a learner builds by the end, in the course repository's own
+          words (course.yaml project_summary). Prose only: the page's one
+          action stays registration.
+        {% endcomment %}
+        <section class="family-chapter family-course-project" aria-labelledby="course-project-heading">
+          <div class="band-head">
+            <div>
+              <h2 id="course-project-heading">Course project</h2>
+            </div>
+          </div>
+          <div class="prose">{{ family_project_summary|linebreaks }}</div>
         </section>
       {% endif %}
 
@@ -137,18 +108,11 @@
         </section>
       {% endif %}
 
-      {% if family_outcome_stats or has_learner_projects or family_project_summary %}
+      {% if family_outcome_stats or has_learner_projects %}
         <section class="family-chapter family-proof-section" aria-labelledby="built-heading">
           <div class="band-head">
             <div>
-              {% if has_learner_projects or family_outcome_stats %}
-                <h2 id="built-heading">See what people have built</h2>
-              {% else %}
-                <h2 id="built-heading">Your final project</h2>
-              {% endif %}
-              {% if family_project_summary %}
-                <p>{{ family_project_summary }}</p>
-              {% endif %}
+              <h2 id="built-heading">See what people have built</h2>
               {% if family_submissions_fact %}
                 <p>{{ family_submissions_fact }} submitted by learners so far.</p>
               {% endif %}

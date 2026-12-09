@@ -243,16 +243,6 @@ class CourseFamilyLandingTests(TestCase):
         self.assertNotContains(response, "Explore learner projects")
         self.assertNotContains(response, "Put it into practice")
 
-    def test_project_brief_uses_the_stored_instructions_destination(self):
-        self.project.instructions_url = "https://github.com/example/course/blob/main/project.md"
-        self.project.save(update_fields=["instructions_url"])
-
-        response = self.client.get(self.url)
-
-        self.assertContains(response, self.project.instructions_url)
-        self.assertContains(response, "Read the project brief")
-        self.assertNotContains(response, "Explore learner projects")
-
     def test_empty_family_omits_unsupported_narrative_and_proof(self):
         family = Course.objects.create(slug="empty", title="Empty course")
         response = self.client.get(reverse("course_family", args=[family.slug]))
@@ -629,12 +619,11 @@ class CourseFamilyOutcomeStatsTests(TestCase):
 
 
 class CourseFamilySyllabusMergeTests(TestCase):
-    """Projects have their own block (t4339u), not program steps.
+    """Each project is one Program step at its chronological slot.
 
-    The syllabus rows still interleave projects at their chronological slot
-    for the Dates merge, but the Program lists modules only; each project
-    renders in the ``family-project`` block with its attempts, deadlines and
-    project-page link.
+    Owner feedback 2026-12-06: the project reads as a program step with its
+    one-line summary and no brief or project-page link; its deadlines are the
+    Dates section's rows, and what it asks is the "Course project" chapter.
     """
 
     def syllabus_section(self, response) -> str:
@@ -685,21 +674,16 @@ class CourseFamilySyllabusMergeTests(TestCase):
             ],
         )
         self.assertEqual([row.is_project for row in rows], [False, False, True, False, False, True])
-        # Program lists modules only -- projects have their own block (t4339u).
-        self.assertNotIn("Midterm project", section)
-        self.assertNotIn("Capstone project", section)
-        self.assertIn("Homework 2", section)
-        self.assertIn("Homework 3", section)
-        # The project block carries each project with its attempt deadlines
-        # and a link to the project page.
+        # The Program lists each project in its slot, unlinked, with no
+        # separate project block, brief or project-page link.
+        self.assertLess(section.index("Homework 2"), section.index("Midterm project"))
+        self.assertLess(section.index("Midterm project"), section.index("Homework 3"))
+        self.assertLess(section.index("Homework 4"), section.index("Capstone project"))
         body = response.content.decode()
-        self.assertIn('id="project-heading"', body)
-        projects = response.context["family_projects"]
-        self.assertEqual([row.title for row in projects], ["Midterm project", "Capstone project"])
-        for project, slug in zip(projects, (midterm.slug, capstone.slug), strict=True):
-            self.assertTrue(project.is_project)
-            self.assertEqual(len(project.attempts), 1)
-            self.assertIn(
+        self.assertNotIn('id="project-heading"', body)
+        self.assertNotIn("Read the project brief", body)
+        for slug in (midterm.slug, capstone.slug):
+            self.assertNotIn(
                 reverse(
                     "cohort_project",
                     kwargs={
@@ -708,9 +692,8 @@ class CourseFamilySyllabusMergeTests(TestCase):
                         "project_slug": slug,
                     },
                 ),
-                body,
+                section,
             )
-        self.assertIn("submit by", body)
 
 
 class CourseFamilyProjectGalleryTests(TestCase):
@@ -744,20 +727,33 @@ class CourseFamilyProjectGalleryTests(TestCase):
             passed=passed,
         )
 
-    def test_built_section_carries_the_family_project_summary_and_count(self):
+    def test_project_summary_is_its_own_chapter_after_who_its_for(self):
         self.add_submission()
-        self.family.project_summary = "Learners ship an end-to-end <b>pipeline</b>."
-        self.family.save(update_fields=["project_summary"])
+        self.family.starting_point = "You are new to the field."
+        self.family.project_summary = (
+            "Learners ship an end-to-end <b>pipeline</b>.\n\nPeers review it."
+        )
+        self.family.save(update_fields=["starting_point", "project_summary"])
 
         response = self.client.get(self.url)
-        section = self.proof_section(response)
+        body = response.content.decode()
+        start = body.index('id="course-project-heading"')
+        chapter = body[start : body.index("</section>", start)]
 
-        self.assertIn("Learners ship an end-to-end &lt;b&gt;pipeline&lt;/b&gt;.", section)
+        # The course repository's words, escaped, one paragraph per block.
+        self.assertIn("<p>Learners ship an end-to-end &lt;b&gt;pipeline&lt;/b&gt;.</p>", chapter)
+        self.assertIn("<p>Peers review it.</p>", chapter)
+        # Prose only: the page's one action stays registration.
+        self.assertNotIn("<a ", chapter)
+        self.assertLess(body.index('id="audience-heading"'), start)
+        # The proof chapter no longer repeats the summary.
+        section = self.proof_section(response)
+        self.assertNotIn("Learners ship", section)
         self.assertIn("1 project submitted by learners so far", section)
         # The chapter is the same frame as every other: no drawing of its own.
         self.assertNotIn("course-projects-built", section)
 
-    def test_a_brief_lives_in_the_project_block_not_the_proof_section(self):
+    def test_a_project_brief_is_not_linked_from_the_landing(self):
         project = self.cohort.project_set.first()
         assert project is not None
         project.instructions_url = "https://github.com/example/course/blob/main/project.md"
@@ -765,13 +761,12 @@ class CourseFamilyProjectGalleryTests(TestCase):
 
         response = self.client.get(self.url)
 
-        # The project block carries the brief; the learner-work proof chapter
-        # stays hidden when there is nothing built to show (t4339u).
-        self.assertTrue(any(row.brief_url for row in response.context["family_syllabus_rows"]))
-        self.assertTrue(response.context["family_projects"])
+        # The brief is not a landing link; the learner-work proof chapter
+        # stays hidden when there is nothing built to show.
+        self.assertNotContains(response, "Read the project brief")
+        self.assertNotContains(response, project.instructions_url)
         self.assertNotContains(response, 'id="built-heading"')
-        self.assertContains(response, 'id="project-heading"')
-        self.assertContains(response, "Read the project brief", count=1)
+        self.assertNotContains(response, 'id="course-project-heading"')
 
     def test_built_section_without_a_summary_states_the_real_count_only(self):
         self.add_submission()

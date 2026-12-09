@@ -348,49 +348,6 @@
   object-fit: contain;
 }
 
-a.family-attempt-title:hover,
-a.family-attempt-title:focus-visible {
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
-}
-
-.family-attempts {
-  display: grid;
-  gap: 0.15rem;
-  list-style: none;
-  margin: 0.15rem 0 0;
-  padding: 0;
-}
-
-.family-attempt {
-  align-items: baseline;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 var(--space-3);
-}
-
-.family-attempt-title {
-  align-items: center;
-  color: var(--ink);
-  display: inline-flex;
-  font-size: 0.92rem;
-  font-weight: 700;
-  min-height: 2.75rem;
-  text-decoration: none;
-}
-
-.family-attempt-dates {
-  color: var(--muted);
-}
-
-.family-attempt-date {
-  white-space: nowrap;
-}
-
-.family-attempt:only-child .family-attempt-dates {
-  padding-block: 0.15rem;
-}
-
 /* --- editions: one dashed row per edition --------------------------- */
 
 .family-edition-row {
@@ -422,23 +379,6 @@ a.family-attempt-title:focus-visible {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2) var(--space-4);
-}
-
-/* --- project: its own block, not a program step (t4339u) -------------- */
-
-.family-project-card + .family-project-card {
-  margin-top: var(--space-4);
-}
-
-.family-project-card h3 {
-  margin: 0;
-}
-
-.family-project-card .band-more {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-3);
-  margin-top: var(--space-3);
 }
 
 /* --- what people built ---------------------------------------------- */

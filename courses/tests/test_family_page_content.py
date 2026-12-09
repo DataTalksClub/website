@@ -274,7 +274,8 @@ class ProjectAttemptGroupingTests(SimpleTestCase):
 
     Owner feedback (2026-11): "Project Attempt 1 / 2 / Last Project Attempt"
     and "Capstone Project (Attempt 1) / (Attempt 2)" were near-empty rows drawn
-    by a different component; one row now lists every attempt's deadlines.
+    by a different component; one row now stands for the project, and its
+    deadlines are the Dates section's rows.
     """
 
     def _units(self):
@@ -311,17 +312,7 @@ class ProjectAttemptGroupingTests(SimpleTestCase):
         self.assertTrue(row.is_project)
         self.assertEqual(row.title, "Project")
         self.assertEqual(row.summary, "Put everything we learned into practice.")
-        self.assertEqual(row.brief_url, "https://example.com/project.md")
         self.assertEqual(row.url, "")
-        self.assertEqual(
-            [(attempt.title, attempt.url) for attempt in row.attempts],
-            [
-                ("Project Attempt 1", "/p1"),
-                ("Project Attempt 2", "/p2"),
-                ("Last Project Attempt", "/p3"),
-            ],
-        )
-        self.assertEqual(row.attempts[2].peer_review_due, date(2026, 5, 11))
 
     def test_parenthesised_attempts_keep_the_project_name(self):
         projects = [
@@ -332,7 +323,6 @@ class ProjectAttemptGroupingTests(SimpleTestCase):
         merged = merge_syllabus_rows_with_projects(self._units(), [None], projects, ["/a1", "/a2"])
 
         self.assertEqual([row.title for row in merged], ["Intro", "Capstone Project"])
-        self.assertEqual(len(merged[1].attempts), 2)
 
     def test_different_projects_stay_separate_rows(self):
         projects = [
@@ -347,7 +337,7 @@ class ProjectAttemptGroupingTests(SimpleTestCase):
 
         self.assertEqual([row.title for row in merged], ["Intro", "Midterm Project", "Capstone"])
         self.assertEqual(merged[1].url, "/m")
-        self.assertEqual(len(merged[2].attempts), 2)
+        self.assertEqual(merged[2].url, "")
 
     def test_a_link_or_placeholder_description_is_not_shown_as_a_summary(self):
         projects = [
@@ -364,7 +354,6 @@ class ProjectAttemptGroupingTests(SimpleTestCase):
 
         row = merged[1]
         self.assertEqual(row.summary, "")
-        self.assertEqual(row.brief_url, "https://github.com/example/course/blob/main/project.md")
         # Nothing but attempt words: the row is simply the project.
         self.assertEqual(row.title, "Project")
 

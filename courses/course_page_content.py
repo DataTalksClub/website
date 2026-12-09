@@ -196,26 +196,15 @@ def family_registration_specs(
 
 
 @dataclass(frozen=True, slots=True)
-class FamilyProjectAttempt:
-    """One dated attempt of a grouped syllabus project, read from its Project row."""
-
-    title: str
-    url: str = ""
-    submission_due: Any = None
-    peer_review_due: Any = None
-
-
-@dataclass(frozen=True, slots=True)
 class FamilySyllabusRow:
     """One row of the family landing's syllabus band, module or project alike.
 
     ``is_project`` marks a real peer-reviewed project (midterm or capstone)
     interleaved into the same list at its real chronological slot.  It is
-    drawn with the module rows' own component; only the index column reads
-    as a project marker instead of a number.  The attempts of one project
+    drawn with the module rows' own component.  The attempts of one project
     ("Project Attempt 1", "Attempt 2", "Last Project Attempt") are collapsed
-    into one row whose ``attempts`` carry each attempt's own title, link and
-    deadlines (see ``merge_syllabus_rows_with_projects``).
+    into one row (see ``merge_syllabus_rows_with_projects``); their deadlines
+    are the Dates section's rows, not the program's.
     """
 
     index: str
@@ -223,8 +212,6 @@ class FamilySyllabusRow:
     summary: str = ""
     url: str = ""
     is_project: bool = False
-    attempts: tuple[FamilyProjectAttempt, ...] = ()
-    brief_url: str = ""
 
 
 # Curriculum modules and homework both arrive titled "Module 1: Agentic RAG"
@@ -336,19 +323,6 @@ def _project_group_row(projects: list, urls: list[str]) -> FamilySyllabusRow:
     if len(summary.split()) < 2:
         # A one-word placeholder ("TBA") says nothing about the project.
         summary = ""
-    instruction_urls = [getattr(project, "instructions_url", "") or "" for project in projects]
-    brief_url = next((url for url in instruction_urls if url), "") or (
-        description if _BARE_URL.match(description) else ""
-    )
-    attempts = tuple(
-        FamilyProjectAttempt(
-            title=project.title,
-            url=url,
-            submission_due=getattr(project, "submission_due_date", None),
-            peer_review_due=getattr(project, "peer_review_due_date", None),
-        )
-        for project, url in zip(projects, urls, strict=True)
-    )
     return FamilySyllabusRow(
         index="",
         # Attempts titled by nothing but their attempt words ("Attempt 1",
@@ -357,8 +331,6 @@ def _project_group_row(projects: list, urls: list[str]) -> FamilySyllabusRow:
         summary=summary,
         url=urls[0] if len(projects) == 1 else "",
         is_project=True,
-        attempts=attempts,
-        brief_url=brief_url,
     )
 
 
@@ -706,9 +678,9 @@ def family_course_sections(
     Design review D6.2: one section shape for both sources.  The campaign's
     copy supplies only its intro; the dates and the program always come from
     the family and cohort records -- the cohort's start, deadlines and end as
-    the dates, one program step per module.  Projects are not program steps:
-    they have their own landing block (``family_projects`` in the page
-    context), so ``syllabus_rows`` with ``is_project`` never render here.
+    the dates, one program step per module and per project, each project
+    with its one-line summary and no brief link (owner feedback 2026-12-06):
+    what the project asks is the page's own "Course project" chapter.
     Every other campaign section (who it is for, instructors, ...) is the
     family page's own chapter, so it is not repeated here.  Anything empty is
     left out.
@@ -766,15 +738,18 @@ def family_course_sections(
         )
 
     tools_line = ", ".join(tools)
-    module_rows = tuple(row for row in syllabus_rows if not row.is_project)
-    if module_rows:
+    if syllabus_rows:
         program = []
-        for row in module_rows:
+        for row in syllabus_rows:
             # A public overview: no links into a cohort's LMS pages, and no
-            # project brief -- projects have their own block (t4339u).  A
-            # path-only family links each module to its cohort-free page.
+            # project brief or project page link.  A path-only family links
+            # each module to its cohort-free page.
             program.append(
-                CourseSectionRow(row.title, row.summary, row.url if link_program else "")
+                CourseSectionRow(
+                    row.title,
+                    row.summary,
+                    row.url if link_program and not row.is_project else "",
+                )
             )
         sections.append(
             CourseSection(

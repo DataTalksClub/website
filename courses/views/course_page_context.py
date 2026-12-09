@@ -1324,7 +1324,6 @@ def _family_public_context(family: Course, today, page_path: str) -> dict:
         registration_count=(family_registered.count if family_registered else None),
         cohort_count=len(cohorts),
     )
-    project_brief = next((card for card in project_cards if card.project.instructions_url), None)
     transformation = family.progression if len(family.progression) == 3 else []
     certificate_cohort = (
         front_cohort
@@ -1530,17 +1529,14 @@ def _family_public_context(family: Course, today, page_path: str) -> dict:
         "family_overview": overview,
         "front_cohort": front_cohort,
         "family_syllabus_rows": syllabus_rows,
-        "family_projects": tuple(row for row in syllabus_rows if row.is_project),
         "family_outcome_stats": outcome_stats,
         "has_learner_projects": has_learner_projects,
         "family_gallery_submissions": gallery_submissions,
         "family_submissions_fact": submissions_fact,
-        "family_project_brief": project_brief,
         "family_project_summary": family.project_summary.strip(),
         "family_tools": family_tools,
         "certificate_cohort": certificate_cohort,
         "family_first_module": first_module_row if materials_on_platform else None,
-        "syllabus_has_brief": any(row.brief_url for row in syllabus_rows),
         # The landing ends on its own closing action; the site-wide Academy
         # and tour stripes under it would make three closing calls in a row.
         "hide_academy_cta": True,

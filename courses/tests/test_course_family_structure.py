@@ -74,8 +74,8 @@ class FamilyCourseSectionsTests(SimpleTestCase):
                 index="",
                 title="Project",
                 is_project=True,
-                brief_url="https://example.com/brief.md",
                 summary="Build a pipeline.",
+                url="/cohort/project",
             ),
         )
 
@@ -100,8 +100,12 @@ class FamilyCourseSectionsTests(SimpleTestCase):
         )
         self.assertEqual((program.heading, program.kind), ("Program", "features"))
         self.assertEqual(program.subline, "Docker, dbt")
-        # Projects are not program steps: they have their own block (t4339u).
-        self.assertEqual([row.label for row in program.rows], ["Docker"])
+        # The project is a program step with its one-line summary and no link
+        # into the cohort (owner feedback 2026-12-06).
+        self.assertEqual(
+            [(row.label, row.value, row.url) for row in program.rows],
+            [("Docker", "Containers.", ""), ("Project", "Build a pipeline.", "")],
+        )
 
     def test_campaign_copy_supplies_only_the_intro(self):
         marketing = registration_marketing(
