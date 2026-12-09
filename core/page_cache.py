@@ -441,7 +441,9 @@ def _seed_tokens(found: dict[str, Any], keys: list[str]) -> dict[str, str] | Non
 
     ``add`` only writes when the key is absent, so concurrent workers seed one
     token and a loser of that race simply re-renders once its differently
-    stamped entry misses the shared token.
+    stamped entry misses the shared token.  Only the loser reads the token
+    back: the winner already knows what it stored, so a cold cache costs one
+    write per missing token and no second read (intake 633ca85c).
     """
 
     backend = _backend()
@@ -452,14 +454,13 @@ def _seed_tokens(found: dict[str, Any], keys: list[str]) -> dict[str, str] | Non
             tokens[key] = existing
             continue
         seeded = uuid.uuid4().hex
-        added = backend.add(key, seeded, _GENERATION_TTL_SECONDS)
-        stored = backend.get(key)
-        if stored:
-            tokens[key] = stored
-        elif added:
+        if backend.add(key, seeded, _GENERATION_TTL_SECONDS):
             tokens[key] = seeded
-        else:
+            continue
+        stored = backend.get(key)
+        if not stored:
             return None
+        tokens[key] = stored
     return tokens
 
 
@@ -564,15 +565,26 @@ def _tokens_with_companions() -> dict[str, str] | None:
         return None
 
 
-def _remember_tokens(found: dict[str, Any]) -> None:
-    """Memoise the tokens a page-cache lookup already read, when it read them all."""
+def _lookup_tokens(found: dict[str, Any]) -> dict[str, str] | None:
+    """Every token from a page-cache lookup's read, seeding absent ones; memoised.
+
+    The lookup's ``get_many`` already read every generation key, so a miss
+    renders, reads its shared values and stores its page on these tokens
+    without reading them again -- on a cold cache too, where the absent
+    tokens are seeded here once instead of by the lookup and again by the
+    render (intake 633ca85c).
+    """
 
     from core.request_cache import current_memo
 
+    try:
+        tokens = _seed_tokens(found, _all_generation_keys())
+    except Exception:  # A cache backend outage renders normally.
+        tokens = None
     memo = current_memo()
-    keys = _all_generation_keys()
-    if memo is not None and all(found.get(key) for key in keys):
-        memo[_GENERATION_MEMO_KEY] = {key: found[key] for key in keys}
+    if memo is not None:
+        memo[_GENERATION_MEMO_KEY] = tokens
+    return tokens
 
 
 def _forget_generation() -> None:
@@ -1612,16 +1624,12 @@ def cached_response(
         logger.warning("anonymous page cache lookup failed", exc_info=True)
         return None
     # A miss renders next; its shared values and its store reuse this read.
-    _remember_tokens(found)
+    tokens = _lookup_tokens(found)
     entry = found.get(key)
     if not isinstance(entry, dict):
         return None
     # An entry written before the latest bump of the global generation or of
     # a family it reads (a committed write) is stale by construction.
-    try:
-        tokens = _seed_tokens(found, [_GENERATION_KEY, *family_keys])
-    except Exception:
-        return None
     if tokens is None or entry.get("generation") != tokens[_GENERATION_KEY]:
         return None
     stored_families = entry.get("families")

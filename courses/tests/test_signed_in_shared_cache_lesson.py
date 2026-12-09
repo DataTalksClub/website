@@ -12,17 +12,21 @@ content write, and that no shared entry ever holds per-user content.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import Any
 from unittest import mock
 
 from django.contrib.auth import get_user_model
-from django.db import connection
+from django.contrib.sessions.middleware import SessionMiddleware
+from django.db import connection, router
 from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from content.tests.test_public_page_query_budgets import _drop_process_caches
-from core import page_cache
-from core.db_router import _is_write_sql
+from core import db_router, page_cache
+from core.db_router import PrimaryReplicaRouter, _is_write_sql
 from core.page_cache import PAGE_CACHE_TABLE, reset_page_cache_state
 from core.tests.test_shared_public_cache import _CSRF_VALUES, _stored_shared_values
 from courses.models import Enrollment, SharedLesson, SharedLessonReadState
@@ -31,6 +35,52 @@ from courses.tests.test_shared_course_routes import SharedWorldTestCase, provena
 # CSRF values, plus the timestamp and signature of any django.core.signing
 # token: two renders a second apart sign the same payload differently.
 _TOKEN = re.compile(rb'value="[A-Za-z0-9]{32,}"|:[0-9A-Za-z]{6}:[A-Za-z0-9_-]{43}')
+
+
+@contextmanager
+def primary_statements() -> Iterator[list[str]]:
+    """Record every app statement production would send to the primary.
+
+    Production routes a safe request's reads to the standby until it writes
+    (``core.db_router``).  The test database has no standby and a TestCase is
+    always inside a transaction, so this replays the production decision: the
+    request may read the replica, a statement routed by ``db_for_write`` or by
+    a ``db_for_read`` after a write goes to the primary, and so does a
+    statement that reached the connection with no routing decision at all
+    (an explicit ``using("default")`` or a raw cursor).  Everything still runs
+    on the one test database.
+    """
+
+    primary: list[str] = []
+    state: dict[str, Any] = {"decision": None, "wrote": False}
+
+    class ProbeRouter(PrimaryReplicaRouter):
+        def db_for_read(self, model: type[Any], **hints: Any) -> str:
+            state["decision"] = "default" if state["wrote"] else "replica"
+            return "default"
+
+        def db_for_write(self, model: type[Any], **hints: Any) -> str:
+            state["decision"] = "default"
+            return "default"
+
+    def record(execute, sql, params, many, context):
+        if PAGE_CACHE_TABLE not in sql:
+            if _is_write_sql(sql):
+                state["wrote"] = True
+            if state["decision"] != "replica" or _is_write_sql(sql):
+                primary.append(sql)
+        state["decision"] = None
+        return execute(sql, params, many, context)
+
+    token = db_router._use_replica.set(True)
+    try:
+        with (
+            mock.patch.dict(router.__dict__, {"routers": [ProbeRouter()]}),
+            connection.execute_wrapper(record),
+        ):
+            yield primary
+    finally:
+        db_router._use_replica.reset(token)
 
 
 @override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
@@ -145,8 +195,11 @@ class SignedInLessonSharedCacheTests(SharedWorldTestCase):
     def test_generation_is_read_at_most_once_per_request(self) -> None:
         # Every shared value's key embeds the generation; before the request
         # memo each one cost its own Redis GET (9 Dec 2026: 9-18 round trips
-        # on lesson and cohort pages).
+        # on lesson and cohort pages).  Counted per generation key (the
+        # global one and each family's), warm and on a cold cache, where the
+        # absent tokens are seeded without being read back.
         real_backend = page_cache._backend()
+        generation_keys = set(page_cache._all_generation_keys())
         reads: list[str] = []
 
         class CountingBackend:
@@ -154,29 +207,55 @@ class SignedInLessonSharedCacheTests(SharedWorldTestCase):
                 return getattr(real_backend, name)
 
             def get(self, key, *args, **kwargs):
-                if key == page_cache._GENERATION_KEY:
+                if key in generation_keys:
                     reads.append(key)
                 return real_backend.get(key, *args, **kwargs)
 
             def get_many(self, keys, *args, **kwargs):
-                reads.extend(key for key in keys if key == page_cache._GENERATION_KEY)
+                reads.extend(key for key in keys if key in generation_keys)
                 return real_backend.get_many(keys, *args, **kwargs)
+
+        def assert_each_key_read_at_most_once(label: str) -> None:
+            for key in generation_keys:
+                self.assertLessEqual(reads.count(key), 1, f"{label}: {key}")
 
         cohort_lesson = f"{self.lesson_url()}?cohort={self.cohort_2026.identifier}"
         for path in (*self._paths(), cohort_lesson):
             for user in (self.alice, self.bob):
-                with self.subTest(path=path, user=user.username):
-                    self._get(user, path)
+                for cold in (False, True):
+                    with self.subTest(path=path, user=user.username, cold=cold):
+                        self._get(user, path)
+                        if cold:
+                            reset_page_cache_state()
+                        reads.clear()
+                        with mock.patch.object(page_cache, "_backend", lambda: CountingBackend()):
+                            self._get(user, path)
+                        self.assertTrue(reads, path)
+                        assert_each_key_read_at_most_once(path)
+        # And anonymously: the page-cache lookup's read serves the render and
+        # the store too, cold (a miss that seeds every token) and warm.
+        self.client.logout()
+        for path in self._paths():
+            for cold in (True, False):
+                with self.subTest(path=path, anonymous=True, cold=cold):
+                    if cold:
+                        reset_page_cache_state()
                     reads.clear()
                     with mock.patch.object(page_cache, "_backend", lambda: CountingBackend()):
-                        self._get(user, path)
-                    self.assertLessEqual(len(reads), 1, path)
-        # And anonymously: the page-cache lookup's read serves the render too.
+                        self.assertEqual(self.client.get(path).status_code, 200)
+                    self.assertTrue(reads, path)
+                    assert_each_key_read_at_most_once(path)
+
+    def test_a_cold_cache_seeds_each_token_once_and_the_page_is_stored(self) -> None:
         self.client.logout()
-        reads.clear()
-        with mock.patch.object(page_cache, "_backend", lambda: CountingBackend()):
-            self.assertEqual(self.client.get(self.lesson_url()).status_code, 200)
-        self.assertLessEqual(len(reads), 1)
+        reset_page_cache_state()
+        first = self.client.get(self.lesson_url())
+        self.assertEqual(first.status_code, 200)
+        self.assertNotEqual(first.get("X-Page-Cache"), "HIT")
+        # The miss stored its page on the tokens it seeded: the next request hits.
+        second = self.client.get(self.lesson_url())
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(second.get("X-Page-Cache"), "HIT")
 
     def _cohort_page(self, cohort) -> str:
         return reverse(
@@ -184,13 +263,23 @@ class SignedInLessonSharedCacheTests(SharedWorldTestCase):
             kwargs={"course_slug": self.course.slug, "cohort_identifier": cohort.identifier},
         )
 
+    def _remembering_alice(self) -> None:
+        # Alice is in two cohorts and has visited one cohort page and a lesson.
+        Enrollment.objects.create(student=self.alice, course=self.cohort_self_paced)
+        self._get(self.alice, self._cohort_page(self.cohort_2026))
+        self._get(self.alice, self.lesson_url())
+
+    def _assert_no_primary_statement(self, path: str) -> None:
+        self._get(self.alice, path)
+        with primary_statements() as primary:
+            self.assertEqual(self.client.get(path).status_code, 200)
+        self.assertEqual(primary, [], path)
+
     def test_cohort_page_views_write_nothing(self) -> None:
         # A cohort is never kept in the session, so a cohort page view by a
         # learner in several cohorts never modifies it: a modified session is
         # an UPDATE plus a WAL position read on the primary.
-        Enrollment.objects.create(student=self.alice, course=self.cohort_self_paced)
-        self._get(self.alice, self._cohort_page(self.cohort_2026))
-        self._get(self.alice, self.lesson_url())
+        self._remembering_alice()
         with CaptureQueriesContext(connection) as warm:
             self.assertEqual(
                 self.client.get(self._cohort_page(self.cohort_self_paced)).status_code, 200
@@ -202,6 +291,37 @@ class SignedInLessonSharedCacheTests(SharedWorldTestCase):
         ]
         self.assertEqual(writes, [])
         self.assertNotIn(f"course-context:{self.course.slug}", self.client.session)
+
+    def test_repeat_cohort_page_view_sends_nothing_to_the_primary(self) -> None:
+        # prod dbp_n=2 (session UPDATE + WAL position read) on 26% of
+        # signed-in lesson renders before the cohort left the session.
+        self._remembering_alice()
+        self._assert_no_primary_statement(self._cohort_page(self.cohort_2026))
+
+    def test_repeat_cohort_query_lesson_view_sends_nothing_to_the_primary(self) -> None:
+        # ?cohort= no longer selects a cohort (fed3a200); a repeat lesson view
+        # carrying it must still read only the standby and save no session.
+        self._remembering_alice()
+        self._assert_no_primary_statement(
+            f"{self.lesson_url()}?cohort={self.cohort_2026.identifier}"
+        )
+
+    def test_the_probe_sees_a_session_write(self) -> None:
+        # Guards the probe: a request that saves its session is caught.
+        self._remembering_alice()
+        path = f"{self.lesson_url()}?cohort={self.cohort_2026.identifier}"
+        process_request = SessionMiddleware.process_request
+
+        def process_and_touch(middleware: SessionMiddleware, request: Any) -> None:
+            process_request(middleware, request)
+            request.session["probe"] = 1
+
+        with (
+            mock.patch.object(SessionMiddleware, "process_request", process_and_touch),
+            primary_statements() as primary,
+        ):
+            self.assertEqual(self.client.get(path).status_code, 200)
+        self.assertTrue(any("django_session" in sql for sql in primary), primary)
 
     def test_unknown_lesson_still_404s(self) -> None:
         missing = reverse(
