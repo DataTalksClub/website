@@ -4,7 +4,17 @@ from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
 from django.utils import timezone
 
-from courses.models import Cohort, Course, CurriculumFormat, Homework, Module, Unit
+from courses.models import (
+    Cohort,
+    Course,
+    CurriculumFormat,
+    Homework,
+    Module,
+    SharedCurriculum,
+    SharedLesson,
+    SharedModule,
+    Unit,
+)
 from courses.registration import markdown_has_mermaid, render_markdown
 
 
@@ -135,3 +145,29 @@ class PublicCourseMermaidPageTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertNotContains(response, "courses/mermaid_render.js")
+
+
+class SharedLessonMermaidPageTests(TestCase):
+    """The LLM Zoomcamp family renders lessons through the shared-course route."""
+
+    def setUp(self):
+        course = Course.objects.create(slug="shared-mermaid", title="Shared Mermaid", visible=True)
+        curriculum = SharedCurriculum.objects.create(course=course)
+        module = SharedModule.objects.create(
+            curriculum=curriculum, slug="01-intro", title="Intro", position=1, published=True
+        )
+        SharedLesson.objects.create(
+            module=module,
+            slug="01-diagram",
+            title="Diagram",
+            position=1,
+            published=True,
+            rendered_html=render_markdown("```mermaid\nflowchart TD\n    A --> B\n```"),
+        )
+
+    def test_shared_lesson_page_with_a_diagram_loads_the_renderer(self):
+        response = self.client.get(reverse("shared_lesson", args=["shared-mermaid", "01-intro", "01-diagram"]))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, '<div class="mermaid">flowchart TD')
+        self.assertContains(response, 'src="/static/courses/mermaid_render.js"')
