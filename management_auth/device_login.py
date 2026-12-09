@@ -79,6 +79,9 @@ COURSE_CATALOG_SCOPES = (
     "courses.catalog.update",
     "courses.project.read",
     "courses.project.update",
+    # ``dtc courses repos list|set``: project repository availability.
+    "courses.project_repos.list",
+    "courses.project_repos.update",
 )
 #: Sponsor directory and course-family sponsors, so ``dtc sponsors`` and
 #: ``dtc courses sponsors`` work from the same device login (owner 2026-12-09:

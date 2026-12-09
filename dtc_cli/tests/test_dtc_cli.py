@@ -991,3 +991,37 @@ def test_resource_update_passes_selected_landing_fields_and_dry_run() -> None:
             "dry_run": True,
         },
     )
+
+
+def test_courses_repos_list_and_set() -> None:
+    fake = MagicMock()
+    fake.get.return_value = {
+        "counts": {"available": 1, "not_found": 1, "private": 0, "unknown": 0},
+        "submissions": [
+            {
+                "id": 7,
+                "course": "llm-zoomcamp",
+                "cohort": "2026",
+                "project": "project-1",
+                "repo": "a/gone",
+                "github_link": "https://github.com/a/gone",
+                "repo_status": "not_found",
+                "repo_status_checked_at": "2026-12-09T22:00:00+00:00",
+            }
+        ],
+    }
+    fake.patch.return_value = {"id": 7, "repo_status": "private"}
+    with patch("dtc_cli.commands.courses.get_client", return_value=fake):
+        listed = CliRunner().invoke(
+            cli, ["courses", "repos", "list", "--status", "not_found", "--format", "csv"]
+        )
+        changed = CliRunner().invoke(cli, ["courses", "repos", "set", "7", "private"])
+        rejected = CliRunner().invoke(cli, ["courses", "repos", "set", "7", "gone"])
+    assert listed.exit_code == 0, listed.output
+    fake.get.assert_called_once_with("/api/v1/admin/project-repos", params={"status": "not_found"})
+    assert "https://github.com/a/gone" in listed.output
+    assert changed.exit_code == 0, changed.output
+    fake.patch.assert_called_once_with(
+        "/api/v1/admin/project-repos/7", json_body={"repo_status": "private"}
+    )
+    assert rejected.exit_code != 0

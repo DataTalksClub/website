@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import csv
+
 import click
 
 from dtc_cli.client import get_client
@@ -217,6 +219,51 @@ def project_update_cmd(
     if not body:
         raise click.UsageError("Name at least one field to change.")
     data = get_client().patch(_project_path(course_slug, cohort, project_slug), json_body=body)
+    emit(data, "json")
+
+
+# --- project repository availability (courses.project_repos.*) -----------
+
+REPO_STATUSES = ("available", "not_found", "private", "unknown")
+
+
+@courses.group("repos")
+def repos() -> None:
+    """Project repository availability (available, not_found, private, unknown)."""
+
+
+@repos.command("list")
+@click.option("--status", type=click.Choice(REPO_STATUSES), help="Only this status.")
+@click.option("--course", "course_slug", help="Only this course family slug.")
+@click.option("--format", "fmt", type=click.Choice(["json", "table", "csv"]), default="table")
+def repos_list_cmd(status: str | None, course_slug: str | None, fmt: str) -> None:
+    """List submissions with their repository status, plus counts by status."""
+    params = {key: value for key, value in (("status", status), ("course", course_slug)) if value}
+    data = get_client().get(f"{API}/project-repos", params=params or None)
+    columns = ["id", "course", "cohort", "project", "repo", "repo_status", "repo_status_checked_at"]
+    if fmt == "json":
+        emit(data, "json")
+    elif fmt == "csv":
+        writer = csv.DictWriter(
+            click.get_text_stream("stdout"),
+            fieldnames=[*columns, "github_link"],
+            extrasaction="ignore",
+        )
+        writer.writeheader()
+        writer.writerows(data.get("submissions", []))
+    else:
+        emit(data.get("submissions", []), "table", columns=columns)
+        click.echo(f"counts: {data.get('counts', {})}")
+
+
+@repos.command("set")
+@click.argument("submission_id", type=int)
+@click.argument("status", type=click.Choice(REPO_STATUSES))
+def repos_set_cmd(submission_id: int, status: str) -> None:
+    """Override a repository's status (applies to every submission of that repo)."""
+    data = get_client().patch(
+        f"{API}/project-repos/{submission_id}", json_body={"repo_status": status}
+    )
     emit(data, "json")
 
 

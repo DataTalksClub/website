@@ -427,6 +427,12 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/genmedia_policy.py",
     "courses/genmedia_approval.py",
     "courses/tests/test_genmedia_approval.py",
+    # Project repository availability (repo_status, hourly worker batches).
+    "courses/services/repo_availability.py",
+    "courses/services/project_repo_status_admin.py",
+    "courses/repo_status_jobs.py",
+    "courses/management/commands/check_project_repos.py",
+    "courses/tests/test_repo_availability.py",
     # Fast pages (intake bf001b67): the OAuth callback server-side budget.
     "accounts/tests/test_oauth_callback_budget.py",
     # Fast pages (intake bf001b67): warm query budgets for the logged-in

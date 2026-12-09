@@ -2072,6 +2072,118 @@
         ],
         "type": "object"
       },
+      "ProjectRepoListResponse": {
+        "properties": {
+          "counts": {
+            "properties": {
+              "available": {
+                "type": "integer"
+              },
+              "not_found": {
+                "type": "integer"
+              },
+              "private": {
+                "type": "integer"
+              },
+              "unknown": {
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
+          "submissions": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectRepoResponse"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "counts",
+          "submissions"
+        ],
+        "type": "object"
+      },
+      "ProjectRepoResponse": {
+        "properties": {
+          "cohort": {
+            "type": "string"
+          },
+          "course": {
+            "type": "string"
+          },
+          "github_link": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer"
+          },
+          "project": {
+            "type": "string"
+          },
+          "repo": {
+            "description": "owner/name; empty for a non-GitHub link",
+            "type": "string"
+          },
+          "repo_status": {
+            "enum": [
+              "available",
+              "not_found",
+              "private",
+              "unknown"
+            ],
+            "type": "string"
+          },
+          "repo_status_checked_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "repo_status_failed_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updated_submission_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "course",
+          "cohort",
+          "project",
+          "repo",
+          "github_link",
+          "repo_status"
+        ],
+        "type": "object"
+      },
+      "ProjectRepoUpdateRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "repo_status": {
+            "enum": [
+              "available",
+              "not_found",
+              "private",
+              "unknown"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "repo_status"
+        ],
+        "type": "object"
+      },
       "ResourcePageListResponse": {
         "properties": {
           "resources": {
@@ -12809,6 +12921,300 @@
         "x-idempotency": "required",
         "x-rate-class": "write",
         "x-rate-cost": 1
+      }
+    },
+    "/project-repos": {
+      "get": {
+        "operationId": "admin.courses.project_repos.list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectRepoListResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": [
+              "courses.project_repos.list"
+            ]
+          }
+        ],
+        "summary": "List project submissions' repository availability (available, not_found, ...)",
+        "x-audit-action": "courses.project_repos.list",
+        "x-capability-key": "courses.project_repos.list",
+        "x-concurrency": "none",
+        "x-django-permission": "courses.view_projectsubmission",
+        "x-idempotency": "none",
+        "x-rate-class": "read",
+        "x-rate-cost": 1
+      }
+    },
+    "/project-repos/{submission_id}": {
+      "patch": {
+        "operationId": "admin.courses.project_repos.update",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectRepoUpdateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectRepoResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": [
+              "courses.project_repos.update"
+            ]
+          }
+        ],
+        "summary": "Set a project repository's availability by hand (all its submissions)",
+        "x-audit-action": "courses.project_repos.updated",
+        "x-capability-key": "courses.project_repos.update",
+        "x-concurrency": "none",
+        "x-django-permission": "courses.change_projectsubmission",
+        "x-idempotency": "optional",
+        "x-rate-class": "write",
+        "x-rate-cost": 2
       }
     },
     "/resources": {

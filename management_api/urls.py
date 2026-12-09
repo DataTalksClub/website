@@ -11,6 +11,7 @@ from . import (
     instructor_views,
     launch_views,
     peer_review_views,
+    project_repo_views,
     resource_views,
     self_paced_views,
     views,
@@ -569,6 +570,12 @@ urlpatterns = [
     ),
     path("course-catalog", catalog_views.course_catalog_list, name="admin-course-catalog-list"),
     path("resources", resource_views.resource_list, name="admin-resource-list"),
+    path("project-repos", project_repo_views.project_repo_list, name="admin-project-repo-list"),
+    path(
+        "project-repos/<int:submission_id>",
+        project_repo_views.project_repo_update,
+        name="admin-project-repo-update",
+    ),
     path("resources/<slug:slug>", resource_views.resource_detail, name="admin-resource-detail"),
     path(
         "courses/<slug:slug>/cohorts/<slug:cohort>/projects/<slug:project>",

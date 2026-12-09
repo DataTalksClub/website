@@ -443,6 +443,11 @@ module = [
     "courses.genmedia_policy",
     "courses.genmedia_approval",
     "courses.tests.test_genmedia_approval",
+    "courses.services.repo_availability",
+    "courses.services.project_repo_status_admin",
+    "courses.repo_status_jobs",
+    "courses.management.commands.check_project_repos",
+    "courses.tests.test_repo_availability",
     "scripts.prod.import_production_ai_campaign",
     # Fast pages (intake bf001b67): the OAuth callback server-side budget.
     "accounts.tests.test_oauth_callback_budget",

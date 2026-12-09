@@ -202,6 +202,19 @@ def require_project_yaml_criteria(project) -> list[dict]:
     return criteria
 
 
+class RepoStatus(models.TextChoices):
+    """Public reachability of a submitted GitHub repository."""
+
+    AVAILABLE = "available", "Available"
+    NOT_FOUND = "not_found", "Not found (404 or deleted)"
+    PRIVATE = "private", "Private or inaccessible"
+    UNKNOWN = "unknown", "Unknown"
+
+
+#: Statuses the gallery shows as "Repository unavailable", without a GitHub link.
+UNAVAILABLE_REPO_STATUSES = (RepoStatus.NOT_FOUND, RepoStatus.PRIVATE)
+
+
 class ProjectSubmission(models.Model):
     project = models.ForeignKey(Project, on_delete=models.CASCADE)
     student = models.ForeignKey(User, on_delete=models.CASCADE)
@@ -217,6 +230,29 @@ class ProjectSubmission(models.Model):
     invalid_repository_flagged = models.BooleanField(
         default=False,
         help_text="Repository link is not a GitHub repository URL.",
+    )
+    repo_status = models.CharField(
+        max_length=16,
+        choices=RepoStatus.choices,
+        default=RepoStatus.UNKNOWN,
+        db_index=True,
+        help_text=(
+            "Whether the submitted GitHub repository is still publicly reachable, "
+            "as last confirmed by check_project_repos (courses.services.repo_availability)."
+        ),
+    )
+    repo_status_checked_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When the repository was last checked; blank when never checked.",
+    )
+    repo_status_failed_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text=(
+            "First failed check not yet confirmed. A repository becomes not_found or "
+            "private only after a second failed check at least an hour later."
+        ),
     )
     commit_id = models.CharField(max_length=40)
     description = models.TextField(

@@ -24,16 +24,29 @@ a multi-year family can hold thousands, and the site holds every family's.
 """
 
 from django.core.paginator import Page, Paginator
-from django.db.models import Case, Exists, F, Func, IntegerField, OuterRef, Subquery, Value, When
+from django.db.models import (
+    BooleanField,
+    Case,
+    Exists,
+    F,
+    Func,
+    IntegerField,
+    OuterRef,
+    Subquery,
+    Value,
+    When,
+)
 from django.db.models.functions import Concat, Length, Lower, StrIndex, Substr
 
 from courses.models.cohort import Cohort, Course
 from courses.models.project import (
+    UNAVAILABLE_REPO_STATUSES,
     PeerReview,
     PeerReviewState,
     ProjectState,
     ProjectSubmission,
     ProjectVote,
+    RepoStatus,
 )
 from courses.models.project_repo_enrichment import ProjectRepoEnrichment
 
@@ -81,10 +94,12 @@ def _repo_slug_annotation():
 def _with_repository_state(submissions):
     """Annotate ``repo_slug_norm`` and ``repo_gone``.
 
-    ``repo_gone`` is the internal mark for a repository the enrichment found
-    deleted, private or otherwise unreachable. The galleries never hide those
-    rows (they are cohort history) but always list them after every available
-    repository, whatever order the reader picked.
+    ``repo_gone`` is the internal mark for a repository the availability
+    checker (``ProjectSubmission.repo_status``) or, before its first verdict,
+    the enrichment found deleted, private or otherwise unreachable. The
+    galleries keep those rows (they are cohort history) unless the reader
+    ticks "Hide unavailable", and list them after every available repository,
+    whatever order the reader picked.
     """
 
     # A clone URL ("…/name.git") names the same repository as its page URL.
@@ -97,11 +112,18 @@ def _with_repository_state(submissions):
             default=F("repo_slug_raw"),
         )
     )
+    # The checker's own status (ProjectSubmission.repo_status) wins; a
+    # repository it has not classified yet falls back to the enrichment's flag.
     return submissions.annotate(
-        repo_gone=Exists(
-            ProjectRepoEnrichment.objects.filter(
-                is_unavailable=True, repo_lower=OuterRef("repo_slug_norm")
-            )
+        repo_gone=Case(
+            When(repo_status__in=UNAVAILABLE_REPO_STATUSES, then=Value(True)),
+            When(repo_status=RepoStatus.AVAILABLE, then=Value(False)),
+            default=Exists(
+                ProjectRepoEnrichment.objects.filter(
+                    is_unavailable=True, repo_lower=OuterRef("repo_slug_norm")
+                )
+            ),
+            output_field=BooleanField(),
         )
     )
 

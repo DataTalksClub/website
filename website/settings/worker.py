@@ -29,6 +29,7 @@ WORKER_LOCAL_SCHEDULES = tuple(
             "content.media-variants-pregenerate,"
             "courses.registration-digest,"
             "courses.genmedia-nightly-approval,"
+            "courses.project-repo-status,"
             "slack_access.rate-limit-purge,"
             "event_registrants.plan_host_reminders.every_minute,"
             # Attendee reminders through the shared community-base planner

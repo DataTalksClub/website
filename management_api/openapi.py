@@ -65,6 +65,50 @@ def _resource_page_schemas() -> dict[str, Any]:
     }
 
 
+def _project_repo_schemas() -> dict[str, Any]:
+    statuses = ["available", "not_found", "private", "unknown"]
+    timestamp = {"type": ["string", "null"], "format": "date-time"}
+    row = {
+        "type": "object",
+        "required": ["id", "course", "cohort", "project", "repo", "github_link", "repo_status"],
+        "properties": {
+            "id": {"type": "integer"},
+            "course": {"type": "string"},
+            "cohort": {"type": "string"},
+            "project": {"type": "string"},
+            "repo": {"type": "string", "description": "owner/name; empty for a non-GitHub link"},
+            "github_link": {"type": "string"},
+            "repo_status": {"type": "string", "enum": statuses},
+            "repo_status_checked_at": timestamp,
+            "repo_status_failed_at": timestamp,
+            "updated_submission_ids": {"type": "array", "items": {"type": "integer"}},
+        },
+    }
+    return {
+        "ProjectRepoResponse": row,
+        "ProjectRepoListResponse": {
+            "type": "object",
+            "required": ["counts", "submissions"],
+            "properties": {
+                "counts": {
+                    "type": "object",
+                    "properties": {status: {"type": "integer"} for status in statuses},
+                },
+                "submissions": {
+                    "type": "array",
+                    "items": {"$ref": "#/components/schemas/ProjectRepoResponse"},
+                },
+            },
+        },
+        "ProjectRepoUpdateRequest": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["repo_status"],
+            "properties": {"repo_status": {"type": "string", "enum": statuses}},
+        },
+    }
+
+
 def document_path(runtime_route: str) -> str:
     """Return the path relative to the document's declared admin API server."""
 
@@ -526,6 +570,7 @@ def generate_document() -> dict[str, Any]:
             "schemas": {
                 **slack_schemas(),
                 **_resource_page_schemas(),
+                **_project_repo_schemas(),
                 "EventSpeakerTitleUpdate": {
                     "type": "object",
                     "additionalProperties": False,
