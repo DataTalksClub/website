@@ -1,5 +1,6 @@
 import dataclasses
 import logging
+import random
 import re
 from dataclasses import dataclass
 from typing import Any
@@ -57,6 +58,7 @@ from courses.models.cohort import (
 )
 from courses.models.homework import HomeworkState
 from courses.models.project import Project, ProjectState, ProjectSubmission
+from courses.models.project_repo_enrichment import ProjectRepoEnrichment
 from courses.models.shared_curriculum import CohortSharedModule, SharedModule
 from courses.models.testimonial import TestimonialPlacement
 from courses.registration_wall import application_status, registration_wall_context
@@ -90,9 +92,8 @@ from courses.views.family_primary_action import (
     family_primary_action,
     upcoming_cohort,
 )
-from courses.views.project_gallery_groups import family_project_submissions
 from courses.views.registration_marketing import registration_marketing
-from courses.views.site_project_gallery import decorate_gallery_rows
+from courses.views.site_project_gallery import _github_repo_slug, decorate_gallery_rows
 from courses.views.url_utils import get_cohort_or_404
 
 logger = logging.getLogger(__name__)
@@ -985,7 +986,7 @@ _FAMILY_CURRICULUM_CACHE: SharedTTLCache[
     ),
 )
 _GALLERY_PREVIEW_CACHE: SharedTTLCache[
-    tuple[int, tuple[str, ...]], tuple[int, list[ProjectSubmission]]
+    tuple[int, str, tuple[str, ...]], tuple[int, list[ProjectSubmission]]
 ] = SharedTTLCache(
     "courses.family_gallery_preview",
     ttl_seconds=_FAMILY_SHARED_TTL_SECONDS,
@@ -1018,24 +1019,45 @@ def _savepoint_scope() -> tuple[str, ...]:
     return tuple(savepoints) if savepoints else ()
 
 
+#: How many of the newest eligible projects the weekly showcase rotates through.
+FAMILY_SHOWCASE_POOL = 24
+
+
+def showcase_pick(eligible: list, *, seed: str, limit: int = FAMILY_GALLERY_PREVIEW_LIMIT):
+    """A deterministic weekly pick of ``limit`` from the first ``FAMILY_SHOWCASE_POOL``.
+
+    ``eligible`` comes newest cohort first; the pick keeps that order, so the
+    newest work still leads the cards. The same seed (family and ISO week)
+    always picks the same cards.
+    """
+
+    pool = eligible[:FAMILY_SHOWCASE_POOL]
+    if len(pool) <= limit:
+        return list(pool)
+    chosen = set(random.Random(seed).sample(range(len(pool)), limit))
+    return [item for index, item in enumerate(pool) if index in chosen]
+
+
 def _family_gallery_preview(
     family: Course,
     cohorts: list[Cohort],
 ) -> tuple[int, list[ProjectSubmission]]:
-    """Return ``(submission_count, preview_submissions)`` without sorting the whole gallery.
+    """Return ``(submission_count, showcase_submissions)`` for the landing page.
 
-    The landing page's inline preview shows up to ``FAMILY_GALLERY_PREVIEW_LIMIT``
-    passed submissions with no vote/score/pass badges, so computing correlated
-    vote/review subqueries and sorting thousands of rows in SQL is wasted work.
-    We count with a narrow indexable query and fetch a small newest-first
-    candidate window, decorating and partitioning by repository availability in
-    Python (falling back to the full gallery queryset only if almost every
-    recent candidate is unavailable).
+    The showcase only shows work that reads well on a card: a passed
+    submission whose repository is still live and whose enrichment the import
+    marked ``showcase_ok`` (high confidence, not coursework, a validated title
+    and summary). One card per learner and per repository, newest cohort
+    first, then a deterministic weekly rotation (seeded by the ISO week) over
+    the newest ``FAMILY_SHOWCASE_POOL``. Fewer eligible projects show fewer
+    cards; nothing else fills the gap.
     """
 
     cohort_ids = [cohort.pk for cohort in cohorts]
     if not cohort_ids:
         return (0, [])
+    iso_year, iso_week, _ = timezone.localdate().isocalendar()
+    seed = f"{family.pk}:{iso_year}-W{iso_week:02d}"
 
     def _compute() -> tuple[int, list[ProjectSubmission]]:
         base_qs = ProjectSubmission.objects.filter(
@@ -1046,35 +1068,39 @@ def _family_gallery_preview(
         if not submission_count:
             return (0, [])
 
-        candidate_limit = FAMILY_GALLERY_PREVIEW_LIMIT * 6
-        candidates = list(
-            base_qs.filter(passed=True)
-            .select_related("project", "project__course", "enrollment")
-            .order_by(
-                "-project__course__year",
-                "-project__course_id",
-                "project_id",
-                "submitted_at",
-            )[:candidate_limit]
-        )
-        decorate_gallery_rows(candidates, family)
-        available = [
-            sub
-            for sub in candidates
-            if not (sub.repo_enrichment and sub.repo_enrichment.is_unavailable)
-        ]
-        unavailable = [
-            sub for sub in candidates if sub.repo_enrichment and sub.repo_enrichment.is_unavailable
-        ]
-        if len(available) < FAMILY_GALLERY_PREVIEW_LIMIT and len(candidates) == candidate_limit:
-            gallery_submissions = list(
-                family_project_submissions(family).filter(passed=True)[
-                    :FAMILY_GALLERY_PREVIEW_LIMIT
-                ]
+        showcase_repos = set(
+            ProjectRepoEnrichment.objects.filter(showcase_ok=True).values_list(
+                "repo_lower", flat=True
             )
-            decorate_gallery_rows(gallery_submissions, family)
-        else:
-            gallery_submissions = (available + unavailable)[:FAMILY_GALLERY_PREVIEW_LIMIT]
+        )
+        if not showcase_repos:
+            return (submission_count, [])
+        candidates = (
+            base_qs.filter(passed=True)
+            .values_list("pk", "github_link", "enrollment__student_id")
+            .order_by("-project__course__year", "-project__course_id", "project_id", "submitted_at")
+        )
+        eligible: list[int] = []
+        seen_learners: set[int] = set()
+        seen_repos: set[str] = set()
+        for pk, github_link, student_id in candidates.iterator():
+            slug = _github_repo_slug(github_link)
+            if slug not in showcase_repos or slug in seen_repos or student_id in seen_learners:
+                continue
+            seen_repos.add(slug)
+            seen_learners.add(student_id)
+            eligible.append(pk)
+            if len(eligible) >= FAMILY_SHOWCASE_POOL:
+                break
+        picked = showcase_pick(eligible, seed=seed)
+        by_pk = {
+            submission.pk: submission
+            for submission in ProjectSubmission.objects.filter(pk__in=picked).select_related(
+                "project", "project__course", "enrollment"
+            )
+        }
+        gallery_submissions = [by_pk[pk] for pk in picked if pk in by_pk]
+        decorate_gallery_rows(gallery_submissions, family)
         for submission in gallery_submissions:
             # The card names the repository itself -- not the host, the
             # owner (the byline names the learner) or a /tree/<branch> path:
@@ -1083,7 +1109,7 @@ def _family_gallery_preview(
         return (submission_count, gallery_submissions)
 
     return _GALLERY_PREVIEW_CACHE.get_or_compute(
-        (family.pk, _savepoint_scope()),
+        (family.pk, seed, _savepoint_scope()),
         _compute,
     )
 

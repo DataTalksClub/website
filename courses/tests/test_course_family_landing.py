@@ -19,7 +19,11 @@ from courses.models import (
     SharedModule,
     User,
 )
-from courses.views.course_page_context import FAMILY_GALLERY_PREVIEW_LIMIT
+from courses.views.course_page_context import (
+    FAMILY_GALLERY_PREVIEW_LIMIT,
+    FAMILY_SHOWCASE_POOL,
+    showcase_pick,
+)
 from test_support.course_catalog import make_cohort
 
 
@@ -850,13 +854,16 @@ class CourseFamilyProjectGalleryTests(TestCase):
         self.url = reverse("course_family", args=[self.family.slug])
         self._count = 0
 
-    def add_submission(self, *, cohort=None, project=None, volunteer=False, passed=True):
+    def add_submission(
+        self, *, cohort=None, project=None, volunteer=False, passed=True, showcase=True, user=None
+    ):
         cohort = cohort or self.cohort
         project = project or cohort.project_set.first()
         self._count += 1
-        user = User.objects.create_user(username=f"gallery-learner-{self._count}")
-        enrollment = Enrollment.objects.create(student=user, course=cohort)
-        return ProjectSubmission.objects.create(
+        if user is None:
+            user = User.objects.create_user(username=f"gallery-learner-{self._count}")
+        enrollment, _ = Enrollment.objects.get_or_create(student=user, course=cohort)
+        submission = ProjectSubmission.objects.create(
             project=project,
             student=user,
             enrollment=enrollment,
@@ -864,6 +871,34 @@ class CourseFamilyProjectGalleryTests(TestCase):
             volunteer_review_only=volunteer,
             passed=passed,
         )
+        if showcase:
+            self.enrich(submission)
+        return submission
+
+    def enrich(self, submission, **fields):
+        repo = submission.github_link.removeprefix("https://github.com/")
+        defaults = {
+            "title": f"Taxi Trip Pipeline {self._count}",
+            "card_summary": "Batch pipeline for taxi trips.",
+            "confidence": "high",
+            "availability": "live",
+            "showcase_ok": True,
+        }
+        values = {**defaults, **fields}
+        if (
+            values["confidence"] != "high"
+            or fields.get("is_unavailable")
+            or fields.get("is_coursework")
+        ):
+            values["showcase_ok"] = fields.get("showcase_ok", False)
+        enrichment, _ = ProjectRepoEnrichment.objects.update_or_create(
+            repo_lower=repo.lower(), defaults={"repo": repo, **values}
+        )
+        return enrichment
+
+    def shown(self, response=None):
+        response = response or self.client.get(self.url)
+        return [row.id for row in response.context["family_gallery_submissions"]]
 
     def test_project_summary_is_its_own_chapter_after_who_its_for(self):
         self.add_submission()
@@ -924,7 +959,7 @@ class CourseFamilyProjectGalleryTests(TestCase):
         start = body.index('id="built-heading"')
         return body[start : body.index("</section>", start)]
 
-    def test_inline_gallery_shows_real_submitter_repository_and_project_cohort_tag(self):
+    def test_inline_gallery_shows_title_repository_submitter_and_cohort_tag(self):
         submission = self.add_submission()
 
         response = self.client.get(self.url)
@@ -936,9 +971,9 @@ class CourseFamilyProjectGalleryTests(TestCase):
         )
         self.assertContains(response, submission.enrollment.display_name)
         self.assertContains(response, submission.github_link)
-        # The card names the repository itself: no host, owner or branch path.
-        self.assertContains(response, ">gallery-\u200brepo-\u200b1</a>")
-        self.assertNotContains(response, ">example/")
+        # The title is the link; the owner/name slug sits beneath it.
+        self.assertContains(response, ">Taxi Trip Pipeline 1</a>")
+        self.assertContains(response, '<p class="family-proof-repo">example/gallery-repo-1</p>')
         self.assertContains(response, f"· {self.cohort.identifier} cohort")
         self.assertContains(
             response,
@@ -951,10 +986,7 @@ class CourseFamilyProjectGalleryTests(TestCase):
                 },
             ),
         )
-        # Owner feedback: no vote count, score or "Passed"/"Not passed" badge
-        # any more -- every row shown here is already a passed submission.
-        # Scoped to this section: the editions strip above uses its own
-        # status pills for a different fact (registration state).
+        # Owner feedback: no vote count, score or "Passed"/"Not passed" badge.
         section = self.proof_section(response)
         self.assertNotIn("vote</span>", section)
         self.assertNotIn("score</span>", section)
@@ -962,101 +994,96 @@ class CourseFamilyProjectGalleryTests(TestCase):
         self.assertNotIn(">Passed<", section)
         self.assertNotIn(">Not passed<", section)
 
-    def test_a_tree_path_submission_card_names_the_repository_not_tree(self):
-        submission = self.add_submission()
-        submission.github_link = "https://github.com/example/ml-capstone/tree/main/projects/final"
+    def test_a_tree_path_submission_card_never_shows_tree(self):
+        submission = self.add_submission(showcase=False)
+        submission.github_link = (
+            "https://github.com/example/gallery-repo-1/tree/main/projects/final"
+        )
         submission.save(update_fields=["github_link"])
+        # No stored title: the card falls back to the humanised repository name.
+        ProjectRepoEnrichment.objects.create(
+            repo="example/ml-capstone-churnPrediction",
+            repo_lower="example/gallery-repo-1",
+            card_summary="Batch pipeline for taxi trips.",
+            confidence="high",
+            availability="live",
+            showcase_ok=True,
+        )
 
         section = self.proof_section(self.client.get(self.url))
 
-        self.assertIn(">ml-\u200bcapstone</a>", section)
-        self.assertNotIn(">tree</a>", section)
-        self.assertNotIn(">main</a>", section)
+        self.assertIn(">Churn Prediction</a>", section)
+        self.assertIn('<p class="family-proof-repo">example/gallery-repo-1</p>', section)
+        # The link still opens the submitted path; no visible text names it.
+        self.assertNotIn(">tree", section)
+        self.assertNotIn("projects/final<", section)
 
-    def enrich(self, submission, **fields):
-        repo = submission.github_link.removeprefix("https://github.com/")
-        defaults = {"card_summary": "Batch pipeline for taxi trips.", "confidence": "high"}
-        return ProjectRepoEnrichment.objects.create(
-            repo=repo, repo_lower=repo.lower(), **{**defaults, **fields}
-        )
-
-    def test_a_card_shows_the_enrichment_summary_as_a_clamped_line(self):
-        self.enrich(self.add_submission())
+    def test_a_card_shows_the_summary_and_up_to_three_topics(self):
+        submission = self.add_submission()
+        self.enrich(submission, topics="dbt,bigquery,airflow,kafka")
 
         section = self.proof_section(self.client.get(self.url))
 
         self.assertIn('<p class="archive-summary">Batch pipeline for taxi trips.</p>', section)
-
-    def test_a_titled_card_links_the_title_and_names_the_repository_beneath(self):
-        submission = self.add_submission()
-        self.enrich(
-            submission, title="Taxi Trip Batch Pipeline", topics="dbt,bigquery,airflow,kafka"
-        )
-
-        section = self.proof_section(self.client.get(self.url))
-
-        self.assertIn(">Taxi Trip Batch Pipeline</a>", section)
-        self.assertIn(
-            f'<p class="family-proof-repo">example/gallery-repo-{self._count}</p>', section
-        )
-        self.assertIn('<span class="chip chip-plain">bigquery</span>', section)
+        self.assertIn('<span class="chip chip-plain">airflow</span>', section)
         self.assertNotIn(">kafka<", section)
 
-    def test_an_ungrounded_or_missing_enrichment_draws_no_summary(self):
-        self.enrich(self.add_submission(), confidence="low")
-        self.enrich(self.add_submission(), confidence="baseline")
-        self.add_submission()
-
-        section = self.proof_section(self.client.get(self.url))
-
-        self.assertIn("gallery-repo-3", section)
-        self.assertNotIn("archive-summary", section)
-
-    def test_gone_repositories_never_take_a_card_while_available_ones_remain(self):
+    def test_only_showcase_rows_take_a_card(self):
+        low = self.add_submission()
+        self.enrich(low, confidence="low")
+        coursework = self.add_submission()
+        self.enrich(coursework, is_coursework=True)
         gone = self.add_submission()
         self.enrich(gone, availability="repo no longer exists (404)", is_unavailable=True)
-        for _ in range(6):
-            self.add_submission()
+        self.add_submission(showcase=False)
+        good = self.add_submission()
 
-        response = self.client.get(self.url)
+        # Fewer than four eligible: fewer cards, never a filler.
+        self.assertEqual(self.shown(), [good.id])
 
-        shown = [row.id for row in response.context["family_gallery_submissions"]]
-        self.assertEqual(len(shown), FAMILY_GALLERY_PREVIEW_LIMIT)
-        self.assertNotIn(gone.id, shown)
-
-    def test_a_gone_repository_still_fills_a_card_when_nothing_else_can(self):
-        gone = self.add_submission()
-        self.enrich(gone, availability="repo no longer exists (404)", is_unavailable=True)
-        available = self.add_submission()
-
-        response = self.client.get(self.url)
-
-        shown = [row.id for row in response.context["family_gallery_submissions"]]
-        self.assertEqual(shown, [available.id, gone.id])
-
-    def test_a_family_with_no_real_submissions_hides_the_gallery_gracefully(self):
+    def test_unpassed_and_volunteer_submissions_never_take_a_card(self):
+        self.add_submission(passed=False)
         self.add_submission(volunteer=True)
 
         response = self.client.get(self.url)
 
-        self.assertEqual(list(response.context["family_gallery_submissions"]), [])
-        self.assertNotContains(response, 'class="card-grid card-grid-3 family-proof-gallery"')
-        self.assertNotContains(response, 'class="card family-proof-card')
-
-    def test_a_family_with_only_unpassed_submissions_hides_the_inline_gallery(self):
-        """The section itself still shows (the outcome stats and stage-3 proof
-        foot count every submission, passed or not), but the inline card
-        preview only ever renders passed work."""
-        self.add_submission(passed=False)
-
-        response = self.client.get(self.url)
-
-        self.assertEqual(list(response.context["family_gallery_submissions"]), [])
+        self.assertEqual(self.shown(response), [])
         self.assertContains(response, 'id="built-heading"')
-        self.assertNotContains(response, 'class="card-grid card-grid-3 family-proof-gallery"')
         self.assertNotContains(response, 'class="card family-proof-card')
 
-    def test_inline_gallery_caps_at_four_even_with_more_real_submissions(self):
+    def test_one_card_per_learner_and_per_repository(self):
+        learner = User.objects.create_user(username="prolific")
+        first = self.add_submission(user=learner)
+        self.add_submission(user=learner)
+        resubmitted = self.add_submission()
+        twin = self.add_submission(showcase=False)
+        twin.github_link = resubmitted.github_link
+        twin.save(update_fields=["github_link"])
+
+        shown = self.shown()
+
+        self.assertEqual(shown, [first.id, resubmitted.id])
+
+    def test_the_newest_cohort_leads_and_older_cohorts_fill(self):
+        older = self.add_submission()
+        newer_cohort = make_cohort(self.family, 2026, project_count=1)
+        newer = self.add_submission(cohort=newer_cohort)
+
+        self.assertEqual(self.shown(), [newer.id, older.id])
+
+    def test_the_pick_rotates_weekly_and_is_stable_within_a_week(self):
+        pool = list(range(30))
+
+        week_one = showcase_pick(pool, seed="1:2026-W49")
+
+        self.assertEqual(week_one, showcase_pick(pool, seed="1:2026-W49"))
+        self.assertEqual(len(week_one), FAMILY_GALLERY_PREVIEW_LIMIT)
+        self.assertTrue(all(item < FAMILY_SHOWCASE_POOL for item in week_one))
+        self.assertEqual(week_one, sorted(week_one))
+        weeks = {tuple(showcase_pick(pool, seed=f"1:2026-W{week:02d}")) for week in range(1, 9)}
+        self.assertGreater(len(weeks), 1)
+
+    def test_inline_gallery_caps_at_four_even_with_more_eligible_submissions(self):
         for _ in range(9):
             self.add_submission()
 
