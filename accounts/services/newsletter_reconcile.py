@@ -52,8 +52,16 @@ STALE_AFTER = timedelta(hours=24)
 # Keep one invocation well inside the job lease (300 s).
 TIME_BUDGET_SECONDS = 200
 EXPORT_TIMEOUT_SECONDS = 120
-# Preserve pacing for the single-address writes and the existing edge budget.
-CALL_INTERVAL_SECONDS = 1.0
+# The Relay edge (CloudFront WAF) answers a bare HTTP 403 to any one IP above
+# 300 requests per 5 minutes (Relay docs/admin-api.md).  The site's web and
+# worker containers share that address with live consent pushes and
+# transactional mail, so a reconciliation takes at most a third of it: 100
+# calls per window, one every 3 s.  At ~1 call/s it drew a 403 roughly every
+# 3,000 pushes (2026-12-09) and starved a live registration push meanwhile.
+EDGE_WINDOW_SECONDS = 300
+EDGE_REQUESTS_PER_WINDOW = 300
+RECONCILE_REQUESTS_PER_WINDOW = EDGE_REQUESTS_PER_WINDOW // 3
+CALL_INTERVAL_SECONDS = EDGE_WINDOW_SECONDS / RECONCILE_REQUESTS_PER_WINDOW
 REPORT_BATCH_SIZE = 100
 # A small apply batch limits the time between the preference read and each write.
 APPLY_BATCH_SIZE = 10
@@ -159,6 +167,12 @@ def _truthy(value: str) -> bool:
     return (value or "").strip().lower() in {"true", "1", "yes"}
 
 
+class RelayExportError(RuntimeError):
+    def __init__(self, status: int):
+        super().__init__(f"relay_export_http_{status}")
+        self.status = status
+
+
 def relay_list_state() -> dict[str, str]:
     """``dtc-newsletter`` state per address from Relay's full CSV export.
 
@@ -177,7 +191,7 @@ def relay_list_state() -> dict[str, str]:
     try:
         if response.status_code != 200:
             # No URL, body or key in the error: they can carry credentials.
-            raise RuntimeError(f"relay_export_http_{response.status_code}")
+            raise RelayExportError(response.status_code)
         response.encoding = "utf-8"
         state: dict[str, str] = {}
         for row in csv.DictReader(str(line) for line in response.iter_lines(decode_unicode=True)):
@@ -213,6 +227,7 @@ class _Pacer:
         self.deadline = deadline
         self._last = 0.0
         self._last_batch = 0.0
+        self.calls = 0
 
     def call(self, function, *args, batch: bool = False):
         for attempt in range(len(BACKOFF_SECONDS) + 1):
@@ -225,6 +240,7 @@ class _Pacer:
             self._last = time.monotonic()
             if batch:
                 self._last_batch = self._last
+            self.calls += 1
             try:
                 return function(*args)
             except Exception as error:
@@ -266,9 +282,15 @@ def reconcile(*, apply: bool | None = None, now=None, time_budget: float = TIME_
     run = NewsletterReconcileRun.objects.create(applied=apply)
     counts: Counter = Counter()
     started = time.monotonic()
+    deadline = started + time_budget
+    pacer = _Pacer(
+        float(getattr(settings, "NEWSLETTER_RECONCILE_CALL_INTERVAL", CALL_INTERVAL_SECONDS)),
+        deadline,
+    )
     try:
         consents = opted_in_consents(counts)
-        state = relay_list_state()
+        # The export is one edge request too: it opens this run's budget.
+        state = pacer.call(relay_list_state)
         counts["relay_list_rows"] = len(state)
         gaps = []
         for email, consent in consents.items():
@@ -282,11 +304,6 @@ def reconcile(*, apply: bool | None = None, now=None, time_budget: float = TIME_
         counts["candidates"] = len(gaps)
         run_day = now.date().isoformat()
         remaining = 0
-        deadline = started + time_budget
-        pacer = _Pacer(
-            float(getattr(settings, "NEWSLETTER_RECONCILE_CALL_INTERVAL", CALL_INTERVAL_SECONDS)),
-            deadline,
-        )
         valid_gaps = []
         for email, consent in gaps:
             try:
@@ -353,11 +370,18 @@ def reconcile(*, apply: bool | None = None, now=None, time_budget: float = TIME_
         run.status = NewsletterReconcileRun.Status.FINISHED
     except Exception as error:
         counts["error"] = 1
+        status = getattr(error, "status", None)
+        if isinstance(error, _Halt) or status in HALT_STATUSES:
+            # The edge refused the export: the job continues after the
+            # halt cool-down instead of waiting for the next daily run.
+            counts["halted"] = 1
+            counts[f"halt_http_{error.args[0] if isinstance(error, _Halt) else status}"] = 1
         run.status = NewsletterReconcileRun.Status.FAILED
         logger.error(
             "newsletter_reconcile_failed",
             extra={"run_id": run.pk, "error_type": type(error).__name__},
         )
+    counts["relay_calls"] = pacer.calls
     run.counts = dict(sorted(counts.items()))
     run.finished_at = timezone.now()
     run.save(update_fields=["counts", "status", "finished_at"])
