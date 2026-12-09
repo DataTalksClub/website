@@ -12,6 +12,7 @@ content write, and that no shared entry ever holds per-user content.
 from __future__ import annotations
 
 import re
+from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.db import connection
@@ -19,9 +20,12 @@ from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
+from core import page_cache
+from core.db_router import _is_write_sql
 from core.page_cache import PAGE_CACHE_TABLE, reset_page_cache_state
 from core.tests.test_shared_public_cache import _CSRF_VALUES, _stored_shared_values
 from courses.models import Enrollment, SharedLesson, SharedLessonReadState
+from courses.services.course_context import COHORT_SESSION_KEY_PREFIX
 from courses.tests.test_shared_course_routes import SharedWorldTestCase, provenance
 
 # CSRF values, plus the timestamp and signature of any django.core.signing
@@ -137,6 +141,65 @@ class SignedInLessonSharedCacheTests(SharedWorldTestCase):
             lesson_2.save()
         body = self._get(self.alice, self.lesson_url()).content
         self.assertIn(b"Search, renamed", body)
+
+    def test_generation_is_read_at_most_once_per_request(self) -> None:
+        # Every shared value's key embeds the generation; before the request
+        # memo each one cost its own Redis GET (9 Dec 2026: 9-18 round trips
+        # on lesson and cohort pages).
+        real_backend = page_cache._backend()
+        reads: list[str] = []
+
+        class CountingBackend:
+            def __getattr__(self, name):
+                return getattr(real_backend, name)
+
+            def get(self, key, *args, **kwargs):
+                if key == page_cache._GENERATION_KEY:
+                    reads.append(key)
+                return real_backend.get(key, *args, **kwargs)
+
+            def get_many(self, keys, *args, **kwargs):
+                reads.extend(key for key in keys if key == page_cache._GENERATION_KEY)
+                return real_backend.get_many(keys, *args, **kwargs)
+
+        cohort_lesson = f"{self.lesson_url()}?cohort={self.cohort_2026.identifier}"
+        for path in (*self._paths(), cohort_lesson):
+            for user in (self.alice, self.bob):
+                with self.subTest(path=path, user=user.username):
+                    self._get(user, path)
+                    reads.clear()
+                    with mock.patch.object(page_cache, "_backend", lambda: CountingBackend()):
+                        self._get(user, path)
+                    self.assertLessEqual(len(reads), 1, path)
+        # And anonymously: the page-cache lookup's read serves the render too.
+        self.client.logout()
+        reads.clear()
+        with mock.patch.object(page_cache, "_backend", lambda: CountingBackend()):
+            self.assertEqual(self.client.get(self.lesson_url()).status_code, 200)
+        self.assertLessEqual(len(reads), 1)
+
+    def test_repeat_cohort_lesson_view_writes_nothing(self) -> None:
+        # remember_cohort used to assign on every ?cohort= view, and a
+        # modified session is an UPDATE plus a WAL position read on the
+        # primary (prod dbp_n=2 on 26% of signed-in lesson renders).
+        path = f"{self.lesson_url()}?cohort={self.cohort_2026.identifier}"
+        self._get(self.alice, path)
+        with CaptureQueriesContext(connection) as warm:
+            self.assertEqual(self.client.get(path).status_code, 200)
+        writes = [
+            query["sql"]
+            for query in warm
+            if PAGE_CACHE_TABLE not in query["sql"] and _is_write_sql(query["sql"])
+        ]
+        self.assertEqual(writes, [])
+        key = f"{COHORT_SESSION_KEY_PREFIX}{self.course.slug}"
+        self.assertEqual(self.client.session.get(key), self.cohort_2026.identifier)
+
+    def test_changing_the_cohort_still_remembers_it(self) -> None:
+        self._get(self.alice, f"{self.lesson_url()}?cohort={self.cohort_2026.identifier}")
+        self._get(self.alice, f"{self.lesson_url()}?cohort={self.cohort_self_paced.identifier}")
+        key = f"{COHORT_SESSION_KEY_PREFIX}{self.course.slug}"
+        self.assertEqual(self.client.session.get(key), self.cohort_self_paced.identifier)
 
     def test_unknown_lesson_still_404s(self) -> None:
         missing = reverse(

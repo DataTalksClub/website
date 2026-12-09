@@ -178,7 +178,34 @@ def _enabled() -> bool:
     return bool(getattr(settings, "ANONYMOUS_PAGE_CACHE_ENABLED", False))
 
 
+#: Request-memo key for the generation (``core.request_cache``).
+_GENERATION_MEMO_KEY = ("core.page_cache", "generation")
+
+
 def cache_generation() -> str | None:
+    """The shared invalidation generation, read at most once per request.
+
+    Every ``shared_public_value`` key embeds the generation, so without the
+    memo each shared value cost two Redis round trips.  A write committed by
+    this request replaces the memoised value (``invalidate_anonymous_page_cache``);
+    a bump by another worker mid-request is seen by the next request, exactly
+    as a page rendered a moment earlier would be.
+    """
+
+    from core.request_cache import memoized
+
+    return memoized(_GENERATION_MEMO_KEY, _read_generation)
+
+
+def _remember_generation(generation: str) -> None:
+    from core.request_cache import current_memo
+
+    memo = current_memo()
+    if memo is not None:
+        memo[_GENERATION_MEMO_KEY] = generation
+
+
+def _read_generation() -> str | None:
     """The shared invalidation generation, creating one on first use.
 
     ``add`` only writes when the key is absent, so concurrent workers seed
@@ -223,7 +250,9 @@ def invalidate_anonymous_page_cache(*, reason: str = "") -> None:
     """
 
     try:
-        _backend().set(_GENERATION_KEY, uuid.uuid4().hex, _GENERATION_TTL_SECONDS)
+        generation = uuid.uuid4().hex
+        _backend().set(_GENERATION_KEY, generation, _GENERATION_TTL_SECONDS)
+        _remember_generation(generation)
         if reason:
             logger.info("anonymous_page_cache_invalidated model=%s", reason)
     except Exception:  # A cache backend outage must never fail the writer.
@@ -795,12 +824,16 @@ def cached_response(key: str, *, count_sensitive: bool = True) -> HttpResponse |
     except Exception:  # A cache backend outage renders normally.
         logger.warning("anonymous page cache lookup failed", exc_info=True)
         return None
+    stored_generation = found.get(_GENERATION_KEY)
+    if stored_generation:
+        # A miss renders next; its shared values reuse this read.
+        _remember_generation(stored_generation)
     entry = found.get(key)
     if not isinstance(entry, dict):
         return None
     # An entry written before the latest generation bump (a committed write
     # anywhere) is stale by construction and must re-render.
-    generation = found.get(_GENERATION_KEY) or cache_generation()
+    generation = stored_generation or cache_generation()
     if entry.get("generation") != generation:
         return None
     if count_sensitive and _counts_are_stale(entry, found.get(_COUNTS_CHANGED_KEY)):

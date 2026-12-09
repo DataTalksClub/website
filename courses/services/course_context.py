@@ -95,7 +95,13 @@ def remember_cohort(request: HttpRequest, course: Course, cohort: Cohort) -> Non
 
     if not hasattr(request, "session"):
         return
-    request.session[f"{COHORT_SESSION_KEY_PREFIX}{course.slug}"] = cohort.identifier
+    key = f"{COHORT_SESSION_KEY_PREFIX}{course.slug}"
+    # Assigning marks the session modified even for the same value, and a
+    # modified session is an UPDATE on the primary at the end of the request:
+    # write only when the remembered cohort actually changes.
+    if request.session.get(key) == cohort.identifier:
+        return
+    request.session[key] = cohort.identifier
 
 
 def resolve_delivery_context(
