@@ -313,7 +313,7 @@ def _starts_in(delta: timedelta) -> str:
     return f"in {minutes} minutes"
 
 
-def plan_due_reminders(*, now: datetime | None = None) -> int:
+def plan_due_reminders(*, now: datetime | None = None, seats: Any = None) -> int:
     """Write the ``EventReminder`` rows that have come due; return how many.
 
     For each confirmed, non-imported seat at a published event that has not
@@ -321,6 +321,8 @@ def plan_due_reminders(*, now: datetime | None = None) -> int:
     is nearest the start gets a row -- one row per seat, version and interval,
     so a reminder is sent once.  An interval whose moment passed before the
     seat was confirmed is skipped: the confirmation email just said it all.
+    ``seats`` (a ``Q`` on ``EventRegistration``) restricts the run to those
+    seats -- the default hosts' (:mod:`event_registrants.host_reminders`).
     """
 
     from community_base.events.models import Event, EventRegistration, EventReminder
@@ -341,10 +343,12 @@ def plan_due_reminders(*, now: datetime | None = None) -> int:
             continue
         label, delta = min(due, key=lambda item: item[1])
         moment = event.start_datetime - delta
-        seats = EventRegistration.objects.filter(
+        confirmed = EventRegistration.objects.filter(
             event=event, status=EventRegistration.Status.CONFIRMED
         )
-        for registration in seats:
+        if seats is not None:
+            confirmed = confirmed.filter(seats)
+        for registration in confirmed:
             if is_imported(registration):
                 continue
             if moment < (registration.verified_at or registration.created_at):
@@ -361,7 +365,6 @@ def plan_due_reminders(*, now: datetime | None = None) -> int:
 
 def plan_reminders_job(context: Any, payload: dict) -> None:
     from community_base.events.reminders import claim_due_reminders
-    from community_base.jobs.dispatch import dispatch_after_commit
     from community_base.jobs.runner import PermanentJobError
 
     del context
@@ -369,12 +372,63 @@ def plan_reminders_job(context: Any, payload: dict) -> None:
         raise PermanentJobError("invalid_event_reminder_plan_payload")
     with transaction.atomic():
         plan_due_reminders()
-        for claimed in claim_due_reminders(limit=500):
-            dispatch_after_commit(
-                SEND_HANDLER,
-                f"{SEND_HANDLER}:{claimed.reminder_id}",
-                {"reminder_id": claimed.reminder_id},
-            )
+        queue_claimed_reminders([claimed.reminder_id for claimed in claim_due_reminders(limit=500)])
+
+
+def queue_claimed_reminders(reminder_ids: list[str]) -> None:
+    """One send job per claimed reminder; the key is the reminder's, whoever claimed it."""
+
+    from community_base.jobs.dispatch import dispatch_after_commit
+
+    for reminder_id in reminder_ids:
+        dispatch_after_commit(
+            SEND_HANDLER, f"{SEND_HANDLER}:{reminder_id}", {"reminder_id": reminder_id}
+        )
+
+
+def claim_due_seat_reminders(seats: Any, *, now: datetime | None = None, limit: int = 500):
+    """Claim the due ``EventReminder`` rows of ``seats`` only; return their ids.
+
+    The package's ``claim_due_reminders`` claims every due row; this is the
+    same claim scoped to some seats, so planning for the default hosts can
+    never send anyone else's reminder.  A reminder of a seat no longer
+    confirmed, or of an event unpublished or started, is skipped.
+    """
+
+    from community_base.events.models import EventRegistration, EventReminder
+
+    from events.lifecycle import PUBLISHED_STATUSES
+
+    now = now or timezone.now()
+    rows = (
+        EventReminder.objects.select_for_update(of=("self",))
+        .select_related("registration__event")
+        .filter(status=EventReminder.Status.PENDING, scheduled_for__lte=now)
+        .filter(registration__in=EventRegistration.objects.filter(seats))
+        .order_by("scheduled_for", "id")[:limit]
+    )
+    claimed: list[str] = []
+    for reminder in rows:
+        registration = reminder.registration
+        event = registration.event
+        stale = ""
+        if registration.version != reminder.registration_version:
+            stale = "registration_version_changed"
+        elif registration.status != EventRegistration.Status.CONFIRMED:
+            stale = "registration_inactive"
+        elif event.status not in PUBLISHED_STATUSES or event.start_datetime <= now:
+            stale = "event_inactive"
+        if stale:
+            reminder.status = EventReminder.Status.SKIPPED
+            reminder.reason = stale
+            reminder.completed_at = now
+            reminder.save(update_fields=("status", "reason", "completed_at", "updated_at"))
+            continue
+        reminder.status = EventReminder.Status.CLAIMED
+        reminder.claimed_at = now
+        reminder.save(update_fields=("status", "claimed_at", "updated_at"))
+        claimed.append(str(reminder.pk))
+    return claimed
 
 
 def send_reminder(reminder_id: str) -> str:
