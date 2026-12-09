@@ -1,0 +1,177 @@
+"""The categorized Downloads catalogue in a browser (intake 97facc21).
+
+Seeds the worksheets from a DataTalksClub/content checkout when
+``DOWNLOADS_CONTENT_CHECKOUT`` names one (the design review's captures use the
+real seven trackers), else from synthetic worksheets.  Screenshots of every
+view land in ``.tmp/downloads-catalog/``.
+"""
+
+from __future__ import annotations
+
+import os
+from datetime import timedelta
+from pathlib import Path
+
+import pytest
+import yaml
+from django.utils import timezone
+from playwright.sync_api import Page, expect
+
+from accounts.models import CourseInterestSignup
+from accounts.tests.test_course_interest import publish
+from content.tests.test_download_worksheets import _worksheet
+from courses.models import Cohort, Course, RegistrationCampaign
+from courses.models.pending_registration import PendingCourseRegistration
+
+pytestmark = [pytest.mark.full, pytest.mark.django_db(transaction=True)]
+
+SHOTS = Path(__file__).resolve().parents[1] / ".tmp" / "downloads-catalog"
+DE = "data-engineering-roadmap-tracker"
+VIEWPORTS = [(1440, 900, "desktop"), (820, 1180, "tablet"), (360, 800, "mobile")]
+#: Course family titles for the synthetic database (the site's family names).
+FAMILIES = {
+    "de-zoomcamp": "Data Engineering Zoomcamp",
+    "ml-zoomcamp": "Machine Learning Zoomcamp",
+    "mlops-zoomcamp": "MLOps Zoomcamp",
+    "llm-zoomcamp": "LLM Zoomcamp",
+    "ai-dev-tools-zoomcamp": "AI Dev Tools Zoomcamp",
+    "production-ai-agents-generative-media": "Production AI Agents for Generative Media",
+    "sma-zoomcamp": "Stock Markets Analytics Zoomcamp",
+}
+
+
+def _worksheets() -> dict[str, dict]:
+    checkout = os.environ.get("DOWNLOADS_CONTENT_CHECKOUT", "")
+    if checkout:
+        folder = Path(checkout) / "downloads"
+        return {
+            path.stem: yaml.safe_load(path.read_text(encoding="utf-8"))
+            for path in sorted(folder.glob("*.yaml"))
+        }
+    return {
+        DE: _worksheet(
+            title="Data Engineering Roadmap Tracker",
+            course_slug="de-zoomcamp",
+            category="Data engineering",
+        ),
+        "ml-zoomcamp-roadmap-tracker": _worksheet(
+            title="ML Zoomcamp Roadmap Tracker",
+            course_slug="ml-zoomcamp",
+            category="Machine learning",
+        ),
+        "standalone-checklist": _worksheet(title="Standalone Checklist"),
+    }
+
+
+def _seed() -> dict[str, dict]:
+    for slug, title in FAMILIES.items():
+        Course.objects.create(slug=slug, title=title)
+    family = Course.objects.get(slug="de-zoomcamp")
+    cohort = Cohort.objects.create(
+        course=family,
+        slug="de-zoomcamp-2027",
+        title="Data Engineering Zoomcamp 2027",
+        description="x",
+        year=2027,
+        start_date=timezone.localdate() + timedelta(days=40),
+    )
+    RegistrationCampaign.objects.create(
+        slug="de-zoomcamp", title=family.title, current_course=cohort, is_active=True
+    )
+    sheets = _worksheets()
+    publish(sheets)
+    return sheets
+
+
+def _settle(page: Page) -> None:
+    preferences = page.get_by_role("dialog", name="Optional analytics")
+    if preferences.is_visible():
+        preferences.get_by_role("button", name="Keep analytics off").click()
+        expect(preferences).to_be_hidden()
+
+
+def _theme(page: Page, theme: str) -> None:
+    if theme == "dark":
+        page.locator("#dark-mode-toggle").first.click()
+        expect(page.locator("body.dark-mode")).to_have_count(1)
+
+
+def _check(page: Page, name: str) -> None:
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), name
+    SHOTS.mkdir(parents=True, exist_ok=True)
+    page.screenshot(path=SHOTS / name, full_page=True)
+
+
+@pytest.mark.parametrize("theme", ["light", "dark"])
+@pytest.mark.parametrize("width,height,label", VIEWPORTS)
+def test_catalogue_detail_and_download(
+    page: Page, live_server, monkeypatch, width, height, label, theme
+) -> None:
+    monkeypatch.setattr("courses.email_validation.email_domain_has_mx", lambda email: True)
+    sheets = _seed()
+    page.set_viewport_size({"width": width, "height": height})
+    page.emulate_media(reduced_motion="reduce")
+
+    page.goto(f"{live_server.url}/downloads")
+    _settle(page)
+    _theme(page, theme)
+    expect(page.get_by_role("heading", level=1)).to_have_text("Free downloads")
+    for sheet in sheets.values():
+        expect(page.get_by_role("link", name=sheet["title"], exact=True)).to_be_visible()
+    _check(page, f"index-{label}-{theme}.png")
+
+    # The resource page shows the record the PDF is drawn from.
+    de = sheets[DE]
+    page.get_by_role("link", name=de["title"], exact=True).click()
+    expect(page).to_have_url(f"{live_server.url}/downloads/{DE}")
+    expect(page.get_by_role("heading", level=1)).to_have_text(de["title"])
+    for module in de["modules"]:
+        expect(page.locator(".download-sheet")).to_contain_text(module["title"])
+    enroll = page.get_by_label("Add me to the next cohort of Data Engineering Zoomcamp")
+    newsletter = page.get_by_label("Subscribe to the newsletter")
+    expect(enroll).to_be_checked()
+    expect(newsletter).not_to_be_checked()
+    assert page.locator(".cta-primary").count() == 1
+    download = page.get_by_role("button", name="Download")
+    assert download.bounding_box()["height"] >= 44
+    _check(page, f"detail-{label}-{theme}.png")
+
+    # Without the newsletter box: refused, the error names the box.
+    page.get_by_label("Email").fill("reader@example.com")
+    page.get_by_label("Full name").fill("Reader Person")
+    page.locator("[name=country]").fill("Germany")
+    page.locator("[name=role]").select_option("data_engineer")
+    download.click()
+    expect(page.locator(".a11y-error-summary")).to_be_visible()
+    expect(page.locator("body")).to_contain_text("Tick this box to get the download.")
+    assert not PendingCourseRegistration.objects.exists()
+    _check(page, f"detail-error-{label}-{theme}.png")
+
+    page.get_by_label("Subscribe to the newsletter").check()
+    page.get_by_role("button", name="Download").click()
+    expect(page.get_by_role("heading", level=1)).to_have_text("Your download is ready")
+    expect(page.locator("body")).not_to_contain_text("reader@example.com")
+    _check(page, f"ready-{label}-{theme}.png")
+    link = page.get_by_role("link", name="Download the PDF")
+    fetched = page.request.get(f"{live_server.url}{link.get_attribute('href')}")
+    assert fetched.status == 200 and fetched.body().startswith(b"%PDF")
+    assert "no-store" in fetched.headers["cache-control"]
+    pending = PendingCourseRegistration.objects.get()
+    assert pending.campaign.slug == "de-zoomcamp"
+    assert not CourseInterestSignup.objects.exists()
+
+
+@pytest.mark.parametrize("width,height,label", VIEWPORTS)
+def test_a_resource_without_an_eligible_cohort_asks_for_the_email_only(
+    page: Page, live_server, width, height, label
+) -> None:
+    sheets = _seed()
+    slug = "ml-zoomcamp-roadmap-tracker"
+    page.set_viewport_size({"width": width, "height": height})
+    page.goto(f"{live_server.url}/downloads/{slug}")
+    _settle(page)
+    expect(page.get_by_role("heading", level=1)).to_have_text(sheets[slug]["title"])
+    expect(page.get_by_label("Subscribe to the newsletter")).not_to_be_checked()
+    assert page.locator("[name=enroll]").count() == 0
+    assert page.locator("[name=name]").count() == 0
+    _check(page, f"email-only-{label}-light.png")

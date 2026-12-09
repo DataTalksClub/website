@@ -29,8 +29,12 @@
   {% if state == "ask" %}
     <h1 id="auth-heading">Confirm your subscription</h1>
     <p class="entrance-lede">
-      You'll get DataTalks.Club Weekly, and we'll note your interest in
-      {{ course_title }}. If you already get the Weekly, nothing else changes.
+      {% if course_title %}
+        You'll get DataTalks.Club Weekly, and we'll note your interest in
+        {{ course_title }}. If you already get the Weekly, nothing else changes.
+      {% else %}
+        You'll get DataTalks.Club Weekly. If you already get it, nothing changes.
+      {% endif %}
     </p>
   {% elif state == "confirmed" %}
     {% if course_slug %}
@@ -39,8 +43,12 @@
     {% endif %}
     <h1 id="auth-heading">You're subscribed</h1>
     <p class="entrance-lede">
-      DataTalks.Club Weekly is on its way, and we've noted your interest in
-      {{ course_title }}. Every email has an unsubscribe link.
+      {% if course_title %}
+        DataTalks.Club Weekly is on its way, and we've noted your interest in
+        {{ course_title }}. Every email has an unsubscribe link.
+      {% else %}
+        DataTalks.Club Weekly is on its way. Every email has an unsubscribe link.
+      {% endif %}
     </p>
   {% elif state == "opted_out" %}
     <h1 id="auth-heading">We didn't subscribe you</h1>

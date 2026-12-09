@@ -5,13 +5,13 @@ subject: "Confirm your DataTalks.Club Weekly subscription"
 
 Hi {{ user_name }},
 
-You asked for DataTalks.Club Weekly on the {{ course_title }} page. Confirm
-that you want it, and we'll also note your interest in {{ course_title }}:
+You asked for DataTalks.Club Weekly when you got {{ download_title }}. Confirm
+that you want it{% if course_title %}, and we'll also note your interest in {{ course_title }}{% endif %}:
 
 [Confirm my subscription]({{ confirm_url }}){: .button}
 
 Nothing is sent until you click. The link works for 7 days. If you already get
-the Weekly, confirming only notes your course interest. If you didn't ask for
-this, ignore this email and nothing happens.
+the Weekly, confirming changes nothing else. If you didn't ask for this, ignore
+this email and nothing happens.
 
 Alexey

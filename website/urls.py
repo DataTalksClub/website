@@ -6,6 +6,7 @@ from django.urls import include, path, re_path
 from accounts import api as account_api
 from accounts.views.continuity import explicit_reauthentication
 from accounts.views.course_interest import course_interest_confirm, course_interest_subscribe
+from accounts.views.downloads import download_detail, download_file, downloads_index
 from accounts.views.impersonation import admin_impersonation_exit
 from cadmin.legacy_urls import legacy_course_list_redirect
 from content import public_views, review_views
@@ -161,6 +162,11 @@ urlpatterns = [
         course_interest_subscribe,
         name="course_interest_subscribe",
     ),
+    # The categorized Downloads catalogue (accounts.services.downloads_catalog),
+    # 404 while DOWNLOADS_CATALOG_ENABLED is off.
+    path("downloads", downloads_index, name="downloads"),
+    path("downloads/<slug:slug>", download_detail, name="download_detail"),
+    path("downloads/<slug:slug>/file", download_file, name="download_file"),
     path("sponsors", core_views.sponsors, name="sponsors"),
     path(
         "sponsors/",

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import hashlib
 
-from django.http import Http404, HttpRequest, HttpResponse
+from django.conf import settings
+from django.http import Http404, HttpRequest, HttpResponse, HttpResponseRedirect
 from django.views.decorators.http import require_safe
 
 from core.cache_policy import PUBLIC_SHORT_CACHE_CONTROL
@@ -24,6 +25,13 @@ def worksheet_pdf(request: HttpRequest, slug: str) -> HttpResponse:
     record = catalogue.download_worksheet(slug)
     if record is None:
         raise Http404
+    if getattr(settings, "DOWNLOADS_GATE_LEGACY_PDF", False):
+        # The gated catalogue owns the file now: send old links to the
+        # resource page, never cached (invalidate /downloads/* at the CDN
+        # when switching this on; _docs/design/specs/downloads-catalog.md).
+        redirect = HttpResponseRedirect(f"/downloads/{slug}")
+        redirect["Cache-Control"] = "private, no-store, max-age=0"
+        return redirect
     checksum = str((record.get("provenance") or {}).get("checksum") or "")
     held = _DRAWN.get(slug)
     if held is None or held[0] != checksum or not checksum:

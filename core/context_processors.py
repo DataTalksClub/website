@@ -180,6 +180,8 @@ def site_context(request: HttpRequest) -> dict[str, Any]:
         "primary_navigation_current": primary_navigation_current,
         "primary_navigation": primary_navigation,
         "primary_navigation_groups": primary_navigation_groups,
+        # The footer's Downloads link follows the catalogue's release flag.
+        "downloads_catalog_enabled": bool(getattr(settings, "DOWNLOADS_CATALOG_ENABLED", False)),
         "primary_navigation_loose": primary_navigation_loose,
         "site_announcement": announcement,
         # Every shared-view canonical is an explicit mapping, never host/path inference.
