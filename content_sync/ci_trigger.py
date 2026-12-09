@@ -31,12 +31,19 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, timedelta
 from functools import lru_cache
 from typing import Any
 
 import jwt
+import requests
+from community_base.content_sync import github as engine_github
+from community_base.content_sync.checkout import CheckoutError
 from community_base.content_sync.models import ContentSource, SyncLog, SyncStatus
 from community_base.content_sync.orchestration import sync_content_source
 from django.conf import settings
@@ -61,6 +68,97 @@ INTERRUPTED_ERROR = (
     "interrupted: the process running this sync stopped before it finished "
     "(deploy or restart); the sync must be requested again"
 )
+
+
+COMMIT_PATTERN = re.compile(r"^[0-9a-f]{40}$")
+CODELOAD_URL = "https://codeload.github.com"
+# One monotonic budget for the whole archive download, on top of the
+# per-read socket timeout, so a dribbling stream cannot hold the sync.
+ARCHIVE_FETCH_BUDGET_SECONDS = 300
+
+_pinned = threading.local()
+
+
+class PinnedCommitGitHubClient(engine_github.GitHubClient):
+    """The engine's GitHub client, minus REST API calls for a CI-posted commit.
+
+    While :func:`pinned_commit` is active in the calling thread for a
+    repository, ``resolve_commit`` returns the posted commit and
+    ``download_archive`` streams that commit's tarball from codeload, so the
+    sync spends nothing from the anonymous REST budget.  Every other call is the
+    engine's.  :class:`ContentSyncConfig.ready` installs this class as the
+    engine module's ``GitHubClient``, which ``sync_content_source`` looks up at
+    call time.
+    """
+
+    @staticmethod
+    def _pin(repo_name):
+        return getattr(_pinned, "commits", {}).get(repo_name)
+
+    def resolve_commit(self, repo_name, ref="HEAD", *, private=False):
+        pinned = self._pin(repo_name)
+        if pinned is None or ref != "HEAD" or private:
+            return super().resolve_commit(repo_name, ref, private=private)
+        self._validate_repository(repo_name)
+        return pinned
+
+    def download_archive(self, repo_name, commit_sha, destination, *, private=False):
+        if private or self._pin(repo_name) != commit_sha:
+            return super().download_archive(repo_name, commit_sha, destination, private=private)
+        self._validate_repository(repo_name)
+        deadline = time.monotonic() + ARCHIVE_FETCH_BUDGET_SECONDS
+        try:
+            response = self.session.request(
+                "GET",
+                f"{CODELOAD_URL}/{repo_name}/tar.gz/{commit_sha}",
+                timeout=self.timeout,
+                stream=True,
+            )
+        except requests.RequestException:
+            raise engine_github.GitHubClientError("GitHub archive request failed") from None
+        try:
+            if not 200 <= response.status_code < 300:
+                raise engine_github.GitHubClientError(
+                    f"GitHub archive request failed with status {response.status_code}"
+                )
+            size = 0
+            with open(destination, "wb") as output:
+                for chunk in response.iter_content(chunk_size=64 * 1024):
+                    if time.monotonic() > deadline:
+                        raise engine_github.GitHubClientError(
+                            "GitHub archive download exceeded its time budget"
+                        )
+                    if not chunk:
+                        continue
+                    size += len(chunk)
+                    if size > self.max_archive_bytes:
+                        raise CheckoutError("GitHub archive exceeds configured size limit")
+                    output.write(chunk)
+        except requests.RequestException:
+            raise engine_github.GitHubClientError("GitHub archive download failed") from None
+        finally:
+            response.close()
+
+
+@contextmanager
+def pinned_commit(repo_name: str, commit_sha: str | None) -> Iterator[None]:
+    """Pin ``repo_name``'s HEAD to ``commit_sha`` for syncs in this thread."""
+
+    if not commit_sha:
+        yield
+        return
+    commits = getattr(_pinned, "commits", None)
+    if commits is None:
+        commits = _pinned.commits = {}
+    commits[repo_name] = commit_sha
+    try:
+        yield
+    finally:
+        commits.pop(repo_name, None)
+
+
+def install_pinned_commit_client() -> None:
+    engine_github.GitHubClient = PinnedCommitGitHubClient
 
 
 class CITokenError(Exception):
@@ -163,9 +261,9 @@ def _state(source: ContentSource) -> dict[str, Any]:
     }
 
 
-def _request_options(request: HttpRequest) -> tuple[str, bool]:
+def _request_options(request: HttpRequest) -> tuple[str, bool, str | None]:
     if request.method == "GET":
-        return request.GET.get("source", ""), False
+        return request.GET.get("source", ""), False, None
     if len(request.body) > MAX_REQUEST_BYTES:
         raise ValueError("payload_too_large")
     try:
@@ -177,7 +275,10 @@ def _request_options(request: HttpRequest) -> tuple[str, bool]:
     force = payload.get("force", False)
     if not isinstance(force, bool):
         raise ValueError("invalid_payload")
-    return str(payload.get("source", "")), force
+    commit = payload.get("commit")
+    if commit is not None and (not isinstance(commit, str) or not COMMIT_PATTERN.fullmatch(commit)):
+        raise ValueError("invalid_payload")
+    return str(payload.get("source", "")), force, commit
 
 
 @csrf_exempt
@@ -190,7 +291,7 @@ def content_sync(request: HttpRequest) -> JsonResponse:
         logger.warning("content sync CI trigger refused: %s", error.code)
         return _error(error.code, 401)
     try:
-        slug, force = _request_options(request)
+        slug, force, commit = _request_options(request)
     except ValueError as error:
         return _error(str(error), 400)
     if slug not in _config()["sources"]:
@@ -204,14 +305,15 @@ def content_sync(request: HttpRequest) -> JsonResponse:
         return JsonResponse(_state(source))
 
     logger.info(
-        "content sync CI trigger: source=%s force=%s run_id=%s event=%s",
+        "content sync CI trigger: source=%s force=%s commit=%s run_id=%s event=%s",
         slug,
         force,
+        commit or "",
         claims.get("run_id", ""),
         claims.get("event_name", ""),
     )
     requested_at = timezone.now()
-    start_sync(source.pk, force)
+    start_sync(source.pk, force, commit)
     return JsonResponse({**_state(source), "requested_at": _iso(requested_at)}, status=202)
 
 
@@ -231,7 +333,7 @@ def _source_lock(source_id: Any) -> threading.Lock:
         return lock
 
 
-def start_sync(source_id, force: bool) -> threading.Thread:
+def start_sync(source_id, force: bool, commit: str | None = None) -> threading.Thread:
     """Run the sync off the request thread.
 
     A full sync takes about a minute, longer than the CDN in front of the site
@@ -248,7 +350,7 @@ def start_sync(source_id, force: bool) -> threading.Thread:
     """
 
     thread = threading.Thread(
-        target=run_sync, args=(source_id, force), name="content-sync-ci", daemon=False
+        target=run_sync, args=(source_id, force, commit), name="content-sync-ci", daemon=False
     )
     thread.start()
     return thread
@@ -312,7 +414,7 @@ def _heartbeat(source_id, stop: threading.Event) -> None:
         connection.close()
 
 
-def run_sync(source_id, force: bool) -> None:
+def run_sync(source_id, force: bool, commit: str | None = None) -> None:
     try:
         with _source_lock(source_id):
             reap_interrupted_sync(source_id)
@@ -325,7 +427,9 @@ def run_sync(source_id, force: bool) -> None:
             )
             beat.start()
             try:
-                log = sync_content_source(ContentSource.objects.get(pk=source_id), force=force)
+                source = ContentSource.objects.get(pk=source_id)
+                with pinned_commit(source.repo_name, commit):
+                    log = sync_content_source(source, force=force)
             finally:
                 stop.set()
                 beat.join(timeout=HEARTBEAT_SECONDS)

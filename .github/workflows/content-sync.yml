@@ -108,7 +108,7 @@ jobs:
             started="$(curl --fail-with-body --silent --show-error --max-time 30 \
               --header "Authorization: Bearer ${oidc}" \
               --header "Content-Type: application/json" \
-              --data "$(jq -cn --arg source "$SOURCE" --argjson force "$FORCE" '{source: $source, force: $force}')" \
+              --data "$(jq -cn --arg source "$SOURCE" --argjson force "$FORCE" --arg commit "$head" '{source: $source, force: $force, commit: $commit}')" \
               "${ENDPOINT}")"
             requested_at="$(jq -er .requested_at <<< "$started")"
           }

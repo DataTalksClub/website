@@ -153,8 +153,24 @@ class CITriggerTests(TestCase):
             )
 
         self.assertEqual(response.status_code, 202)
-        start.assert_called_once_with(self.source.pk, True)
+        start.assert_called_once_with(self.source.pk, True, None)
         self.assertIn("requested_at", response.json())
+
+    def test_post_passes_the_workflow_resolved_commit_to_the_sync(self):
+        with patch.object(ci_trigger, "start_sync") as start:
+            response = self.post(
+                token(), {"source": "dtc-content", "force": False, "commit": "c" * 40}
+            )
+
+        self.assertEqual(response.status_code, 202)
+        start.assert_called_once_with(self.source.pk, False, "c" * 40)
+
+    def test_post_rejects_a_malformed_commit(self):
+        for commit in ("HEAD", "C" * 40, "c" * 39, 123):
+            with self.subTest(commit=commit), patch.object(ci_trigger, "start_sync") as start:
+                response = self.post(token(), {"source": "dtc-content", "commit": commit})
+                self.assertEqual(response.status_code, 400)
+                start.assert_not_called()
 
     def test_get_reports_the_latest_sync_log(self):
         SyncLog.objects.create(
@@ -175,6 +191,21 @@ class CITriggerTests(TestCase):
 
         sync.assert_called_once_with(self.source, force=False)
         close_all.assert_called_once_with()
+
+    def test_run_sync_pins_the_posted_commit_only_while_the_engine_runs(self):
+        seen = []
+
+        def engine(source, *, force):
+            seen.append(ci_trigger._pinned.commits.get(source.repo_name))
+
+        with (
+            patch.object(ci_trigger, "sync_content_source", side_effect=engine),
+            patch.object(ci_trigger.connections, "close_all"),
+        ):
+            ci_trigger.run_sync(self.source.pk, False, "d" * 40)
+
+        self.assertEqual(seen, ["d" * 40])
+        self.assertNotIn("DataTalksClub/content", getattr(ci_trigger._pinned, "commits", {}))
 
     def _running_log(self, *, age_seconds, lock_age_seconds):
         from django.utils import timezone
@@ -270,9 +301,10 @@ class CITriggerTests(TestCase):
     def test_start_sync_spawns_non_daemon_thread(self):
         ran = threading.Event()
 
-        def fake_run_sync(source_id, force):
+        def fake_run_sync(source_id, force, commit):
             self.assertEqual(source_id, self.source.pk)
             self.assertTrue(force)
+            self.assertIsNone(commit)
             ran.set()
 
         with patch.object(ci_trigger, "run_sync", side_effect=fake_run_sync):
@@ -480,3 +512,108 @@ class WorkflowContractTests(TestCase):
         marker = ci_trigger.INTERRUPTED_ERROR.split(" ", 1)[0]
         self.assertIn(f'startswith("{marker}")', text)
         self.assertIn("request_sync", text)
+        # The workflow resolves HEAD with its own token and posts it, so the
+        # sync spends nothing from production's anonymous GitHub budget.
+        self.assertIn("commit: $commit", text)
+
+
+class FakeResponse:
+    def __init__(self, status_code=200, chunks=(b"archive",)):
+        self.status_code = status_code
+        self.chunks = chunks
+        self.closed = False
+
+    def iter_content(self, chunk_size):
+        yield from self.chunks
+
+    def json(self):
+        return {"sha": "e" * 40}
+
+    def close(self):
+        self.closed = True
+
+
+class FakeSession:
+    def __init__(self, response):
+        self.response = response
+        self.calls = []
+
+    def request(self, method, url, **kwargs):
+        self.calls.append((method, url))
+        return self.response
+
+
+class PinnedCommitGitHubClientTests(TestCase):
+    """A CI-posted commit syncs with no GitHub REST API call at all (intake 64022d5c)."""
+
+    REPO = "DataTalksClub/content"
+
+    def github(self, response):
+        session = FakeSession(response)
+        return ci_trigger.PinnedCommitGitHubClient(session=session), session
+
+    def test_the_engine_looks_up_the_pinned_commit_client(self):
+        from community_base.content_sync import github
+
+        self.assertIs(github.GitHubClient, ci_trigger.PinnedCommitGitHubClient)
+
+    def test_pinned_sync_resolves_and_downloads_without_the_rest_api(self):
+        response = FakeResponse(chunks=(b"abc", b"", b"def"))
+        client, session = self.github(response)
+        with tempfile.TemporaryDirectory() as tmp, ci_trigger.pinned_commit(self.REPO, "f" * 40):
+            commit = client.resolve_commit(self.REPO)
+            destination = Path(tmp) / "source.tar.gz"
+            client.download_archive(self.REPO, commit, destination)
+            data = destination.read_bytes()
+
+        self.assertEqual(commit, "f" * 40)
+        self.assertEqual(data, b"abcdef")
+        self.assertEqual(
+            session.calls,
+            [("GET", f"https://codeload.github.com/{self.REPO}/tar.gz/{'f' * 40}")],
+        )
+        self.assertTrue(response.closed)
+
+    def test_codeload_refusal_names_its_status(self):
+        client, _ = self.github(FakeResponse(status_code=404))
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            ci_trigger.pinned_commit(self.REPO, "f" * 40),
+            self.assertRaisesRegex(Exception, "GitHub archive request failed with status 404"),
+        ):
+            client.download_archive(self.REPO, "f" * 40, Path(tmp) / "a.tar.gz")
+
+    def test_archive_size_limit_still_applies(self):
+        client, _ = self.github(FakeResponse(chunks=(b"x" * 10,)))
+        client.max_archive_bytes = 5
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            ci_trigger.pinned_commit(self.REPO, "f" * 40),
+            self.assertRaisesRegex(Exception, "size limit"),
+        ):
+            client.download_archive(self.REPO, "f" * 40, Path(tmp) / "a.tar.gz")
+
+    def test_without_a_pin_the_engine_client_behaviour_is_unchanged(self):
+        client, session = self.github(FakeResponse())
+
+        self.assertEqual(client.resolve_commit(self.REPO), "e" * 40)
+        self.assertEqual(
+            session.calls, [("GET", f"https://api.github.com/repos/{self.REPO}/commits/HEAD")]
+        )
+
+    def test_a_pin_for_another_repository_or_commit_is_ignored(self):
+        client, session = self.github(FakeResponse())
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            ci_trigger.pinned_commit("DataTalksClub/faq", "f" * 40),
+        ):
+            self.assertEqual(client.resolve_commit(self.REPO), "e" * 40)
+            client.download_archive(self.REPO, "1" * 40, Path(tmp) / "a.tar.gz")
+
+        self.assertEqual(
+            [url for _, url in session.calls],
+            [
+                f"https://api.github.com/repos/{self.REPO}/commits/HEAD",
+                f"https://api.github.com/repos/{self.REPO}/tarball/{'1' * 40}",
+            ],
+        )
