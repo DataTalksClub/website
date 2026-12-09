@@ -22,6 +22,7 @@ from django.http import (
     HttpResponse,
     HttpResponseBadRequest,
     HttpResponseNotAllowed,
+    HttpResponseNotModified,
     HttpResponsePermanentRedirect,
     HttpResponseRedirect,
     JsonResponse,
@@ -29,12 +30,14 @@ from django.http import (
 from django.http.response import HttpResponseBase
 from django.shortcuts import render
 from django.utils import timezone
+from django.utils.http import parse_etags
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_safe
 
 from core.breadcrumbs import Trail, trail
 from core.cache_policy import PUBLIC_SHORT_CACHE_CONTROL, request_query_keys
 from core.home_content import wiki_graph as home_wiki_graph
+from core.middleware import mark_cookie_independent
 from core.runtime_config import get_str_setting
 from core.schema_ids import ALEXEY_PATH, alexey_person_fields
 from core.sensitive_query import has_sensitive_query_key
@@ -89,6 +92,8 @@ from .media_store import (
     MediaStoreError,
     media_store,
     read_media_object,
+    read_media_object_cached,
+    record_checksum,
     record_filename,
     record_key,
 )
@@ -3030,7 +3035,38 @@ def wiki_asset(request: HttpRequest, asset: str) -> FileResponse:
     return FileResponse(path.open("rb"), content_type="image/png")
 
 
-PUBLIC_MEDIA_CACHE_CONTROL = "public, max-age=3600, s-maxage=3600"
+#: An original may be replaced under the same URL (a re-synced file gets a new
+#: checksum but keeps its path), so it is not immutable: browsers and the edge
+#: keep it an hour, then revalidate with ``If-None-Match``, which the view
+#: answers with a ``304`` from the record alone -- no object-store read.  The
+#: stale windows let CloudFront serve the old copy while that runs.
+PUBLIC_MEDIA_CACHE_CONTROL = (
+    "public, max-age=3600, s-maxage=3600, stale-while-revalidate=86400, stale-if-error=86400"
+)
+
+
+def _media_etag(checksum: str, suffix: str = "") -> str:
+    """A strong ETag from the record's stored sha256 (intake ba090043)."""
+
+    return f'"{checksum}{suffix}"'
+
+
+def _etag_matches(request: HttpRequest, etag: str) -> bool:
+    """Whether ``If-None-Match`` names ``etag`` (weak comparison, RFC 9110 13.1.2)."""
+
+    header = request.META.get("HTTP_IF_NONE_MATCH", "")
+    if not header:
+        return False
+    tags = parse_etags(header)
+    return "*" in tags or any(tag.removeprefix("W/") == etag for tag in tags)
+
+
+def _image_response(
+    response: HttpResponseBase, *, etag: str, cache_control: str
+) -> HttpResponseBase:
+    response["ETag"] = etag
+    response["Cache-Control"] = cache_control
+    return mark_cookie_independent(response)
 
 
 @require_safe
@@ -3042,6 +3078,11 @@ def media(request: HttpRequest, media_path: str) -> HttpResponseBase:
     still an ordinary ``404``; a *recorded* object that cannot be retrieved and verified
     fails closed as an uncacheable ``502`` so an edge cache can never memorise an origin
     outage as "not found".
+
+    The ETag is the record's checksum, so a conditional request that still holds
+    those bytes gets a ``304`` without any object-store read, and verified bytes are
+    reused from ``read_media_object_cached`` instead of being fetched and re-hashed
+    on every request.
     """
 
     public_path = f"/images/{media_path}"
@@ -3050,7 +3091,12 @@ def media(request: HttpRequest, media_path: str) -> HttpResponseBase:
         raise Http404
     store = media_store()
     try:
-        payload = read_media_object(store, record)
+        etag = _media_etag(store.expected_checksum(record))
+        if _etag_matches(request, etag):
+            return _image_response(
+                HttpResponseNotModified(), etag=etag, cache_control=PUBLIC_MEDIA_CACHE_CONTROL
+            )
+        payload = read_media_object_cached(store, record)
     except MediaStoreError as error:
         _record_media_failure(request, store=store, record=record, error=error)
         return _media_unavailable()
@@ -3059,8 +3105,7 @@ def media(request: HttpRequest, media_path: str) -> HttpResponseBase:
         content_type=record["content_type"],
         filename=record_filename(record),
     )
-    response["Cache-Control"] = PUBLIC_MEDIA_CACHE_CONTROL
-    return response
+    return _image_response(response, etag=etag, cache_control=PUBLIC_MEDIA_CACHE_CONTROL)
 
 
 @require_safe
@@ -3072,7 +3117,8 @@ def media_variant(
     Unknown widths, non-raster records and widths at or above the original's are
     an ordinary ``404``.  A digest that no longer names the published original
     redirects (uncached) to the current variant; an unreadable original fails
-    closed exactly like the original's own route.
+    closed exactly like the original's own route.  A conditional request whose
+    ``If-None-Match`` names the variant gets a ``304`` before any cache or store read.
     """
 
     public_path = f"/images/{media_path}"
@@ -3086,15 +3132,24 @@ def media_variant(
         redirect["Cache-Control"] = "no-store"
         return redirect
     try:
+        etag = _media_etag(record_checksum(record), f"-w{width}")
+        if _etag_matches(request, etag):
+            return _image_response(
+                HttpResponseNotModified(),
+                etag=etag,
+                cache_control=media_variants.VARIANT_CACHE_CONTROL,
+            )
         payload = media_variants.render_variant(record, width)
     except media_variants.VariantTooWide:
         raise Http404 from None
     except MediaStoreError as error:
         _record_media_failure(request, store=media_store(), record=record, error=error)
         return _media_unavailable()
-    response = HttpResponse(payload, content_type="image/webp")
-    response["Cache-Control"] = media_variants.VARIANT_CACHE_CONTROL
-    return response
+    return _image_response(
+        HttpResponse(payload, content_type="image/webp"),
+        etag=etag,
+        cache_control=media_variants.VARIANT_CACHE_CONTROL,
+    )
 
 
 def _media_unavailable() -> HttpResponse:

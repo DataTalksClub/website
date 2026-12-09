@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+from django.core.cache import caches
 from django.core.management import call_command
 from django.test import TestCase, override_settings
 
@@ -29,6 +30,7 @@ from content.media_store import (
     MediaStore,
     MediaStoreUnavailable,
     MemoryMediaStore,
+    clear_original_cache,
     local_media_root,
     media_records,
     media_store,
@@ -136,8 +138,11 @@ class MediaResponseContractTests(TestCase):
                 )
                 self.assertEqual(
                     response.headers["Cache-Control"],
-                    "public, max-age=3600, s-maxage=3600",
+                    "public, max-age=3600, s-maxage=3600, stale-while-revalidate=86400,"
+                    " stale-if-error=86400",
                 )
+                self.assertEqual(response.headers["ETag"], f'"{store.expected_checksum(record)}"')
+                self.assertNotIn("Vary", response.headers)
                 self.assertEqual(_body(response), payload)
 
     def test_the_spaced_filename_still_resolves_with_verified_bytes(self) -> None:
@@ -254,8 +259,91 @@ class MediaResponseContractTests(TestCase):
         self.assertEqual(self.client.get(orphan_path).status_code, 404)
 
 
+class _CountingStore(MemoryMediaStore):
+    """The offline fixture store, counting object reads."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.fetches = 0
+
+    def fetch(self, record: Any) -> MediaObject:
+        self.fetches += 1
+        return super().fetch(record)
+
+
+class MediaConditionalAndReuseTests(TestCase):
+    """ETag/304 and verified-byte reuse for originals (intake ba090043)."""
+
+    IMAGE_PATH = LARGEST_OBJECT_PATH
+
+    def setUp(self) -> None:
+        super().setUp()
+        clear_original_cache()
+        caches["default"].clear()
+        self.store = _CountingStore()
+        patcher = patch("content.public_views.media_store", return_value=self.store)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.record = catalogue.media_at(self.IMAGE_PATH)
+        assert self.record is not None
+        self.etag = f'"{self.store.expected_checksum(self.record)}"'
+
+    def test_a_matching_if_none_match_gets_304_without_any_store_read(self) -> None:
+        for header in (self.etag, f"W/{self.etag}", f'"other", {self.etag}', "*"):
+            with self.subTest(header=header):
+                response = self.client.get(self.IMAGE_PATH, HTTP_IF_NONE_MATCH=header)
+                self.assertEqual(response.status_code, 304)
+                self.assertEqual(_body(response), b"")
+                self.assertEqual(response.headers["ETag"], self.etag)
+                self.assertIn("s-maxage=3600", response.headers["Cache-Control"])
+                self.assertNotIn("Vary", response.headers)
+        self.assertEqual(self.store.fetches, 0)
+
+    def test_a_stale_if_none_match_gets_the_full_image(self) -> None:
+        response = self.client.get(self.IMAGE_PATH, HTTP_IF_NONE_MATCH='"' + "0" * 64 + '"')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["ETag"], self.etag)
+        self.assertEqual(self.store.fetches, 1)
+
+    def test_repeat_requests_reuse_the_verified_bytes(self) -> None:
+        from content import media_store as store_module
+
+        # read_media_object is the store GET plus the sha256 verification.
+        with patch.object(
+            store_module, "read_media_object", wraps=store_module.read_media_object
+        ) as verified_read:
+            first = self.client.get(self.IMAGE_PATH)
+            second = self.client.get(self.IMAGE_PATH)
+            third = self.client.head(self.IMAGE_PATH)
+        self.assertEqual(_body(second), _body(first))
+        self.assertEqual(third.status_code, 200)
+        self.assertEqual(self.store.fetches, 1)
+        self.assertEqual(verified_read.call_count, 1)
+
+    def test_another_worker_reuses_the_shared_copy(self) -> None:
+        first = self.client.get(self.IMAGE_PATH)
+        clear_original_cache()  # A different process: only the shared tier is warm.
+        second = self.client.get(self.IMAGE_PATH)
+        self.assertEqual(_body(second), _body(first))
+        self.assertEqual(self.store.fetches, 1)
+
+    def test_no_cookie_vary_although_authentication_reads_the_session(self) -> None:
+        # Without the marker SessionMiddleware adds ``Vary: Cookie`` because
+        # the account middleware resolves ``request.user`` on every request.
+        for method in (self.client.get, self.client.head):
+            response = method(self.IMAGE_PATH)
+            self.assertEqual(response.status_code, 200)
+            self.assertNotIn("Vary", response.headers)
+
+
 class MediaFailureContractTests(TestCase):
     """A recorded object that cannot be served fails closed as an uncacheable 502."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        # A verified copy cached by an earlier test would mask the failing store.
+        clear_original_cache()
+        caches["default"].clear()
 
     def _assert_fail_closed(self, response: Any) -> None:
         self.assertEqual(response.status_code, 502)
@@ -469,3 +557,65 @@ class ImageBearingPageTests(TestCase):
             image = self.client.get(SPACED_AUTHOR_PATH)
             self.assertEqual(image.status_code, 502)
             self.assertEqual(image.headers["Cache-Control"], "no-store")
+
+
+class LegacyPartnerLogoTests(TestCase):
+    """The legacy ``/images/partners/*`` logos answer again (intake ba090043).
+
+    They left with the legacy site, but other pages still embed them -- the
+    DataTalksClub GitHub organisation profile among them -- which made them
+    416 of the 607 image 404s a day.  WhiteNoise serves them from
+    ``core/root_static`` before any view, database or object-store read.
+    """
+
+    LOGGED_404_PATHS = (
+        "/images/partners/dphi.png",
+        "/images/partners/confetti.png",
+        "/images/partners/snowplow.png",
+        "/images/partners/kestra.png",
+        "/images/partners/astronomer.png",
+        "/images/partners/wandb-abb.svg",
+        "/images/partners/arize.png",
+        "/images/partners/dlthub.png",
+        "/images/partners/doublecloud.svg",
+        "/images/partners/thesequence.png",
+        "/images/partners/aiia.png",
+        "/images/partners/odsc.png",
+        "/images/partners/mlops-community.jpg",
+        "/images/partners/aicamp.png",
+        "/images/partners/thenewstack.png",
+        "/images/partners/pydata-london.png",
+    )
+
+    def test_every_logged_partner_logo_is_served_as_a_public_image(self) -> None:
+        from django.conf import settings
+
+        # Test settings drop WhiteNoise; production runs the base middleware list.
+        middleware = list(settings.MIDDLEWARE)
+        middleware.insert(
+            middleware.index("django.middleware.security.SecurityMiddleware") + 1,
+            "whitenoise.middleware.WhiteNoiseMiddleware",
+        )
+        with override_settings(MIDDLEWARE=middleware):
+            self._assert_served()
+
+    def _assert_served(self) -> None:
+        for path in self.LOGGED_404_PATHS:
+            with self.subTest(path=path):
+                response = self.client.get(path)
+                self.assertEqual(response.status_code, 200)
+                self.assertTrue(response["Content-Type"].startswith("image/"))
+                self.assertIn("max-age=86400", response["Cache-Control"])
+                self.assertNotIn("private", response["Cache-Control"])
+                self.assertNotIn("Cookie", response.get("Vary", ""))
+                self.assertGreater(len(_body(response)), 0)
+
+    def test_no_published_media_record_is_shadowed_by_the_restored_logos(self) -> None:
+        root = Path(__file__).resolve().parents[2] / "core" / "root_static" / "images"
+        restored = {
+            f"/images/{path.relative_to(root).as_posix()}"
+            for path in root.rglob("*")
+            if path.is_file()
+        }
+        published = {record["public_path"] for record in catalogue.media()}
+        self.assertEqual(restored & published, set())

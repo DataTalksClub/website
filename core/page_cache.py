@@ -23,7 +23,11 @@ deliberate:
   the pages themselves (see below), so the next anonymous request after a
   content sync, an event import, an admin edit or a settings change
   re-renders instead of serving the previous bytes — on every worker and in
-  the worker container alike, because they all reach the same backend;
+  the worker container alike, because they all reach the same backend.  Event
+  and course writes bump only their content family's generation
+  (``FAMILIES``), so pages that never read that family (``VIEW_FAMILIES``,
+  e.g. podcast transcripts) keep serving; every other write bumps the global
+  generation that all pages carry;
 * every entry also carries a TTL, which is only the backstop for a backend
   that missed the generation bump.
 
@@ -110,7 +114,7 @@ _GENERATION_TTL_SECONDS = 2 * RELEASE_STABLE_PAGE_TTL_SECONDS
 
 #: Code-owned key version.  Bump when the stored entry shape changes so older
 #: entries (which carry a different version in their key) stop matching.
-PAGE_CACHE_KEY_VERSION = 3
+PAGE_CACHE_KEY_VERSION = 4
 
 #: Largest body kept.  The biggest public page is a few hundred kilobytes;
 #: anything larger re-renders rather than risking cache-memory pressure.
@@ -194,55 +198,161 @@ def _enabled() -> bool:
     return bool(getattr(settings, "ANONYMOUS_PAGE_CACHE_ENABLED", False))
 
 
-#: Request-memo key for the generation (``core.request_cache``).
+#: Request-memo key for the generation tokens (``core.request_cache``).
 _GENERATION_MEMO_KEY = ("core.page_cache", "generation")
 
 
+#: Content families with their own invalidation generation (intake ba090043).
+#: A committed write to a model of one family orphans only the pages that read
+#: that family (``VIEW_FAMILIES``); every other non-private write still bumps
+#: the global generation, which every page carries.  On 9 Dec 2026 a single
+#: global token meant that, for example, an event edit re-rendered every
+#: podcast transcript, so most transcript and event requests missed.
+EVENTS_FAMILY = "events"
+#: Course families and their cohorts: the only course rows the event pages read
+#: (an event's cohort chip).  Split from the rest of the course data so a
+#: lesson, homework or announcement edit leaves event pages alone.
+COURSE_CATALOGUE_FAMILY = "course-catalogue"
+#: Every other course, curriculum and coursework row.
+COURSES_FAMILY = "courses"
+FAMILIES: tuple[str, ...] = (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY, COURSES_FAMILY)
+
+#: Models (``label_lower``) of a family, checked before the app-level map.
+_FAMILY_BY_MODEL: dict[str, str] = {
+    "courses.course": COURSE_CATALOGUE_FAMILY,
+    "courses.cohort": COURSE_CATALOGUE_FAMILY,
+    "content.eventsource": EVENTS_FAMILY,
+    "content.eventmergedidentity": EVENTS_FAMILY,
+}
+
+#: App labels (``AppConfig.label``) whose remaining models form a family.
+#: Pinned against the app registry by ``core.tests.test_anonymous_page_cache``.
+_FAMILY_BY_APP: dict[str, str] = {
+    "events": EVENTS_FAMILY,
+    "courses": COURSES_FAMILY,
+    "cb_curriculum": COURSES_FAMILY,
+    "cb_coursework": COURSES_FAMILY,
+    "cb_homework_steps": COURSES_FAMILY,
+    "academy": COURSES_FAMILY,
+}
+
+#: Cacheable views that read fewer than all families.  The value lists the
+#: families the view's bytes depend on in addition to the global generation.
+#: A view absent here depends on every family, so an unreviewed view can only
+#: over-invalidate.  ``core.tests.test_anonymous_page_cache`` renders each
+#: listed view cold and fails if it reads a table of a family it does not list.
+VIEW_FAMILIES: dict[str, tuple[str, ...]] = {
+    "content.public_views.podcast_transcript": (),
+    "content.public_views.events": (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY),
+    "content.public_views.events_past": (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY),
+    "content.public_views.event_detail": (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY),
+    "content.public_views.event_detail_without_slug": (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY),
+    "content.public_views.event_series_detail": (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY),
+}
+
+
+def view_families(view_path: str | None) -> tuple[str, ...]:
+    """The families a cacheable view's page depends on (all when unreviewed)."""
+
+    if view_path is None:
+        return FAMILIES
+    return VIEW_FAMILIES.get(view_path, FAMILIES)
+
+
+def _family_key(family: str) -> str:
+    # Sorts after every page key, like the global generation (see above).
+    return f"{_GENERATION_KEY}:{family}"
+
+
+def _seed_tokens(found: dict[str, Any], keys: list[str]) -> dict[str, str] | None:
+    """Fill in tokens missing from ``found`` for ``keys``; ``None`` on failure.
+
+    ``add`` only writes when the key is absent, so concurrent workers seed one
+    token and a loser of that race simply re-renders once its differently
+    stamped entry misses the shared token.
+    """
+
+    backend = _backend()
+    tokens: dict[str, str] = {}
+    for key in keys:
+        existing = found.get(key)
+        if existing:
+            tokens[key] = existing
+            continue
+        seeded = uuid.uuid4().hex
+        added = backend.add(key, seeded, _GENERATION_TTL_SECONDS)
+        stored = backend.get(key)
+        if stored:
+            tokens[key] = stored
+        elif added:
+            tokens[key] = seeded
+        else:
+            return None
+    return tokens
+
+
+def _generation_tokens(families: tuple[str, ...]) -> dict[str, str] | None:
+    """The global token and one per family, keyed by cache key; ``None`` on outage."""
+
+    keys = [_GENERATION_KEY, *(_family_key(family) for family in families)]
+    try:
+        return _seed_tokens(_backend().get_many(keys), keys)
+    except Exception:  # A cache backend outage renders normally.
+        return None
+
+
 def cache_generation() -> str | None:
-    """The shared invalidation generation, read at most once per request.
+    """A token that changes on every invalidating write, of any family.
+
+    Callers outside the page cache (``core.shared_public_cache``,
+    ``core.public_page_refresh``) key public values on it and are not scoped,
+    so it combines the global generation with every family's.  ``None`` means
+    the backend is failing right now; callers treat that as "do not trust
+    stored values".
+    """
+
+    tokens = _request_tokens()
+    if tokens is None:
+        return None
+    return hashlib.sha256("|".join(tokens[key] for key in sorted(tokens)).encode()).hexdigest()[:32]
+
+
+def _all_generation_keys() -> list[str]:
+    return [_GENERATION_KEY, *(_family_key(family) for family in FAMILIES)]
+
+
+def _request_tokens() -> dict[str, str] | None:
+    """Every generation token, read at most once per request.
 
     Every ``shared_public_value`` key embeds the generation, so without the
-    memo each shared value cost two Redis round trips.  A write committed by
-    this request replaces the memoised value (``invalidate_anonymous_page_cache``);
-    a bump by another worker mid-request is seen by the next request, exactly
+    memo each shared value cost its own Redis round trip.  A write committed
+    by this request drops the memo (``invalidate_anonymous_page_cache``); a
+    bump by another worker mid-request is seen by the next request, exactly
     as a page rendered a moment earlier would be.
     """
 
     from core.request_cache import memoized
 
-    return memoized(_GENERATION_MEMO_KEY, _read_generation)
+    return memoized(_GENERATION_MEMO_KEY, lambda: _generation_tokens(FAMILIES))
 
 
-def _remember_generation(generation: str) -> None:
+def _remember_tokens(found: dict[str, Any]) -> None:
+    """Memoise the tokens a page-cache lookup already read, when it read them all."""
+
+    from core.request_cache import current_memo
+
+    memo = current_memo()
+    keys = _all_generation_keys()
+    if memo is not None and all(found.get(key) for key in keys):
+        memo[_GENERATION_MEMO_KEY] = {key: found[key] for key in keys}
+
+
+def _forget_generation() -> None:
     from core.request_cache import current_memo
 
     memo = current_memo()
     if memo is not None:
-        memo[_GENERATION_MEMO_KEY] = generation
-
-
-def _read_generation() -> str | None:
-    """The shared invalidation generation, creating one on first use.
-
-    ``add`` only writes when the key is absent, so concurrent workers seed
-    one token and a loser of that race simply re-renders once its differently
-    stamped entry misses the shared token.  ``None`` means the backend is
-    failing right now; callers treat that as "do not trust stored pages".
-    """
-
-    backend = _backend()
-    try:
-        existing = backend.get(_GENERATION_KEY)
-        if existing:
-            return existing
-        seeded = uuid.uuid4().hex
-        added = backend.add(_GENERATION_KEY, seeded, _GENERATION_TTL_SECONDS)
-        stored = backend.get(_GENERATION_KEY)
-        if stored:
-            return stored
-        return seeded if added else None
-    except Exception:  # A cache backend outage renders normally.
-        return None
+        memo.pop(_GENERATION_MEMO_KEY, None)
 
 
 def reset_page_cache_state() -> None:
@@ -254,23 +364,30 @@ def reset_page_cache_state() -> None:
         pass
 
 
-def invalidate_anonymous_page_cache(*, reason: str = "") -> None:
-    """Orphan every stored anonymous page so the next lookup re-renders.
+def invalidate_anonymous_page_cache(*, reason: str = "", family: str | None = None) -> None:
+    """Orphan stored anonymous pages so the next lookup re-renders.
 
-    Stored pages are keyed by path, so orphaning means replacing the shared
+    Stored pages are keyed by path, so orphaning means replacing a shared
     generation token their entries carry: every worker (and the worker
     container) reads the same token from the same backend, so the very next
-    request anywhere re-renders.  The bump itself is one cache write, so a
-    content sync that writes hundreds of rows churns the cache once per
-    commit instead of serving any of the pre-sync bytes afterwards.
+    request anywhere re-renders.  Without ``family`` the global token changes
+    and every page goes; with one, only pages that read that family
+    (``VIEW_FAMILIES``).  The bump itself is one cache write, so a content
+    sync that writes hundreds of rows churns the cache once per commit
+    instead of serving any of the pre-sync bytes afterwards.
     """
 
+    key = _GENERATION_KEY if family is None else _family_key(family)
     try:
-        generation = uuid.uuid4().hex
-        _backend().set(_GENERATION_KEY, generation, _GENERATION_TTL_SECONDS)
-        _remember_generation(generation)
+        _backend().set(key, uuid.uuid4().hex, _GENERATION_TTL_SECONDS)
+        # The next read in this request sees the new token, not the memo.
+        _forget_generation()
         if reason:
-            logger.info("anonymous_page_cache_invalidated model=%s", reason)
+            logger.info(
+                "anonymous_page_cache_invalidated model=%s family=%s",
+                reason,
+                family or "all",
+            )
     except Exception:  # A cache backend outage must never fail the writer.
         logger.warning("anonymous page cache invalidation failed", exc_info=True)
 
@@ -635,22 +752,34 @@ def _handle_model_write(sender: Any = None, **kwargs: Any) -> None:
     if kind == "count":
         connection.on_commit(mark_public_counts_changed)
         return
-    # One bump per commit, not one per row: every callback registered until a
-    # commit runs them shares one batch, and only the first to run bumps.  On
-    # 9 Dec 2026 each course-repo curriculum import saved ~500 lessons and
-    # assets in one transaction and bumped the generation ~500 times.
+    # One bump per family per commit, not one per row: every callback
+    # registered until a commit runs them shares one batch, and only the first
+    # to run for a family bumps it.  On 9 Dec 2026 each course-repo curriculum
+    # import saved ~500 lessons and assets in one transaction and bumped the
+    # generation ~500 times.
+    family = _write_family(sender)
     batch = getattr(connection, "_page_cache_invalidation_batch", None)
-    if batch is None or batch["done"]:
-        batch = {"done": False}
+    if batch is None or batch["closed"]:
+        batch = {"closed": False, "done": set()}
         connection._page_cache_invalidation_batch = batch
 
     def callback() -> None:
-        if batch["done"]:
+        batch["closed"] = True
+        if family in batch["done"]:
             return
-        batch["done"] = True
-        invalidate_anonymous_page_cache(reason=model_label)
+        batch["done"].add(family)
+        invalidate_anonymous_page_cache(reason=model_label, family=family)
 
     connection.on_commit(callback)
+
+
+def _write_family(sender: Any) -> str | None:
+    """The family a content write belongs to, or ``None`` for the global generation."""
+
+    meta = getattr(sender, "_meta", None)
+    if meta is None:
+        return None
+    return _FAMILY_BY_MODEL.get(meta.label_lower) or _FAMILY_BY_APP.get(meta.app_label)
 
 
 def note_model_write(model: Any) -> None:
@@ -983,20 +1112,28 @@ def _storable_response(response: HttpResponse) -> bool:
     return True
 
 
-def store_response(key: str, response: HttpResponse) -> None:
-    """Store a freshly rendered anonymous page under its lookup key."""
+def store_response(
+    key: str, response: HttpResponse, *, families: tuple[str, ...] = FAMILIES
+) -> None:
+    """Store a freshly rendered anonymous page under its lookup key.
+
+    ``families`` are the content families the page reads (``view_families``);
+    the entry carries their tokens and the global one, and stops matching once
+    any of them is bumped.
+    """
 
     if not _enabled() or not _storable_response(response):
         return
-    generation = cache_generation()
-    if generation is None:
+    tokens = _request_tokens()
+    if tokens is None:
         # A backend that cannot even hold the generation token cannot be
         # relied on to serve a consistent page either; skip storing so the
         # next request tries again from scratch.
         return
     stored_at = time.time()
     entry = {
-        "generation": generation,
+        "generation": tokens[_GENERATION_KEY],
+        "families": {family: tokens[_family_key(family)] for family in families},
         "stored_at": stored_at,
         "status": response.status_code,
         "body": bytes(response.content),
@@ -1029,31 +1166,46 @@ def _mark_last_modified(response: HttpResponse, stored_at: float) -> None:
     setattr(response, STORED_AT_ATTR, stored_at)
 
 
-def cached_response(key: str, *, count_sensitive: bool = True) -> HttpResponse | None:
+def cached_response(
+    key: str,
+    *,
+    count_sensitive: bool = True,
+    families: tuple[str, ...] = FAMILIES,
+) -> HttpResponse | None:
     """Rebuild a stored anonymous page, or ``None`` on a miss or outage.
 
     ``count_sensitive`` is false for a view that renders no registration count
     (see ``COUNT_FREE_VIEWS``): a count write then never re-renders it.
+    ``families`` must be the ones the entry was stored with (``view_families``).
     """
 
+    family_keys = [_family_key(family) for family in families]
+    generation_keys = _all_generation_keys()
     try:
-        # One round trip for the entry, the generation and the count mark.
-        found = _backend().get_many([key, _GENERATION_KEY, _COUNTS_CHANGED_KEY])
+        # One round trip for the entry, every generation and the count mark.
+        found = _backend().get_many([key, _COUNTS_CHANGED_KEY, *generation_keys])
     except Exception:  # A cache backend outage renders normally.
         logger.warning("anonymous page cache lookup failed", exc_info=True)
         return None
-    stored_generation = found.get(_GENERATION_KEY)
-    if stored_generation:
-        # A miss renders next; its shared values reuse this read.
-        _remember_generation(stored_generation)
+    # A miss renders next; its shared values and its store reuse this read.
+    _remember_tokens(found)
     entry = found.get(key)
     if not isinstance(entry, dict):
         return None
-    # An entry written before the latest generation bump (a committed write
-    # anywhere) is stale by construction and must re-render.
-    generation = stored_generation or cache_generation()
-    if entry.get("generation") != generation:
+    # An entry written before the latest bump of the global generation or of
+    # a family it reads (a committed write) is stale by construction.
+    try:
+        tokens = _seed_tokens(found, [_GENERATION_KEY, *family_keys])
+    except Exception:
         return None
+    if tokens is None or entry.get("generation") != tokens[_GENERATION_KEY]:
+        return None
+    stored_families = entry.get("families")
+    if not isinstance(stored_families, dict):
+        return None
+    for family, family_key in zip(families, family_keys, strict=True):
+        if stored_families.get(family) != tokens[family_key]:
+            return None
     if count_sensitive and _counts_are_stale(entry, found.get(_COUNTS_CHANGED_KEY)):
         return None
     try:
@@ -1112,8 +1264,10 @@ class AnonymousPageCacheMiddleware:
         if key is None:
             request.META[PAGE_CACHE_ENVIRON_KEY] = "bypass"
             return self.get_response(request)
+        view_path = _resolved_view_path(request)
+        families = view_families(view_path)
         hit = cached_response(
-            key, count_sensitive=_resolved_view_path(request) not in COUNT_FREE_VIEWS
+            key, count_sensitive=view_path not in COUNT_FREE_VIEWS, families=families
         )
         if hit is not None:
             request.META[PAGE_CACHE_ENVIRON_KEY] = "hit"
@@ -1131,7 +1285,7 @@ class AnonymousPageCacheMiddleware:
             getattr(request, "session", None), "modified", True
         )
         if not request.META.get("CSRF_COOKIE_USED") and not session_written:
-            store_response(key, response)
+            store_response(key, response, families=families)
         return response
 
     def _render_canonical(self, request: HttpRequest) -> HttpResponse:

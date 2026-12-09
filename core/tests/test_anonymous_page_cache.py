@@ -396,7 +396,7 @@ class AnonymousPageCacheTests(TestCase):
                     _handle_model_write(sender=asset)
                 _handle_model_write(sender=run)
             self.assertEqual(invalidate.call_count, 1)
-            invalidate.assert_called_once_with(reason="courses.sharedlesson")
+            invalidate.assert_called_once_with(reason="courses.sharedlesson", family="courses")
             # The run row alone is bookkeeping and never invalidates.
             with self.captureOnCommitCallbacks(execute=True):
                 _handle_model_write(sender=run)
@@ -881,3 +881,163 @@ class SessionCookieVisitorTests(TestCase):
     def _miss_then_hit_anonymous(self, path: str) -> None:
         self.client.get(path)
         self.assertEqual(self.client.get(path).headers.get("X-Page-Cache"), "HIT", path)
+
+
+@override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
+class ContentFamilyInvalidationTests(TestCase):
+    """Event and course writes orphan only the pages that read them (intake ba090043).
+
+    On 9 Dec 2026 every non-private write replaced one global generation, so
+    an event edit or an address confirmation re-rendered every podcast
+    transcript and event page.  A write now bumps only its family's token
+    when it has one, and a page checks the global token plus the tokens of
+    the families it reads.
+    """
+
+    def setUp(self) -> None:
+        super().setUp()
+        _drop_process_caches()
+        reset_page_cache_state()
+        from events.queries import published_event_records
+
+        transcripts = [
+            record
+            for record in catalogue.podcasts()
+            if record.get("has_transcript") or record.get("transcript")
+        ]
+        self.assertTrue(transcripts, "fixture catalogue needs a podcast with a transcript")
+        self.transcript_path = f"{transcripts[0]['public_path']}/transcript"
+        events = published_event_records()
+        self.assertTrue(events, "fixture needs a published event")
+        self.event_path = str(events[0]["public_path"])
+
+    def tearDown(self) -> None:
+        reset_page_cache_state()
+        super().tearDown()
+
+    def _store(self, *paths: str) -> None:
+        for path in paths:
+            self.client.get(path)
+            hit = self.client.get(path)
+            self.assertEqual(hit.headers.get("X-Page-Cache"), "HIT", path)
+
+    def _commit_write(self, label: str) -> None:
+        from django.apps import apps
+
+        from core.page_cache import _handle_model_write
+
+        with self.captureOnCommitCallbacks(execute=True):
+            _handle_model_write(sender=apps.get_model(label))
+
+    def _is_hit(self, path: str) -> bool:
+        return self.client.get(path).headers.get("X-Page-Cache") == "HIT"
+
+    def test_event_write_invalidates_event_pages_but_not_transcripts(self) -> None:
+        self._store(self.transcript_path, self.event_path, "/events")
+        self._commit_write("events.event")
+        self.assertTrue(self._is_hit(self.transcript_path))
+        self.assertFalse(self._is_hit(self.event_path))
+        self.assertFalse(self._is_hit("/events"))
+
+    def test_course_material_write_leaves_transcript_and_event_pages(self) -> None:
+        self._store(self.transcript_path, self.event_path, "/courses")
+        for label in ("courses.homework", "courses.sharedlesson", "cb_curriculum.unit"):
+            self._commit_write(label)
+        self.assertTrue(self._is_hit(self.transcript_path))
+        self.assertTrue(self._is_hit(self.event_path))
+        # The course list reads every family, so it still re-renders.
+        self.assertFalse(self._is_hit("/courses"))
+
+    def test_cohort_write_invalidates_event_pages_that_show_cohort_chips(self) -> None:
+        self._store(self.transcript_path, self.event_path)
+        self._commit_write("courses.cohort")
+        self.assertTrue(self._is_hit(self.transcript_path))
+        self.assertFalse(self._is_hit(self.event_path))
+
+    def test_global_write_still_invalidates_every_page(self) -> None:
+        self._store(self.transcript_path, self.event_path)
+        for label in ("content.synceddocument", "core.operationalsetting"):
+            with self.subTest(model=label):
+                self._commit_write(label)
+                self.assertFalse(self._is_hit(self.transcript_path))
+                self.assertFalse(self._is_hit(self.event_path))
+                self._store(self.transcript_path, self.event_path)
+
+    def test_email_verification_writes_invalidate_nothing(self) -> None:
+        self._store(self.transcript_path, self.event_path, "/courses")
+        generation = cache_generation()
+        self._commit_write("courses.emailverification")
+        self.assertEqual(cache_generation(), generation)
+        self.assertTrue(self._is_hit(self.transcript_path))
+        self.assertTrue(self._is_hit(self.event_path))
+        self.assertTrue(self._is_hit("/courses"))
+
+    def test_combined_generation_moves_on_a_family_write(self) -> None:
+        # core.shared_public_cache keys signed-in public values on it and is
+        # not scoped, so a family bump must still orphan those values.
+        generation = cache_generation()
+        self._commit_write("courses.homework")
+        self.assertNotEqual(cache_generation(), generation)
+
+    def test_family_labels_name_real_apps_and_models(self) -> None:
+        from django.apps import apps
+
+        from core.page_cache import (
+            _FAMILY_BY_APP,
+            _FAMILY_BY_MODEL,
+            CACHEABLE_VIEWS,
+            FAMILIES,
+            VIEW_FAMILIES,
+        )
+
+        app_labels = {config.label for config in apps.get_app_configs()}
+        model_labels = {model._meta.label_lower for model in apps.get_models()}
+        self.assertEqual(set(_FAMILY_BY_APP) - app_labels, set())
+        self.assertEqual(set(_FAMILY_BY_MODEL) - model_labels, set())
+        self.assertEqual(set(VIEW_FAMILIES) - set(CACHEABLE_VIEWS), set())
+        for family in (*_FAMILY_BY_APP.values(), *_FAMILY_BY_MODEL.values()):
+            self.assertIn(family, FAMILIES)
+        for families in VIEW_FAMILIES.values():
+            self.assertEqual(set(families) - set(FAMILIES), set())
+
+    def test_scoped_views_read_no_table_of_a_family_they_do_not_declare(self) -> None:
+        """A cold render's SQL proves the view's declared families are complete.
+
+        Every table a scoped view reads must belong to a model that is
+        private, global, or of a family the view lists in ``VIEW_FAMILIES``;
+        otherwise a write to that table would leave the page stale.
+        """
+
+        import re
+
+        from django.apps import apps
+        from django.core.cache import caches
+
+        from core.page_cache import _write_family, _write_kind, view_families
+        from test_support.cache_clearing import clear_all_read_caches
+
+        family_by_table: dict[str, str] = {}
+        for model in apps.get_models(include_auto_created=True):
+            family = _write_family(model)
+            if family is not None and _write_kind(model) != "private":
+                family_by_table[model._meta.db_table] = family
+        pages = {
+            "content.public_views.podcast_transcript": self.transcript_path,
+            "content.public_views.event_detail": self.event_path,
+            "content.public_views.events": "/events",
+            "content.public_views.events_past": "/events/past",
+        }
+        for view_path, path in pages.items():
+            with self.subTest(view=view_path):
+                _drop_process_caches()
+                clear_all_read_caches()
+                caches["default"].clear()
+                reset_page_cache_state()
+                with CaptureQueriesContext(connection) as captured:
+                    response = self.client.get(path)
+                self.assertEqual(response.status_code, 200, path)
+                tables: set[str] = set()
+                for query in captured.captured_queries:
+                    tables.update(re.findall(r'(?:FROM|JOIN)\s+"([a-z0-9_]+)"', query["sql"]))
+                read_families = {family_by_table[t] for t in tables if t in family_by_table}
+                self.assertLessEqual(read_families, set(view_families(view_path)), tables)
