@@ -964,6 +964,28 @@ class ProviderKeepWarmTests(TestCase):
         pooled = _get_pooled_provider_session()
         self.assertIs(pooled.get_adapter("https://api.github.com/"), _shared_provider_adapter())
 
+    def test_keep_warm_covers_every_host_a_callback_calls(self) -> None:
+        """A provider moving an endpoint to a new host would silently cold-start
+        every callback again; the keep-warm list must follow it."""
+
+        from allauth.socialaccount.providers.github.views import GitHubOAuth2Adapter
+        from allauth.socialaccount.providers.google.views import ACCESS_TOKEN_URL
+
+        from accounts.auth import PROVIDER_KEEPWARM_URLS
+
+        warmed = {urlsplit(url).hostname for url in PROVIDER_KEEPWARM_URLS}
+        github = GitHubOAuth2Adapter(RequestFactory().get("/"))
+        called = {
+            urlsplit(url).hostname
+            for url in (
+                ACCESS_TOKEN_URL,
+                github.access_token_url,
+                github.profile_url,
+                github.emails_url,
+            )
+        }
+        self.assertLessEqual(called, warmed)
+
     def test_off_unless_enabled(self) -> None:
         from accounts.auth import start_provider_keepwarm
 
