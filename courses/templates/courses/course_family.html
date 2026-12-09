@@ -27,11 +27,7 @@
     chapters) are hashed, minified, immutable-cached feature sheets rather
     than an inline <style> (intake 1c968197).
   {% endcomment %}
-  {% if course_downloads %}
-    {% design_system_css "course-registration" "course-family" "course-download" %}
-  {% else %}
-    {% design_system_css "course-registration" "course-family" %}
-  {% endif %}
+  {% design_system_css "course-registration" "course-family" %}
 {% endblock %}
 
 {% block page_styles %}
@@ -181,8 +177,6 @@
           {% include "courses/_registration_panel.html" %}
         </section>
       {% endif %}
-
-      {% include "courses/_family_downloads.html" %}
 
       {% if family_state_driven %}
         {% if family_course_state.past_editions %}

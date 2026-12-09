@@ -5,7 +5,6 @@ from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import render
 from django.urls import reverse
 
-from accounts.services.course_interest import course_page_downloads
 from content.social_images.subjects import course_card_from_course, og_image_url
 from core.robots import mark_cohort_page
 from courses.services.invite_links import (
@@ -167,9 +166,9 @@ def course_family_view(request: HttpRequest, course_slug: str) -> HttpResponse:
                     changes[field] = local
             if changes:
                 context["family_action"] = dataclasses.replace(action, **changes)
-    # The course's printable worksheet(s), each with the optional Weekly signup
-    # (minus any the owner pulled off this page).
-    context["course_downloads"] = course_page_downloads(family.slug, family.title)
+    # No resource/tracker promo on a course page (owner 2026-12-09: "please
+    # remove that from the course pages").  The worksheets keep their
+    # course_slug for the /resources catalogue.
     # The link preview: the course's in-app social card (/courses/<slug>/social).
     context["og_image_url"] = og_image_url("course", family.slug, course_card_from_course(family))
     return render(
