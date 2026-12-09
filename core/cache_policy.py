@@ -71,6 +71,33 @@ SHAREABLE_CACHE_CLASSES = frozenset(
 #: entry: their class carries the redirect query contract (ordinary keys are
 #: preserved by the redirect itself, credential-shaped keys are refused
 #: upstream by the sensitive-query veto).
+#: The project gallery's facet filter parameters; equal to
+#: ``courses.services.project_gallery_facets.FACET_PARAMS`` (a test pins it).
+GALLERY_FACET_PARAMS = (
+    "cloud",
+    "deployment",
+    "domain",
+    "app_type",
+    "practice",
+    "orchestrator",
+    "warehouse",
+    "bi_tool",
+    "ml_task",
+    "ml_framework",
+    "serving",
+    "experiment_tracking",
+    "monitoring",
+    "vector_store",
+    "retrieval",
+    "llm_provider",
+    "llm_evaluation",
+    "ai_tools",
+    "web_stack",
+    "agent_config",
+    "languages",
+    "asset_class",
+    "sma_task",
+)
 QUERY_ALLOWLISTS: dict[str, frozenset[str]] = {
     "content.public_views.collection_hub": frozenset({"page"}),
     # `filter=past` is the events hub's single registered selector; the view
@@ -90,8 +117,11 @@ QUERY_ALLOWLISTS: dict[str, frozenset[str]] = {
     # as-is makes the response private (``site_project_gallery.
     # _keep_unbounded_filters_private``), so an unknown value never becomes a
     # stored page and the key space stays bounded by the catalogue.
+    # Facet filters (project-facets-v1) are bounded by the vocabulary in
+    # ``courses.services.project_facets``; an unknown or out-of-scope value
+    # makes the response private (``site_project_gallery._facet_selection``).
     "courses.views.site_project_gallery.site_project_gallery_view": frozenset(
-        {"page", "course", "cohort", "project", "sort", "repos"}
+        {"page", "course", "cohort", "project", "sort", "repos", *GALLERY_FACET_PARAMS}
     ),
 }
 

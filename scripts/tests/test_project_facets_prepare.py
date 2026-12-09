@@ -10,6 +10,7 @@ from scripts.project_facets_prepare import (
     file_facets,
     file_facts,
     readme_state,
+    split_key,
 )
 
 FILES = {
@@ -98,3 +99,9 @@ def test_batches_group_by_scope_and_brief_header() -> None:
     assert text.startswith("=== o/r | course=de | cohort=2025 | readme_state=thin")
     assert "iac=terraform(google)" in text
     assert text.rstrip().endswith("Hello")
+
+
+def test_split_key_and_pip_options() -> None:
+    assert split_key("o/r/sub/dir") == ("o/r", "sub/dir")
+    assert split_key("o/r") == ("o/r", "")
+    assert dependency_names("requirements.txt", "-r base.txt\n-e .\nflask\n") == ["flask"]

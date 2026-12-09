@@ -189,6 +189,31 @@ class ProjectEnrichmentAdminApiTests(TestCase):
         self.assertEqual(row.source, "manual")
         self.assertEqual(row.public_summary, " ".join(text.split()))
 
+    def test_folder_submission_has_its_own_key_and_never_the_repo_row(self) -> None:
+        folder = self._submission("https://github.com/Learner/Rag-Bot/tree/main/final-project")
+        shown = self.client.get(API, {"submission": folder.pk}, headers=self.headers).json()
+        self.assertEqual(shown["repo"], "Learner/Rag-Bot/final-project")
+        self.assertIsNone(shown["enrichment"])  # not the notes repository's row
+        created = self._post(
+            f"{API}/set",
+            {"submission": folder.pk, "description": "Recipe assistant.", "tags": ["rag"]},
+        )
+        self.assertEqual(created.json()["result"], "created", created.content)
+        row = ProjectRepoEnrichment.objects.get(repo_lower="learner/rag-bot/final-project")
+        self.assertEqual(row.topics, "rag")
+        repo_row = ProjectRepoEnrichment.objects.get(repo_lower="learner/rag-bot")
+        self.assertEqual(repo_row.topics, "rag,qdrant")
+        by_key = self.client.get(
+            API, {"repo": "learner/rag-bot/final-project"}, headers=self.headers
+        ).json()
+        self.assertEqual(by_key["enrichment"]["description"], "Recipe assistant.")
+        self.assertEqual([item["id"] for item in by_key["submissions"]], [folder.pk])
+        imported = self._post(
+            f"{API}/import",
+            {"records": [{"repo": "learner/rag-bot/final-project", "tags": ["rag", "llm"]}]},
+        ).json()
+        self.assertEqual(imported["updated"], 1, imported)
+
     def test_dry_run_writes_nothing(self) -> None:
         response = self._post(
             f"{API}/set",

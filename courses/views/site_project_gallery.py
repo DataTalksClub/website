@@ -22,8 +22,10 @@ from courses.models.project import (
     criteria_for_project,
     project_yaml_criteria,
 )
-from courses.models.project_repo_enrichment import ProjectRepoEnrichment
-from courses.services.project_gallery_links import folder_url, github_location
+from courses.models.project_repo_enrichment import ProjectRepoEnrichment, ProjectRepoFacet
+from courses.services import project_gallery_facets
+from courses.services.project_facets import CHIP_KEYS, scope_for_family
+from courses.services.project_gallery_links import folder_url, github_location, project_key
 from courses.views.project_gallery_groups import site_project_submissions
 from courses.views.project_submission_listing import (
     project_submission_rows,
@@ -40,6 +42,8 @@ GALLERY_SHARED_TTL_SECONDS = 60
 GALLERY_SORTS = frozenset({"cohort", "recent", "votes", "score"})
 #: The gallery's filters, in the order the form and every generated URL use.
 GALLERY_FILTER_KEYS = ("course", "cohort", "project", "sort", "repos")
+#: Facet keys a gallery card reads: its chips and the live-demo link.
+CARD_FACET_KEYS = (*CHIP_KEYS, "deployment", "live_url")
 #: Query keys an older gallery URL used, and the filter each one became.
 LEGACY_FILTER_KEYS = {"year": "cohort", "assignment": "project"}
 
@@ -327,6 +331,51 @@ def _keep_unbounded_filters_private(request, filters) -> None:
         request.private_response_required = True
 
 
+def _facet_selection(request, scope: str) -> dict[str, str]:
+    """The facet filters a gallery request carries, validated for ``scope``.
+
+    One value per facet; an unknown, duplicated or out-of-scope value is
+    ignored and makes the response private (it is never a shared cache key).
+    """
+
+    selected: dict[str, str] = {}
+    for param in project_gallery_facets.FACET_PARAMS:
+        values = request.GET.getlist(param)
+        if not values:
+            continue
+        if len(values) == 1 and project_gallery_facets.valid_value(param, values[0], scope):
+            selected[param] = values[0]
+        else:
+            request.private_response_required = True
+    return selected
+
+
+def _facet_filters(submissions, filters, scope, selected, *, family) -> list[dict]:
+    """The facet selects for the scope's projects (shared across viewers)."""
+
+    def build() -> list[dict]:
+        keys = {
+            key
+            for link in _apply_filters(submissions, filters)
+            .order_by()
+            .values_list("github_link", flat=True)
+            .distinct()
+            if (key := project_key(link))
+        }
+        return [
+            {"param": item.param, "label": item.label, "choices": item.choices}
+            for item in project_gallery_facets.facet_filters(keys, scope)
+        ]
+
+    shown = shared_public_value(
+        "project-gallery-facet-options",
+        build,
+        parts=(family.pk if family is not None else "", scope, _gallery_selectors(filters)),
+        ttl=GALLERY_SHARED_TTL_SECONDS,
+    )
+    return [{**item, "selected": selected.get(item["param"], "")} for item in shown]
+
+
 def _apply_filters(submissions, filters):
     if not filters.is_valid():
         return submissions.none()
@@ -441,6 +490,14 @@ def decorate_gallery_rows(submissions, family=None, cohort=None, project=None):
     if slugs:
         for found_enrichment in ProjectRepoEnrichment.objects.filter(repo_lower__in=slugs):
             slugs[found_enrichment.repo_lower] = found_enrichment
+    # One read for every card's facet chips and live-demo link, whatever the
+    # page holds (a fixed query count per page).
+    facet_rows: dict[int, list[tuple[str, str]]] = {}
+    if slugs:
+        for enrichment_id, key, value in ProjectRepoFacet.objects.filter(
+            enrichment__repo_lower__in=slugs, key__in=CARD_FACET_KEYS
+        ).values_list("enrichment_id", "key", "value"):
+            facet_rows.setdefault(enrichment_id, []).append((key, value))
     for submission in submissions:
         repo_enrichment = slugs.get(submission.repo_slug)
         location = submission.project_location
@@ -448,6 +505,12 @@ def decorate_gallery_rows(submissions, family=None, cohort=None, project=None):
         # The repository row describes a whole-repository submission only.
         enrichment = slugs.get(submission.project_key) if in_folder else repo_enrichment
         submission.repo_enrichment = enrichment
+        rows = facet_rows.get(enrichment.pk, []) if enrichment is not None else []
+        submission.facet_chips = project_gallery_facets.card_chips(rows)
+        live = dict(rows).get("deployment") == "live"
+        submission.live_demo_url = next(
+            (value for key, value in rows if key == "live_url" and live), ""
+        )
         # Availability is per repository (owner/name), whatever folder was submitted.
         submission.repo_unavailable = repo_unavailable(submission, repo_enrichment)
         if submission.repo_unavailable:
@@ -670,13 +733,21 @@ def _render_gallery(
     else:
         # One picked cohort lists its passed and not-passed rows, with their
         # status. Wider discovery is passed-only.
+        scoped = all_public_submissions if cohort_picked else eligible_submissions
+        facet_scope = scope_for_family(selected_course) if selected_course else ""
+        facets = _facet_selection(request, facet_scope)
+        context["gallery_facet_filters"] = _facet_filters(
+            scoped, filters, facet_scope, facets, family=family
+        )
+        context["gallery_facets"] = facets
         submissions_page = _shared_gallery_page(
             request,
-            all_public_submissions if cohort_picked else eligible_submissions,
+            scoped,
             filters,
             request.GET.get("page"),
             family=family,
             cohort=cohort,
+            facets=facets,
         )
         paginator = submissions_page.paginator
         requested_pages = request.GET.getlist("page")
@@ -705,9 +776,12 @@ def _render_gallery(
         picked = set(GALLERY_FILTER_KEYS)
         query = urlencode(
             {
-                key: value
-                for key, value in filters.cleaned_data.items()
-                if key in picked and value and not (key == "sort" and value == "cohort")
+                **{
+                    key: value
+                    for key, value in filters.cleaned_data.items()
+                    if key in picked and value and not (key == "sort" and value == "cohort")
+                },
+                **context.get("gallery_facets", {}),
             }
         )
     scope_path = reverse("all_projects")
@@ -782,7 +856,9 @@ def _gallery_selectors(filters) -> tuple:
     return ("invalid",)
 
 
-def _ordered_gallery_pks(submissions, filters, *, family, cohort, selectors) -> list[int]:
+def _ordered_gallery_pks(
+    submissions, filters, *, family, cohort, selectors, facets: dict[str, str] | None = None
+) -> list[int]:
     """Every gallery row's primary key in display order, shared for one minute per filter set.
 
     Sorting the whole gallery (about 5,400 passed rows site-wide, each with a
@@ -792,20 +868,36 @@ def _ordered_gallery_pks(submissions, filters, *, family, cohort, selectors) -> 
     Read on its own (``prefetch=False``): one path carries many filter sets.
     """
 
+    facets = facets or {}
+
+    def build() -> list[int]:
+        ordered = _apply_filters(submissions, filters)
+        if not facets:
+            return list(ordered.values_list("pk", flat=True))
+        # Facets belong to the project key (a folder's own key, never the
+        # repository around it), which is computed from the submitted link.
+        keys = project_gallery_facets.matching_project_keys(facets)
+        return [
+            pk for pk, link in ordered.values_list("pk", "github_link") if project_key(link) in keys
+        ]
+
     return shared_public_value(
         "project-gallery-pks",
-        lambda: list(_apply_filters(submissions, filters).values_list("pk", flat=True)),
+        build,
         parts=(
             family.pk if family is not None else "",
             cohort.pk if cohort is not None else "",
             selectors,
+            tuple(sorted(facets.items())),
         ),
         ttl=GALLERY_SHARED_TTL_SECONDS,
         prefetch=False,
     )
 
 
-def _shared_gallery_page(request, submissions, filters, raw_page, *, family, cohort) -> Page:
+def _shared_gallery_page(
+    request, submissions, filters, raw_page, *, family, cohort, facets: dict[str, str] | None = None
+) -> Page:
     """One public gallery page (rows decorated, total count) shared across viewers.
 
     Nothing here depends on the viewer: the scope comes from the path, the
@@ -825,7 +917,7 @@ def _shared_gallery_page(request, submissions, filters, raw_page, *, family, coh
 
     def build() -> tuple[int, int, list]:
         pks = _ordered_gallery_pks(
-            submissions, filters, family=family, cohort=cohort, selectors=selectors
+            submissions, filters, family=family, cohort=cohort, selectors=selectors, facets=facets
         )
         page = Paginator(pks, SITE_PROJECT_SUBMISSIONS_PAGE_SIZE).get_page(raw_page)
         page_ids = list(page.object_list)
@@ -844,6 +936,7 @@ def _shared_gallery_page(request, submissions, filters, raw_page, *, family, coh
                 family.pk if family is not None else "",
                 cohort.pk if cohort is not None else "",
                 selectors,
+                tuple(sorted((facets or {}).items())),
                 "" if raw_page is None else str(raw_page),
             ),
             ttl=GALLERY_SHARED_TTL_SECONDS,

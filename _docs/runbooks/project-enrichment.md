@@ -184,6 +184,14 @@ dtc projects facets vocab --course de
   facets/queue?course=&passed=&pending=`. Scopes
   `courses.project_facets.{read,write,import,vocabulary,queue}`.
 - OpenSearch is `other` under `vector_store` (owner decision 2026-12-09).
+- Gallery (`courses/services/project_gallery_facets.py`): single-value GET
+  filters `cloud`, `deployment` (only `live`, "Live demo"), `domain`,
+  `app_type`, `practice` (docker/iac/ci/tests), plus course-specific ones on
+  a family page or with `?course=`. Options show repo counts; a filter whose
+  key covers under 25% of the scope's repositories is hidden; an unknown or
+  out-of-scope value is ignored and makes the page private. Cards show up to
+  four facet chips (cloud, then the course stack), falling back to `topics`,
+  and a "Live demo" link only for `deployment=live` with a `live_url`.
 
 ## 0b. Card titles, summaries and the showcase (2026-12-09)
 

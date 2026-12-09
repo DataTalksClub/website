@@ -296,6 +296,8 @@ module = [
     "courses.services.project_enrichment_admin",
     "courses.services.project_facets",
     "courses.services.project_facets_admin",
+    "courses.services.project_gallery_facets",
+    "courses.tests.test_project_gallery_facets",
     "courses.tests.test_project_facets",
     "scripts.project_facets_prepare",
     "scripts.tests.test_project_facets_prepare",

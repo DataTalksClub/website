@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import re
 from typing import Any
-from urllib.parse import unquote, urlsplit
 
 from django.db import transaction
 from django.db.models import Q
@@ -25,6 +24,7 @@ from django.utils import timezone
 
 from courses.models import ProjectRepoEnrichment, ProjectSubmission
 from courses.models.project_repo_enrichment import MANUAL_SOURCE
+from courses.services.project_gallery_links import github_location
 from courses.services.project_titles import summary_problems
 
 DESCRIPTION_MAX_CHARS = ProjectRepoEnrichment._meta.get_field("card_summary").max_length or 200
@@ -37,6 +37,7 @@ MISSING_MAX_LIMIT = 1000
 _TAG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 _SOURCE = re.compile(r"manual|agent(?:-[a-z0-9]+)*")
 _SLUG_PART = re.compile(r"[A-Za-z0-9_.-]+")
+_FOLDER_PART = re.compile(r"[^\x00-\x1f\x7f]+")
 RECORD_KEYS = frozenset({"submission", "repo", "description", "tags", "source"})
 
 
@@ -53,36 +54,35 @@ class ProjectEnrichmentAdminError(Exception):
 
 
 def repo_slug(raw: str) -> tuple[str, str] | None:
-    """``(owner/name, owner/name lowercased)`` of a GitHub URL or ``owner/name``.
+    """``(project, project key)`` of a GitHub URL or of an ``owner/name[/folder]`` key.
 
-    Only the first two path segments name the repository; a clone URL's
-    ``.git`` and a ``/tree/<branch>`` suffix are dropped.
+    The key is the gallery's project key
+    (:func:`courses.services.project_gallery_links.github_location`):
+    ``owner/name`` for a whole repository, ``owner/name/<folder>`` for a
+    folder inside one (``/tree/<ref>/`` dropped, lowercased).  A folder never
+    resolves to the repository around it.
     """
 
     raw = (raw or "").strip()
     if not raw:
         return None
     if "://" in raw:
-        try:
-            parsed = urlsplit(raw)
-        except ValueError:
+        location = github_location(raw)
+        if location is None:
             return None
-        if parsed.scheme not in {"http", "https"} or parsed.hostname not in {
-            "github.com",
-            "www.github.com",
-        }:
-            return None
-        path = unquote(parsed.path)
-    else:
-        path = raw.removeprefix("github.com/")
-    parts = [part for part in path.strip("/").split("/") if part]
+        return location.project_repo, location.project_key
+    parts = [part for part in raw.removeprefix("github.com/").strip("/").split("/") if part]
     if len(parts) < 2:
         return None
-    owner, name = parts[0], parts[1].removesuffix(".git").removesuffix(".GIT")
-    if not (_SLUG_PART.fullmatch(owner) and _SLUG_PART.fullmatch(name)):
+    parts[1] = parts[1].removesuffix(".git").removesuffix(".GIT")
+    if not all(_SLUG_PART.fullmatch(part) for part in parts[:2]) or not all(
+        _FOLDER_PART.fullmatch(part) for part in parts[2:]
+    ):
         return None
-    slug = f"{owner}/{name}"
-    return slug, slug.lower()
+    key = "/".join(parts)
+    if len(key) > 300:
+        return None
+    return key, key.lower()
 
 
 def _submission(value: Any) -> ProjectSubmission:

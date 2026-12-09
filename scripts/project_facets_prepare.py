@@ -44,6 +44,7 @@ import sys
 import tempfile
 import tomllib
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -165,7 +166,10 @@ def dependency_names(name: str, text: str) -> list[str]:
             names += list((data.get("packages") or {}).keys())
         else:  # requirements.txt, environment.yml
             for line in text.splitlines():
-                line = line.strip().lstrip("- ").strip()
+                line = line.strip()
+                if re.match(r"-[a-z-]|--", line):  # pip options: -r, -e, --index-url
+                    continue
+                line = line.lstrip("- ").strip()
                 if not line or line.startswith(("#", "-", "name:", "channels", "dependencies")):
                     continue
                 names.append(re.split(r"[\s<>=!~;\[@]", line, maxsplit=1)[0])
@@ -354,9 +358,20 @@ def batches(items: list[dict[str, Any]], size: int = BATCH_SIZE) -> list[list[di
 # --------------------------------------------------------------------------
 
 
-def fetch_readme(repo: str, timeout: float = 30) -> str | None:
+def split_key(key: str) -> tuple[str, str]:
+    """``(owner/name, folder)`` of a project key; the folder is ``""`` for a whole repo."""
+
+    parts = key.strip("/").split("/")
+    return "/".join(parts[:2]), "/".join(parts[2:])
+
+
+def fetch_readme(key: str, timeout: float = 30) -> str | None:
+    """The README of a project: the folder's own README for a folder submission."""
+
+    repo, folder = split_key(key)
+    prefix = f"{urllib.parse.quote(folder)}/" if folder else ""
     for name in README_NAMES:
-        url = f"https://raw.githubusercontent.com/{repo}/HEAD/{name}"
+        url = f"https://raw.githubusercontent.com/{repo}/HEAD/{prefix}{name}"
         request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
         try:
             with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310
@@ -381,9 +396,14 @@ def _git(args: list[str], cwd: Path, timeout: float = 180) -> str:
     return result.stdout
 
 
-def tree_facts(repo: str) -> dict[str, Any] | None:
-    """FILE FACTS from a tree-only clone, or ``None`` when it cannot be cloned."""
+def tree_facts(key: str) -> dict[str, Any] | None:
+    """FILE FACTS from a tree-only clone, or ``None`` when it cannot be cloned.
 
+    For a folder project only the folder's files count (paths relative to it),
+    never the rest of the repository around it.
+    """
+
+    repo, folder = split_key(key)
     workdir = Path(tempfile.mkdtemp(prefix="facets-"))
     try:
         target = workdir / "repo"
@@ -401,17 +421,24 @@ def tree_facts(repo: str) -> dict[str, Any] | None:
                 ],
                 workdir,
             )
-            listing = _git(["ls-tree", "-r", "--name-only", "HEAD"], target)
+            args = ["ls-tree", "-r", "--name-only", "HEAD"]
+            if folder:
+                args += ["--", folder]
+            listing = _git(args, target)
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            return None
+        prefix = f"{folder}/" if folder else ""
+        files = [line.removeprefix(prefix) for line in listing.splitlines() if line]
+        if folder and not files:
             return None
 
         def read(path: str) -> str:
             try:
-                return _git(["show", f"HEAD:{path}"], target, timeout=60)[:200_000]
+                return _git(["show", f"HEAD:{prefix}{path}"], target, timeout=60)[:200_000]
             except (subprocess.CalledProcessError, subprocess.TimeoutExpired, UnicodeError):
                 return ""
 
-        return file_facts([line for line in listing.splitlines() if line], read)
+        return file_facts(files, read)
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
 

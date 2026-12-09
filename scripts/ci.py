@@ -121,6 +121,8 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/services/project_enrichment_admin.py",
     "courses/services/project_facets.py",
     "courses/services/project_facets_admin.py",
+    "courses/services/project_gallery_facets.py",
+    "courses/tests/test_project_gallery_facets.py",
     "courses/tests/test_project_facets.py",
     "scripts/project_facets_prepare.py",
     "scripts/tests/test_project_facets_prepare.py",
