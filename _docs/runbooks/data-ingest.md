@@ -213,6 +213,13 @@ A choice question (`multiple_choice`, `checkboxes`) may declare `answer_type: an
 and no `answer`: an ungraded survey choice, as CMP ran MediaGen Homework 1's
 "Which GPU did you run on?".
 
+A question may declare `lesson: <lesson-slug>`: the slug of a lesson in the module
+the homework closes. On a course with `Course.embedded_homework` on, the question then
+also renders on that lesson page (the text stays on the one `Question` row); every
+question renders on the cohort-free `/courses/<course>/<module>/homework` page. An
+anchor naming no lesson of that module rejects the pull (`question_lesson_unknown`);
+archive and legacy-modules homework import anchors as unset.
+
 A `projects:` entry with only `slug` and `module` is a *placement*: the attempt was
 created by the CMP content import, which keeps owning its title, deadlines, peers and
 criteria, and the repository only places it in a shared module (`Project.shared_module`).

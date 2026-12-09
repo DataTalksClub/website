@@ -177,6 +177,7 @@ CACHEABLE_VIEWS = frozenset(
         "courses.views.course.course_view",
         "courses.views.shared_course.shared_lesson_view",
         "courses.views.shared_course.shared_module_view",
+        "courses.views.module_homework.module_homework_view",
         "courses.views.wrapped.wrapped_view",
         "courses.views.registration.registration_providers_fragment_view",
         # Scores live in private learner rows that never bump the generation;
@@ -662,6 +663,7 @@ COUNT_FREE_VIEWS = frozenset(
         "core.views.tour",
         "courses.views.shared_course.shared_lesson_view",
         "courses.views.shared_course.shared_module_view",
+        "courses.views.module_homework.module_homework_view",
         "courses.views.site_project_gallery.family_projects_view",
         "courses.views.site_project_gallery.site_project_gallery_view",
         "courses.views.wrapped.wrapped_view",

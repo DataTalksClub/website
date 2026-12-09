@@ -110,9 +110,15 @@ the fold is always open and its summary is not drawn.
                 {% endif %}
                 {% if rail_co and rail_hw %}
                   <li class="rail-unit rail-homework-step{% if current_homework.pk == rail_hw.pk %} is-current{% endif %}" data-testid="rail-homework">
+                    {% if course_family.embedded_homework %}
+                      {% url 'shared_module_homework' course_family.slug module.slug as rail_homework_url %}
+                    {% else %}
+                      {% url 'cohort_homework' course_family.slug rail_co.identifier rail_hw.slug as rail_cohort_homework_url %}
+                      {% firstof rail_cohort_homework_url|add:context_q as rail_homework_url %}
+                    {% endif %}
                     <a
                       class="rail-unit-link"
-                      href="{% url 'cohort_homework' course_family.slug rail_co.identifier rail_hw.slug %}{{ context_q }}"
+                      href="{{ rail_homework_url }}"
                       {% if current_homework.pk == rail_hw.pk %}aria-current="page"{% endif %}
                     >
                       <span class="read-indicator rail-homework-mark" aria-hidden="true">HW</span>

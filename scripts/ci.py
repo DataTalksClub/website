@@ -89,6 +89,10 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/views/self_paced.py",
     "courses/leaderboard_ranking.py",
     "courses/tests/test_leaderboard_ranks_and_stats_summary.py",
+    # Homework embedded in course content (Course.embedded_homework).
+    "courses/services/module_homework.py",
+    "courses/views/module_homework.py",
+    "courses/tests/test_module_homework.py",
     "courses/registration_jobs.py",
     # Course signups join the cohort kickoff/series events (intake 19573163).
     "studio_courses/views/signup_events.py",

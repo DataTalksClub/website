@@ -194,6 +194,16 @@ class Course(SourceProvenanceModel):
         help_text="The hashtag associated with the course family.",
     )
     visible = models.BooleanField(default=True)
+    embedded_homework = models.BooleanField(
+        default=False,
+        db_default=False,
+        help_text=(
+            "Serve homework questions on the cohort-free module homework page "
+            "(/courses/<course>/<module>/homework) and on anchored lessons, with "
+            "inline autosave, one review-and-submit and practice mode. Off keeps "
+            "the cohort homework pages as the only homework surface."
+        ),
+    )
     source_stable_id = models.CharField(  # noqa: DJ001 -- null identifies DB-managed rows.
         max_length=128,
         null=True,

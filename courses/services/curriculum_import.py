@@ -330,7 +330,11 @@ class CurriculumImportResult:
 
 def _canonical_value(value: object) -> object:
     if is_dataclass(value) and not isinstance(value, type):
-        return {field.name: _canonical_value(getattr(value, field.name)) for field in fields(value)}
+        return {
+            field.name: _canonical_value(getattr(value, field.name))
+            for field in fields(value)
+            if not (field.metadata.get("checksum_omit_none") and getattr(value, field.name) is None)
+        }
     if isinstance(value, Mapping):
         return {
             str(key): _canonical_value(item)
@@ -1114,16 +1118,6 @@ class _CurriculumImporter:
                     "curriculum_source_mismatch",
                     source_path=source.source_path or ".",
                 )
-            homework: Homework | None = None
-            if binding.source is not None:
-                homework_source = homework_by_path.get(binding.source)
-                if homework_source is None:
-                    raise CurriculumImportError(
-                        "homework_source_contract_invalid",
-                        source_path=source.source_path or ".",
-                    )
-                homework = self._upsert_homework(cohort, homework_source)
-                bound_homework_ids.add(homework_source.content_id)
             shared_module = SharedModule.objects.filter(
                 curriculum=shared_curriculum,
                 source_content_id=module_source.content_id,
@@ -1133,6 +1127,18 @@ class _CurriculumImporter:
                     "shared_module_missing",
                     source_path=source.source_path or ".",
                 )
+            homework: Homework | None = None
+            if binding.source is not None:
+                homework_source = homework_by_path.get(binding.source)
+                if homework_source is None:
+                    raise CurriculumImportError(
+                        "homework_source_contract_invalid",
+                        source_path=source.source_path or ".",
+                    )
+                homework = self._upsert_homework(
+                    cohort, homework_source, shared_module=shared_module
+                )
+                bound_homework_ids.add(homework_source.content_id)
             placement = CohortSharedModule.objects.update_or_create(
                 cohort=cohort,
                 shared_module=shared_module,
@@ -1301,7 +1307,13 @@ class _CurriculumImporter:
         maximum = model.objects.filter(**scope).aggregate(maximum=Max("position"))["maximum"] or 0
         queryset.update(position=F("position") + maximum + queryset.count() + 1_000)
 
-    def _upsert_homework(self, cohort: Cohort, source: HomeworkSource) -> Homework:
+    def _upsert_homework(
+        self,
+        cohort: Cohort,
+        source: HomeworkSource,
+        *,
+        shared_module: SharedModule | None = None,
+    ) -> Homework:
         source_id = source.content_id
         homework = Homework.objects.filter(course=cohort, source_content_id=source_id).first()
         slug_match = Homework.objects.filter(course=cohort, slug=source.slug).first()
@@ -1391,12 +1403,39 @@ class _CurriculumImporter:
         # would sit in the statistics as a question nobody saw.
         questions_closed = homework.pk is not None and homework.state == HomeworkState.SCORED.value
         homework.save()
-        self._upsert_questions(homework, source, questions_closed=questions_closed)
+        self._upsert_questions(
+            homework,
+            source,
+            questions_closed=questions_closed,
+            lessons_by_slug=self._anchor_lessons(shared_module),
+        )
         self.counts["homeworks"] += 1
         return homework
 
+    @staticmethod
+    def _anchor_lessons(shared_module: SharedModule | None) -> dict[str, SharedLesson]:
+        """The lessons a question of this homework may anchor to, by slug.
+
+        Only a homework that closes a shared module has lessons to anchor to;
+        an archive or legacy-modules homework imports its anchors as unset.
+        """
+
+        if shared_module is None:
+            return {}
+        return {
+            lesson.slug: lesson
+            for lesson in SharedLesson.objects.filter(
+                module=shared_module, retired_at__isnull=True
+            ).only("pk", "slug", "module_id")
+        }
+
     def _upsert_questions(
-        self, homework: Homework, source: HomeworkSource, *, questions_closed: bool = False
+        self,
+        homework: Homework,
+        source: HomeworkSource,
+        *,
+        questions_closed: bool = False,
+        lessons_by_slug: Mapping[str, SharedLesson] | None = None,
     ) -> None:
         incoming_ids = {question.content_id for question in source.questions}
         stale = Question.objects.filter(
@@ -1409,12 +1448,23 @@ class _CurriculumImporter:
             )
         stale.delete()
 
-        for question_source in source.questions:
+        for index, question_source in enumerate(source.questions):
+            lesson: SharedLesson | None = None
+            if question_source.lesson is not None and lessons_by_slug is not None:
+                if lessons_by_slug:
+                    lesson = lessons_by_slug.get(question_source.lesson)
+                    if lesson is None:
+                        raise CurriculumImportError(
+                            "question_lesson_unknown",
+                            source_path=source.source_path,
+                            pointer=f"/questions/{index}/lesson",
+                        )
             question = self._upsert_question(
                 homework,
                 source.source_path,
                 question_source,
                 questions_closed=questions_closed,
+                lesson=lesson,
             )
             if question is not None:
                 self.counts["questions"] += 1
@@ -1426,6 +1476,7 @@ class _CurriculumImporter:
         source: HomeworkQuestionSource,
         *,
         questions_closed: bool = False,
+        lesson: SharedLesson | None = None,
     ) -> Question | None:
         source_id = source.content_id
         question = Question.objects.filter(homework=homework, source_content_id=source_id).first()
@@ -1501,6 +1552,9 @@ class _CurriculumImporter:
             question.scores_for_correct_answer,
         ) = definition
         question.correct_answer = None
+        # The anchor is placement, not what a learner answered: it may move
+        # even on a question that already has submissions.
+        question.lesson = lesson
         for field, value in self._provenance(source, source_path, source.content_id).items():
             setattr(question, field, value)
         _validate_model(question)

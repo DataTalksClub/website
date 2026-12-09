@@ -252,11 +252,10 @@ def homework_detail_build_context_not_authenticated(
     homework: Homework,
     questions: list[Question],
 ) -> dict:
-    question_answers = question_answers_for_submission(
-        homework,
-        questions,
-        None,
-    )
+    # Correct answers are login-only on every homework page: a signed-out
+    # visitor (and every cached public copy) sees the questions and their
+    # options, never which option is right or the expected free-form answer.
+    question_answers = public_question_answers(questions)
     accepting_submissions = homework.state == HomeworkState.OPEN.value
     context = {
         "course": course,
@@ -274,6 +273,24 @@ def homework_detail_build_context_not_authenticated(
     context["registration_campaign"] = active_campaign_for_cohort(course)
 
     return context
+
+
+def public_question_answers(questions: list[Question]) -> list[tuple[Question, dict]]:
+    """Each question with its options and no answer key, for a signed-out page."""
+
+    question_answers = []
+    for question in questions:
+        if question.has_choice_answers():
+            processed: dict = {
+                "options": [
+                    {"value": option, "is_selected": False, "index": index}
+                    for index, option in enumerate(question.get_possible_answers(), start=1)
+                ]
+            }
+        else:
+            processed = {"text": ""}
+        question_answers.append((question, processed))
+    return question_answers
 
 
 def submission_answer_map(

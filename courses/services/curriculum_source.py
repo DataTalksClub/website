@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any, Literal
 
@@ -205,6 +205,11 @@ class HomeworkQuestionSource:
     options: tuple[HomeworkOptionSource, ...]
     answer_type: Literal["any", "float", "integer", "exact_string", "contains_string"] | None
     answer: AnswerEnvelope | None
+    #: Optional slug of the lesson (in the module this homework closes) the
+    #: question is anchored to; the question then also renders on that lesson.
+    #: Unset anchors stay out of the manifest checksum, so a source pulled
+    #: before anchors existed keeps the checksum its import run recorded.
+    lesson: str | None = field(default=None, metadata={"checksum_omit_none": True})
 
 
 @dataclass(frozen=True, slots=True)

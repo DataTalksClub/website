@@ -157,6 +157,8 @@ BUNDLE_BUDGETS: dict[str, tuple[int, int]] = {
     # variant, the course family's merged "Program and schedule" (+1.5 kB
     # minified, +0.17 kB gzipped).
     "design-system.css": (82_400, 15_700),
+    # Module homework page and anchored lesson questions (embedded homework).
+    "embedded-homework.css": (2150, 690),
     "event-art.css": (4800, 1050),
     # The event series page's rules, moved out of its page <style> (intake 4a32dad2).
     "event-series.css": (1300, 500),

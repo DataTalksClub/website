@@ -7,7 +7,7 @@ from community_base.homework_steps.views import handle_stepper
 from django.http import HttpRequest
 from django.shortcuts import redirect, render
 
-from courses.models.cohort import Cohort
+from courses.models.cohort import Cohort, DeliveryMode
 from courses.models.homework import (
     Homework,
     HomeworkState,
@@ -17,11 +17,13 @@ from courses.models.homework import (
 from courses.registration_wall import registration_wall_blocks_user, require_registration_approval
 from courses.services.cohort_url_policy import legacy_workspace
 from courses.services.self_paced import practice_notice
+from courses.services.module_homework import embedded_homework_enabled, module_homework_path
 from courses.views.homework_context import (
     AuthenticatedHomeworkContext,
     authenticated_homework_context,
     homework_detail_build_context_not_authenticated,
     homework_detail_objects,
+    homework_shared_module_placement,
 )
 from courses.views.homework_post_preview import (
     handle_homework_post,
@@ -140,6 +142,31 @@ def stepper_shows_homework(user, homework) -> bool:
     )
 
 
+def embedded_homework_destination(request, course, homework, homework_step) -> str:
+    """The module homework page an open live cohort's homework page now lives at.
+
+    On a course with embedded homework, the bare page of an *open* homework of
+    a *live* cohort redirects to the cohort-free module homework page, where
+    the questions are answered inline and submitted once.  A closed or scored
+    cohort keeps this classic page (read-only, with the learner's
+    submission), and so do the stepper's child-step routes and every POST.
+    """
+
+    if request.method != "GET" or homework_step is not None:
+        return ""
+    if homework.state != HomeworkState.OPEN.value or course.delivery_mode != DeliveryMode.LIVE:
+        return ""
+    if getattr(course, "finished", False):
+        return ""
+    family = course.course
+    if not embedded_homework_enabled(family):
+        return ""
+    placement = homework_shared_module_placement(homework)
+    if placement is None:
+        return ""
+    return module_homework_path(family, placement.shared_module)
+
+
 def homework_view(
     request: HttpRequest,
     course_slug: str,
@@ -157,6 +184,10 @@ def homework_view(
     questions = detail_objects.questions
     request._resolved_cohort = course  # type: ignore[attr-defined]
     user = request.user
+
+    embedded_destination = embedded_homework_destination(request, course, homework, homework_step)
+    if embedded_destination:
+        return redirect(embedded_destination)
 
     if request.method == "POST":
         require_registration_approval(course, user)

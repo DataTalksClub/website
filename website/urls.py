@@ -17,6 +17,7 @@ from core import views as core_views
 from courses import urls as course_urls
 from courses.views import course_aliases, course_list, site_project_gallery
 from courses.views import registration as registration_views
+from courses.views.module_homework import save_embedded_answer
 from courses.views.shared_course_assets import shared_course_asset
 from studio_courses import urls as studio_course_urls
 
@@ -325,6 +326,12 @@ urlpatterns = [
     # (GitHub Actions OIDC; content_sync/ci_trigger.py).
     path("api/content-sync/ci/", content_sync_ci_trigger.content_sync, name="content-sync-ci"),
     path("api/content-sync/", include("community_base.content_sync.urls")),
+    # Autosave of one embedded homework answer (courses.views.module_homework).
+    path(
+        "api/homework-drafts/<int:homework_id>/questions/<slug:question_key>",
+        save_embedded_answer,
+        name="embedded_homework_answer",
+    ),
     path("api/", include("api.urls")),
     path(
         "cadmin",

@@ -254,6 +254,12 @@ class MissingAnswerKeyStatsTestCase(HomeworkQuestionStatsFixture):
     @patch("core.operator_alerts.notify_operator_alert")
     def test_stats_page_degrades_and_reports_the_missing_key(self, alert):
         self.create_answers(2, "42")
+        # Correct answers are login-only, so the marked key is read signed in.
+        self.client.force_login(
+            get_user_model().objects.create_user(
+                username="stats-reader", email="stats-reader@example.invalid"
+            )
+        )
 
         with self.assertLogs("courses.homework_answer_resolution", "ERROR") as logs:
             response = self.client.get(self.url)

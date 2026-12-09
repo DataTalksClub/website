@@ -333,8 +333,8 @@ class HomeworkStateMatrixTests(HomeworkDetailViewTestBase):
         self.assert_single_notice(
             self.get_homework_response(),
             "info",
-            "Correct answers are shown below.",
-            "Log in to see your own submission, score, and feedback.",
+            "This homework has been scored.",
+            "Log in to see the correct answers and your own submission, score, and feedback.",
             "Log in to view my results",
         )
 

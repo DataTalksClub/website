@@ -50,6 +50,7 @@ PUBLIC_COURSE_COHORT_ROUTE_NAMES = frozenset(
         "cohort_unit_read_state",
         "shared_module",
         "shared_lesson",
+        "shared_module_homework",
         "course",
         "homework_submissions",
         "project",

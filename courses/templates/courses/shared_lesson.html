@@ -1,11 +1,19 @@
 {% extends "core/content_page.html" %}
-{% load breadcrumbs seo %}
+{% load breadcrumbs seo design_system %}
 
 {% block document_title %}{{ lesson_document_title }}{% endblock %}
 
 {% block metadata %}
     {% canonical_link canonical_url %}
     <meta name="description" content="{{ lesson_description }}">
+{% endblock %}
+
+{% block design_system_css %}
+    {% if embedded_rows %}
+      {% design_system_css "embedded-homework" %}
+    {% else %}
+      {% design_system_css %}
+    {% endif %}
 {% endblock %}
 
 {% block page_styles %}
@@ -89,6 +97,10 @@
             <article class="prose prose-reading lesson-content">
               {{ lesson_html|safe }}
             </article>
+
+            {% if embedded_rows %}
+              {% include "courses/_lesson_embedded_questions.html" %}
+            {% endif %}
 
             {% include "courses/_delivery_panel.html" with terminal_homework=terminal_homework %}
 

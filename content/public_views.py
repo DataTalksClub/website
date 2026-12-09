@@ -46,6 +46,7 @@ from core.sponsors import public_events_hub_sponsors
 from course_management.observability import record_event
 from courses.models import (
     Cohort,
+    CohortSharedModule,
     Course,
     ProjectSubmission,
     SharedCurriculum,
@@ -3326,6 +3327,32 @@ def _section_records(section: str) -> tuple[tuple[str, str], ...]:
             (f"/courses/{course}/{module}/{lesson}", curriculum_lastmod.get(course, ""))
             for course, module, lesson in shared_lessons
         )
+        # A course with embedded homework also publishes each module's
+        # cohort-free homework page, dated by its curriculum's last import
+        # (a rollover to the next cohort's homework is such an import).
+        homework_modules = (
+            CohortSharedModule.objects.filter(
+                terminal_homework__isnull=False,
+                cohort__visible=True,
+                shared_module__published=True,
+                shared_module__retired_at__isnull=True,
+                shared_module__curriculum__course__visible=True,
+                shared_module__curriculum__course__embedded_homework=True,
+            )
+            .order_by("shared_module__curriculum__course__slug", "shared_module__position", "id")
+            .values_list(
+                "shared_module__curriculum__course__slug",
+                "shared_module__slug",
+                "shared_module__curriculum__updated_at",
+            )
+        )
+        seen_homework: set[str] = set()
+        for course, module, updated_at in homework_modules:
+            path = f"/courses/{course}/{module}/homework"
+            if path in seen_homework:
+                continue
+            seen_homework.add(path)
+            entries.append((path, updated_at.date().isoformat() if updated_at else ""))
         return tuple(entries)
     if section == "wiki":
         discovery = (

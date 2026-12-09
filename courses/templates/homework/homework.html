@@ -156,11 +156,7 @@
       {% include "core/_callout.html" with tone="info" role="status" message=practice_notice classes="practice-mode" %}
     {% elif homework.is_scored %}
       {% if not is_authenticated %}
-        {% if question_answers %}
-          {% include "core/_callout.html" with tone="info" title="Correct answers are shown below." message="Log in to see your own submission, score, and feedback." button_url=login_url button_label="Log in to view my results" button_variant="primary" %}
-        {% else %}
-          {% include "core/_callout.html" with tone="info" title="This homework has been scored." message="Log in to see your own submission, score, and feedback." button_url=login_url button_label="Log in to view my results" button_variant="primary" %}
-        {% endif %}
+        {% include "core/_callout.html" with tone="info" title="This homework has been scored." message="Log in to see the correct answers and your own submission, score, and feedback." button_url=login_url button_label="Log in to view my results" button_variant="primary" %}
       {% elif submission.pk %}
         {% include "core/_callout.html" with tone="info" title="Your submission has been graded." score_label="Score" score=submission.total_score %}
       {% else %}

@@ -557,6 +557,10 @@ module = [
     "courses.tests.test_course_states",
     "courses.leaderboard_ranking",
     "courses.tests.test_leaderboard_ranks_and_stats_summary",
+    # Homework embedded in course content (Course.embedded_homework).
+    "courses.services.module_homework",
+    "courses.views.module_homework",
+    "courses.tests.test_module_homework",
 ]
 ignore_errors = false
 

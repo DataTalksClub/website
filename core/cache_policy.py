@@ -243,6 +243,7 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "courses.views.site_project_gallery.family_projects_view": PUBLIC_CATALOG_DETAIL,
     "courses.views.shared_course.shared_lesson_view": PUBLIC_CATALOG_DETAIL,
     "courses.views.shared_course.shared_module_view": PUBLIC_CATALOG_DETAIL,
+    "courses.views.module_homework.module_homework_view": PUBLIC_CATALOG_DETAIL,
     "courses.views.wrapped.wrapped_view": PUBLIC_CATALOG_DETAIL,
     # -- Public: code-owned permanent redirects (query follows the redirect
     # contract).
@@ -395,6 +396,7 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "courses.views.referrals.referral_reward_download_view": PRIVATE_DYNAMIC,
     "courses.views.dashboard.dashboard_view": PRIVATE_DYNAMIC,
     "courses.views.homework.homework_view": PRIVATE_DYNAMIC,
+    "courses.views.module_homework.save_embedded_answer": PRIVATE_DYNAMIC,
     "courses.views.homework_solution.homework_solution": PRIVATE_DYNAMIC,
     "courses.views.homework_statistics.homework_statistics": PRIVATE_DYNAMIC,
     "courses.views.homework_submissions.homework_submissions": PRIVATE_DYNAMIC,

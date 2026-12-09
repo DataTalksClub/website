@@ -13,9 +13,11 @@ class HomeworkScoringViewWarningTests(HomeworkScoringViewBase):
         self.assertEqual(response.status_code, 200)
 
         content = response.content.decode("utf-8")
-        self.assertIn("Correct answers are shown below.", content)
+        # Correct answers are login-only: the signed-out page lists the questions.
+        self.assertIn("This homework has been scored.", content)
+        self.assertIn("Log in to see the correct answers", content)
         self.assertIn("Log in to view my results", content)
-        self.assertIn("Correct answers", content)
+        self.assertNotIn("Correct answers", content)
         self.assertNotIn("Review the expected answers", content)
         self.assertIn('type="radio"', content)
         self.assertIn('type="checkbox"', content)

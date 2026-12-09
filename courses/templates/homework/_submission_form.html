@@ -39,11 +39,7 @@
   <div>
     <div class="band-head">
       <div>
-        {% if homework.is_scored and not is_authenticated %}
-          <h2 id="questions-heading" class="submission-section-heading">Correct answers</h2>
-        {% else %}
-          <h2 id="questions-heading" class="submission-section-heading">Questions</h2>
-        {% endif %}
+        <h2 id="questions-heading" class="submission-section-heading">Questions</h2>
       </div>
     </div>
     {% comment %}
@@ -93,7 +89,7 @@
                     {% with id_prefix=type|add:"-" label_prefix=type|add:"-label-" %}
                     {% for option in answer.options %}
                       {% with value=option.index label=option.value index=forloop.counter row_class=option.correctly_selected_class %}
-                        {% if option.is_selected or not is_authenticated and homework.is_scored and option.is_correct %}
+                        {% if option.is_selected %}
                           {% include "forms/_choice_row.html" with checked=True %}
                         {% else %}
                           {% include "forms/_choice_row.html" with checked=False %}

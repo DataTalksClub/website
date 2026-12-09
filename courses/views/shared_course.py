@@ -49,6 +49,7 @@ from courses.services.lesson_page_meta import (
     lesson_description,
     lesson_document_title,
 )
+from courses.services.module_homework import embedded_homework_enabled, module_homework_path
 from courses.services.module_syllabus import module_syllabus
 from courses.services.registration_campaigns import family_registration
 from courses.templatetags.attempt_rail import ATTEMPT_STATUS_PILLS, cohort_attempts_for_request
@@ -365,11 +366,14 @@ def shared_module_view(
     placement = _resolve_rail_placement(course, module, panel)
     rail_cohort = placement.cohort if placement else None
     homework = placement.terminal_homework if placement else None
-    homework_url = (
-        reverse("cohort_homework", args=[course.slug, rail_cohort.identifier, homework.slug])
-        if homework
-        else ""
-    )
+    if homework and embedded_homework_enabled(course):
+        homework_url = module_homework_path(course, module)
+    elif homework:
+        homework_url = reverse(
+            "cohort_homework", args=[course.slug, rail_cohort.identifier, homework.slug]
+        )
+    else:
+        homework_url = ""
     homework_state = (
         learner_homework_state(
             request.user,
@@ -531,8 +535,27 @@ def shared_lesson_view(
             ),
             "canonical_url": canonical_url,
             **panel,
+            **_lesson_homework_context(request, course, module, lesson, rail_homework),
         },
     )
+
+
+def _lesson_homework_context(request, course, module, lesson, rail_homework):
+    """The lesson's anchored questions and its link on to the module homework page.
+
+    Only a course with embedded homework has either; otherwise the lesson
+    page keeps linking out through the rail to the cohort homework page.
+    """
+
+    if not embedded_homework_enabled(course):
+        return {}
+    from courses.views.module_homework import lesson_embedded_questions
+
+    context: dict[str, object] = dict(lesson_embedded_questions(request, course, module, lesson))
+    if rail_homework is not None:
+        context["terminal_homework"] = rail_homework
+        context["homework_url"] = module_homework_path(course, module)
+    return context
 
 
 def dispatch_two_segment_path(request: HttpRequest, course_slug: str, segment: str):
