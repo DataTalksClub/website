@@ -146,6 +146,12 @@ class PageCacheWarmTests(SharedWorldTestCase):
         self.assertTrue(page_cache_warm.still_running("b" * 40))
         self.assertFalse(page_cache_warm.still_running("a" * 40))
 
+    def test_the_default_budget_keeps_a_run_under_two_minutes(self) -> None:
+        self.assertLessEqual(page_cache_warm.DEFAULT_MAX_SECONDS, 110)
+        result = page_cache_warm.warm_release(max_seconds=0.0)
+        self.assertTrue(result.stopped_early)
+        self.assertEqual(result.stored, 0)
+
     def test_a_finished_warm_releases_its_mark_and_logs_cpu_seconds(self) -> None:
         with self.assertLogs("core.page_cache_warm", level="INFO") as logs:
             result = page_cache_warm.warm_release(max_pages=2)

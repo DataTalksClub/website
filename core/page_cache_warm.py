@@ -58,7 +58,10 @@ WARM_CLAIM_TTL_SECONDS = 30 * 60
 #: Hard limits for one run so a large catalogue never turns into an unbounded
 #: background job on the web host.
 DEFAULT_MAX_PAGES = 5000
-DEFAULT_MAX_SECONDS = 15 * 60
+#: A release that changes a template re-keys every page, and re-rendering all
+#: ~2,500 stored paths took 190 s on 9 Dec 2026 (intake 949f18e6).  The warm
+#: stops at this budget; pages it did not reach render on their first visit.
+DEFAULT_MAX_SECONDS = 100
 
 #: Pages rendered between two checks of the global running mark: a newer
 #: release's warm stops an older one within one batch.

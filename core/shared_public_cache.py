@@ -34,10 +34,10 @@ the cached value.
 Round trips (intake 949f18e6): a course, cohort or lesson page reads 9-11
 shared values, and each used to be its own ``GET``.  Every ``GET``/``HEAD``
 page now remembers the keys it read in a small per-page list (the prefetch
-manifest, keyed by the generation and the path), and the first shared read of
-the next request fetches that list and then every key on it with one
-``get_many``: with the generation token read that is three round trips for a
-warm page, however many values it reads.  A key the list does not name yet is
+manifest, keyed by the path and stamped with the generation), and the first
+shared read of the next request fetches that list together with the
+generation tokens and then every key on it with one ``get_many``: two round
+trips for a warm signed-in page, however many values it reads.  A key the list does not name yet is
 read on its own and added to the list.
 
 Every backend failure -- a value that no longer unpickles included -- fails
@@ -161,18 +161,19 @@ def shared_public_key(
     )
 
 
-def _manifest_key(generation: str, path: str) -> str:
+def _manifest_key(path: str) -> str:
     digest = hashlib.sha256(path.encode("utf-8")).hexdigest()[:32]
-    return f"{_MANIFEST_PREFIX}:v{SHARED_PUBLIC_CACHE_VERSION}:{generation}:{digest}"
+    return f"{_MANIFEST_PREFIX}:v{SHARED_PUBLIC_CACHE_VERSION}:{digest}"
 
 
 class _Prefetch:
     """One request's prefetched shared values and its page's manifest."""
 
-    __slots__ = ("consumed", "manifest", "manifest_key", "values")
+    __slots__ = ("consumed", "generation", "manifest", "manifest_key", "values")
 
-    def __init__(self, manifest_key: str | None) -> None:
+    def __init__(self, manifest_key: str | None, generation: str | None) -> None:
         self.manifest_key = manifest_key
+        self.generation = generation
         self.manifest: list[str] = []
         # Each prefetched value is handed out once: callers may mutate their
         # copy, so a second read of the same key in this request reads again.
@@ -180,10 +181,42 @@ class _Prefetch:
         self.consumed: set[str] = set()
 
 
+def token_companion_keys() -> list[str]:
+    """Keys ``core.page_cache`` reads together with the generation tokens: the page's manifest."""
+
+    from core.request_cache import READ_PATH_MEMO_KEY, current_memo
+
+    memo = current_memo()
+    path = memo.get(READ_PATH_MEMO_KEY) if memo is not None else None
+    if not path or not _enabled():
+        return []
+    return [_manifest_key(str(path))]
+
+
+def _read_manifest(backend: Any, manifest_key: str) -> Any:
+    """The page's manifest, read with the generation tokens when they are not read yet.
+
+    A signed-in request skips the page-cache lookup; its first generation read
+    (``core.page_cache._tokens_with_companions``) fetches the manifest too, so
+    the prefetch costs no round trip of its own.
+    """
+
+    from core import page_cache
+    from core.request_cache import current_memo
+
+    page_cache.cache_generation()
+    memo = current_memo()
+    companions = memo.get(page_cache.COMPANION_MEMO_KEY) if memo is not None else None
+    if isinstance(companions, dict) and manifest_key in companions:
+        return companions[manifest_key]
+    return backend.get(manifest_key)
+
+
 def _prefetch(backend: Any) -> _Prefetch | None:
     """This request's prefetch, loading the page's manifest and its values once."""
 
     from core.request_cache import READ_PATH_MEMO_KEY, current_memo
+    from core.request_phases import shared_read
 
     memo = current_memo()
     if memo is None:
@@ -192,19 +225,23 @@ def _prefetch(backend: Any) -> _Prefetch | None:
     if isinstance(state, _Prefetch):
         return state
     path = memo.get(READ_PATH_MEMO_KEY)
-    generation = cache_generation() if path else None
-    state = _Prefetch(_manifest_key(generation, str(path)) if generation else None)
+    manifest_key = _manifest_key(str(path)) if path else None
+    manifest: Any = None
+    if manifest_key is not None:
+        try:
+            manifest = _read_manifest(backend, manifest_key)
+        except Exception:  # An outage or an unreadable value: no prefetch.
+            logger.warning("shared public cache manifest read failed", exc_info=True)
+    generation = cache_generation() if manifest_key else None
+    state = _Prefetch(manifest_key if generation else None, generation)
     memo[_PREFETCH_MEMO_KEY] = state
-    if state.manifest_key is None:
+    keys = manifest.get("keys") if isinstance(manifest, dict) else None
+    if state.manifest_key is None or not keys or manifest.get("generation") != generation:
         return state
-    from core.request_phases import shared_read
-
+    state.manifest = [str(key) for key in list(keys)[:MANIFEST_MAX_KEYS]]
     try:
-        manifest = backend.get(state.manifest_key)
-        if isinstance(manifest, list) and manifest:
-            state.manifest = [str(key) for key in manifest[:MANIFEST_MAX_KEYS]]
-            with shared_read():
-                state.values = backend.get_many(state.manifest)
+        with shared_read():
+            state.values = backend.get_many(state.manifest)
     except Exception:  # An outage or an unreadable value: read one by one.
         logger.warning("shared public cache prefetch failed", exc_info=True)
         state.values = {}
@@ -223,7 +260,11 @@ def _remember_key(backend: Any, state: _Prefetch | None, key: str) -> None:
         return
     state.manifest.append(key)
     try:
-        backend.set(state.manifest_key, list(state.manifest), SHARED_PUBLIC_CACHE_TTL_SECONDS)
+        backend.set(
+            state.manifest_key,
+            {"generation": state.generation, "keys": list(state.manifest)},
+            SHARED_PUBLIC_CACHE_TTL_SECONDS,
+        )
     except Exception:
         logger.warning("shared public cache manifest store failed", exc_info=True)
 

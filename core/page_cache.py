@@ -410,7 +410,39 @@ def _request_tokens() -> dict[str, str] | None:
 
     from core.request_cache import memoized
 
-    return memoized(_GENERATION_MEMO_KEY, lambda: _generation_tokens(FAMILIES))
+    return memoized(_GENERATION_MEMO_KEY, _tokens_with_companions)
+
+
+#: Request-memo key for the companion values read with the tokens.
+COMPANION_MEMO_KEY = ("core.page_cache", "companions")
+
+
+def _tokens_with_companions() -> dict[str, str] | None:
+    """The generation tokens, plus this request's companion keys in the same round trip.
+
+    ``core.shared_public_cache.token_companion_keys`` names the page's shared
+    prefetch manifest (intake 949f18e6), so a signed-in page reads the
+    generation and its manifest with one ``get_many``.
+    """
+
+    keys = _all_generation_keys()
+    try:
+        from core.shared_public_cache import token_companion_keys
+
+        companions = token_companion_keys()
+    except Exception:
+        companions = []
+    try:
+        found = _backend().get_many([*keys, *companions])
+        if companions:
+            from core.request_cache import current_memo
+
+            memo = current_memo()
+            if memo is not None:
+                memo[COMPANION_MEMO_KEY] = {key: found.get(key) for key in companions}
+        return _seed_tokens(found, keys)
+    except Exception:  # A cache backend outage renders normally.
+        return None
 
 
 def _remember_tokens(found: dict[str, Any]) -> None:
