@@ -94,3 +94,7 @@ class SitemapLastmodTests(TestCase):
             _stamp(Event.objects.get(pk=upcoming.pk).updated_at),
         )
         self.assertEqual(entries["/events"], max(v for k, v in dated.items() if k.count("/") == 3))
+        # Series pages: the newest change among their events, never a future date.
+        for path, lastmod in dated.items():
+            if path.startswith("/events/series/"):
+                self.assertLessEqual(lastmod, now, path)

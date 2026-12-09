@@ -3331,13 +3331,26 @@ def _content_lastmods(section: str) -> dict[str, str]:
             if path and updated_at:
                 stamps[path] = updated_at
     elif section == "events":
-        from community_base.events.models import Event
+        from community_base.events.models import Event, EventSeries
 
         by_public_id = dict(Event.objects.values_list("public_id", "updated_at"))
         for record in published_event_records():
             event_updated_at = by_public_id.get(record.get("public_id"))
-            if event_updated_at:
-                stamps[str(record["public_path"])] = event_updated_at
+            if not event_updated_at:
+                continue
+            stamps[str(record["public_path"])] = event_updated_at
+            # A series page lists its events: it changed when one of them did
+            # (or the series row itself), never at its next occurrence's date.
+            series = record.get("series") or {}
+            series_path = str(series.get("path") or "")
+            if series_path:
+                stamps[series_path] = max(
+                    stamps.get(series_path, event_updated_at), event_updated_at
+                )
+        for slug, series_updated_at in EventSeries.objects.values_list("slug", "updated_at"):
+            series_path = f"/events/series/{slug}"
+            if series_path in stamps and series_updated_at > stamps[series_path]:
+                stamps[series_path] = series_updated_at
     return {path: _w3c_datetime(value) for path, value in stamps.items()}
 
 
