@@ -163,7 +163,14 @@
    the right; the application callout shares the same edge. */
 .course-register .registration-panel,
 .course-register .registration-application {
+  margin-inline: auto;
   max-width: 30rem;
+}
+
+/* The card is centred in the column (owner request 2026-12-09), so the
+   section heading and its sentence centre over it. */
+.course-register .band-head {
+  text-align: center;
 }
 .course-register h2 {
   scroll-margin-top: var(--space-6);
