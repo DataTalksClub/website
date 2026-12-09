@@ -517,13 +517,43 @@ class AnonymousPageCacheTests(TestCase):
     def test_a_new_release_never_serves_the_previous_release_pages(self) -> None:
         # A deploy writes nothing to the database, so the generation never
         # bumps; the release identity in the key is what keeps the new code
-        # from serving templates rendered by the old one.
+        # from serving templates rendered by the old one.  Pages with live
+        # registration state (here /events) keep that key.
+        from core.page_cache import RELEASE_STABLE_VIEWS
+
+        self.assertNotIn("content.public_views.events", RELEASE_STABLE_VIEWS)
         with override_settings(SOURCE_SHA="a" * 40):
-            self._miss_then_hit("/sponsors")
+            self._miss_then_hit("/events")
         with override_settings(SOURCE_SHA="b" * 40):
-            fresh = self.client.get("/sponsors")
+            fresh = self.client.get("/events")
         self.assertEqual(fresh.status_code, 200)
         self.assertNotIn("X-Page-Cache", fresh.headers)
+
+    def test_content_only_pages_survive_a_release_with_the_same_render_inputs(self) -> None:
+        # Intake a76a3764: a release that changes no template, tag, setting or
+        # hashed asset keeps serving content-only pages; a render change does not.
+        from unittest import mock
+
+        from core import render_fingerprint
+        from core.page_cache import RELEASE_STABLE_VIEWS
+
+        for view in (
+            "content.public_views.book_detail",
+            "content.public_views.person_detail",
+            "content.public_views.wiki_detail",
+            "core.views.sponsors",
+        ):
+            self.assertIn(view, RELEASE_STABLE_VIEWS)
+        with mock.patch.object(render_fingerprint, "render_fingerprint", return_value="f1"):
+            with override_settings(SOURCE_SHA="a" * 40):
+                self._miss_then_hit("/sponsors")
+            with override_settings(SOURCE_SHA="b" * 40):
+                kept = self.client.get("/sponsors")
+            self.assertEqual(kept.headers.get("X-Page-Cache"), "HIT")
+        with mock.patch.object(render_fingerprint, "render_fingerprint", return_value="f2"):
+            with override_settings(SOURCE_SHA="b" * 40):
+                changed = self.client.get("/sponsors")
+            self.assertNotIn("X-Page-Cache", changed.headers)
 
     def test_control_keys_sort_after_page_keys_for_database_cache_cull(self) -> None:
         from django.test import RequestFactory

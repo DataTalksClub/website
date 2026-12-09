@@ -26,7 +26,16 @@ What is warmed, in order:
    actually asked for within the last page TTL), read from the shared Redis
    backend's keys -- only on a backend that can list its keys;
 2. every published shared lesson page;
-3. every published podcast episode page and its transcript page.
+3. every published podcast episode page and its transcript page;
+4. every other URL of every sitemap family (intake a76a3764): books, people,
+   wiki, docs, FAQ, events, courses, academy -- the whole surface a crawler
+   walks.
+
+Content-only pages are keyed by the render fingerprint, not the release
+(``core.page_cache.RELEASE_STABLE_VIEWS``), so most of them are still stored
+when a release boots.  Their stored copy may come from older Python, so the
+warm re-renders each one whose entry names another release; visitors keep
+being served the stored copy meanwhile.
 
 One release is warmed by one process: replicas booting the same release race
 for a short-lived claim in the shared backend and the losers exit.
@@ -53,7 +62,7 @@ WARM_CLAIM_TTL_SECONDS = 30 * 60
 
 #: Hard limits for one run so a large catalogue never turns into an unbounded
 #: background job on the web host.
-DEFAULT_MAX_PAGES = 3000
+DEFAULT_MAX_PAGES = 5000
 DEFAULT_MAX_SECONDS = 15 * 60
 
 _EMPTY_QUERY_HASH = hashlib.sha256(b"").hexdigest()
@@ -65,6 +74,7 @@ class WarmResult:
     claimed: bool = False
     candidates: int = 0
     stored: int = 0
+    refreshed: int = 0
     already_cached: int = 0
     not_stored: int = 0
     failed: int = 0
@@ -166,6 +176,59 @@ def episode_paths() -> list[str]:
     return paths
 
 
+_SITEMAP_LOC = re.compile(r"<loc>\s*([^<\s]+)\s*</loc>")
+
+
+def sitemap_paths(client: Any = None) -> list[str]:
+    """Every query-free path the public sitemaps list, in sitemap order.
+
+    Read through the same anonymous client the warm renders with, so the list
+    is exactly what a crawler is handed: the index, then each child sitemap.
+    """
+
+    from urllib.parse import urlsplit
+
+    if client is None:
+        from django.test import Client
+
+        client = Client(HTTP_HOST=_canonical_host(), raise_request_exception=False)
+
+    def locations(path: str) -> list[str]:
+        response = client.get(path, secure=True)
+        if response.status_code != 200:
+            return []
+        return _SITEMAP_LOC.findall(response.content.decode("utf-8", "replace"))
+
+    paths: list[str] = []
+    for child in locations("/sitemap.xml"):
+        child_path = urlsplit(child).path
+        if not child_path.endswith(".xml"):
+            continue
+        for location in locations(child_path):
+            parts = urlsplit(location)
+            if parts.path.startswith("/") and not parts.query and _cacheable_path(parts.path):
+                paths.append(parts.path)
+    return paths
+
+
+def _cacheable_path(path: str) -> bool:
+    """Whether the page cache stores this path's view at all (else rendering is wasted)."""
+
+    from django.urls import Resolver404, resolve
+
+    try:
+        match = resolve(path)
+    except Resolver404:
+        return False
+    func = match.func
+    view_class = getattr(func, "view_class", None)
+    if view_class is not None:
+        view_path = f"{view_class.__module__}.{view_class.__name__}"
+    else:
+        view_path = f"{getattr(func, '__module__', '')}.{getattr(func, '__name__', '')}"
+    return view_path in page_cache.CACHEABLE_VIEWS
+
+
 def warm_candidates(current_release: str) -> list[str]:
     ordered: list[str] = []
     seen: set[str] = set()
@@ -173,6 +236,7 @@ def warm_candidates(current_release: str) -> list[str]:
         previous_release_paths,
         lambda _release: lesson_paths(),
         lambda _release: episode_paths(),
+        lambda _release: sitemap_paths(),
     ):
         try:
             found = source(current_release)
@@ -240,7 +304,11 @@ def warm_release(
             result.failed += 1
             continue
         outcome = _outcome(response)
-        if outcome == "hit":
+        if outcome == "hit" and _stored_by_older_release(response, release):
+            outcome = "refreshed" if _rerender(client, path, response) == "stored" else "skipped"
+        if outcome == "refreshed":
+            result.refreshed += 1
+        elif outcome == "hit":
             result.already_cached += 1
         elif outcome == "stored":
             result.stored += 1
@@ -250,11 +318,12 @@ def warm_release(
             time.sleep(pause_seconds)
     result.seconds = round(time.monotonic() - started, 1)
     logger.info(
-        "anonymous_page_cache_warmed release=%s candidates=%d stored=%d already_cached=%d "
-        "not_stored=%d failed=%d seconds=%s stopped_early=%s",
+        "anonymous_page_cache_warmed release=%s candidates=%d stored=%d refreshed=%d "
+        "already_cached=%d not_stored=%d failed=%d seconds=%s stopped_early=%s",
         release[:12],
         result.candidates,
         result.stored,
+        result.refreshed,
         result.already_cached,
         result.not_stored,
         result.failed,
@@ -262,6 +331,32 @@ def warm_release(
         result.stopped_early,
     )
     return result
+
+
+def _stored_by_older_release(response: Any, release: str) -> bool:
+    """Whether a hit was a release-stable page rendered by another release."""
+
+    request = getattr(response, "wsgi_request", None)
+    key = page_cache.lookup_key(request) if request is not None else None
+    if key is None or f":{page_cache.RENDER_SCOPE_PREFIX}" not in key:
+        return False
+    stored = page_cache.stored_release(key)
+    return stored is not None and stored != release
+
+
+def _rerender(client: Any, path: str, response: Any) -> str:
+    """Drop the stored page and render it again with this release's code."""
+
+    request = getattr(response, "wsgi_request", None)
+    key = page_cache.lookup_key(request) if request is not None else None
+    if key is None:
+        return "skipped"
+    try:
+        page_cache._backend().delete(key)
+    except Exception:
+        return "skipped"
+    client.cookies.clear()
+    return _outcome(client.get(path, secure=True))
 
 
 def _outcome(response: Any) -> str:

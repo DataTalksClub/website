@@ -96,6 +96,37 @@ class PageCacheWarmTests(SharedWorldTestCase):
                 self.assertFalse(path.startswith("/events/registration"))
                 self.assertFalse(path.startswith("/accounts"))
 
+    def test_candidates_cover_every_cacheable_sitemap_family(self) -> None:
+        # Intake a76a3764: books, people, wiki ... -- the whole crawler surface.
+        sitemap = page_cache_warm.sitemap_paths()
+        candidates = set(page_cache_warm.warm_candidates(page_cache._release_identity()))
+        self.assertTrue(sitemap)
+        self.assertLessEqual(set(sitemap), candidates)
+        for family in ("/books/", "/people/", "/blog/", "/podcast/"):
+            with self.subTest(family=family):
+                self.assertTrue(any(path.startswith(family) for path in sitemap))
+        for path in sitemap:
+            self.assertTrue(page_cache_warm._cacheable_path(path), path)
+
+    def test_a_new_release_re_renders_content_only_pages_it_kept(self) -> None:
+        # The stored copy survives the deploy (same render fingerprint) and is
+        # served meanwhile, but the warm replaces it with the new code's render.
+        person = next(path for path in page_cache_warm.sitemap_paths() if "/people/" in path)
+        with patch("core.render_fingerprint.render_fingerprint", return_value="f1"):
+            with override_settings(SOURCE_SHA="a" * 40):
+                self.client.get(person)
+                self.assertEqual(self.client.get(person).headers.get("X-Page-Cache"), "HIT")
+            with override_settings(SOURCE_SHA="b" * 40):
+                self.assertEqual(self.client.get(person).headers.get("X-Page-Cache"), "HIT")
+                key = page_cache.lookup_key(self.client.get(person).wsgi_request)
+                assert key is not None
+                self.assertEqual(page_cache.stored_release(key), "a" * 40)
+                result = page_cache_warm.warm_release()
+                self.assertGreater(result.refreshed, 0)
+                self.assertEqual(page_cache.stored_release(key), "b" * 40)
+                again = page_cache_warm.warm_release(claim=False)
+                self.assertEqual(again.refreshed, 0)
+
     def test_signed_in_reader_is_never_served_the_warmed_entry(self) -> None:
         page_cache_warm.warm_release()
         user = get_user_model().objects.create_user(

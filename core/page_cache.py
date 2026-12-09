@@ -97,9 +97,15 @@ logger = logging.getLogger(__name__)
 #: is served mostly from stored pages.
 PAGE_CACHE_TTL_SECONDS = 3600
 
-#: The shared generation entry lives twice as long as a page so a quiet site
-#: never expires its generation while pages are still valid.
-_GENERATION_TTL_SECONDS = 2 * PAGE_CACHE_TTL_SECONDS
+#: Content-only pages (``RELEASE_STABLE_VIEWS``) are kept for a day: they are
+#: the long tail a crawler meets a few times a day, every content write still
+#: orphans them at once through the generation, and a new release re-renders
+#: them in the boot warm-up (intake a76a3764).
+RELEASE_STABLE_PAGE_TTL_SECONDS = 24 * 3600
+
+#: The shared generation entry lives twice as long as the longest page so a
+#: quiet site never expires its generation while pages are still valid.
+_GENERATION_TTL_SECONDS = 2 * RELEASE_STABLE_PAGE_TTL_SECONDS
 
 #: Code-owned key version.  Bump when the stored entry shape changes so older
 #: entries (which carry a different version in their key) stop matching.
@@ -540,6 +546,15 @@ COUNT_FREE_VIEWS = frozenset(
 
 _COUNTS_CHANGED_KEY = f"{_CACHE_KEY_PREFIX}:zzz-counts-changed-at"
 
+#: Views whose pages are made only of synced content and code-owned markup:
+#: the count-free views and person pages.  They are keyed by the render
+#: fingerprint (``core.render_fingerprint``) rather than the release, so a
+#: deploy that changes no template, template tag, setting or hashed asset
+#: keeps serving them; the boot warm-up re-renders every one stored by an
+#: older release (``core.page_cache_warm``).  Pages with live registration
+#: state (home, upcoming events, course pages) keep the release key.
+RELEASE_STABLE_VIEWS = COUNT_FREE_VIEWS | {"content.public_views.person_detail"}
+
 #: A view sets this attribute on its response when this particular page may
 #: stay at the edge for the long quiet window although its view does not (a
 #: past event; ``website.cutover._QUIET_EDGE_VIEWS``).  A stored entry keeps
@@ -745,7 +760,7 @@ def _page_key(view_path: str, path_info: str, raw_query: str) -> str:
     # every stored page without touching each key (see invalidate_anonymous_
     # page_cache).
     return (
-        f"{_CACHE_KEY_PREFIX}:v{PAGE_CACHE_KEY_VERSION}:{_release_identity()}"
+        f"{_CACHE_KEY_PREFIX}:v{PAGE_CACHE_KEY_VERSION}:{_key_scope(view_path)}"
         f":{view_path}:{path_info}:{query_hash}"
     )
 
@@ -764,6 +779,34 @@ def drop_stored_pages(view_path: str, paths: list[str]) -> None:
         _backend().delete_many([_page_key(view_path, path, "") for path in paths])
     except Exception:  # A cache backend outage must never fail the writer.
         logger.warning("anonymous page drop failed view=%s", view_path, exc_info=True)
+
+
+#: Key scope prefix of release-stable pages; a release scope never starts so.
+RENDER_SCOPE_PREFIX = "render-"
+
+
+def _key_scope(view_path: str) -> str:
+    """The release, or for a release-stable view the render fingerprint."""
+
+    if view_path in RELEASE_STABLE_VIEWS:
+        from core.render_fingerprint import render_fingerprint
+
+        fingerprint = render_fingerprint()
+        if fingerprint:
+            return f"{RENDER_SCOPE_PREFIX}{fingerprint}"
+    return _release_identity()
+
+
+def stored_release(key: str) -> str | None:
+    """The release that rendered the entry under ``key`` (``None`` when absent)."""
+
+    try:
+        entry = _backend().get(key)
+    except Exception:
+        return None
+    if not isinstance(entry, dict):
+        return None
+    return str(entry.get("release") or "")
 
 
 #: Views whose page was reviewed for the session keys it reads (intake
@@ -880,9 +923,15 @@ def store_response(key: str, response: HttpResponse) -> None:
         "cache_control": response.get("Cache-Control", ""),
         "vary": response.get("Vary", ""),
         "quiet": bool(getattr(response, QUIET_RESPONSE_ATTR, False)),
+        "release": _release_identity(),
     }
+    ttl = (
+        RELEASE_STABLE_PAGE_TTL_SECONDS
+        if f":{RENDER_SCOPE_PREFIX}" in key
+        else PAGE_CACHE_TTL_SECONDS
+    )
     try:
-        _backend().set(key, entry, PAGE_CACHE_TTL_SECONDS)
+        _backend().set(key, entry, ttl)
     except Exception:  # A cache backend outage must never fail a page.
         logger.warning("anonymous page cache store failed", exc_info=True)
         return

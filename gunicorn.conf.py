@@ -185,6 +185,24 @@ def _start_public_page_refresh() -> None:
     threading.Thread(target=_run, name="public-page-refresh", daemon=True).start()
 
 
+def on_starting(server) -> None:  # noqa: ARG001
+    """Compute the render fingerprint once, for every worker and the warm process.
+
+    Content-only pages in the anonymous page cache are keyed by it
+    (core/render_fingerprint.py, intake a76a3764); hashing the templates and
+    the static manifest here keeps that work off every worker's first request.
+    """
+
+    try:
+        from core.render_fingerprint import ENVIRONMENT_VARIABLE, compute
+
+        os.environ.setdefault(ENVIRONMENT_VARIABLE, compute())
+    except Exception as error:  # Workers fall back to computing it themselves.
+        logging.getLogger("gunicorn.error").warning(
+            "render_fingerprint_failed exception_type=%s", type(error).__name__
+        )
+
+
 def when_ready(server) -> None:
     """Start the dedicated health server off the worker request pool."""
     global _health_server

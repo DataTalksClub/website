@@ -13,7 +13,8 @@ from core.page_cache_warm import DEFAULT_MAX_PAGES, DEFAULT_MAX_SECONDS, warm_re
 class Command(BaseCommand):
     help = (
         "Warm the anonymous page cache for the running release (previous release's "
-        "pages, shared lessons, podcast episodes and transcripts). One run per release."
+        "pages, shared lessons, podcast episodes and transcripts, every sitemap URL). "
+        "One run per release."
     )
     requires_system_checks = []
 
@@ -50,6 +51,7 @@ class Command(BaseCommand):
         )
         self.stdout.write(
             f"claimed={result.claimed} candidates={result.candidates} stored={result.stored} "
+            f"refreshed={result.refreshed} "
             f"already_cached={result.already_cached} not_stored={result.not_stored} "
             f"failed={result.failed} seconds={result.seconds} stopped_early={result.stopped_early}"
         )
