@@ -1671,6 +1671,20 @@ cohort, never a finished one (`courses/views/family_primary_action.py`): registe
 for it, the reader sees that state and the materials; enrolled in a running cohort,
 they continue; otherwise they register. The hero carries no secondary text links.
 
+**One course state.** What the page says about *when* is one decision,
+`courses/course_state.py` (owner-approved 2026-12-09), derived from the cohorts'
+dates: `LIVE_RUNNING` (a live cohort started and a graded item is still open —
+once its last project deadline passes it is over), `UPCOMING_ANNOUNCED`,
+`BETWEEN` (the last cohort is over, none announced) and `SELF_PACED_ONLY` (the
+newest edition is the self-paced one). The hero line, the primary and secondary
+action, the join cards, the registration heading, a cohort page's closing panel,
+the `/courses` card's last fact and the family `<title>` read it; the `<h1>` never
+carries a year, the `<title>` only while a cohort runs or is announced. The page
+context exposes it as `family_course_state` (`has_dates`, `ended_line`,
+`past_editions`) for every chapter that speaks about dates. An application course
+keeps its curated hero. Course pages write dates one way, "Mon 18 Jan 2027"
+(`course_dates` template filters `course_date` and `intcomma`).
+
 The landing shares its hero and sections with the registration page (design review
 2026-12, D3/D6): `courses/_course_hero.html` (h1, lede and drawing, the edition and
 application pills as plain `.chip`, the registered count, the one state line and the

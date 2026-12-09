@@ -180,6 +180,8 @@ def split_current_edition(
 def family_registration_specs(
     cohort: Any,
     registered: int | None,
+    *,
+    group_digits: bool = True,
 ) -> tuple[CourseSpec, ...]:
     """The registration card's dashed fact rows, only from dates and counts that exist."""
 
@@ -193,7 +195,8 @@ def family_registration_specs(
         )
     # An empty count is not a fact worth a row: "0 people" reads as a warning.
     if registered:
-        specs.append(CourseSpec("registered", f"{registered} people"))
+        count = f"{registered:,}" if group_digits else str(registered)
+        specs.append(CourseSpec("registered", f"{count} people"))
     return tuple(specs)
 
 

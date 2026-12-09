@@ -9,9 +9,28 @@
   an approval wall).  Any sign-up action keeps a start-now route beside it.
   An application (kind "application": under review or not accepted) is a
   status sentence like the registered one, never a button or "registered".
+  An action drawn from the family's course state (courses/course_state.py)
+  carries its own one secondary action instead of the generic start-now one.
 {% endcomment %}
 {% with action=family_action %}
-  {% if action.kind == "registered" or action.kind == "application" %}
+  {% if family_state_driven and action.kind == "registered" %}
+    {% comment %}
+      One status, one action: the registered reader sees a single status
+      pill beside the primary way into the course -- "Course materials"
+      while a cohort runs or is announced, "Start module 1" when the
+      registration is the self-paced path.  The cohort page draws the same.
+    {% endcomment %}
+    <span class="status-pill status-pill-mint course-hero-status" role="status">You're registered</span>
+    {% if materials_url %}
+      {% if materials_on_platform and not family_course_state.has_dates %}
+        {% include "core/_button.html" with href=materials_url label="Start module 1" variant="primary" %}
+      {% elif materials_on_platform %}
+        {% include "core/_button.html" with href=materials_url label="Course materials" variant="primary" %}
+      {% else %}
+        {% include "core/_button.html" with href=materials_url label="Course materials" variant="primary" target="_blank" rel="noopener noreferrer" %}
+      {% endif %}
+    {% endif %}
+  {% elif action.kind == "registered" or action.kind == "application" %}
     <p class="family-action-status" role="status">
       <span class="status-pill {{ action.pill_variant }}">{{ action.pill }}</span>
       <span class="family-action-text">{{ action.status }}</span>
@@ -30,7 +49,11 @@
   {% elif action %}
     {% include "core/_button.html" with href=action.href label=action.label variant="primary" target=action.target rel=action.rel %}
   {% endif %}
-  {% if action.asks_to_sign_up %}
+  {% if action.state_driven %}
+    {% if action.secondary_label %}
+      {% include "core/_button.html" with href=action.secondary_href label=action.secondary_label variant="secondary" target=action.secondary_target rel=action.secondary_rel %}
+    {% endif %}
+  {% elif action.asks_to_sign_up %}
     {% if self_paced_cohort %}
       {% url 'cohort' course_family.slug self_paced_cohort.identifier as family_self_paced_url %}
       {% include "core/_button.html" with href=family_self_paced_url label="Start self-paced now" variant="secondary" %}

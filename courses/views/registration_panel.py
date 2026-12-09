@@ -321,24 +321,47 @@ def _panel_state(request, campaign) -> PanelState:
 
 
 def _state_sentence(campaign, signup_count) -> str:
+    from courses.course_state import course_date
+
     parts = []
     cohort = campaign.current_course
     if cohort is not None and cohort.start_date:
-        parts.append(
-            f"Starts {cohort.start_date:%b} {cohort.start_date.day}, {cohort.start_date.year}"
-        )
+        if campaign_requires_approval(campaign):
+            # An application course keeps its curated wording as it is.
+            parts.append(
+                f"Starts {cohort.start_date:%b} {cohort.start_date.day}, {cohort.start_date.year}"
+            )
+        else:
+            parts.append(f"Starts {course_date(cohort.start_date)}")
     if signup_count:
         parts.append(f"{signup_count:,} registered")
     parts.append("free")
     return " · ".join(parts)
 
 
-def registration_panel_context(request, campaign, *, page_path: str) -> dict:
-    """Everything ``courses/_registration_panel.html`` and its states read."""
+def registration_panel_context(
+    request,
+    campaign,
+    *,
+    page_path: str,
+    form_heading: str = "",
+    self_paced_start_url: str = "",
+) -> dict:
+    """Everything ``courses/_registration_panel.html`` and its states read.
+
+    A course page whose family state names the decision (``courses.course_state``)
+    passes its words as ``form_heading`` -- "Join the 2026 cohort", "Start
+    self-paced" -- for the form states; ``self_paced_start_url`` is where a
+    registration with no cohort to go to (the self-paced path) starts: the done
+    state offers "Start module 1" there.
+    """
 
     from courses.services.registration_counts import public_course_registration_count
 
     panel = _panel_state(request, campaign)
+    if form_heading and panel.state in {"new_visitor", "member", "anonymous_form"}:
+        if not campaign_requires_approval(campaign):
+            panel.heading = form_heading
     form = panel.form
     user = request.user
     public_count = public_course_registration_count(campaign)
@@ -383,6 +406,9 @@ def registration_panel_context(request, campaign, *, page_path: str) -> dict:
         "registration_start_course_url": _start_course_url(campaign),
         # A "next cohort" registration that started self-paced: "Start module 1".
         "registration_self_paced_start_url": _self_paced_start_url(registration),
+        "registration_self_paced_url": self_paced_start_url
+        if not campaign.current_course_id
+        else "",
         "registration_start_date": (
             campaign.current_course.start_date if campaign.current_course_id else None
         ),

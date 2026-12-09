@@ -97,14 +97,37 @@ def course_family_view(request: HttpRequest, course_slug: str) -> HttpResponse:
         # post to the campaign URL, which redirects back here.
         from courses.views.registration_panel import registration_panel_context
 
-        context.update(registration_panel_context(request, campaign, page_path=request.path))
+        # The family's state names the section's decision ("Join the 2026
+        # cohort", "Start self-paced"); an application course keeps its own.
+        course_state = (
+            context.get("family_course_state") if context.get("family_state_driven") else None
+        )
+        context.update(
+            registration_panel_context(
+                request,
+                campaign,
+                page_path=request.path,
+                form_heading=course_state.primary_label if course_state is not None else "",
+                self_paced_start_url=(
+                    context.get("materials_url", "")
+                    if course_state is not None and context.get("materials_on_platform")
+                    else ""
+                ),
+            )
+        )
         context["registration_section"] = True
         context["family_registration_href"] = "#register"
-        # The primary action's own register link jumps to the section too.
+        # The primary action's own register links jump to the section too.
         campaign_url = reverse("registration_campaign", args=[campaign.slug])
         action = context.get("family_action")
-        if action is not None and getattr(action, "href", "") == campaign_url:
-            context["family_action"] = dataclasses.replace(action, href="#register")
+        if action is not None:
+            changes = {}
+            if getattr(action, "href", "") == campaign_url:
+                changes["href"] = "#register"
+            if getattr(action, "secondary_href", "") == campaign_url:
+                changes["secondary_href"] = "#register"
+            if changes:
+                context["family_action"] = dataclasses.replace(action, **changes)
     # The course's printable worksheet(s), each with the optional Weekly signup
     # (minus any the owner pulled off this page).
     context["course_downloads"] = course_page_downloads(family.slug, family.title)

@@ -1,3 +1,4 @@
+import dataclasses
 import logging
 import re
 from dataclasses import dataclass
@@ -18,6 +19,16 @@ from core.page_cache import COUNT_FRESHNESS_SECONDS
 from core.runtime_config import get_str_setting
 from core.shared_public_cache import shared_public_value
 from core.ttl_cache import SharedTTLCache
+from courses.course_state import (
+    FamilyCourseState,
+    cohort_last_deadlines,
+    family_course_state,
+    family_heading,
+    family_seo_title,
+    cohort_facts_line,
+    hero_meta_line,
+    live_cohort_is_running,
+)
 from courses.course_page_content import (
     CourseHero,
     course_modules,
@@ -48,7 +59,7 @@ from courses.models.shared_curriculum import CohortSharedModule, SharedModule
 from courses.models.testimonial import TestimonialPlacement
 from courses.registration_wall import application_status, registration_wall_context
 from courses.services.cohort_url_policy import cohort_path_only
-from courses.services.curriculum_flow import build_curriculum_flow
+from courses.services.curriculum_flow import ModuleFlowItem, build_curriculum_flow
 from courses.services.invite_links import invite_link_for_family
 from courses.services.registration_campaigns import (
     FamilyRegistration,
@@ -70,6 +81,8 @@ from courses.views.course_projects import (
     projects_by_cohort_for_viewer,
 )
 from courses.views.family_primary_action import (
+    APPLICATION,
+    REGISTERED,
     cohort_is_running,
     cohort_words,
     family_primary_action,
@@ -390,6 +403,35 @@ def course_page_context(data: CoursePageData) -> dict:
         data.registration_campaign,
     )
     wall_context = registration_wall_context(data.course, data.user)
+    course_editions = shared_public_value(
+        "cohort-visible-editions",
+        lambda: visible_course_editions(data.course),
+        parts=(data.course.course_id,),
+    )
+    # The family's state today and this cohort's place in it
+    # (courses/course_state.py): a running cohort is joined, never "closed".
+    today = timezone.localdate(timezone.now())
+    state_cohorts = list(course_editions)
+    if all(edition.pk != data.course.pk for edition in state_cohorts):
+        state_cohorts.append(data.course)
+    last_deadlines = shared_public_value(
+        "family-last-deadlines",
+        lambda: cohort_last_deadlines([cohort.pk for cohort in state_cohorts]),
+        parts=(data.course.course_id,),
+        bucket=today.isoformat(),
+    )
+    course_state = family_course_state(state_cohorts, today, last_deadlines=last_deadlines)
+    cohort_running = live_cohort_is_running(data.course, today, last_deadlines.get(data.course.pk))
+    is_self_paced_cohort = data.course.delivery_mode == DeliveryMode.SELF_PACED.value
+    if is_self_paced_cohort and not curriculum_flow:
+        # A self-paced edition places no modules of its own: its curriculum is
+        # the family's shared modules, listed here as the family page lists them.
+        curriculum_flow = shared_public_value(
+            "self-paced-shared-flow",
+            lambda: _shared_modules_flow(data.course.course),
+            parts=(data.course.course_id,),
+        )
+        is_module_curriculum = is_module_curriculum or bool(curriculum_flow)
     context = {
         "course": data.course,
         "course_family": data.course.course,
@@ -412,7 +454,15 @@ def course_page_context(data: CoursePageData) -> dict:
             materials_url=materials_url,
             materials_on_platform=materials_on_platform,
             current_homework_url=current_homework_url(data.course, data.homeworks),
+            cohort_running=cohort_running,
+            cohort_year=str(data.course.identifier)
+            if str(data.course.identifier).isdigit()
+            else str(data.course.year),
+            next_edition_label=course_state.primary_label,
         ),
+        "course_state": course_state,
+        "cohort_running": cohort_running,
+        "is_self_paced_cohort": is_self_paced_cohort,
         "signup_count": signup_count,
         "has_completed_projects": has_completed_course_projects,
         "is_authenticated": data.user.is_authenticated,
@@ -425,11 +475,6 @@ def course_page_context(data: CoursePageData) -> dict:
 
     context["unconfirmed_registrations"] = user_unconfirmed_registrations(
         data.user, course=data.course
-    )
-    course_editions = shared_public_value(
-        "cohort-visible-editions",
-        lambda: visible_course_editions(data.course),
-        parts=(data.course.course_id,),
     )
     context["course_editions"] = course_editions
     context["other_course_editions"] = [
@@ -466,6 +511,26 @@ def course_page_context(data: CoursePageData) -> dict:
         else None
     )
     return context
+
+
+def _shared_modules_flow(family: Course) -> tuple[ModuleFlowItem, ...]:
+    """The family's published shared modules as a cohort page's module rows."""
+
+    modules = SharedModule.objects.filter(
+        curriculum__course=family,
+        published=True,
+        retired_at__isnull=True,
+    ).order_by("position", "id")
+    return tuple(
+        ModuleFlowItem(
+            position=index,
+            module=module,
+            units=(),
+            homework=None,
+            url=reverse("shared_module", args=[family.slug, module.slug]),
+        )
+        for index, module in enumerate(modules, start=1)
+    )
 
 
 def course_page_data(
@@ -1084,6 +1149,9 @@ class _FamilyViewerInputs:
     registration_cohort: Cohort | None
     offered_cohort: Cohort | None
     cohorts: list[Cohort]
+    #: The family's state when it draws the state-driven hero and actions;
+    #: ``None`` for an application course, which keeps its curated hero.
+    course_state: FamilyCourseState | None = None
 
 
 def course_family_page_context(family: Course, user, *, path: str = "") -> dict:
@@ -1106,6 +1174,19 @@ def course_family_page_context(family: Course, user, *, path: str = "") -> dict:
     )
     context = {key: value for key, value in public.items() if key != _VIEWER_INPUTS}
     context.update(_family_viewer_context(family, context, public[_VIEWER_INPUTS], user, today))
+    action = context.get("family_action")
+    if (
+        context.get("family_state_driven")
+        and action is not None
+        and action.kind in (REGISTERED, APPLICATION)
+    ):
+        # A reader with a status sees it in place of the state's sentence; the
+        # meta line then leads with the date the sentence carried.
+        context["family_hero"] = dataclasses.replace(
+            context["family_hero"],
+            state_title="",
+            state_line=context["family_dated_state_line"],
+        )
     return context
 
 
@@ -1212,6 +1293,7 @@ def _family_viewer_context(
         self_paced_cohort=public["self_paced_cohort"],
         materials_url=public["materials_url"],
         materials_on_platform=public["materials_on_platform"],
+        course_state=inputs.course_state,
     )
     return {"is_authenticated": is_authenticated, "family_action": family_action, **wall}
 
@@ -1427,19 +1509,61 @@ def _family_public_context(family: Course, today, page_path: str) -> dict:
         and cohort_is_running(front_cohort, today)
         else None
     )
-    state_line = course_state_line(
-        next_cohort=hero_next_cohort,
-        running_cohort=running_front_cohort,
-        duration_weeks=family.catalog_duration_weeks,
-        hours_per_week=family.catalog_hours_per_week,
-    )
     campaign = registration.campaign
     approval = bool(
         (campaign is not None and campaign.requires_approval)
         or (registration_cohort is not None and registration_cohort.requires_registration_approval)
     )
+    # The family's one state today (courses/course_state.py): running,
+    # announced, between cohorts or self-paced only.  The hero, its actions,
+    # the join cards, the registration heading, the title and the h1 read it.
+    # An application course keeps its curated hero, actions and title (owner,
+    # 2026-12-09: Production AI Agents for Generative Media stays as it is).
+    course_state = family_course_state(
+        visible_cohorts,
+        today,
+        last_deadlines=cohort_last_deadlines(
+            [cohort.pk for cohort in visible_cohorts]
+            + ([campaign.current_course_id] if campaign and campaign.current_course_id else [])
+        ),
+        # A campaign may promote an edition before it is published: it can
+        # announce the next cohort, never name it.
+        extra_cohort=registration_cohort
+        or (campaign.current_course if campaign is not None else None),
+    )
+    state_driven = not approval
+    if state_driven:
+        # The hero line carries the date; the quiet line under the actions
+        # keeps the length, the weekly time and the price.
+        state_cohort = course_state.cohort
+        meta = {
+            # The running or announced cohort's own span is its length; the
+            # catalogue's curated length otherwise.
+            "duration_weeks": (
+                max(1, round((state_cohort.end_date - state_cohort.start_date).days / 7))
+                if state_cohort is not None and state_cohort.start_date and state_cohort.end_date
+                else family.catalog_duration_weeks
+            ),
+            "hours_per_week": family.catalog_hours_per_week,
+            "registered": registered if campaign is not None else None,
+        }
+        # The state's sentence carries the date; a reader shown a status
+        # instead (registered) gets it in the meta line.
+        state_line = hero_meta_line(course_state, **meta)
+        dated_state_line = hero_meta_line(course_state, dated=True, **meta)
+    else:
+        dated_state_line = ""
+        state_line = course_state_line(
+            next_cohort=hero_next_cohort,
+            running_cohort=running_front_cohort,
+            duration_weeks=family.catalog_duration_weeks,
+            hours_per_week=family.catalog_hours_per_week,
+        )
     pills: list[str] = []
-    if campaign is not None:
+    # A state-driven hero has no edition pill and no count line: the action
+    # names the cohort and the one meta line carries the count (owner,
+    # 2026-12-09: "2027 cohort" said once, one meta line, one status).
+    if not state_driven and campaign is not None:
         pills.append(
             f"{offered_cohort.identifier} cohort"
             if offered_cohort is not None
@@ -1448,7 +1572,7 @@ def _family_public_context(family: Course, today, page_path: str) -> dict:
         if approval:
             pills.append("application · limited seats")
     count_line = ""
-    if campaign is not None and registered:
+    if campaign is not None and registered and not state_driven:
         count_line = f"{registered:,} already registered" + (
             f" for the {offered_cohort.identifier} cohort" if offered_cohort is not None else ""
         )
@@ -1489,24 +1613,38 @@ def _family_public_context(family: Course, today, page_path: str) -> dict:
             for project in schedule_projects
         ]
     family_tools = tuple(tool.strip() for tool in (family.catalog_tools or ()) if str(tool).strip())
-    family_seo_title = (
-        family.seo_title.strip()
-        or f"{family.title}: cohorts, syllabus and registration — DataTalks.Club"
-    )
-    family_heading = family.seo_heading.strip() or family.title
+    default_seo_title = f"{family.title}: cohorts, syllabus and registration — DataTalks.Club"
+    if state_driven:
+        seo_title = family_seo_title(family.seo_title, default_seo_title, course_state)
+        heading = family_heading(family.seo_heading, family.title)
+    else:
+        seo_title = family.seo_title.strip() or default_seo_title
+        heading = family.seo_heading.strip() or family.title
     context = {
         "course_family": family,
-        "family_seo_title": family_seo_title,
+        "family_seo_title": seo_title,
         "family_state_line": state_line,
+        # The family's state today, for every chapter that speaks about when
+        # the course runs (the program-and-schedule timeline reads
+        # ``has_dates`` / ``ended_line`` from it).
+        "family_course_state": course_state,
+        "family_state_driven": state_driven,
+        "family_dated_state_line": dated_state_line,
+        "family_cohort_facts": (
+            cohort_facts_line(course_state, registered=registered if campaign else None)
+            if state_driven
+            else ""
+        ),
         # One hero for this page and the registration page
         # (courses/_course_hero.html, design review D6.1).
         "family_hero": CourseHero(
-            title=family_heading,
+            title=heading,
             heading_id="family-heading",
             lede=family_lede(family),
             illustration_slug=family.slug,
             pills=tuple(pills),
             count_line=count_line,
+            state_title=course_state.hero_line if state_driven else "",
             state_line=state_line,
         ),
         # The intro, dates and program in the campaign's section shape:
@@ -1542,6 +1680,8 @@ def _family_public_context(family: Course, today, page_path: str) -> dict:
         "registration_specs": family_registration_specs(
             registration_cohort,
             registered,
+            # An application course keeps its curated card as it is.
+            group_digits=state_driven,
         ),
         "materials_url": materials_url,
         "materials_on_platform": materials_on_platform,
@@ -1598,66 +1738,9 @@ def _family_public_context(family: Course, today, page_path: str) -> dict:
         registration_cohort=registration_cohort,
         offered_cohort=offered_cohort,
         cohorts=cohorts,
+        course_state=course_state if state_driven else None,
     )
     return context
-
-
-def family_format_label(
-    family: Course,
-    *,
-    cohorts,
-    registration_cohort,
-    today,
-    has_published_modules: bool | None = None,
-) -> str:
-    """How a family runs, in words: "Live cohort or self-paced", "Self-paced".
-
-    The ``/courses`` catalogue card's facts line reads it here, the one place
-    the format is decided.  A family is *live* when it runs cohorts: its newest edition is
-    delivered live, or a cohort is open for registration or under way.  Between
-    two cohorts a live family still says so -- the gap does not make it a
-    self-paced course.  A family whose newest edition is the self-paced one
-    (MLOps Zoomcamp today) is self-paced only.  It is *self-paced* when an
-    edition is delivered self-paced or the materials are reachable (imported
-    module pages or a source repository).  A family the records cannot place
-    in either says nothing.
-
-    ``has_published_modules`` is that last fact already read, for a caller that
-    has asked it of every family in one query; without it this family is asked.
-    """
-
-    editions = sorted(cohorts, key=lambda cohort: (cohort.year, cohort.id), reverse=True)
-    current_row, _previous = split_current_edition(
-        family_edition_rows(
-            [CourseFamilyEdition(cohort=cohort, projects=[]) for cohort in editions],
-            registration_cohort,
-            today,
-        )
-    )
-    newest_runs_live = bool(editions) and editions[0].delivery_mode == DeliveryMode.LIVE.value
-    live = (
-        newest_runs_live
-        or registration_cohort is not None
-        or (current_row is not None and current_row.state_words == "in progress")
-    )
-    self_paced = (
-        any(cohort.delivery_mode == DeliveryMode.SELF_PACED.value for cohort in editions)
-        or bool(family.github_repo_url)
-        or any(cohort.github_repo_url for cohort in editions)
-        or (
-            has_published_modules
-            if has_published_modules is not None
-            else SharedModule.objects.filter(
-                curriculum__course=family,
-                published=True,
-                retired_at__isnull=True,
-            ).exists()
-        )
-    )
-    formats = [
-        words for words, present in (("live cohort", live), ("self-paced", self_paced)) if present
-    ]
-    return " or ".join(formats).capitalize()
 
 
 def visible_course_editions_for_family(family: Course) -> list[Cohort]:
