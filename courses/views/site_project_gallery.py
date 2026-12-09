@@ -33,8 +33,10 @@ GALLERY_SORTS = frozenset({"cohort", "recent", "votes"})
 
 class ProjectGalleryFilters(forms.Form):
     course = forms.ChoiceField(required=False, widget=forms.Select(attrs={"class": "field-input"}))
-    cohort = forms.ChoiceField(required=False, widget=forms.Select(attrs={"class": "field-input"}))
-    project = forms.ChoiceField(
+    year = forms.ChoiceField(
+        label="Cohort", required=False, widget=forms.Select(attrs={"class": "field-input"})
+    )
+    assignment = forms.ChoiceField(
         label="Assignment",
         required=False,
         widget=forms.Select(attrs={"class": "field-input"}),
@@ -223,14 +225,26 @@ def _filter_choices(
 
 
 def _gallery_filters(request, rows, family=None, cohort=None, project=None):
+    """The filter form: ``course`` (site page), ``year``, ``assignment``, ``sort``.
+
+    ``cohort``/``project`` are the fixed scope of an assignment's own list
+    page; on a gallery every filter is a plain GET parameter.
+    """
+
     data = request.GET.copy()
     data.pop("page", None)
     if family:
         data["course"] = family.slug
     if cohort:
-        data["cohort"] = cohort.identifier
+        data["year"] = cohort.identifier
     if project:
-        data["project"] = project.slug
+        data["assignment"] = project.slug
+    # A year only means something inside a course, an assignment only inside
+    # a year: a stale lower filter is dropped, never refused.
+    if not data.get("course"):
+        data.pop("year", None)
+    if not data.get("year"):
+        data.pop("assignment", None)
     if "sort" not in data:
         data["sort"] = "cohort"
 
@@ -238,30 +252,30 @@ def _gallery_filters(request, rows, family=None, cohort=None, project=None):
     courses, cohorts, projects = _filter_choices(
         rows,
         selected_course=data.get("course", ""),
-        selected_cohort=data.get("cohort", ""),
+        selected_cohort=data.get("year", ""),
         family=family,
         cohort=cohort,
         project=project,
     )
     cast(forms.ChoiceField, filters.fields["course"]).choices = [("", "All courses"), *courses]
-    cast(forms.ChoiceField, filters.fields["cohort"]).choices = [("", "All cohorts"), *cohorts]
-    cast(forms.ChoiceField, filters.fields["project"]).choices = [
+    cast(forms.ChoiceField, filters.fields["year"]).choices = [("", "All cohorts"), *cohorts]
+    cast(forms.ChoiceField, filters.fields["assignment"]).choices = [
         ("", "All assignments"),
         *projects,
     ]
     # The dependency is strict, including without JavaScript: Course unlocks
     # Cohort, and a valid Cohort unlocks Assignment.
     if not data.get("course"):
-        cast(forms.ChoiceField, filters.fields["cohort"]).widget.attrs.update(
-            {"disabled": True, "aria-describedby": "id_cohort-help"}
+        cast(forms.ChoiceField, filters.fields["year"]).widget.attrs.update(
+            {"disabled": True, "aria-describedby": "id_year-help"}
         )
-    if not data.get("cohort"):
-        cast(forms.ChoiceField, filters.fields["project"]).widget.attrs.update(
-            {"disabled": True, "aria-describedby": "id_project-help"}
+    if not data.get("year"):
+        cast(forms.ChoiceField, filters.fields["assignment"]).widget.attrs.update(
+            {"disabled": True, "aria-describedby": "id_assignment-help"}
         )
     duplicate_fields = [
         name
-        for name in ("course", "cohort", "project", "sort")
+        for name in ("course", "year", "assignment", "sort")
         if len(request.GET.getlist(name)) > 1
     ]
     if duplicate_fields:
@@ -277,10 +291,10 @@ def _apply_filters(submissions, filters):
     values = filters.cleaned_data
     if values["course"]:
         submissions = submissions.filter(project__course__course__slug=values["course"])
-    if values["cohort"]:
-        submissions = submissions.filter(project__course__identifier=values["cohort"])
-    if values["project"]:
-        submissions = submissions.filter(project__slug=values["project"])
+    if values["year"]:
+        submissions = submissions.filter(project__course__identifier=values["year"])
+    if values["assignment"]:
+        submissions = submissions.filter(project__slug=values["assignment"])
     if values["sort"] == "recent":
         return submissions.order_by("repo_gone", "-submitted_at", "-pk")
     if values["sort"] == "votes":
@@ -335,105 +349,56 @@ def _one_query_value(request, name: str) -> str:
     return values[0] if values else ""
 
 
-def gallery_path(family: Course | None = None, cohort: Cohort | None = None) -> str:
-    """The canonical gallery path for a scope: site, one course, or one cohort.
+def gallery_path(
+    family: Course | None = None, cohort: Cohort | None = None, project: Project | None = None
+) -> str:
+    """The gallery URL for a scope: the site gallery, or one course's gallery.
 
-    The hierarchy is the path (``/courses/projects``,
-    ``/courses/<course>/projects``, ``/courses/<course>/<cohort>/projects``);
-    everything else a reader picks (assignment, sort, page) is a query.
+    There is one gallery per course (``/courses/<course>/projects``); a cohort
+    or an assignment is a plain GET filter on it
+    (``/courses/de-zoomcamp/projects?year=2026&assignment=project3``).
     """
 
     if cohort is not None:
-        return reverse("cohort_projects", args=[cohort.course.slug, cohort.identifier])
+        query = {"year": cohort.identifier}
+        if project is not None:
+            query["assignment"] = project.slug
+        return _with_query(reverse("family_projects", args=[cohort.course.slug]), query)
     if family is not None:
         return reverse("family_projects", args=[family.slug])
     return reverse("all_projects")
 
 
-def _gallery_query(
-    request, cohort: Cohort | None, *, strict_project: bool = True
-) -> dict[str, str]:
-    """The validated non-hierarchy state a gallery URL carries.
+def _check_scope_query(request, family: Course | None = None) -> None:
+    """Validate the ``?course=``/``?year=`` filters a gallery page carries.
 
-    A duplicate or malformed value is a 404 rather than a guess; an unknown
-    parameter (the retired ``hide_unavailable`` among them) is dropped. On a
-    scope redirect (``strict_project=False``) an assignment the target cohort
-    does not have is dropped: it is a stale value from the previous scope.
+    Filtering never changes the page: the filters are plain GET parameters
+    on the path the reader is on. A course or cohort that does not exist, is
+    hidden, or contradicts the page's own course is a 404 rather than a
+    guess; a year with no course on the site-wide page names nothing and is
+    ignored.
     """
 
-    query: dict[str, str] = {}
-    project_slug = _one_query_value(request, "project")
-    if project_slug:
-        project = (
-            Project.objects.filter(course=cohort, slug=project_slug).first() if cohort else None
-        )
-        if project is not None:
-            query["project"] = project.slug
-        elif strict_project:
-            raise Http404
-    sort = _one_query_value(request, "sort")
-    if sort:
-        if sort not in GALLERY_SORTS:
-            raise Http404
-        if sort != "cohort":
-            query["sort"] = sort
-    page = _one_query_value(request, "page")
-    if page:
-        if not page.isascii() or not page.isdigit() or int(page) < 1:
-            raise Http404
-        if int(page) > 1:
-            query["page"] = str(int(page))
-    return query
-
-
-def _scope_redirect(
-    request, family: Course | None = None, cohort: Cohort | None = None
-) -> HttpResponse | None:
-    """301 a ``?course=``/``?cohort=`` URL to the canonical path of that scope.
-
-    The old flat gallery spelled the hierarchy as a query, and a filter form
-    submitted without JavaScript still does. The query names the scope the
-    reader asked for: a course other than the route's own starts from that
-    course with no cohort, unless the query names one of its cohorts. A
-    cohort the new course does not have is dropped with its assignment (a
-    stale value from the previous course select); one that does not exist
-    under the route's own course is a 404.
-    """
-
-    if not {"course", "cohort"}.intersection(request.GET):
-        return None
     supplied_course = _one_query_value(request, "course")
-    supplied_cohort = _one_query_value(request, "cohort")
-    target_family = family
-    course_changed = False
-    if "course" in request.GET:
+    supplied_year = _one_query_value(request, "year")
+    if family is None:
         if supplied_course:
-            if family is None or supplied_course != family.slug:
-                target_family = get_object_or_404(Course, slug=supplied_course, visible=True)
-                course_changed = family is not None
-        else:
-            target_family = None
-            course_changed = family is not None
-    target_cohort = None if course_changed or target_family is None else cohort
-    if "cohort" in request.GET:
-        target_cohort = None
-        if supplied_cohort and target_family is not None:
-            target_cohort = Cohort.objects.filter(
-                course=target_family, identifier=supplied_cohort, visible=True
-            ).first()
-            if target_cohort is None and not course_changed:
-                raise Http404
-    query = _gallery_query(request, target_cohort, strict_project=False)
-    return HttpResponsePermanentRedirect(
-        _with_query(gallery_path(target_family, target_cohort), query)
-    )
+            family = get_object_or_404(Course, slug=supplied_course, visible=True)
+    elif supplied_course and supplied_course != family.slug:
+        raise Http404
+    if supplied_year and family is not None:
+        if not Cohort.objects.filter(
+            course=family, identifier=supplied_year, visible=True
+        ).exists():
+            raise Http404
 
 
 @require_http_methods(["GET", "HEAD"])
 def site_project_gallery_view(request) -> HttpResponse:
     """``/courses/projects``: every learner project, across every course."""
 
-    return _scope_redirect(request) or _shared_cache_policy(request, _render_gallery(request))
+    _check_scope_query(request)
+    return _shared_cache_policy(request, _render_gallery(request))
 
 
 @require_http_methods(["GET", "HEAD"])
@@ -441,29 +406,17 @@ def family_projects_view(request, course_slug: str) -> HttpResponse:
     """``/courses/<course>/projects``: one course's learner projects.
 
     The same path once meant one cohort, looked up by its cohort slug
-    (``/courses/de-zoomcamp-2024/projects``); such a path 301s to that
-    cohort's canonical gallery. Family and cohort slugs never coincide.
+    (``/courses/de-zoomcamp-2024/projects``); such a path 301s to the
+    course's gallery filtered to that cohort. Family and cohort slugs never
+    coincide.
     """
 
     family = Course.objects.filter(slug=course_slug, visible=True).first()
     if family is None:
         cohort = get_object_or_404(Cohort, slug=course_slug, visible=True, course__visible=True)
-        return _scope_redirect(request, cohort.course, cohort) or HttpResponsePermanentRedirect(
-            _with_query(gallery_path(cohort=cohort), _gallery_query(request, cohort))
-        )
-    return _scope_redirect(request, family) or _shared_cache_policy(
-        request, _render_gallery(request, family)
-    )
-
-
-@require_http_methods(["GET", "HEAD"])
-def cohort_projects_view(request, course_slug: str, cohort_identifier: str) -> HttpResponse:
-    """``/courses/<course>/<cohort>/projects``: one cohort's learner projects."""
-
-    family, cohort, _project = _scope_objects(course_slug, cohort_identifier, None)
-    return _scope_redirect(request, family, cohort) or _shared_cache_policy(
-        request, _render_gallery(request, family, cohort)
-    )
+        return HttpResponsePermanentRedirect(gallery_path(cohort=cohort))
+    _check_scope_query(request, family)
+    return _shared_cache_policy(request, _render_gallery(request, family))
 
 
 @require_http_methods(["GET", "HEAD"])
@@ -471,9 +424,12 @@ def family_projects_all_redirect(request, course_slug: str) -> HttpResponse:
     """``/courses/<course>/projects/all``, the old family gallery path."""
 
     family, _cohort, _project = _scope_objects(course_slug, None, None)
-    return _scope_redirect(request, family) or HttpResponsePermanentRedirect(
-        _with_query(gallery_path(family), _gallery_query(request, None))
-    )
+    query = {
+        key: value
+        for key in ("year", "assignment", "sort")
+        if (value := _one_query_value(request, key))
+    }
+    return HttpResponsePermanentRedirect(_with_query(gallery_path(family), query))
 
 
 def _with_query(path: str, query: dict[str, str]) -> str:
@@ -512,25 +468,28 @@ def _render_gallery(
 ):
     """Render a gallery scope through the one filterable gallery template.
 
-    The scope comes from the path alone; ``_scope_redirect`` has already sent
-    any ``?course=``/``?cohort=`` request to its canonical path.
+    The scope is the path (the site, one course, or one assignment's list
+    page); ``?course=``/``?year=``/``?assignment=``/``?sort=`` narrow it in
+    place (``_check_scope_query`` has already validated them).
     """
 
     all_public_submissions = site_project_submissions()
     eligible_submissions = all_public_submissions.filter(passed=True)
+    # The course whose cohorts and assignments the selects offer: the page's
+    # own, or the one picked on the site page (``_check_scope_query`` has
+    # already refused an unknown or hidden one).
+    selected_course = family.slug if family is not None else _one_query_value(request, "course")
 
     def build_facet_rows() -> list[dict]:
-        rows = _choice_rows(eligible_submissions)
-        if cohort is not None:
-            # A cohort gallery replaces the old cohort listing and therefore stays
-            # valid for a cohort whose only public submissions are not passed. Add
-            # only that exact scope; never disclose unrelated failed-only facets.
+        # The site gallery lists passed work only, so its course list comes
+        # from passed rows. A picked year lists passed and not-passed rows, so
+        # the selected course offers every cohort and assignment it has public
+        # submissions for -- never another course's failed-only facets.
+        rows = _choice_rows(eligible_submissions) if family is None else []
+        if selected_course:
             rows.extend(
                 _choice_rows(
-                    all_public_submissions.filter(
-                        project__course__course__slug=cohort.course.slug,
-                        project__course__identifier=cohort.identifier,
-                    )
+                    all_public_submissions.filter(project__course__course__slug=selected_course)
                 )
             )
         return rows
@@ -541,11 +500,12 @@ def _render_gallery(
         shared_public_value(
             "project-gallery-facets",
             build_facet_rows,
-            parts=(cohort.pk if cohort is not None else "",),
+            parts=("site" if family is None else "course", selected_course or ""),
             ttl=GALLERY_SHARED_TTL_SECONDS,
         )
     )
     filters, courses = _gallery_filters(request, facet_rows, family, cohort, project)
+    year_picked = bool(filters.is_valid() and filters.cleaned_data.get("year"))
 
     context = {}
     public_rows_decorated = False
@@ -565,10 +525,10 @@ def _render_gallery(
         )
         context.update(projects_list_context(cohort, project, submissions_page, viewer_state))
     else:
-        # A cohort gallery keeps the old cohort listing's passed and
-        # not-passed rows. Wider discovery remains passed-only.
+        # One cohort (a picked year) lists its passed and
+        # not-passed rows, with their status. Wider discovery is passed-only.
         submissions_page = _shared_gallery_page(
-            all_public_submissions if cohort is not None else eligible_submissions,
+            all_public_submissions if year_picked else eligible_submissions,
             filters,
             request.GET.get("page"),
             family=family,
@@ -594,20 +554,20 @@ def _render_gallery(
         # The non-assignment page and the anonymous assignment rows arrive
         # decorated from the shared cache.
         decorate_gallery_rows(submissions_page.object_list, family, cohort, project)
-    # The path carries the scope, so a page link carries only what the reader
-    # picked inside it: the assignment and the sort.
+    # A page link carries what the reader picked on this page.
     query = ""
     if filters.is_valid() and project is None:
+        picked = {"year", "assignment", "sort"}
+        if family is None:
+            picked.add("course")
         query = urlencode(
             {
                 key: value
                 for key, value in filters.cleaned_data.items()
-                if key in {"project", "sort"}
-                and value
-                and not (key == "sort" and value == "cohort")
+                if key in picked and value and not (key == "sort" and value == "cohort")
             }
         )
-    scope_path = gallery_path(family, cohort)
+    scope_path = gallery_path(family)
     context.update(
         {
             "course_family": family,
@@ -616,20 +576,25 @@ def _render_gallery(
             "gallery_filters": filters,
             "gallery_total": submissions_page.paginator.count,
             "gallery_course_count": len(courses),
-            "gallery_has_filters": bool(family or cohort or project or query or filters.errors),
+            "gallery_has_filters": bool(family or project or query or filters.errors),
             "gallery_empty_is_filtered": bool(
-                filters.errors or {"project", "sort"}.intersection(request.GET)
+                filters.errors or {"course", "year", "assignment", "sort"}.intersection(request.GET)
             ),
             "gallery_url": optional_all_projects_url() or request.path,
+            # Filters are GET parameters on the course's (or the site's) one
+            # gallery path; the form never navigates anywhere else.
             "gallery_scope_url": scope_path,
-            "gallery_is_indexable": project is None and cohort is None and not request.GET,
+            # The page's own course is its path, not a filter.
+            "gallery_scope_fields": ["course"] if family else [],
+            # A filtered variant is noindex and canonical to the unfiltered page.
+            "gallery_is_indexable": project is None and not request.GET,
             "pagination_querystring": f"&{query}" if query else "",
             "is_project_gallery": project is not None,
         }
     )
     if project is None:
         context["canonical_url"] = f"https://datatalks.club{scope_path}"
-        context["breadcrumb_json_ld"] = _breadcrumb_json_ld(family, cohort, scope_path)
+        context["breadcrumb_json_ld"] = _breadcrumb_json_ld(family, None, scope_path)
     return render(request, "projects/site_gallery.html", context)
 
 

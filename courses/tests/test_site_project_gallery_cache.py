@@ -73,13 +73,9 @@ class SiteGalleryAnonymousPageCacheTests(GalleryDatasetTestBase):
                 self.assertEqual(second.content, first.content)
 
     def test_filtered_malformed_and_out_of_range_requests_are_never_shared(self):
-        for query in ("?course=de-zoomcamp", "?course=de-zoomcamp&cohort=2025"):
-            with self.subTest(query=query):
-                # The flat spelling 301s to the course or cohort path.
-                response = self.client.get(self._url(query))
-                self.assertEqual(response.status_code, 301)
-                self.assertNotIn("X-Page-Cache", response.headers)
         for query in (
+            "?course=de-zoomcamp",
+            "?course=de-zoomcamp&year=2025",
             "?sort=votes",
             "?hide_unavailable=on",
             "?page=abc",
@@ -96,7 +92,7 @@ class SiteGalleryAnonymousPageCacheTests(GalleryDatasetTestBase):
                     self.assertNotIn("X-Page-Cache", response.headers)
                     self.assertTrue(PRIVATE <= _directives(response), response["Cache-Control"])
 
-    def test_signed_in_staff_bypass_the_cache_and_see_their_reviewer_notes(self):
+    def test_signed_in_staff_bypass_the_cache_and_never_see_review_notes(self):
         anonymous = self.client.get(self._url())
         self.assertNotContains(anonymous, "Staff-only reviewer note")
         self.assertEqual(self.client.get(self._url()).headers.get("X-Page-Cache"), "HIT")
@@ -108,7 +104,8 @@ class SiteGalleryAnonymousPageCacheTests(GalleryDatasetTestBase):
         response = self.client.get(self._url())
         self.assertNotIn("X-Page-Cache", response.headers)
         self.assertTrue(PRIVATE <= _directives(response))
-        self.assertContains(response, "Staff-only reviewer note")
+        # Internal review notes are never rendered, not even for staff.
+        self.assertNotContains(response, "Staff-only reviewer note")
 
         # The staff render never primes the anonymous entry either.
         self.client.logout()

@@ -88,7 +88,6 @@ QUERY_ALLOWLISTS: dict[str, frozenset[str]] = {
     # filters are not cached).
     "courses.views.site_project_gallery.site_project_gallery_view": frozenset({"page"}),
     "courses.views.site_project_gallery.family_projects_view": frozenset({"page"}),
-    "courses.views.site_project_gallery.cohort_projects_view": frozenset({"page"}),
 }
 
 #: Every resolved Django view, classified.  Views join the registry at review
@@ -238,12 +237,10 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     # bypasses every shared cache). The assignment-scoped gallery routes
     # (`project_gallery_view`) carry viewer state and stay private below.
     "courses.views.site_project_gallery.site_project_gallery_view": PUBLIC_CATALOG_DETAIL,
-    # The course and cohort galleries (`/courses/<course>/projects`,
-    # `/courses/<course>/<cohort>/projects`) are the same page one level down
-    # and share the same `?page=N` grammar; a flat ?course=/?cohort= request
-    # 301s to them and is outside the allowlist, so it is never shared.
+    # The course gallery (`/courses/<course>/projects`) is the same page one
+    # level down and shares the same `?page=N` grammar; a filtered (?year=, ?assignment=,
+    # ?sort=) variant is outside the allowlist, so it is never shared.
     "courses.views.site_project_gallery.family_projects_view": PUBLIC_CATALOG_DETAIL,
-    "courses.views.site_project_gallery.cohort_projects_view": PUBLIC_CATALOG_DETAIL,
     "courses.views.shared_course.shared_lesson_view": PUBLIC_CATALOG_DETAIL,
     "courses.views.shared_course.shared_module_view": PUBLIC_CATALOG_DETAIL,
     "courses.views.wrapped.wrapped_view": PUBLIC_CATALOG_DETAIL,

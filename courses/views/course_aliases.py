@@ -329,19 +329,25 @@ def legacy_cmp_redirect(request: HttpRequest, **route_kwargs: object) -> HttpRes
                 elif Project.objects.filter(course=cohort).exists():
                     raise Http404("No project matches the given query.")
 
+    # A cohort's projects live on its course's one gallery, filtered to it.
+    projects_of_cohort = cohort is not None and path_info.rstrip("/").endswith("/projects")
     target = _page_behind_courses_prefix(path_info)
-    if target is None:
+    if target is None and not projects_of_cohort:
         raise Http404("No page matches the given query.")
 
     if (
         request.method in {"GET", "HEAD"}
         and cohort is not None
-        and resolve(target).url_name in {"family_projects", "cohort_projects"}
+        and (projects_of_cohort or resolve(target).url_name == "family_projects")
     ):
         if not (cohort.visible and cohort.course.visible):
             raise Http404("No course matches the given query.")
-        target = reverse("cohort_projects", args=[cohort.course.slug, cohort.identifier])
+        from courses.views.site_project_gallery import gallery_path
 
+        target = gallery_path(cohort=cohort)
+
+    if target is None:
+        raise Http404("No page matches the given query.")
     return _legacy_redirect(request, target)
 
 

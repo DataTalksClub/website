@@ -109,7 +109,7 @@ def test_gallery_actions_align_with_the_whole_filter_grid(
     page.set_viewport_size({"width": width, "height": 900})
     catalog = reverse("all_projects")
     course = reverse("family_projects", args=[family.slug])
-    cohort = reverse("cohort_projects", args=[family.slug, rows[0].project.course.identifier])
+    cohort = course + f"?year={rows[0].project.course.identifier}"
     form = page.get_by_role("form", name="Filter learner projects")
     apply = form.get_by_role("button", name="Apply filters", exact=True)
     clear = form.get_by_role("link", name="Clear filters", exact=True)
@@ -184,23 +184,23 @@ def test_project_gallery_dependency_table_and_statuses_in_both_themes(
         expect(page.get_by_label("Assignment", exact=True)).to_be_disabled()
         expect(page.get_by_role("button", name="Apply filters", exact=True)).to_be_visible()
         expect(page.get_by_role("heading", name="Projects", exact=True)).to_be_visible()
-        expect(page.locator(".gallery-table th", has_text="Reviews")).to_have_count(1)
+        # Owner feedback: no Reviews column; title-first Project cell.
+        expect(page.locator(".gallery-table th", has_text="Reviews")).to_have_count(0)
         expect(page.locator(".gallery-table th", has_text="Status")).to_have_count(1)
         if width > 768:
-            expect(page.get_by_role("columnheader", name="Reviews", exact=True)).to_be_visible()
+            expect(page.get_by_role("columnheader", name="Project", exact=True)).to_be_visible()
             expect(page.get_by_role("columnheader", name="Status", exact=True)).to_be_visible()
         else:
-            review_cells = page.locator('.gallery-submission-row td[data-label="Reviews"]')
-            expect(review_cells).to_have_count(2)
             expect(page.locator('.gallery-submission-row td[data-label="Status"]')).to_have_count(2)
         expect(page.locator(".gallery-submission-row")).to_have_count(2)
         expect(page.locator(".gallery-submission-row").last).to_contain_text(
             "Repository link unavailable"
         )
 
+        # Filters never change the path: they are GET parameters on it.
         page.get_by_label("Course", exact=True).select_option(family.slug)
         page.wait_for_url(
-            f"{live_server.url}{reverse('family_projects', args=[family.slug])}",
+            f"{live_server.url}{reverse('all_projects')}?course={family.slug}",
             wait_until="domcontentloaded",
         )
         expect(page.get_by_label("Cohort", exact=True)).to_be_enabled()
@@ -209,7 +209,7 @@ def test_project_gallery_dependency_table_and_statuses_in_both_themes(
         cohort = rows[0].project.course.identifier
         page.get_by_label("Cohort", exact=True).select_option(cohort)
         page.wait_for_url(
-            f"{live_server.url}{reverse('cohort_projects', args=[family.slug, cohort])}",
+            f"{live_server.url}{reverse('all_projects')}?course={family.slug}&year={cohort}",
             wait_until="domcontentloaded",
         )
         expect(page.get_by_label("Assignment", exact=True)).to_be_enabled()
@@ -278,11 +278,8 @@ def test_gallery_compact_pagination_in_both_themes(
             github_link=f"https://github.com/example/paged-{index}",
             passed=True,
         )
-    gallery_url = (
-        f"{live_server.url}"
-        f"{reverse('cohort_projects', args=[family.slug, rows[0].project.course.identifier])}"
-    )
-    query = "sort=recent"
+    gallery_url = f"{live_server.url}{reverse('family_projects', args=[family.slug])}"
+    query = f"year={rows[0].project.course.identifier}&sort=recent"
     for theme in ("light", "dark"):
         page.goto(gallery_url + "?" + query)
         _set_theme(page, theme)

@@ -93,7 +93,10 @@ class CourseProjectSubmissionsViewBase(TestCase):
         self.create_project_submissions()
 
     def submissions_url(self):
-        return reverse("cohort_projects", args=[self.course.course.slug, self.course.identifier])
+        return (
+            reverse("family_projects", args=[self.course.course.slug])
+            + f"?year={self.course.identifier}"
+        )
 
     def get_submissions_response(self, login=False):
         if login:

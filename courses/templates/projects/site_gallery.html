@@ -4,8 +4,6 @@
 {% block document_title %}
   {% if project %}
     Projects for {{ project.title }}
-  {% elif course %}
-    {{ course_family.title }} {{ course.identifier }} projects
   {% elif course_family %}
     {{ course_family.title }} projects
   {% else %}
@@ -219,13 +217,24 @@
     margin: var(--space-1) 0 0;
   }
 
-  .repo-slug {
+  /* A row reads title first: the project's name, then one muted meta line
+     (owner/name and the assignment), one summary line, one line of tags. */
+  .repo-meta {
     color: var(--muted);
-    display: block;
+    display: flex;
+    flex-wrap: wrap;
     font-size: 0.8rem;
     font-weight: 400;
-    margin: var(--space-1) 0 0;
+    gap: 0 var(--space-2);
+    margin: 2px 0 0;
+  }
+
+  .repo-slug {
     overflow-wrap: anywhere;
+  }
+
+  .repo-meta .repo-slug + .repo-assignment::before {
+    content: "· ";
   }
 
   .repo-summary {
@@ -235,25 +244,22 @@
     max-width: var(--measure);
   }
 
-  /* Topics and pipeline facts are the design system's plain chips. */
+  /* Topics: the design system's plain chips, small, on one line -- a fifth
+     tag never wraps the row into a second line of chips. */
   .repo-topics {
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     font-weight: 400;
     gap: var(--space-1);
-    margin: var(--space-2) 0 0;
+    margin: var(--space-1) 0 0;
+    overflow: hidden;
     padding: 0;
   }
 
   .repo-topics .chip {
     color: var(--muted);
-  }
-
-  .repo-reviewer-note {
-    font-size: 0.8rem;
-    font-weight: 400;
-    margin: var(--space-1) 0 0;
-    max-width: 44ch;
+    flex: none;
+    font-size: 0.72rem;
   }
 
   .gallery-group-row th {
@@ -424,8 +430,8 @@
     {% url 'cohort_project' course_family.slug course.identifier project.slug as project_url %}
     {% breadcrumbs "Courses" course_list_url course_family.title course_family_url course.identifier cohort_url project.title project_url %}
   {% else %}
-    {# The trail ends with the page: Courses / course / cohort / Projects. #}
-    {% breadcrumbs "Courses" course_list_url course_family.title course_family_url course.identifier cohort_url current="Projects" %}
+    {# The trail ends with the page: Courses / course / Projects. #}
+    {% breadcrumbs "Courses" course_list_url course_family.title course_family_url current="Projects" %}
   {% endif %}
   <div class="gallery-heading">
     {% if project %}
@@ -441,9 +447,6 @@
         {% cohort_projects_url course as project_submissions_url %}
         <a class="band-link" href="{{ project_submissions_url }}">All cohort projects →</a>
       </div>
-    {% elif course %}
-      <h1>{{ course_family.title }} {{ course.identifier }} projects</h1>
-      <p class="gallery-intro">Browse repositories submitted in this cohort, or adjust the filters to explore work from the wider community.</p>
     {% elif course_family %}
       <h1>{{ course_family.title }} projects</h1>
       <p class="gallery-intro">Explore project repositories from every visible cohort of this course.</p>
@@ -458,16 +461,17 @@
       {% endif %}
     </p>
   </div>
-  {% url 'family_projects' '__course__' as family_projects_template %}{% url 'cohort_projects' '__course__' '__cohort__' as cohort_projects_template %}
-  <form class="gallery-filters" action="{{ gallery_scope_url }}" method="get" data-site-url="{{ gallery_url }}" data-course-url="{{ family_projects_template }}" data-cohort-url="{{ cohort_projects_template }}" aria-label="Filter learner projects">
+  <form class="gallery-filters" action="{{ gallery_scope_url }}" method="get" aria-label="Filter learner projects">
     {% include "accessibility/error_summary.html" with form=gallery_filters %}
     <div class="gallery-filter-bar">
       {% for field in gallery_filters %}
-        <div class="field">
-          <label class="field-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
-          {{ field }}
-          {{ field.errors }}
-        </div>
+        {% if field.name not in gallery_scope_fields %}
+          <div class="field">
+            <label class="field-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
+            {{ field }}
+            {{ field.errors }}
+          </div>
+        {% endif %}
       {% endfor %}
     </div>
     <div class="gallery-filter-actions">
@@ -476,13 +480,13 @@
         <a class="band-link" href="{{ gallery_url }}">Clear filters</a>
       {% endif %}
     </div>
-    {% if gallery_filters.cohort.field.widget.attrs.disabled or gallery_filters.project.field.widget.attrs.disabled %}
+    {% if gallery_filters.year.field.widget.attrs.disabled or gallery_filters.assignment.field.widget.attrs.disabled %}
       <p class="gallery-filter-hints">
-        {% if gallery_filters.cohort.field.widget.attrs.disabled %}
-          <span id="id_cohort-help">Pick a course to see its cohorts.</span>
+        {% if gallery_filters.year.field.widget.attrs.disabled %}
+          <span id="id_year-help">Pick a course to see its cohorts.</span>
         {% endif %}
-        {% if gallery_filters.project.field.widget.attrs.disabled %}
-          <span id="id_project-help">Pick a cohort to see its assignments.</span>
+        {% if gallery_filters.assignment.field.widget.attrs.disabled %}
+          <span id="id_assignment-help">Pick a cohort to see its assignments.</span>
         {% endif %}
       </p>
     {% endif %}
@@ -514,10 +518,8 @@
                 {% if not course %}
                   <th scope="col">Cohort</th>
                 {% endif %}
-                <th scope="col">Repository</th>
-                <th scope="col">Assignment</th>
+                <th scope="col">Project</th>
                 <th scope="col">Author</th>
-                <th scope="col">Reviews</th>
                 <th scope="col">Status</th>
                 {% if project %}
                   <th scope="col">Actions</th>
@@ -538,49 +540,47 @@
                   {% if not course %}
                     <td class="gallery-cell-fact" data-label="Cohort">{{ submission.cohort.identifier }}</td>
                   {% endif %}
-                  <td class="gallery-cell-repository" data-label="Repository">
+                  <td class="gallery-cell-repository" data-label="Project">
                     {% with enrichment=submission.repo_enrichment %}
                       {% if enrichment and enrichment.is_unavailable %}
+                        <span class="repo-title">{% firstof enrichment.display_title submission.repository_label %}</span>
                         <span class="chip">gone</span>
                         <p class="repo-gone-note">Repository no longer available — kept for cohort history.</p>
                       {% elif submission.repository_url %}
-                        <a href="{{ submission.repository_url }}" target="_blank" rel="noopener noreferrer">
+                        <a class="repo-title" href="{{ submission.repository_url }}" target="_blank" rel="noopener noreferrer">
                           {% firstof enrichment.display_title submission.repository_label %} ↗ <span class="sr-only">(opens in a new tab)</span>
                         </a>
-                        {% if enrichment.display_title %}
-                          <span class="repo-slug">{{ submission.repository_label }}</span>
-                        {% endif %}
                       {% else %}
                         Repository link unavailable
                       {% endif %}
-                      {% if enrichment and enrichment.is_coursework %}
-                        <span class="chip">coursework</span>
-                      {% endif %}
+                      <p class="repo-meta">
+                        {% if enrichment.display_title %}
+                          <span class="repo-slug">{{ submission.repository_label }}</span>
+                        {% endif %}
+                        {% if not project %}
+                          <span class="repo-assignment">{{ submission.assignment.title }}</span>
+                        {% endif %}
+                        {% if enrichment and enrichment.is_coursework %}
+                          <span class="chip">coursework</span>
+                        {% endif %}
+                      </p>
                       {% if enrichment.public_summary %}
                         <p class="repo-summary">{{ enrichment.public_summary }}</p>
                         {% if enrichment.topic_list %}
                           <p class="repo-topics">
-                            {% for topic in enrichment.topic_list|slice:":5" %}
+                            {% for topic in enrichment.topic_list|slice:":4" %}
                               <span class="chip chip-plain">{{ topic }}</span>
                             {% endfor %}
                           </p>
                         {% endif %}
                       {% endif %}
-                      {% if user.is_staff and enrichment and enrichment.improvements %}
-                        <p class="repo-reviewer-note">
-                          <strong>Review:</strong>
-                          {{ enrichment.improvements }}
-                        </p>
-                      {% endif %}
                     {% endwith %}
                   </td>
-                  <td class="gallery-cell-fact" data-label="Assignment">{{ submission.assignment.title }}</td>
                   <td class="gallery-cell-words" data-label="Author">
                     <a href="{% url 'cohort_leaderboard_score_breakdown' course_slug=submission.family.slug cohort_identifier=submission.cohort.identifier enrollment_id=submission.enrollment.id %}" rel="nofollow">
                       {{ submission.enrollment.display_name }}
                     </a>
                   </td>
-                  <td class="gallery-cell-fact" data-label="Reviews">{{ submission.review_count }}</td>
                   <td class="gallery-cell-fact" data-label="Status">
                     {% if submission.passed %}
                       <span class="status-pill gallery-status is-passed">Passed</span>
@@ -667,42 +667,35 @@
 {% block extra_js %}
   <script>
     (function () {
-      // Progressive enhancement: every filter change navigates straight to
-      // the URL it names. Course and cohort are the hierarchy, so they choose
-      // the path (/courses/projects, /courses/COURSE/projects,
-      // /courses/COURSE/COHORT/projects); assignment and sort ride along
-      // as the query. A new course drops the cohort and assignment it no
-      // longer has, and a new cohort drops the assignment. Without
-      // JavaScript the form submits the same fields and the server 301s the
-      // ?course=/?cohort= request to the same path.
+      // Progressive enhancement: every filter change reloads this same page
+      // with the picked filters as plain GET parameters -- the path never
+      // changes. A new course drops the cohort and assignment it no longer
+      // has, and a new cohort drops the assignment. Without JavaScript the
+      // Apply button submits the same fields to the same path.
       const form = document.querySelector('.gallery-filters');
       if (!form) return;
       const fields = form.elements;
       const value = (name) => { const field = fields.namedItem(name); return field && !field.disabled ? field.value : ''; };
       const go = ({ keepCohort, keepProject }) => {
-        const course = value('course');
-        const cohort = keepCohort ? value('cohort') : '';
-        let path = form.dataset.siteUrl;
-        if (course && cohort) {
-          path = form.dataset.cohortUrl.replace('__course__', encodeURIComponent(course)).replace('__cohort__', encodeURIComponent(cohort));
-        } else if (course) {
-          path = form.dataset.courseUrl.replace('__course__', encodeURIComponent(course));
-        }
         const query = new URLSearchParams();
-        const project = keepProject && cohort ? value('project') : '';
-        if (project) query.set('project', project);
+        const course = value('course');
+        if (course) query.set('course', course);
+        const year = keepCohort ? value('year') : '';
+        if (year) query.set('year', year);
+        const assignment = keepProject ? value('assignment') : '';
+        if (assignment) query.set('assignment', assignment);
         const sort = value('sort');
         if (sort && sort !== 'cohort') query.set('sort', sort);
         const search = query.toString();
-        window.location.assign(search ? `${path}?${search}` : path);
+        window.location.assign(search ? `${form.action}?${search}` : form.action);
       };
       const on = (name, options) => {
         const field = fields.namedItem(name);
         if (field) field.addEventListener('change', () => go(options));
       };
       on('course', { keepCohort: false, keepProject: false });
-      on('cohort', { keepCohort: true, keepProject: false });
-      on('project', { keepCohort: true, keepProject: true });
+      on('year', { keepCohort: true, keepProject: false });
+      on('assignment', { keepCohort: true, keepProject: true });
       on('sort', { keepCohort: true, keepProject: true });
       form.addEventListener('submit', (event) => {
         event.preventDefault();

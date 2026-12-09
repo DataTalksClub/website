@@ -143,7 +143,6 @@ Mounted from `courses.urls`.
 | `/<slug:course_slug>/<slug:cohort_identifier>/homework/<slug:homework_slug>` | `cohort_homework` | `courses.views.homework.homework_view` |
 | `/<slug:course_slug>/<slug:cohort_identifier>/leaderboard` | `cohort_leaderboard` | `courses.views.course_leaderboard.leaderboard_view` |
 | `/<slug:course_slug>/<slug:cohort_identifier>/dashboard` | `cohort_dashboard` | `courses.views.dashboard.dashboard_view` |
-| `/<slug:course_slug>/<slug:cohort_identifier>/projects` | `cohort_projects` | `courses.views.site_project_gallery.cohort_projects_view` |
 | `/<slug:course_slug>/<slug:cohort_identifier>/enrollment` | `cohort_enrollment` | `courses.views.course_enrollment.enrollment_view` |
 | `/<slug:course_slug>/<slug:cohort_identifier>/modules/<slug:module_slug>` | `cohort_module` | `courses.views.module.module_view` |
 | `/<slug:course_slug>/<slug:cohort_identifier>/modules/<slug:module_slug>/<slug:unit_slug>` | `cohort_unit` | `courses.views.unit.unit_view` |

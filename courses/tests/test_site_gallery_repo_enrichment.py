@@ -244,7 +244,7 @@ class RepoEnrichmentGalleryTests(TestCase):
         ProjectSubmission.objects.filter(pk=self.low_submission.pk).update(passed=False)
 
         # The cohort gallery lists not-passed rows; wider discovery is passed-only.
-        url = reverse("cohort_projects", args=[self.family.slug, self.cohort.identifier])
+        url = reverse("family_projects", args=[self.family.slug]) + "?year=2026"
 
         pending = self.client.get(url)
         self.assertContains(pending, "In review")
@@ -261,9 +261,8 @@ class RepoEnrichmentGalleryTests(TestCase):
 
         self.assertNotContains(self.gallery(), "(21, pass)")
 
-    def test_reviewer_note_is_staff_only(self):
-        anonymous = self.gallery()
-        self.assertNotContains(anonymous, "Documents throughput but never states")
+    def test_the_internal_review_note_is_never_shown(self):
+        self.assertNotContains(self.gallery(), "Documents throughput but never states")
 
         self.client.force_login(
             User.objects.create_user(
@@ -274,4 +273,5 @@ class RepoEnrichmentGalleryTests(TestCase):
             )
         )
         staff = self.gallery()
-        self.assertContains(staff, "Documents throughput but never states")
+        self.assertNotContains(staff, "Documents throughput but never states")
+        self.assertNotContains(staff, "Review:")
