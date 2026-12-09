@@ -499,6 +499,11 @@ _NON_PUBLIC_CACHE_MODELS = frozenset(
     {
         "core.auditevent",
         "core.indexnowpingstate",
+        # The Relay catalog version each mail purpose pins; only durable mail
+        # delivery reads it.  The boot's import_mail_templates writes it on
+        # any deploy that ships a mail template change, which orphaned every
+        # stored page on that deploy (intake a76a3764).
+        "core.mailtemplatepublication",
         # A queued newsletter signup (deleted once Relay answers); no page reads it.
         "core.pendingnewslettersignup",
         "courses.enrollment",
@@ -622,7 +627,6 @@ _PUBLIC_CACHE_MODELS = frozenset(
         "content.eventsource",
         "content.synceddocument",
         "contenttypes.contenttype",
-        "core.mailtemplatepublication",
         "core.operationalsetting",
         "core.sitenavigationentry",
         "core.sitenavigationmenu",
@@ -760,13 +764,25 @@ PAGE_DEPENDENCIES_ATTR = "page_cache_dependencies"
 VIEW_TTL_SECONDS: dict[str, int] = {BREAKDOWN_VIEW_PATH: 600}
 
 
+#: Framework bookkeeping models outside the app registry (so not on the
+#: lists above, which a test pins against the registry).  Django's migration
+#: recorder writes one row per migration a boot applies; a data migration's
+#: own rows still invalidate through their models.  Unlisted, every deploy
+#: that shipped a migration orphaned every stored page (intake a76a3764).
+_BOOKKEEPING_MODELS = frozenset({"migrations.migration"})
+
+
 def _write_kind(sender: Any) -> str:
     """``"private"``, ``"count"`` or ``"content"`` for a model write."""
 
     meta = getattr(sender, "_meta", None)
     if meta is None:
         return "content"
-    if meta.app_label in _NON_PUBLIC_CACHE_APPS or meta.label_lower in _NON_PUBLIC_CACHE_MODELS:
+    if (
+        meta.app_label in _NON_PUBLIC_CACHE_APPS
+        or meta.label_lower in _NON_PUBLIC_CACHE_MODELS
+        or meta.label_lower in _BOOKKEEPING_MODELS
+    ):
         return "private"
     if meta.label_lower in _COUNT_ONLY_CACHE_MODELS:
         return "count"

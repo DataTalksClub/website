@@ -309,6 +309,26 @@ class AnonymousPageCacheTests(TestCase):
         after = self.client.get("/sponsors")
         self.assertEqual(after.headers.get("X-Page-Cache"), "HIT")
 
+    def test_deploy_boot_bookkeeping_writes_do_not_invalidate_anonymous_page_cache(self) -> None:
+        # A deploy that applies a migration or ships a mail template change
+        # writes these rows at boot; before intake a76a3764 each one orphaned
+        # every stored page right after the boot warm-up had filled them.
+        from django.db import connection
+        from django.db.migrations.recorder import MigrationRecorder
+
+        from core.models import MailTemplatePublication
+
+        self._miss_then_hit("/sponsors")
+        generation_before = cache_generation()
+        with self.captureOnCommitCallbacks(execute=True):
+            MigrationRecorder(connection).record_applied("core", "9999_page_cache_probe")
+            MailTemplatePublication.objects.update_or_create(
+                key="page-cache-probe", defaults={"version": 7}
+            )
+        self.assertEqual(cache_generation(), generation_before)
+        after = self.client.get("/sponsors")
+        self.assertEqual(after.headers.get("X-Page-Cache"), "HIT")
+
     def test_every_cache_exclusion_label_names_a_real_app_or_model(self) -> None:
         # A label that matches nothing is silently ignored and lets write
         # churn back in (7 Dec 2026: "community_base.jobintent" instead of
