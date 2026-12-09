@@ -13,10 +13,13 @@
       </div>
     </div>
     {% if downloads_catalog_enabled %}
-      <div class="card family-download-card">
-        <div class="course-download-actions">
-          <a class="cta cta-secondary cta-compact interactive-lift" href="{% url 'download_detail' download.slug %}">Get the tracker</a>
-        </div>
+      {% comment %}
+        A lone action is not a card: a full-width frame around one button
+        left four fifths of it empty (owner, 2026-12-09). The action sits
+        under the section head, on the head's own left edge.
+      {% endcomment %}
+      <div class="course-download-actions">
+        <a class="cta cta-secondary cta-compact interactive-lift" href="{% url 'download_detail' download.slug %}">Get the tracker</a>
       </div>
     {% else %}
       <div class="card family-download-card">
