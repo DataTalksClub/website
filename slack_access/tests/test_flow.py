@@ -377,7 +377,10 @@ class FlowTests(TestCase):
         cohort = Cohort.objects.create(
             course=course, slug="synthetic-cohort", title="Synthetic cohort"
         )
-        Enrollment.objects.create(student=self.applicant, course=cohort)
+        with self.captureOnCommitCallbacks(execute=True):
+            Enrollment.objects.create(student=self.applicant, course=cohort)
+            application.refresh_from_db()
+            self.assertEqual(application.state, "pending")
         self.client.force_login(self.applicant)
         self.assertEqual(self.client.get(reverse("slack-access:application")).status_code, 200)
         application.refresh_from_db()
@@ -391,7 +394,8 @@ class FlowTests(TestCase):
         cohort = Cohort.objects.create(
             course=course, slug="synthetic-cohort", title="Synthetic cohort"
         )
-        Enrollment.objects.create(student=self.applicant, course=cohort)
+        with self.captureOnCommitCallbacks(execute=True):
+            Enrollment.objects.create(student=self.applicant, course=cohort)
         self.assertEqual(services.refresh_course_approval(self.applicant).state, "rejected")
 
     def test_join_conflicting_member_identity_does_not_revoke_other_application(self):
@@ -422,7 +426,7 @@ class FlowTests(TestCase):
         application = self.apply(sponsor=False)
         course = Course.objects.create(slug="safe-course", title="Synthetic course")
         cohort = Cohort.objects.create(course=course, slug="safe-cohort", title="Synthetic cohort")
-        with patch("slack_access.signals.refresh_course_approval"):
+        with self.captureOnCommitCallbacks(execute=False):
             Enrollment.objects.create(student=self.applicant, course=cohort)
         before = Decision.objects.count()
         self.client.force_login(self.applicant)
