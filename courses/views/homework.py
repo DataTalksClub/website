@@ -45,6 +45,12 @@ class HomeworkRequestData:
     course: Cohort
     homework: Homework
     questions: list[Question]
+    #: Rows ``homework_view`` already read while choosing the stepper; the
+    #: ``*_loaded`` flags tell a known ``None`` from "not read yet".
+    submission: Submission | None = None
+    submission_loaded: bool = False
+    draft: HomeworkDraft | None = None
+    draft_loaded: bool = False
 
 
 def authenticated_homework_response(data: HomeworkRequestData):
@@ -56,11 +62,24 @@ def authenticated_homework_response(data: HomeworkRequestData):
         # A POST submission is the only path that may enroll; a read render
         # of the page must never create an Enrollment as a side effect.
         create_enrollment=data.request.method == "POST",
+        submission=data.submission,
+        submission_loaded=data.submission_loaded,
     )
 
     if data.request.method != "POST":
+        # Everything the state needs was read above: one Submission, one
+        # Enrollment, one draft and the cached questions.
         authenticated_context.context["homework_state"] = learner_homework_state(
-            data.request.user, data.homework
+            data.request.user,
+            data.homework,
+            course=data.course,
+            enrollment=authenticated_context.enrollment,
+            enrollment_loaded=True,
+            questions=data.questions,
+            submission=authenticated_context.submission,
+            submission_loaded=True,
+            draft=data.draft,
+            draft_loaded=data.draft_loaded,
         )
         response = render(
             data.request,
@@ -148,12 +167,6 @@ def homework_view(
         response = render(request, "homework/homework.html", context)
         return response
 
-    request_data = HomeworkRequestData(
-        request=request,
-        course=course,
-        homework=homework,
-        questions=questions,
-    )
     is_step_post = request.method == "POST" and "assignment_key" in request.POST
     if legacy_workspace(course) and not is_step_post:
         # A closed cohort of a path-only family is a legacy workspace: the
@@ -166,20 +179,38 @@ def homework_view(
     # paths that still post it.
     submission = None
     submission_loaded = False
+    draft = None
+    draft_loaded = False
     if request.method == "GET" and questions and request.GET.get("homework_view") != "classic":
         if homework.state == HomeworkState.OPEN.value:
             use_stepper = True
         else:
             submission = Submission.objects.filter(homework=homework, student=user).first()
             submission_loaded = True
+            if submission is None:
+                # The one draft read serves both the stepper choice and, on the
+                # classic page, the learner state (``learner_homework_state``).
+                draft = (
+                    HomeworkDraft.objects.filter(user=user, assignment_key=assignment_key(homework))
+                    .only("assignment_key", "answers", "final_fields")
+                    .first()
+                )
+                draft_loaded = True
             use_stepper = submission is not None or (
-                homework.state == HomeworkState.CLOSED.value
-                and HomeworkDraft.objects.filter(
-                    user=user, assignment_key=assignment_key(homework)
-                ).exists()
+                homework.state == HomeworkState.CLOSED.value and draft is not None
             )
     else:
         use_stepper = is_step_post
+    request_data = HomeworkRequestData(
+        request=request,
+        course=course,
+        homework=homework,
+        questions=questions,
+        submission=submission,
+        submission_loaded=submission_loaded,
+        draft=draft,
+        draft_loaded=draft_loaded,
+    )
     if use_stepper and not registration_wall_blocks_user(course, user):
         try:
             assignment = build_assignment(

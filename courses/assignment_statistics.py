@@ -1,4 +1,9 @@
 import statistics
+from functools import partial
+
+from django.db import transaction
+
+from core.ttl_cache import invalidate_ttl_caches_for_model
 
 from .models.homework import (
     HomeworkState,
@@ -108,6 +113,13 @@ def calculate_homework_statistics(homework, force=False):
             f"Cannot calculate statistics for unscored homework {homework}"
         )
 
+    if not force:
+        # A page view reads the stored row from the standby; only the first
+        # view of a freshly scored homework goes to the primary to create it.
+        stats = HomeworkStatistics.objects.filter(homework=homework).first()
+        if stats is not None:
+            return stats
+
     stats, created = HomeworkStatistics.objects.get_or_create(
         homework=homework
     )
@@ -118,6 +130,12 @@ def calculate_homework_statistics(homework, force=False):
             stats, calculated_stats, HOMEWORK_STAT_FIELDS
         )
         stats.save()
+        # The save replaced the shared stats-page entry at once, but a page
+        # view that read the pre-commit rows meanwhile may have stored them
+        # again; replace it once more when the rescoring commits.
+        transaction.on_commit(
+            partial(invalidate_ttl_caches_for_model, HomeworkStatistics)
+        )
 
     return stats
 

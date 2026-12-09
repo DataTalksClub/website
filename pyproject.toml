@@ -412,6 +412,7 @@ module = [
     "courses.tests.test_registration_post_latency",
     "courses.tests.test_shared_lesson_query_shape",
     "courses.tests.test_leaderboard_build_queries",
+    "courses.tests.test_homework_project_page_reads",
     "courses.tests.test_course_family_warmup",
     "accounts.signin_phases",
     "accounts.session_store",

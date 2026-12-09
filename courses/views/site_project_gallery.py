@@ -17,6 +17,7 @@ from courses.models.project import Project
 from courses.models.project_repo_enrichment import ProjectRepoEnrichment
 from courses.views.project_gallery_groups import paginate_submissions, site_project_submissions
 from courses.views.project_submission_listing import (
+    project_submission_rows,
     project_submissions_page,
     projects_list_context,
 )
@@ -135,6 +136,13 @@ def _scope_objects(course_slug, cohort_identifier, project_slug):
             )
     if project_slug:
         project = get_object_or_404(Project, course=cohort, slug=project_slug)
+    return family, cohort, project
+
+
+def _project_scope_objects(course_slug, cohort_identifier, project_slug):
+    family, cohort, project = _scope_objects(course_slug, cohort_identifier, project_slug)
+    if project is not None and cohort is not None:
+        project.course = cohort
     return family, cohort, project
 
 
@@ -479,7 +487,15 @@ def project_gallery_view(
 ):
     """One assignment's submission list (``…/project/<slug>/list``), with votes."""
 
-    family, cohort, project = _scope_objects(course_slug, cohort_identifier, project_slug)
+    if request.method == "POST":
+        family, cohort, project = _scope_objects(course_slug, cohort_identifier, project_slug)
+    else:
+        # Public rows; a 404 raises out of the builder and is never stored.
+        family, cohort, project = shared_public_value(
+            "project-list-scope",
+            lambda: _project_scope_objects(course_slug, cohort_identifier, project_slug),
+            parts=(course_slug or "", cohort_identifier or "", project_slug or ""),
+        )
     if request.method == "POST":
         if project is None:
             raise ValueError("Only an assignment-scoped gallery accepts votes")
@@ -531,9 +547,21 @@ def _render_gallery(
     filters, courses = _gallery_filters(request, facet_rows, family, cohort, project)
 
     context = {}
+    public_rows_decorated = False
     if project:
         viewer_state = project_viewer_state(project, cohort, request.user)
-        submissions_page = project_submissions_page(request, project, viewer_state)
+        public_rows = None
+        if not request.user.is_authenticated:
+            # An anonymous reader has no votes, reviews or own submission, so
+            # the whole row list is public: one worker builds it (the vote and
+            # review counts are the expensive part) for every anonymous miss.
+            # A signed-in reader keeps fresh rows, so a vote they just cast
+            # shows in its count at once.
+            public_rows = _shared_project_rows(family, cohort, project)
+            public_rows_decorated = True
+        submissions_page = project_submissions_page(
+            request, project, viewer_state, submissions_list=public_rows
+        )
         context.update(projects_list_context(cohort, project, submissions_page, viewer_state))
     else:
         # A cohort gallery keeps the old cohort listing's passed and
@@ -561,8 +589,9 @@ def _render_gallery(
             }
         )
 
-    if project is not None:
-        # The non-assignment page arrives decorated from the shared cache.
+    if project is not None and not public_rows_decorated:
+        # The non-assignment page and the anonymous assignment rows arrive
+        # decorated from the shared cache.
         decorate_gallery_rows(submissions_page.object_list, family, cohort, project)
     # The path carries the scope, so a page link carries only what the reader
     # picked inside it: the assignment and the sort.
@@ -601,6 +630,24 @@ def _render_gallery(
         context["canonical_url"] = f"https://datatalks.club{scope_path}"
         context["breadcrumb_json_ld"] = _breadcrumb_json_ld(family, cohort, scope_path)
     return render(request, "projects/site_gallery.html", context)
+
+
+def _shared_project_rows(family, cohort, project) -> list:
+    """An assignment's public submission rows, decorated, shared across viewers."""
+
+    def build() -> list:
+        rows = project_submission_rows(project)
+        decorate_gallery_rows(rows, family, cohort, project)
+        return rows
+
+    return list(
+        shared_public_value(
+            "project-list-rows",
+            build,
+            parts=(project.pk,),
+            ttl=GALLERY_SHARED_TTL_SECONDS,
+        )
+    )
 
 
 class _CountOnly:

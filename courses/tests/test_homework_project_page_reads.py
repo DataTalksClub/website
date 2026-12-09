@@ -1,0 +1,419 @@
+"""Homework and project pages: shared stats, one read per row, no enrolment on view.
+
+Intake a3e1ee17 (9 Dec 2026), from production logs:
+
+* the homework stats page aggregated every Answer row of the homework on each
+  request and called ``get_or_create`` on the primary; it now serves one
+  shared entry per homework, replaced when the homework is rescored;
+* the signed-in homework page read the learner's Submission three times, the
+  Enrollment twice, the questions uncached and the draft twice; it now reads
+  each once (12 statements on the closed path became 7);
+* a signed-in project page view enrolled the reader (a primary write on a
+  GET); only the submit enrols now;
+* the anonymous project list rebuilt its rows (vote and review counts) on
+  every miss; they now come from the shared public cache, with each viewer's
+  vote state applied per request.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import timedelta
+from typing import Any
+from unittest import mock
+
+from community_base.homework_steps.models import HomeworkDraft
+from django.db import connection, router
+from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
+from django.urls import reverse
+from django.utils import timezone
+
+from content.tests.test_public_page_query_budgets import _drop_process_caches
+from core.db_router import PrimaryReplicaRouter
+from core.page_cache import PAGE_CACHE_TABLE, reset_page_cache_state
+from core.ttl_cache import clear_all_ttl_caches
+from courses.models import (
+    Answer,
+    Cohort,
+    Enrollment,
+    HomeworkState,
+    Project,
+    ProjectState,
+    ProjectSubmission,
+    Submission,
+    User,
+)
+from courses.models.homework import HomeworkStatistics
+from courses.models.learner_profile import ensure_learner_profile
+from courses.models.project import ProjectVote
+from courses.scoring import score_homework_submissions
+from courses.tests.homework_view_base import HomeworkDetailViewTestBase, credentials
+from courses.tests.project_view_base import ProjectViewTestBase
+from courses.tests.project_view_base import credentials as project_credentials
+from courses.views.homework_steps import assignment_key
+
+
+@contextmanager
+def primary_routing() -> Iterator[list[str]]:
+    """Install the production router and record every model sent to the primary.
+
+    ``db_for_write`` is how Django picks the alias for an INSERT/UPDATE and for
+    ``get_or_create``'s lookup, so an empty list means the request sent no
+    statement to the primary.
+    """
+
+    calls: list[str] = []
+
+    class SpyRouter(PrimaryReplicaRouter):
+        def db_for_write(self, model: type[Any], **hints: Any) -> str:
+            calls.append(model._meta.label_lower)
+            return super().db_for_write(model, **hints)
+
+    with mock.patch.dict(router.__dict__, {"routers": [SpyRouter()]}):
+        yield calls
+
+
+def _app_queries(captured: CaptureQueriesContext) -> list[str]:
+    # The test settings back the shared cache with a database table;
+    # production keeps it in Redis, so those reads are not page statements.
+    return [query["sql"] for query in captured if PAGE_CACHE_TABLE not in query["sql"]]
+
+
+def _reads_of(queries: list[str], table: str) -> int:
+    return sum(1 for sql in queries if f'FROM "{table}"' in sql)
+
+
+class HomeworkStatsSharedCacheTests(HomeworkDetailViewTestBase):
+    def setUp(self) -> None:
+        super().setUp()
+        _drop_process_caches()
+        self.homework.state = HomeworkState.SCORED.value
+        self.homework.save()
+        self.enrollment = Enrollment.objects.create(student=self.user, course=self.course)
+        self.submission = Submission.objects.create(
+            homework=self.homework, student=self.user, enrollment=self.enrollment
+        )
+        Answer.objects.create(
+            submission=self.submission,
+            question=self.question1,
+            answer_text="1",
+            is_correct=True,
+        )
+        self.client.login(**credentials)
+
+    def stats_url(self) -> str:
+        return reverse(
+            "cohort_homework_statistics",
+            kwargs={
+                "course_slug": self.course.course.slug,
+                "cohort_identifier": self.course.identifier,
+                "homework_slug": self.homework.slug,
+            },
+        )
+
+    def _question1_stat(self, response: Any) -> Any:
+        return next(
+            stat
+            for stat in response.context["question_stats"]
+            if stat.question_id == self.question1.pk
+        )
+
+    def test_first_view_creates_the_statistics_row(self) -> None:
+        self.assertFalse(HomeworkStatistics.objects.filter(homework=self.homework).exists())
+
+        response = self.client.get(self.stats_url())
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(HomeworkStatistics.objects.filter(homework=self.homework).exists())
+        self.assertEqual(self._question1_stat(response).total, 1)
+
+    def test_a_stored_row_is_read_without_the_primary(self) -> None:
+        self.client.get(self.stats_url())
+        clear_all_ttl_caches()  # the shared entry expired: only the database row is left
+
+        with primary_routing() as primary, CaptureQueriesContext(connection) as captured:
+            response = self.client.get(self.stats_url())
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(primary, [])
+        self.assertEqual(_reads_of(_app_queries(captured), "courses_answer"), 1)
+
+    def test_second_request_runs_no_aggregation_and_no_primary_statement(self) -> None:
+        first = self.client.get(self.stats_url())
+
+        with primary_routing() as primary, CaptureQueriesContext(connection) as captured:
+            second = self.client.get(self.stats_url())
+
+        queries = _app_queries(captured)
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(primary, [])
+        self.assertEqual(_reads_of(queries, "courses_answer"), 0)
+        self.assertEqual(_reads_of(queries, "courses_homeworkstatistics"), 0)
+        self.assertEqual(_reads_of(queries, "courses_question"), 0)
+        self.assertEqual(second.context["question_stats"], first.context["question_stats"])
+        self.assertEqual(second.context["stats"].pk, first.context["stats"].pk)
+
+    def test_rescoring_replaces_the_cached_statistics(self) -> None:
+        before = self.client.get(self.stats_url())
+        self.assertEqual(self._question1_stat(before).total, 1)
+
+        other = User.objects.create_user(username="second-learner", password="12345")
+        other_enrollment = Enrollment.objects.create(student=other, course=self.course)
+        other_submission = Submission.objects.create(
+            homework=self.homework, student=other, enrollment=other_enrollment
+        )
+        Answer.objects.create(submission=other_submission, question=self.question1, answer_text="2")
+        self.homework.state = HomeworkState.OPEN.value
+        self.homework.due_date = timezone.now() - timedelta(days=1)
+        self.homework.save()
+        status, message = score_homework_submissions(self.homework.pk, force=True)
+        self.assertEqual(status.name, "OK", message)
+
+        after = self.client.get(self.stats_url())
+
+        self.assertEqual(after.status_code, 200)
+        self.assertEqual(self._question1_stat(after).total, 2)
+        self.assertEqual(after.context["stats"].total_submissions, 2)
+
+
+class SignedInHomeworkLandingReadsTests(HomeworkDetailViewTestBase):
+    """The closed and scored landing reads each learner row once."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        _drop_process_caches()
+        self.homework.learning_in_public_cap = 0
+        self.homework.save()
+        Enrollment.objects.create(student=self.user, course=self.course)
+        self.client.login(**credentials)
+
+    def _warm_landing(self) -> tuple[Any, list[str]]:
+        self.client.get(self.homework_url())
+        with CaptureQueriesContext(connection) as captured:
+            response = self.client.get(self.homework_url())
+        self.assertEqual(response.status_code, 200)
+        return response, _app_queries(captured)
+
+    def assert_reads_each_learner_row_once(self, queries: list[str]) -> None:
+        self.assertEqual(_reads_of(queries, "courses_submission"), 1)
+        self.assertEqual(_reads_of(queries, "courses_enrollment"), 1)
+        self.assertEqual(_reads_of(queries, "cb_homework_steps_homeworkdraft"), 1)
+        self.assertEqual(_reads_of(queries, "courses_question"), 0)
+
+    def test_closed_landing_reads_each_row_once(self) -> None:
+        self.homework.state = HomeworkState.CLOSED.value
+        self.homework.save()
+
+        response, queries = self._warm_landing()
+
+        self.assert_reads_each_learner_row_once(queries)
+        # 12 before intake a3e1ee17: Submission x3, Enrollment x2, Question,
+        # draft x2, on top of session, user, registration and campaign.
+        self.assertLessEqual(len(queries), 7, queries)
+        self.assertTemplateUsed(response, "homework/homework.html")
+        self.assertEqual(response.context["homework_state"].value, "closed_not_submitted")
+        self.assertContains(response, 'data-homework-state="closed_not_submitted"')
+
+    def test_scored_landing_reads_each_row_once(self) -> None:
+        self.homework.state = HomeworkState.SCORED.value
+        self.homework.save()
+
+        response, queries = self._warm_landing()
+
+        self.assert_reads_each_learner_row_once(queries)
+        self.assertLessEqual(len(queries), 7, queries)
+        self.assertEqual(response.context["homework_state"].value, "closed_not_submitted")
+
+    def test_closed_draft_still_opens_the_stepper(self) -> None:
+        self.homework.state = HomeworkState.CLOSED.value
+        self.homework.save()
+        HomeworkDraft.objects.create(
+            user=self.user,
+            assignment_key=assignment_key(self.homework),
+            answers={"q": "saved"},
+        )
+
+        response = self.client.get(self.homework_url())
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, "homework/steps.html")
+
+    def test_preloaded_state_matches_a_fresh_read(self) -> None:
+        from courses.views.homework_states import learner_homework_state
+
+        self.homework.state = HomeworkState.CLOSED.value
+        self.homework.save()
+        response, _queries = self._warm_landing()
+
+        self.assertEqual(
+            response.context["homework_state"], learner_homework_state(self.user, self.homework)
+        )
+
+
+class ProjectPageViewDoesNotEnrollTests(ProjectViewTestBase):
+    def setUp(self) -> None:
+        super().setUp()
+        _drop_process_caches()
+        Enrollment.objects.all().delete()
+        self.client.login(**project_credentials)
+
+    def test_first_time_visitor_view_creates_no_enrollment_and_no_primary_statement(
+        self,
+    ) -> None:
+        self.client.get(self.project_url())  # warm the shared rows
+
+        with primary_routing() as primary:
+            response = self.client.get(self.project_url())
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(primary, [])
+        self.assertFalse(Enrollment.objects.filter(student=self.user).exists())
+        self.assertIsNone(response.context["submission"])
+
+    def test_cold_view_also_sends_nothing_to_the_primary(self) -> None:
+        with primary_routing() as primary:
+            response = self.client.get(self.project_url())
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(primary, [])
+        self.assertFalse(Enrollment.objects.exists())
+
+    def test_profile_certificate_name_prefills_without_an_enrollment(self) -> None:
+        profile = ensure_learner_profile(self.user)
+        profile.certificate_name = "Profile Certificate Name"
+        profile.save(update_fields=["certificate_name"])
+
+        response = self.client.get(self.project_url())
+
+        self.assertEqual(
+            response.context["project_form"].initial["certificate_name"],
+            "Profile Certificate Name",
+        )
+
+    @mock.patch("requests.head")
+    @mock.patch("requests.get")
+    def test_submit_still_enrolls(self, mock_get: Any, mock_head: Any) -> None:
+        self.mock_url_check_status(mock_get, mock_head, 200)
+        self.client.get(self.project_url())
+        self.assertFalse(Enrollment.objects.exists())
+
+        response = self.post_project(self.project_submission_data())
+
+        self.assertEqual(response.status_code, 302)
+        enrollment = Enrollment.objects.get(student=self.user, course=self.course)
+        submission = ProjectSubmission.objects.get(student=self.user, project=self.project)
+        self.assertEqual(submission.enrollment, enrollment)
+        # The page after the submit reads the enrollment the submit created.
+        page = self.client.get(self.project_url())
+        self.assertEqual(page.context["submission"], submission)
+
+    def test_enrolled_learner_page_reads_their_enrollment(self) -> None:
+        enrollment = Enrollment.objects.create(student=self.user, course=self.course)
+
+        response = self.client.get(self.project_url())
+
+        self.assertEqual(response.context["project_form"].enrollment, enrollment)
+
+
+@override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
+class AnonymousProjectListSharedRowsTests(TestCase):
+    def setUp(self) -> None:
+        _drop_process_caches()
+        reset_page_cache_state()
+        self.cohort = Cohort.objects.create(title="Shared List Course", slug="shared-list-course")
+        self.project = Project.objects.create(
+            course=self.cohort,
+            slug="shared-list-project",
+            title="Shared list project",
+            submission_due_date="2026-01-01T00:00:00Z",
+            peer_review_due_date="2026-01-08T00:00:00Z",
+            state=ProjectState.COMPLETED.value,
+        )
+        self.authors = [
+            User.objects.create_user(username=f"author-{n}", password="12345") for n in range(3)
+        ]
+        self.submissions = []
+        for author in self.authors:
+            enrollment = Enrollment.objects.create(student=author, course=self.cohort)
+            self.submissions.append(
+                ProjectSubmission.objects.create(
+                    project=self.project,
+                    student=author,
+                    enrollment=enrollment,
+                    github_link=f"https://github.com/{author.username}/project",
+                    commit_id="abc",
+                )
+            )
+        self.voter = User.objects.create_user(username="list-voter", password="12345")
+        Enrollment.objects.create(student=self.voter, course=self.cohort)
+        ProjectVote.objects.create(submission=self.submissions[0], voter=self.voter)
+
+    def tearDown(self) -> None:
+        reset_page_cache_state()
+
+    def list_url(self) -> str:
+        return reverse(
+            "cohort_project_list",
+            kwargs={
+                "course_slug": self.cohort.course.slug,
+                "cohort_identifier": self.cohort.identifier,
+                "project_slug": self.project.slug,
+            },
+        )
+
+    def _anonymous_render(self) -> tuple[Any, list[str]]:
+        # Bypass the whole-page cache so the view itself renders each time.
+        with (
+            mock.patch("core.page_cache.lookup_key", return_value=None),
+            CaptureQueriesContext(connection) as captured,
+        ):
+            response = self.client.get(self.list_url())
+        self.assertEqual(response.status_code, 200)
+        return response, _app_queries(captured)
+
+    def test_anonymous_render_reads_rows_from_the_shared_cache(self) -> None:
+        first, first_queries = self._anonymous_render()
+        _drop_process_caches()  # another worker
+        second, second_queries = self._anonymous_render()
+
+        self.assertGreater(_reads_of(first_queries, "courses_projectsubmission"), 0)
+        self.assertEqual(_reads_of(second_queries, "courses_projectsubmission"), 0)
+        self.assertEqual(_reads_of(second_queries, "courses_project"), 0)
+        self.assertEqual(
+            [row.pk for row in second.context["submissions"]],
+            [row.pk for row in first.context["submissions"]],
+        )
+        voted_row = next(
+            row for row in second.context["submissions"] if row.pk == self.submissions[0].pk
+        )
+        self.assertEqual(voted_row.vote_count, 1)
+        self.assertEqual(second.context["voted_submission_ids"], set())
+
+    def test_signed_in_voter_sees_their_own_votes_after_an_anonymous_render(self) -> None:
+        self._anonymous_render()
+        self.client.force_login(self.voter)
+
+        response = self.client.get(self.list_url())
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["voted_submission_ids"], {self.submissions[0].pk})
+        ProjectVote.objects.create(submission=self.submissions[1], voter=self.voter)
+        after_vote = self.client.get(self.list_url())
+        self.assertEqual(
+            after_vote.context["voted_submission_ids"],
+            {self.submissions[0].pk, self.submissions[1].pk},
+        )
+        counted = {row.pk: row.vote_count for row in after_vote.context["submissions"]}
+        self.assertEqual(counted[self.submissions[1].pk], 1)
+
+    def test_shared_rows_carry_no_viewer_flags(self) -> None:
+        self.client.force_login(self.authors[0])
+        own = self.client.get(self.list_url())
+        self.client.logout()
+        anonymous, _queries = self._anonymous_render()
+
+        own_rows = {row.pk: row.own for row in own.context["submissions"]}
+        self.assertTrue(own_rows[self.submissions[0].pk])
+        self.assertFalse(any(row.own for row in anonymous.context["submissions"]))

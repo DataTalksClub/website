@@ -117,6 +117,12 @@ class ProjectSubmissionForm(BaseProjectSubmissionForm):
             initial["description"] = submission.description
         if enrollment is not None:
             initial["certificate_name"] = learner_profile_certificate_name(enrollment)
+        elif getattr(self.user, "is_authenticated", False):
+            # Not enrolled yet (the page view no longer enrolls): the profile's
+            # certificate name still wins over the account name set above.
+            profile_name = _profile_certificate_name(self.user)
+            if profile_name:
+                initial["certificate_name"] = profile_name
         return initial
 
     def clean_faq_contribution_url(self):
@@ -198,19 +204,23 @@ class ProjectSubmissionForm(BaseProjectSubmissionForm):
         profile.save(update_fields=["certificate_name"])
 
 
-def learner_profile_certificate_name(enrollment: Enrollment) -> str:
-    """The site's certificate-name prefill: profile value, else display name."""
+def _profile_certificate_name(user) -> str:
     from courses.models.learner_profile import (
         learner_profile_for,
         profile_field_default,
     )
 
-    profile = learner_profile_for(enrollment.student)
-    certificate_name = (
+    profile = learner_profile_for(user)
+    return (
         profile.certificate_name
         if profile is not None
         else profile_field_default("certificate_name")
-    )
+    ) or ""
+
+
+def learner_profile_certificate_name(enrollment: Enrollment) -> str:
+    """The site's certificate-name prefill: profile value, else display name."""
+    certificate_name = _profile_certificate_name(enrollment.student)
     if certificate_name:
         return certificate_name
     return enrollment.display_name
@@ -224,18 +234,22 @@ def build_project_submission_form(
     enrollment=None,
     resolve_commit: bool = False,
     auth_headers=None,
+    viewer_rows_loaded: bool = False,
+    submission=None,
 ):
     """The adapter form for the viewer's own submission.
 
     The enrollment is looked up without creating it: the save path creates a
     missing enrollment inside its transaction, so a rejected POST leaves
-    nothing behind. Callers that already resolved the enrollment (the page
-    context get-or-creates it) pass it through. Without one,
+    nothing behind. The project page has already read the viewer's
+    enrollment and submission and passes both with ``viewer_rows_loaded``
+    (``None`` then means "none exists"). Without an enrollment,
     learning-in-public links stay enabled, which matches a brand-new
     enrollment.
     """
-    submission = None
-    if user.is_authenticated:
+    if not viewer_rows_loaded:
+        submission = None
+    if user.is_authenticated and not viewer_rows_loaded:
         if enrollment is None:
             enrollment = Enrollment.objects.filter(
                 student=user,

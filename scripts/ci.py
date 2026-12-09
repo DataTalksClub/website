@@ -351,6 +351,9 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     # Cohort leaderboard cache-miss build (intake 1c968197): narrow-column
     # build, fixed query count and display-name invalidation; new integration code.
     "courses/tests/test_leaderboard_build_queries.py",
+    # Homework and project pages (intake a3e1ee17): shared stats entry, one
+    # read per learner row, no enrolment on a project view; new integration code.
+    "courses/tests/test_homework_project_page_reads.py",
     # Course family boot warmup (intake f74583be): worker boot builds each visible
     # family's anonymous page context; new integration code.
     "courses/tests/test_course_family_warmup.py",

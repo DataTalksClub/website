@@ -1,12 +1,83 @@
+from dataclasses import dataclass
+
 from django.contrib import messages
 from django.http import HttpRequest
-from django.shortcuts import get_object_or_404, redirect, render
+from django.shortcuts import redirect, render
 
+from core.ttl_cache import SharedTTLCache
 from courses.assignment_statistics import calculate_homework_statistics
-from courses.homework_question_stats import homework_question_stats
+from courses.homework_question_stats import QuestionStat, homework_question_stats
 from courses.models.cohort import Cohort
-from courses.models.homework import Homework
-from courses.views.url_utils import canonical_cohort_url_kwargs, get_cohort_or_404
+from courses.models.homework import Homework, HomeworkStatistics
+from courses.views.homework_context import _savepoint_scope, homework_detail_objects
+from courses.views.url_utils import canonical_cohort_url_kwargs
+
+
+@dataclass(frozen=True)
+class HomeworkStatsPageData:
+    stats: HomeworkStatistics
+    question_stats: list[QuestionStat]
+
+
+#: A scored homework's statistics only change when it is rescored, and the
+#: aggregate behind them reads every Answer row of the homework (seconds of
+#: CPU on a large cohort), so one worker computes it for all of them.  Rescoring
+#: saves the homework and its HomeworkStatistics row, and either write replaces
+#: the generation at once; the TTL only bounds writes that send no signal.
+_HOMEWORK_STATS_PAGE_CACHE: SharedTTLCache[tuple[int, tuple[str, ...]], HomeworkStatsPageData] = (
+    SharedTTLCache(
+        "courses.homework_stats_page",
+        ttl_seconds=3600.0,
+        invalidated_by_labels=frozenset(
+            {"courses.homework", "courses.homeworkstatistics", "courses.question"}
+        ),
+    )
+)
+
+
+class _StatisticsRowMissing(Exception):
+    pass
+
+
+class _DegradedStatistics(Exception):
+    """Carries a page built without a question's answer key, which is never stored.
+
+    The key comes back with configuration, not with a database write, so a
+    stored entry would hide it for the whole TTL; and every such view must
+    still log (``report_unavailable_answer``).
+    """
+
+    def __init__(self, page_data: HomeworkStatsPageData) -> None:
+        super().__init__()
+        self.page_data = page_data
+
+
+def homework_stats_page_data(homework: Homework) -> HomeworkStatsPageData:
+    def compute() -> HomeworkStatsPageData:
+        stats = HomeworkStatistics.objects.filter(homework=homework).first()
+        if stats is None:
+            # Creating the row replaces the cache generation, so an entry
+            # computed around the write would be stale the moment it lands.
+            raise _StatisticsRowMissing
+        page_data = HomeworkStatsPageData(
+            stats=stats,
+            question_stats=homework_question_stats(homework),
+        )
+        if any(stat.answer_key_unavailable for stat in page_data.question_stats):
+            raise _DegradedStatistics(page_data)
+        return page_data
+
+    key = (homework.pk, _savepoint_scope())
+    try:
+        try:
+            return _HOMEWORK_STATS_PAGE_CACHE.get_or_compute(key, compute)
+        except _StatisticsRowMissing:
+            # Scoring stores the row, so only a homework scored before
+            # statistics existed lands here, once: create it, then compute.
+            calculate_homework_statistics(homework, force=False)
+            return _HOMEWORK_STATS_PAGE_CACHE.get_or_compute(key, compute)
+    except _DegradedStatistics as degraded:
+        return degraded.page_data
 
 
 def unscored_homework_statistics_response(
@@ -32,14 +103,13 @@ def scored_homework_statistics_response(
     course: Cohort,
     homework: Homework,
 ):
-    stats = calculate_homework_statistics(homework, force=False)
-    question_stats = homework_question_stats(homework)
+    page_data = homework_stats_page_data(homework)
     context = {
         "course": course,
         "course_family": course.course,
         "homework": homework,
-        "stats": stats,
-        "question_stats": question_stats,
+        "stats": page_data.stats,
+        "question_stats": page_data.question_stats,
     }
 
     response = render(request, "homework/stats.html", context)
@@ -52,12 +122,10 @@ def homework_statistics(
     homework_slug: str,
     cohort_identifier: str | int | None = None,
 ):
-    course = get_cohort_or_404(course_slug, cohort_identifier)
-    homework = get_object_or_404(
-        Homework,
-        course=course,
-        slug=homework_slug,
-    )
+    # The cohort and homework rows come from the homework page's shared cache.
+    detail_objects = homework_detail_objects(course_slug, homework_slug, cohort_identifier)
+    course = detail_objects.course
+    homework = detail_objects.homework
 
     if not homework.is_scored():
         response = unscored_homework_statistics_response(

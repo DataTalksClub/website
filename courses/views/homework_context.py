@@ -382,11 +382,14 @@ def authenticated_homework_context(
     questions: list[Question],
     *,
     create_enrollment: bool = False,
+    submission: Submission | None = None,
+    submission_loaded: bool = False,
 ):
-    submission = Submission.objects.filter(
-        homework=homework,
-        student=user,
-    ).first()
+    if not submission_loaded:
+        submission = Submission.objects.filter(
+            homework=homework,
+            student=user,
+        ).first()
     if create_enrollment:
         # Only the authorized mutation path (an actual POST submission) may
         # create the enrollment it submits against.  A GET/HEAD render, a

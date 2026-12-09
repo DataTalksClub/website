@@ -1,4 +1,5 @@
 import logging
+from dataclasses import dataclass
 
 from community_base.coursework.attempt_flow import SUBMIT_PAGE
 from community_base.coursework.project_forms import update_commit_action
@@ -7,11 +8,13 @@ from django.core.exceptions import ValidationError
 from django.http import HttpRequest
 from django.shortcuts import get_object_or_404, redirect, render
 
+from core.ttl_cache import SharedTTLCache
 from course_management.observability import record_event
 from courses.models.cohort import Cohort
 from courses.models.project import Project, project_yaml_criteria
 from courses.registration_wall import require_registration_approval
 from courses.services.attempt_flow import criteria_url, project_rail_context
+from courses.views.homework_context import _savepoint_scope
 from courses.views.project_page_context import (
     project_accepting_submissions,
     project_build_context,
@@ -187,9 +190,64 @@ def handle_project_post(request: HttpRequest, course: Cohort, project: Project):
     )
 
 
+@dataclass(frozen=True)
+class ProjectPageObjects:
+    course: Cohort
+    project: Project
+
+
+#: The project page's viewer-independent rows (cohort, project, its criteria
+#: set and module) live in the shared cache like the homework page's
+#: (``homework_detail_objects``); any write to them replaces the generation.
+_PROJECT_OBJECTS_CACHE: SharedTTLCache[tuple[str, str, str, tuple[str, ...]], ProjectPageObjects] = (
+    SharedTTLCache(
+        "courses.project_page_objects",
+        ttl_seconds=300.0,
+        invalidated_by_labels=frozenset(
+            {
+                "courses.course",
+                "courses.cohort",
+                "courses.project",
+                "courses.sharedmodule",
+                "cb_coursework.reviewcriteriaset",
+            }
+        ),
+    )
+)
+
+
+def project_page_objects(course_slug, project_slug, cohort_identifier=None) -> ProjectPageObjects:
+    def compute() -> ProjectPageObjects:
+        course = get_cohort_or_404(course_slug, cohort_identifier)
+        project = get_object_or_404(
+            Project.objects.select_related("criteria_set", "shared_module"),
+            course=course,
+            slug=project_slug,
+        )
+        project.course = course
+        return ProjectPageObjects(course=course, project=project)
+
+    # A 404 raises out of ``compute`` and is never cached.
+    return _PROJECT_OBJECTS_CACHE.get_or_compute(
+        (
+            course_slug,
+            "" if cohort_identifier is None else str(cohort_identifier),
+            project_slug,
+            _savepoint_scope(),
+        ),
+        compute,
+    )
+
+
 def project_view(request, course_slug, project_slug, cohort_identifier=None):
-    course = get_cohort_or_404(course_slug, cohort_identifier)
-    project = get_object_or_404(Project, course=course, slug=project_slug)
+    if request.method == "POST":
+        # A submission reads the rows it writes against fresh.
+        course = get_cohort_or_404(course_slug, cohort_identifier)
+        project = get_object_or_404(Project, course=course, slug=project_slug)
+    else:
+        objects = project_page_objects(course_slug, project_slug, cohort_identifier)
+        course = objects.course
+        project = objects.project
 
     if request.method == "POST":
         return handle_project_post(

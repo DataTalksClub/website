@@ -7,7 +7,6 @@ from courses.models.project import (
     ProjectSubmission,
 )
 from courses.registration_wall import registration_wall_blocks_user, registration_wall_context
-from courses.services.enrollment import enroll_learner
 from courses.services.enrollment_flags import learning_in_public_disabled
 from courses.services.project_form_adapter import build_project_submission_form
 from courses.services.registration_campaigns import active_campaign_for_cohort
@@ -25,7 +24,8 @@ def project_build_context(request, course: Cohort, project: Project) -> dict:
     is_authenticated = user.is_authenticated
     accepting_submissions = project_accepting_submissions(project)
     wall_blocked = registration_wall_blocks_user(course, user)
-    if is_authenticated and not wall_blocked:
+    viewer_rows_loaded = is_authenticated and not wall_blocked
+    if viewer_rows_loaded:
         user_details = project_context_user_details(user, course, project)
     else:
         user_details = ProjectContextUserDetails(None, None, None)
@@ -48,6 +48,8 @@ def project_build_context(request, course: Cohort, project: Project) -> dict:
             project,
             user=user,
             enrollment=user_details.enrollment,
+            viewer_rows_loaded=viewer_rows_loaded,
+            submission=user_details.submission,
         ),
     }
 
@@ -62,7 +64,10 @@ def project_context_user_details(
     project: Project,
 ) -> ProjectContextUserDetails:
     project_submission = project_context_submission(user, project)
-    enrollment, _ = enroll_learner(user, course)
+    # A page view never enrolls (and so never writes to the primary): the
+    # submit POST creates the enrollment inside its save transaction
+    # (``ProjectSubmissionForm._save_enrollment``), like a homework submit.
+    enrollment = Enrollment.objects.filter(student=user, course=course).first()
     certificate_name = project_context_certificate_name(user, enrollment)
     return ProjectContextUserDetails(
         submission=project_submission,
@@ -84,7 +89,7 @@ def project_context_submission(
 
 def project_context_certificate_name(
     user: User,
-    enrollment: Enrollment,
+    enrollment: Enrollment | None,
 ) -> str | None:
     from courses.models.learner_profile import learner_profile_for, profile_field_default
 
