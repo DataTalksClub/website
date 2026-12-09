@@ -530,6 +530,8 @@ module = [
     "studio_courses.tests.test_production_login_as_routes",
     "courses.tests.test_signed_in_shared_cache_course_list",
     "courses.tests.test_leaderboard_page_cache",
+    "courses.services.project_description",
+    "courses.tests.test_project_page_states",
 ]
 ignore_errors = false
 
