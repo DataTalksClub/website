@@ -11,6 +11,7 @@ consent, idempotency and the page result stay the same.
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from unittest.mock import patch
 
 from community_base.jobs.models import JobIntent
@@ -257,11 +258,80 @@ class ConfirmLinkLatencyTests(SignupEventsBase):
                 confirm_registration_by_token(CourseRegistration, token)[1], "already_confirmed"
             )
 
+    def _seed_member_home(self, *accounts):
+        from courses.services.member_home_cache import _backend, member_home_key
+
+        backend = _backend()
+        for account in accounts:
+            backend.set(member_home_key(account.pk), {"user": account.pk}, 45)
+        return lambda account: backend.get(member_home_key(account.pk))
+
+    def test_confirm_clears_the_members_cached_home_inline_and_after_commit(self):
+        """Intake 7e1c92f6: no post_save on the flip, so both paths drop it by hand."""
+
+        stranger = self.member("stranger@example.com")
+        for standby in (True, False):
+            with self.subTest(standby_path=standby):
+                CourseRegistration.objects.all().delete()
+                account, registration = self.pending_member_registration(
+                    f"member-{standby}@example.com"
+                )
+                entry = self._seed_member_home(account, stranger)
+                lookup = (
+                    patch("courses.registration_confirmation._standby_lookup", return_value=None)
+                    if not standby
+                    else nullcontext()
+                )
+                with lookup:
+                    with self.captureOnCommitCallbacks(execute=False) as callbacks:
+                        response = self.client.get(self.confirm_url(registration))
+                self.assertContains(response, "Your email is confirmed")
+                self.assertIsNone(entry(account))
+                # An entry a concurrent request rebuilt before commit is
+                # dropped again once the confirmation commits.
+                self._seed_member_home(account)
+                with self.captureOnCommitCallbacks(execute=True):
+                    for callback in callbacks:
+                        callback()
+                self.assertIsNone(entry(account))
+                self.assertIsNotNone(entry(stranger))
+
+    def test_address_cascade_clears_the_members_cached_home(self):
+        from django.utils import timezone
+
+        from courses.services import email_verification
+
+        account, registration = self.pending_member_registration()
+        CourseRegistration.objects.filter(pk=registration.pk).update(
+            email_confirmation_sent_at=timezone.now()
+        )
+        stranger = self.member("stranger@example.com")
+        entry = self._seed_member_home(account, stranger)
+        # Checked before the commit callbacks run: the follow-up job's account
+        # write would clear the entry later anyway, and hide a missing drop.
+        with self.captureOnCommitCallbacks(execute=False):
+            done = email_verification.confirm_address(
+                registration.email, method="registration_link"
+            )
+            self.assertEqual(done["registrations"], [registration.pk])
+            self.assertIsNone(entry(account))
+            self.assertIsNotNone(entry(stranger))
+
+    def test_registration_save_clears_the_members_cached_home(self):
+        account, registration = self.pending_member_registration()
+        stranger = self.member("stranger@example.com")
+        entry = self._seed_member_home(account, stranger)
+        registration.status = CourseRegistration.Status.REJECTED
+        registration.save(update_fields=["status"])
+        self.assertIsNone(entry(account))
+        self.assertIsNotNone(entry(stranger))
+
     def test_registration_save_receivers_are_only_the_global_caches(self):
         """Both confirm paths replace ``save()``'s ``post_save`` by hand.
 
-        It clears the TTL caches and leaves the count mark to the job; a new
-        receiver for registrations must be added there too.
+        They clear the TTL caches and the member's cached home and leave the
+        count mark to the job; a new receiver for registrations must be added
+        there too.
         """
 
         sync_receivers, async_receivers = post_save._live_receivers(CourseRegistration)
@@ -273,6 +343,7 @@ class ConfirmLinkLatencyTests(SignupEventsBase):
             [
                 "core.apps.CoreConfig.ready.<locals>._handle_ttl_cache_write",
                 "core.page_cache._handle_model_write",
+                "courses.services.member_home_cache._on_member_row_write",
             ],
         )
 

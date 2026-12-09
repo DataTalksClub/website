@@ -148,6 +148,7 @@ def confirm_address(
         EMAIL_CONFIRMATION_TOKEN_TTL_DAYS,
         queue_confirmed_followups,
     )
+    from courses.services.member_home_cache import forget_member_home
 
     now = now or timezone.now()
     email = normalized(email)
@@ -175,6 +176,9 @@ def confirm_address(
                 continue
             registration.email_confirmed = True
             registration.email_confirmation_confirmed_at = now
+            # No post_save on a queryset UPDATE: drop the member's cached
+            # home here, now and after commit (intake 7e1c92f6).
+            forget_member_home(registration.user_id)
             queue_confirmed_followups(registration)
             done["registrations"].append(registration.pk)
         pendings = PendingCourseRegistration.objects.filter(
