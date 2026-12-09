@@ -106,6 +106,8 @@
                     {% endwith %}
                     {% endwith %}
                   </div>
+                {% elif answer.expected_note and not answer.text %}
+                  <p class="readonly-value">{{ answer.expected_note }}</p>
                 {% elif question.question_type == 'FF' %}
                   <input
                     class="field-input form-control {{ answer.correctly_selected_class }}"
