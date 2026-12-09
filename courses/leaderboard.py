@@ -1,9 +1,11 @@
 import logging
+from bisect import bisect_left
 from time import time
 
 from django.core.cache import cache
 from django.db.models import Sum
 
+from courses.leaderboard_ranking import competition_ranks, rank_among
 from courses.models.cohort import Enrollment
 from courses.models.homework import Submission
 from courses.models.project import (
@@ -32,12 +34,33 @@ def _enrollment_leaderboard_sort_key(enrollment):
 
 
 def _rank_enrollments(enrollments):
+    """Rank the cohort's public leaderboard, then place hidden records on it.
+
+    Positions are counted among the records the public leaderboard shows,
+    so a hidden record never leaves a gap in the visible numbering; a
+    hidden learner still gets the position their score would take there,
+    for their own "Your record" panel.
+    """
     enrollments = sorted(
         enrollments,
         key=_enrollment_leaderboard_sort_key,
     )
-    for rank, enrollment in enumerate(enrollments, 1):
+    visible = [e for e in enrollments if e.display_on_leaderboard]
+    visible_scores = [e.total_score for e in visible]
+    for enrollment, rank in zip(visible, competition_ranks(visible_scores), strict=True):
         enrollment.position_on_leaderboard = rank
+    hidden = [e for e in enrollments if not e.display_on_leaderboard]
+    if hidden:
+        # Ascending negated scores: the count of visible scores strictly
+        # above a hidden one is one bisect, not a scan per hidden record.
+        negated_scores = [-(score or 0) for score in visible_scores]
+        started = rank_among(0, visible_scores) is not None
+        for enrollment in hidden:
+            enrollment.position_on_leaderboard = (
+                bisect_left(negated_scores, -(enrollment.total_score or 0)) + 1
+                if started
+                else None
+            )
     return enrollments
 
 

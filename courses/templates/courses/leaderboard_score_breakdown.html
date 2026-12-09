@@ -1,5 +1,5 @@
 {% extends "core/content_page.html" %}
-{% load breadcrumbs %}
+{% load breadcrumbs custom_filters %}
 
 {% block document_title %}{{ enrollment.display_name }} — {{ enrollment.course.title }} — DataTalks.Club{% endblock %}
 
@@ -294,7 +294,9 @@
                       <span class="record-row-total">{{ submission.total_score }}</span>
                       =
                       {{ submission.questions_score }} (questions)
-                      + {{ submission.faq_score }} (FAQ)
+                      {% if submission.faq_score %}
+                        + {{ submission.faq_score }} (FAQ)
+                      {% endif %}
                       + {{ submission.learning_in_public_score }} (learning in public)
                     </p>
                     {% if submission.homework_link %}
@@ -315,7 +317,7 @@
                         <ul>
                           {% for link in submission.learning_in_public_links %}
                             <li>
-                              <a href="{{ link }}" target="_blank" rel="noopener noreferrer">{{ link }}</a>
+                              <a href="{{ link }}" target="_blank" rel="noopener noreferrer">{{ link|link_label }}</a>
                             </li>
                           {% endfor %}
                         </ul>
@@ -358,7 +360,9 @@
                       + {{ submission.peer_review_score }} (peer review)
                       + {{ submission.project_learning_in_public_score }} (learning in public / project)
                       + {{ submission.peer_review_learning_in_public_score }} (learning in public / peer review)
-                      + {{ submission.project_faq_score }} (FAQ)
+                      {% if submission.project_faq_score %}
+                        + {{ submission.project_faq_score }} (FAQ)
+                      {% endif %}
                     </p>
                     {% if submission.github_link %}
                       <p class="record-fact">
@@ -378,7 +382,7 @@
                         <ul>
                           {% for link in submission.learning_in_public_links %}
                             <li>
-                              <a href="{{ link }}" target="_blank" rel="noopener noreferrer">{{ link }}</a>
+                              <a href="{{ link }}" target="_blank" rel="noopener noreferrer">{{ link|link_label }}</a>
                             </li>
                           {% endfor %}
                         </ul>

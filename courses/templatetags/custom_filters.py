@@ -1,4 +1,4 @@
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from django import template
 from django.template.defaultfilters import stringfilter
@@ -88,3 +88,29 @@ def thousands(value):
         return f"{int(value):,}"
     except (TypeError, ValueError):
         return value
+
+
+LINK_LABEL_MAX_LENGTH = 48
+
+
+@register.filter
+def link_label(url):
+    """A readable label for a pasted link: host and path, shortened.
+
+    "https://www.linkedin.com/posts/jane_mlzoomcamp-activity-7123/" reads
+    "linkedin.com/posts/jane_mlzoomcamp-activity-7123"; a path longer than
+    the label keeps its start and ends in an ellipsis. The full address
+    stays in the link's href.
+    """
+    text = str(url or "").strip()
+    parsed = urlsplit(text)
+    if not parsed.netloc:
+        label = text
+    else:
+        host = parsed.netloc.lower()
+        if host.startswith("www."):
+            host = host[4:]
+        label = host + parsed.path.rstrip("/")
+    if len(label) > LINK_LABEL_MAX_LENGTH:
+        label = label[: LINK_LABEL_MAX_LENGTH - 1].rstrip() + "…"
+    return label

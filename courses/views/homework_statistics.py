@@ -10,7 +10,7 @@ from core.ttl_cache import SharedTTLCache
 from courses.assignment_statistics import calculate_homework_statistics
 from courses.homework_question_stats import QuestionStat, homework_question_stats
 from courses.models.cohort import Cohort
-from courses.models.homework import Homework, HomeworkStatistics
+from courses.models.homework import Homework, HomeworkStatistics, Submission
 from courses.views.homework_context import _savepoint_scope, homework_detail_objects
 from courses.views.url_utils import canonical_cohort_url_kwargs
 
@@ -61,6 +61,11 @@ def homework_stats_page_data(homework: Homework) -> HomeworkStatsPageData:
             # Creating the row replaces the cache generation, so an entry
             # computed around the write would be stale the moment it lands.
             raise _StatisticsRowMissing
+        if stats.total_submissions != Submission.objects.filter(homework=homework).count():
+            # A row written before the submissions arrived said "0
+            # submissions" over a question breakdown counting 969: rewrite it
+            # from the submissions the breakdown reads, then compute.
+            raise _StatisticsRowMissing
         page_data = HomeworkStatsPageData(
             stats=stats,
             question_stats=homework_question_stats(homework),
@@ -75,9 +80,18 @@ def homework_stats_page_data(homework: Homework) -> HomeworkStatsPageData:
             return _HOMEWORK_STATS_PAGE_CACHE.get_or_compute(key, compute)
         except _StatisticsRowMissing:
             # Scoring stores the row, so only a homework scored before
-            # statistics existed lands here, once: create it, then compute.
-            calculate_homework_statistics(homework, force=False)
-            return _HOMEWORK_STATS_PAGE_CACHE.get_or_compute(key, compute)
+            # statistics existed (or whose row predates its submissions)
+            # lands here, once: write the row, then compute.
+            stats = calculate_homework_statistics(homework, force=False)
+            try:
+                return _HOMEWORK_STATS_PAGE_CACHE.get_or_compute(key, compute)
+            except _StatisticsRowMissing:
+                # Submissions still arriving between the write and the read:
+                # show the row just written, uncached, rather than fail.
+                return HomeworkStatsPageData(
+                    stats=stats,
+                    question_stats=homework_question_stats(homework),
+                )
     except _DegradedStatistics as degraded:
         return degraded.page_data
 

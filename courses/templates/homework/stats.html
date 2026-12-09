@@ -1,12 +1,12 @@
 {% extends "core/content_page.html" %}
-{% load breadcrumbs static %}
+{% load breadcrumbs custom_filters static %}
 
 {% block document_title %}{{ homework.title }} statistics — {{ course.title }} — DataTalks.Club{% endblock %}
 
 {% block metadata %}
     {{ block.super }}
     <meta name="robots" content="noindex">
-    <meta name="description" content="Distribution of scores and reported study time for {{ homework.title }}.">
+    <meta name="description" content="{{ homework.title }} statistics, {{ course.title }}: scores, reported study time and answers per question.">
 {% endblock %}
 
 {% block page_styles %}
@@ -241,12 +241,10 @@
         {% breadcrumbs "Courses" course_list_url course_family.title course_family_url course.identifier cohort_url homework.title homework_url %}
         <div class="stats-hero-inner">
           <h1 id="stats-heading">{{ homework.title }} Statistics</h1>
-          <p class="stats-lede">
-            Distribution of scores and reported study time for this homework.
-          </p>
+          <p class="stats-lede">{{ course.title }}</p>
           <div class="stat-tiles stats-headline">
             <div class="stat-tile">
-              <strong>{{ stats.total_submissions }}</strong>
+              <strong>{{ stats.total_submissions|thousands }}</strong>
               <span>submissions</span>
             </div>
             <div class="stat-tile">
@@ -392,11 +390,11 @@
                     <h3>{{ forloop.counter }}. {{ q.text }}</h3>
                     {% if q.pct_correct is not None %}
                       <p class="stats-question-count">
-                        {{ q.correct }} / {{ q.total }} correct
+                        {{ q.correct|thousands }} / {{ q.total|thousands }} correct
                         <strong>({{ q.pct_correct }}%)</strong>
                       </p>
                     {% else %}
-                      <p class="stats-question-count">{{ q.total }} answers</p>
+                      <p class="stats-question-count">{{ q.total|thousands }} answers</p>
                     {% endif %}
                     {% if q.answer_key_unavailable %}
                       <p class="stats-note">The correct answer for this question is not available right now.</p>
@@ -418,7 +416,7 @@
                             </p>
                             <div class="stats-option-share">
                               {% include "core/_progress_bar.html" with value=opt.pct max=100 percent=opt.pct label="Share of answers for option " label_suffix=opt.index %}
-                              <p class="stats-option-count">{{ opt.count }} ({{ opt.pct }}%)</p>
+                              <p class="stats-option-count">{{ opt.count|thousands }} ({{ opt.pct }}%)</p>
                             </div>
                           </div>
                         {% endfor %}
@@ -441,7 +439,7 @@
                             {% for value, count in q.free_form_values %}
                               <tr>
                                 <th scope="row">{{ value }}</th>
-                                <td class="stats-numeric">{{ count }}</td>
+                                <td class="stats-numeric">{{ count|thousands }}</td>
                               </tr>
                             {% endfor %}
                           </tbody>

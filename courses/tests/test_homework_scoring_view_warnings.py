@@ -16,7 +16,7 @@ class HomeworkScoringViewWarningTests(HomeworkScoringViewBase):
         self.assertIn("Correct answers are shown below.", content)
         self.assertIn("Log in to view my results", content)
         self.assertIn("Correct answers", content)
-        self.assertIn("Review the expected answers", content)
+        self.assertNotIn("Review the expected answers", content)
         self.assertIn('type="radio"', content)
         self.assertIn('type="checkbox"', content)
         self.assertIn('type="text"', content)

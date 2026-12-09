@@ -46,7 +46,9 @@ class CourseLeaderboardViewTests(CourseLeaderboardViewTestBase):
             enrollments["e5"].display_name,
         ]
         self.assert_leaderboard_order(response, expected_order)
-        expected_positions = [1, 2, 3, 4, None, None]
+        # Learners who enrolled after the last scoring run share the position
+        # their zero score takes, never a blank.
+        expected_positions = [1, 2, 3, 4, 5, 5]
         self.assert_leaderboard_positions(response, expected_positions)
 
     def test_not_enrolled_yet_but_leaderboard_displays(self):

@@ -2,7 +2,7 @@ import statistics
 
 from django.utils import timezone
 
-from courses.models.cohort import CourseRegistration, Enrollment
+from courses.models.cohort import CourseRegistration, DeliveryMode, Enrollment
 from courses.models.homework import Submission
 from courses.models.project import Project
 from courses.views.dashboard_engagement import (
@@ -110,6 +110,7 @@ def dashboard_context(course):
         "engagement_span_start": engagement_span[0] if engagement_span else None,
         "engagement_span_end": engagement_span[1] if engagement_span else None,
         "lifecycle_status": dashboard_lifecycle_status(course),
+        "is_self_paced": course.delivery_mode == DeliveryMode.SELF_PACED.value,
         **total_score_distribution,
         **project_stats,
     }
@@ -220,9 +221,12 @@ def dashboard_lifecycle_status(course):
     already gives an edition card -- finished cohorts read against
     ``finished``, everything else reads against ``start_date`` -- but for one
     cohort rather than a strip of them, so there is no registration-campaign
-    override or self-paced branch to carry.
+    override to carry. A self-paced cohort has no dates to read, so it says
+    what it is rather than "in progress".
     """
 
+    if course.delivery_mode == DeliveryMode.SELF_PACED.value:
+        return {"words": "self-paced", "variant": "open"}
     if course.finished:
         return {"words": "finished cohort", "variant": "wait"}
     today = timezone.localdate()

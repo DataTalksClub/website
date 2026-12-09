@@ -51,9 +51,7 @@
       instructions button already owns that job, and repeating it beside the
       heading cost a paragraph to say nothing new.
     {% endcomment %}
-    {% if homework.is_scored and not is_authenticated %}
-      <p class="submission-support">Review the expected answers for this scored homework.</p>
-    {% elif is_authenticated and accepting_submissions and not homework.is_scored and not registration_wall_blocked %}
+    {% if is_authenticated and accepting_submissions and not homework.is_scored and not registration_wall_blocked %}
       <p class="submission-support">Partial answers are fine &mdash; save as often as you like. Unanswered questions score zero, not a penalty.</p>
     {% endif %}
     <ol class="questions submission-fields homework-fields homework-questions cmp-form-fields">

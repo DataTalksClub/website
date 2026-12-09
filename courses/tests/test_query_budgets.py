@@ -101,6 +101,9 @@ class WarmRenderQueryBudgetTests(TestCase):
             course=self.cohorts[0],
             display_name="Budget Learner",
             certificate_url="https://example.com/cert/1",
+            # A scored learner: before any score the leaderboard shows its
+            # empty state instead of student rows.
+            total_score=10,
         )
         past_project = Project.objects.get(course=self.cohorts[0])
         for i in range(6):
