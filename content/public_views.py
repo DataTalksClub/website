@@ -2686,7 +2686,7 @@ def person_detail(request: HttpRequest, slug: str) -> HttpResponse:
         or (profile.guest_intro.summary if profile.guest_intro else "")
         or f"{person['title']} — DataTalks.Club"
     )
-    return _render(
+    response = _render(
         request,
         "public/person_detail.html",
         path=person["public_path"],
@@ -2714,6 +2714,12 @@ def person_detail(request: HttpRequest, slug: str) -> HttpResponse:
             "breadcrumbs": person_trail,
         },
     )
+    if not any(item.state_label for group in profile.groups for item in group.items):
+        # Only past events: no count on this page can still move.
+        from core.page_cache import COUNT_FREE_RESPONSE_ATTR
+
+        setattr(response, COUNT_FREE_RESPONSE_ATTR, True)
+    return response
 
 
 @csrf_exempt

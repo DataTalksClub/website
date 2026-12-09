@@ -765,6 +765,14 @@ RELEASE_STABLE_VIEWS = COUNT_FREE_VIEWS | {"content.public_views.person_detail"}
 #: the mark so a page-cache hit is retained the same way.
 QUIET_RESPONSE_ATTR = "dtc_quiet_edge_page"
 
+#: A count-sensitive view sets this attribute on its response when this page
+#: shows no live registration count: a person with no upcoming event lists
+#: only past events, whose counts no longer move (as on ``events_past``).  The
+#: stored entry keeps the mark and a count write then never re-renders it, so
+#: a registration does not orphan every person page (intake a76a3764).  A new
+#: upcoming event for the person is an event write and bumps its family.
+COUNT_FREE_RESPONSE_ATTR = "dtc_count_free_page"
+
 #: Request attribute a view sets to ``{default-cache key: value}``: the version
 #: keys its page was rendered under.  The stored entry keeps them and a hit is
 #: served only while every key still holds the same value, for pages whose
@@ -1306,6 +1314,7 @@ def store_response(
         "cache_control": response.get("Cache-Control", ""),
         "vary": response.get("Vary", ""),
         "quiet": bool(getattr(response, QUIET_RESPONSE_ATTR, False)),
+        "count_free": bool(getattr(response, COUNT_FREE_RESPONSE_ATTR, False)),
         "release": _release_identity(),
         "keep_noindex": bool(getattr(response, KEEP_NOINDEX_ATTR, False)),
     }
@@ -1387,7 +1396,11 @@ def cached_response(
     for family, family_key in zip(families, family_keys, strict=True):
         if stored_families.get(family) != tokens[family_key]:
             return None
-    if count_sensitive and _counts_are_stale(entry, found.get(_COUNTS_CHANGED_KEY)):
+    if (
+        count_sensitive
+        and not entry.get("count_free")
+        and _counts_are_stale(entry, found.get(_COUNTS_CHANGED_KEY))
+    ):
         return None
     if not _dependencies_hold(entry.get("dependencies")):
         return None

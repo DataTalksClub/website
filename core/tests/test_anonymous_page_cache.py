@@ -500,6 +500,38 @@ class AnonymousPageCacheTests(TestCase):
                 with mock.patch.object(page_cache.time, "time", return_value=later):
                     self.assertEqual(self.client.get(path).headers.get("X-Page-Cache"), "HIT")
 
+    def test_person_page_without_an_upcoming_event_ignores_count_only_writes(self) -> None:
+        # Intake a76a3764: every registration re-rendered every person page
+        # older than five minutes, so warmed person pages rarely hit.
+        from unittest import mock
+
+        from django.apps import apps
+
+        from content.person_content import person_view
+        from core import page_cache
+
+        def has_upcoming(record: dict[str, Any]) -> bool:
+            profile = person_view(record)
+            return any(item.state_label for group in profile.groups for item in group.items)
+
+        people = catalogue.people()
+        past_only = next(record for record in people if not has_upcoming(record))
+        upcoming = next((record for record in people if has_upcoming(record)), None)
+        expected = {str(past_only["public_path"]): True}
+        if upcoming is not None:
+            expected[str(upcoming["public_path"])] = False
+        for path, count_free in expected.items():
+            with self.subTest(page=path):
+                self._miss_then_hit(path)
+                with self.captureOnCommitCallbacks(execute=True):
+                    page_cache._handle_model_write(
+                        sender=apps.get_model("events.eventregistration")
+                    )
+                later = page_cache.time.time() + page_cache.COUNT_FRESHNESS_SECONDS + 1
+                with mock.patch.object(page_cache.time, "time", return_value=later):
+                    hit = self.client.get(path).headers.get("X-Page-Cache") == "HIT"
+                self.assertEqual(hit, count_free)
+
     def test_learner_answers_and_operational_records_do_not_invalidate(self) -> None:
         from django.apps import apps
 
