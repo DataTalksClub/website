@@ -630,6 +630,36 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "unfold.sites.search": PRIVATE_DYNAMIC,
 }
 
+#: Package announcement views.  The package mounts them only when the site
+#: configures ``SERVICE_ANNOUNCEMENT_ADAPTER``, so the registry classifies
+#: them under exactly the same condition: an entry for a route that does not
+#: resolve fails the stale-entry guard, a missing entry for one that does
+#: fails the completeness guard.
+ANNOUNCEMENT_ROUTE_CLASSES: dict[str, str] = {
+    "community_base.mail.announcement_views.announcement_list": PRIVATE_DYNAMIC,
+    "community_base.mail.announcement_views.announcement_compose": PRIVATE_DYNAMIC,
+    "community_base.mail.announcement_views.announcement_detail": PRIVATE_DYNAMIC,
+}
+
+
+def announcement_route_classes(*, adapter_configured: bool) -> dict[str, str]:
+    """The announcement route classes that apply to this site's configuration."""
+
+    return dict(ANNOUNCEMENT_ROUTE_CLASSES) if adapter_configured else {}
+
+
+def _announcement_adapter_configured() -> bool:
+    from django.conf import settings
+
+    return bool(
+        (getattr(settings, "COMMUNITY_BASE", None) or {}).get("SERVICE_ANNOUNCEMENT_ADAPTER")
+    )
+
+
+ROUTE_CACHE_CLASSES.update(
+    announcement_route_classes(adapter_configured=_announcement_adapter_configured())
+)
+
 #: View paths registered by reviewed development-only URLconfs
 #: (``core.tests.seo_fixture_urls``).  The registry-completeness test allows
 #: exactly these to exist without appearing in the production resolver.
