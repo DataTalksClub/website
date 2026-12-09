@@ -3,7 +3,7 @@ from datetime import timedelta
 from unittest.mock import patch
 
 from allauth.account.models import EmailAddress
-from community_base.curriculum.models import Cohort, Course, Enrollment
+from community_base.curriculum import models as curriculum
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.core.exceptions import PermissionDenied
@@ -13,6 +13,7 @@ from django.utils import timezone
 
 from core.gunicorn_logging import redact_token_path
 from core.safe_logging import SafeJsonFormatter
+from courses.models import Cohort, Course, CourseRegistration, Enrollment, RegistrationCampaign
 from slack_access import services
 from slack_access.forms import VOUCH_WARNING
 from slack_access.models import Application, Decision, JoinObservation, Membership
@@ -79,7 +80,7 @@ class FlowTests(TestCase):
         cohort = Cohort.objects.create(
             course=course, slug="synthetic-cohort", title="Synthetic cohort"
         )
-        Enrollment.objects.create(user=self.applicant, cohort=cohort)
+        Enrollment.objects.create(student=self.applicant, course=cohort)
         application = self.apply(sponsor=False)
         self.assertEqual(application.state, "approved")
         self.assertEqual(application.approval_source, "course")
@@ -89,13 +90,67 @@ class FlowTests(TestCase):
         with self.assertRaises(PermissionDenied):
             services.issue_link(self.applicant)
 
-    def test_unenrolled_course_does_not_auto_approve(self):
-        course = Course.objects.create(slug="synthetic-course", title="Synthetic course")
-        cohort = Cohort.objects.create(
+    def test_shared_curriculum_row_alone_does_not_auto_approve(self):
+        course = curriculum.Course.objects.create(slug="synthetic-course", title="Synthetic course")
+        cohort = curriculum.Cohort.objects.create(
             course=course, slug="synthetic-cohort", title="Synthetic cohort"
         )
-        Enrollment.objects.create(user=self.applicant, cohort=cohort, unenrolled_at=timezone.now())
+        curriculum.Enrollment.objects.create(user=self.applicant, cohort=cohort)
         self.assertEqual(self.apply(sponsor=False).state, "pending")
+
+    def test_migrated_registration_matches_verified_address_without_an_account_link(self):
+        campaign = RegistrationCampaign.objects.create(slug="de-zoomcamp", title="DE Zoomcamp")
+        CourseRegistration.objects.create(
+            campaign=campaign,
+            email=self.applicant.email.upper(),
+            email_confirmed=True,
+        )
+        self.assertEqual(self.apply(sponsor=False).approval_source, "course")
+
+    def test_recheck_refuses_other_account_and_unapproved_course_registrations(self):
+        application = self.apply(sponsor=False)
+        campaign = RegistrationCampaign.objects.create(slug="de-zoomcamp", title="DE Zoomcamp")
+        registration = CourseRegistration.objects.create(
+            campaign=campaign,
+            user=self.sponsor,
+            email=self.applicant.email,
+            email_confirmed=True,
+            status=CourseRegistration.Status.APPROVED,
+        )
+        self.assertEqual(services.refresh_course_approval(self.applicant).state, "pending")
+        row = CourseRegistration.objects.filter(pk=registration.pk)
+        row.update(user=None, status=CourseRegistration.Status.REJECTED)
+        self.assertEqual(services.refresh_course_approval(self.applicant).state, "pending")
+        campaign.requires_approval = True
+        campaign.save(update_fields=["requires_approval"])
+        row.update(status=CourseRegistration.Status.PENDING)
+        self.assertEqual(services.refresh_course_approval(self.applicant).state, "pending")
+        self.assertFalse(
+            Decision.objects.filter(application=application, action="approve_course").exists()
+        )
+
+    def test_eligible_registration_does_not_override_verification_or_bans(self):
+        application = self.apply(sponsor=False)
+        campaign = RegistrationCampaign.objects.create(slug="de-zoomcamp", title="DE Zoomcamp")
+        CourseRegistration.objects.create(
+            campaign=campaign,
+            user=self.applicant,
+            email=self.applicant.email,
+            email_confirmed=True,
+            status=CourseRegistration.Status.APPROVED,
+        )
+        self.client.force_login(self.applicant)
+        url = reverse("slack-access:application")
+        addresses = EmailAddress.objects.filter(user=self.applicant)
+        addresses.update(verified=False)
+        self.assertEqual(self.client.post(url, {"action": "recheck_course"}).status_code, 403)
+        addresses.update(verified=True)
+        Membership.objects.create(
+            user=self.applicant, slack_user_id="U000008", banned_at=timezone.now()
+        )
+        self.assertEqual(self.client.post(url, {"action": "recheck_course"}).status_code, 403)
+        application.refresh_from_db()
+        self.assertEqual(application.state, "pending")
 
     def test_staff_permission_and_vouch_required(self):
         application = self.apply(sponsor=False)
@@ -322,7 +377,10 @@ class FlowTests(TestCase):
         cohort = Cohort.objects.create(
             course=course, slug="synthetic-cohort", title="Synthetic cohort"
         )
-        Enrollment.objects.create(user=self.applicant, cohort=cohort)
+        with self.captureOnCommitCallbacks(execute=True):
+            Enrollment.objects.create(student=self.applicant, course=cohort)
+            application.refresh_from_db()
+            self.assertEqual(application.state, "pending")
         self.client.force_login(self.applicant)
         self.assertEqual(self.client.get(reverse("slack-access:application")).status_code, 200)
         application.refresh_from_db()
@@ -336,7 +394,8 @@ class FlowTests(TestCase):
         cohort = Cohort.objects.create(
             course=course, slug="synthetic-cohort", title="Synthetic cohort"
         )
-        Enrollment.objects.create(user=self.applicant, cohort=cohort)
+        with self.captureOnCommitCallbacks(execute=True):
+            Enrollment.objects.create(student=self.applicant, course=cohort)
         self.assertEqual(services.refresh_course_approval(self.applicant).state, "rejected")
 
     def test_join_conflicting_member_identity_does_not_revoke_other_application(self):
@@ -367,8 +426,8 @@ class FlowTests(TestCase):
         application = self.apply(sponsor=False)
         course = Course.objects.create(slug="safe-course", title="Synthetic course")
         cohort = Cohort.objects.create(course=course, slug="safe-cohort", title="Synthetic cohort")
-        with patch("slack_access.signals.refresh_course_approval"):
-            Enrollment.objects.create(user=self.applicant, cohort=cohort)
+        with self.captureOnCommitCallbacks(execute=False):
+            Enrollment.objects.create(student=self.applicant, course=cohort)
         before = Decision.objects.count()
         self.client.force_login(self.applicant)
         url = reverse("slack-access:application")

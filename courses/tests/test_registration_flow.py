@@ -23,6 +23,9 @@ from accounts.models import User
 from courses.models import Cohort, Course, CourseRegistration, RegistrationCampaign
 from courses.models.learner_profile import LearnerProfile
 from courses.models.pending_registration import PendingCourseRegistration
+from slack_access.models import Application
+
+SLACK_ANSWERS = {"who": "Test learner", "work": "Test workplace", "what": "Study data"}
 
 
 @override_settings(REGISTRATION_REQUIRES_ACCOUNT=True)
@@ -146,6 +149,9 @@ class NewVisitorTests(RegistrationFlowBase):
         done = other_device.get(self.page).content.decode()
         self.assertIn("Thanks for confirming your email, you&#x27;re registered for", done)
         self.assertIn("Go to the course", done)
+        slack = other_device.post(reverse("slack-access:application"), SLACK_ANSWERS)
+        self.assertEqual(slack.status_code, 302)
+        self.assertEqual(Application.objects.get(user=account).state, Application.State.APPROVED)
 
         # The link again: nothing new, back to the course page.
         again = other_device.post(path)
@@ -272,6 +278,14 @@ class MemberTests(RegistrationFlowBase):
         pending_page = self.client.get(self.page).content.decode()
         self.assertIn("Check your inbox to finish registering", pending_page)
 
+        slack_url = reverse("slack-access:application")
+        self.assertEqual(self.client.post(slack_url, SLACK_ANSWERS).status_code, 302)
+        application = Application.objects.get(user=account)
+        self.assertEqual(application.state, Application.State.PENDING)
+        self.assertEqual(self.client.post(slack_url, {"action": "recheck_course"}).status_code, 302)
+        application.refresh_from_db()
+        self.assertEqual(application.state, Application.State.PENDING)
+
         confirm = self.client.get(
             reverse("registration_confirm", args=[registration.email_confirmation_token])
         )
@@ -281,6 +295,10 @@ class MemberTests(RegistrationFlowBase):
         done_page = self.client.get(self.page).content.decode()
         self.assertIn("You are already registered", done_page)
         self.assertIn("Go to the course", done_page)
+        self.assertEqual(self.client.post(slack_url, {"action": "recheck_course"}).status_code, 302)
+        application.refresh_from_db()
+        self.assertEqual(application.state, Application.State.APPROVED)
+        self.assertEqual(application.approval_source, "course")
 
     def test_an_unsubscribed_member_is_not_asked_and_stays_unsubscribed(self):
         account = self.member(

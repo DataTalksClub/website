@@ -6,18 +6,19 @@ from datetime import timedelta
 from urllib.parse import urlsplit
 
 from allauth.account.models import EmailAddress
-from community_base.curriculum.models import Enrollment
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
-from django.db.models import Exists, OuterRef
+from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
 from accounts.identity_resolution import identity_state_eligible
 from accounts.identity_values import normalize_account_email
 from accounts.services.email_verification import is_account_email_verified
 from accounts.studio_authorization import has_explicit_permission
+from courses.models import CourseRegistration, Enrollment
+from courses.services.email_verification import normalized
 from management_auth.models import APIPrincipal
 from management_auth.services import principal_has_permission
 
@@ -142,6 +143,31 @@ def _approve(application, source, actor=None, *, unbanned_checked=False):
     return application
 
 
+def _course_eligible(user):
+    """Check current course records for an applicant whose account passed verification."""
+    enrollments = Enrollment.objects.filter(student=user).values("pk")
+    # Imports can leave a registration unattached. Its confirmed address must
+    # match the account, and a row attached to another user cannot be claimed.
+    registrations = (
+        CourseRegistration.objects.filter(
+            email_normalized=normalized(user.email),
+            email_confirmed=True,
+        )
+        .filter(Q(user=user) | Q(user__isnull=True))
+        .filter(
+            Q(status=CourseRegistration.Status.APPROVED)
+            # Open offers can have imported rows with the default pending status.
+            | Q(
+                Q(course__isnull=True) | Q(course__requires_registration_approval=False),
+                status=CourseRegistration.Status.PENDING,
+                campaign__requires_approval=False,
+            )
+        )
+        .values("pk")
+    )
+    return enrollments.union(registrations, all=True).exists()
+
+
 @transaction.atomic
 def apply(user, *, who, work, what, sponsor=None):
     _lock()
@@ -166,11 +192,7 @@ def apply(user, *, who, work, what, sponsor=None):
             sponsor=sponsor,
         )
         Decision.objects.create(application=application, actor=user, action="apply")
-    # Active current-domain enrollment is authoritative. A pending course application is not.
-    if (
-        application.state == Application.State.PENDING
-        and Enrollment.objects.filter(user=user, unenrolled_at__isnull=True).exists()
-    ):
+    if application.state == Application.State.PENDING and _course_eligible(user):
         # ``user`` is this application's user and passed _unbanned above, under the lock.
         return _approve(application, "course", unbanned_checked=True)
     return application
@@ -178,15 +200,11 @@ def apply(user, *, who, work, what, sponsor=None):
 
 @transaction.atomic
 def refresh_course_approval(user):
-    """Reconcile a pending request with current enrollment, including later enrollment."""
+    """Reconcile a pending request with current course participation."""
     _lock()
     _verified_unbanned(user)
     application = Application.objects.select_for_update().filter(user=user).first()
-    if (
-        application
-        and application.state == Application.State.PENDING
-        and Enrollment.objects.filter(user=user, unenrolled_at__isnull=True).exists()
-    ):
+    if application and application.state == Application.State.PENDING and _course_eligible(user):
         return _approve(application, "course", unbanned_checked=True)
     return application
 
