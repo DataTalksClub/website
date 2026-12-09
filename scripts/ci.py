@@ -213,6 +213,7 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "scripts/tests/test_import_academy_sessions.py",
     "scripts/tests/test_import_academy_signups.py",
     "scripts/tests/test_legacy_project_urls.py",
+    "scripts/tests/test_legacy_note_repair.py",
     "scripts/tests/test_import_email_audience_merge.py",
     "courses/tests/test_enrollment_error_accessibility.py",
     "studio_courses/tests/test_enrollment_sorting.py",
@@ -538,6 +539,8 @@ PRODUCTION_IMPORT_PYTHON: Final = (
     # Legacy Zoomcamp project links: each learner's own repository or none.
     "scripts/prod/import_legacy_project_url_repair.py",
     "scripts/prod/legacy_zoomcamp/project_urls.py",
+    # Legacy Zoomcamp import note: replaced by plain descriptions.
+    "scripts/prod/import_legacy_note_repair.py",
     # CMP registration referrals (GenMedia invites, cross-sell) onto referred_by.
     "courses/services/cmp_registration_referral_import.py",
     "courses/tests/test_cmp_registration_referral_import.py",

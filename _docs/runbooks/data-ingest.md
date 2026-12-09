@@ -1130,6 +1130,20 @@ deploy/oneoff.sh run --name legacy-project-url-repair --input <pruned zoomcamp-s
        --source-repo /oneoff/input/zoomcamp-scoring [--apply]
 ```
 
+Until 2026-12-09 the importer also wrote "Imported from the archived
+DataTalksClub/zoomcamp-scoring history. …" as every historical cohort, homework and
+project description, so it became the homework page lede and meta description. It now
+writes plain descriptions (cohort: "<course> <year> cohort.", homework: "<cohort>
+homework: <title>.", project: empty). `scripts/prod/import_legacy_note_repair.py`
+rewrites the rows that still carry the note to those values and leaves any other text
+alone. It needs no source checkout; dry run unless `--apply`:
+
+```
+deploy/oneoff.sh run --name legacy-note-repair \
+    -- python scripts/prod/import_legacy_note_repair.py \
+       --deployment-target website-production --allow-production-write website-production [--apply]
+```
+
 ### 14 — Event identity manifest
 
 `~/prod/dtc-data/content-staging/event_identity_manifest.json` — schema version 4, **421 events**

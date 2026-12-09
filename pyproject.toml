@@ -297,6 +297,8 @@ module = [
     "scripts.prod.import_legacy_project_url_repair",
     "scripts.prod.legacy_zoomcamp.project_urls",
     "scripts.tests.test_legacy_project_urls",
+    "scripts.prod.import_legacy_note_repair",
+    "scripts.tests.test_legacy_note_repair",
     "scripts.prod.import_email_audience_merge",
     "scripts.tests.test_import_email_audience_merge",
     "scripts.prod.import_podcast_episode_pictures",
