@@ -17,8 +17,9 @@ started at gunicorn boot (``manage.py refresh_public_pages``) renews, every
 ``REFRESH_AGE_SECONDS``:
 
 1. every visible family's shared public half, built by the request path's own
-   builder with no reader (``refresh_course_family_public_entries``), and
-2. every family's anonymous page, through an ordinary anonymous ``GET`` of
+   builder with no reader (``refresh_course_family_public_entries``), and the
+   /courses catalogue's (``refresh_course_list_public_entry``), and
+2. every family's anonymous page and /courses, through an ordinary anonymous ``GET`` of
    the full middleware stack, exactly as ``core.page_cache_warm`` does: the
    stored entry is dropped first so the request renders and stores a new one.
 
@@ -112,6 +113,22 @@ def _render_anonymous_page(client: Any, path: str) -> bool:
     return _outcome(client.get(path, secure=True)) == "stored"
 
 
+def _refresh_course_list_entry() -> list[str]:
+    """The /courses catalogue's shared half and page path (intake 633ca85c)."""
+
+    from core.request_cache import bind_request_memo, reset_request_memo
+    from courses.views.course_list import refresh_course_list_public_entry
+
+    token = bind_request_memo()
+    try:
+        return [refresh_course_list_public_entry()]
+    except Exception:
+        logger.warning("course_list_refresh_failed", exc_info=True)
+        return []
+    finally:
+        reset_request_memo(token)
+
+
 def refresh_once(*, force: bool = False) -> RefreshResult:
     """One tick: refresh the family entries and pages if due and claimed."""
 
@@ -150,6 +167,7 @@ def refresh_once(*, force: bool = False) -> RefreshResult:
         # Public rows only, read like an anonymous GET would read them.
         with replica_reads():
             paths = refresh_course_family_public_entries()
+            paths.extend(_refresh_course_list_entry())
         result.entries = len(paths)
         client = Client(HTTP_HOST=_canonical_host(), raise_request_exception=False)
         for path in paths:

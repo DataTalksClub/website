@@ -37,6 +37,20 @@ def normalized_user_email(user) -> str:
 
 
 def registered_campaign_ids(campaign_ids, user):
+    from core.request_cache import current_memo
+    from courses.services.viewer_state import viewer_registrations
+
+    if current_memo() is not None:
+        # In a request: reuse the viewer's registration snapshot that the
+        # unconfirmed-registration banner reads anyway (one query, not two).
+        email_normalized = normalized_user_email(user)
+        wanted = set(campaign_ids)
+        return {
+            registration.campaign_id
+            for registration in viewer_registrations(user)
+            if registration.campaign_id in wanted
+            and registration.email_normalized == email_normalized
+        }
     email_normalized = normalized_user_email(user)
     registration_ids = CourseRegistration.objects.filter(
         campaign_id__in=campaign_ids,
@@ -47,9 +61,7 @@ def registered_campaign_ids(campaign_ids, user):
 
 def mark_registered_course(course, registered_campaign_ids) -> None:
     campaign = getattr(course, "registration_campaign", None)
-    course.is_registered = (
-        campaign is not None and campaign.id in registered_campaign_ids
-    )
+    course.is_registered = campaign is not None and campaign.id in registered_campaign_ids
 
 
 def mark_registered_courses(courses, user) -> None:

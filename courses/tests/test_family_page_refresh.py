@@ -21,6 +21,7 @@ from django.core.management import get_commands
 from django.db import connection
 from django.test import SimpleTestCase, override_settings
 from django.test.utils import CaptureQueriesContext
+from django.urls import reverse
 
 from core import page_cache, public_page_refresh
 from core.db_router import _is_write_sql
@@ -109,9 +110,11 @@ class FamilyPageRefreshTests(shared_family_tests.SignedInFamilySharedCacheTests)
             # The visitor's request after the refresh does not build again.
             self._get(self.visitor)
         self.assertEqual(result.pages_stored, result.entries)
-        self.assertEqual(build.call_count, result.entries)
+        # One build per family; the last entry is the /courses catalogue.
+        self.assertEqual(build.call_count, result.entries - 1)
         self.client.logout()
         self.assertEqual(self.client.get(self.path).headers.get("X-Page-Cache"), "HIT")
+        self.assertEqual(self.client.get(reverse("course_list")).headers.get("X-Page-Cache"), "HIT")
 
     def test_a_refresh_is_due_on_age_generation_and_day_only(self) -> None:
         self.assertTrue(public_page_refresh.refresh_once().refreshed)
