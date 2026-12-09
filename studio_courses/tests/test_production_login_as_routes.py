@@ -11,7 +11,8 @@ import importlib.util
 from datetime import UTC, datetime
 from pathlib import Path
 
-from django.test import Client, TestCase, override_settings
+from django.template.base import Lexer, TokenType
+from django.test import Client, SimpleTestCase, TestCase, override_settings
 from django.urls import NoReverseMatch, reverse
 
 from accounts.studio_test_support import grant_studio_role
@@ -114,3 +115,57 @@ class StudioPagesWithoutLoginAsRoutesTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertNotContains(response, "Log in as student")
+
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SKIPPED_DIRS = {".git", ".venv", "node_modules", "staticfiles"}
+
+
+def _repo_templates():
+    for path in sorted(REPO_ROOT.rglob("*.html")):
+        if SKIPPED_DIRS.isdisjoint(path.relative_to(REPO_ROOT).parts):
+            yield path
+
+
+def _ungated_loginas_reverses(source):
+    """Lines that reverse a loginas route outside an ``if login_as_enabled`` block."""
+    open_blocks: list[str] = []
+    ungated = []
+    for token in Lexer(source).tokenize():
+        if token.token_type != TokenType.BLOCK:
+            continue
+        tag, _, _ = token.contents.partition(" ")
+        if tag == "if":
+            open_blocks.append(token.contents)
+        elif tag == "endif" and open_blocks:
+            open_blocks.pop()
+        elif tag == "url" and "loginas-" in token.contents:
+            if "if login_as_enabled" not in open_blocks:
+                ungated.append(token.lineno)
+    return ungated
+
+
+class LoginAsTemplateGuardTests(SimpleTestCase):
+    """Every template ``{% url 'loginas-...' %}`` sits inside ``{% if login_as_enabled %}``.
+
+    loginas is mounted only in break-glass mode, so an ungated reverse is a
+    production 500 that test settings (break-glass on) cannot show.
+    """
+
+    def test_detector_flags_an_ungated_reverse(self):
+        ungated = "{% if x %}{% endif %}\n{% url 'loginas-user-login' 1 %}"
+        gated = "{% if login_as_enabled %}{% url 'loginas-user-login' 1 %}{% endif %}"
+
+        self.assertEqual(_ungated_loginas_reverses(ungated), [2])
+        self.assertEqual(_ungated_loginas_reverses(gated), [])
+
+    def test_every_loginas_reverse_is_gated(self):
+        templates = list(_repo_templates())
+        self.assertTrue(templates)
+        offenders = [
+            f"{path.relative_to(REPO_ROOT)}:{line}"
+            for path in templates
+            for line in _ungated_loginas_reverses(path.read_text(encoding="utf-8"))
+        ]
+
+        self.assertEqual(offenders, [])
