@@ -98,6 +98,10 @@ PUBLIC_MEDIA_S3_REGION = ""
 PUBLIC_MEDIA_S3_ENDPOINT_URL = ""
 PUBLIC_MEDIA_S3_TIMEOUT_SECONDS = 5.0
 PUBLIC_MEDIA_MAX_OBJECT_BYTES = 8 * 1024 * 1024
+# The shared disk tier is off; its tests point it at a temporary directory.
+PUBLIC_MEDIA_DISK_TIER_ROOT = None
+# Every media lookup follows the live sync stamps; the holder's own tests opt in.
+CATALOGUE_MEDIA_INDEX_BACKGROUND_REFRESH = False
 # Exercise the gated Resources catalogue by default, as in production.
 DOWNLOADS_CATALOG_ENABLED = True
 DOWNLOADS_GATE_LEGACY_PDF = True

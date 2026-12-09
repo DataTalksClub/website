@@ -578,6 +578,24 @@ PUBLIC_MEDIA_S3_TIMEOUT_SECONDS = float(os.getenv("PUBLIC_MEDIA_S3_TIMEOUT_SECON
 PUBLIC_MEDIA_MAX_OBJECT_BYTES = int(
     os.getenv("PUBLIC_MEDIA_MAX_OBJECT_BYTES", str(8 * 1024 * 1024))
 )
+# Shared on-disk tier for verified originals and WebP variants
+# (content/media_disk_tier.py, intake fb007a68).  Production mounts
+# MEDIA_ROOT (/data/website-media) into both web replicas and the worker, so
+# the tier lives below it by default; the worker fills it and a web replica
+# reads it before Redis and S3.  An unset MEDIA_ROOT (a developer checkout)
+# leaves the tier off; a missing mount makes every tier call a no-op.
+_disk_tier_env = os.getenv("PUBLIC_MEDIA_DISK_TIER_ROOT", "").strip()
+PUBLIC_MEDIA_DISK_TIER_ROOT: Path | None = (
+    Path(_disk_tier_env)
+    if _disk_tier_env
+    else (Path(os.environ["MEDIA_ROOT"]) / "image-tier" if os.getenv("MEDIA_ROOT") else None)
+)
+# Image requests answer from the process's media index and refresh it on a
+# background thread instead of rebuilding it inside the request after a sync
+# (content.catalogue._MediaIndexHolder, intake fb007a68).
+CATALOGUE_MEDIA_INDEX_BACKGROUND_REFRESH = env_flag(
+    "CATALOGUE_MEDIA_INDEX_BACKGROUND_REFRESH", default=True
+)
 
 # Relay recipient-link bridge.  Since D1.2cb the package mail app owns the
 # open, click and unsubscribe routes and resolves the Relay base from

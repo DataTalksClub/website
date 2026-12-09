@@ -292,8 +292,11 @@ def read_media_object(store: MediaStore, record: Mapping[str, Any]) -> bytes:
 ORIGINAL_CACHE_MAX_BYTES = 16 * 1024 * 1024
 ORIGINAL_CACHE_MAX_OBJECT_BYTES = 2 * 1024 * 1024
 #: Originals up to this size are also shared across workers through the
-#: default Django cache (Redis in production) for a day.
-ORIGINAL_SHARED_MAX_OBJECT_BYTES = 1024 * 1024
+#: default Django cache (Redis in production) for a day -- only while the
+#: shared disk tier (``content.media_disk_tier``) is absent.  That Redis
+#: instance also holds the anonymous page cache under one ``allkeys-lru``
+#: limit, so a 170 KB original evicted about eight pages (intake fb007a68).
+ORIGINAL_SHARED_MAX_OBJECT_BYTES = 64 * 1024
 ORIGINAL_SHARED_TTL_SECONDS = 86400
 ORIGINAL_SHARED_KEY_PREFIX = "media_original:v1:"
 
@@ -331,14 +334,24 @@ def _original_shared_key(store: MediaStore, checksum: str) -> str:
 
 
 def read_media_object_cached(store: MediaStore, record: Mapping[str, Any]) -> bytes:
-    """``read_media_object`` behind a process LRU and the shared Django cache.
+    """``read_media_object`` behind a process LRU, the shared disk tier and Redis.
 
-    Both tiers are keyed by the checksum the bytes were verified against when
-    they were first read, so an entry can only ever hold the record's exact
-    bytes and a hit needs neither the store nor a re-hash.  A changed original
-    has a new checksum and therefore a new key.  Shared-cache failures fall
-    through to the store.
+    Every tier is keyed by the checksum the bytes were verified against, so an
+    entry can only ever hold the record's exact bytes.  A changed original has
+    a new checksum and therefore a new key.  Order:
+
+    1. the per-process LRU;
+    2. the shared disk tier the worker fills (``content.media_disk_tier``):
+       a hit costs no network call and writes nothing to Redis;
+    3. without a disk tier only, the shared Django cache (Redis), which holds
+       originals up to ``ORIGINAL_SHARED_MAX_OBJECT_BYTES``;
+    4. the object store; the verified bytes then go to the disk tier when it
+       exists, otherwise to Redis when small enough.
+
+    Cache failures fall through to the store.
     """
+
+    from content import media_disk_tier
 
     checksum = store.expected_checksum(record)
     key = (str(store.name), checksum)
@@ -347,6 +360,17 @@ def read_media_object_cached(store: MediaStore, record: Mapping[str, Any]) -> by
         if cached is not None:
             _original_cache.move_to_end(key)
             return cached
+    tier = media_disk_tier.tier_root()
+    if tier is not None:
+        on_disk = media_disk_tier.read_original(checksum)
+        if on_disk is not None:
+            _original_local_put(key, on_disk)
+            return on_disk
+        payload = read_media_object(store, record)
+        media_disk_tier.write_original(checksum, payload)
+        _original_local_put(key, payload)
+        return payload
+
     from django.core.cache import caches
 
     shared_key = _original_shared_key(store, checksum)

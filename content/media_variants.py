@@ -16,8 +16,9 @@ published original redirects to the current one instead of serving stale bytes.
 Only the widths in ``VARIANT_WIDTHS`` exist, and only below the original's own
 width, so a request cannot make the server encode arbitrary sizes.
 
-Encoded bytes are served through a three-tier cache -- per-process LRU, shared
-Django cache (Redis in production), and pre-generated S3 objects under
+Encoded bytes are served through tiers -- per-process LRU, the shared disk
+tier the worker fills (``content.media_disk_tier``), the shared Django cache
+(Redis, only while the disk tier is absent), and pre-generated S3 objects under
 ``images/_w/...`` -- so web workers avoid downloading and re-encoding full-size
 originals on cold edge misses.
 """
@@ -27,6 +28,7 @@ from __future__ import annotations
 import io
 import logging
 import threading
+import time
 from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from typing import Any
@@ -34,7 +36,7 @@ from typing import Any
 from django.core.cache import caches
 from PIL import Image
 
-from content import catalogue
+from content import catalogue, media_disk_tier
 from content.media_store import (
     MediaStoreError,
     media_store,
@@ -204,8 +206,30 @@ def _local_cache_put(key: tuple[str, int], payload: bytes) -> None:
             _cache_bytes -= len(evicted)
 
 
+def _read_original(store: Any, record: Mapping[str, Any]) -> bytes:
+    """The verified original, from the shared disk tier when the worker put it there."""
+
+    on_disk = media_disk_tier.read_original(record_checksum(record))
+    if on_disk is not None:
+        return on_disk
+    return read_media_object(store, record)
+
+
+def _remember(checksum: str, width: int, payload: bytes) -> None:
+    """Keep encoded bytes for the next replica: on disk when the tier exists, else Redis."""
+
+    if media_disk_tier.tier_root() is not None:
+        media_disk_tier.write_variant(checksum, width, payload)
+    else:
+        _shared_cache_set(checksum, width, payload)
+
+
 def render_variant(record: dict[str, Any], width: int) -> bytes:
-    """The WebP bytes of ``record`` scaled to ``width`` pixels wide."""
+    """The WebP bytes of ``record`` scaled to ``width`` pixels wide.
+
+    A variant the worker already placed on the shared disk tier costs one file
+    read: no Redis round trip, no Redis write and no object-store call.
+    """
 
     checksum = record_checksum(record)
     key = (checksum, width)
@@ -214,10 +238,17 @@ def render_variant(record: dict[str, Any], width: int) -> bytes:
             _cache.move_to_end(key)
             return _cache[key]
 
-    cached = _shared_cache_get(checksum, width)
-    if cached is not None:
-        _local_cache_put(key, cached)
-        return cached
+    tier_active = media_disk_tier.tier_root() is not None
+    if tier_active:
+        on_disk = media_disk_tier.read_variant(checksum, width)
+        if on_disk is not None:
+            _local_cache_put(key, on_disk)
+            return on_disk
+    else:
+        cached = _shared_cache_get(checksum, width)
+        if cached is not None:
+            _local_cache_put(key, cached)
+            return cached
 
     store = media_store()
     object_key: str | None = None
@@ -225,11 +256,11 @@ def render_variant(record: dict[str, Any], width: int) -> bytes:
         object_key = variant_object_key(record, width, prefix=getattr(store, "prefix", ""))
         stored = store.fetch_variant(object_key)
         if stored is not None:
-            _shared_cache_set(checksum, width, stored)
+            _remember(checksum, width, stored)
             _local_cache_put(key, stored)
             return stored
 
-    encoded = _encode(read_media_object(store, record), width)
+    encoded = _encode(_read_original(store, record), width)
     if object_key is not None and hasattr(store, "put_variant"):
         store.put_variant(
             object_key,
@@ -237,7 +268,7 @@ def render_variant(record: dict[str, Any], width: int) -> bytes:
             content_type="image/webp",
             cache_control=VARIANT_CACHE_CONTROL,
         )
-    _shared_cache_set(checksum, width, encoded)
+    _remember(checksum, width, encoded)
     _local_cache_put(key, encoded)
     return encoded
 
@@ -266,8 +297,49 @@ def _encode(payload: bytes, width: int) -> bytes:
     return _encode_image(_decode_image(payload), width)
 
 
-def target_widths_for_record(record: Mapping[str, Any]) -> tuple[int, ...]:
-    """Return the variant widths worth pre-generating for one raster record."""
+#: Per-process memo of decoded original widths, for records without ``width``.
+_decoded_widths: dict[str, int] = {}
+#: One worker run stops starting new records after this long, inside the
+#: job runner's 300 s lease; the job re-queues itself while records were
+#: deferred, so the one-off disk backfill finishes in a few short runs.
+PREGENERATE_TIME_BUDGET_SECONDS = 240.0
+#: Tier files of an original that is no longer published are removed after this.
+TIER_PRUNE_AGE_SECONDS = 7 * 86400
+
+
+def _known_width(record: Mapping[str, Any]) -> int | None:
+    raw_width = record.get("width")
+    if isinstance(raw_width, int) and raw_width > 0:
+        return raw_width
+    try:
+        checksum = record_checksum(record)
+    except MediaStoreError:
+        return None
+    remembered = _decoded_widths.get(checksum)
+    if remembered is None:
+        remembered = media_disk_tier.read_width(checksum)
+        if remembered is not None:
+            _decoded_widths[checksum] = remembered
+    return remembered
+
+
+def _remember_decoded_width(checksum: str, width: int) -> None:
+    _decoded_widths[checksum] = width
+    media_disk_tier.write_width(checksum, width)
+
+
+def target_widths_for_record(
+    record: Mapping[str, Any], *, natural_width: int | None = None
+) -> tuple[int, ...]:
+    """Return the variant widths worth pre-generating for one raster record.
+
+    The prose widths are the ones ``srcset()`` offers: every
+    ``PROSE_VARIANT_WIDTHS`` entry below the original's pixel width.  A record
+    without a stored ``width`` (most ``posts/`` figures) uses the decoded width
+    (``natural_width``, or the one remembered from an earlier decode); when
+    neither is known every candidate is returned and the caller decodes the
+    original to narrow it.
+    """
 
     public_path = str(record.get("public_path", ""))
     candidates = (
@@ -275,90 +347,208 @@ def target_widths_for_record(record: Mapping[str, Any]) -> tuple[int, ...]:
         if public_path.startswith(_SMALL_ONLY_PATH_PREFIXES)
         else VARIANT_WIDTHS
     )
-    raw_width = record.get("width")
-    if isinstance(raw_width, int) and raw_width > 0:
-        return tuple(w for w in candidates if w < raw_width)
-    return SMALL_VARIANT_WIDTHS
+    width = natural_width if natural_width else _known_width(record)
+    if width is None:
+        return candidates
+    return tuple(w for w in candidates if w < width or w in SMALL_VARIANT_WIDTHS)
 
 
 def pregenerate_missing(
     *,
     heartbeat: Callable[[], None] | None = None,
     store: Any | None = None,
+    time_budget_seconds: float | None = None,
 ) -> dict[str, int]:
-    """Ensure published raster records have their WebP variants stored in S3.
+    """Put every published raster original and its variants where requests find them.
 
-    Lists existing variant keys once, then decodes each record with missing
-    variants at most once and uploads all missing widths.  Small variants are
-    also written into the shared cache so the first edge miss stays sub-10ms.
+    Two destinations:
+
+    * the object store (``images/_w/...``), as before;
+    * the shared disk tier (``content.media_disk_tier``) when it exists: the
+      verified original and every variant width.  The first run backfills the
+      whole catalogue -- a variant already in the bucket is copied, not
+      re-encoded -- and later runs only add what is new.
+
+    The S3 keys and the tier names are listed once per run.  Each record's
+    original is read at most once and decoded at most once, only when a width
+    is missing from the bucket or the record's width is unknown.  A record
+    without a stored ``width`` gets the prose widths below its decoded width,
+    the ones ``srcset()`` will request.
     """
 
-    active_store = media_store() if store is None else store
-    if not (
-        hasattr(active_store, "existing_variant_keys") and hasattr(active_store, "put_variant")
-    ):
-        return {"generated": 0, "skipped": 0, "failed": 0}
+    active_store: Any = media_store() if store is None else store
+    can_upload = hasattr(active_store, "existing_variant_keys") and hasattr(
+        active_store, "put_variant"
+    )
+    tier_active = media_disk_tier.tier_root() is not None
+    report = {"generated": 0, "skipped": 0, "failed": 0, "tier_written": 0, "deferred": 0}
+    if not can_upload and not tier_active:
+        return {key: report[key] for key in ("generated", "skipped", "failed")}
 
-    existing = active_store.existing_variant_keys()
+    existing: set[str] = set(active_store.existing_variant_keys()) if can_upload else set()
+    tier_names = media_disk_tier.existing_names() if tier_active else set()
     prefix = getattr(active_store, "prefix", "")
-    generated = 0
-    skipped = 0
-    failed = 0
+    budget = PREGENERATE_TIME_BUDGET_SECONDS if time_budget_seconds is None else time_budget_seconds
+    deadline = time.monotonic() + budget
 
     records = [
         record
         for record in catalogue.media()
         if record.get("content_type") in VARIANT_CONTENT_TYPES
     ]
+    published: set[str] = set()
     for index, record in enumerate(records, start=1):
         if heartbeat is not None and index % 10 == 0:
             heartbeat()
-        widths = target_widths_for_record(record)
-        if not widths:
-            continue
-        missing: list[tuple[int, str]] = []
-        for width in widths:
-            key = variant_object_key(record, width, prefix=prefix)
-            if key in existing:
-                skipped += 1
-            else:
-                missing.append((width, key))
-        if not missing:
-            continue
         try:
             checksum = record_checksum(record)
-            image = _decode_image(read_media_object(active_store, record))
-        except (MediaStoreError, OSError, ValueError):
+        except MediaStoreError:
+            continue
+        published.add(checksum)
+        if time.monotonic() > deadline:
+            report["deferred"] += 1
+            continue
+        _pregenerate_record(
+            record,
+            checksum,
+            store=active_store,
+            can_upload=can_upload,
+            tier_active=tier_active,
+            existing=existing,
+            tier_names=tier_names,
+            prefix=prefix,
+            report=report,
+        )
+
+    # Every public original is in the tier too, not only the raster ones.
+    if tier_active:
+        for record in catalogue.media():
+            if record.get("content_type") in VARIANT_CONTENT_TYPES:
+                continue
+            try:
+                checksum = record_checksum(record)
+            except MediaStoreError:
+                continue
+            published.add(checksum)
+            if checksum in tier_names or time.monotonic() > deadline:
+                continue
+            try:
+                payload = read_media_object(active_store, record)
+            except MediaStoreError:
+                report["failed"] += 1
+                continue
+            if media_disk_tier.write_original(checksum, payload):
+                tier_names.add(checksum)
+                report["tier_written"] += 1
+        if not report["deferred"] and published:
+            media_disk_tier.prune(published, older_than_seconds=TIER_PRUNE_AGE_SECONDS)
+
+    logger.info("media variants pregeneration complete", extra=report)
+    return report
+
+
+def _pregenerate_record(
+    record: Mapping[str, Any],
+    checksum: str,
+    *,
+    store: Any,
+    can_upload: bool,
+    tier_active: bool,
+    existing: set[str],
+    tier_names: set[str],
+    prefix: str,
+    report: dict[str, int],
+) -> None:
+    widths = target_widths_for_record(record)
+    width_known = _known_width(record) is not None
+    missing_s3 = [
+        width
+        for width in widths
+        if can_upload and variant_object_key(record, width, prefix=prefix) not in existing
+    ]
+    report["skipped"] += sum(1 for width in widths if can_upload) - len(missing_s3)
+    missing_tier = [
+        width
+        for width in widths
+        if tier_active and media_disk_tier.variant_name(checksum, width) not in tier_names
+    ]
+    original_missing_on_tier = tier_active and checksum not in tier_names
+    needs_decode = bool(missing_s3) or (not width_known and bool(missing_tier))
+    if not (needs_decode or missing_tier or original_missing_on_tier):
+        return
+
+    payload: bytes | None = None
+    if needs_decode or original_missing_on_tier:
+        try:
+            payload = read_media_object(store, record)
+        except MediaStoreError:
             logger.warning(
                 "media variant pregeneration skipped unreadable original",
                 extra={"public_path": record.get("public_path", "")},
             )
-            failed += len(missing)
-            continue
-        for width, key in missing:
+            report["failed"] += len(missing_s3) or 1
+            return
+        if original_missing_on_tier and media_disk_tier.write_original(checksum, payload):
+            tier_names.add(checksum)
+            report["tier_written"] += 1
+
+    image: Image.Image | None = None
+    if needs_decode and payload is not None:
+        try:
+            image = _decode_image(payload)
+        except (OSError, ValueError):
+            logger.warning(
+                "media variant pregeneration skipped undecodable original",
+                extra={"public_path": record.get("public_path", "")},
+            )
+            report["failed"] += len(missing_s3) or 1
+            return
+        if not width_known:
+            _remember_decoded_width(checksum, image.width)
+            widths = target_widths_for_record(record, natural_width=image.width)
+            missing_s3 = [width for width in missing_s3 if width in widths]
+            missing_tier = [width for width in missing_tier if width in widths]
+
+    for width in sorted(set(missing_s3) | set(missing_tier)):
+        key = variant_object_key(record, width, prefix=prefix)
+        encoded: bytes | None = None
+        if width not in missing_s3 and hasattr(store, "fetch_variant"):
+            # In the bucket already: copy it rather than re-encode (the backfill).
+            encoded = store.fetch_variant(key)
+        if encoded is None:
+            if image is None:
+                if payload is None:
+                    try:
+                        payload = read_media_object(store, record)
+                    except MediaStoreError:
+                        report["failed"] += 1
+                        return
+                try:
+                    image = _decode_image(payload)
+                except (OSError, ValueError):
+                    report["failed"] += 1
+                    return
             try:
                 encoded = _encode_image(image, width)
             except VariantTooWide:
-                skipped += 1
+                report["skipped"] += 1
                 continue
             except (OSError, ValueError):
-                failed += 1
+                report["failed"] += 1
                 continue
-            if active_store.put_variant(
+        if width in missing_s3:
+            if store.put_variant(
                 key,
                 encoded,
                 content_type="image/webp",
                 cache_control=VARIANT_CACHE_CONTROL,
             ):
                 existing.add(key)
-                generated += 1
-                if width in SMALL_VARIANT_WIDTHS:
+                report["generated"] += 1
+                if width in SMALL_VARIANT_WIDTHS and not tier_active:
                     _shared_cache_set(checksum, width, encoded)
             else:
-                failed += 1
-
-    logger.info(
-        "media variants pregeneration complete",
-        extra={"generated": generated, "skipped": skipped, "failed": failed},
-    )
-    return {"generated": generated, "skipped": skipped, "failed": failed}
+                report["failed"] += 1
+        if width in missing_tier and media_disk_tier.write_variant(checksum, width, encoded):
+            tier_names.add(media_disk_tier.variant_name(checksum, width))
+            report["tier_written"] += 1

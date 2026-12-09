@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -232,7 +233,10 @@ class PregenerateMissingTests(SimpleTestCase):
         ):
             report = media_variants.pregenerate_missing(store=fake_store)
 
-        self.assertEqual(report, {"generated": 2, "skipped": 1, "failed": 0})
+        self.assertEqual(
+            {key: report[key] for key in ("generated", "skipped", "failed")},
+            {"generated": 2, "skipped": 1, "failed": 0},
+        )
         self.assertEqual(read_original.call_count, 1)
         uploaded_keys = {call.args[0] for call in fake_store.put_variant.call_args_list}
         self.assertEqual(
@@ -379,3 +383,276 @@ class WebpDimensionsTests(SimpleTestCase):
                     path = Path(directory) / f"{name}.webp"
                     path.write_bytes(out.getvalue())
                     self.assertEqual(_image_dimensions(path), (1536, 1024))
+
+
+class _TierCase(SimpleTestCase):
+    """A temporary shared disk tier (content.media_disk_tier) per test."""
+
+    def setUp(self) -> None:
+        import tempfile
+        from pathlib import Path
+
+        from django.test import override_settings
+
+        from content import media_disk_tier
+
+        media_variants._cache.clear()
+        media_variants._decoded_widths.clear()
+        caches["default"].clear()
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        self.root = Path(holder.name) / "image-tier"
+        override = override_settings(PUBLIC_MEDIA_DISK_TIER_ROOT=self.root)
+        override.enable()
+        self.addCleanup(override.disable)
+        media_disk_tier.reset_state()
+        self.addCleanup(media_disk_tier.reset_state)
+
+
+PROSE_RECORD = {
+    "public_path": PATH,
+    "record_key": "images/posts/2023-11-18-data-engineering-zoomcamp/screenshot.png",
+    "content_type": "image/png",
+    "provenance": {"checksum": CHECKSUM},
+}
+
+
+class VariantDiskTierTests(_TierCase):
+    def test_a_worker_placed_variant_is_served_without_s3_or_redis(self) -> None:
+        from content import media_disk_tier
+
+        media_disk_tier.write_variant(CHECKSUM, 800, b"RIFFdiskwebp")
+        self.assertTrue((self.root / CHECKSUM[:2] / f"{CHECKSUM}-w800.webp").is_file())
+        fake_store = MagicMock()
+
+        with (
+            patch("content.media_variants.media_store", return_value=fake_store),
+            patch("content.media_variants.read_media_object") as read_original,
+            patch.object(caches["default"], "get") as redis_get,
+            patch.object(caches["default"], "set") as redis_set,
+        ):
+            payload = media_variants.render_variant(dict(RECORD), 800)
+
+        self.assertEqual(payload, b"RIFFdiskwebp")
+        fake_store.fetch_variant.assert_not_called()
+        read_original.assert_not_called()
+        redis_get.assert_not_called()
+        redis_set.assert_not_called()
+
+    def test_a_tier_miss_falls_back_to_s3_and_fills_the_tier_not_redis(self) -> None:
+        from content import media_disk_tier
+
+        fake_store = MagicMock()
+        fake_store.prefix = ""
+        fake_store.fetch_variant.return_value = b"RIFFfroms3"
+
+        with (
+            patch("content.media_variants.media_store", return_value=fake_store),
+            patch.object(caches["default"], "set") as redis_set,
+        ):
+            payload = media_variants.render_variant(dict(RECORD), 800)
+
+        self.assertEqual(payload, b"RIFFfroms3")
+        fake_store.fetch_variant.assert_called_once()
+        redis_set.assert_not_called()
+        self.assertEqual(media_disk_tier.read_variant(CHECKSUM, 800), b"RIFFfroms3")
+
+    def test_an_on_demand_encode_reads_the_original_from_the_tier(self) -> None:
+        from content import media_disk_tier
+
+        original = _png(2000, 1000)
+        checksum = hashlib.sha256(original).hexdigest()
+        media_disk_tier.write_original(checksum, original)
+        record = {**RECORD, "provenance": {"checksum": checksum}}
+        fake_store = MagicMock()
+        fake_store.prefix = ""
+        fake_store.fetch_variant.return_value = None
+
+        with (
+            patch("content.media_variants.media_store", return_value=fake_store),
+            patch("content.media_variants.read_media_object") as read_original,
+        ):
+            payload = media_variants.render_variant(record, 800)
+
+        read_original.assert_not_called()
+        self.assertEqual(Image.open(io.BytesIO(payload)).size, (800, 400))
+
+    def test_an_absent_tier_keeps_the_redis_path(self) -> None:
+        from django.test import override_settings
+
+        from content import media_disk_tier
+
+        with override_settings(PUBLIC_MEDIA_DISK_TIER_ROOT=None):
+            media_disk_tier.reset_state()
+            self.assertIsNone(media_disk_tier.tier_root())
+            fake_store = MagicMock()
+            fake_store.prefix = ""
+            fake_store.fetch_variant.return_value = b"RIFFfroms3"
+            with patch("content.media_variants.media_store", return_value=fake_store):
+                media_variants.render_variant(dict(RECORD), 800)
+            self.assertEqual(media_variants._shared_cache_get(CHECKSUM, 800), b"RIFFfroms3")
+            self.assertFalse(self.root.exists())
+
+
+class PregenerateDiskTierTests(_TierCase):
+    def _store(self, existing: set[str]) -> MagicMock:
+        uploaded: dict[str, bytes] = {}
+        store = MagicMock()
+        store.prefix = ""
+        store.existing_variant_keys.side_effect = lambda: set(existing) | set(uploaded)
+
+        def put_variant(key: str, payload: bytes, **_: object) -> bool:
+            uploaded[key] = payload
+            return True
+
+        store.put_variant.side_effect = put_variant
+        store.fetch_variant.side_effect = lambda key: uploaded.get(key)
+        store.uploaded = uploaded
+        return store
+
+    def test_a_record_without_width_gets_the_prose_widths_srcset_requests(self) -> None:
+        original = _png(1300, 650)
+        checksum = hashlib.sha256(original).hexdigest()
+        record = {**PROSE_RECORD, "provenance": {"checksum": checksum}}
+        self.assertNotIn("width", record)
+        store = self._store(set())
+
+        with (
+            patch("content.media_variants.catalogue.media", return_value=[record]),
+            patch("content.media_variants.read_media_object", return_value=original) as read,
+        ):
+            report = media_variants.pregenerate_missing(store=store)
+        self.assertEqual(read.call_count, 1)
+        self.assertEqual(report["failed"], 0)
+
+        # Exactly the widths srcset() offers for a 1300 px figure, plus the thumbnails.
+        with patch("content.media_variants.catalogue.media_at", return_value=record):
+            offered = media_variants.srcset(PATH, 1300)
+        srcset_widths = {
+            int(item.rsplit(" ", 1)[1].removesuffix("w")) for item in offered.split(", ")
+        }
+        self.assertEqual(srcset_widths, {480, 800, 1200})
+        uploaded_widths = {int(key.split("/")[2]) for key in store.uploaded}
+        self.assertEqual(uploaded_widths, set(media_variants.SMALL_VARIANT_WIDTHS) | srcset_widths)
+        self.assertNotIn(1600, uploaded_widths)
+
+        # A first request for a prose width needs no storage read at all.
+        media_variants._cache.clear()
+        request_store = MagicMock()
+        with (
+            patch("content.media_variants.media_store", return_value=request_store),
+            patch("content.media_variants.read_media_object") as request_read,
+        ):
+            for width in (480, 800, 1200):
+                payload = media_variants.render_variant(record, width)
+                self.assertEqual(Image.open(io.BytesIO(payload)).width, width)
+        request_store.fetch_variant.assert_not_called()
+        request_read.assert_not_called()
+
+        # The decoded width is remembered: the next run decodes nothing.
+        media_variants._decoded_widths.clear()
+        with (
+            patch("content.media_variants.catalogue.media", return_value=[record]),
+            patch("content.media_variants.read_media_object") as second_read,
+        ):
+            again = media_variants.pregenerate_missing(store=store)
+        second_read.assert_not_called()
+        self.assertEqual(again["generated"], 0)
+        self.assertEqual(again["tier_written"], 0)
+
+    def test_the_backfill_copies_bucket_variants_and_originals_to_the_tier(self) -> None:
+        from content import media_disk_tier
+
+        original = _png(1000, 500)
+        checksum = hashlib.sha256(original).hexdigest()
+        record = {**PROSE_RECORD, "width": 1000, "provenance": {"checksum": checksum}}
+        keys = {
+            media_variants.variant_object_key(record, width): f"RIFF{width}".encode()
+            for width in (96, 192, 256, 480, 800)
+        }
+        store = self._store(set(keys))
+        store.uploaded.update(keys)
+        svg = {
+            "public_path": "/images/logo.svg",
+            "record_key": "images/logo.svg",
+            "content_type": "image/svg+xml",
+            "provenance": {"checksum": hashlib.sha256(b"<svg/>").hexdigest()},
+        }
+
+        def read(_store: object, rec: dict[str, object]) -> bytes:
+            return original if rec is record else b"<svg/>"
+
+        with (
+            patch("content.media_variants.catalogue.media", return_value=[record, svg]),
+            patch("content.media_variants.read_media_object", side_effect=read),
+            patch("content.media_variants._decode_image") as decode,
+        ):
+            report = media_variants.pregenerate_missing(store=store)
+
+        decode.assert_not_called()  # Copied from the bucket, not re-encoded.
+        store.put_variant.assert_not_called()
+        self.assertEqual(report["tier_written"], 7)
+        self.assertEqual(media_disk_tier.read_original(checksum), original)
+        svg_checksum = hashlib.sha256(b"<svg/>").hexdigest()
+        self.assertEqual(media_disk_tier.read_original(svg_checksum), b"<svg/>")
+        for width in (96, 192, 256, 480, 800):
+            self.assertEqual(media_disk_tier.read_variant(checksum, width), f"RIFF{width}".encode())
+
+    def test_a_missing_tier_leaves_the_job_as_before(self) -> None:
+        from django.test import override_settings
+
+        from content import media_disk_tier
+
+        record = {**PROSE_RECORD, "width": 600}
+        store = self._store(set())
+        with override_settings(PUBLIC_MEDIA_DISK_TIER_ROOT=None):
+            media_disk_tier.reset_state()
+            with (
+                patch("content.media_variants.catalogue.media", return_value=[record]),
+                patch("content.media_variants.read_media_object", return_value=_png(600, 300)),
+            ):
+                report = media_variants.pregenerate_missing(store=store)
+        self.assertEqual(report["tier_written"], 0)
+        self.assertEqual(report["generated"], 4)  # 96/192/256/480
+        self.assertFalse(self.root.exists())
+
+    def test_prune_removes_only_old_unpublished_files(self) -> None:
+        import os
+        import time
+
+        from content import media_disk_tier
+
+        keep, gone = "a" * 64, "b" * 64
+        media_disk_tier.write_variant(keep, 96, b"x")
+        media_disk_tier.write_variant(gone, 96, b"x")
+        media_disk_tier.write_width(gone, 10)
+        old = time.time() - 30 * 86400
+        for name in (
+            media_disk_tier.variant_name(keep, 96),
+            media_disk_tier.variant_name(gone, 96),
+        ):
+            os.utime(self.root / name[:2] / name, (old, old))
+
+        removed = media_disk_tier.prune({keep}, older_than_seconds=7 * 86400)
+
+        self.assertEqual(removed, 1)  # The fresh .width file stays until it ages.
+        self.assertIsNotNone(media_disk_tier.read_variant(keep, 96))
+        self.assertIsNone(media_disk_tier.read_variant(gone, 96))
+
+
+class PregenerateJobTests(SimpleTestCase):
+    def test_the_job_requeues_itself_only_while_records_were_deferred(self) -> None:
+        from content import jobs
+
+        for deferred, expected in ((3, 1), (0, 0)):
+            with (
+                self.subTest(deferred=deferred),
+                patch(
+                    "content.media_variants.pregenerate_missing",
+                    return_value={"generated": 0, "deferred": deferred},
+                ),
+                patch("core.worker_healthcheck.touch_worker_heartbeat"),
+                patch.object(jobs, "enqueue_media_variants_pregeneration") as enqueue,
+            ):
+                jobs.pregenerate_media_variants_job(MagicMock(), {})
+            self.assertEqual(enqueue.call_count, expected)
