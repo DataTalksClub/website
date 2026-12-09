@@ -5864,14 +5864,11 @@ select.form-control.is-invalid {
   width: 100%;
 }
 
-/* A screenshot offered in smaller copies links to its full-size original
-   (public/_prose_blocks.html).  The link and the picture are plain blocks
-   so the image inside lays out exactly as a bare `.prose img`. */
-.prose-figure-link,
-.prose-figure-link picture {
-  color: inherit;
+/* A screenshot offered in smaller copies sits in a <picture>
+   (public/_prose_blocks.html).  The picture is a plain block so the image
+   inside lays out exactly as a bare `.prose img`. */
+.prose figure > picture {
   display: block;
-  text-decoration: none;
 }
 
 /* Some source bodies wrote their own block markup — a callout, a card

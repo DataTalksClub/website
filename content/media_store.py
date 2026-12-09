@@ -455,6 +455,27 @@ def _png_fixture(comment: bytes) -> bytes:
     )
 
 
+# The image chunk of a lossless 1x1 transparent WebP.
+_WEBP_VP8L_1X1 = b"/\x00\x00\x00\x10\x07\x10\x11\x11\x88\x88\xfe\x07\x00"
+
+
+def _webp_fixture(comment: bytes) -> bytes:
+    """A 1x1 extended WebP whose XMP chunk carries the record-specific comment."""
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return kind + len(data).to_bytes(4, "little") + data + (b"\x00" if len(data) % 2 else b"")
+
+    alpha_and_xmp_flags = 0x10 | 0x04
+    canvas = (0).to_bytes(3, "little") + (0).to_bytes(3, "little")
+    body = (
+        b"WEBP"
+        + chunk(b"VP8X", bytes([alpha_and_xmp_flags, 0, 0, 0]) + canvas)
+        + chunk(b"VP8L", _WEBP_VP8L_1X1)
+        + chunk(b"XMP ", comment)
+    )
+    return b"RIFF" + len(body).to_bytes(4, "little") + body
+
+
 # A 1x1 baseline JFIF image.  The comment segment is inserted immediately after the
 # mandatory APP0 segment so the JFIF marker keeps its required position.
 _BASE_JPEG = base64.b64decode(
@@ -529,6 +550,8 @@ def deterministic_fixture(record: Mapping[str, Any]) -> bytes:
         return _svg_fixture(key)
     if content_type == "image/jpeg":
         return _jpeg_fixture(comment)
+    if content_type == "image/webp":
+        return _webp_fixture(comment)
     if content_type == "application/pdf":
         return _pdf_fixture(key)
     raise MediaRecordInvalid("media record declares an unsupported content type")

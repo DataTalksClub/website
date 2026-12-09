@@ -50,7 +50,7 @@ logger = logging.getLogger(__name__)
 SMALL_VARIANT_WIDTHS = (96, 192, 256)
 PROSE_VARIANT_WIDTHS = (480, 800, 1200, 1600)
 VARIANT_WIDTHS = SMALL_VARIANT_WIDTHS + PROSE_VARIANT_WIDTHS
-VARIANT_CONTENT_TYPES = frozenset({"image/png", "image/jpeg"})
+VARIANT_CONTENT_TYPES = frozenset({"image/png", "image/jpeg", "image/webp"})
 DIGEST_LENGTH = 12
 WEBP_QUALITY = 82
 #: Method 2 is ~3x faster than method 4 on cold encodes with negligible size delta.
@@ -95,7 +95,7 @@ def variant_url(public_path: str, record: dict[str, Any], width: int) -> str:
 def srcset(public_path: str, natural_width: int) -> str:
     """The WebP ``srcset`` for an image ``natural_width`` pixels wide, or ``""``.
 
-    Empty when the path is not a published PNG/JPEG or no variant width is
+    Empty when the path is not a published PNG/JPEG/WebP or no variant width is
     smaller than the original -- the page then offers the original alone.
     """
 
@@ -114,7 +114,7 @@ def small_image(public_path: str, display_width: int, sizes: str = "") -> dict[s
     """Return digest-keyed ``src``, ``srcset``, and ``sizes`` for a small raster image.
 
     Falls back to ``public_path`` with an empty ``srcset`` when the path is not
-    a published PNG/JPEG or the original is already smaller than the smallest
+    a published PNG/JPEG/WebP or the original is already smaller than the smallest
     variant.
     """
 

@@ -631,7 +631,7 @@ ARTICLE_CANVAS = re.compile(r"<canvas\b([^>]*?)(?:/>|>.*?</canvas\s*>)", re.DOTA
 ARTICLE_HTML_BLOCK_START = re.compile(
     r"^<(?:figure|table|img|canvas|hr|div|h[1-6])\b", re.IGNORECASE
 )
-ARTICLE_IMAGE_EXTENSIONS = frozenset({".gif", ".jpeg", ".jpg", ".png", ".svg"})
+ARTICLE_IMAGE_EXTENSIONS = frozenset({".gif", ".jpeg", ".jpg", ".png", ".svg", ".webp"})
 MAX_ARTICLE_SEGMENT_CHARACTERS = 20_000
 MAX_ARTICLE_TABLE_CELLS = 400
 

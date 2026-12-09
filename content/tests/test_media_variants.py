@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, patch
 
 from django.core.cache import caches
 from django.template import Context, Template
+from django.template.loader import render_to_string
 from django.test import SimpleTestCase, TestCase
 from PIL import Image
 
@@ -64,6 +65,25 @@ class SrcsetTests(SimpleTestCase):
         # 320px tall at 2562x1404 is 584px wide, under the 704px reading column.
         self.assertTrue(rendered.startswith("min(calc(100vw - 2rem), 584px)|"))
         self.assertNotEqual(rendered.split("|")[1], "0")
+
+    def test_a_body_figure_is_not_a_link_to_its_own_file(self) -> None:
+        """A click on an article picture never leaves the page for the raw file."""
+
+        sections = [{"kind": "image", "src": PATH, "alt": "Shot", "width": 2562, "height": 1404}]
+        rendered = render_to_string("public/_prose_blocks.html", {"sections": sections})
+
+        self.assertIn('<source type="image/webp"', rendered)
+        self.assertIn(f'src="{PATH}"', rendered)
+        self.assertNotIn("<a ", rendered)
+        self.assertNotIn(f'href="{PATH}"', rendered)
+
+    def test_a_webp_original_is_offered_in_smaller_copies(self) -> None:
+        webp = PATH.removesuffix(".png") + ".webp"
+        with patch(
+            "content.media_variants.catalogue.media_at",
+            lambda path: {**RECORD, "public_path": webp, "content_type": "image/webp"},
+        ):
+            self.assertIn(" 800w", media_variants.srcset(webp, 1536))
 
     def test_small_image_uses_digest_keyed_variants_with_srcset(self) -> None:
         avatar = "/images/authors/alexeygrigorev.jpg"

@@ -26,6 +26,7 @@ from community_base.knowledge_base.models import (
 )
 from django.conf import settings as settings_module
 from django.test import SimpleTestCase, TestCase
+from PIL import Image
 
 from content.media_store import (
     LocalMediaStore,
@@ -634,6 +635,18 @@ class MediaParserTests(_CheckoutCase):
             ).exists()
         )
 
+    def test_a_webp_article_image_publishes_with_its_size(self) -> None:
+        source = _source("dtc-content")
+        parser = get_parser("media")
+        out = io.BytesIO()
+        Image.new("RGB", (64, 40), (40, 120, 200)).save(out, "WEBP", quality=82)
+        tree = {"images/posts/hello-world/cover.webp": out.getvalue()}
+        with self.checkout(tree) as checkout:
+            (item,) = parser.discover(checkout, source)
+        record = item.data["record"]
+        self.assertEqual(record["content_type"], "image/webp")
+        self.assertEqual((record["width"], record["height"]), (64, 40))
+
     def test_rejects_files_the_reviewed_rules_refuse(self) -> None:
         source = _source("dtc-content")
         parser = get_parser("media")
@@ -642,6 +655,7 @@ class MediaParserTests(_CheckoutCase):
             ("images/posts/hello-world/cover.png", b"truncated"),
             ("images/posts/hello-world/cover.jpg", b"\xff\xd8\xff" + b"no terminator"),
             ("images/posts/hello-world/cover.svg", b"<script>alert(1)</script>"),
+            ("images/posts/hello-world/cover.webp", b"RIFF\x00\x00\x00\x00WAVE"),
         ):
             with self.subTest(relative=relative):
                 with self.checkout({relative: payload}) as checkout:
