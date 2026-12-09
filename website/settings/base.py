@@ -114,6 +114,11 @@ for _studio_timeout_name, _studio_timeout_value in (
     if _studio_timeout_value < 1:
         raise ImproperlyConfigured(f"{_studio_timeout_name} must be at least one second")
 CANONICAL_ORIGIN = os.getenv("CANONICAL_ORIGIN", "https://datatalks.club").rstrip("/")
+# Where a live event streams when it names no location of its own
+# (core.operational_settings.EVENT_DEFAULT_STREAM_URL; the database row wins).
+EVENT_DEFAULT_STREAM_URL = os.getenv(
+    "EVENT_DEFAULT_STREAM_URL", "https://www.youtube.com/@DataTalksClub/"
+).strip()
 # IndexNow verification key and post-deploy sitemap ping.  Empty disables both
 # the /<key>.txt endpoint (404) and the boot ping; production sets INDEXNOW_KEY
 # while dev/staging leave it unset.

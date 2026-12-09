@@ -1764,6 +1764,7 @@
           },
           "group": {
             "enum": [
+              "events",
               "observability",
               "public_media",
               "relay",
@@ -1776,6 +1777,7 @@
               "site.origin.canonical",
               "observability.cloudwatch_metric_namespace",
               "observability.cloudwatch_metric_region",
+              "events.default_stream_url",
               "observability.event_schema_version",
               "relay.transactional_dry_run",
               "public_media.max_object_bytes",
@@ -1889,6 +1891,7 @@
           },
           "group": {
             "enum": [
+              "events",
               "observability",
               "public_media",
               "relay",
@@ -1901,6 +1904,7 @@
               "site.origin.canonical",
               "observability.cloudwatch_metric_namespace",
               "observability.cloudwatch_metric_region",
+              "events.default_stream_url",
               "observability.event_schema_version",
               "relay.transactional_dry_run",
               "public_media.max_object_bytes",
@@ -1983,8 +1987,8 @@
             "items": {
               "$ref": "#/components/schemas/OperationalSetting"
             },
-            "maxItems": 12,
-            "minItems": 12,
+            "maxItems": 13,
+            "minItems": 13,
             "type": "array"
           }
         },
@@ -2009,6 +2013,7 @@
                     "site.origin.canonical",
                     "observability.cloudwatch_metric_namespace",
                     "observability.cloudwatch_metric_region",
+                    "events.default_stream_url",
                     "observability.event_schema_version",
                     "relay.transactional_dry_run",
                     "public_media.max_object_bytes",
@@ -2036,7 +2041,7 @@
               ],
               "type": "object"
             },
-            "maxItems": 12,
+            "maxItems": 13,
             "minItems": 1,
             "type": "array"
           }
@@ -2056,7 +2061,7 @@
             "items": {
               "$ref": "#/components/schemas/OperationalSettingResult"
             },
-            "maxItems": 12,
+            "maxItems": 13,
             "minItems": 1,
             "type": "array"
           }

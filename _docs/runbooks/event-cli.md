@@ -104,9 +104,14 @@ This document answers all 10 open questions in `bots-management/agents/contracts
     - `--description` / `--description-file` (Markdown)
     - `--type` (`podcast`, `webinar`, `workshop`, `conference`, `meetup`, `office-hours`, `project-of-the-week`)
     - `--kind` (`standard`, `workshop`, `meetup`, `q_and_a`)
-    - `--platform` (`zoom`, `custom`, `in_person`)
+    - `--platform` (`zoom`, `custom`, `in_person`; default `custom`)
     - `--start-datetime`, `--end-datetime` (ISO 8601), `--timezone` (default `Europe/Berlin`)
-    - `--location` (public stream URL or venue)
+    - `--location` (public stream URL or venue). Omit it to stream on the DataTalks.Club YouTube
+      channel: an event created without a location gets the site setting
+      `events.default_stream_url` (default `https://www.youtube.com/@DataTalksClub/`), and an
+      event page whose location is empty shows that URL. An explicit location (a venue, one
+      video's URL, any other URL) wins. In-person events get no default. A Zoom event's page
+      keeps its "Online on Zoom" row and the `--join-url` stays private to confirmed registrants.
     - `--join-url` (protected join link)
     - `--recording-url`
     - `--speakers` (comma-separated person `short` keys)
