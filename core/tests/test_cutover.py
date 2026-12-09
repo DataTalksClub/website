@@ -497,7 +497,8 @@ class ApexCutoverTests(TestCase):
 
         cohort_page = self.get("/courses/ml-zoomcamp/2026", "datatalks.club")
         self.assertEqual(cohort_page.status_code, 200)
-        self.assertNotIn("X-Robots-Tag", cohort_page)
+        # Edge-cached, still noindex (intake 2e866577).
+        self.assertEqual(cohort_page["X-Robots-Tag"], "noindex, follow")
         self.assertIn("s-maxage=300", cohort_page["Cache-Control"])
         self.assertFalse(cohort_page.cookies)
 

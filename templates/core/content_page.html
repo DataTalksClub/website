@@ -16,6 +16,9 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    {% if cohort_noindex %}
+      <meta name="robots" content="noindex, follow">
+    {% endif %}
     <script>
       document.documentElement.classList.remove("no-js");
       document.documentElement.classList.add("js");

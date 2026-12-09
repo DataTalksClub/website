@@ -40,6 +40,7 @@ from core.middleware import (
     response_may_stay_shareable,
 )
 from core.page_cache import COUNT_FREE_VIEWS, QUIET_RESPONSE_ATTR, STORED_AT_ATTR
+from core.robots import COHORT_ROBOTS_VALUE, keeps_noindex
 
 _PUBLIC_HTML_CLASSES = frozenset({EDITORIAL_DETAIL, PUBLIC_HUB_FEED, PUBLIC_CATALOG_DETAIL})
 # Per-class edge TTLs (spec 02):
@@ -108,11 +109,8 @@ _IMAGE_EDGE_TTL_SECONDS = 86400
 _IMAGE_STALE_WHILE_REVALIDATE_SECONDS = 604800
 
 
-def _matched_view(request):
+def _resolver_match(request):
     match = getattr(request, "resolver_match", None)
-    override = getattr(request, "cache_view_override", None)
-    if override:
-        return override
     if match is None:
         # An anonymous page-cache hit returns before Django resolves the URL,
         # so resolve it here; otherwise cached public pages stay noindex.
@@ -120,7 +118,27 @@ def _matched_view(request):
             match = resolve(request.path_info)
         except Resolver404:
             match = None
-    return _resolved_view_path(match)
+    return match
+
+
+def _matched_view(request):
+    override = getattr(request, "cache_view_override", None)
+    if override:
+        return override
+    return _resolved_view_path(_resolver_match(request))
+
+
+def _lift_noindex(request, response):
+    """Drop the site-wide ``noindex`` from an eligible public page.
+
+    A cohort page keeps ``noindex, follow`` whatever its cache class: robots
+    and caching are separate decisions (``core.robots``, intake 2e866577).
+    """
+
+    if keeps_noindex(request, response, _resolver_match(request)):
+        response["X-Robots-Tag"] = COHORT_ROBOTS_VALUE
+    elif response.has_header("X-Robots-Tag"):
+        del response["X-Robots-Tag"]
 
 
 def _public_success(request, response, view=None):
@@ -352,10 +370,8 @@ class ApexCutoverMiddleware:
             return response
         view = _matched_view(request)
         if not _public_success(request, response, view):
-            if _csrf_cookie_only_public_page(request, response, view) and response.has_header(
-                "X-Robots-Tag"
-            ):
-                del response["X-Robots-Tag"]
+            if _csrf_cookie_only_public_page(request, response, view):
+                _lift_noindex(request, response)
             return response
         _enable_public_edge_cache(request, response, view)
         response = _conditional_public_html(request, response)
@@ -368,6 +384,5 @@ class ApexCutoverMiddleware:
             response["Cache-Control"] = ROBOTS_CACHE_CONTROL
             if response.has_header("Content-Length"):
                 response["Content-Length"] = str(len(response.content))
-        if response.has_header("X-Robots-Tag"):
-            del response["X-Robots-Tag"]
+        _lift_noindex(request, response)
         return response

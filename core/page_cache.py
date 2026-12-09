@@ -91,6 +91,7 @@ from core.cache_policy import (
     cache_vary_fields,
     request_query_keys,
 )
+from core.robots import KEEP_NOINDEX_ATTR
 
 logger = logging.getLogger(__name__)
 
@@ -1142,6 +1143,7 @@ def store_response(
         "vary": response.get("Vary", ""),
         "quiet": bool(getattr(response, QUIET_RESPONSE_ATTR, False)),
         "release": _release_identity(),
+        "keep_noindex": bool(getattr(response, KEEP_NOINDEX_ATTR, False)),
     }
     ttl = (
         RELEASE_STABLE_PAGE_TTL_SECONDS
@@ -1225,6 +1227,8 @@ def cached_response(
         response["Vary"] = vary
     if entry.get("quiet"):
         setattr(response, QUIET_RESPONSE_ATTR, True)
+    if entry.get("keep_noindex"):
+        setattr(response, KEEP_NOINDEX_ATTR, True)
     if isinstance(entry.get("stored_at"), (int, float)):
         _mark_last_modified(response, float(entry["stored_at"]))
     response["X-Page-Cache"] = "HIT"

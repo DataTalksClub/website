@@ -7,6 +7,7 @@ from django.http import HttpRequest
 
 from core.configuration import InvalidOperationalSetting
 from core.navigation import group_primary_navigation, public_primary_navigation
+from core.robots import is_cohort_route, request_is_cohort_page
 from core.sensitive_query import has_sensitive_query_key
 from core.site_settings import public_announcement
 from core.source_policy import UMAMI_HOSTS, UMAMI_ORIGIN, UMAMI_WEBSITE_ID, umami_public_path
@@ -126,10 +127,13 @@ def site_context(request: HttpRequest) -> dict[str, Any]:
                         .first()
                     )
         if cohort is not None:
-            if resolver_match.url_name not in {"cohort", "course"} and cohort_path_only(cohort):
+            if is_cohort_route(resolver_match) or (
+                resolver_match.url_name not in {"cohort", "course"} and cohort_path_only(cohort)
+            ):
                 # A path-only family's cohort homework, project and leaderboard
                 # pages are their own documents: self-canonical, never a
-                # cross-page canonical onto the cohort root.
+                # cross-page canonical onto the cohort root.  The same holds
+                # for every page under a cohort root (intake 2e866577).
                 canonical_url = f"https://datatalks.club{request.path}"
             else:
                 canonical_url = f"https://datatalks.club{cohort.canonical_url_path}"
@@ -193,4 +197,7 @@ def site_context(request: HttpRequest) -> dict[str, Any]:
         "site_announcement": announcement,
         # Every shared-view canonical is an explicit mapping, never host/path inference.
         "canonical_url": canonical_url,
+        # Cohort pages carry <meta name="robots" content="noindex, follow">
+        # in core/content_page.html, so the edge copy stays noindex too.
+        "cohort_noindex": request_is_cohort_page(request),
     }

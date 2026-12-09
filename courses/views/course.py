@@ -7,6 +7,7 @@ from django.urls import reverse
 
 from accounts.services.course_interest import course_page_downloads
 from content.social_images.subjects import course_card_from_course, og_image_url
+from core.robots import mark_cohort_page
 from courses.services.invite_links import (
     INVITE_QUERY_PARAM,
     family_campaign,
@@ -56,6 +57,8 @@ def _render_cohort_page(
     # The canonical-URL context processor reads the routed cohort from here
     # instead of loading the same row again.
     request._resolved_cohort = data.course  # type: ignore[attr-defined]
+    # Cohort pages stay noindex whatever their cache class (core.robots).
+    mark_cohort_page(request)
     context = course_page_context(data)
     # A cohort page ends on one closing call: the Academy stripe the Courses
     # section carries, not that and the site-wide tour band in a row.
@@ -65,6 +68,7 @@ def _render_cohort_page(
         "courses/course.html",
         context,
     )
+    mark_cohort_page(request, response)
     return response
 
 
