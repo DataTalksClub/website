@@ -99,6 +99,10 @@ CORE_POSTGRES_TEST_MODULES: Final[tuple[str, ...]] = (
     # profile upserts, and two simultaneous claims for one address (intake
     # 921b7eb3).
     "courses.tests.test_registration_primary_statements",
+    # The reminder send's row lock (its seat's account is an outer join
+    # PostgreSQL refuses to lock), the default hosts' seats and their scoped
+    # reminder claim (intake 6b7301bf).
+    "event_registrants.tests.test_registrant_mail",
 )
 
 #: Fast offline pytest CI/deploy contract modules run in ``deploy-coolify.yml``'s

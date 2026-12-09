@@ -440,8 +440,10 @@ def send_reminder(reminder_id: str) -> str:
     from course_management.package_mail import mail_idempotency_key, send_package_mail
 
     with transaction.atomic():
+        # Lock the reminder row only: the seat's account is an outer join,
+        # which PostgreSQL refuses to lock.
         reminder = (
-            EventReminder.objects.select_for_update()
+            EventReminder.objects.select_for_update(of=("self",))
             .select_related("registration__event", "registration__user")
             .filter(pk=reminder_id)
             .first()
