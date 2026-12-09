@@ -219,6 +219,15 @@
     margin: var(--space-1) 0 0;
   }
 
+  .repo-slug {
+    color: var(--muted);
+    display: block;
+    font-size: 0.8rem;
+    font-weight: 400;
+    margin: var(--space-1) 0 0;
+    overflow-wrap: anywhere;
+  }
+
   .repo-summary {
     font-size: 0.88rem;
     font-weight: 400;
@@ -535,9 +544,12 @@
                         <span class="chip">gone</span>
                         <p class="repo-gone-note">Repository no longer available — kept for cohort history.</p>
                       {% elif submission.repository_url %}
-                        <a href="{{ submission.repository_url }}" target="_blank" rel="noopener noreferrer" aria-label="Open repository">
-                          {{ submission.repository_label }} ↗ <span class="sr-only">(opens in a new tab)</span>
+                        <a href="{{ submission.repository_url }}" target="_blank" rel="noopener noreferrer">
+                          {% firstof enrichment.display_title submission.repository_label %} ↗ <span class="sr-only">(opens in a new tab)</span>
                         </a>
+                        {% if enrichment.display_title %}
+                          <span class="repo-slug">{{ submission.repository_label }}</span>
+                        {% endif %}
                       {% else %}
                         Repository link unavailable
                       {% endif %}
@@ -572,8 +584,10 @@
                   <td class="gallery-cell-fact" data-label="Status">
                     {% if submission.passed %}
                       <span class="status-pill gallery-status is-passed">Passed</span>
-                    {% else %}
+                    {% elif submission.assignment.results_final %}
                       <span class="status-pill gallery-status">Not passed</span>
+                    {% else %}
+                      <span class="status-pill gallery-status is-pending">In review</span>
                     {% endif %}
                   </td>
                   {% if project %}

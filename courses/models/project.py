@@ -124,6 +124,12 @@ class Project(TimingOwner, models.Model):
         return PROJECT_STATE_LABELS.get(self.state, self.state)
 
     @property
+    def results_final(self) -> bool:
+        """Scoring has run: a submission that did not pass has really not passed."""
+
+        return self.state == ProjectState.COMPLETED.value
+
+    @property
     def points_to_pass(self):
         """Get the passing score from the course"""
         return self.course.project_passing_score

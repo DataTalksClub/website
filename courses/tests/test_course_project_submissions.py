@@ -193,7 +193,7 @@ class CourseProjectSubmissionsLinkTestCase(CourseProjectSubmissionsViewBase):
         self.assertEqual(response.status_code, 200)
         self.assert_leaderboard_link(response)
         self.assertContains(response, self.completed_submission.github_link)
-        self.assertContains(response, 'aria-label="Open repository"')
+        self.assertContains(response, 'target="_blank" rel="noopener noreferrer"')
 
     def test_list_all_submissions_offers_each_project_as_a_filter(self):
         response = self.get_submissions_response()

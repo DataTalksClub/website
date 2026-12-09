@@ -304,6 +304,7 @@ def decorate_gallery_rows(submissions, family=None, cohort=None, project=None):
             submission.repository_label = f"{identity[0]}/{identity[1]}"
         else:
             submission.repository_label = submission.repository_label.removeprefix("github.com/")
+        submission.repository_owner_name = f"{identity[0]}/{identity[1]}" if identity else ""
         # The bare repository name, for a card whose byline names the owner.
         submission.repository_name = identity[1] if identity else submission.repository_label
         # A slug has no spaces to wrap at; a zero-width break after each

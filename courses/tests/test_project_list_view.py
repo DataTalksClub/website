@@ -39,7 +39,7 @@ class ProjectListLinkViewTests(ProjectListViewTestBase):
         )
         self.assertContains(response, leaderboard_url)
         self.assertContains(response, self.submission.github_link)
-        self.assertContains(response, 'aria-label="Open repository"')
+        self.assertContains(response, 'target="_blank" rel="noopener noreferrer"')
         submissions_url = reverse(
             "cohort_projects", args=[self.course.course.slug, self.course.identifier]
         )

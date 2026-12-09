@@ -568,6 +568,20 @@
   text-underline-offset: 0.2em;
 }
 
+.family-proof-repo {
+  color: var(--muted);
+  font-size: 0.8rem;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.family-proof-topics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin: 0;
+}
+
 .family-proof-byline {
   color: var(--body-text);
   font-size: 0.9rem;

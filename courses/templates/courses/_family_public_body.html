@@ -139,13 +139,23 @@
                         href="{{ submission.repository_url }}"
                         target="_blank"
                         rel="noopener noreferrer"
-                      >{{ submission.repository_label }}</a>
+                      >{% firstof submission.repo_enrichment.display_title submission.repository_label %}</a>
                     {% else %}
-                      {{ submission.repository_label }}
+                      {% firstof submission.repo_enrichment.display_title submission.repository_label %}
                     {% endif %}
                   </h3>
+                  {% if submission.repo_enrichment.display_title and submission.repository_owner_name %}
+                    <p class="family-proof-repo">{{ submission.repository_owner_name }}</p>
+                  {% endif %}
                   {% if submission.repo_enrichment.public_summary %}
                     <p class="archive-summary">{{ submission.repo_enrichment.public_summary }}</p>
+                    {% if submission.repo_enrichment.topic_list %}
+                      <p class="family-proof-topics">
+                        {% for topic in submission.repo_enrichment.topic_list|slice:":3" %}
+                          <span class="chip chip-plain">{{ topic }}</span>
+                        {% endfor %}
+                      </p>
+                    {% endif %}
                   {% endif %}
                   <p class="family-proof-byline">
                     by

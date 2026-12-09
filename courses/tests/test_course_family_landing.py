@@ -987,6 +987,21 @@ class CourseFamilyProjectGalleryTests(TestCase):
 
         self.assertIn('<p class="archive-summary">Batch pipeline for taxi trips.</p>', section)
 
+    def test_a_titled_card_links_the_title_and_names_the_repository_beneath(self):
+        submission = self.add_submission()
+        self.enrich(
+            submission, title="Taxi Trip Batch Pipeline", topics="dbt,bigquery,airflow,kafka"
+        )
+
+        section = self.proof_section(self.client.get(self.url))
+
+        self.assertIn(">Taxi Trip Batch Pipeline</a>", section)
+        self.assertIn(
+            f'<p class="family-proof-repo">example/gallery-repo-{self._count}</p>', section
+        )
+        self.assertIn('<span class="chip chip-plain">bigquery</span>', section)
+        self.assertNotIn(">kafka<", section)
+
     def test_an_ungrounded_or_missing_enrichment_draws_no_summary(self):
         self.enrich(self.add_submission(), confidence="low")
         self.enrich(self.add_submission(), confidence="baseline")

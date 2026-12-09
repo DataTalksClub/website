@@ -40,6 +40,8 @@ def project_gallery_data():
                 "title": "Capstone: " + "Documenting a practical pipeline " * 3,
                 "submission_due_date": timezone.now() + timedelta(days=1),
                 "peer_review_due_date": timezone.now() + timedelta(days=2),
+                # Scored: an unpassed row reads "Not passed", not "In review".
+                "state": "CO",
             },
         )
         learner = User.objects.create_user(username=f"gallery-learner-{index}")

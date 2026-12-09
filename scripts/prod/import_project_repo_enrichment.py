@@ -18,6 +18,23 @@ repository, in ``~/prod/dtc-data/content-staging/``:
   release: a structured record whose repository has no enrichment row is
   refused rather than silently dropped.
 
+Titles (``--titles-source``, ``--derive-readme-titles``): a separate pass
+that writes only ``title``/``title_source``/``card_summary``/``is_coursework``
+(and ``confidence`` when given) on rows that already exist, then recomputes
+``showcase_ok`` for every row.  A titles file is JSONL, one object per
+repository::
+
+    {"repo": "owner/name", "title": "Churn Prediction Service",
+     "card_summary": "Predicts telecom churn ...", "is_coursework": false,
+     "title_source": "model", "confidence": "high"}
+
+Every value passes ``courses.services.project_titles`` first: a title is
+normalised and kept only when it passes the title rules, a summary only when it
+passes the summary rules; a record whose title and summary both fail is
+rejected and listed (by repository) in the report.  ``--derive-readme-titles``
+fills a blank title from the stored README title (``structured.title.value``)
+when it passes the same rules.
+
 The gallery reads the database only -- public content is database-owned
 (``_docs/architecture/database-only-content.md``) -- and a submission whose
 repository has no enrichment row renders plainly.  Replay is safe: rows are
@@ -40,6 +57,10 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from courses.services.project_titles import (  # noqa: E402
+    clean_title,
+    summary_problems,
+)
 from scripts.prod.target import add_target_arguments, configure_target  # noqa: E402
 
 SYNC_MODEL = "one-time"
@@ -142,13 +163,59 @@ def _is_excluded(row: dict[str, Any]) -> bool:
     return owner in INTERNAL_OWNERS or row.get("private") is True
 
 
-def _row_values(row: dict[str, Any]) -> dict[str, Any]:
+def _owner(repo: str) -> str:
+    return str(repo).split("/", 1)[0]
+
+
+def readme_title(structured: Any, repo: str) -> str:
+    """The stored README title of a structured record, when it passes the rules."""
+
+    if not isinstance(structured, dict):
+        return ""
+    value = (
+        (structured.get("title") or {}).get("value")
+        if isinstance(structured.get("title"), dict)
+        else ""
+    )
+    return clean_title(str(value or ""), _owner(repo))
+
+
+def showcase_ok(values: dict[str, Any], repo: str) -> bool:
+    """A row the course page showcase may pick: live, high, project, titled, described."""
+
+    return bool(
+        not values.get("is_unavailable")
+        and values.get("availability", "live") == "live"
+        and values.get("confidence") == "high"
+        and not values.get("is_coursework")
+        and values.get("title")
+        and values.get("card_summary")
+        and not summary_problems(values["card_summary"], _owner(repo))
+    )
+
+
+def _row_values(row: dict[str, Any], structured: Any = None, current: Any = None) -> dict[str, Any]:
     values: dict[str, Any] = {}
     for field, key in FIELD_MAP:
         values[field] = row.get(key) or ""
     values["availability"] = values["availability"] or "live"
     values["is_unavailable"] = values["availability"] != "live"
-    values["is_coursework"] = _is_coursework(row)
+    values["is_coursework"] = bool(row.get("is_coursework")) or _is_coursework(row)
+    owner = _owner(row["repo"])
+    title = clean_title(str(row.get("title") or ""), owner)
+    source = str(row.get("title_source") or "model") if title else ""
+    if not title:
+        title, source = readme_title(structured, row["repo"]), "readme"
+        if not title:
+            source = ""
+    if current is not None and current.title_source == "model" and source != "model":
+        # A release without a model title never replaces one a model wrote.
+        title, source = current.title, current.title_source
+    if not title and current is not None:
+        title, source = current.title, current.title_source
+    values["title"] = title
+    values["title_source"] = source
+    values["showcase_ok"] = showcase_ok(values, row["repo"])
     return values
 
 
@@ -193,8 +260,11 @@ def run(
     unchanged = 0
     for repo, row in enrichment_rows.items():
         repo_lower = repo
-        values = _row_values(row)
         current = existing.get(repo_lower)
+        structured_record = structured_rows.get(repo_lower) or (
+            current.structured if current is not None else None
+        )
+        values = _row_values(row, structured_record, current)
         if current is None:
             creates.append(ProjectRepoEnrichment(repo=row["repo"], repo_lower=repo_lower, **values))
             continue
@@ -259,11 +329,162 @@ def run(
     return report
 
 
+TITLE_RECORD_KEYS = frozenset(
+    {"repo", "title", "card_summary", "is_coursework", "title_source", "confidence"}
+)
+
+
+def validate_title_record(record: Any) -> tuple[dict[str, Any], list[str]]:
+    """The writable values of one titles record, and its problems.
+
+    Returns only the fields that passed: a valid title with a failing summary
+    still writes the title.  A record with neither is rejected.
+    """
+
+    if not isinstance(record, dict) or not isinstance(record.get("repo"), str):
+        return {}, ["record_without_repo"]
+    problems = [f"unknown_key:{key}" for key in sorted(set(record) - TITLE_RECORD_KEYS)]
+    owner = _owner(record["repo"])
+    values: dict[str, Any] = {}
+    is_coursework = record.get("is_coursework", False)
+    if not isinstance(is_coursework, bool):
+        problems.append("is_coursework_not_bool")
+        is_coursework = False
+    values["is_coursework"] = is_coursework
+    raw_title = record.get("title") or ""
+    title = clean_title(str(raw_title), owner)
+    if raw_title and not title:
+        problems.append("title_fails_rules")
+    if title:
+        source = record.get("title_source") or "model"
+        if source not in ("model", "readme", "repo"):
+            problems.append("bad_title_source")
+            source = "model"
+        values["title"], values["title_source"] = title, source
+    summary = str(record.get("card_summary") or "").strip()
+    if is_coursework:
+        values["card_summary"] = ""
+    elif summary:
+        summary_issues = summary_problems(summary, owner)
+        if summary_issues:
+            problems.append("summary_fails_rules:" + summary_issues[0].split(" (")[0])
+        else:
+            values["card_summary"] = summary
+    confidence = record.get("confidence")
+    if confidence is not None:
+        if confidence in ("high", "medium", "low"):
+            values["confidence"] = confidence
+        else:
+            problems.append("bad_confidence")
+    if "title" not in values and "card_summary" not in values and not is_coursework:
+        return {}, problems or ["nothing_to_write"]
+    return values, problems
+
+
+def run_titles(
+    *,
+    title_sources: list[Path],
+    derive_readme_titles: bool = False,
+    apply: bool = True,
+) -> dict[str, Any]:
+    """Write validated titles/summaries onto existing rows; recompute ``showcase_ok``."""
+
+    from django.db import transaction
+
+    from courses.models import ProjectRepoEnrichment
+
+    records: dict[str, dict[str, Any]] = {}
+    rejected: dict[str, list[str]] = {}
+    partial: dict[str, list[str]] = {}
+    for path in title_sources:
+        for record in _read_jsonl(path, "titles"):
+            repo_lower = str(record["repo"]).lower()
+            accepted, problems = validate_title_record(record)
+            if not accepted:
+                rejected[repo_lower] = problems
+                continue
+            if problems:
+                partial[repo_lower] = problems
+            records[repo_lower] = accepted
+
+    existing = {row.repo_lower: row for row in ProjectRepoEnrichment.objects.all()}
+    unknown = sorted(set(records) - set(existing))
+    for repo_lower in unknown:
+        rejected[repo_lower] = ["no_enrichment_row"]
+        del records[repo_lower]
+
+    changes: list[tuple[Any, dict[str, Any]]] = []
+    counts = {"from_titles_source": 0, "readme_titles": 0, "showcase_changed": 0}
+    after_showcase = 0
+    for repo_lower, row in existing.items():
+        values = dict(records.get(repo_lower, {}))
+        if values:
+            counts["from_titles_source"] += 1
+        if derive_readme_titles and not row.title and "title" not in values:
+            derived = readme_title(row.structured, row.repo)
+            if derived:
+                values["title"], values["title_source"] = derived, "readme"
+                counts["readme_titles"] += 1
+        merged = {
+            field: values.get(field, getattr(row, field))
+            for field in (
+                "availability",
+                "is_unavailable",
+                "is_coursework",
+                "confidence",
+                "title",
+                "card_summary",
+            )
+        }
+        values["showcase_ok"] = showcase_ok(merged, row.repo)
+        after_showcase += values["showcase_ok"]
+        changed = {field: value for field, value in values.items() if getattr(row, field) != value}
+        if "showcase_ok" in changed:
+            counts["showcase_changed"] += 1
+        if changed:
+            changes.append((row, changed))
+
+    report = {
+        "applied": apply,
+        "titles": {
+            "records": len(records) + len(rejected),
+            "accepted": len(records),
+            "accepted_with_dropped_fields": len(partial),
+            "rejected": len(rejected),
+            "rows_changed": len(changes),
+            **counts,
+            "showcase_ok_total": after_showcase,
+        },
+        "rejected": {repo: problems for repo, problems in sorted(rejected.items())},
+        "partial": {repo: problems for repo, problems in sorted(partial.items())},
+    }
+    if not apply:
+        return report
+    with transaction.atomic():
+        for row, changed in changes:
+            for field, value in changed.items():
+                setattr(row, field, value)
+            row.save(update_fields=[*changed, "updated_at"])
+    return report
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     add_target_arguments(parser)
     parser.add_argument("--enrichment-source", type=Path, default=REVIEWED_ENRICHMENT_PATH)
     parser.add_argument("--structured-source", type=Path, default=REVIEWED_STRUCTURED_PATH)
+    parser.add_argument(
+        "--titles-source",
+        type=Path,
+        action="append",
+        default=[],
+        help="JSONL of validated title/summary records (repeatable); runs the titles pass only",
+    )
+    parser.add_argument(
+        "--derive-readme-titles",
+        action="store_true",
+        help="titles pass: fill blank titles from the stored README title when it passes",
+    )
     parser.add_argument(
         "--dry-run",
         action="store_true",
@@ -277,6 +498,14 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         configure_target(parser, args)
+        if args.titles_source or args.derive_readme_titles:
+            report = run_titles(
+                title_sources=[path.resolve() for path in args.titles_source],
+                derive_readme_titles=args.derive_readme_titles,
+                apply=not args.dry_run,
+            )
+            print(json.dumps(report, indent=2, sort_keys=True))
+            return 0
         report = run(
             enrichment_source=args.enrichment_source.resolve(),
             structured_source=args.structured_source.resolve(),
