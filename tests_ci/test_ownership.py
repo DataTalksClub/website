@@ -147,6 +147,8 @@ def test_graph_is_valid_deterministic_and_preserves_reviewed_closures() -> None:
             "event_qna",
             "event_registrants",
             "events",
+            "management_api",
+            "management_auth",
         ),
         "courses": (
             "accounts",
