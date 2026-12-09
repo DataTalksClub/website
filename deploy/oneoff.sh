@@ -65,7 +65,7 @@ REMOTE
 
 cmd_logs() {
   [ $# -eq 1 ] || usage
-  case "$1" in *[!a-z0-9-]*|"") echo "invalid job name" >&2; exit 64 ;; esac
+  case "$1" in *[!A-Za-z0-9-]*|"") echo "invalid job name" >&2; exit 64 ;; esac
   ssh -o BatchMode=yes -t "$HOST" sudo -n tail -n 200 -F "$ROOT_DIR/$1/out/output.log"
 }
 
