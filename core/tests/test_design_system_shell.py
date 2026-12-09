@@ -119,13 +119,15 @@ SHELL_PARTIALS = ("core/_site_shell_head.html", "core/_site_shell_foot.html")
 # is the community's main gathering place and stays in the row on every page. FAQ
 # moved off the global masthead onto the course pages that actually need it, and
 # Sponsors moved to the footer, so neither is one of these entries.
-# A signed-out visitor gets one more entry after these nine: the one-line phone
+# Resources (the downloadable catalogue) joined Learn in intake a4b29400.
+# A signed-out visitor gets one more entry after these ten: the one-line phone
 # masthead (issue #179) folds "Log in" into the panel below 40rem, so the shell
 # renders it there for every anonymous request.
 EXPECTED_NAVIGATION_GROUPS = ("Learn", "Community", "Read")
 EXPECTED_NAVIGATION = (
     ("Courses", "course_list"),
     ("Academy", "academy:home"),
+    ("Resources", "resources"),
     ("Events", "events"),
     ("Podcast", "podcast"),
     ("Slack", "slack"),
@@ -328,8 +330,8 @@ class DesignFiveAShellTests(PublicPageFixtures):
                 ):
                     self.assertIn(f'href="{href}"', footer)
 
-    def test_signed_in_panels_offer_the_nine_destinations_and_no_login(self) -> None:
-        """The account menu owns auth once signed in; the panel goes back to nine."""
+    def test_signed_in_panels_offer_the_ten_destinations_and_no_login(self) -> None:
+        """The account menu owns auth once signed in; the panel goes back to ten."""
 
         user = get_user_model().objects.create_user(
             username="shell-reader@example.invalid",

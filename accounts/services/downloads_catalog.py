@@ -1,9 +1,10 @@
-"""The categorized Downloads catalogue and its download form (intake 97facc21).
+"""The Resources catalogue and its download form (intakes 97facc21, a4b29400).
 
-``/downloads`` lists every published worksheet (``downloads/<slug>.yaml`` in
-the content repository) grouped by its ``category``; ``/downloads/<slug>`` is
-one resource's page: a preview drawn from the same record as the PDF, and the
-form that hands out the file.  The spec is
+``/resources`` lists every published worksheet (``downloads/<slug>.yaml`` in
+the content repository) grouped by its ``category``; ``/resources/<slug>`` is
+one resource's page: its lead, what is inside, a small crop of the real
+worksheet (:func:`sample_image`) and the form that hands out the file.  The
+old ``/downloads`` addresses redirect here.  The spec is
 ``_docs/design/specs/downloads-catalog.md``.
 
 A resource's course (its ``course_slug``) is independent of its category, and
@@ -48,6 +49,7 @@ the address itself), is minted only on those two paths, and expires after
 
 from __future__ import annotations
 
+import functools
 import logging
 from dataclasses import dataclass
 from typing import Any
@@ -65,7 +67,9 @@ FILE_TOKEN_MAX_AGE = 7 * 24 * 60 * 60
 #: v3 retires every link the form's reply minted before intake 223bd9d8's
 #: gate fix (those were keyed to a typed address alone).
 FILE_TOKEN_SALT = "dtc.downloads.file.v3"
-OTHER_CATEGORY = "Other downloads"
+OTHER_CATEGORY = "Other resources"
+#: The static crops of the real worksheets (``scripts/build_resource_samples.py``).
+SAMPLE_DIRECTORY = "accounts/resources"
 NEWSLETTER_LABEL = "Subscribe to the newsletter"
 NEWSLETTER_HELP = "DataTalks.Club Weekly: one email a week. You can unsubscribe anytime."
 NEWSLETTER_REQUIRED = "Tick this box to get the download."
@@ -96,11 +100,59 @@ class Resource:
 
     @property
     def path(self) -> str:
-        return f"/downloads/{self.slug}"
+        return f"/resources/{self.slug}"
 
     @property
     def modules(self) -> list[dict[str, Any]]:
         return list(self.record.get("modules") or [])
+
+    @property
+    def page_lead(self) -> str:
+        """The page's lede: the website-only ``page_lead``, else the printed lead."""
+
+        return str(self.record.get("page_lead") or "") or self.lead
+
+    @property
+    def inside(self) -> list[str]:
+        """The "What's inside" sentences the content record lists, if any."""
+
+        return [str(line) for line in self.record.get("inside") or []]
+
+    @property
+    def sample(self) -> SampleImage | None:
+        return sample_image(self.slug)
+
+
+@dataclass(frozen=True)
+class SampleImage:
+    """A static crop of the real worksheet: its static path and pixel size."""
+
+    path: str
+    width: int
+    height: int
+
+
+@functools.lru_cache(maxsize=64)
+def sample_image(slug: str) -> SampleImage | None:
+    """The worksheet's crop when ``scripts/build_resource_samples.py`` drew one.
+
+    The crop is a static asset drawn from the actual PDF, so a resource
+    without one simply shows none.  Looked up once per process.
+    """
+
+    from django.contrib.staticfiles import finders
+    from PIL import Image
+
+    path = f"{SAMPLE_DIRECTORY}/{slug}.webp"
+    found = finders.find(path)
+    if not found or isinstance(found, list):
+        return None
+    try:
+        with Image.open(found) as image:
+            width, height = image.size
+    except OSError:
+        return None
+    return SampleImage(path=path, width=width, height=height)
 
 
 @dataclass(frozen=True)
@@ -289,6 +341,10 @@ def _registration_form_class():
             super().__init__(*args, **kwargs)
             self.already_registered = False
             self.fields.pop("accepted_nebius_sharing", None)
+            # A worksheet has no certificate: the course form's "As it should
+            # appear on your certificate." hint does not apply here.
+            if "name" in self.fields:
+                self.fields["name"].help_text = ""
             # Fed from the visible box, which reports a missing tick itself.
             self.fields["accepted_newsletter"].widget = forms.HiddenInput()
             self.fields["accepted_newsletter"].required = False

@@ -3193,13 +3193,13 @@ def _record_media_failure(
 
 
 def _downloads_entries() -> tuple[tuple[str, str], ...]:
-    """/downloads and each resource page, while the catalogue is released."""
+    """/resources and each resource page, while the catalogue is released."""
 
     if not getattr(settings, "DOWNLOADS_CATALOG_ENABLED", False):
         return ()
     return (
-        ("/downloads", ""),
-        *((f"/downloads/{record['slug']}", "") for record in catalogue.download_worksheets()),
+        ("/resources", ""),
+        *((f"/resources/{record['slug']}", "") for record in catalogue.download_worksheets()),
     )
 
 

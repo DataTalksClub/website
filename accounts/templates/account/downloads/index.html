@@ -1,7 +1,7 @@
 {% extends "core/content_page.html" %}
 {% load seo design_system %}
 {% comment %}
-  /downloads: every published worksheet, one section per category
+  /resources: every published worksheet, one section per category
   (accounts.services.downloads_catalog.categories).  The page's goal is to
   pick a resource, so each card is a whole-card link to the resource page,
   where the form and the file are; nothing downloads from here
@@ -27,11 +27,11 @@
 {% endblock %}
 
 {% block page_header %}
-  <h1>Free downloads</h1>
-  <p class="download-lede">
-    Printable roadmap trackers for the DataTalks.Club courses. Each one lists
-    the modules of a course with checks and a mini task, so you can see where
-    you are and what to do next. They are free.
+  <h1 class="page-title">Resources</h1>
+  <p class="resource-lede">
+    Free printable roadmap trackers for the DataTalks.Club courses. Each one
+    lists the skills of a course with readiness checks and a mini task, so you
+    can see where you are and what to do next.
   </p>
   {% if categories|length > 1 %}
     <nav aria-label="Categories">
@@ -68,7 +68,7 @@
     </section>
   {% empty %}
     <div class="empty-state">
-      <p>No downloads are published yet.</p>
+      <p>No resources are published yet.</p>
       <a class="band-link" href="{% url 'course_list' %}">Browse the free courses</a>
     </div>
   {% endfor %}

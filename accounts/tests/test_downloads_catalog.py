@@ -1,4 +1,4 @@
-"""The categorized Downloads catalogue and its form (intake 97facc21)."""
+"""The Resources catalogue and its form (intakes 97facc21, a4b29400)."""
 
 from __future__ import annotations
 
@@ -76,10 +76,27 @@ class DownloadsBase(TestCase):
         }
 
     def post(self, slug: str, payload: dict):
-        return self.client.post(f"/downloads/{slug}", payload)
+        return self.client.post(f"/resources/{slug}", payload)
 
 
 class ParserTests(TestCase):
+    def test_page_lead_and_inside_are_optional_website_copy(self) -> None:
+        record = worksheet_record(_worksheet(), slug="a", source_path="a")
+        self.assertEqual((record["page_lead"], record["inside"]), ("", []))
+        record = worksheet_record(
+            _worksheet(page_lead=" A lede. ", inside=["One.", "Two."]), slug="a", source_path="a"
+        )
+        self.assertEqual((record["page_lead"], record["inside"]), ("A lede.", ["One.", "Two."]))
+        bad_changes: tuple[dict[str, object], ...] = (
+            {"page_lead": "x" * 401},
+            {"page_lead": 3},
+            {"inside": []},
+            {"inside": "x"},
+        )
+        for bad in bad_changes:
+            with self.subTest(bad=bad), self.assertRaises(REJECTED):
+                worksheet_record(_worksheet(**bad), slug="a", source_path="a")
+
     def test_category_is_optional_plain_text(self) -> None:
         self.assertEqual(worksheet_record(_worksheet(), slug="a", source_path="a")["category"], "")
         record = worksheet_record(
@@ -94,31 +111,42 @@ class ParserTests(TestCase):
 class FlagTests(DownloadsBase):
     @override_settings(DOWNLOADS_CATALOG_ENABLED=False)
     def test_every_route_404s_while_the_catalogue_is_off(self) -> None:
+        from core.navigation import reset_public_navigation_cache
+
+        reset_public_navigation_cache()
+        self.addCleanup(reset_public_navigation_cache)
         token = downloads_catalog.file_token(DE, 1)
-        for path in ("/downloads", f"/downloads/{DE}", f"/downloads/{DE}/file?token={token}"):
+        for path in (
+            "/resources",
+            f"/resources/{DE}",
+            f"/resources/{DE}/file?token={token}",
+            "/downloads",
+            f"/downloads/{DE}",
+            f"/downloads/{DE}/file?token={token}",
+        ):
             with self.subTest(path):
                 self.assertEqual(self.client.get(path).status_code, 404)
         self.assertEqual(self.post(DE, self.course_payload()).status_code, 404)
-        self.assertNotIn('href="/downloads"', self.client.get("/newsletter").content.decode())
-        self.assertNotIn("/downloads", self.client.get("/sitemaps/main.xml").content.decode())
+        self.assertNotIn('href="/resources"', self.client.get("/newsletter").content.decode())
+        self.assertNotIn("/resources", self.client.get("/sitemaps/main.xml").content.decode())
         # The legacy PDF keeps working, untouched.
         self.assertEqual(self.client.get(f"/downloads/{DE}.pdf").status_code, 200)
 
     def test_footer_and_sitemap_list_the_catalogue_while_it_is_on(self) -> None:
-        self.assertIn('href="/downloads"', self.client.get("/newsletter").content.decode())
+        self.assertIn('href="/resources"', self.client.get("/newsletter").content.decode())
         sitemap = self.client.get("/sitemaps/main.xml").content.decode()
-        for path in ("/downloads<", f"/downloads/{DE}<", f"/downloads/{STANDALONE}<"):
+        for path in ("/resources<", f"/resources/{DE}<", f"/resources/{STANDALONE}<"):
             self.assertIn(f"https://datatalks.club{path}", sitemap)
 
 
 class IndexTests(DownloadsBase):
     def test_categories_group_the_resources_and_uncategorized_comes_last(self) -> None:
         labels = [category.label for category in downloads_catalog.categories()]
-        self.assertEqual(labels, ["Data engineering", "Machine learning", "Other downloads"])
-        page = self.client.get("/downloads").content.decode()
-        self.assertIn("<h1>Free downloads</h1>", page)
-        self.assertIn('<link rel="canonical" href="https://datatalks.club/downloads">', page)
-        self.assertIn(f'href="/downloads/{DE}"', page)
+        self.assertEqual(labels, ["Data engineering", "Machine learning", "Other resources"])
+        page = self.client.get("/resources").content.decode()
+        self.assertIn('<h1 class="page-title">Resources</h1>', page)
+        self.assertIn('<link rel="canonical" href="https://datatalks.club/resources">', page)
+        self.assertIn(f'href="/resources/{DE}"', page)
         self.assertIn("Goes with Data Engineering Zoomcamp", page)
         # The index never hands out the file.
         self.assertNotIn(".pdf", page)
@@ -127,7 +155,7 @@ class IndexTests(DownloadsBase):
 
 class DetailTests(DownloadsBase):
     def test_an_eligible_cohort_draws_the_course_fields_and_a_ticked_box(self) -> None:
-        page = self.client.get(f"/downloads/{DE}").content.decode()
+        page = self.client.get(f"/resources/{DE}").content.decode()
         for name in ("email", "name", "country", "role", "company_name"):
             self.assertIn(f'name="{name}"', page)
         self.assertIn("Add me to the next cohort of Data Engineering Zoomcamp", page)
@@ -139,13 +167,13 @@ class DetailTests(DownloadsBase):
         self.assertIn("Subscribe to the newsletter", page)
         self.assertNotIn("csrfmiddlewaretoken", page)
         self.assertNotIn('name="accepted_newsletter"', page)
-        self.assertIn(f'<link rel="canonical" href="https://datatalks.club/downloads/{DE}">', page)
+        self.assertIn(f'<link rel="canonical" href="https://datatalks.club/resources/{DE}">', page)
         self.assertIn('<button class="cta cta-primary', page)
 
     def test_no_course_or_no_eligible_cohort_asks_for_the_email_only(self) -> None:
         for slug in (STANDALONE, "ml-zoomcamp-roadmap-tracker"):
             with self.subTest(slug):
-                page = self.client.get(f"/downloads/{slug}").content.decode()
+                page = self.client.get(f"/resources/{slug}").content.decode()
                 self.assertIn('name="email"', page)
                 self.assertIn('name="newsletter"', page)
                 for name in ("name", "country", "role", "enroll"):
@@ -287,20 +315,114 @@ class FileTests(DownloadsBase):
         other = downloads_catalog.file_token(STANDALONE, address.pk)
         for query in ("", "?token=", "?token=forged", f"?token={other}"):
             with self.subTest(query):
-                self.assertEqual(self.client.get(f"/downloads/{DE}/file{query}").status_code, 404)
+                self.assertEqual(self.client.get(f"/resources/{DE}/file{query}").status_code, 404)
         token = downloads_catalog.file_token(DE, address.pk)
         later = timezone.now() + timedelta(seconds=downloads_catalog.FILE_TOKEN_MAX_AGE + 5)
         with patch("django.core.signing.time.time", return_value=later.timestamp()):
             self.assertEqual(downloads_catalog.file_token_payload(token), ("", None))
         self.assertEqual(downloads_catalog.file_token_payload(token), (DE, address.pk))
-        self.assertEqual(self.client.get(f"/downloads/{DE}/file?token={token}").status_code, 200)
+        self.assertEqual(self.client.get(f"/resources/{DE}/file?token={token}").status_code, 200)
 
     @override_settings(DOWNLOADS_GATE_LEGACY_PDF=True)
-    def test_the_gated_legacy_pdf_redirects_to_the_resource_page(self) -> None:
+    def test_the_gated_legacy_pdf_moves_to_the_resource_page_with_its_query(self) -> None:
         response = self.client.get(f"/downloads/{DE}.pdf")
-        self.assertEqual(response.status_code, 302)
-        self.assertEqual(response["Location"], f"/downloads/{DE}")
-        self.assertIn("no-store", response["Cache-Control"])
+        self.assertEqual(response.status_code, 301)
+        self.assertEqual(response["Location"], f"/resources/{DE}")
+        tagged = self.client.get(f"/downloads/{DE}.pdf?utm_source=blog&utm_campaign=de")
+        self.assertEqual(tagged.status_code, 301)
+        self.assertEqual(tagged["Location"], f"/resources/{DE}?utm_source=blog&utm_campaign=de")
+        self.assertNotIn("%PDF", tagged.content.decode(errors="replace"))
+
+
+class LegacyAddressTests(DownloadsBase):
+    """The catalogue moved from /downloads to /resources (intake a4b29400)."""
+
+    def test_old_pages_move_for_good_and_keep_their_query(self) -> None:
+        cases = {
+            "/downloads": "/resources",
+            "/downloads?utm_source=x&ref=y": "/resources?utm_source=x&ref=y",
+            f"/downloads/{DE}": f"/resources/{DE}",
+            f"/downloads/{DE}?utm_medium=email": f"/resources/{DE}?utm_medium=email",
+        }
+        for old, new in cases.items():
+            with self.subTest(old):
+                response = self.client.get(old)
+                self.assertEqual(response.status_code, 301)
+                self.assertEqual(response["Location"], new)
+        self.assertEqual(self.client.get("/downloads/no-such-sheet").status_code, 301)
+        self.assertEqual(self.client.get("/resources/no-such-sheet").status_code, 404)
+
+    def test_a_form_rendered_before_the_move_still_submits_in_place(self) -> None:
+        response = self.client.post(f"/downloads/{DE}", self.course_payload(newsletter=""))
+        self.assertEqual(response.status_code, 400)
+        self.assertIn(downloads_catalog.NEWSLETTER_REQUIRED, response.content.decode())
+        self.assertIn("private", response["Cache-Control"])
+        self.assertFalse(PendingCourseRegistration.objects.exists())
+
+    def test_an_old_file_link_still_needs_its_token(self) -> None:
+        from courses.models.email_verification import EmailVerification
+
+        address = EmailVerification.objects.create(
+            email_normalized=READER, confirmed_at=timezone.now()
+        )
+        token = downloads_catalog.file_token(DE, address.pk)
+        self.assertEqual(self.client.get(f"/downloads/{DE}/file").status_code, 404)
+        self.assertEqual(self.client.get(f"/downloads/{DE}/file?token=x").status_code, 404)
+        self.assertEqual(self.client.get(f"/downloads/{DE}/file?token={token}").status_code, 200)
+
+    def test_the_page_is_one_column_with_one_action_and_the_owner_copy(self) -> None:
+        page = self.client.get(f"/resources/{DE}").content.decode()
+        body = page.split('id="main-content"')[-1].split("site-footer")[0]
+        self.assertEqual(body.count('class="cta cta-primary'), 1)
+        self.assertIn(">Send confirmation email</button>", page)
+        self.assertIn("Confirm your email to get the PDF.", page)
+        for gone in (
+            "Free PDF ·",
+            " modules",
+            "goes with",
+            "As it should appear on your certificate",
+            "These are the course registration details",
+            "Nothing starts until you click it",
+        ):
+            with self.subTest(gone):
+                self.assertNotIn(gone, body)
+        # The breadcrumb leads back to the catalogue.
+        self.assertIn('href="/resources"', page)
+
+    def test_page_lead_is_the_website_lede_and_the_printed_lead_its_fallback(self) -> None:
+        item = downloads_catalog.resource(STANDALONE)
+        assert item is not None
+        self.assertEqual(item.page_lead, item.lead)
+        publish(
+            {
+                DE: _worksheet(
+                    title="Data Engineering Roadmap Tracker",
+                    course_slug="de-zoomcamp",
+                    page_lead="Know which data engineering skills you still miss.",
+                ),
+            }
+        )
+        page = self.client.get(f"/resources/{DE}").content.decode()
+        self.assertIn("Know which data engineering skills you still miss.", page)
+        self.assertNotIn("A synthetic lead.", page)
+
+    def test_resources_sits_under_learn_in_the_masthead(self) -> None:
+        from core.navigation import (
+            group_primary_navigation,
+            public_primary_navigation,
+            reset_public_navigation_cache,
+        )
+
+        reset_public_navigation_cache()
+        self.addCleanup(reset_public_navigation_cache)
+
+        groups, _loose = group_primary_navigation(public_primary_navigation(), "resources")
+        learn = next(group for group in groups if group["key"] == "learn")
+        links = [(item["label"], item["href"]) for item in learn["items"]]
+        self.assertIn(("Resources", "/resources"), links)
+        self.assertTrue(learn["current"])
+        page = self.client.get("/resources").content.decode()
+        self.assertIn('href="/resources"', page)
 
 
 @override_settings(COMMUNITY_BASE=RELAY_SETTINGS, RELAY_NEWSLETTER_API_KEY=NEWSLETTER_KEY)
@@ -356,8 +478,8 @@ class FirstTouchReleaseTests(DownloadsBase):
         self.assertEqual(replay.status_code, 200)
         body = confirmed.content.decode()
         self.assertIn("Download the PDF", body)
-        link = body.split(f'href="/downloads/{DE}/file?')[1].split('"')[0]
-        self.assertEqual(self.client.get(f"/downloads/{DE}/file?{link}").status_code, 200)
+        link = body.split(f'href="/resources/{DE}/file?')[1].split('"')[0]
+        self.assertEqual(self.client.get(f"/resources/{DE}/file?{link}").status_code, 200)
         # The address is confirmed for every other first touch.
         self.assertEqual(
             EmailVerification.objects.get(email_normalized=MAILED).confirmed_by,
@@ -432,8 +554,8 @@ class DownloadGateTests(DownloadsBase):
         self.assertEqual(done.status_code, 200)
         body = done.content.decode()
         self.assertIn("Download the PDF", body)
-        link = body.split(f'href="/downloads/{DE}/file?')[1].split('"')[0]
-        pdf = self.client.get(f"/downloads/{DE}/file?{link}")
+        link = body.split(f'href="/resources/{DE}/file?')[1].split('"')[0]
+        pdf = self.client.get(f"/resources/{DE}/file?{link}")
         self.assertEqual(pdf.status_code, 200)
         self.assertEqual(pdf["Content-Type"], "application/pdf")
         self.assertIn("no-store", pdf["Cache-Control"])
@@ -463,7 +585,7 @@ class DownloadGateTests(DownloadsBase):
         page = response.content.decode()
         self.assertIn("Your download is ready", page)
         token = page.split("/file?token=")[1].split('"')[0]
-        self.assertEqual(self.client.get(f"/downloads/{DE}/file?token={token}").status_code, 200)
+        self.assertEqual(self.client.get(f"/resources/{DE}/file?token={token}").status_code, 200)
 
     def test_a_signed_in_member_typing_another_or_unconfirmed_address_waits(self) -> None:
         from django.contrib.auth import get_user_model
@@ -484,7 +606,7 @@ class DownloadGateTests(DownloadsBase):
 
         address = self._confirmed()
         old = signing.dumps({"s": DE, "a": address.pk}, salt="dtc.downloads.file.v2", compress=True)
-        self.assertEqual(self.client.get(f"/downloads/{DE}/file?token={old}").status_code, 404)
+        self.assertEqual(self.client.get(f"/resources/{DE}/file?token={old}").status_code, 404)
 
 
 class DownloadRetryReplayTests(DownloadsBase):
@@ -552,7 +674,7 @@ class DownloadRetryReplayTests(DownloadsBase):
         self.assertEqual(after.status_code, 410)
         self.assertNotIn("/file?token=", body)
         self.assertNotIn("Download the PDF", body)
-        self.assertIn(f'href="/downloads/{DE}"', body)
+        self.assertIn(f'href="/resources/{DE}"', body)
         self.assertEqual(CourseRegistration.objects.count(), 1)
 
     def test_an_unconfirmed_download_link_past_expiry_offers_the_download_page(self) -> None:
@@ -564,5 +686,5 @@ class DownloadRetryReplayTests(DownloadsBase):
         path = reverse("registration_pending_confirm", args=[token])
         expired = self.client.post(path)
         self.assertEqual(expired.status_code, 410)
-        self.assertIn(f'href="/downloads/{DE}"', expired.content.decode())
+        self.assertIn(f'href="/resources/{DE}"', expired.content.decode())
         self.assertFalse(CourseRegistration.objects.exists())

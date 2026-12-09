@@ -1,14 +1,16 @@
-/* The downloads catalogue (/downloads), a resource's page (/downloads/<slug>)
-   and the reply to its form.  Loaded only by those pages. */
+/* The Resources catalogue (/resources), a resource's page
+   (/resources/<slug>) and the reply to its form.  Loaded only by those
+   pages. */
 
 :root {
   --page: var(--lavender);
 }
 
-.download-lede {
+.resource-lede {
   color: var(--body-text);
+  font-size: 1.05rem;
   margin-top: var(--space-3);
-  max-width: 40rem;
+  max-width: var(--measure);
 }
 
 /* --- the catalogue ------------------------------------------------- */
@@ -30,29 +32,54 @@
 
 /* --- a resource ---------------------------------------------------- */
 
-.download-layout {
+/* One column for every resource at every width: the reading column, left
+   aligned under the page title, so header and body share one edge. */
+.resource-column {
+  max-width: var(--reading-width);
+}
+
+.resource-column .mono-note {
+  margin-top: var(--space-3);
+}
+
+.resource-body {
   display: grid;
   gap: var(--space-section);
 }
 
-.download-form-card {
+.resource-inside,
+.resource-get {
+  display: grid;
   gap: var(--space-4);
 }
 
-.download-form-card h2 {
-  font-size: 1.2rem;
-}
-
-.download-form-card .registration-form {
-  gap: var(--space-4);
-}
-
-.download-boxes {
+/* The crop of the real worksheet (one module card, cut from the PDF by
+   scripts/build_resource_samples.py): paper on the card surface. */
+.resource-sample {
   display: grid;
   gap: var(--space-2);
+  margin: 0;
 }
 
-.download-submit {
+.resource-sample img {
+  background: var(--card);
+  border: var(--border-soft);
+  border-radius: var(--radius-card);
+  display: block;
+  height: auto;
+  max-width: 100%;
+}
+
+.resource-form {
+  gap: var(--space-4);
+}
+
+.resource-boxes {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.resource-submit {
   justify-content: center;
   width: 100%;
 }
@@ -63,94 +90,6 @@
   overflow: hidden;
   position: absolute;
   width: 1px;
-}
-
-/* The preview: the worksheet's own record drawn as a sheet of paper. */
-.download-sheet {
-  background: var(--card);
-  border: 1px solid var(--border-soft);
-  border-radius: var(--radius-card);
-  display: grid;
-  gap: var(--space-4);
-  padding: var(--space-5);
-  position: relative;
-}
-
-.download-sheet-title {
-  font-size: 1.3rem;
-  line-height: 1.25;
-}
-
-.download-sheet-kicker {
-  color: var(--muted);
-  font-size: 0.8rem;
-  margin: 0;
-}
-
-.download-sheet p {
-  color: var(--body-text);
-  margin: 0;
-}
-
-.download-sheet ol {
-  counter-reset: sheet;
-  display: grid;
-  gap: var(--space-3);
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-
-.download-sheet li {
-  border-top: 1px solid var(--border-soft);
-  counter-increment: sheet;
-  display: grid;
-  gap: var(--space-1);
-  padding-top: var(--space-3);
-}
-
-.download-sheet li strong::before {
-  content: counter(sheet) ". ";
-}
-
-.download-sheet li span {
-  color: var(--body-text);
-  font-size: 0.9rem;
-}
-
-/* Phone: the form comes first; the preview is capped with a fade so the
-   page stays short. */
-@media (max-width: 51.24rem) {
-  .download-preview {
-    order: 2;
-  }
-
-  .download-sheet {
-    max-height: 32rem;
-    overflow: hidden;
-  }
-
-  .download-sheet::after {
-    background: linear-gradient(transparent, var(--card));
-    bottom: 0;
-    content: "";
-    height: 6rem;
-    left: 0;
-    position: absolute;
-    right: 0;
-  }
-}
-
-@media (min-width: 51.25rem) {
-  .download-layout {
-    align-items: start;
-    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
-  }
-
-  .download-form-card {
-    position: sticky;
-    top: var(--space-5);
-  }
 }
 
 /* --- the form's reply ---------------------------------------------- */

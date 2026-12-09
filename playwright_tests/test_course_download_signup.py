@@ -71,8 +71,11 @@ def _seed() -> Course:
 @pytest.mark.parametrize("theme", ["light", "dark"])
 @pytest.mark.parametrize("width,height,label", [(1440, 900, "desktop"), (360, 800, "mobile")])
 def test_download_chapter_signup_and_states(
-    page: Page, live_server, width, height, label, theme
+    page: Page, live_server, settings, width, height, label, theme
 ) -> None:
+    # The course page's own card (PDF + Weekly form) is the rollout fallback
+    # drawn while the Resources catalogue is off; on, it links /resources/<slug>.
+    settings.DOWNLOADS_CATALOG_ENABLED = False
     family = _seed()
     page.set_viewport_size({"width": width, "height": height})
     page.emulate_media(reduced_motion="reduce")
@@ -189,13 +192,14 @@ def test_de_page_has_no_tracker_chapter(page: Page, live_server, width, height, 
     expect(page.get_by_role("heading", name="Data Engineering Roadmap Tracker")).to_have_count(0)
     expect(page.locator('a[href*="/downloads/"]')).to_have_count(0)
     expect(page.locator('form[action*="/downloads/"]')).to_have_count(0)
+    expect(page.locator('a[href*="/resources/"]')).to_have_count(0)
     _no_overflow(page)
     _shot(page, f"de-without-tracker-{label}.png")
 
-    # Another course keeps its worksheet chapter.
+    # Another course keeps its worksheet chapter, linking its resource page.
     page.goto(f"{live_server.url}{reverse('course_family', args=['ml-zoomcamp'])}")
     chapter = page.locator("#download")
     expect(chapter.get_by_role("heading", name="Machine Learning Roadmap Tracker")).to_be_visible()
-    expect(chapter.get_by_role("link", name="Download the PDF")).to_have_attribute(
-        "href", "/downloads/ml-zoomcamp-roadmap-tracker.pdf"
+    expect(chapter.get_by_role("link", name="Get the tracker")).to_have_attribute(
+        "href", "/resources/ml-zoomcamp-roadmap-tracker"
     )

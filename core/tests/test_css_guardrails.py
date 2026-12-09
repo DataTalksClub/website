@@ -156,8 +156,11 @@ BUNDLE_BUDGETS: dict[str, tuple[int, int]] = {
     # variant, the course family's merged "Program and schedule" (+1.5 kB
     # minified, +0.17 kB gzipped).  The sponsor block (.event-sponsors) moved
     # out of the event page's <style> so course landings draw it too
-    # (2026-12-09: +544 B minified, +~40 B gzipped).
-    "design-system.css": (83_000, 15_750),
+    # (2026-12-09: +544 B minified, +~40 B gzipped).  The consent checkbox
+    # square and its centred tick, moved out of course-registration.css and
+    # the welcome page's <style> into one shared rule (intake a4b29400: +62 B
+    # minified, +10 B gzipped).
+    "design-system.css": (83_200, 15_780),
     # Module homework page and anchored lesson questions (embedded homework).
     "embedded-homework.css": (1820, 590),
     # The downloads catalogue, resource and reply pages' rules, moved out of

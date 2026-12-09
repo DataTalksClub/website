@@ -360,6 +360,8 @@ module = [
     "accounts.services.downloads_catalog",
     "accounts.tests.test_downloads_catalog",
     "accounts.views.downloads",
+    "scripts.build_resource_samples",
+    "accounts.tests.test_announcement_relations",
     "accounts.tests.test_cmp_learner_profile_import",
     "accounts.tests.test_signup_newsletter_consent",
     "accounts.views.newsletter",

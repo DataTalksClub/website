@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from community_base.kernel.services import ServiceContext, validate_actor_ref
+from django.conf import settings
 from django.db import DatabaseError, IntegrityError, transaction
 from django.db.models import Prefetch
 from django.urls import NoReverseMatch, reverse
@@ -54,6 +55,7 @@ NAVIGATION_TARGETS: tuple[tuple[str, str], ...] = (
     ("events", "Events"),
     ("course_list", "Courses"),
     ("academy:home", "Academy"),
+    ("resources", "Resources"),
     ("articles", "Blog"),
     ("podcast", "Podcast"),
     ("wiki-home", "Wiki"),
@@ -68,6 +70,7 @@ NAVIGATION_TARGET_CURRENT_KEYS = {
     "events": "events",
     "course_list": "courses",
     "academy:home": "academy",
+    "resources": "resources",
     "articles": "blog",
     "podcast": "podcast",
     "wiki-home": "wiki",
@@ -88,13 +91,14 @@ DEFAULT_PRIMARY_NAVIGATION: tuple[tuple[str, str, str, int, bool], ...] = (
     ("docs", "Docs", "docs-home", 8, True),
     ("sponsors", "Sponsors", "sponsors", 9, True),
     ("slack", "Slack", "slack", 10, True),
+    ("resources", "Resources", "resources", 11, True),
 )
 # Ten same-weight links gave a first-time visitor no idea what mattered, so the
 # masthead groups the stored entries by what they are for.  Membership is keyed
 # by the entry's current key (one per target), so a relabelled or reordered entry
 # stays in its group.
 NAVIGATION_GROUPS: tuple[tuple[str, str, frozenset[str]], ...] = (
-    ("learn", "Learn", frozenset({"courses", "academy", "faq"})),
+    ("learn", "Learn", frozenset({"courses", "academy", "resources", "faq"})),
     ("community", "Community", frozenset({"events", "podcast", "slack"})),
     ("read", "Read", frozenset({"blog", "wiki", "books", "docs"})),
 )
@@ -102,6 +106,8 @@ _GROUP_BY_CURRENT_KEY = {
     current_key: key for key, _label, members in NAVIGATION_GROUPS for current_key in members
 }
 MASTHEAD_EXCLUDED_CURRENT_KEYS = frozenset({"sponsors"})
+#: Targets drawn only while their release flag is on (the page 404s otherwise).
+_FLAGGED_TARGETS = {"resources": "DOWNLOADS_CATALOG_ENABLED"}
 BASE_WRITE_REDACTED = (
     "authorization",
     "body",
@@ -529,6 +535,8 @@ def _public_entries(entries: object) -> tuple[JsonObject, ...]:
         label = item.get("label")
         key = item.get("key")
         if not isinstance(target, str) or not isinstance(label, str) or not isinstance(key, str):
+            continue
+        if target in _FLAGGED_TARGETS and not getattr(settings, _FLAGGED_TARGETS[target], False):
             continue
         href = resolve_navigation_target(target)
         if not href:

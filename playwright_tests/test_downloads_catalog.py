@@ -1,4 +1,4 @@
-"""The categorized Downloads catalogue in a browser (intake 97facc21).
+"""The Resources catalogue in a browser (intakes 97facc21, a4b29400).
 
 Seeds the worksheets from a DataTalksClub/content checkout when
 ``DOWNLOADS_CONTENT_CHECKOUT`` names one (the design review's captures use the
@@ -112,34 +112,63 @@ def test_catalogue_detail_and_download(
     page.set_viewport_size({"width": width, "height": height})
     page.emulate_media(reduced_motion="reduce")
 
-    page.goto(f"{live_server.url}/downloads")
+    # The old address moves here, query and all.
+    page.goto(f"{live_server.url}/downloads?utm_source=pw")
+    expect(page).to_have_url(f"{live_server.url}/resources?utm_source=pw")
     _settle(page)
     _theme(page, theme)
-    expect(page.get_by_role("heading", level=1)).to_have_text("Free downloads")
+    expect(page.get_by_role("heading", level=1)).to_have_text("Resources")
     for sheet in sheets.values():
         expect(page.get_by_role("link", name=sheet["title"], exact=True)).to_be_visible()
     _check(page, f"index-{label}-{theme}.png")
 
-    # The resource page shows the record the PDF is drawn from.
+    # One column: the lede, a small crop of the real sheet, the form.  No
+    # module list, no meta line; one primary action.
     de = sheets[DE]
     page.get_by_role("link", name=de["title"], exact=True).click()
-    expect(page).to_have_url(f"{live_server.url}/downloads/{DE}")
+    expect(page).to_have_url(f"{live_server.url}/resources/{DE}")
     expect(page.get_by_role("heading", level=1)).to_have_text(de["title"])
-    for module in de["modules"]:
-        expect(page.locator(".download-sheet")).to_contain_text(module["title"])
+    expect(page.locator(".resource-sample img")).to_be_visible()
+    for module in de["modules"][1:]:
+        expect(page.locator("main")).not_to_contain_text(module["title"])
+    expect(page.locator("main")).not_to_contain_text("Free PDF ·")
+    expect(page.locator("main")).not_to_contain_text("certificate")
+    expect(page.locator(".resource-form")).to_contain_text("Confirm your email to get the PDF.")
     enroll = page.get_by_label("Add me to the next cohort of Data Engineering Zoomcamp")
     newsletter = page.get_by_label("Subscribe to the newsletter")
     expect(enroll).to_be_checked()
     expect(newsletter).not_to_be_checked()
     assert page.locator(".cta-primary").count() == 1
-    download = page.get_by_role("button", name="Download")
+    download = page.get_by_role("button", name="Send confirmation email")
     assert download.bounding_box()["height"] >= 44
+    # The ticked box's tick is anchored on the middle of its square (and
+    # translated by half its own size).
+    centre = enroll.evaluate(
+        """box => {
+          const square = box.getBoundingClientRect();
+          const after = getComputedStyle(box, "::after");
+          const width = parseFloat(after.width), height = parseFloat(after.height);
+          // The ::after's offsets are from the padding box, inside the border.
+          const own = getComputedStyle(box);
+          const left = parseFloat(after.left) + parseFloat(own.borderLeftWidth);
+          const top = parseFloat(after.top) + parseFloat(own.borderTopWidth);
+          return [square.width, square.height, left, top, width, height];
+        }"""
+    )
+    assert abs(centre[2] - centre[0] / 2) < 1.5 and abs(centre[3] - centre[1] / 2) < 1.5, centre
     _check(page, f"detail-{label}-{theme}.png")
 
     # Without the newsletter box: refused, the error names the box.
     page.get_by_label("Email").fill("reader@example.com")
     page.get_by_label("Full name").fill("Reader Person")
-    page.locator("[name=country]").fill("Germany")
+    # The shared country combobox, by keyboard alone.
+    country = page.locator("[data-country-combobox-input]")
+    country.focus()
+    expect(page.locator("[data-country-combobox-panel]")).to_be_visible()
+    country.fill("Germ")
+    page.keyboard.press("Enter")
+    expect(country).to_have_value("Germany")
+    expect(page.locator("[data-country-combobox-panel]")).to_be_hidden()
     page.locator("[name=role]").select_option("data_engineer")
     download.click()
     expect(page.locator(".a11y-error-summary")).to_be_visible()
@@ -153,7 +182,7 @@ def test_catalogue_detail_and_download(
         lambda pending, token: sent.append(token),
     )
     page.get_by_label("Subscribe to the newsletter").check()
-    page.get_by_role("button", name="Download").click()
+    page.get_by_role("button", name="Send confirmation email").click()
     # First touch (intake 223bd9d8): the reply never carries the file; the
     # one email's link does.
     expect(page.get_by_role("heading", level=1)).to_have_text("Confirm your email to download")
@@ -188,7 +217,7 @@ def test_a_resource_without_an_eligible_cohort_asks_for_the_email_only(
     sheets = _seed()
     slug = "ml-zoomcamp-roadmap-tracker"
     page.set_viewport_size({"width": width, "height": height})
-    page.goto(f"{live_server.url}/downloads/{slug}")
+    page.goto(f"{live_server.url}/resources/{slug}")
     _settle(page)
     expect(page.get_by_role("heading", level=1)).to_have_text(sheets[slug]["title"])
     expect(page.get_by_label("Subscribe to the newsletter")).not_to_be_checked()

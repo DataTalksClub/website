@@ -130,7 +130,7 @@ class AssociationTests(CourseInterestBase):
         page = self.client.get("/courses/ml-zoomcamp").content.decode()
         self.assertIn('id="download"', page)
         self.assertIn("ML Roadmap Tracker", page)
-        self.assertIn('href="/downloads/ml-zoomcamp-roadmap-tracker"', page)
+        self.assertIn('href="/resources/ml-zoomcamp-roadmap-tracker"', page)
         self.assertNotIn('href="/downloads/ml-zoomcamp-roadmap-tracker.pdf"', page)
         self.assertNotIn('action="/downloads/ml-zoomcamp-roadmap-tracker/subscribe"', page)
         self.assertNotIn("Orphan Tracker", page)
@@ -164,6 +164,7 @@ class AssociationTests(CourseInterestBase):
             'id="download"',
             "Data Engineering Roadmap Tracker",
             "/downloads/data-engineering-roadmap-tracker",
+            "/resources/data-engineering-roadmap-tracker",
             "Get DataTalks.Club Weekly",
             "/subscribe",
             "course-download",
@@ -172,7 +173,7 @@ class AssociationTests(CourseInterestBase):
                 self.assertNotIn(absent, page)
         # Another course keeps its worksheet chapter.
         other = self.client.get("/courses/ml-zoomcamp").content.decode()
-        self.assertIn('href="/downloads/ml-zoomcamp-roadmap-tracker"', other)
+        self.assertIn('href="/resources/ml-zoomcamp-roadmap-tracker"', other)
         self.assertNotIn('href="/downloads/ml-zoomcamp-roadmap-tracker.pdf"', other)
         # The worksheet stays associated with its course for the Downloads catalogue.
         self.assertEqual(
@@ -183,7 +184,7 @@ class AssociationTests(CourseInterestBase):
         assert de_download is not None
         self.assertEqual(de_download.course_slug, "de-zoomcamp")
         self.assertEqual(
-            self.client.get("/downloads/data-engineering-roadmap-tracker").status_code, 200
+            self.client.get("/resources/data-engineering-roadmap-tracker").status_code, 200
         )
 
     @override_settings(DOWNLOADS_GATE_LEGACY_PDF=False)

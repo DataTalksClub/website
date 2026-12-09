@@ -92,7 +92,7 @@ class DownloadWorksheetParserTests(TestCase):
             items = self.parser.discover(checkout, self.source)
             self.assertEqual([item.key for item in items], ["synthetic-tracker"])
             record = items[0].data["record"]
-            self.assertEqual(record["public_path"], "/downloads/synthetic-tracker.pdf")
+            self.assertEqual(record["public_path"], "/resources/synthetic-tracker")
             self.assertEqual(len(record["modules"]), 6)
             self.assertEqual(record["modules"][0]["checks"][0], "Check 1.1")
             self.assertEqual(

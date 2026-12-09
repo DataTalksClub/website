@@ -8,8 +8,11 @@ from unittest import mock
 from django.test import SimpleTestCase
 
 from accounts import identity_relations
-from core.cache_policy import ANNOUNCEMENT_ROUTE_CLASSES, announcement_route_classes
-from core.cache_policy import PRIVATE_DYNAMIC
+from core.cache_policy import (
+    ANNOUNCEMENT_ROUTE_CLASSES,
+    PRIVATE_DYNAMIC,
+    announcement_route_classes,
+)
 
 
 class AnnouncementRelationClassificationTests(SimpleTestCase):

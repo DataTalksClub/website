@@ -105,7 +105,7 @@ class StudioSiteNavigationTests(TestCase):
                 "key": "home",
                 "label": "Home",
                 "target": "home",
-                "position": 11,
+                "position": 12,
                 "visible": True,
             }
         )

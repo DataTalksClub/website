@@ -6,7 +6,13 @@ from django.urls import include, path, re_path
 from accounts import api as account_api
 from accounts.views.continuity import explicit_reauthentication
 from accounts.views.course_interest import course_interest_confirm, course_interest_subscribe
-from accounts.views.downloads import download_detail, download_file, downloads_index
+from accounts.views.downloads import (
+    download_detail,
+    download_file,
+    downloads_index,
+    legacy_download_detail,
+    legacy_downloads_index,
+)
 from accounts.views.impersonation import admin_impersonation_exit
 from cadmin.legacy_urls import legacy_course_list_redirect
 from content import public_views, review_views
@@ -156,21 +162,32 @@ urlpatterns = [
     ),
     # The optional Weekly signup beside a course's printable download
     # (accounts.services.course_interest); the PDF itself is content's route.
+    # New confirmation emails link /resources/subscribe/confirm; links already
+    # sent keep working at the old address.
+    path(
+        "resources/subscribe/confirm",
+        course_interest_confirm,
+        name="course_interest_confirm",
+    ),
     path(
         "downloads/subscribe/confirm",
         course_interest_confirm,
-        name="course_interest_confirm",
+        name="legacy_course_interest_confirm",
     ),
     path(
         "downloads/<slug:slug>/subscribe",
         course_interest_subscribe,
         name="course_interest_subscribe",
     ),
-    # The categorized Downloads catalogue (accounts.services.downloads_catalog),
-    # 404 while DOWNLOADS_CATALOG_ENABLED is off.
-    path("downloads", downloads_index, name="downloads"),
-    path("downloads/<slug:slug>", download_detail, name="download_detail"),
-    path("downloads/<slug:slug>/file", download_file, name="download_file"),
+    # The Resources catalogue (accounts.services.downloads_catalog), 404 while
+    # DOWNLOADS_CATALOG_ENABLED is off.  The old /downloads pages redirect
+    # here (GET, query kept); an old page's POST and old file links still work.
+    path("resources", downloads_index, name="resources"),
+    path("resources/<slug:slug>", download_detail, name="download_detail"),
+    path("resources/<slug:slug>/file", download_file, name="download_file"),
+    path("downloads", legacy_downloads_index, name="legacy_downloads"),
+    path("downloads/<slug:slug>", legacy_download_detail, name="legacy_download_detail"),
+    path("downloads/<slug:slug>/file", download_file, name="legacy_download_file"),
     path("sponsors", core_views.sponsors, name="sponsors"),
     path(
         "sponsors/",

@@ -207,12 +207,15 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "core.views.sponsors": EDITORIAL_DETAIL,
     "core.views.tour": EDITORIAL_DETAIL,
     "courses.views.course.course_family_view": EDITORIAL_DETAIL,
-    # The Downloads catalogue and a resource page: public and sitemap-listed; the
+    # The Resources catalogue and a resource page: public and sitemap-listed; the
     # form carries no CSRF token and every POST reply marks itself private.
     "accounts.views.downloads.downloads_index": EDITORIAL_DETAIL,
     "accounts.views.downloads.download_detail": EDITORIAL_DETAIL,
     # The gated PDF behind a one-time token in the query.
     "accounts.views.downloads.download_file": PRIVATE_DYNAMIC,
+    # The old /downloads addresses: redirects (an old page's POST submits).
+    "accounts.views.downloads.legacy_downloads_index": PERMANENT_REDIRECT,
+    "accounts.views.downloads.legacy_download_detail": PERMANENT_REDIRECT,
     # The registration section's provider buttons: the provider list and the
     # campaign's page, no CSRF token or viewer state (intake 59a84e14).
     "courses.views.registration.registration_providers_fragment_view": PUBLIC_CATALOG_DETAIL,

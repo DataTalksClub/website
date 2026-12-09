@@ -108,11 +108,15 @@ def _visible_course_title(course_slug: str) -> str | None:
 
 
 def _download_of(record: dict, course_title: str) -> CourseDownload:
+    from django.urls import reverse
+
+    slug = str(record["slug"])
     return CourseDownload(
-        slug=str(record["slug"]),
+        slug=slug,
         title=str(record.get("title") or ""),
         lead=str(record.get("lead") or ""),
-        pdf_path=str(record.get("public_path") or ""),
+        # The worksheet's own PDF route (the record's public path is its page).
+        pdf_path=reverse("download-worksheet-pdf", args=[slug]),
         course_slug=str(record["course_slug"]),
         course_title=course_title,
     )

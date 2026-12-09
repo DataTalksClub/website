@@ -286,7 +286,7 @@ class PublicNavigationTests(TestCase):
                     "key": "home",
                     "label": "Home",
                     "target": "home",
-                    "position": 11,
+                    "position": 12,
                     "visible": True,
                 },
             ]
@@ -304,7 +304,7 @@ class PublicNavigationTests(TestCase):
         self.assertEqual(
             [(group["label"], [item["label"] for item in group["items"]]) for group in groups],
             [
-                ("Learn", ["Courses", "Academy"]),
+                ("Learn", ["Courses", "Academy", "Resources"]),
                 ("Community", ["Events", "Podcast", "Slack"]),
                 ("Read", ["Blog", "Wiki", "Books", "Docs"]),
             ],
@@ -321,7 +321,7 @@ class PublicNavigationTests(TestCase):
                     "key": "home",
                     "label": "Home",
                     "target": "home",
-                    "position": 11,
+                    "position": 12,
                     "visible": True,
                 },
             ]
