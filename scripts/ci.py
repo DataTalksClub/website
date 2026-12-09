@@ -114,6 +114,17 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/tests/test_course_family_sponsors.py",
     "management_api/course_sponsor_views.py",
     "studio/course_sponsor_views.py",
+    # `dtc projects enrichment|facets`: gallery descriptions, tags and facets (2026-12-09).
+    "courses/project_enrichment_capabilities.py",
+    "courses/services/project_enrichment_admin.py",
+    "courses/services/project_facets.py",
+    "courses/services/project_facets_admin.py",
+    "courses/tests/test_project_facets.py",
+    "scripts/project_facets_prepare.py",
+    "scripts/tests/test_project_facets_prepare.py",
+    "courses/tests/test_project_enrichment_admin.py",
+    "management_api/project_enrichment_views.py",
+    "studio/project_enrichment_views.py",
     "courses/registration_jobs.py",
     # Course signups join the cohort kickoff/series events (intake 19573163).
     "studio_courses/views/signup_events.py",

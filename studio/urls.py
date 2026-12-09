@@ -14,6 +14,7 @@ from . import (
     instructor_views,
     launch_views,
     peer_review_views,
+    project_enrichment_views,
     self_paced_views,
     views,
 )
@@ -180,6 +181,51 @@ urlpatterns = [
         "courses/<slug:slug>/sponsors/set/",
         course_sponsor_views.course_sponsors_set,
         name="course-sponsors-set",
+    ),
+    path(
+        "project-enrichment/",
+        project_enrichment_views.project_enrichment,
+        name="project-enrichment",
+    ),
+    path(
+        "project-enrichment/set/",
+        project_enrichment_views.project_enrichment_set,
+        name="project-enrichment-set",
+    ),
+    path(
+        "project-enrichment/import/",
+        project_enrichment_views.project_enrichment_import,
+        name="project-enrichment-import",
+    ),
+    path(
+        "project-enrichment/missing/",
+        project_enrichment_views.project_enrichment_missing,
+        name="project-enrichment-missing",
+    ),
+    path(
+        "project-enrichment/facets/",
+        project_enrichment_views.project_facets,
+        name="project-facets",
+    ),
+    path(
+        "project-enrichment/facets/set/",
+        project_enrichment_views.project_facets_set,
+        name="project-facets-set",
+    ),
+    path(
+        "project-enrichment/facets/import/",
+        project_enrichment_views.project_facets_import,
+        name="project-facets-import",
+    ),
+    path(
+        "project-enrichment/facets/vocabulary/",
+        project_enrichment_views.project_facets_vocabulary,
+        name="project-facets-vocabulary",
+    ),
+    path(
+        "project-enrichment/facets/queue/",
+        project_enrichment_views.project_facets_queue,
+        name="project-facets-queue",
     ),
     path("events/", event_views.event_list, name="event-list"),
     path("events/create/", event_views.event_create, name="event-create"),

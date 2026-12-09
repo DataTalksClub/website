@@ -83,7 +83,7 @@ from .project import (
     ReviewCriteriaTypes,
     criteria_for_project,
 )
-from .project_repo_enrichment import ProjectRepoEnrichment
+from .project_repo_enrichment import ProjectRepoEnrichment, ProjectRepoFacet
 from .referral_rewards import ReferralReward, ReferralRewardSet
 from .registration_digest import RegistrationDigest
 from .shared_curriculum import (
@@ -139,6 +139,7 @@ __all__ = (
     "ProjectCriteriaAssignment",
     "ProjectEvaluationScore",
     "ProjectRepoEnrichment",
+    "ProjectRepoFacet",
     "ProjectState",
     "ProjectStatistics",
     "ProjectSubmission",
