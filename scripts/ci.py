@@ -99,6 +99,10 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/services/module_homework.py",
     "courses/views/module_homework.py",
     "courses/tests/test_module_homework.py",
+    # Project gallery: a folder inside a repository is the project (links, titles, staff API).
+    "courses/services/project_gallery_links.py",
+    "courses/tests/test_project_gallery_links.py",
+    "api/views/project_gallery_admin.py",
     # Course family catalogue fields and cohort project links through the dtc CLI.
     "courses/catalog_capabilities.py",
     "courses/services/course_catalog_admin.py",

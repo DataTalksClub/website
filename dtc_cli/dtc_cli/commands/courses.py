@@ -409,3 +409,44 @@ def self_paced_open(course_slug: str, self_paced_only: bool) -> None:
     """
     body = {"self_paced_only": True} if self_paced_only else {}
     emit(get_client().post(f"{API}/courses/{course_slug}/self-paced", json_body=body), "json")
+
+
+@courses.command("submission-link")
+@click.argument("cohort_slug")
+@click.argument("project_slug")
+@click.argument("submission_id", type=int)
+@click.argument("github_link")
+def submission_link_cmd(
+    cohort_slug: str, project_slug: str, submission_id: int, github_link: str
+) -> None:
+    """Set a project submission's repository link (staff token).
+
+    Use the URL the learner actually submitted, e.g. the project folder
+    inside a notes repository (https://github.com/<owner>/<repo>/tree/<branch>/<path>).
+    """
+    data = get_client().patch(
+        f"/api/courses/{cohort_slug}/projects/by-slug/{project_slug}/submissions/{submission_id}/",
+        json_body={"github_link": github_link},
+    )
+    emit(data, "json")
+
+
+@courses.command("gallery-titles")
+@click.argument("rows_file", type=click.File("r"))
+@click.option("--dry-run", is_flag=True, help="Validate and report without writing.")
+def gallery_titles_cmd(rows_file, dry_run: bool) -> None:
+    """Create or update project gallery title rows from a JSONL file (staff token).
+
+    One object per line: {"repo": "owner/name[/path]", "title": "...",
+    "title_source": "readme|model|repo", "is_coursework": false,
+    "confidence": "high"}. A row keyed owner/name/<path> names a project
+    folder inside a repository.
+    """
+    import json
+
+    rows = [json.loads(line) for line in rows_file if line.strip()]
+    data = get_client().post(
+        "/api/project-gallery/titles/",
+        json_body={"rows": rows, "dry_run": dry_run},
+    )
+    emit(data, "json")

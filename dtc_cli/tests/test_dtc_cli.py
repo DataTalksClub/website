@@ -1025,3 +1025,31 @@ def test_courses_repos_list_and_set() -> None:
         "/api/v1/admin/project-repos/7", json_body={"repo_status": "private"}
     )
     assert rejected.exit_code != 0
+
+
+def test_courses_submission_link_and_gallery_titles_commands(tmp_path) -> None:
+    runner = CliRunner()
+    fake_client = MagicMock()
+    fake_client.patch.return_value = {"id": 7, "changed": True}
+    fake_client.post.return_value = {"counts": {"created": 1, "updated": 0, "unchanged": 0}}
+    rows = tmp_path / "titles.jsonl"
+    rows.write_text('{"repo": "a/b/midterm", "title": "Car Price Prediction"}\n\n')
+    link = "https://github.com/a/b/tree/main/midterm"
+    with patch("dtc_cli.commands.courses.get_client", return_value=fake_client):
+        r1 = runner.invoke(
+            cli, ["courses", "submission-link", "ml-zoomcamp-2021", "project-midterm", "7", link]
+        )
+        r2 = runner.invoke(cli, ["courses", "gallery-titles", str(rows), "--dry-run"])
+    assert r1.exit_code == 0, r1.output
+    assert r2.exit_code == 0, r2.output
+    fake_client.patch.assert_called_once_with(
+        "/api/courses/ml-zoomcamp-2021/projects/by-slug/project-midterm/submissions/7/",
+        json_body={"github_link": link},
+    )
+    fake_client.post.assert_called_once_with(
+        "/api/project-gallery/titles/",
+        json_body={
+            "rows": [{"repo": "a/b/midterm", "title": "Car Price Prediction"}],
+            "dry_run": True,
+        },
+    )

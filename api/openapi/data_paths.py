@@ -174,6 +174,43 @@ GITHUB_COURSE_REPOSITORY_WEBHOOK_DATA = OperationData(
 )
 GITHUB_COURSE_REPOSITORY_WEBHOOK_OPERATION = operation(GITHUB_COURSE_REPOSITORY_WEBHOOK_DATA)
 
+PROJECT_SUBMISSION_LINK_RESPONSES = {
+    "200": response("Submission link before and after", JSON),
+    "400": INVALID_REQUEST_RESPONSE,
+    "404": schema_response("Submission not found", "Error"),
+}
+PROJECT_SUBMISSION_LINK_DATA = OperationData(
+    "api_project_submission_link",
+    ["Course Data"],
+    "Set a project submission's repository link",
+    PROJECT_SUBMISSION_LINK_RESPONSES,
+    body=request_body(JSON),
+    description=(
+        "Staff only. Replaces one submission's github_link with the URL the "
+        "learner actually submitted, e.g. the project folder inside a notes "
+        "repository. Body: {\"github_link\": \"https://github.com/...\"}."
+    ),
+)
+PROJECT_SUBMISSION_LINK_OPERATION = operation(PROJECT_SUBMISSION_LINK_DATA)
+
+PROJECT_GALLERY_TITLES_RESPONSES = {
+    "200": response("Created, updated and unchanged rows", JSON),
+    "400": INVALID_REQUEST_RESPONSE,
+}
+PROJECT_GALLERY_TITLES_DATA = OperationData(
+    "api_project_gallery_titles",
+    ["Course Data"],
+    "Create or update project gallery title rows",
+    PROJECT_GALLERY_TITLES_RESPONSES,
+    body=request_body(JSON),
+    description=(
+        "Staff only. Rows keyed owner/name or owner/name/<path> (a project "
+        "folder inside a repository) with title, title_source, is_coursework "
+        "and confidence. Body: {\"rows\": [...], \"dry_run\": false}."
+    ),
+)
+PROJECT_GALLERY_TITLES_OPERATION = operation(PROJECT_GALLERY_TITLES_DATA)
+
 DATA_PATHS_BY_URL_NAME = {
     "api_health": {
         "get": API_HEALTH_OPERATION,
@@ -189,6 +226,12 @@ DATA_PATHS_BY_URL_NAME = {
     },
     "api_project_submissions_export": {
         "get": PROJECT_SUBMISSIONS_EXPORT_OPERATION,
+    },
+    "api_project_submission_link": {
+        "patch": PROJECT_SUBMISSION_LINK_OPERATION,
+    },
+    "api_project_gallery_titles": {
+        "post": PROJECT_GALLERY_TITLES_OPERATION,
     },
     "api_course_graduates": {
         "get": COURSE_GRADUATES_OPERATION,

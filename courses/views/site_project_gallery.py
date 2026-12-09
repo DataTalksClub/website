@@ -17,6 +17,7 @@ from core.shared_public_cache import shared_public_value
 from courses.models.cohort import Cohort, Course
 from courses.models.project import Project, criteria_for_project, project_yaml_criteria
 from courses.models.project_repo_enrichment import ProjectRepoEnrichment
+from courses.services.project_gallery_links import folder_url, github_location
 from courses.views.project_gallery_groups import site_project_submissions
 from courses.views.project_submission_listing import (
     project_submission_rows,
@@ -392,18 +393,38 @@ def decorate_gallery_rows(submissions, family=None, cohort=None, project=None):
         )
         slug = _github_repo_slug(submission.github_link)
         submission.repo_slug = slug
+        # A folder inside a bigger repository (``/tree/<ref>/<path>``) is the
+        # project: its enrichment is keyed by ``owner/name/<path>``, never by
+        # the repository around it (often the learner's course notes).
+        location = github_location(submission.github_link)
+        submission.project_location = location
+        submission.project_key = location.project_key if location else ""
         if slug:
             slugs.setdefault(slug, None)
+        if submission.project_key:
+            slugs.setdefault(submission.project_key, None)
     if slugs:
         for found_enrichment in ProjectRepoEnrichment.objects.filter(repo_lower__in=slugs):
             slugs[found_enrichment.repo_lower] = found_enrichment
     for submission in submissions:
-        enrichment = slugs.get(submission.repo_slug)
+        repo_enrichment = slugs.get(submission.repo_slug)
+        location = submission.project_location
+        in_folder = location is not None and bool(location.path)
+        # The repository row describes a whole-repository submission only.
+        enrichment = slugs.get(submission.project_key) if in_folder else repo_enrichment
         submission.repo_enrichment = enrichment
-        if enrichment is not None and not enrichment.is_unavailable and enrichment.effective_url:
+        if (
+            repo_enrichment is not None
+            and not repo_enrichment.is_unavailable
+            and repo_enrichment.effective_url
+        ):
             # The repository was renamed after submission; link its current
-            # location while the card keeps the slug the cohort knows.
-            submission.repository_url = enrichment.effective_url
+            # location -- the submitted folder inside it, not its root --
+            # while the card keeps the slug the cohort knows.
+            if not in_folder or location is None:
+                submission.repository_url = repo_enrichment.effective_url
+            elif _github_repo_slug(repo_enrichment.effective_url) != location.repo_key:
+                submission.repository_url = folder_url(location, repo_enrichment.effective_url)
 
 
 def _one_query_value(request, name: str) -> str:

@@ -65,6 +65,7 @@ from courses.registration_wall import application_status, registration_wall_cont
 from courses.services.curriculum_flow import ModuleFlowItem, build_curriculum_flow
 from courses.services.invite_links import invite_link_for_family
 from courses.services.module_numbering import module_number
+from courses.services.project_gallery_links import project_key
 from courses.services.registration_campaigns import (
     FamilyRegistration,
     active_campaign_for_cohort,
@@ -95,7 +96,7 @@ from courses.views.family_primary_action import (
     upcoming_cohort,
 )
 from courses.views.registration_marketing import registration_marketing
-from courses.views.site_project_gallery import _github_repo_slug, decorate_gallery_rows
+from courses.views.site_project_gallery import decorate_gallery_rows
 from courses.views.url_utils import get_cohort_or_404
 
 logger = logging.getLogger(__name__)
@@ -1111,7 +1112,9 @@ def _family_gallery_preview(
         seen_learners: set[int] = set()
         seen_repos: set[str] = set()
         for pk, github_link, student_id in candidates.iterator():
-            slug = _github_repo_slug(github_link)
+            # A folder submission is showcased on its own folder row, never
+            # on the row of the repository around it.
+            slug = project_key(github_link)
             if slug not in showcase_repos or slug in seen_repos or student_id in seen_learners:
                 continue
             seen_repos.add(slug)

@@ -1000,10 +1000,13 @@ class CourseFamilyProjectGalleryTests(TestCase):
             "https://github.com/example/gallery-repo-1/tree/main/projects/final"
         )
         submission.save(update_fields=["github_link"])
-        # No stored title: the card falls back to the humanised repository name.
+        # A folder submission is showcased on its own folder row, never on
+        # the row of the repository around it.
         ProjectRepoEnrichment.objects.create(
-            repo="example/ml-capstone-churnPrediction",
-            repo_lower="example/gallery-repo-1",
+            repo="example/gallery-repo-1/projects/final",
+            repo_lower="example/gallery-repo-1/projects/final",
+            title="Churn Prediction",
+            title_source="readme",
             card_summary="Batch pipeline for taxi trips.",
             confidence="high",
             availability="live",
