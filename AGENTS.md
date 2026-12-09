@@ -26,8 +26,12 @@ here.
   within minutes and reaches production within 30 minutes of its
   certification, when the 30-minute release timer (Hetzner
   `dtc-website-promote.timer`) runs `deploy-coolify-prod.yml`, which promotes
-  the newest certified release in one rollout. To release at once
-  (once `Certify Green Release Digest` is green for your commit), run
+  the newest certified release in one rollout. Do not dispatch a promotion
+  just to verify your own fix: wait for the next tick (minutes 07 and 37
+  UTC) and check `curl -s https://datatalks.club/health/ready` for your
+  commit; every extra rollout restarts both production replicas. Release at
+  once only for an urgent fix, a rollback or an owner request (once
+  `Certify Green Release Digest` is green for your commit):
   `gh workflow run deploy-coolify-prod.yml --ref main`; for an exact release
   or a rollback add `-f target_version=<YYYYMMDD-HHMMSS-sha7>`. Details:
   `_docs/runbooks/coolify-production-deployments.md`.

@@ -72,6 +72,13 @@ Check it on the operator host with
 
 ### Release immediately
 
+Release at once only for an urgent fix, a rollback or an owner request. To
+verify an ordinary fix, wait for the next tick (minutes 07 and 37 UTC) and
+check that `curl -s https://datatalks.club/health/ready` reports your commit
+(or a later one containing it): every extra dispatch is one more rollout that
+restarts both production replicas, which is what the 30-minute batching
+removes.
+
 Once `Certify Green Release Digest` is green for your commit (about 3-5
 minutes after the push), release the newest certified release at once:
 
