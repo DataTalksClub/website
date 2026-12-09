@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from allauth.account.models import EmailAddress
 from community_base.events.models import Event, EventRegistration, EventReminder
+from community_base.events.reminder_engine import format_reminder_content
 from community_base.events.reminders import claim_due_reminders
 from community_base.jobs.models import JobIntent
 from community_base.jobs.registry import registered_schedules
@@ -250,10 +251,26 @@ class HostReminderTests(RegistrantMailTestCase):
         registrant_mail.send_reminder_job(None, job.payload)
         (sent,) = self.host_mail(registrant_mail.REMINDER_PURPOSE)
         self.assertEqual(sent.recipient_email, "host@example.invalid")
+        context = registrant_mail.seat_context(seat)
+        title, body = format_reminder_content(context["event_title"], "24h", context["event_when"])
+        # Site wording ("starts tomorrow", the seat's join link) is unchanged;
+        # the shared community-base reminder fields ride alongside it.
         self.assertEqual(
-            sent.context_data, {**registrant_mail.seat_context(seat), "starts_in": "tomorrow"}
+            sent.context_data,
+            {
+                **context,
+                "starts_in": "tomorrow",
+                "reminder_title": title,
+                "reminder_body": body,
+            },
         )
+        self.assertEqual(sent.context_data["starts_in"], "tomorrow")
         self.assertEqual(sent.context_data["join_url"], JOIN_URL)
+        self.assertEqual(
+            sent.context_data["reminder_title"],
+            f"Reminder: {context['event_title']} starts in 24 hours",
+        )
+        self.assertIn(context["event_when"], sent.context_data["reminder_body"])
 
         # The attendee planner, once activated, plans the same rows: the host's
         # reminder is not sent twice, the attendee gets theirs.
