@@ -13,6 +13,8 @@ trailing slash.  Three things keep that cheap:
 
 from __future__ import annotations
 
+from typing import Any
+
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.db import connection
@@ -26,7 +28,8 @@ from courses.views.course_leaderboard_breakdown import invalidate_enrollment_bre
 from courses.views.course_leaderboard_data import invalidate_leaderboard_cache
 from test_support.course_catalog import make_cohort
 
-VIEWER = {"HTTP_X_FORWARDED_FOR": "203.0.113.7, 198.51.100.20"}
+# Typed as Any so mypy accepts it as **extra on Client.get.
+VIEWER: dict[str, Any] = {"HTTP_X_FORWARDED_FOR": "203.0.113.7, 198.51.100.20"}
 
 
 class LeaderboardFixture(TestCase):
@@ -144,7 +147,7 @@ class AnonymousLeaderboardRateLimitTests(LeaderboardFixture):
         self.assertLessEqual(int(refused["Retry-After"]), 61)
         self.assertEqual(refused["Cache-Control"], "no-store")
         # Another visitor (a different viewer hop) has its own budget.
-        other = {"HTTP_X_FORWARDED_FOR": "192.0.2.44, 198.51.100.20"}
+        other: dict[str, Any] = {"HTTP_X_FORWARDED_FOR": "192.0.2.44, 198.51.100.20"}
         self.assertEqual(self.client.get(self.breakdown, **other).status_code, 200)
 
     def test_signed_in_learner_is_never_limited(self) -> None:
