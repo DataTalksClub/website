@@ -69,7 +69,7 @@ DUPLICATE_BLOCKS: dict[str, int] = {
     "accounts/templates/account/_auth_card_styles.html": 1,
     "accounts/templates/account/_entrance_styles.html": 3,
     "content/faq_assets/css/main.css": 1,
-    "core/static/core/css/course-family.css": 7,
+    "core/static/core/css/course-family.css": 6,
     "core/static/core/css/course-registration.css": 6,
     "core/static/core/css/design-system.css": 36,
     "core/static/core/css/event-art.css": 1,
@@ -135,7 +135,10 @@ DUPLICATE_BLOCKS: dict[str, int] = {
 BUNDLE_BUDGETS: dict[str, tuple[int, int]] = {
     # The course landing page's and registration section's rules, moved out of
     # the page <style> (intake 1c968197).
-    "course-family.css": (8100, 2100),
+    # The journey as stacked stage rows, the intro in two columns and space
+    # instead of dashed seams between chapters, the intro's facts card (owner,
+    # 2026-12-09).
+    "course-family.css": (8500, 2250),
     # The worksheet chapter and the optional Weekly signup's retry form.
     "course-download.css": (640, 320),
     "course-registration.css": (7200, 1800),
@@ -150,8 +153,10 @@ BUNDLE_BUDGETS: dict[str, tuple[int, int]] = {
     # minified, +54 B gzipped).
     # The copy field and invite-link block, shared by the cohort page's first
     # steps, the Invite friends page and a referral-gated event (owner,
-    # 2026-12-09: +857 B minified, +87 B gzipped).
-    "design-system.css": (80_600, 15_400),
+    # 2026-12-09: +857 B minified, +87 B gzipped).  The numbered steps' schedule
+    # variant, the course family's merged "Program and schedule" (+1.5 kB
+    # minified, +0.17 kB gzipped).
+    "design-system.css": (82_400, 15_700),
     "event-art.css": (4800, 1050),
     # The event series page's rules, moved out of its page <style> (intake 4a32dad2).
     "event-series.css": (1300, 500),

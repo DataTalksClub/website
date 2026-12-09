@@ -13,7 +13,7 @@ from django.template import Context, Template
 from django.test import override_settings
 from django.urls import reverse
 
-from courses.course_page_content import FamilySyllabusRow, family_course_sections
+from courses.course_page_content import ProgramUnit, family_course_sections
 from courses.models import Enrollment, Question
 from courses.models.homework import QuestionTypes
 from courses.services.course_context import (
@@ -270,20 +270,20 @@ class SitemapAndFamilyTests(PathOnlyWorld):
             body,
         )
 
-    def test_family_program_links_every_module_when_asked(self) -> None:
-        rows = (
-            FamilySyllabusRow(index="01", title="Intro", url="/courses/x/01-intro"),
-            FamilySyllabusRow(index="02", title="Regression", url="/courses/x/02-regression"),
+    def test_family_program_links_every_module(self) -> None:
+        # The merged "Program and schedule" list links every module to its
+        # cohort-free public page, for every family.
+        built = family_course_sections(
+            modules=(
+                ProgramUnit("Intro", url="/courses/x/01-intro"),
+                ProgramUnit("Regression", url="/courses/x/02-regression"),
+            )
         )
-        linked = family_course_sections(syllabus_rows=rows, link_program=True)
-        plain = family_course_sections(syllabus_rows=rows)
         template = Template(
             '{% include "courses/_course_sections.html" with marketing=marketing %}'
         )
 
-        linked_html = template.render(Context({"marketing": linked}))
-        plain_html = template.render(Context({"marketing": plain}))
+        html = template.render(Context({"marketing": built}))
 
-        self.assertIn('<a href="/courses/x/01-intro">Intro</a>', linked_html)
-        self.assertIn('<a href="/courses/x/02-regression">Regression</a>', linked_html)
-        self.assertNotIn("/courses/x/02-regression", plain_html)
+        self.assertIn('<a href="/courses/x/01-intro">Intro</a>', html)
+        self.assertIn('<a href="/courses/x/02-regression">Regression</a>', html)

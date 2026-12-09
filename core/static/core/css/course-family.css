@@ -223,12 +223,21 @@
 
 /* --- chapter rhythm ------------------------------------------------ */
 
-/* The shared course sections (intro, dates, program) take the same
-   chapter frame as the page's own chapters. */
+/* The shared course sections (intro, program and schedule) take the
+   same chapter frame as the page's own chapters.  Space, not a dashed
+   seam, divides one chapter from the next (owner, 2026-12-09: "too many
+   stripes"); the one seam left on the page opens the closing "how to
+   take it" chapter. */
 .family-chapter,
-.registration-section {
+.registration-section,
+.registration-section + .registration-section {
+  border-top: 0;
+  margin-top: var(--space-8);
+  padding-top: 0;
+}
+
+.family-chapter.family-register {
   border-top: var(--seam);
-  margin-top: var(--space-section);
   padding-top: var(--space-section);
 }
 
@@ -341,18 +350,130 @@
   margin-top: auto;
 }
 
-/* --- journey: the homepage's own stage cards ----------------------- */
-
-.journey-grid {
-  align-items: stretch;
+/* --- journey: the stage list ---------------------------------------
+   The course family journey (`core/_stage_card.html` with `as_row`): the
+   three stages as stacked rows of one card, at the column's full width,
+   so a heading never wraps to three lines in a third of the column.  The
+   illustration sits in a narrow column at the left, the badge and heading
+   beside it, the description under the heading.  Every badge is the
+   numbered-steps list's lavender, turning through the drawn-circle
+   rotations by position; no stage is filled differently.  On a phone the
+   drawing shrinks to a thumbnail beside the badge and heading and the
+   description runs the card's full width under them. */
+.stage-list {
+  display: grid;
+  gap: 0;
+  list-style: none;
+  margin: 0;
+  padding: var(--space-2) var(--space-card);
 }
 
-/* The three drawings are trimmed to different shapes; one box for all
-   three keeps the step discs and headings level across the row. */
-.journey-grid .doodle {
+.stage-row {
+  align-items: start;
+  column-gap: var(--space-5);
+  display: grid;
+  grid-template-columns: 9rem minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
+  padding-block: var(--space-4);
+  row-gap: var(--space-2);
+}
+
+.stage-row + .stage-row {
+  border-top: var(--rule);
+}
+
+.stage-row-figure {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+}
+
+.stage-row-figure .doodle {
   aspect-ratio: 4 / 3;
   height: auto;
   object-fit: contain;
+  width: 100%;
+}
+
+.stage-row-head {
+  align-items: start;
+  display: flex;
+  gap: var(--space-3);
+  grid-column: 2;
+}
+
+.stage-row .step-number {
+  background: var(--indigo-soft);
+  color: var(--ink);
+}
+
+.stage-row:nth-child(3n + 2) .step-number {
+  border-radius: var(--drawn-circle-b);
+}
+
+.stage-row:nth-child(3n) .step-number {
+  border-radius: var(--drawn-circle-c);
+}
+
+.stage-row h3 {
+  font-size: 1.1rem;
+  line-height: 1.3;
+  margin: 0;
+  padding-top: calc((var(--step-badge-size) - 1lh) / 2);
+  text-wrap: balance;
+}
+
+/* Its colour, size and margin are the chapter's card text rule above. */
+.stage-row > p {
+  grid-column: 2;
+  line-height: 1.55;
+}
+
+@media (max-width: 35.99rem) {
+  .stage-list {
+    padding-inline: var(--space-4);
+  }
+
+  .stage-row {
+    column-gap: var(--space-3);
+    grid-template-columns: 4.5rem minmax(0, 1fr);
+    grid-template-rows: auto auto;
+  }
+
+  .stage-row-figure {
+    grid-row: 1;
+  }
+
+  .stage-row-head {
+    align-self: center;
+  }
+
+  .stage-row > p {
+    grid-column: 1 / -1;
+  }
+}
+
+/* --- intro facts: one card of record-backed facts --------------------- */
+
+.course-facts {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0 0 var(--space-5);
+  padding: var(--space-4) var(--space-5);
+}
+
+.course-fact dt {
+  color: var(--muted);
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+
+.course-fact dd {
+  color: var(--ink);
+  font-weight: 700;
+  line-height: 1.35;
+  margin: 0;
 }
 
 /* --- editions: one dashed row per edition --------------------------- */
@@ -460,7 +581,7 @@
 }
 
 /* A list that ends a chapter does not draw its own last rule: the
-   chapter seam below already divides it from what follows. */
+   space before the next chapter already divides it. */
 .family-chapter > .row-list > :last-child {
   border-bottom: 0;
 }
@@ -468,6 +589,25 @@
 /* --- wide ------------------------------------------------------------ */
 
 @media (min-width: 48rem) {
+  /* The intro and its facts card share the content column: the card
+     at the left, the copy at its reading measure beside it, so the
+     column has no empty half (owner, 2026-12-09: "free space"). */
+  .registration-intro-with-facts {
+    align-items: start;
+    column-gap: var(--space-6);
+    display: grid;
+    grid-template-columns: 16rem minmax(0, 1fr);
+  }
+
+  .registration-intro-with-facts > .course-facts {
+    grid-row: 1 / span 2;
+    margin-bottom: 0;
+  }
+
+  .registration-intro-with-facts > :not(.course-facts) {
+    grid-column: 2;
+  }
+
   /* Two side-by-side option cards: join a live cohort vs learn
      self-paced now, equal height with clear comparison lists. */
   .family-join.has-two {
@@ -484,71 +624,19 @@
 
 /* --- narrow: reshape, not reflow ----------------------------------- */
 
-/* Phone only (below 36rem): each journey stage is one compact card
-   (owner feedback 2026-12-06). The drawing shrinks to a thumbnail beside
-   its own numbered heading, so a picture can never read as belonging to
-   the step below it, and the description runs the card's full width
-   underneath. The shared numbering is untouched (step 3 stays green). */
+/* Phone only (below 36rem): the closing actions span the column. */
 @media (max-width: 35.99rem) {
   .family-card-actions .cta,
   .family-proof .cta {
     justify-content: center;
     width: 100%;
   }
-
-  .journey-grid {
-    display: grid;
-    gap: var(--space-3);
-  }
-
-  .journey-grid .stage-card:not(.stage-card-rail) {
-    align-items: center;
-    background: var(--card);
-    border: var(--border);
-    border-radius: var(--radius-card);
-    box-shadow: none;
-    column-gap: var(--space-3);
-    grid-template-columns: 7.5rem minmax(0, 1fr);
-    padding: var(--space-4);
-    row-gap: var(--space-3);
-  }
-
-  .journey-grid .stage-card:not(.stage-card-rail) .doodle {
-    grid-column: 1;
-    grid-row: 1;
-    margin: 0;
-  }
-
-  .journey-grid .stage-card:not(.stage-card-rail) .stage-card-step {
-    align-items: flex-start;
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
-    grid-column: 2;
-    grid-row: 1;
-    margin-top: 0;
-  }
-
-  .journey-grid .stage-card:not(.stage-card-rail) h3 {
-    padding-top: 0;
-  }
-
-  .journey-grid .stage-card:not(.stage-card-rail) > p {
-    grid-column: 1 / -1;
-    grid-row: 2;
-    margin: 0;
-  }
-
-  .journey-grid > .stage-card:last-child {
-    border-bottom: var(--border);
-    padding-bottom: var(--space-4);
-  }
 }
 
 @media (max-width: 47.99rem) {
-  .family-chapter {
-    margin-top: var(--space-section);
-    padding-top: var(--space-section);
+  .family-chapter,
+  .registration-section {
+    margin-top: var(--space-7);
   }
 
   .featured.family-register-card {

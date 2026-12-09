@@ -1,22 +1,20 @@
 {% load faq project_gallery static %}
 {% comment %}
-  The family landing's viewer-independent chapters (intro, dates, program,
-  audience, course project, journey, instructors, proof, stories, certificate,
+  The family landing's viewer-independent chapters (intro, program and
+  schedule, audience, course project, journey, instructors, proof, stories, certificate,
   questions).  courses.views.course_page_context renders this once per
   family/day/generation into the shared public cache, so signed-in readers
   reuse it (intake 912defc0).  It must never read the request, the user or a
   CSRF token: every per-viewer piece stays in course_family.html.
 {% endcomment %}
       {% comment %}
-        The intro, dates and program: the registration page's own section
-        partial over the one section shape (courses/_course_sections.html),
-        from the campaign intro and the family and cohort records. Dates and
-        program are always the one timeline from cohort start/end, modules,
-        homework and project attempts (t4333u) -- never campaign Dates/Program
-        copy. Each project is one program step with a one-line summary and no
-        brief link; what it asks of a learner is the "Course project" chapter
-        after "Who it's for" (owner feedback 2026-12-06). The docs link closes
-        them.
+        The intro and the one "Program and schedule" list: the registration
+        page's own section partial over the one section shape
+        (courses/_course_sections.html), from the campaign intro and the
+        family and cohort records. One row per module with its homework
+        deadline, each project and the course start and end at their
+        chronological slot (courses.course_page_content.family_program_schedule)
+        -- never campaign Dates/Program copy (t4333u). The docs link closes it.
       {% endcomment %}
       {% include "courses/_course_sections.html" with marketing=family_marketing course_title=course_family.title %}
       {% if family_docs_path %}
@@ -73,17 +71,17 @@
               <p>Three stages from your first question to something you can show.</p>
             </div>
           </div>
-          <div class="card-grid card-grid-3 journey-grid">
+          <ol class="card stage-list" role="list">
             {% for step in family_transformation %}
               {% if forloop.counter == 1 %}
-                {% include "core/_stage_card.html" with step_index=1 heading=step.heading description=step.description illustration_template="core/_course_journey_start.html" %}
+                {% include "core/_stage_card.html" with as_row=True step_index=1 heading=step.heading description=step.description illustration_template="core/_course_journey_start.html" %}
               {% elif forloop.counter == 2 %}
-                {% include "core/_stage_card.html" with step_index=2 heading=step.heading description=step.description illustration_template="core/_home_illustration.html" illustration_variant="learning" %}
+                {% include "core/_stage_card.html" with as_row=True step_index=2 heading=step.heading description=step.description illustration_template="core/_home_illustration.html" illustration_variant="learning" %}
               {% else %}
-                {% include "core/_stage_card.html" with step_index=3 heading=step.heading description=step.description illustration_template="core/_home_illustration.html" illustration_variant="shipping" %}
+                {% include "core/_stage_card.html" with as_row=True step_index=3 heading=step.heading description=step.description illustration_template="core/_home_illustration.html" illustration_variant="shipping" %}
               {% endif %}
             {% endfor %}
-          </div>
+          </ol>
         </section>
       {% endif %}
 

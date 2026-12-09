@@ -19,20 +19,12 @@ from core.page_cache import COUNT_FRESHNESS_SECONDS
 from core.runtime_config import get_str_setting
 from core.shared_public_cache import shared_public_value
 from core.ttl_cache import SharedTTLCache
-from courses.course_state import (
-    FamilyCourseState,
-    cohort_last_deadlines,
-    family_course_state,
-    family_heading,
-    family_seo_title,
-    cohort_facts_line,
-    hero_meta_line,
-    live_cohort_is_running,
-)
 from courses.course_page_content import (
     CourseHero,
+    ProgramUnit,
     course_modules,
     course_state_line,
+    family_course_facts,
     family_course_sections,
     family_edition_rows,
     family_outcome_stats,
@@ -44,6 +36,16 @@ from courses.course_page_content import (
     split_current_edition,
     submission_progress,
 )
+from courses.course_state import (
+    FamilyCourseState,
+    cohort_facts_line,
+    cohort_last_deadlines,
+    family_course_state,
+    family_heading,
+    family_seo_title,
+    hero_meta_line,
+    live_cohort_is_running,
+)
 from courses.models.cohort import (
     Cohort,
     Course,
@@ -53,14 +55,14 @@ from courses.models.cohort import (
     Enrollment,
     RegistrationCampaign,
 )
-from courses.models.homework import Homework, HomeworkState
+from courses.models.homework import HomeworkState
 from courses.models.project import Project, ProjectState, ProjectSubmission
 from courses.models.shared_curriculum import CohortSharedModule, SharedModule
 from courses.models.testimonial import TestimonialPlacement
 from courses.registration_wall import application_status, registration_wall_context
-from courses.services.cohort_url_policy import cohort_path_only
 from courses.services.curriculum_flow import ModuleFlowItem, build_curriculum_flow
 from courses.services.invite_links import invite_link_for_family
+from courses.services.module_numbering import module_number
 from courses.services.registration_campaigns import (
     FamilyRegistration,
     active_campaign_for_cohort,
@@ -1150,6 +1152,125 @@ def _family_curriculum(
     return shared_modules, placements_by_module_id
 
 
+def _family_program_inputs(
+    family: Course,
+    *,
+    front_cohort: Cohort | None,
+    schedule_cohort: Cohort | None,
+    shared_modules: list,
+    placements_by_module_id: dict,
+    syllabus_units: list,
+    unit_due_dates: list,
+    syllabus_rows,
+    projects_by_cohort: dict,
+) -> tuple[list[ProgramUnit], list[ProgramUnit], tuple]:
+    """The modules, stray homework and projects of the "Program and schedule" list.
+
+    Each module's deadline is joined by record, never by title: a shared
+    module takes the terminal homework of the schedule cohort's own placement
+    of it; a family without shared modules lists that cohort's homework, each
+    the module itself.  A homework of the schedule cohort no placement claims
+    is its own unnumbered row.  The projects are that cohort's, one row per
+    project with its attempts.  Without a schedule cohort the list is the
+    front cohort's program (its dates only order the rows; none is shown).
+    """
+
+    if schedule_cohort is None:
+        modules = [
+            ProgramUnit(
+                title=row.title,
+                summary=row.summary,
+                url=row.url if shared_modules else "",
+                due=due,
+                # The syllabus row's index is the module's own number.
+                number=str(int(row.index)) if row.index.isdigit() else "",
+            )
+            for row, due in zip(
+                (row for row in syllabus_rows if not row.is_project), unit_due_dates, strict=True
+            )
+        ]
+        return modules, [], tuple(row for row in syllabus_rows if row.is_project)
+
+    # A homework the course team still marks "[DRAFT]" in its title is a
+    # placeholder, not a published deadline.
+    if not shared_modules and front_cohort is not None and schedule_cohort.pk == front_cohort.pk:
+        homeworks = list(syllabus_units)
+    else:
+        homeworks = list(homework_rows_for_cohort(schedule_cohort))
+    homeworks = [hw for hw in homeworks if "[draft]" not in (hw.title or "").lower()]
+    if shared_modules:
+        placements = (
+            placements_by_module_id
+            if front_cohort is not None and schedule_cohort.pk == front_cohort.pk
+            else _family_curriculum(family, schedule_cohort)[1]
+        )
+        claimed: set[int] = set()
+        modules = []
+        for position, module in enumerate(shared_modules, start=1):
+            placement = placements.get(module.pk)
+            homework = (
+                placement.terminal_homework
+                if placement is not None and placement.terminal_homework_id
+                else None
+            )
+            if homework is not None:
+                claimed.add(homework.pk)
+            unit = family_syllabus_rows([module])[0]
+            modules.append(
+                ProgramUnit(
+                    title=unit.title,
+                    summary=unit.summary,
+                    url=reverse("shared_module", args=[family.slug, module.slug]),
+                    due=homework.due_date if homework is not None else None,
+                    number=str(module_number(module.slug, position)),
+                )
+            )
+        extra = [
+            ProgramUnit(title=row.title, summary=row.summary, due=homework.due_date)
+            for homework in homeworks
+            if homework.pk not in claimed
+            for row in family_syllabus_rows([homework])
+        ]
+    else:
+        # The public overview carries no links into a cohort's LMS pages.
+        modules = [
+            ProgramUnit(title=row.title, summary=row.summary, due=homework.due_date)
+            for homework in homeworks
+            for row in family_syllabus_rows([homework])
+        ]
+        extra = []
+
+    projects = projects_by_cohort.get(schedule_cohort.pk)
+    if projects is None:
+        projects = list(
+            Project.objects.filter(course=schedule_cohort).only(
+                "title",
+                "slug",
+                "description",
+                "instructions_url",
+                "submission_due_date",
+                "peer_review_due_date",
+            )
+        )
+    project_rows = merge_syllabus_rows_with_projects(
+        (),
+        [],
+        projects,
+        [
+            reverse(
+                "cohort_project",
+                kwargs={
+                    "course_slug": family.slug,
+                    "cohort_identifier": schedule_cohort.identifier,
+                    "project_slug": project.slug,
+                },
+            )
+            for project in projects
+        ],
+    )
+    return modules, extra, project_rows
+
+
 #: The family landing's public context and rendered chapters live this long in
 #: the shared tier.  A content write orphans them at once (generation bump);
 #: the TTL bounds the registration and enrollment counts, which move with
@@ -1605,42 +1726,20 @@ def _family_public_context(family: Course, today, page_path: str) -> dict:
         count_line = f"{registered:,} already registered" + (
             f" for the {offered_cohort.identifier} cohort" if offered_cohort is not None else ""
         )
-    # The dates section reads the cohort the reader would join, else the one
-    # running now.
+    # The program-and-schedule section reads the cohort the reader would join,
+    # else the one running now.
     schedule_cohort = hero_next_cohort or running_front_cohort
-    schedule_items: list[tuple] = []
-    if schedule_cohort is not None:
-        # A homework the course team still marks "[DRAFT]" in its title is a
-        # placeholder, not a published deadline.
-        schedule_projects = projects_by_cohort.get(schedule_cohort.pk)
-        if schedule_projects is None:
-            schedule_projects = list(
-                Project.objects.filter(course=schedule_cohort).only(
-                    "title", "submission_due_date", "peer_review_due_date"
-                )
-            )
-        if (
-            not shared_modules
-            and front_cohort is not None
-            and schedule_cohort.pk == front_cohort.pk
-        ):
-            schedule_homeworks = [
-                hw for hw in syllabus_units if "[draft]" not in (hw.title or "").lower()
-            ]
-        else:
-            schedule_homeworks = list(
-                Homework.objects.filter(course=schedule_cohort)
-                .exclude(title__icontains="[draft]")
-                .only("title", "due_date")
-            )
-        schedule_items = [
-            (homework.title, homework.due_date) for homework in schedule_homeworks
-        ] + [
-            # A project's row carries its peer-review deadline too, so the
-            # page shows one row per attempt (t4315u).
-            (project.title, project.submission_due_date, project.peer_review_due_date)
-            for project in schedule_projects
-        ]
+    program_modules, program_extra_homework, program_projects = _family_program_inputs(
+        family,
+        front_cohort=front_cohort,
+        schedule_cohort=schedule_cohort,
+        shared_modules=shared_modules,
+        placements_by_module_id=placements_by_module_id,
+        syllabus_units=syllabus_units,
+        unit_due_dates=unit_due_dates,
+        syllabus_rows=syllabus_rows,
+        projects_by_cohort=projects_by_cohort,
+    )
     family_tools = tuple(tool.strip() for tool in (family.catalog_tools or ()) if str(tool).strip())
     default_seo_title = f"{family.title}: cohorts, syllabus and registration — DataTalks.Club"
     if state_driven:
@@ -1679,8 +1778,9 @@ def _family_public_context(family: Course, today, page_path: str) -> dict:
             state_title=course_state.hero_line if state_driven else "",
             state_line=state_line,
         ),
-        # The intro, dates and program in the campaign's section shape:
-        # campaign copy where it has them, family and cohort records otherwise.
+        # The intro and the one "Program and schedule" section in the
+        # campaign's section shape: the campaign's intro where it has one, the
+        # family and cohort records for the program and its dates.
         "family_marketing": family_course_sections(
             campaign_marketing=(
                 registration_marketing(campaign.marketing_markdown, title=campaign.title)
@@ -1689,10 +1789,32 @@ def _family_public_context(family: Course, today, page_path: str) -> dict:
             ),
             overview=overview,
             schedule_cohort=schedule_cohort,
-            schedule_items=schedule_items,
-            syllabus_rows=syllabus_rows,
+            today=today,
+            modules=program_modules,
+            extra_homework=program_extra_homework,
+            projects=program_projects,
             tools=family_tools,
-            link_program=cohort_path_only(family),
+            facts=family_course_facts(
+                # How the course runs, from its editions: live cohorts and/or
+                # materials a learner can take at their own pace.
+                format_label=" or ".join(
+                    words
+                    for words, present in (
+                        (
+                            "live cohort",
+                            any(c.delivery_mode == DeliveryMode.LIVE.value for c in cohorts),
+                        ),
+                        ("self-paced", materials_on_platform or self_paced_cohort is not None),
+                    )
+                    if present
+                ).capitalize(),
+                cohort=schedule_cohort,
+                duration_weeks=family.catalog_duration_weeks,
+                hours_per_week=family.catalog_hours_per_week,
+                module_count=len(program_modules),
+                project_count=len(program_projects),
+                certificate=certificate_cohort is not None,
+            ),
         ),
         "family_instructors": _family_instructors(family),
         "family_next_cohort": hero_next_cohort,
@@ -1733,6 +1855,9 @@ def _family_public_context(family: Course, today, page_path: str) -> dict:
         "family_overview": overview,
         "front_cohort": front_cohort,
         "family_syllabus_rows": syllabus_rows,
+        # The day the program's states ("Next deadline", past rows) were
+        # decided for: the public body is cached per day.
+        "today": today,
         "family_outcome_stats": outcome_stats,
         "has_learner_projects": has_learner_projects,
         "family_gallery_submissions": gallery_submissions,
