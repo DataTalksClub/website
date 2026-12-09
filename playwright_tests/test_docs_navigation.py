@@ -339,8 +339,8 @@ def test_docs_cards_use_whole_surface_interactions_and_reduced_motion(
     course.hover()
     page.wait_for_timeout(180)
     hovered_course = _interactive_state(course)
-    assert hovered_course["translate"] == "-2px -2px"
-    assert hovered_course["cueOpacity"] == "1"
+    assert hovered_course["translate"] == "none"
+    assert hovered_course["cueOpacity"] == "0"
 
     page.goto(
         f"{origin}/docs/courses/ml-zoomcamp/curriculum/",
@@ -370,5 +370,5 @@ def test_docs_cards_use_whole_surface_interactions_and_reduced_motion(
     reduced_course_state = _interactive_state(reduced_course)
     assert reduced_course_state["translate"] == "none"
     assert reduced_course_state["transitionDuration"] == "0s"
-    assert reduced_course_state["cueOpacity"] == "1"
+    assert reduced_course_state["cueOpacity"] == "0"
     reduced_context.close()

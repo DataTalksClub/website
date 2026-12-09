@@ -208,9 +208,11 @@
   text-decoration: none;
 }
 
-.docs-row:hover .docs-row-title {
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
+/* The shared clickable answer (design-system interaction): the title turns
+   indigo, nothing moves or underlines. */
+.docs-row:hover .docs-row-title,
+.docs-row:focus-visible .docs-row-title {
+  color: var(--indigo);
 }
 
 .docs-row-body {

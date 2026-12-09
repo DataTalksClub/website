@@ -473,7 +473,7 @@
           {% if hero_collage %}
             <div class="hero-collage">
               {% for mascot in hero_collage %}
-                <a class="hero-collage-card interactive-lift" href="{% url 'course_family' mascot.family_slug %}">
+                <a class="hero-collage-card interactive-card interactive-lift" href="{% url 'course_family' mascot.family_slug %}">
                   {% include "core/_course_illustration.html" with family_slug=mascot.family_slug sizes="210px" only %}
                   <p class="hero-collage-caption">{{ mascot.title }}</p>
                 </a>

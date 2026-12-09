@@ -18,10 +18,10 @@ SCREENSHOTS = Path(".tmp/screenshots/card-interactions")
 # catalogue cards read the database since issue #307, and three browser modules need the
 # same rows, so they request one fixture rather than keeping a copy each.
 
-# ``.interactive-lift`` moves a hovered or keyboard-focused card two pixels up and to the
-# left.  Inside a horizontal strip that is also the scroll container, that movement is
-# only safe if the strip keeps at least this much room between its clipping edge and the
-# first card; otherwise the leading card's border is cropped off the page.
+# Cards no longer move on hover or focus (owner 2026-12-09: no lift anywhere), but a
+# horizontal strip that is also the scroll container still keeps a gutter between its
+# clipping edge and the first card, so the card's border and its focus ring are never
+# cropped off the page.  This is the smallest gutter the strips must keep.
 LIFT_PX = 2
 
 # Every homepage strip is measured the same way: where the first card sits relative to
@@ -56,11 +56,11 @@ def _strip(page, selector: str) -> dict[str, object]:
     return page.locator(selector).evaluate(_STRIP_GEOMETRY)
 
 
-def _assert_strip_has_room_for_the_lift(strip: dict[str, object], expected_axis: int) -> None:
+def _assert_strip_keeps_its_gutter(strip: dict[str, object], expected_axis: int) -> None:
     """A homepage strip must clip nothing its cards are allowed to do.
 
     ``overflow-x: auto`` makes the strip a clipping box on *both* axes, so the
-    resting card has to sit far enough inside it that the hover/focus lift stays
+    resting card has to sit far enough inside it that the border and focus ring stay
     drawn.  The strip pays for that with inline padding, and only keeps it if
     ``scroll-padding`` matches: ``scroll-snap-align: start`` aligns against the
     snapport, and a zero ``scroll-padding`` snaps the first card onto the padding
@@ -71,9 +71,9 @@ def _assert_strip_has_room_for_the_lift(strip: dict[str, object], expected_axis:
     assert strip["scrollLeft"] == 0, f"the strip opened part-scrolled: {strip}"
 
     # What a reader sees: the resting card must stand far enough inside the
-    # clipping edge for the lift, and still on the page's vertical axis.
+    # clipping edge for the border and focus ring, and still on the page's vertical axis.
     assert strip["inset"] >= LIFT_PX, (
-        f"the strip leaves no room for the {LIFT_PX}px lift, so a hovered or "
+        f"the strip leaves no room for the {LIFT_PX}px gutter, so a"
         f"focused card is cropped on its left edge: {strip}"
     )
     assert round(float(strip["cardX"])) == expected_axis, (
@@ -84,7 +84,7 @@ def _assert_strip_has_room_for_the_lift(strip: dict[str, object], expected_axis:
     # Device-pixel snapping moves the strip's own edge by a fraction of a pixel.
     assert strip["scrollPaddingLeft"] == strip["paddingLeft"], (
         "scroll-padding must match the strip's inline padding, or scroll snapping "
-        f"spends the gutter that keeps the lift visible: {strip}"
+        f"spends the gutter that keeps the card whole: {strip}"
     )
     assert strip["inset"] == pytest.approx(strip["paddingLeft"], abs=0.5), (
         f"the resting card is not at the strip's content edge: {strip}"
@@ -118,6 +118,8 @@ def _state(locator) -> dict[str, object]:
             x: rect.x,
             y: rect.y,
             translate: style.translate,
+            borderColor: style.borderTopColor,
+            background: style.backgroundColor + ' ' + style.backgroundImage,
             cueContent: cue.content,
             cueOpacity: cue.opacity,
             cueBottom: cue.bottom,
@@ -126,25 +128,6 @@ def _state(locator) -> dict[str, object]:
           };
         }"""
     )
-
-
-def _assert_the_lift_is_drawn(
-    page: Page,
-    interaction: str,
-    resting: dict[str, object],
-    expected_axis: int,
-) -> None:
-    """The catalogue's first card must move, and stay whole while it does."""
-    page.wait_for_timeout(220)
-    lifted = _strip(page, ".catalog-scroller")
-    assert lifted["translate"] == f"-{LIFT_PX}px -{LIFT_PX}px", (
-        f"the card no longer lifts on {interaction}: {lifted}"
-    )
-    assert lifted["inset"] == pytest.approx(resting["inset"] - LIFT_PX, abs=0.5)
-    assert lifted["inset"] > 0, (
-        f"the card lifted on {interaction} is clipped on its left edge: {lifted}"
-    )
-    assert round(float(lifted["cardX"])) == expected_axis - LIFT_PX
 
 
 def test_podcast_cards_and_controls_share_hover_and_keyboard_affordances(
@@ -166,6 +149,7 @@ def test_podcast_cards_and_controls_share_hover_and_keyboard_affordances(
     assert "interactive-card" in (card.get_attribute("class") or "")
     assert "interactive-lift" in (card.get_attribute("class") or "")
 
+    card.scroll_into_view_if_needed()
     initial = _state(card)
     assert initial["cueContent"] == '"→"'
     assert initial["cueOpacity"] == "0"
@@ -174,24 +158,43 @@ def test_podcast_cards_and_controls_share_hover_and_keyboard_affordances(
     assert float(str(initial["cueRight"]).removesuffix("px")) > 0
     assert title.evaluate("node => getComputedStyle(node).textDecorationLine") == "none"
 
+    resting_title_color = title.evaluate("node => getComputedStyle(node).color")
+    card.scroll_into_view_if_needed()
+    initial = _state(card)
     card.hover()
     page.wait_for_timeout(180)
     hovered = _state(card)
-    assert hovered["translate"] == "-2px -2px"
-    assert hovered["cueOpacity"] == "1"
-    assert hovered["cueTranslate"] == "none"
+    # The one shared card answer: border and title colour only.  Nothing moves,
+    # no fill or overlay appears, and the arrow stays for keyboard focus.
+    assert hovered["translate"] == "none"
+    assert (hovered["x"], hovered["y"]) == (initial["x"], initial["y"])
+    assert hovered["background"] == initial["background"]
+    assert hovered["borderColor"] != initial["borderColor"]
+    assert hovered["cueOpacity"] == "0"
+    assert title.evaluate("node => getComputedStyle(node).color") != resting_title_color
     assert title.evaluate("node => getComputedStyle(node).textDecorationLine") == "none"
 
-    assert platform.evaluate("node => getComputedStyle(node).translate") == "none"
+    # Controls answer with a colour wash over their fill, never a shift.
+    page.mouse.move(0, 0)
+    platform.scroll_into_view_if_needed()
+    resting_platform = _state(platform)
     platform.hover()
     page.wait_for_timeout(180)
-    assert platform.evaluate("node => getComputedStyle(node).translate") == "-2px -2px"
+    hovered_platform = _state(platform)
+    assert hovered_platform["translate"] == "none"
+    assert (hovered_platform["x"], hovered_platform["y"]) == (
+        resting_platform["x"],
+        resting_platform["y"],
+    )
+    assert hovered_platform["background"] != resting_platform["background"]
 
+    page.mouse.move(0, 0)
     title.focus()
     page.wait_for_timeout(180)
     focused = _state(card)
     assert focused["cueOpacity"] == "1"
-    assert focused["translate"] == "-2px -2px"
+    assert focused["translate"] == "none"
+    assert focused["borderColor"] == hovered["borderColor"]
 
     SCREENSHOTS.mkdir(parents=True, exist_ok=True)
     card.screenshot(path=SCREENSHOTS / "podcast-card-desktop-hover-focus.png")
@@ -215,8 +218,8 @@ def test_event_card_uses_the_same_bottom_right_cue(
 
     state = _state(card)
     assert state["cueContent"] == '"→"'
-    assert state["cueOpacity"] == "1"
-    assert state["cueTranslate"] == "none"
+    assert state["cueOpacity"] == "0"
+    assert state["translate"] == "none"
     assert title.evaluate("node => getComputedStyle(node).textDecorationLine") == "none"
     card.screenshot(path=SCREENSHOTS / "event-card-desktop-hover.png")
 
@@ -243,20 +246,20 @@ def test_homepage_cards_keep_the_viewport_aligned_and_use_the_static_cue(
         assert round(card.bounding_box()["x"]) == expected_axis
         assert link.inner_text() == "View course"
 
-        # Member stories stay a horizontal carousel with room for the lift.
-        _assert_strip_has_room_for_the_lift(_strip(page, ".stories-scroller"), expected_axis)
+        # Member stories stay a horizontal carousel with its gutter.
+        _assert_strip_keeps_its_gutter(_strip(page, ".stories-scroller"), expected_axis)
 
         # The course catalogue is a horizontal carousel too (no grid): same room for
-        # the lift, same vertical axis as the featured panel.
-        _assert_strip_has_room_for_the_lift(_strip(page, ".catalog-scroller"), expected_axis)
+        # the gutter, same vertical axis as the featured panel.
+        _assert_strip_keeps_its_gutter(_strip(page, ".catalog-scroller"), expected_axis)
 
-        expected_lift = f"-{LIFT_PX}px -{LIFT_PX}px"
         card.hover()
         page.wait_for_timeout(220)
-        assert card.evaluate("node => getComputedStyle(node).translate") == expected_lift
+        assert card.evaluate("node => getComputedStyle(node).translate") == "none"
+        assert round(card.bounding_box()["x"]) == expected_axis
         link.focus()
         page.wait_for_timeout(220)
-        assert card.evaluate("node => getComputedStyle(node).translate") == expected_lift
+        assert card.evaluate("node => getComputedStyle(node).translate") == "none"
 
         state = _state(card)
         assert state["cueOpacity"] == "1"

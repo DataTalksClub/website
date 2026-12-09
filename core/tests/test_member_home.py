@@ -8,6 +8,7 @@ them), §5 (the four data-driven states and the hide-don't-explain rule), and
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, date, datetime, timedelta
 
 from django.contrib.auth import get_user_model
@@ -281,6 +282,30 @@ class MemberHomeStateTests(TestCase):
         homework.save(update_fields=["state"])
         body = self.client.get(reverse("home")).content.decode()
         self.assertNotIn("Next deadline", body)
+
+    def test_course_rows_are_list_rows_that_do_not_move_on_hover(self):
+        """A course row is a list row, not a card: the whole row stays a link
+        with its arrow, but hover never shifts or lifts it, and the countdown
+        is separated from the deadline it follows."""
+        cohort = _module_cohort(slug="ml-zoomcamp", year=2026, title="ML Zoomcamp")
+        Enrollment.objects.create(student=self.member, course=cohort)
+        Homework.objects.filter(course=cohort).update(
+            state=HomeworkState.OPEN.value, due_date=timezone.now() + timedelta(days=3)
+        )
+
+        body = self.client.get(reverse("home")).content.decode()
+
+        row = re.search(r'<article class="([^"]*your-course-row[^"]*)"', body)
+        assert row is not None, "the course row is missing"
+        classes = row.group(1).split()
+        self.assertIn("list-row", classes)
+        self.assertIn("interactive-card", classes)
+        self.assertIn("stretched-card-link", classes)
+        self.assertNotIn("interactive-lift", classes)
+        self.assertIn('class="time-left"', body)
+        self.assertIn(".member-home-section .time-left:not(:empty)::before", body)
+        separator_rule = body.split(".member-home-section .time-left:not(:empty)::before", 1)[1]
+        self.assertIn('content: "· ";', separator_rule.split("}", 1)[0])
 
     def test_a_cohort_that_has_not_started_reads_as_registered_and_not_yet_open(self):
         family = make_family("upcoming-zoomcamp", "Upcoming Zoomcamp")

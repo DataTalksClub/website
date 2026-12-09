@@ -1964,20 +1964,39 @@ body:has(main > .band-ink:last-child) .site-footer {
 
 /* --- interaction -------------------------------------------------- *
  *
- * Visual controls and whole-card links share one small piece of motion.
+ * One quiet, motionless hover for everything clickable (owner 2026-12-09:
+ * "I'm okay with dropping the lift as long as it's consistent"; "buttons
+ * too, now they get lifted").  Nothing moves, lifts or grows a shadow on
+ * hover, focus or press: a resting card under a scrolling pointer must not
+ * look selected, and a button must not jump.  The class keeps its historical
+ * name `interactive-lift`, but it no longer lifts anything.
+ *
+ * - Controls (`interactive-lift` without `interactive-card`: every .cta
+ *   variant, pills, the Search button, icon buttons) answer the pointer with
+ *   one colour change: a light wash of their own text colour over their
+ *   fill, so a green, white, ink or transparent button all darken or lighten
+ *   by the same step.  Pressed is a stronger wash, never a shift.
+ * - Whole-card destinations (`interactive-card`: cards, tiles, linked rows)
+ *   answer with the soft indigo border and the indigo title, and nothing
+ *   else -- no translate, no background, no hover arrow.  Keyboard focus
+ *   gets the same border and title plus the global focus ring on the link.
+ *
  * Applying the class is deliberate: a plain article/card is information,
- * not an invitation to click, and must not move just because it happens to
- * use the same surface tokens.  `interactive-card` adds only the link cue;
- * it is paired with `interactive-lift` on whole-card destinations.
+ * not an invitation to click.  `interactive-card` adds the card cue;
+ * cards pair it with `interactive-lift` so the contract tests can find
+ * every interactive surface.
  */
 .interactive-lift {
-  transition: box-shadow 0.14s ease, translate 0.14s ease;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
 }
 
 .interactive-card {
   position: relative;
 }
 
+/* The → cue: hidden on cards (the border and title answer the pointer),
+   shown at rest on surfaces that set it visible (member-home rows), and
+   shown for keyboard focus so a focused card still says "go". */
 .interactive-card::before {
   bottom: var(--interactive-card-bottom, 0.85rem);
   color: var(--indigo);
@@ -1989,7 +2008,6 @@ body:has(main > .band-ink:last-child) .site-footer {
   pointer-events: none;
   position: absolute;
   right: var(--interactive-card-right, 0.9rem);
-  transition: opacity 0.14s ease;
   z-index: 2;
 }
 
@@ -2007,54 +2025,61 @@ body.dark-mode .sponsor-card::before {
 .interactive-card:focus-visible::before,
 .interactive-card:has(
   > a:focus-visible,
-  h3 a:focus-visible,
+  :is(h3, h4) a:focus-visible,
   .archive-title a:focus-visible,
   .course-link:focus-visible
 )::before {
   opacity: 1;
 }
 
-/* The arrow is the card-level affordance.  A title does not also change
-   decoration, while ordinary links outside these cards keep their normal
-   underline contract. */
-.interactive-card :is(h2, h3, .archive-title) a,
-.interactive-card :is(h2, h3, .archive-title) a:hover {
+/* The title changes colour, never decoration, while ordinary links
+   outside these cards keep their normal underline contract. */
+.interactive-card :is(h2, h3, h4, .archive-title) a,
+.interactive-card :is(h2, h3, h4, .archive-title) a:hover {
   text-decoration: none;
 }
 
-@media (hover: hover) and (pointer: fine) {
-  .interactive-lift:not(:disabled):hover {
-    translate: -2px -2px;
-  }
-
-  .interactive-card:hover::before {
-    opacity: 1;
-  }
-
-  /* A soft card answers the pointer with the same tint as .event-item. */
-  .interactive-card.interactive-lift:hover {
-    border-color: var(--indigo-soft);
-  }
-}
-
-.interactive-lift:focus-visible,
-.interactive-card.interactive-lift:has(
+/* The one card answer, shared by pointer and keyboard. */
+.interactive-card:focus-visible,
+.interactive-card:has(
   > a:focus-visible,
-  h3 a:focus-visible,
+  :is(h3, h4) a:focus-visible,
   .archive-title a:focus-visible,
   .course-link:focus-visible
 ) {
-  translate: -2px -2px;
+  border-color: var(--indigo-soft);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .interactive-lift {
-    translate: none !important;
+.interactive-card:has(
+  > a:focus-visible,
+  :is(h3, h4) a:focus-visible,
+  .archive-title a:focus-visible,
+  .course-link:focus-visible
+) :is(h2, h3, h4, .archive-title) a {
+  color: var(--indigo);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .interactive-card:hover {
+    border-color: var(--indigo-soft);
   }
 
-  .interactive-card::before {
-    transition: none;
+  .interactive-card:hover :is(h2, h3, h4, .archive-title) a,
+  a.interactive-card:hover :is(h2, h3, h4) {
+    color: var(--indigo);
   }
+
+  .interactive-lift:not(.interactive-card, :disabled, [aria-disabled="true"]):hover {
+    background-image: linear-gradient(
+      color-mix(in srgb, currentColor 10%, transparent) 0 0
+    );
+  }
+}
+
+.interactive-lift:not(.interactive-card, :disabled, [aria-disabled="true"]):active {
+  background-image: linear-gradient(
+    color-mix(in srgb, currentColor 18%, transparent) 0 0
+  );
 }
 
 /* --- cards -------------------------------------------------------- */
@@ -2730,7 +2755,7 @@ html.js .scroller-controls {
   height: 2.75rem;
   justify-content: center;
   padding: 0;
-  transition: border-color 0.15s ease, transform 0.15s ease;
+  transition: border-color 0.15s ease;
   width: 2.75rem;
 }
 
@@ -2739,7 +2764,7 @@ html.js .scroller-controls {
 }
 
 .scroller-button:active {
-  transform: translateY(1px);
+  border-color: var(--indigo);
 }
 
 .scroller-button svg {
@@ -3347,7 +3372,7 @@ html.has-consent-banner body {
   grid-template-columns: minmax(0, 1fr) 7.5rem;
   padding: var(--space-4) var(--space-4) var(--space-4) var(--space-5);
   position: relative;
-  transition: border-color 0.12s ease, translate 0.12s ease;
+  transition: border-color 0.12s ease;
 }
 
 .event-item:has(> .event-item-body:only-child) {
@@ -3355,8 +3380,8 @@ html.has-consent-banner body {
 }
 
 @media (hover: hover) and (pointer: fine) {
-  /* The shared card hover (.interactive-card + .interactive-lift: the lift
-     and the → cue) plus a softer border tint for this light card. */
+  /* The shared card hover (.interactive-card: the soft indigo border and
+     the indigo title), also for an .event-item that is not a link card. */
   .event-item:hover {
     border-color: var(--indigo-soft);
   }
@@ -6522,9 +6547,8 @@ select.form-control.is-invalid {
 
 /* The one reduced-motion switch: every element's animation, transition
    and smooth scrolling stop here, so components do not repeat it.  Only
-   what this cannot reach is written beside its component: a pseudo-element
-   (`*` does not match `::before`) and a resting transform such as
-   `.interactive-lift`'s translate. */
+   what this cannot reach is written beside its component, such as a
+   pseudo-element (`*` does not match `::before`). */
 @media (prefers-reduced-motion: reduce) {
   * {
     animation: none !important;
