@@ -297,3 +297,37 @@ class VariantViewTests(TestCase):
 
         self.assertEqual(response.status_code, 502)
         self.assertEqual(response["Cache-Control"], "no-store")
+
+    def test_carries_a_checksum_etag_and_no_cookie_vary(self) -> None:
+        with patch("content.media_variants.read_media_object", return_value=_png(1600, 900)):
+            response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["ETag"], f'"{CHECKSUM}-w800"')
+        self.assertNotIn("cookie", response.get("Vary", "").casefold())
+
+    def test_a_matching_if_none_match_gets_304_without_any_read(self) -> None:
+        reader = MagicMock(side_effect=AssertionError("the 304 must not read the original"))
+        store = MagicMock(side_effect=AssertionError("the 304 must not open the store"))
+        with (
+            patch("content.media_variants.read_media_object", reader),
+            patch("content.media_variants.media_store", store),
+            patch("content.media_variants._shared_cache_get", reader),
+        ):
+            for header in (f'"{CHECKSUM}-w800"', f'W/"{CHECKSUM}-w800"', f'"x", "{CHECKSUM}-w800"'):
+                with self.subTest(header=header):
+                    response = self.client.get(self.url, HTTP_IF_NONE_MATCH=header)
+                    self.assertEqual(response.status_code, 304)
+                    self.assertEqual(response.content, b"")
+                    self.assertEqual(response["ETag"], f'"{CHECKSUM}-w800"')
+                    self.assertEqual(
+                        response["Cache-Control"], "public, max-age=31536000, immutable"
+                    )
+                    self.assertNotIn("cookie", response.get("Vary", "").casefold())
+
+    def test_another_width_or_original_etag_does_not_match(self) -> None:
+        with patch("content.media_variants.read_media_object", return_value=_png(1600, 900)):
+            for header in (f'"{CHECKSUM}-w480"', f'"{CHECKSUM}"'):
+                with self.subTest(header=header):
+                    response = self.client.get(self.url, HTTP_IF_NONE_MATCH=header)
+                    self.assertEqual(response.status_code, 200)

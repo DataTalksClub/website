@@ -516,13 +516,15 @@ def pytest_runtest_makereport(item: pytest.Item, call):
 def _fresh_public_media_store() -> Generator[None]:
     """Drop the process-cached media stores so an upload never leaks into the next test."""
 
-    from content.media_store import _build_media_store
+    from content.media_store import _build_media_store, clear_original_cache
     from core.ttl_cache import clear_all_ttl_caches
 
     _build_media_store.cache_clear()
+    clear_original_cache()
     clear_all_ttl_caches()
     yield
     _build_media_store.cache_clear()
+    clear_original_cache()
     clear_all_ttl_caches()
 
 

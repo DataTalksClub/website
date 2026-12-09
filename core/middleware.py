@@ -11,6 +11,7 @@ from community_base.kernel.context import (
 from django.conf import settings
 from django.core.handlers.wsgi import LimitedStream
 from django.http import HttpRequest, HttpResponse, HttpResponsePermanentRedirect, JsonResponse
+from django.http.response import HttpResponseBase
 from django.middleware.common import CommonMiddleware
 
 from core.cache_policy import (
@@ -20,6 +21,7 @@ from core.cache_policy import (
     QUERY_ALLOWLISTS,
     ROUTE_CACHE_CLASSES,
     SHAREABLE_CACHE_CLASSES,
+    cache_control_directives,
     request_query_keys,
 )
 from core.request_cache import bind_request_memo, reset_request_memo
@@ -480,6 +482,44 @@ def response_may_stay_shareable(request: HttpRequest, response: HttpResponse) ->
     return request_query_keys(request.META.get("QUERY_STRING", "")) <= allowlist
 
 
+#: Response attribute a view sets when its bytes cannot depend on any cookie
+#: (``mark_cookie_independent``).
+COOKIE_INDEPENDENT_ATTRIBUTE = "cookie_independent"
+
+
+def mark_cookie_independent(response: HttpResponseBase) -> HttpResponseBase:
+    """Declare that ``response``'s bytes are the same for every cookie.
+
+    ``SessionMiddleware`` adds ``Vary: Cookie`` whenever anything touched the
+    session during the request (authentication resolves ``request.user`` on
+    every request), so public images were sent with ``Vary: Cookie``.  A
+    marked response leaves ``ResponsePolicyMiddleware`` without ``Cookie`` in
+    ``Vary`` unless it sets a cookie itself or is private (intake ba090043).
+    """
+
+    setattr(response, COOKIE_INDEPENDENT_ATTRIBUTE, True)
+    return response
+
+
+def _drop_cookie_vary(response: HttpResponseBase) -> None:
+    if not getattr(response, COOKIE_INDEPENDENT_ATTRIBUTE, False):
+        return
+    if response.cookies or response.has_header("Set-Cookie"):
+        return
+    if cache_control_directives(response.get("Cache-Control", "")).intersection(
+        {"private", "no-store"}
+    ):
+        return
+    tokens = [token.strip() for token in response.get("Vary", "").split(",") if token.strip()]
+    kept = [token for token in tokens if token.casefold() != "cookie"]
+    if len(kept) == len(tokens):
+        return
+    if kept:
+        response["Vary"] = ", ".join(kept)
+    else:
+        del response["Vary"]
+
+
 class ResponsePolicyMiddleware:
     """Apply environment and privacy policy after every inner response path."""
 
@@ -507,4 +547,5 @@ class ResponsePolicyMiddleware:
             # query variant, or an unsafe response characteristic is private,
             # never implicitly public.
             apply_private_no_store(response)
+        _drop_cookie_vary(response)
         return response

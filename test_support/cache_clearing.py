@@ -27,9 +27,10 @@ def clear_all_read_caches() -> None:
 
     # Media store builder (cached per configuration).
     try:
-        from content.media_store import _build_media_store
+        from content.media_store import _build_media_store, clear_original_cache
 
         _build_media_store.cache_clear()
+        clear_original_cache()
     except Exception:
         pass
 
