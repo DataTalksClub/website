@@ -59,13 +59,26 @@ def application(request):
         return _application_page(
             request, current, link=reverse("slack-access:redeem", args=[token])
         )
-    current = _own_application(request.user)
-    form = ApplicationForm(request.POST or None) if current is None else None
-    if request.method == "POST" and current is None and form is not None and form.is_valid():
-        sponsor = _invite_sponsor(request.GET["invite"]) if request.GET.get("invite") else None
-        services.apply(request.user, sponsor=sponsor, **form.cleaned_data)
-        return redirect("slack-access:application")
-    return _application_page(request, current, form=form)
+    if request.method == "POST":
+        # A valid questionnaire goes straight to the service, which reads the
+        # Application under the graph lock and leaves an existing one as it
+        # is, so the request does not read it first (intake 7e1c92f6).
+        form = ApplicationForm(request.POST)
+        if form.is_valid():
+            sponsor = _invite_sponsor(request.GET["invite"]) if request.GET.get("invite") else None
+            try:
+                services.apply(request.user, sponsor=sponsor, **form.cleaned_data)
+            except PermissionDenied:
+                # An applicant whose existing request was refused still sees
+                # its status page, as before; anyone else gets the 403.
+                current = _own_application(request.user)
+                if current is None:
+                    raise
+                return _application_page(request, current)
+            return redirect("slack-access:application")
+        current = _own_application(request.user)
+        return _application_page(request, current, form=form if current is None else None)
+    return _application_page(request, _own_application(request.user))
 
 
 def _own_application(user):

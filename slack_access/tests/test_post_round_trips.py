@@ -70,10 +70,12 @@ class SlackPostRoundTripTests(TestCase):
         with CaptureQueriesContext(connection) as ctx:
             response = self.client.post(url, {"who": "a", "work": "b", "what": "c"})
         self.assertEqual(response.status_code, 302)
-        # Session, user, rate counter, current application, the transaction,
-        # lock, standing, application read + insert, decision, enrollment
-        # check.  Was 29, then 13 with the in-request retention DELETE.
-        self.assertLessEqual(len(ctx), 12, msg=f"Expected <= 12 queries, got {len(ctx)}")
+        # Session, user, rate counter, the transaction, lock, standing,
+        # application read + insert, decision, enrollment check.  Was 29, then
+        # 13 with the in-request retention DELETE, then 12 with the view's own
+        # Application read before the service's locked one (intake 7e1c92f6).
+        self.assertLessEqual(len(ctx), 11, msg=f"Expected <= 11 queries, got {len(ctx)}")
+        self.assertEqual(len(self._application_reads(ctx)), 1)
         self.assertFalse(any(q["sql"].startswith("DELETE") for q in ctx.captured_queries))
         application = Application.objects.get(user=self.applicant)
         self.assertEqual(application.state, Application.State.PENDING)
@@ -257,6 +259,39 @@ class SlackPostRoundTripTests(TestCase):
         pending = self.client.get(url)
         self.assertContains(pending, "Check my course participation")
         self.assertNotContains(pending, "Request access")
+
+    def test_questionnaire_post_with_an_application_keeps_it(self):
+        application = services.apply(self.applicant, who="a", work="b", what="c")
+        self.client.force_login(self.applicant)
+        url = reverse("slack-access:application")
+        response = self.client.post(url, {"who": "x", "work": "y", "what": "z"})
+        self.assertRedirects(response, url, fetch_redirect_response=False)
+        self.assertEqual(Application.objects.filter(user=self.applicant).count(), 1)
+        application.refresh_from_db()
+        self.assertEqual((application.who, application.work, application.what), ("a", "b", "c"))
+        invalid = self.client.post(url, {"who": "", "work": "", "what": ""})
+        self.assertEqual(invalid.status_code, 200)
+        self.assertContains(invalid, "Check my course participation")
+        self.assertNotContains(invalid, "Request access")
+
+    def test_refused_applicant_posting_the_questionnaire_sees_the_status_page(self):
+        Application.objects.create(
+            user=self.applicant, who="a", work="b", what="c", state=Application.State.BANNED
+        )
+        self.client.force_login(self.applicant)
+        url = reverse("slack-access:application")
+        response = self.client.post(url, {"who": "x", "work": "y", "what": "z"})
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, "Request access")
+        self.assertEqual(Application.objects.filter(user=self.applicant).count(), 1)
+
+    def test_unverified_account_without_application_is_still_refused(self):
+        unverified = self.person("unverified", verified=False)
+        self.client.force_login(unverified)
+        url = reverse("slack-access:application")
+        response = self.client.post(url, {"who": "x", "work": "y", "what": "z"})
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(Application.objects.filter(user=unverified).exists())
 
     def test_limiter_still_guards_the_button_posts(self):
         self._approved()
