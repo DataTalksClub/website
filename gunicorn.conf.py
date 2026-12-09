@@ -276,6 +276,9 @@ def _warm_worker() -> None:
 
         get_resolver()._populate()
         build_timezone_options()
+        from core.views import warm_not_found
+
+        warm_not_found()
         for template_name in WARMUP_TEMPLATES:
             get_template(template_name)
 

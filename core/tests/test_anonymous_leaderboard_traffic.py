@@ -209,3 +209,14 @@ class ClientIdentityTests(SimpleTestCase):
         self.assertEqual(self._source(HTTP_X_FORWARDED_FOR="203.0.113.7, 198.51.100.1")[1], "xff2")
         self.assertEqual(self._source(HTTP_X_FORWARDED_FOR="198.51.100.1")[1], "xff1")
         self.assertEqual(self._source()[1], "remote")
+
+
+class NotFoundWarmupTests(TestCase):
+    def test_worker_warmup_primes_the_anonymous_404_body(self) -> None:
+        from core import views
+
+        views._anonymous_404_memo = None
+        self.addCleanup(setattr, views, "_anonymous_404_memo", None)
+        with override_settings(ALLOWED_HOSTS=[".example.invalid", "testserver"]):
+            views.warm_not_found()
+        self.assertIsNotNone(views._anonymous_404_memo)

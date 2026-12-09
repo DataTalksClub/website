@@ -1,4 +1,5 @@
 import json
+import logging
 import mimetypes
 import re
 import time
@@ -709,6 +710,49 @@ _ANONYMOUS_404_TTL_SECONDS = 900.0
 #: so the two gunicorn threads never see a half-built entry.  The key holds the
 #: release and the navigation and announcement the body was rendered with.
 _anonymous_404_memo: tuple[tuple[Any, ...], float, str, str] | None = None
+
+
+def warm_not_found() -> None:
+    """Pay a fresh worker's first-404 costs before it serves (intake 9da950e8).
+
+    An unmatched path walks every URL pattern, and each pattern compiles its
+    regex on first use; the anonymous 404 body is memoised per process.  With
+    a deploy every 10-20 minutes most production 404s otherwise landed on a
+    process doing one or both for the first time (median cpu_ms 20-50).
+    """
+
+    from io import BytesIO
+
+    from django.core.handlers.wsgi import WSGIRequest
+    from django.urls import Resolver404, resolve
+
+    path = "/dtc-warmup/missing/page"
+    try:
+        resolve(path)
+    except Resolver404:
+        pass
+    request = WSGIRequest(
+        {
+            "REQUEST_METHOD": "GET",
+            "PATH_INFO": path,
+            "SCRIPT_NAME": "",
+            "QUERY_STRING": "",
+            "SERVER_NAME": "datatalks.club",
+            "SERVER_PORT": "443",
+            "HTTP_HOST": next(
+                (h.lstrip(".") for h in settings.ALLOWED_HOSTS if h.lstrip(".") not in {"*", ""}),
+                "localhost",
+            ),
+            "wsgi.url_scheme": "https",
+            "wsgi.input": BytesIO(b""),
+        }
+    )
+    try:
+        page_not_found(request)
+    except Exception as error:  # Best effort: a warmup miss never stops a worker boot.
+        logging.getLogger(__name__).warning(
+            "not_found_warmup_failed exception_type=%s", type(error).__name__
+        )
 
 
 def _anonymous_404_cacheable(request: HttpRequest) -> bool:
