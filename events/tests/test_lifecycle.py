@@ -367,6 +367,13 @@ class NoReaderComparesTheStoredTimeStatusTests(SimpleTestCase):
         {
             # core.IdempotencyRecord: its in_progress/completed replay state.
             ("core/models.py", 'status="completed",'),
+            # courses.course_state.FamilyCourseState: a course family's derived
+            # state, not an event's stored time status.
+            (
+                "courses/course_state.py",
+                "if dated and course_state.is_upcoming"
+                " and course_state.published and cohort.start_date:",
+            ),
         }
     )
 

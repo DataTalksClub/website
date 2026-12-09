@@ -550,6 +550,8 @@ module = [
     "courses.instructor_capabilities",
     "courses.services.instructors_admin",
     "courses.tests.test_course_instructors_admin",
+    "courses.services.project_titles",
+    "courses.tests.test_project_titles",
     "courses.course_state",
     "courses.templatetags.course_dates",
     "courses.tests.test_course_states",

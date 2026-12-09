@@ -74,6 +74,8 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "management_api/instructor_views.py",
     "studio/instructor_views.py",
     # Opted in after landing unlisted on main (red-main fix, intake 64022d5c).
+    "courses/services/project_titles.py",
+    "courses/tests/test_project_titles.py",
     "courses/course_state.py",
     "courses/templatetags/course_dates.py",
     "courses/tests/test_course_states.py",
