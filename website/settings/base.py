@@ -253,8 +253,12 @@ MIDDLEWARE = [
 # a GET (core.db_router).  Only routes whose pre-write reads tolerate the
 # standby's few-millisecond lag belong here: the homework step save checks
 # the draft revision in its UPDATE on the primary, and submit locks the draft
-# in a transaction (always primary).
-DB_REPLICA_UNTIL_WRITE_URL_NAMES = frozenset({"cohort_homework_step", "homework_step"})
+# in a transaction (always primary).  The timezone preference save reads only
+# the session and user before its one UPDATE, and its passive calls usually
+# write nothing at all (intake 3503a4c2).
+DB_REPLICA_UNTIL_WRITE_URL_NAMES = frozenset(
+    {"cohort_homework_step", "homework_step", "update_timezone_preference"}
+)
 
 LOGGING = {
     "version": 1,

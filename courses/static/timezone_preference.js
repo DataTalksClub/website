@@ -38,6 +38,25 @@
     });
   }
 
+  // A zone the server would not store is remembered for the browser session,
+  // so the passive save runs at most once per session instead of on every
+  // page view (intake 3503a4c2).
+  var REJECTED_TIMEZONE_KEY = 'dtc_timezone_not_saved';
+
+  function readRejectedTimezone() {
+    try {
+      return window.sessionStorage.getItem(REJECTED_TIMEZONE_KEY) || '';
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function rememberRejectedTimezone(timezoneName) {
+    try {
+      window.sessionStorage.setItem(REJECTED_TIMEZONE_KEY, timezoneName);
+    } catch (e) {}
+  }
+
   function updateSettingsControl(timezoneName, label) {
     var select = document.getElementById('id_preferred_timezone');
     if (select && timezoneName) {
@@ -64,7 +83,7 @@
       return;
     }
 
-    if (!detected) {
+    if (!detected || readRejectedTimezone() === detected) {
       return;
     }
 
@@ -77,12 +96,15 @@
       })
       .then(function(data) {
         if (!data || data.status !== 'ok') {
+          rememberRejectedTimezone(detected);
           return;
         }
         body.dataset.preferredTimezone = data.timezone || detected;
         updateSettingsControl(data.timezone || detected, data.label);
       })
-      .catch(function() {});
+      .catch(function() {
+        rememberRejectedTimezone(detected);
+      });
   }
 
   if (document.readyState === 'loading') {

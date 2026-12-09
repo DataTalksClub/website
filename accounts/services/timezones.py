@@ -32,12 +32,100 @@ def is_valid_timezone(timezone_name: str) -> bool:
     return True
 
 
+# Browsers report ICU/CLDR zone IDs, and CLDR keeps the pre-rename spelling of
+# a zone as its canonical ID (Chrome reports ``Asia/Calcutta`` in India,
+# ``Europe/Kiev`` in Ukraine).  IANA keeps those names only as links in its
+# ``backward`` file, which the Debian runtime image ships separately
+# (``tzdata-legacy``) and does not install, so ``ZoneInfo`` rejects them in
+# production.  Each alias maps to the current IANA name it links to (intake
+# 3503a4c2).
+LEGACY_TIMEZONE_ALIASES: dict[str, str] = {
+    "Africa/Asmera": "Africa/Asmara",
+    "Africa/Timbuktu": "Africa/Bamako",
+    "America/Buenos_Aires": "America/Argentina/Buenos_Aires",
+    "America/Catamarca": "America/Argentina/Catamarca",
+    "America/Cordoba": "America/Argentina/Cordoba",
+    "America/Fort_Wayne": "America/Indiana/Indianapolis",
+    "America/Godthab": "America/Nuuk",
+    "America/Indianapolis": "America/Indiana/Indianapolis",
+    "America/Jujuy": "America/Argentina/Jujuy",
+    "America/Knox_IN": "America/Indiana/Knox",
+    "America/Louisville": "America/Kentucky/Louisville",
+    "America/Mendoza": "America/Argentina/Mendoza",
+    "America/Montreal": "America/Toronto",
+    "America/Nipigon": "America/Toronto",
+    "America/Pangnirtung": "America/Iqaluit",
+    "America/Rainy_River": "America/Winnipeg",
+    "America/Santa_Isabel": "America/Tijuana",
+    "America/Thunder_Bay": "America/Toronto",
+    "America/Yellowknife": "America/Edmonton",
+    "Asia/Calcutta": "Asia/Kolkata",
+    "Asia/Choibalsan": "Asia/Ulaanbaatar",
+    "Asia/Chongqing": "Asia/Shanghai",
+    "Asia/Chungking": "Asia/Shanghai",
+    "Asia/Dacca": "Asia/Dhaka",
+    "Asia/Harbin": "Asia/Shanghai",
+    "Asia/Istanbul": "Europe/Istanbul",
+    "Asia/Kashgar": "Asia/Urumqi",
+    "Asia/Katmandu": "Asia/Kathmandu",
+    "Asia/Macao": "Asia/Macau",
+    "Asia/Rangoon": "Asia/Yangon",
+    "Asia/Saigon": "Asia/Ho_Chi_Minh",
+    "Asia/Tel_Aviv": "Asia/Jerusalem",
+    "Asia/Thimbu": "Asia/Thimphu",
+    "Asia/Ujung_Pandang": "Asia/Makassar",
+    "Asia/Ulan_Bator": "Asia/Ulaanbaatar",
+    "Atlantic/Faeroe": "Atlantic/Faroe",
+    "Atlantic/Jan_Mayen": "Europe/Berlin",
+    "Australia/ACT": "Australia/Sydney",
+    "Australia/Canberra": "Australia/Sydney",
+    "Australia/Currie": "Australia/Hobart",
+    "Europe/Belfast": "Europe/London",
+    "Europe/Kiev": "Europe/Kyiv",
+    "Europe/Tiraspol": "Europe/Chisinau",
+    "Europe/Uzhgorod": "Europe/Kyiv",
+    "Europe/Zaporozhye": "Europe/Kyiv",
+    "Pacific/Enderbury": "Pacific/Kanton",
+    "Pacific/Johnston": "Pacific/Honolulu",
+    "Pacific/Ponape": "Pacific/Pohnpei",
+    "Pacific/Samoa": "Pacific/Pago_Pago",
+    "Pacific/Truk": "Pacific/Chuuk",
+    "Pacific/Yap": "Pacific/Chuuk",
+    "US/Alaska": "America/Anchorage",
+    "US/Arizona": "America/Phoenix",
+    "US/Central": "America/Chicago",
+    "US/Eastern": "America/New_York",
+    "US/Hawaii": "Pacific/Honolulu",
+    "US/Mountain": "America/Denver",
+    "US/Pacific": "America/Los_Angeles",
+}
+
+
+def canonical_timezone_name(timezone_name: object) -> str:
+    """Return a zone name this server can load for ``timezone_name``, or ``""``.
+
+    A legacy alias becomes the current IANA name it links to, whether or not
+    this host ships the link, so every environment stores the same name and
+    the settings dropdown (current names only) shows it selected.  Any other
+    name ``ZoneInfo`` accepts is returned unchanged.
+    """
+    if not isinstance(timezone_name, str):
+        return ""
+    alias_target = LEGACY_TIMEZONE_ALIASES.get(timezone_name)
+    if alias_target and is_valid_timezone(alias_target):
+        return alias_target
+    if is_valid_timezone(timezone_name):
+        return timezone_name
+    return ""
+
+
 def user_timezone_name(user, browser_timezone: str = "") -> str:
     """Return saved timezone, then browser-cookie timezone, then UTC."""
     timezone_name = getattr(user, "preferred_timezone", "") or ""
     if is_valid_timezone(timezone_name):
         return timezone_name
-    if is_valid_timezone(browser_timezone):
+    browser_timezone = canonical_timezone_name(browser_timezone)
+    if browser_timezone:
         return browser_timezone
     return DEFAULT_TIMEZONE
 
@@ -50,9 +138,7 @@ def browser_timezone_name(viewer) -> str:
 
     browser_timezone_cookie = cookies.get("browser_timezone", "")
     browser_timezone = unquote(browser_timezone_cookie)
-    if not is_valid_timezone(browser_timezone):
-        return ""
-    return browser_timezone
+    return canonical_timezone_name(browser_timezone)
 
 
 def build_timezone_options() -> list[TimezoneOption]:
