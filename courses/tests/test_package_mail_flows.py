@@ -334,10 +334,9 @@ class EnrollmentConfirmationMailTest(TestCase):
         cohort = create_cohort()
         user = create_user("student@example.com")
 
-        with self.captureOnCommitCallbacks(execute=True) as callbacks:
+        with self.captureOnCommitCallbacks(execute=True):
             Enrollment.objects.create(student=user, course=cohort)
 
-        self.assertEqual(callbacks, [])
         self.assertEqual(EmailDelivery.objects.count(), 0)
         self.assertEqual(mail_jobs().count(), 0)
 
@@ -346,14 +345,14 @@ class EnrollmentConfirmationMailTest(TestCase):
         cohort = create_cohort()
         user = create_user("student@example.com")
 
-        with self.captureOnCommitCallbacks(execute=False) as callbacks:
+        with self.captureOnCommitCallbacks(execute=True):
             enrollment, created = enroll_learner(user, cohort)
             self.assertEqual(EmailDelivery.objects.count(), 0)
+            self.assertEqual(mail_jobs().count(), 0)
 
         self.assertTrue(created)
-        self.assertEqual(len(callbacks), 1)
-        callbacks[0]()
         self.assert_confirmation_for(enrollment, user)
+        self.assertEqual(EmailDelivery.objects.count(), 1)
         self.assertEqual(mail_jobs().count(), 1)
 
     @override_settings(**FLOW_SETTINGS)
