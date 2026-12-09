@@ -186,6 +186,21 @@ class AssociationTests(CourseInterestBase):
             self.client.get("/downloads/data-engineering-roadmap-tracker").status_code, 200
         )
 
+    def test_the_page_filter_hides_only_the_exact_course_and_worksheet_pair(self):
+        # Intake 49497d1f guard: the hide is scoped to (de-zoomcamp, DE tracker);
+        # any other DE worksheet, or the same slug on another course, still shows.
+        self.assertEqual(
+            course_interest.COURSE_PAGE_HIDDEN_DOWNLOADS,
+            frozenset({("de-zoomcamp", "data-engineering-roadmap-tracker")}),
+        )
+        tracker = Mock(slug="data-engineering-roadmap-tracker")
+        other = Mock(slug="de-zoomcamp-cheatsheet")
+        with patch.object(course_interest, "downloads_for_course", return_value=(tracker, other)):
+            self.assertEqual(course_interest.course_page_downloads("de-zoomcamp", "DE"), (other,))
+            self.assertEqual(
+                course_interest.course_page_downloads("ml-zoomcamp", "ML"), (tracker, other)
+            )
+
     @override_settings(DOWNLOADS_GATE_LEGACY_PDF=False)
     def test_each_pdf_downloads_directly_when_the_legacy_gate_is_disabled(self):
         for slug in (
