@@ -12,7 +12,7 @@
 {% endblock %}
 
 {% block extra_styles %}
-  {% if shared_project_module %}{% include "courses/_module_rail_styles.html" %}{% endif %}
+  {% if shared_project_module and not legacy_workspace %}{% include "courses/_module_rail_styles.html" %}{% endif %}
   .project-description {
     color: var(--body-text);
     max-width: 46rem;
@@ -297,7 +297,18 @@
 {% endblock %}
 
 {% block page_content %}
-  {% if shared_project_module %}
+  {% if shared_project_module and legacy_workspace %}
+    {% comment %}
+      A closed cohort of a path-only family is a legacy workspace
+      (courses.services.cohort_url_policy): no current-edition rail, one link
+      to the current edition's lessons at the clean module path.
+    {% endcomment %}
+    {{ block.super }}
+    {% url 'shared_module' course_family.slug shared_project_module.slug as current_edition_module_url %}
+    <nav class="submission-navigation" aria-label="Current edition">
+      {% include "core/_button.html" with href=current_edition_module_url label="Lessons: current edition" variant="secondary" compact=True aria_label="Lessons of the current edition: "|add:shared_project_module.title %}
+    </nav>
+  {% elif shared_project_module %}
     {% comment %}
       An attempt placed in a shared module keeps that module's rail, like its
       homework does, with the attempt's own steps open in it.

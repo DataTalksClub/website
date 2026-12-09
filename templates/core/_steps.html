@@ -1,7 +1,8 @@
 {% comment %}
   The site's one numbered-steps list (design-system.md, "Numbered steps").
 
-  steps          a list of {title, body}; title is optional, body may be empty
+  steps          a list of {title, body, url}; title is optional, body may be
+                 empty, and a step with a url links its title there
   heading_level  the step title's heading level, 2-6 (default 3)
 
   Pages call it through {% steps %}/{% step %} (core/templatetags/steps.py)
@@ -16,7 +17,7 @@
       <li class="steps-item">
         <span class="steps-badge" aria-hidden="true">{{ forloop.counter }}</span>
         {% if step.title %}
-          <h{{ heading_level|default:3 }} class="steps-title">{{ step.title }}</h{{ heading_level|default:3 }}>
+          <h{{ heading_level|default:3 }} class="steps-title">{% if step.url %}<a href="{{ step.url }}">{{ step.title }}</a>{% else %}{{ step.title }}{% endif %}</h{{ heading_level|default:3 }}>
         {% endif %}
         {% if step.body %}
           <p class="steps-body">{{ step.body }}</p>

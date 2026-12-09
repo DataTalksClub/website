@@ -175,6 +175,7 @@ def criteria_page(user, cohort) -> dict | None:
 def project_rail_context(project, *, page: str, current_review_id=None) -> dict:
     """What a project page needs to show its module rail, or nothing when unplaced."""
     from courses.models.shared_curriculum import SharedLesson
+    from courses.services.cohort_url_policy import legacy_workspace
     from courses.services.course_context import context_query
 
     module = project.shared_module
@@ -186,6 +187,7 @@ def project_rail_context(project, *, page: str, current_review_id=None) -> dict:
             SharedLesson.objects.filter(module=module, published=True).order_by("position", "id")
         ),
         "context_q": context_query(project.course),
+        "legacy_workspace": legacy_workspace(project.course),
         "attempt_page": page,
         "current_review_id": current_review_id,
     }

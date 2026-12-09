@@ -47,7 +47,7 @@
     {% elif section.kind == "features" %}
       {% steps %}
         {% for row in section.rows %}
-          {% step title=row.label %}
+          {% step title=row.label url=row.url %}
             {{ row.value }}
           {% endstep %}
         {% endfor %}

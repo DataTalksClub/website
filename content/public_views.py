@@ -41,7 +41,14 @@ from core.sensitive_query import has_sensitive_query_key
 from core.shared_public_cache import shared_public_value
 from core.sponsors import public_events_hub_sponsors
 from course_management.observability import record_event
-from courses.models import Cohort, Course, ProjectSubmission, SharedLesson, SharedModule
+from courses.models import (
+    Cohort,
+    Course,
+    ProjectSubmission,
+    SharedCurriculum,
+    SharedLesson,
+    SharedModule,
+)
 from event_registrants.newsletter_contacts import queue_event_newsletter_consent
 from event_registrants.registrant_mail import (
     queue_registration_confirmed,
@@ -3041,8 +3048,20 @@ def _section_records(section: str) -> tuple[tuple[str, str], ...]:
             .values_list("course__slug", flat=True)
             .distinct()
         )
+        # A family with a shared current curriculum is as fresh as its last
+        # curriculum import; its family, module and lesson entries carry
+        # that date as lastmod (what the IndexNow ping diffs on).
+        curriculum_lastmod = {
+            slug: updated_at.date().isoformat()
+            for slug, updated_at in SharedCurriculum.objects.filter(
+                course__visible=True
+            ).values_list("course__slug", "updated_at")
+            if updated_at is not None
+        }
         entries = [("/courses", "")]
-        entries.extend((f"/courses/{slug}", "") for slug in family_slugs)
+        entries.extend(
+            (f"/courses/{slug}", curriculum_lastmod.get(slug, "")) for slug in family_slugs
+        )
         # The learner-project galleries: the site-wide one and each course's
         # own, for a course with passed public work to show. Cohort galleries
         # and filtered or paginated states stay out.
@@ -3071,7 +3090,10 @@ def _section_records(section: str) -> tuple[tuple[str, str], ...]:
             .order_by("curriculum__course__slug", "position", "id")
             .values_list("curriculum__course__slug", "slug")
         )
-        entries.extend((f"/courses/{course}/{module}", "") for course, module in shared_modules)
+        entries.extend(
+            (f"/courses/{course}/{module}", curriculum_lastmod.get(course, ""))
+            for course, module in shared_modules
+        )
         shared_lessons = (
             SharedLesson.objects.filter(
                 published=True,
@@ -3082,7 +3104,7 @@ def _section_records(section: str) -> tuple[tuple[str, str], ...]:
             .values_list("module__curriculum__course__slug", "module__slug", "slug")
         )
         entries.extend(
-            (f"/courses/{course}/{module}/{lesson}", "")
+            (f"/courses/{course}/{module}/{lesson}", curriculum_lastmod.get(course, ""))
             for course, module, lesson in shared_lessons
         )
         return tuple(entries)

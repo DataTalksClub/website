@@ -9,9 +9,13 @@ changes the page body or the canonical path.
 
 from __future__ import annotations
 
-from django.http import Http404, HttpRequest, HttpResponse
+from urllib.parse import urlencode
+
+from django.http import Http404, HttpRequest, HttpResponse, HttpResponseRedirect
 from django.shortcuts import render
 from django.urls import reverse
+from django.utils.http import url_has_allowed_host_and_scheme
+from django.views.decorators.http import require_POST
 
 from core.shared_public_cache import shared_public_value
 from courses.models import (
@@ -23,10 +27,14 @@ from courses.models import (
     SharedModule,
 )
 from courses.services.attempt_flow import LearnerAttempts, attempt_rows
+from courses.services.cohort_url_policy import cohort_path_only
 from courses.services.course_context import (
+    COHORT_QUERY_KEY,
+    MAX_QUERY_VALUE_CHARS,
     context_query,
     delivery_choices,
     remember_cohort,
+    remember_cohort_identifier,
     resolve_delivery_context,
 )
 from courses.services.course_rail import (
@@ -147,6 +155,42 @@ def _apply_context(request: HttpRequest, course: Course, explicit_identifier=Non
     return context
 
 
+def _cohort_query_redirect(request: HttpRequest, course: Course) -> HttpResponse | None:
+    """Move a path-only family's ``?cohort=X`` into the session and drop it.
+
+    A cohort lives only in the URL path for such a family: the old query
+    links (bookmarks, emails, search results) still land on the right
+    delivery -- the value is remembered when it names a cohort of the family
+    -- and then 302 to the clean, canonical path (302 while the pilot runs).
+    """
+
+    if COHORT_QUERY_KEY not in request.GET or not cohort_path_only(course):
+        return None
+    values = request.GET.getlist(COHORT_QUERY_KEY)
+    if len(values) == 1 and len(values[0]) <= MAX_QUERY_VALUE_CHARS:
+        cohort = Cohort.objects.filter(course=course, identifier=values[0]).first()
+        if cohort is not None:
+            remember_cohort(request, course, cohort)
+    remaining = [(key, value) for key, value in request.GET.lists() if key != COHORT_QUERY_KEY]
+    query = urlencode([(key, value) for key, items in remaining for value in items])
+    request.private_response_required = True
+    return HttpResponseRedirect(f"{request.path}?{query}" if query else request.path)
+
+
+def _viewing_as_choices(request: HttpRequest, course: Course, context) -> list[Cohort]:
+    """A path-only family's own deliveries a multi-enrolled reader may switch between."""
+
+    if not (context.has_multiple_enrollments and cohort_path_only(course)):
+        return []
+    if not getattr(request.user, "is_authenticated", False):
+        return []
+    return list(
+        Cohort.objects.filter(course=course, visible=True, enrollment__student=request.user)
+        .distinct()
+        .order_by("-year", "-identifier")
+    )
+
+
 def _delivery_panel(request: HttpRequest, course: Course, context) -> dict[str, object]:
     placements: list[CohortSharedModule] = []
     archive_cohort = None
@@ -165,7 +209,8 @@ def _delivery_panel(request: HttpRequest, course: Course, context) -> dict[str, 
         "delivery_placements": placements,
         "archive_cohort": archive_cohort,
         "self_paced": (cohort is not None and cohort.delivery_mode == DeliveryMode.SELF_PACED),
-        "context_q": context_query(context.cohort),
+        "context_q": context_query(context.cohort, course),
+        "viewing_as_choices": _viewing_as_choices(request, course, context),
     }
 
 
@@ -281,6 +326,8 @@ def shared_module_view(
     if module is None:
         return _legacy_two_segment_fallback(request, course, module_slug)
 
+    if (redirect := _cohort_query_redirect(request, course)) is not None:
+        return redirect
     context = _apply_context(request, course)
     panel = _delivery_panel(request, course, context)
     context_q = panel["context_q"]
@@ -384,6 +431,8 @@ def shared_lesson_view(
     lesson, siblings = bundle
     module = lesson.module
     course = module.curriculum.course
+    if (redirect := _cohort_query_redirect(request, course)) is not None:
+        return redirect
     context = _apply_context(request, course)
     index = next((i for i, item in enumerate(siblings) if item.pk == lesson.pk), 0)
     previous_lesson = siblings[index - 1] if index > 0 else None
@@ -523,5 +572,44 @@ def _legacy_two_segment_fallback(request: HttpRequest, course: Course, segment: 
     if cohort is not None:
         from .course import _render_cohort_page
 
+        remember_path_cohort(request, course.slug, cohort.identifier)
+
         return _render_cohort_page(request, course.slug, cohort.identifier)
     raise Http404(f"No shared module or cohort named {segment!r}.")
+
+
+def remember_path_cohort(request: HttpRequest, course_slug: str, identifier: str) -> None:
+    """A signed-in learner on a path-only family's cohort page now views that cohort."""
+
+    if not getattr(getattr(request, "user", None), "is_authenticated", False):
+        return
+    if request.method not in {"GET", "HEAD"} or not cohort_path_only(course_slug):
+        return
+    remember_cohort_identifier(request, course_slug, identifier)
+
+
+@require_POST
+def viewing_as_view(request: HttpRequest, course_slug: str) -> HttpResponse:
+    """Switch which of their own deliveries a multi-enrolled learner views.
+
+    The choice goes to the session (the URL never changes): the learner is
+    sent back to the clean page they switched from.
+    """
+
+    course = _course_or_404(course_slug)
+    next_url = request.POST.get("next") or ""
+    if not url_has_allowed_host_and_scheme(
+        next_url, allowed_hosts={request.get_host()}, require_https=request.is_secure()
+    ):
+        next_url = reverse("course_family", kwargs={"course_slug": course.slug})
+    identifier = request.POST.get(COHORT_QUERY_KEY) or ""
+    if getattr(request.user, "is_authenticated", False) and cohort_path_only(course):
+        cohort = Cohort.objects.filter(
+            course=course,
+            identifier=identifier,
+            visible=True,
+            enrollment__student=request.user,
+        ).first()
+        if cohort is not None:
+            remember_cohort(request, course, cohort)
+    return HttpResponseRedirect(next_url)

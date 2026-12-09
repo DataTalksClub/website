@@ -12,6 +12,15 @@ reader sees, with this precedence:
 4. chooser state for zero or multiple eligible choices -- never an implicit
    newest-cohort selection.
 
+A path-only family (the cohort-param pilot,
+:mod:`courses.services.cohort_url_policy`) never carries ``?cohort=``: its
+module and lesson views redirect such a request to the clean path after
+remembering the value, and its precedence is the reader's sole enrollment, the
+session cohort (set from any ``/courses/<family>/<cohort>/...`` visit), then
+the newest visible cohort among a multi-enrolled reader's own deliveries; a
+reader with none of those keeps the chooser state (the rail then shows the
+newest cohort's homework).
+
 Context changes only the delivery panel and links.  It never changes the
 shared lesson body or the canonical path, and any query/session/authenticated
 variant marks the response private so it can never be shared-cached.
@@ -27,13 +36,16 @@ from django.http import HttpRequest
 
 from core.shared_public_cache import shared_public_value
 from courses.models import Cohort, Course, Enrollment
+from courses.services.cohort_url_policy import cohort_path_only
 
 COHORT_QUERY_KEY = "cohort"
 COHORT_SESSION_KEY_PREFIX = "course-context:"
 MAX_QUERY_VALUE_CHARS = 80
 _IDENTIFIER = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 
-ContextSource = Literal["explicit", "remembered", "sole_enrollment", "chooser", "invalid"]
+ContextSource = Literal[
+    "explicit", "remembered", "sole_enrollment", "newest_enrollment", "chooser", "invalid"
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,7 +59,6 @@ class DeliveryContext:
     explicit: bool
     has_multiple_enrollments: bool
     invalid_identifier: str | None
-    authenticated: bool = False
     authenticated: bool = False
 
     @property
@@ -66,7 +77,7 @@ class DeliveryContext:
 
         if self.invalid_identifier is not None:
             return True
-        if self.source in {"explicit", "remembered", "sole_enrollment"}:
+        if self.source in {"explicit", "remembered", "sole_enrollment", "newest_enrollment"}:
             return True
         return self.authenticated
 
@@ -102,6 +113,23 @@ def remember_cohort(request: HttpRequest, course: Course, cohort: Cohort) -> Non
     if request.session.get(key) == cohort.identifier:
         return
     request.session[key] = cohort.identifier
+
+
+def remember_cohort_identifier(request: HttpRequest, course_slug: str, identifier: str) -> None:
+    """Record a cohort seen in a ``/courses/<family>/<cohort>/...`` path.
+
+    Writes only when the value changes, so browsing one cohort's pages does
+    not rewrite the session on every request.
+    """
+
+    session = getattr(request, "session", None)
+    if session is None:
+        return
+    if not _IDENTIFIER.fullmatch(identifier) or len(identifier) > MAX_QUERY_VALUE_CHARS:
+        return
+    key = f"{COHORT_SESSION_KEY_PREFIX}{course_slug}"
+    if session.get(key) != identifier:
+        session[key] = identifier
 
 
 def resolve_delivery_context(
@@ -184,6 +212,16 @@ def resolve_delivery_context(
             authenticated=authenticated,
         )
 
+    if cohort_path_only(course):
+        return _path_only_context(
+            request,
+            course,
+            enrolled_cohorts=enrolled_cohorts,
+            enrollment_by_cohort=enrollment_by_cohort,
+            has_multiple_enrollments=has_multiple_enrollments,
+            authenticated=authenticated,
+        )
+
     remembered = remembered_cohort_identifier(request, course)
     if remembered is not None:
         cohort = _course_cohort(course, remembered, visible_only=True)
@@ -212,6 +250,52 @@ def resolve_delivery_context(
             authenticated=authenticated,
         )
 
+    return DeliveryContext(
+        course=course,
+        cohort=None,
+        enrollment=None,
+        source="chooser",
+        explicit=False,
+        has_multiple_enrollments=has_multiple_enrollments,
+        invalid_identifier=None,
+        authenticated=authenticated,
+    )
+
+
+def _path_only_context(
+    request: HttpRequest,
+    course: Course,
+    *,
+    enrolled_cohorts: list[Cohort],
+    enrollment_by_cohort: dict[int, Enrollment],
+    has_multiple_enrollments: bool,
+    authenticated: bool,
+) -> DeliveryContext:
+    """Sole enrollment, then the session cohort, then the newest own delivery."""
+
+    def resolved(cohort: Cohort, source: ContextSource) -> DeliveryContext:
+        return DeliveryContext(
+            course=course,
+            cohort=cohort,
+            enrollment=enrollment_by_cohort.get(cohort.pk),
+            source=source,
+            explicit=False,
+            has_multiple_enrollments=has_multiple_enrollments,
+            invalid_identifier=None,
+            authenticated=authenticated,
+        )
+
+    if len(enrolled_cohorts) == 1:
+        return resolved(enrolled_cohorts[0], "sole_enrollment")
+    remembered = remembered_cohort_identifier(request, course)
+    if remembered is not None:
+        cohort = _course_cohort(course, remembered, visible_only=True)
+        if cohort is not None:
+            return resolved(cohort, "remembered")
+    visible_enrolled = [cohort for cohort in enrolled_cohorts if cohort.visible]
+    if visible_enrolled:
+        newest = max(visible_enrolled, key=lambda cohort: (cohort.year, cohort.identifier))
+        return resolved(newest, "newest_enrollment")
     return DeliveryContext(
         course=course,
         cohort=None,
@@ -265,10 +349,15 @@ def delivery_choices(course: Course, request: HttpRequest) -> list[Cohort]:
     return choices
 
 
-def context_query(cohort: Cohort | None) -> str:
-    """The query string that preserves an explicit context in links."""
+def context_query(cohort: Cohort | None, course: Course | None = None) -> str:
+    """The query string that preserves an explicit context in links.
 
-    if cohort is None:
+    Empty for a path-only family: its cohort lives only in the URL path.  A
+    caller that already holds the family passes it as ``course`` so the
+    cohort's family is never loaded just to answer this.
+    """
+
+    if cohort is None or cohort_path_only(course if course is not None else cohort):
         return ""
     return f"?{COHORT_QUERY_KEY}={cohort.identifier}"
 
@@ -280,6 +369,7 @@ __all__ = (
     "context_query",
     "delivery_choices",
     "remember_cohort",
+    "remember_cohort_identifier",
     "remembered_cohort_identifier",
     "resolve_delivery_context",
 )

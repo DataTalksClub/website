@@ -48,6 +48,24 @@ the fold is always open and its summary is not drawn.
           <a href="{% url 'course_family' course_family.slug %}">{{ course_family.title }}</a>
         </h2>
         <p class="mono-note">{{ outline.modules|length }} module{{ outline.modules|length|pluralize }} · {{ outline.lesson_total }} lesson{{ outline.lesson_total|pluralize }}</p>
+        {% if viewing_as_choices|length > 1 %}
+          {% comment %}
+            A learner enrolled in several deliveries of a path-only family
+            (courses.services.cohort_url_policy) switches between them here:
+            the choice is a session POST, so the clean URL never changes.
+          {% endcomment %}
+          <form class="course-rail-viewing-as mono-note" method="post" action="{% url 'course_viewing_as' course_family.slug %}" data-testid="rail-viewing-as">
+            {% csrf_token %}
+            <input type="hidden" name="next" value="{{ request.path }}">
+            <label for="rail-viewing-as-cohort">Viewing as</label>
+            <select id="rail-viewing-as-cohort" name="cohort">
+              {% for choice in viewing_as_choices %}
+                <option value="{{ choice.identifier }}"{% if choice.pk == delivery_cohort.pk %} selected{% endif %}>{{ choice.identifier }}</option>
+              {% endfor %}
+            </select>
+            · <button class="rail-more" type="submit">switch</button>
+          </form>
+        {% endif %}
       </div>
       <ol class="course-rail-modules">
         {% for item in outline.modules %}

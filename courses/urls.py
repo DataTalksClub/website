@@ -177,6 +177,11 @@ urlpatterns = [
         name="cohort_projects_eval_delete",
     ),
     path(
+        "<slug:course_slug>/viewing-as",
+        shared_course.viewing_as_view,
+        name="course_viewing_as",
+    ),
+    path(
         "<slug:course_slug>/<slug:module_slug>",
         shared_course.shared_module_view,
         name="shared_module",

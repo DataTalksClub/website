@@ -725,7 +725,18 @@
 {% endblock %}
 
 {% block page_content %}
-  {% if shared_homework_module %}
+  {% if shared_homework_module and legacy_workspace %}
+    {% comment %}
+      A closed cohort of a path-only family (courses.services.cohort_url_policy)
+      is a legacy workspace: its own classic form, no current-edition rail,
+      and one way to the current edition's lessons at the clean module path.
+    {% endcomment %}
+    {{ block.super }}
+    {% url 'shared_module' course_family.slug shared_homework_module.slug as current_edition_module_url %}
+    <nav class="submission-navigation" aria-label="Current edition">
+      {% include "core/_button.html" with href=current_edition_module_url label="Lessons: current edition" variant="secondary" compact=True aria_label="Lessons of the current edition: "|add:shared_homework_module.title %}
+    </nav>
+  {% elif shared_homework_module %}
     {% comment %}
       A shared-curriculum homework is reached from the module/lesson rail
       (`courses/_shared_module_rail.html`) and should keep it, so the trip

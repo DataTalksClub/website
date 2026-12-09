@@ -33,6 +33,7 @@ from courses.course_page_content import (
     split_current_edition,
     submission_progress,
 )
+from courses.services.cohort_url_policy import cohort_path_only
 from courses.models.cohort import (
     Cohort,
     Course,
@@ -1490,6 +1491,7 @@ def _family_public_context(family: Course, today, page_path: str) -> dict:
             schedule_items=schedule_items,
             syllabus_rows=syllabus_rows,
             tools=family_tools,
+            link_program=cohort_path_only(family),
         ),
         "family_instructors": _family_instructors(family),
         "family_next_cohort": hero_next_cohort,

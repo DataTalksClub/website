@@ -55,9 +55,10 @@ class StepsNode(template.Node):
 
 
 class StepNode(template.Node):
-    def __init__(self, nodelist: template.NodeList, title):
+    def __init__(self, nodelist: template.NodeList, title, url=None):
         self.nodelist = nodelist
         self.title = title
+        self.url = url
 
     def render(self, context) -> str:
         collected = context.get(_COLLECTOR)
@@ -65,18 +66,24 @@ class StepNode(template.Node):
             raise template.TemplateSyntaxError("{% step %} must sit inside {% steps %}.")
         body = self.nodelist.render(context).strip()
         title = self.title.resolve(context) if self.title else ""
+        url = self.url.resolve(context) if self.url else ""
         # The body is the rendered (already autoescaped) template output.
-        collected.append({"title": title, "body": mark_safe(body)})  # noqa: S308
+        collected.append({"title": title, "url": url or "", "body": mark_safe(body)})  # noqa: S308
         return ""
 
 
 def _keyword(parser, bits: list[str], tag: str, name: str):
-    found = None
+    return _keywords(parser, bits, tag, (name,))[name]
+
+
+def _keywords(parser, bits: list[str], tag: str, names: tuple[str, ...]):
+    found: dict[str, object] = dict.fromkeys(names)
     for bit in bits[1:]:
         key, sep, value = bit.partition("=")
-        if not sep or key != name:
-            raise template.TemplateSyntaxError(f"{{% {tag} %}} only takes {name}=...")
-        found = parser.compile_filter(value)
+        if not sep or key not in names:
+            allowed = ", ".join(f"{name}=..." for name in names)
+            raise template.TemplateSyntaxError(f"{{% {tag} %}} only takes {allowed}")
+        found[key] = parser.compile_filter(value)
     return found
 
 
@@ -92,7 +99,7 @@ def do_steps(parser, token):
 @register.tag(name="step")
 def do_step(parser, token):
     bits = token.split_contents()
-    title = _keyword(parser, bits, "step", "title")
+    keywords = _keywords(parser, bits, "step", ("title", "url"))
     nodelist = parser.parse(("endstep",))
     parser.delete_first_token()
-    return StepNode(nodelist, title)
+    return StepNode(nodelist, keywords["title"], keywords["url"])

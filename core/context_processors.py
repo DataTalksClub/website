@@ -11,6 +11,7 @@ from core.sensitive_query import has_sensitive_query_key
 from core.site_settings import public_announcement
 from core.source_policy import UMAMI_HOSTS, UMAMI_ORIGIN, UMAMI_WEBSITE_ID, umami_public_path
 from courses.models import Cohort, Course, RegistrationCampaign
+from courses.services.cohort_url_policy import cohort_path_only
 from courses.services.registration_campaigns import campaign_family
 
 logger = logging.getLogger(__name__)
@@ -125,7 +126,13 @@ def site_context(request: HttpRequest) -> dict[str, Any]:
                         .first()
                     )
         if cohort is not None:
-            canonical_url = f"https://datatalks.club{cohort.canonical_url_path}"
+            if resolver_match.url_name not in {"cohort", "course"} and cohort_path_only(cohort):
+                # A path-only family's cohort homework, project and leaderboard
+                # pages are their own documents: self-canonical, never a
+                # cross-page canonical onto the cohort root.
+                canonical_url = f"https://datatalks.club{request.path}"
+            else:
+                canonical_url = f"https://datatalks.club{cohort.canonical_url_path}"
     if (
         canonical_url is None
         and resolver_match is not None

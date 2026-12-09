@@ -658,6 +658,7 @@ class CourseSectionRow:
 
     label: Any
     value: Any
+    url: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -698,6 +699,7 @@ def family_course_sections(
     schedule_items: list[tuple] | None = None,
     syllabus_rows: tuple[FamilySyllabusRow, ...] = (),
     tools: tuple[str, ...] = (),
+    link_program: bool = False,
 ) -> CourseSections:
     """The family page's intro, dates and program, in the campaign section shape.
 
@@ -769,8 +771,11 @@ def family_course_sections(
         program = []
         for row in module_rows:
             # A public overview: no links into a cohort's LMS pages, and no
-            # project brief -- projects have their own block (t4339u).
-            program.append(CourseSectionRow(row.title, row.summary))
+            # project brief -- projects have their own block (t4339u).  A
+            # path-only family links each module to its cohort-free page.
+            program.append(
+                CourseSectionRow(row.title, row.summary, row.url if link_program else "")
+            )
         sections.append(
             CourseSection(
                 heading="Program",

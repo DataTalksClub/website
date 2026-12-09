@@ -15,6 +15,7 @@ from courses.models.homework import (
     Submission,
 )
 from courses.registration_wall import registration_wall_blocks_user, require_registration_approval
+from courses.services.cohort_url_policy import legacy_workspace
 from courses.views.homework_context import (
     AuthenticatedHomeworkContext,
     authenticated_homework_context,
@@ -35,6 +36,7 @@ from courses.views.homework_steps import (
 from courses.views.homework_submission import (
     HomeworkPostData,
 )
+from courses.views.url_utils import cohort_url
 
 
 @dataclass(frozen=True)
@@ -153,6 +155,13 @@ def homework_view(
         questions=questions,
     )
     is_step_post = request.method == "POST" and "assignment_key" in request.POST
+    if legacy_workspace(course) and not is_step_post:
+        # A closed cohort of a path-only family is a legacy workspace: the
+        # classic one-page form only, never the stepper (a bookmarked step
+        # URL lands on the homework page itself).
+        if homework_step is not None and request.method == "GET":
+            return redirect(cohort_url(course, "cohort_homework", homework_slug=homework.slug))
+        return authenticated_homework_response(request_data)
     # `?homework_view=classic` keeps the one-page form reachable for the
     # paths that still post it.
     submission = None
