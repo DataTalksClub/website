@@ -5,7 +5,8 @@
   at every width (_docs/design/specs/downloads-catalog.md).  The page's one
   primary action is "Send confirmation email", the form's submit: the file
   comes from the emailed link. The page uses site-managed metadata with
-  defaults from the synced worksheet, plus an optional preview image.
+  defaults from the synced worksheet. "What's inside" is the worksheet's own
+  counts and its first blocks as markup, or the optional preview image.
 
   The form is the shared signup include (forms/_signup_form.html) with the
   course registration contact fields. The cohort offer is selected by
@@ -49,37 +50,56 @@
 
 {% block page_content %}
   <div class="resource-column resource-body">
-    {% if resource.inside or resource.preview_image or resource.sample %}
-      <section class="resource-inside" aria-labelledby="inside-heading">
-        <h2 id="inside-heading">What's inside</h2>
-        {% if resource.inside %}
-          <div class="prose">
-            <ul>
-              {% for line in resource.inside %}
-                <li>{{ line }}</li>
-              {% endfor %}
-            </ul>
-          </div>
-        {% endif %}
-        {% if resource.preview_image %}
-          <figure class="resource-sample">
-            <img src="{{ resource.preview_image }}" alt="{{ resource.preview_alt }}" loading="lazy" decoding="async">
-          </figure>
-        {% elif resource.sample %}
-          <figure class="resource-sample">
-            <img
-              src="{{ resource.sample.url }}"
-              width="{{ resource.sample.width }}"
-              height="{{ resource.sample.height }}"
-              alt="{{ resource.preview_alt }}"
-              loading="lazy"
-              decoding="async"
-            >
-            <figcaption class="mono-note">A detail from the PDF</figcaption>
-          </figure>
-        {% endif %}
-      </section>
-    {% endif %}
+    <section class="resource-inside" aria-labelledby="inside-heading">
+      <h2 id="inside-heading">{% if resource.has_custom_target %}Inside{% else %}Inside the PDF{% endif %}</h2>
+      <dl class="resource-stats">
+        <div>
+          <dd>{{ resource.modules|length }}</dd>
+          <dt>concept{{ resource.modules|length|pluralize }}</dt>
+        </div>
+        <div>
+          <dd>{{ resource.check_count }}</dd>
+          <dt>checklist item{{ resource.check_count|pluralize }}</dt>
+        </div>
+        <div>
+          <dd>{{ resource.modules|length }}</dd>
+          <dt>mini task{{ resource.modules|length|pluralize }}</dt>
+        </div>
+      </dl>
+      {% if resource.preview_image %}
+        <figure class="resource-figure">
+          <img src="{{ resource.preview_image }}" alt="{{ resource.preview_alt }}" loading="lazy" decoding="async">
+        </figure>
+      {% else %}
+        {% comment %}
+          The worksheet's first blocks, whole, drawn from the synced record
+          the PDF itself is drawn from: real text, never a picture of it.
+        {% endcomment %}
+        <p class="resource-preview-note">
+          {% if resource.preview_blocks|length == 1 %}Block 1{% else %}Blocks 1 to {{ resource.preview_blocks|length }}{% endif %}
+          of {{ resource.modules|length }}, with the same text the PDF prints.
+        </p>
+        <ol class="resource-blocks">
+          {% for block in resource.preview_blocks %}
+            <li>
+              <article class="card resource-block">
+                <div class="resource-block-head">
+                  <span class="resource-block-number" aria-hidden="true">{{ block.number|stringformat:"02d" }}</span>
+                  <h3>{{ block.title }}</h3>
+                </div>
+                <p class="resource-block-focus">{{ block.focus }}</p>
+                <ul class="resource-checks">
+                  {% for check in block.checks %}
+                    <li>{{ check }}</li>
+                  {% endfor %}
+                  <li class="resource-task"><span><strong>Mini task.</strong> {{ block.task }}</span></li>
+                </ul>
+              </article>
+            </li>
+          {% endfor %}
+        </ol>
+      {% endif %}
+    </section>
 
     <section class="resource-get" aria-labelledby="get-heading">
       <h2 id="get-heading">{% if resource.has_custom_target %}Get the resource{% else %}Get the PDF{% endif %}</h2>

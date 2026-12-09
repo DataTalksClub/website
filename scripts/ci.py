@@ -500,7 +500,6 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "accounts/tests/test_downloads_catalog.py",
     "accounts/tests/test_announcement_relations.py",
     "accounts/views/downloads.py",
-    "scripts/build_resource_samples.py",
     "accounts/tests/test_cmp_learner_profile_import.py",
     "accounts/tests/test_signup_newsletter_consent.py",
     "accounts/views/newsletter.py",
