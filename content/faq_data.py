@@ -34,7 +34,7 @@ FAQ_SOURCE_STABLE_ID = "dtc-faq"
 FAQ_ENGINE_SOURCE_SLUG = "dtc-faq"
 FAQ_CONTENT_KIND = "faq"
 FAQ_SOURCE_REPOSITORY = "DataTalksClub/faq"
-FAQ_SOURCE_REVISION = "c8da1deea9e24945922702994de101dd90a5380a"
+FAQ_SOURCE_REVISION = "08b3d70206ca2858fdbba9102eb6fed17ce3393e"
 FAQ_COURSE_ORDER = (
     "data-engineering-zoomcamp",
     "stock-markets-analytics-zoomcamp",

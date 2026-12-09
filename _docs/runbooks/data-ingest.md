@@ -383,7 +383,7 @@ by this application** from that projection — `content/public_urls.py:213-228` 
 hub, detail, search corpus, graph, special pages, feed, sitemap, robots and assets.
 Owner ruling: **the wiki source stays in podwiki.** The serving stays ours.
 
-**4 — `DataTalksClub/faq`** @ `c8da1dee…`. `scripts/prod/import_faq.py`, which used to
+**4 — `DataTalksClub/faq`** @ `08b3d702…`. `scripts/prod/import_faq.py`, which used to
 import a reviewed `faq_projection.json` snapshot into `ContentDocument`, is gone:
 `content/faq_data.py` reads `content.models.SyncedDocument` rows now, written by the
 live `community_base.content_sync` engine's `dtc-faq` parser (`manage.py sync_content`
