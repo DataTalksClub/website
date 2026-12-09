@@ -1,9 +1,15 @@
 """Website approval and accountability; no provider secrets or raw events."""
 
 import uuid
+from datetime import timedelta
 
 from django.conf import settings
 from django.db import models
+from django.utils import timezone
+
+#: How long one site-owned DTC invite stays redeemable, in the email and on the
+#: request page alike. Unrelated to the upstream Slack destination's lifecycle.
+DTC_INVITE_LIFETIME = timedelta(hours=24)
 
 
 class Membership(models.Model):
@@ -66,6 +72,27 @@ class Application(models.Model):
     def __str__(self):
         return f"slack-application:{self.pk}"
 
+    @property
+    def invite_expires_at(self):
+        if not self.redirect_digest or self.redirect_issued_at is None:
+            return None
+        return self.redirect_issued_at + DTC_INVITE_LIFETIME
+
+    def invite_status(self, now=None):
+        """``used``, ``active`` or ``expired`` for the current DTC invite.
+
+        ``expired`` also covers an approval with no invite yet (or one cleared
+        by a join, ban or rejection); only an approved, unconsumed application
+        can act on it.
+        """
+
+        if self.redirect_consumed_at:
+            return "used"
+        expires_at = self.invite_expires_at
+        if expires_at is not None and expires_at > (now or timezone.now()):
+            return "active"
+        return "expired"
+
 
 class JoinObservation(models.Model):
     slack_user_id = models.CharField(max_length=32, unique=True)
@@ -104,6 +131,39 @@ class Decision(models.Model):
 
     def __str__(self):
         return f"slack-decision:{self.pk}"
+
+
+class InviteDestination(models.Model):
+    """The upstream shared Slack invite, encrypted at rest and never rendered back.
+
+    This is the *upstream* destination with its own Slack-side lifecycle. It is
+    distinct from the site's 24-hour, account-bound DTC invite on ``Application``.
+    One row at most (``key="slack-invite"``); its absence means the deployment
+    environment value applies.
+    """
+
+    key = models.CharField(max_length=32, primary_key=True, default="slack-invite")
+    ciphertext = models.TextField()
+    rotated_at = models.DateTimeField()
+    rotated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+
+    class Meta:
+        permissions = [
+            (
+                "manage_invite_destination",
+                "Set or rotate the protected upstream Slack invite destination",
+            ),
+        ]
+
+    def __str__(self):
+        # Never the value: only its identity.
+        return f"slack-invite-destination:{self.key}"
 
 
 class ActionBucket(models.Model):

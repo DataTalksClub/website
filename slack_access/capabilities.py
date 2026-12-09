@@ -28,6 +28,7 @@ def _capability(
     request_schema=None,
     fields=(),
     ban=False,
+    permission=None,
 ):
     method = "POST" if command else "GET"
     filters = (
@@ -42,7 +43,8 @@ def _capability(
         description=description,
         service_kind=ServiceKind.COMMAND if command else ServiceKind.QUERY,
         service=service,
-        django_permission=f"slack_access.{'ban_members' if ban else 'review_applications'}",
+        django_permission=permission
+        or f"slack_access.{'ban_members' if ban else 'review_applications'}",
         studio=AdapterMetadata(
             route=studio, method=method, operation_id=f"{key}.html", writable_fields=fields
         ),
@@ -75,6 +77,7 @@ def _capability(
             "redirect_digest",
             "vouch_key",
             "scope_token",
+            "invite_url",
         ),
         test_factory=_factory,
         function_policy=staff_or_active_principal,
@@ -130,4 +133,33 @@ JOIN_REPORT = _capability(
     "joins",
     "SlackJoinReport",
 )
-SLACK_CAPABILITIES = (APPLICATION_LIST, APPLICATION_REVIEW, BAN_PREVIEW, MEMBER_BAN, JOIN_REPORT)
+DESTINATION_STATUS = _capability(
+    "slack.destination.status",
+    "See whether the protected upstream Slack invite is configured, never its value",
+    services.destination_status,
+    "studio:slack-destination",
+    "destination",
+    "SlackDestinationStatus",
+    permission="slack_access.manage_invite_destination",
+)
+DESTINATION_ROTATE = _capability(
+    "slack.destination.rotate",
+    "Set or rotate the protected upstream Slack invite (write-only, encrypted)",
+    services.rotate_destination,
+    "studio:slack-destination-rotate",
+    "destination",
+    "SlackDestinationRotateResult",
+    command=True,
+    request_schema="SlackDestinationRequest",
+    fields=("invite_url",),
+    permission="slack_access.manage_invite_destination",
+)
+SLACK_CAPABILITIES = (
+    APPLICATION_LIST,
+    APPLICATION_REVIEW,
+    BAN_PREVIEW,
+    MEMBER_BAN,
+    JOIN_REPORT,
+    DESTINATION_STATUS,
+    DESTINATION_ROTATE,
+)

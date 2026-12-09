@@ -820,7 +820,7 @@
               {% elif primary_action.kind == "register" %}
                 <div class="panel panel-mint panel-outlined course-register-panel">
                   <h3>Register for {{ course.title }}</h3>
-                  <p>Free, no card. Registration takes a minute and opens the cohort Slack channel.</p>
+                  <p>Free, no card. Registration takes a minute. After registering, you can request to join the DataTalks.Club Slack.</p>
                   {% include "core/_button.html" with href=primary_action.href label=primary_action.label variant="primary" compact=True %}
                 </div>
               {% elif primary_action.kind == "join" %}

@@ -6,6 +6,7 @@ from community_base.kernel.services import ServiceContext
 from django.core.exceptions import PermissionDenied
 from django.http import HttpResponse
 from django.shortcuts import redirect, render
+from django.utils.dateparse import parse_datetime
 from django.views.decorators.http import require_http_methods
 
 from core.capabilities import ServiceKind
@@ -28,6 +29,8 @@ def _invoke(request, key, payload):
             allowed |= {"application_id", "action", "expected_state"}
         elif key == "slack.members.ban":
             allowed |= {"member_id", "confirmed", "expected_count", "scope_token"}
+        elif key == "slack.destination.rotate":
+            allowed |= {"invite_url"}
         if set(request.POST) - allowed:
             raise SlackManagementError(400, "invalid_request", "Unsupported form field.")
     context = ServiceContext.from_current(
@@ -189,3 +192,55 @@ def report(request):
             "next_after": result["next_after"],
         },
     )
+
+
+def _render_destination(request, *, error="", saved=False, status=200):
+    # A read after a POST must not reuse the command's form fields or key.
+    context = ServiceContext.from_current(actor_ref=f"user:{request.user.pk}")
+    result = CAPABILITY_REGISTRY.require("slack.destination.status").service({}, context=context)
+    if result["rotated_at"]:
+        result = {**result, "rotated_at": parse_datetime(result["rotated_at"])}
+    return render(
+        request,
+        "slack_access/destination.html",
+        {
+            "destination": result,
+            "error": error,
+            "saved": saved,
+            "idempotency_key": uuid.uuid4(),
+        },
+        status=status,
+    )
+
+
+@private
+@capability_required("slack.destination.status")
+@require_http_methods(["GET", "HEAD"])
+def destination(request):
+    if request.GET:
+        return HttpResponse("Invalid management request.", status=400)
+    try:
+        return _render_destination(request, saved=False)
+    except (SlackManagementError, PermissionDenied) as error:
+        return _error(error, request)
+
+
+@private
+@capability_required("slack.destination.rotate")
+@business_rate
+@require_http_methods(["POST"])
+def destination_rotate(request):
+    try:
+        _invoke(
+            request,
+            "slack.destination.rotate",
+            {"invite_url": request.POST.get("invite_url", "")},
+        )
+    except SlackManagementError as error:
+        if error.code != "invalid_destination":
+            return _error(error, request)
+        _error(error, request)  # Audit the refused command, then show the form again.
+        return _render_destination(request, error=error.message, status=400)
+    except (IdempotencyConflict, IdempotencyInProgress, ValueError, PermissionDenied) as error:
+        return _error(error, request)
+    return _render_destination(request, saved=True)

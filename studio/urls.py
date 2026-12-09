@@ -26,6 +26,12 @@ urlpatterns = [
         "slack/members/ban/confirm/", slack_views.moderation_action, name="slack-moderation-action"
     ),
     path("slack/joins/", slack_views.report, name="slack-report"),
+    path("slack/destination/", slack_views.destination, name="slack-destination"),
+    path(
+        "slack/destination/rotate/",
+        slack_views.destination_rotate,
+        name="slack-destination-rotate",
+    ),
     path("surveys/", survey_views.survey_list, name="survey-list"),
     path("surveys/<slug:slug>/", survey_views.survey_detail, name="survey-detail"),
     path("surveys/<slug:slug>/preview/", survey_views.survey_preview, name="survey-preview"),

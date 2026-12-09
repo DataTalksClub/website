@@ -6,6 +6,7 @@ from datetime import timedelta
 from typing import Any
 
 from allauth.account.models import EmailAddress
+from community_base.mail.models import EmailDelivery
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.test import TestCase
@@ -20,7 +21,13 @@ from management_auth.models import APICredential, APIPrincipal
 from management_auth.tokens import encode_secret, generate_token
 from management_registry import CAPABILITY_REGISTRY
 from slack_access import management_services
-from slack_access.models import Application, Decision, JoinObservation, Membership
+from slack_access.models import (
+    Application,
+    Decision,
+    InviteDestination,
+    JoinObservation,
+    Membership,
+)
 
 
 class ManagementParityTests(TestCase):
@@ -47,7 +54,7 @@ class ManagementParityTests(TestCase):
         self.permissions = list(
             Permission.objects.filter(
                 content_type__app_label="slack_access",
-                codename__in=["review_applications", "ban_members"],
+                codename__in=["review_applications", "ban_members", "manage_invite_destination"],
             )
         )
         self.staff.user_permissions.add(*self.permissions)
@@ -73,6 +80,8 @@ class ManagementParityTests(TestCase):
                 "slack.members.preview",
                 "slack.members.ban",
                 "slack.joins.report",
+                "slack.destination.status",
+                "slack.destination.rotate",
             ],
             expires_at=timezone.now() + timedelta(hours=1),
         )
@@ -118,6 +127,8 @@ class ManagementParityTests(TestCase):
             "slack.members.preview": management_services.ban_preview,
             "slack.members.ban": management_services.ban_member,
             "slack.joins.report": management_services.join_report,
+            "slack.destination.status": management_services.destination_status,
+            "slack.destination.rotate": management_services.rotate_destination,
         }
         document = generate_document()
         for key, service in services.items():
@@ -167,6 +178,13 @@ class ManagementParityTests(TestCase):
         self.assertTrue(replay.json()["replayed"])
         self.assertEqual(
             Decision.objects.filter(application=application, action="approve_staff").count(), 1
+        )
+        # One approval, one invite email, however often the command is replayed.
+        self.assertEqual(
+            EmailDelivery.objects.filter(
+                template_key="slack-access", recipient_user=application.user
+            ).count(),
+            1,
         )
         stale = self.api(
             "post",
@@ -415,3 +433,42 @@ class ManagementParityTests(TestCase):
         report = self.api("get", "/api/v1/admin/slack/joins").json()["joins"][0]
         self.assertEqual(report["application_id"], str(application.public_id))
         self.assertEqual(report["sponsor_id"], str(self.sponsor.public_id))
+
+    def test_destination_is_write_only_through_both_adapters(self):
+        canary = "https://join.slack.com/t/synthetic-api/shared_invite/api-canary"
+        status = self.api("get", "/api/v1/admin/slack/destination")
+        self.assertEqual(status.status_code, 200, status.content)
+        self.assertIn(status.json()["source"], {"environment", "missing"})
+        rotated = self.api(
+            "post", "/api/v1/admin/slack/destination", {"invite_url": canary}, key="rotate-1"
+        )
+        self.assertEqual(rotated.status_code, 200, rotated.content)
+        self.assertEqual(rotated.json()["source"], "studio")
+        self.assertIsNone(rotated.json()["rotated_by_id"])
+        refused = self.api(
+            "post",
+            "/api/v1/admin/slack/destination",
+            {"invite_url": "https://evil.invalid/t/x"},
+            key="rotate-2",
+        )
+        self.assertEqual(refused.status_code, 400)
+        html = self.studio.post(
+            reverse("studio:slack-destination-rotate"),
+            {"invite_url": canary, "idempotency_key": "html-rotate"},
+        )
+        self.assertEqual(html.status_code, 200)
+        self.assertEqual(InviteDestination.objects.get().rotated_by, self.staff)
+        evidence = "".join(
+            response.content.decode() for response in (status, rotated, refused, html)
+        )
+        evidence += str(list(AuditEvent.objects.values("metadata", "changes")))
+        evidence += str(list(IdempotencyRecord.objects.values("request_hash", "result")))
+        evidence += InviteDestination.objects.get().ciphertext
+        self.assertNotIn("api-canary", evidence)
+        self.assertNotIn("synthetic-api", evidence)
+        self.assertEqual(
+            AuditEvent.objects.filter(
+                action="slack.destination.rotate", outcome=AuditEvent.Outcome.SUCCEEDED
+            ).count(),
+            2,
+        )

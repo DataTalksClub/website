@@ -58,7 +58,7 @@ stays a plain link.
 | `account-password-changed` | Notice after a password is set, changed or reset (allauth `password_set` / `password_changed` / `password_reset`) | `password_action` (`set`, `changed` or `reset`), `reset_url` |
 | `enrollment-confirmation` | Enrollment confirmed in a cohort | `course_title`, `course_url`, `cohort_name` |
 | `certificate-ready` | Completion certificate is available | `course_title`, `certificate_url` |
-| `slack-access` | Invitation to the course Slack community | `course_title`, `slack_url` |
+| `slack-access` | The DataTalks.Club Slack invitation, sent once when staff approve a Slack request (`slack_access.services.review`). The button is the account-bound, single-use DTC invite (opaque token only; valid 24 hours, the same invite as on the request page), never the upstream Slack URL | `invite_url`, `expires_at` (UTC text), `request_url` |
 | `homework-submission-confirmation` | Homework submission saved | `homework_title`, `intro_text`, `update_text`, `update_link_text`, `update_url`, `submitted_fields_text`, `submitted_answers_text` |
 | `project-submission-confirmation` | Project submission saved | `project_title`, `intro_text`, `update_text`, `update_link_text`, `update_url`, `submitted_fields_text` |
 | `homework-score-notification` | Homework score published | `course_title`, `homework_title`, `total_score`, `questions_score`, `learning_in_public_score`, `faq_score`, `scores_url`, `leaderboard_url`, `course_url` |

@@ -9,7 +9,7 @@ decisions themselves are unchanged.
 
 Intake 7e1c92f6: the counter's retention delete moved to the worker's hourly
 ``slack_access.rate-limit-purge`` schedule, and the application page's two
-button posts (``issue``, ``recheck_course``) branch before the page reads the
+button posts (``redeem``, ``reissue``) branch before the page reads the
 Application or builds the questionnaire form.
 """
 
@@ -71,10 +71,11 @@ class SlackPostRoundTripTests(TestCase):
             response = self.client.post(url, {"who": "a", "work": "b", "what": "c"})
         self.assertEqual(response.status_code, 302)
         # Session, user, rate counter, the transaction, lock, standing,
-        # application read + insert, decision, enrollment check.  Was 29, then
-        # 13 with the in-request retention DELETE, then 12 with the view's own
-        # Application read before the service's locked one (intake 7e1c92f6).
-        self.assertLessEqual(len(ctx), 11, msg=f"Expected <= 11 queries, got {len(ctx)}")
+        # application read + insert, decision.  Was 29, then 13 with the
+        # in-request retention DELETE, then 12 with the view's own Application
+        # read before the service's locked one (intake 7e1c92f6), then 11 with
+        # course eligibility still checked here (removed by #670).
+        self.assertLessEqual(len(ctx), 10, msg=f"Expected <= 10 queries, got {len(ctx)}")
         self.assertEqual(len(self._application_reads(ctx)), 1)
         self.assertFalse(any(q["sql"].startswith("DELETE") for q in ctx.captured_queries))
         application = Application.objects.get(user=self.applicant)
@@ -120,7 +121,7 @@ class SlackPostRoundTripTests(TestCase):
         banned = self.person("banned")
         Application.objects.create(user=banned, who="a", work="b", what="c", state="banned")
         with self.assertRaisesMessage(Exception, "Slack access has been revoked."):
-            services.issue_link(banned)
+            services.reissue(banned)
         # Email matching stays case-insensitive.
         get_user_model().objects.filter(pk=self.applicant.pk).update(
             email=self.applicant.email.upper()
@@ -201,49 +202,47 @@ class SlackPostRoundTripTests(TestCase):
             if q["sql"].startswith(f"SELECT {table}.")
         ]
 
-    def test_issue_branch_reads_the_application_once_and_builds_no_form(self):
-        self._approved()
+    def test_redeem_branch_reads_the_application_once_and_builds_no_form(self):
+        application = self._approved()
+        services._mint(application)
         self.client.force_login(self.applicant)
         url = reverse("slack-access:application")
         with (
             patch("slack_access.views.ApplicationForm") as form,
             CaptureQueriesContext(connection) as ctx,
         ):
-            response = self.client.post(url, {"action": "issue"})
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Continue to your single-use invitation")
+            response = self.client.post(url, {"action": "redeem"})
+        self.assertEqual(response.status_code, 302)
         form.assert_not_called()
         # Only the locked read inside the service.
         reads = self._application_reads(ctx)
         self.assertEqual(len(reads), 1, reads)
-        self.assertTrue(Application.objects.get(user=self.applicant).redirect_digest)
+        self.assertTrue(Application.objects.get(user=self.applicant).redirect_consumed_at)
 
-    def test_issue_branch_error_still_renders_the_application(self):
+    def test_redeem_branch_error_still_renders_the_application(self):
         self._approved()
         self.client.force_login(self.applicant)
         url = reverse("slack-access:application")
-        with (
-            override_settings(SLACK_INVITE_URL="http://example.invalid/"),
-            patch("slack_access.views.ApplicationForm") as form,
-        ):
-            response = self.client.post(url, {"action": "issue"})
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Your invitation is unavailable")
-        self.assertContains(response, "Status: Approved")
+        with patch("slack_access.views.ApplicationForm") as form:
+            response = self.client.post(url, {"action": "redeem"})
+        self.assertEqual(response.status_code, 403)
+        self.assertContains(response, "Your invitation could not be used", status_code=403)
+        self.assertContains(response, "Status: Approved", status_code=403)
         form.assert_not_called()
 
-    def test_recheck_branch_reads_the_application_once_and_builds_no_form(self):
-        services.apply(self.applicant, who="a", work="b", what="c")
+    def test_reissue_branch_reads_the_application_once_and_builds_no_form(self):
+        self._approved()
         self.client.force_login(self.applicant)
         url = reverse("slack-access:application")
         with (
             patch("slack_access.views.ApplicationForm") as form,
             CaptureQueriesContext(connection) as ctx,
         ):
-            response = self.client.post(url, {"action": "recheck_course"})
+            response = self.client.post(url, {"action": "reissue"})
         self.assertEqual(response.status_code, 302)
         form.assert_not_called()
         self.assertEqual(len(self._application_reads(ctx)), 1)
+        self.assertTrue(Application.objects.get(user=self.applicant).redirect_digest)
 
     def test_apply_branch_and_get_still_show_the_questionnaire(self):
         self.client.force_login(self.applicant)
@@ -257,7 +256,7 @@ class SlackPostRoundTripTests(TestCase):
         applied = self.client.post(url, {"who": "a", "work": "b", "what": "c"})
         self.assertEqual(applied.status_code, 302)
         pending = self.client.get(url)
-        self.assertContains(pending, "Check my course participation")
+        self.assertContains(pending, "Ask someone you know to vouch")
         self.assertNotContains(pending, "Request access")
 
     def test_questionnaire_post_with_an_application_keeps_it(self):
@@ -271,7 +270,7 @@ class SlackPostRoundTripTests(TestCase):
         self.assertEqual((application.who, application.work, application.what), ("a", "b", "c"))
         invalid = self.client.post(url, {"who": "", "work": "", "what": ""})
         self.assertEqual(invalid.status_code, 200)
-        self.assertContains(invalid, "Check my course participation")
+        self.assertContains(invalid, "Ask someone you know to vouch")
         self.assertNotContains(invalid, "Request access")
 
     def test_refused_applicant_posting_the_questionnaire_sees_the_status_page(self):
@@ -298,8 +297,8 @@ class SlackPostRoundTripTests(TestCase):
         self.client.force_login(self.applicant)
         url = reverse("slack-access:application")
         with patch("slack_access.rate_limits.LIMIT", 1):
-            self.client.post(url, {"action": "recheck_course"})
-            denied = self.client.post(url, {"action": "issue"})
+            self.client.post(url, {"action": "reissue"})
+            denied = self.client.post(url, {"action": "redeem"})
         self.assertEqual(denied.status_code, 429)
         self.assertTrue(denied.has_header("Retry-After"))
 

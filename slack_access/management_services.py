@@ -32,7 +32,7 @@ class SlackManagementError(ValueError):
         super().__init__(self.message)
 
 
-def _actor(context: ServiceContext, *, ban=False):
+def _actor(context: ServiceContext, *, ban=False, permission=None):
     reference = context.actor_ref or ""
     kind, _, identifier = reference.partition(":")
     actor: Any
@@ -45,7 +45,7 @@ def _actor(context: ServiceContext, *, ban=False):
             raise PermissionDenied
     except (ValueError, get_user_model().DoesNotExist, APIPrincipal.DoesNotExist):
         raise PermissionDenied("Slack management permission is required.") from None
-    services.reviewer(actor, ban=ban)
+    services.reviewer(actor, ban=ban, permission=permission)
     return actor
 
 
@@ -318,3 +318,44 @@ def join_report(payload, *, context: ServiceContext):
             ),
         },
     }
+
+
+def _destination_result(status):
+    return {
+        "source": status["source"],
+        "rotated_at": status["rotated_at"].isoformat() if status["rotated_at"] else None,
+        "rotated_by_id": status["rotated_by_id"],
+    }
+
+
+def destination_status(payload, *, context: ServiceContext):
+    """Whether the upstream invite is configured; never the value itself."""
+
+    actor = _actor(context, permission=services.DESTINATION_PERMISSION)
+    _payload(payload, set())
+    result = _destination_result(services.destination_status())
+    _audit("slack.destination.status", context, actor, metadata={"source": result["source"]})
+    return result
+
+
+def rotate_destination(payload, *, context: ServiceContext):
+    """Write-only: store a new upstream invite encrypted, audit who and when."""
+
+    actor = _actor(context, permission=services.DESTINATION_PERMISSION)
+    _payload(payload, {"invite_url"})
+    value = payload.get("invite_url")
+    if not isinstance(value, str) or not services._valid_destination(value.strip()):
+        raise SlackManagementError(
+            400,
+            "invalid_destination",
+            "Enter an https://join.slack.com/t/... invitation link.",
+        )
+
+    @transaction.atomic
+    def effect():
+        services._lock()
+        services.rotate_destination(actor, value)
+        # The audit row and the replay record get this projection only.
+        return _destination_result(services.destination_status())
+
+    return _command("slack.destination.rotate", payload, context, actor, effect)

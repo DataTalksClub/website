@@ -34,6 +34,23 @@ slack_member_ban.management_capability_views = {  # type: ignore[attr-defined]
 
 
 @csrf_exempt
+def slack_destination(request, *args, **kwargs):
+    if request.method in {"GET", "HEAD"}:
+        return slack_api.destination_status(request, *args, **kwargs)
+    return slack_api.destination_rotate(request, *args, **kwargs)
+
+
+slack_destination.management_capability_keys = (  # type: ignore[attr-defined]
+    "slack.destination.status",
+    "slack.destination.rotate",
+)
+slack_destination.management_capability_views = {  # type: ignore[attr-defined]
+    "GET": slack_api.destination_status,
+    "POST": slack_api.destination_rotate,
+}
+
+
+@csrf_exempt
 def credential_collection(request, *args, **kwargs):
     if request.method in {"GET", "HEAD"}:
         return views.credential_list(request, *args, **kwargs)
@@ -395,6 +412,7 @@ urlpatterns = [
     ),
     path("slack/members/<uuid:member_id>/ban", slack_member_ban, name="admin-slack-ban"),
     path("slack/joins", slack_api.join_report, name="admin-slack-joins"),
+    path("slack/destination", slack_destination, name="admin-slack-destination"),
     path("events", events_collection, name="admin-event-list"),
     path("event-series", event_series_collection, name="admin-event-series-list"),
     path("event-series/<str:series_ref>", event_series_item, name="admin-event-series-detail"),

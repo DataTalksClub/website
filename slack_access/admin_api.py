@@ -80,3 +80,15 @@ def member_ban(request, member_id):
 @admin_capability("slack.joins.report")
 def join_report(request):
     return _invoke(request, "slack.joins.report", _query(request))
+
+
+@admin_capability("slack.destination.status")
+def destination_status(request):
+    if request.GET:
+        raise APIError(400, "invalid_query", "The destination status accepts no query.")
+    return _invoke(request, "slack.destination.status", {})
+
+
+@admin_capability("slack.destination.rotate")
+def destination_rotate(request):
+    return _invoke(request, "slack.destination.rotate", parse_json_object(request))

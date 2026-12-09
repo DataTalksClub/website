@@ -28,6 +28,7 @@ def slack_schemas():
             "type": "string",
             "enum": ["pending", "approved", "joined", "rejected", "banned"],
         },
+        # "course" remains only on historical rows approved before #670.
         "approval_source": {"type": "string", "enum": ["", "course", "staff"]},
     }
     preview = {
@@ -35,7 +36,25 @@ def slack_schemas():
         "affected_count": {"type": "integer", "minimum": 1},
         "scope_token": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
     }
+    destination = {
+        "source": {"type": "string", "enum": ["studio", "environment", "missing", "unreadable"]},
+        "rotated_at": nullable_date,
+        "rotated_by_id": nullable_identifier,
+    }
     return {
+        # Write-only: the value is accepted, never described in any response.
+        "SlackDestinationRequest": _object(
+            {
+                "invite_url": {
+                    "type": "string",
+                    "format": "uri",
+                    "maxLength": 2000,
+                    "writeOnly": True,
+                }
+            }
+        ),
+        "SlackDestinationStatus": _object(destination),
+        "SlackDestinationRotateResult": _object({**destination, "replayed": {"type": "boolean"}}),
         "SlackApplicationSummary": _object(summary),
         "SlackApplication": _object(
             {
