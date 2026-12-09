@@ -386,6 +386,18 @@ def registration_pending_confirm_view(request: HttpRequest, token: str) -> HttpR
 
     pending = flow.pending_for_token(token)
     context = {"pending": pending, "token": token}
+    if pending is not None and pending.completed_at is not None:
+        # A download's cohort link (intake 223bd9d8): the click on this
+        # emailed token is the proof that hands over the file, including a
+        # replay and a row another of our links already completed.
+        download_url = _pending_download_url(pending)
+        if download_url:
+            context.update(campaign=pending.campaign, download_url=download_url)
+            return render(
+                request,
+                "courses/registration_pending_confirm.html",
+                {**context, "outcome": "done"},
+            )
     if pending is None:
         return render(
             request,
@@ -424,4 +436,17 @@ def registration_pending_confirm_view(request: HttpRequest, token: str) -> HttpR
         login(request, completion.user, backend="accounts.backends.DurableAccountBackend")
     set_flash(request, campaign, FLASH_CONFIRMED)
     remember_completed(request, campaign, completion.registration)
+    download_url = _pending_download_url(pending)
+    if download_url:
+        context["download_url"] = download_url
+        return render(
+            request, "courses/registration_pending_confirm.html", {**context, "outcome": "confirmed"}
+        )
     return redirect(f"{page_path}#register")
+
+
+def _pending_download_url(pending) -> str:
+    from accounts.services import downloads_catalog
+
+    slug = str((pending.payload or {}).get(flow.DOWNLOAD_PAYLOAD_KEY) or "")
+    return downloads_catalog.file_url_for_proven_email(slug, pending.email_normalized)

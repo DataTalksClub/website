@@ -82,14 +82,26 @@ What a valid submit does:
   ticked newsletter box as confirmed consent.
 * Cohort box cleared, or no cohort: the newsletter double opt-in
   (`course_interest.submit`) with the resource's course tag when it has one.
-* Either way the reply carries a signed, short-lived link to the file
-  (`/downloads/<slug>/file?token=...`, 30 minutes, `private, no-store`).
+* Exactly one email per anonymous submit, and the reply never carries the
+  file (intake 223bd9d8): it is "Confirm your email to download", even for an
+  address confirmed on another visit, because typing an address proves
+  nothing. With the cohort box ticked the pending registration always sends
+  its own link (`always_send`) and keeps the download slug; its confirm page
+  (`registration_pending_confirm_view`, including a replay) hands over the
+  file. Otherwise the newsletter link's confirm page does. Both clicks confirm
+  the address (`courses.services.email_verification`).
+* A signed-in member who typed their own account address, already confirmed
+  by one of our links (a provider login alone is not that proof), gets the
+  file on the reply and continues normally (registered at once).
+* The file link (`/downloads/<slug>/file?token=...`, 7 days, `private,
+  no-store`) names the resource and the address's verification row; it is
+  minted only on those proofs and 404s otherwise.
 
 Duplicates and retries: the registration service reuses the pending row per
 (campaign, address) and caps sends; the newsletter path keeps one row per
 (address, course) with a 5-minute mail cooldown and a 2/min rate limit. An
 existing account gets the registration on that account and is never signed in;
-an address already confirmed is registered at once; Relay opt-outs are never
+an address already confirmed is registered at once only for its signed-in owner; Relay opt-outs are never
 overridden (the confirm step reads them first).
 
 ## Asset gating and rollout

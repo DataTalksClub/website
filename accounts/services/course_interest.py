@@ -241,7 +241,13 @@ def submit(
         raise SignupRefused("consent_required")
     if admit:
         _admit(normalized)
+    from courses.services import email_verification
+
     with transaction.atomic():
+        # The address first, then the signup row: the confirm click's lock
+        # order (intake 223bd9d8).  The email below is a confirmation request
+        # for the address like a registration's, so it is stamped on it.
+        address = email_verification.lock_address(normalized)
         row, created = _request_row(normalized, download, now)
         if not created:
             row.submissions += 1
@@ -255,6 +261,8 @@ def submit(
             row.confirmation_token_digest = digest(token)
             row.confirmation_sent_at = now
         row.save()
+        if send and address.confirmed_at is None:
+            email_verification.note_requested(address, now)
         if send and not is_test_address(normalized):
             transaction.on_commit(lambda: send_confirmation_mail(row, download, token))
     logger.info(

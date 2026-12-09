@@ -8,9 +8,6 @@ whose one button confirms.  The logic is ``accounts.services.course_interest``.
 
 from __future__ import annotations
 
-from urllib.parse import urlencode
-
-from django.conf import settings
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import render
 from django.utils.cache import add_never_cache_headers
@@ -66,17 +63,9 @@ def _download_url(outcome) -> str:
 
     if outcome.state not in {"confirmed", "opted_out"} or not outcome.address:
         return ""
-    if not getattr(settings, "DOWNLOADS_CATALOG_ENABLED", False) or not outcome.download_slug:
-        return ""
-    from django.urls import reverse
-
     from accounts.services import downloads_catalog
 
-    if downloads_catalog.resource(outcome.download_slug) is None:
-        return ""
-    token = downloads_catalog.file_token_for_email(outcome.download_slug, outcome.address)
-    path = reverse("download_file", args=[outcome.download_slug])
-    return f"{path}?{urlencode({'token': token})}"
+    return downloads_catalog.file_url_for_proven_email(outcome.download_slug, outcome.address)
 
 
 @require_http_methods(["GET", "HEAD", "POST"])

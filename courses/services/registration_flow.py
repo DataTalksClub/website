@@ -77,6 +77,9 @@ PAYLOAD_KEYS = (
     "accepted_newsletter",
     *NEXT_COHORT_PAYLOAD_KEYS,
 )
+#: The download a pending row came from; kept after completion so the
+#: emailed link keeps handing over the file (intake 223bd9d8).
+DOWNLOAD_PAYLOAD_KEY = "download_slug"
 
 
 def campaign_requires_approval(campaign) -> bool:
@@ -530,7 +533,15 @@ def _issue_pending_token(pending: PendingCourseRegistration, now) -> str:
     return token
 
 
-def start_pending_registration(campaign, email: str, cleaned_data: dict, now=None):
+def start_pending_registration(
+    campaign,
+    email: str,
+    cleaned_data: dict,
+    now=None,
+    *,
+    always_send: bool = False,
+    download_slug: str = "",
+):
     """Keep a new visitor's answers and email the confirm link.
 
     A second submit for the same course and address replaces the answers and
@@ -541,6 +552,12 @@ def start_pending_registration(campaign, email: str, cleaned_data: dict, now=Non
     -- its link completes this sign-up too -- and an address confirmed before
     is registered at once (``completed_at`` is set on the returned row), with
     no confirmation email and without signing anybody in.
+
+    ``always_send`` (the anonymous download form, intake 223bd9d8): nobody
+    proved the address on this request, so the row always waits for its own
+    emailed link, even for an address confirmed or awaiting before; that
+    click is what hands over ``download_slug``'s file
+    (``registration_pending_confirm_view``).
     """
 
     from courses.services import email_verification
@@ -548,6 +565,8 @@ def start_pending_registration(campaign, email: str, cleaned_data: dict, now=Non
     now = now or timezone.now()
     email_normalized = normalized(email)
     payload = _pending_payload(cleaned_data)
+    if download_slug:
+        payload[DOWNLOAD_PAYLOAD_KEY] = download_slug
     with transaction.atomic():
         address, decision = email_verification.claim(email_normalized, now)
         # Expired answers are personal data nobody can use any more.
@@ -568,7 +587,7 @@ def start_pending_registration(campaign, email: str, cleaned_data: dict, now=Non
             pending = PendingCourseRegistration(
                 campaign=campaign, email=email.strip(), email_normalized=email_normalized
             )
-            if decision != email_verification.REQUEST:
+            if decision != email_verification.REQUEST and not always_send:
                 # No email for this row: a link it never sends, so only the
                 # address's earlier link (or an explicit resend) completes it.
                 pending.payload = payload
@@ -857,7 +876,9 @@ def complete_pending_registration(
         assert registration is not None
         pending.completed_at = now
         pending.registration = registration
-        pending.payload = {}
+        # The answers are personal data and go; the download slug is not.
+        kept = payload.get(DOWNLOAD_PAYLOAD_KEY)
+        pending.payload = {DOWNLOAD_PAYLOAD_KEY: kept} if kept else {}
         pending.save(update_fields=["completed_at", "registration", "payload"])
         if proven and cascade:
             email_verification.confirm_address(

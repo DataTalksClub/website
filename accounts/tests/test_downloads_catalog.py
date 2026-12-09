@@ -211,20 +211,9 @@ class SubmitTests(DownloadsBase):
         page = response.content.decode()
         self.assertIn("Confirm your email to download", page)
         self.assertIn("confirms your registration for the next cohort", page)
-        token = page.split("/file?token=")[1].split('"')[0]
-        # First touch (intake 223bd9d8): no file before the confirmation click.
-        early = self.client.get(f"/downloads/{DE}/file?token={token}")
-        self.assertEqual(early.status_code, 403)
-        self.assertNotEqual(early["Content-Type"], "application/pdf")
-        self.assertIn("isn't confirmed yet", early.content.decode())
-        from courses.services.registration_flow import complete_pending_registration
-
-        complete_pending_registration(pending)
-        pdf = self.client.get(f"/downloads/{DE}/file?token={token}")
-        self.assertEqual(pdf.status_code, 200)
-        self.assertEqual(pdf["Content-Type"], "application/pdf")
-        self.assertIn("no-store", pdf["Cache-Control"])
-        self.assertIn("noindex", pdf["X-Robots-Tag"])
+        # First touch (intake 223bd9d8): the reply never carries the file.
+        self.assertNotIn("/file?token=", page)
+        self.assertEqual(pending.payload["download_slug"], DE)
         # A retry reuses the pending row.
         self.post(DE, self.course_payload())
         self.assertEqual(PendingCourseRegistration.objects.count(), 1)
@@ -243,18 +232,7 @@ class SubmitTests(DownloadsBase):
         page = response.content.decode()
         self.assertIn("confirms your newsletter subscription", page)
         self.assertIn("Confirm your email to download", page)
-        token = page.split("/file?token=")[1].split('"')[0]
-        self.assertEqual(self.client.get(f"/downloads/{DE}/file?token={token}").status_code, 403)
-
-    def test_a_confirmed_address_gets_the_file_at_once(self) -> None:
-        from courses.models.email_verification import EmailVerification
-
-        EmailVerification.objects.create(email_normalized=READER, confirmed_at=timezone.now())
-        response = self.post(DE, self.course_payload(enroll=""))
-        page = response.content.decode()
-        self.assertIn("Your download is ready", page)
-        token = page.split("/file?token=")[1].split('"')[0]
-        self.assertEqual(self.client.get(f"/downloads/{DE}/file?token={token}").status_code, 200)
+        self.assertNotIn("/file?token=", page)
 
     def test_forged_course_fields_never_register_where_no_box_was_drawn(self) -> None:
         forged = self.course_payload(campaign="de-zoomcamp", course_slug="de-zoomcamp")
@@ -364,11 +342,7 @@ class FirstTouchReleaseTests(DownloadsBase):
             # Retry: still one email (cooldown), still no file.
             self.post(DE, self.course_payload(enroll="", email=MAILED))
         self.assertEqual(send.call_count, 1)
-        page = response.content.decode()
-        file_token = page.split("/file?token=")[1].split('"')[0]
-        self.assertEqual(
-            self.client.get(f"/downloads/{DE}/file?token={file_token}").status_code, 403
-        )
+        self.assertNotIn("/file?token=", response.content.decode())
         self.assertFalse(email_verification.is_confirmed(MAILED))
 
         with patch(TRANSPORT, side_effect=relay()):
@@ -384,12 +358,130 @@ class FirstTouchReleaseTests(DownloadsBase):
         self.assertIn("Download the PDF", body)
         link = body.split(f'href="/downloads/{DE}/file?')[1].split('"')[0]
         self.assertEqual(self.client.get(f"/downloads/{DE}/file?{link}").status_code, 200)
-        # The ready page's link works now too, and the address is confirmed
-        # for every other first touch.
-        self.assertEqual(
-            self.client.get(f"/downloads/{DE}/file?token={file_token}").status_code, 200
-        )
+        # The address is confirmed for every other first touch.
         self.assertEqual(
             EmailVerification.objects.get(email_normalized=MAILED).confirmed_by,
             EmailVerification.Method.DOWNLOAD_LINK,
         )
+
+
+PENDING_MAIL = "courses.services.registration_flow._send_pending_mail"
+REGISTERED_MAIL = "courses.services.registration_flow.dispatch_registration_created"
+
+
+@override_settings(COMMUNITY_BASE=RELAY_SETTINGS, RELAY_NEWSLETTER_API_KEY=NEWSLETTER_KEY)
+class DownloadGateTests(DownloadsBase):
+    """No file for a typed address alone (intake 223bd9d8, operator notes 17/20/36)."""
+
+    def _confirmed(self, email: str = MAILED):
+        from courses.models.email_verification import EmailVerification
+
+        return EmailVerification.objects.create(email_normalized=email, confirmed_at=timezone.now())
+
+    def test_an_anonymous_submit_for_a_confirmed_address_gets_only_the_pending_page(self) -> None:
+        from accounts.tests.test_course_interest import SEND
+
+        self._confirmed()
+        with patch(SEND) as send, self.captureOnCommitCallbacks(execute=True):
+            response = self.post(DE, self.course_payload(enroll="", email=MAILED))
+        page = response.content.decode()
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("Confirm your email to download", page)
+        self.assertNotIn("Your download is ready", page)
+        self.assertNotIn("/file?token=", page)
+        # Exactly the newsletter's link, whose click hands over the file.
+        self.assertEqual(send.call_count, 1)
+
+    def test_an_anonymous_cohort_submit_for_a_confirmed_address_sends_one_link(self) -> None:
+        from accounts.tests.test_course_interest import SEND
+
+        self._confirmed()
+        with (
+            patch(SEND) as interest_mail,
+            patch(PENDING_MAIL) as pending_mail,
+            patch(REGISTERED_MAIL) as registered,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            response = self.post(DE, self.course_payload(email=MAILED))
+            # Retry: the same row and a fresh link, still nothing else.
+            self.post(DE, self.course_payload(email=MAILED))
+        page = response.content.decode()
+        self.assertNotIn("/file?token=", page)
+        self.assertIn("Confirm your email to download", page)
+        pending = PendingCourseRegistration.objects.get()
+        self.assertIsNone(pending.completed_at)
+        self.assertFalse(CourseRegistration.objects.exists())
+        registered.assert_not_called()
+        interest_mail.assert_not_called()
+        self.assertEqual(pending_mail.call_count, 2)
+
+    def test_the_cohort_link_confirms_registers_and_hands_over_the_file(self) -> None:
+        from courses.models.email_verification import EmailVerification
+
+        with patch(PENDING_MAIL) as pending_mail, self.captureOnCommitCallbacks(execute=True):
+            self.post(DE, self.course_payload(email=MAILED))
+        from django.urls import reverse
+
+        token = pending_mail.call_args.args[1]
+
+        confirm_path = reverse("registration_pending_confirm", args=[token])
+        asked = self.client.get(confirm_path)
+        self.assertEqual(asked.status_code, 200)
+        self.assertNotIn("/file?token=", asked.content.decode())
+        done = self.client.post(confirm_path)
+        self.assertEqual(done.status_code, 200)
+        body = done.content.decode()
+        self.assertIn("Download the PDF", body)
+        link = body.split(f'href="/downloads/{DE}/file?')[1].split('"')[0]
+        pdf = self.client.get(f"/downloads/{DE}/file?{link}")
+        self.assertEqual(pdf.status_code, 200)
+        self.assertEqual(pdf["Content-Type"], "application/pdf")
+        self.assertIn("no-store", pdf["Cache-Control"])
+        self.assertIn("noindex", pdf["X-Robots-Tag"])
+        registration = CourseRegistration.objects.get()
+        self.assertTrue(registration.accepted_newsletter)
+        self.assertEqual(
+            EmailVerification.objects.get(email_normalized=MAILED).confirmed_by,
+            EmailVerification.Method.PENDING_LINK,
+        )
+        # Replay on another device: the emailed link still hands over the file.
+        self.client.logout()
+        replay = self.client.get(confirm_path)
+        self.assertEqual(replay.status_code, 200)
+        self.assertIn("Download the PDF", replay.content.decode())
+        self.assertEqual(CourseRegistration.objects.count(), 1)
+
+    def test_a_signed_in_member_with_their_confirmed_address_gets_the_file_at_once(self) -> None:
+        from django.contrib.auth import get_user_model
+
+        self._confirmed()
+        member = get_user_model().objects.create_user(
+            username="member", email=MAILED, password="x-unused-123"
+        )
+        self.client.force_login(member)
+        response = self.post(DE, self.course_payload(enroll="", email=MAILED))
+        page = response.content.decode()
+        self.assertIn("Your download is ready", page)
+        token = page.split("/file?token=")[1].split('"')[0]
+        self.assertEqual(self.client.get(f"/downloads/{DE}/file?token={token}").status_code, 200)
+
+    def test_a_signed_in_member_typing_another_or_unconfirmed_address_waits(self) -> None:
+        from django.contrib.auth import get_user_model
+
+        self._confirmed()
+        member = get_user_model().objects.create_user(
+            username="member", email="member@example.com", password="x-unused-123"
+        )
+        self.client.force_login(member)
+        # Someone else's confirmed address, and their own unconfirmed one.
+        for email in (MAILED, "member@example.com"):
+            with self.subTest(email):
+                response = self.post(STANDALONE, {"email": email, "newsletter": "on"})
+                self.assertNotIn("/file?token=", response.content.decode())
+
+    def test_old_form_reply_links_no_longer_work(self) -> None:
+        from django.core import signing
+
+        address = self._confirmed()
+        old = signing.dumps({"s": DE, "a": address.pk}, salt="dtc.downloads.file.v2", compress=True)
+        self.assertEqual(self.client.get(f"/downloads/{DE}/file?token={old}").status_code, 404)

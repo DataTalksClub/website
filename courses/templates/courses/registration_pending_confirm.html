@@ -32,7 +32,7 @@
 
 {% block page_header %}
         <h1 id="registration-pending-heading">
-          {% if outcome == "ready" %}Confirm your email{% elif outcome == "expired" %}This link has expired{% elif outcome == "done" %}Already confirmed{% else %}This link does not work{% endif %}
+          {% if outcome == "ready" %}Confirm your email{% elif outcome == "expired" %}This link has expired{% elif outcome == "confirmed" %}You're registered{% elif outcome == "done" %}Already confirmed{% else %}This link does not work{% endif %}
         </h1>
 {% endblock %}
 
@@ -54,8 +54,16 @@
             {% if page_path %}
               <p class="registration-note"><a href="{{ page_path }}#register">Register again for {{ campaign.title }}</a></p>
             {% endif %}
-          {% elif outcome == "done" %}
-            <p class="registration-note">This registration is already complete.</p>
+          {% elif outcome == "confirmed" or outcome == "done" %}
+            {% if outcome == "confirmed" %}
+              <p class="registration-note">Your email is confirmed and you're registered for {{ campaign.title }}.</p>
+            {% else %}
+              <p class="registration-note">This registration is already complete.</p>
+            {% endif %}
+            {% if download_url %}
+              <a class="cta cta-primary interactive-lift" href="{{ download_url }}" download data-registration-download>Download the PDF</a>
+              <p class="registration-note">The link works for 7 days.</p>
+            {% endif %}
           {% else %}
             <p class="registration-note">We could not find a registration for this link. It may be incomplete; copy the whole link from the email.</p>
             <p class="registration-note"><a href="{% url 'course_list' %}">See all courses</a></p>

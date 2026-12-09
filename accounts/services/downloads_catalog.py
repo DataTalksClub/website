@@ -29,13 +29,21 @@ newsletter goes through the existing double opt-in
 confirmation already carries it.
 
 First touch (intake 223bd9d8, ``courses.services.email_verification``): the
-file waits for the address's confirmation click like an event seat or a
-course registration.  The reply's signed link names the resource and the
-address's verification row (never the address itself) and serves the file
-only once that address is confirmed -- at once for an address confirmed
-before, otherwise after the click in the one email this form sends (the
-registration's link, or the newsletter's, which confirms the address too).
-The link expires after :data:`FILE_TOKEN_MAX_AGE` seconds.
+form's reply never carries the file.  An anonymous submit gets one email and
+a "check your inbox" page, even for an address confirmed on another visit:
+typing an address proves nothing about who typed it.  The file is handed
+over only
+
+* on the page the emailed link opens -- the cohort registration's
+  (``registration_pending_confirm_view``, the pending row keeps the download
+  slug) or the newsletter's (``course_interest_confirm``), each of which
+  confirms the address; or
+* at once to a signed-in member whose account address is the typed one and
+  is already confirmed (a click on one of our links, not a provider login).
+
+The signed link names the resource and the address's verification row (never
+the address itself), is minted only on those two paths, and expires after
+:data:`FILE_TOKEN_MAX_AGE` seconds.
 """
 
 from __future__ import annotations
@@ -54,7 +62,9 @@ logger = logging.getLogger(__name__)
 #: How long a "Download the PDF" link works: as long as the confirmation
 #: links the form sends (the pending registration's and the newsletter's).
 FILE_TOKEN_MAX_AGE = 7 * 24 * 60 * 60
-FILE_TOKEN_SALT = "dtc.downloads.file.v2"
+#: v3 retires every link the form's reply minted before intake 223bd9d8's
+#: gate fix (those were keyed to a typed address alone).
+FILE_TOKEN_SALT = "dtc.downloads.file.v3"
 OTHER_CATEGORY = "Other downloads"
 NEWSLETTER_LABEL = "Subscribe to the newsletter"
 NEWSLETTER_HELP = "DataTalks.Club Weekly: one email a week. You can unsubscribe anytime."
@@ -329,11 +339,12 @@ class SubmitRefused(ValueError):
 
 @dataclass(frozen=True)
 class Outcome:
+    #: A file link, only for a signed-in member who owns the confirmed
+    #: address; ``""`` otherwise (the file comes from the emailed link).
     file_token: str
-    #: Whether the address is confirmed, so the link serves the file now.
     file_ready: bool
     #: ``pending`` (a confirmation email is on its way), ``registered``
-    #: (the address was confirmed before), ``already`` or ``""`` (not asked).
+    #: (a signed-in member's confirmed address), ``already`` or ``""``.
     registration: str
     #: ``pending`` while the newsletter waits on a confirmation email,
     #: ``with_registration`` when the registration's confirmation carries it.
@@ -353,13 +364,37 @@ def _interest_download(item: Resource):
     )
 
 
-def submit(item: Resource, form, *, offer: CohortOffer | None, now=None) -> Outcome:
-    """Act on a valid ``form``; raise :class:`SubmitRefused` when rate limited."""
+def viewer_owns_confirmed_address(viewer, email: str) -> bool:
+    """A signed-in member typed their own account address, confirmed before.
+
+    Confirmed means a click on one of our links (``email_verification``); a
+    provider-verified login alone is not that proof.
+    """
+
+    from courses.services import email_verification
+
+    if viewer is None or not getattr(viewer, "is_authenticated", False):
+        return False
+    own = email_verification.normalized(str(getattr(viewer, "email", "") or ""))
+    return (
+        bool(own)
+        and own == email_verification.normalized(email)
+        and (email_verification.is_confirmed(own))
+    )
+
+
+def submit(item: Resource, form, *, offer: CohortOffer | None, viewer=None, now=None) -> Outcome:
+    """Act on a valid ``form``; raise :class:`SubmitRefused` when rate limited.
+
+    One email per anonymous submit, whose click hands over the file: the
+    cohort registration's link when the box is ticked, else the newsletter's.
+    """
 
     from accounts.services import course_interest
 
     now = now or timezone.now()
     email = str(form.cleaned_data["email"])
+    proven = viewer_owns_confirmed_address(viewer, email)
     enroll = bool(
         offer is not None and form.cleaned_data.get("enroll") and not form.already_registered
     )
@@ -375,16 +410,28 @@ def submit(item: Resource, form, *, offer: CohortOffer | None, now=None) -> Outc
             admitted = True
             cleaned = {**form.cleaned_data, "accepted_newsletter": True}
             raw_email = str(form.data.get("email") or email).strip()
-            pending = start_pending_registration(offer.campaign, raw_email, cleaned, now=now)
-            if pending.completed_at is None:
-                registration = "pending"
-                # The registration's confirm click records the ticked box as
-                # confirmed consent (registration_flow._apply_newsletter).
-                newsletter = "with_registration"
-            else:
-                # Confirmed earlier: registered at once, and the box was not
-                # taken as consent, so the newsletter asks on its own.
+            pending = start_pending_registration(
+                offer.campaign,
+                raw_email,
+                cleaned,
+                now=now,
+                always_send=not proven,
+                download_slug=item.slug,
+            )
+            if pending.completed_at is not None:
+                # A signed-in member's confirmed address: registered at once,
+                # and the box was not taken as consent, so the newsletter
+                # asks on its own.
                 registration = "registered"
+            else:
+                registration = "pending"
+                if pending.last_sent_at == now:
+                    # Its link carries the ticked box as confirmed consent
+                    # (registration_flow._apply_newsletter) and the file.
+                    newsletter = "with_registration"
+                # Else the row's send cap is spent: the newsletter's email is
+                # the one this submit sends; its click confirms the address,
+                # completes the registration and hands over the file.
         if newsletter == "pending":
             course_interest.submit(
                 _interest_download(item), email=email, consent=True, now=now, admit=not admitted
@@ -398,11 +445,12 @@ def submit(item: Resource, form, *, offer: CohortOffer | None, now=None) -> Outc
             "course_slug": item.course_slug,
             "registration": registration,
             "newsletter": newsletter,
+            "file_ready": proven,
             "email_ref": course_interest.email_ref(email),
         },
     )
-    address_id, ready = _address_state(email)
-    return Outcome(file_token(item.slug, address_id), ready, registration, newsletter)
+    token = file_token_for_email(item.slug, email) if proven else ""
+    return Outcome(token, proven, registration, newsletter)
 
 
 def _address_state(email: str) -> tuple[int, bool]:
@@ -447,7 +495,25 @@ def address_confirmed(address_id: int | None) -> bool:
 
 
 def file_token_for_email(slug: str, email: str) -> str:
-    """A link for an address its confirmation click just proved."""
+    """A link for an address a click (or the signed-in owner) just proved.
+
+    Callers mint it only on those proofs; never for a typed address.
+    """
 
     address_id, _ready = _address_state(email)
     return file_token(slug, address_id)
+
+
+def file_url_for_proven_email(slug: str, email: str) -> str:
+    """The file's link for a confirmation page, or ``""`` when there is none."""
+
+    from django.conf import settings
+    from django.urls import reverse
+    from django.utils.http import urlencode
+
+    if not slug or not email or not getattr(settings, "DOWNLOADS_CATALOG_ENABLED", False):
+        return ""
+    if resource(slug) is None:
+        return ""
+    token = file_token_for_email(slug, email)
+    return f"{reverse('download_file', args=[slug])}?{urlencode({'token': token})}"

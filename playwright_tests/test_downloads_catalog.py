@@ -147,27 +147,38 @@ def test_catalogue_detail_and_download(
     assert not PendingCourseRegistration.objects.exists()
     _check(page, f"detail-error-{label}-{theme}.png")
 
+    sent: list[str] = []
+    monkeypatch.setattr(
+        "courses.services.registration_flow._send_pending_mail",
+        lambda pending, token: sent.append(token),
+    )
     page.get_by_label("Subscribe to the newsletter").check()
     page.get_by_role("button", name="Download").click()
-    # First touch (intake 223bd9d8): an unconfirmed address is asked to
-    # confirm; the file waits for the click in the one email sent.
+    # First touch (intake 223bd9d8): the reply never carries the file; the
+    # one email's link does.
     expect(page.get_by_role("heading", level=1)).to_have_text("Confirm your email to download")
     expect(page.locator("body")).not_to_contain_text("reader@example.com")
     assert page.locator(".cta-primary").count() == 0
+    assert page.locator("a[href*='/file?token=']").count() == 0
     _check(page, f"ready-{label}-{theme}.png")
-    link = page.get_by_role("link", name="I've confirmed: download the PDF")
-    href = f"{live_server.url}{link.get_attribute('href')}"
-    early = page.request.get(href)
-    assert early.status == 403 and not early.body().startswith(b"%PDF")
-    from courses.services.registration_flow import complete_pending_registration
-
-    complete_pending_registration(PendingCourseRegistration.objects.get())
-    fetched = page.request.get(href)
-    assert fetched.status == 200 and fetched.body().startswith(b"%PDF")
-    assert "no-store" in fetched.headers["cache-control"]
     pending = PendingCourseRegistration.objects.get()
     assert pending.campaign.slug == "de-zoomcamp"
     assert not CourseInterestSignup.objects.exists()
+    [token] = sent
+
+    # The emailed cohort link: confirm, registered, and the file.
+    from django.urls import reverse
+
+    page.goto(f"{live_server.url}{reverse('registration_pending_confirm', args=[token])}")
+    page.get_by_role("button", name="Confirm and register").click()
+    expect(page.get_by_role("heading", level=1)).to_have_text("You're registered")
+    link = page.get_by_role("link", name="Download the PDF")
+    expect(link).to_be_visible()
+    assert page.locator(".cta-primary").count() == 1
+    _check(page, f"confirmed-{label}-{theme}.png")
+    fetched = page.request.get(f"{live_server.url}{link.get_attribute('href')}")
+    assert fetched.status == 200 and fetched.body().startswith(b"%PDF")
+    assert "no-store" in fetched.headers["cache-control"]
 
 
 @pytest.mark.parametrize("width,height,label", VIEWPORTS)
