@@ -19,17 +19,25 @@ def _groups(body: str) -> dict[str, list[tuple[str, str]]]:
     return groups
 
 
-@override_settings(ALLOWED_HOSTS=["datatalks.club"], NOINDEX=False, APEX_CUTOVER_ENABLED=True)
+@override_settings(ALLOWED_HOSTS=["datatalks.club"], APEX_CUTOVER_ENABLED=True)
 class RobotsTests(TestCase):
     def test_robots_is_cacheable_and_paces_dotbot(self):
-        for method in ("get", "head"):
-            with self.subTest(method=method):
-                response = getattr(Client(), method)(
-                    "/robots.txt", HTTP_HOST="datatalks.club", secure=True
-                )
-                self.assertEqual(response.status_code, 200)
-                self.assertEqual(response["Cache-Control"], ROBOTS_CACHE_CONTROL)
-                self.assertFalse(response.cookies)
+        # Production runs with NOINDEX on and the apex swaps in the production
+        # body (website.cutover); both shapes must carry the cacheable header.
+        for noindex in (True, False):
+            for method in ("get", "head"):
+                with (
+                    self.subTest(noindex=noindex, method=method),
+                    override_settings(NOINDEX=noindex),
+                ):
+                    response = getattr(Client(), method)(
+                        "/robots.txt", HTTP_HOST="datatalks.club", secure=True
+                    )
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(response["Cache-Control"], ROBOTS_CACHE_CONTROL)
+                    self.assertFalse(response.cookies)
+                    if method == "get":
+                        self.assertEqual(response.content.decode(), PRODUCTION_ROBOTS_BODY)
         self.assertIn("public", ROBOTS_CACHE_CONTROL)
         self.assertIn("s-maxage=3600", ROBOTS_CACHE_CONTROL)
         groups = _groups(PRODUCTION_ROBOTS_BODY)

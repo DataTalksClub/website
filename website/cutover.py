@@ -360,9 +360,12 @@ class ApexCutoverMiddleware:
         _enable_public_edge_cache(request, response, view)
         response = _conditional_public_html(request, response)
         if request.path == "/robots.txt":
-            from core.views import PRODUCTION_ROBOTS_BODY
+            from core.views import PRODUCTION_ROBOTS_BODY, ROBOTS_CACHE_CONTROL
 
             response.content = PRODUCTION_ROBOTS_BODY
+            # Production keeps NOINDEX on and the apex swaps the body here, so
+            # the view's own cacheable header never reaches the apex response.
+            response["Cache-Control"] = ROBOTS_CACHE_CONTROL
             if response.has_header("Content-Length"):
                 response["Content-Length"] = str(len(response.content))
         if response.has_header("X-Robots-Tag"):
