@@ -1,6 +1,9 @@
 import json
+import mimetypes
+import re
 import time
 from datetime import date, timedelta
+from pathlib import Path
 from typing import Any
 
 from django.conf import settings
@@ -540,6 +543,45 @@ def newsletter(request: HttpRequest) -> HttpResponse:
 
 RELEASE_ASSET_MISS_CACHE_CONTROL = "no-store"
 
+_HASHED_STATIC_NAME = re.compile(r"^(?P<stem>.+)\.[0-9a-f]{12}(?P<suffix>\.[A-Za-z0-9]+)$")
+
+
+def _current_release_asset(path: str) -> HttpResponse | None:
+    """This release's copy of a hashed asset this image does not have, or ``None``.
+
+    WhiteNoise serves every hashed file the image carries, including earlier
+    releases' files (``core/static_archive.py``), so a hashed name reaches
+    this handler only when it is newer than this replica -- during a rolling
+    deploy a page rendered by the new replica asks the old one for its
+    stylesheet -- or older than the carried archive.  Answering with this
+    release's file of the same name keeps the page styled instead of bare;
+    ``no-store`` keeps the edge and the browser from holding bytes that do
+    not match the hash (intake 9da950e8).
+    """
+
+    match = _HASHED_STATIC_NAME.match(path[len(settings.STATIC_URL) :])
+    if match is None:
+        return None
+    original = f"{match['stem']}{match['suffix']}"
+    try:
+        from django.contrib.staticfiles.storage import staticfiles_storage
+
+        current = getattr(staticfiles_storage, "hashed_files", {}).get(original)
+    except Exception:
+        return None
+    if not isinstance(current, str):
+        return None
+    root = Path(settings.STATIC_ROOT).resolve()
+    candidate = (root / current).resolve()
+    if not candidate.is_relative_to(root) or not candidate.is_file():
+        return None
+    content_type = mimetypes.guess_type(original)[0] or "application/octet-stream"
+    response = HttpResponse(candidate.read_bytes(), content_type=content_type)
+    response["Cache-Control"] = RELEASE_ASSET_MISS_CACHE_CONTROL
+    response["X-Static-Substitute"] = "current-release"
+    return response
+
+
 _FAST_404_PLAIN_PREFIXES = (
     "/.well-known/",
     "/.git/",
@@ -596,6 +638,10 @@ def page_not_found(request: HttpRequest, exception: Exception | None = None) -> 
     lowered = path.lower()
     if lowered == "/api" or lowered.startswith("/api/"):
         return JsonResponse({"error": "Not found."}, status=404)
+    if lowered.startswith(settings.STATIC_URL.lower()):
+        substitute = _current_release_asset(path)
+        if substitute is not None:
+            return substitute
     if lowered.startswith(_FAST_404_PLAIN_PREFIXES) or lowered.endswith(_FAST_404_PLAIN_EXTENSIONS):
         response = HttpResponse(
             "Not found.\n", status=404, content_type="text/plain; charset=utf-8"
