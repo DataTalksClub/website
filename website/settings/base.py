@@ -262,10 +262,23 @@ MIDDLEWARE = [
 # the draft revision in its UPDATE on the primary, and submit locks the draft
 # in a transaction (always primary).  The timezone preference save reads only
 # the session and user before its one UPDATE, and its passive calls usually
-# write nothing at all (intake 3503a4c2).
+# write nothing at all (intake 3503a4c2).  The provider sign-in start POSTs
+# read only the session and the provider app before they write the OAuth
+# state into the session (intake f4482c77).
 DB_REPLICA_UNTIL_WRITE_URL_NAMES = frozenset(
-    {"cohort_homework_step", "homework_step", "update_timezone_preference"}
+    {
+        "cohort_homework_step",
+        "homework_step",
+        "update_timezone_preference",
+        "google_login",
+        "github_login",
+    }
 )
+
+# A background thread per Gunicorn worker keeps one HTTPS connection to each
+# sign-in provider open (accounts.auth.start_provider_keepwarm).  Production
+# turns it on; tests and local runs never reach the providers.
+SOCIAL_PROVIDER_KEEPWARM = env_flag("SOCIAL_PROVIDER_KEEPWARM", default=False)
 
 LOGGING = {
     "version": 1,

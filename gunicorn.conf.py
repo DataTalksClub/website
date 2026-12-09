@@ -359,6 +359,22 @@ def _install_request_phase_timing(worker) -> None:
         )
 
 
+def _start_provider_keepwarm(worker) -> None:
+    """Keep this worker's sign-in provider connections warm (intake f4482c77)."""
+
+    if worker is None:
+        return
+    try:
+        from accounts.auth import start_provider_keepwarm
+
+        start_provider_keepwarm()
+    except Exception as error:
+        logging.getLogger("gunicorn.error").warning(
+            "provider_keepwarm_start_failed exception_type=%s",
+            type(error).__name__,
+        )
+
+
 def post_worker_init(worker) -> None:
     """Warm process-local caches and templates before serving traffic.
 
@@ -371,6 +387,7 @@ def post_worker_init(worker) -> None:
     """
 
     _install_request_phase_timing(worker)
+    _start_provider_keepwarm(worker)
     async_warmup = worker is not None and os.getenv(
         "GUNICORN_ASYNC_WARMUP", ""
     ).strip().lower() in {"1", "true", "yes", "on"}

@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import logging
+import random
 import threading
 from collections.abc import Iterable
+from datetime import timedelta
 from functools import wraps
 from typing import Any, NoReturn
 from urllib.parse import urlencode, urlsplit
@@ -12,16 +14,19 @@ from allauth.account.adapter import DefaultAccountAdapter
 from allauth.account.models import EmailAddress
 from allauth.core.exceptions import ImmediateHttpResponse
 from allauth.socialaccount import app_settings as socialaccount_app_settings
+from allauth.socialaccount import signals as socialaccount_signals
 from allauth.socialaccount.adapter import DefaultSocialAccountAdapter
-from allauth.socialaccount.models import SocialAccount, SocialApp
+from allauth.socialaccount.models import SocialAccount, SocialApp, SocialLogin
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import update_last_login as django_update_last_login
 from django.contrib.sessions.models import Session
 from django.db import IntegrityError, transaction
 from django.db.models import CharField, Exists, OuterRef, Q, Value
 from django.db.models.functions import Upper
 from django.http import Http404, HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import render
+from django.utils import timezone
 from requests.adapters import HTTPAdapter
 
 from accounts import signin_phases
@@ -38,7 +43,7 @@ from accounts_ext.models import (
     identity_state_row,
     normalized_email_of,
 )
-from core.request_cache import memoized
+from core.ttl_cache import MonotonicTTLCache
 from course_management.observability import record_event
 
 logger = logging.getLogger(__name__)
@@ -731,6 +736,11 @@ class AccountAdapter(DefaultAccountAdapter):
         }
 
 
+#: Provider HTTPS timeouts, (connect, read) in seconds.  A provider that does
+#: not accept a connection within 2 s is down for this sign-in; the read limit
+#: stays at allauth's 5 s default.
+PROVIDER_TIMEOUT = (2.0, float(socialaccount_app_settings.REQUESTS_TIMEOUT))
+
 _provider_http_local = threading.local()
 _provider_adapter_lock = threading.Lock()
 _provider_adapter: HTTPAdapter | None = None
@@ -760,7 +770,7 @@ class _PooledProviderSession(requests.Session):
     per-call cookies and auth state on exit."""
 
     def request(self, method: Any, url: Any, *args: Any, **kwargs: Any) -> requests.Response:
-        kwargs.setdefault("timeout", socialaccount_app_settings.REQUESTS_TIMEOUT)
+        kwargs.setdefault("timeout", PROVIDER_TIMEOUT)
         with signin_phases.timed("provider", exclusive=False):
             return super().request(method, url, *args, **kwargs)
 
@@ -778,6 +788,241 @@ def _get_pooled_provider_session() -> _PooledProviderSession:
         session.mount("http://", adapter)
         _provider_http_local.session = session
     return session
+
+
+#: The hosts a sign-in callback talks to: Google's token endpoint, GitHub's
+#: token endpoint and GitHub's API (profile and addresses).
+PROVIDER_KEEPWARM_URLS = (
+    "https://oauth2.googleapis.com/",
+    "https://github.com/",
+    "https://api.github.com/",
+)
+#: Seconds between keep-warm rounds, drawn uniformly per round so the workers
+#: of both replicas do not fire together.
+PROVIDER_KEEPWARM_INTERVAL = (60.0, 90.0)
+
+_keepwarm_lock = threading.Lock()
+_keepwarm_thread: threading.Thread | None = None
+_keepwarm_stop = threading.Event()
+
+
+def _keepwarm_session() -> requests.Session:
+    session = requests.Session()
+    adapter = _shared_provider_adapter()
+    session.mount("https://", adapter)
+    session.mount("http://", adapter)
+    return session
+
+
+def keep_provider_connections_warm(session: requests.Session | None = None) -> int:
+    """One keep-warm round: a ``HEAD`` to each provider host through the shared pool.
+
+    A worker process sees a sign-in only every few minutes, longer than the
+    providers keep an idle connection open, so most callbacks paid a fresh TCP
+    and TLS handshake before the token exchange (intake f4482c77).  A ``HEAD``
+    every 60-90 s keeps one connection per host open in the process-wide pool
+    that the callbacks use.  It carries no credentials and nothing about any
+    member.  Every failure is swallowed: an unreachable provider costs this
+    background thread at most the timeouts and never touches a request.
+    Returns how many hosts answered.
+    """
+
+    session = session or _keepwarm_session()
+    answered = 0
+    for url in PROVIDER_KEEPWARM_URLS:
+        try:
+            response = session.head(url, timeout=PROVIDER_TIMEOUT, allow_redirects=False)
+            # Releases the connection back to the pool for the next sign-in.
+            response.close()
+            answered += 1
+        except Exception as error:
+            logger.debug(
+                "provider_keepwarm_failed host=%s exception_type=%s",
+                urlsplit(url).hostname,
+                type(error).__name__,
+            )
+    return answered
+
+
+def _keepwarm_loop() -> None:
+    session = _keepwarm_session()
+    while not _keepwarm_stop.wait(random.uniform(*PROVIDER_KEEPWARM_INTERVAL)):  # nosec B311
+        try:
+            keep_provider_connections_warm(session)
+        except Exception:  # Never let the thread die on an unexpected error.
+            logger.debug("provider_keepwarm_round_failed", exc_info=True)
+
+
+def start_provider_keepwarm() -> bool:
+    """Start this process's keep-warm thread once; ``False`` when off or running.
+
+    Called from Gunicorn's ``post_worker_init`` so every worker process keeps
+    its own pool warm.  Off unless ``SOCIAL_PROVIDER_KEEPWARM`` is set
+    (production turns it on), so tests and management commands never reach
+    the providers.
+    """
+
+    global _keepwarm_thread
+    if not getattr(settings, "SOCIAL_PROVIDER_KEEPWARM", False):
+        return False
+    with _keepwarm_lock:
+        if _keepwarm_thread is not None and _keepwarm_thread.is_alive():
+            return False
+        _keepwarm_stop.clear()
+        _keepwarm_thread = threading.Thread(
+            target=_keepwarm_loop, name="provider-keepwarm", daemon=True
+        )
+        _keepwarm_thread.start()
+        return True
+
+
+def stop_provider_keepwarm() -> None:
+    """Stop the keep-warm thread (tests)."""
+
+    global _keepwarm_thread
+    with _keepwarm_lock:
+        thread = _keepwarm_thread
+        _keepwarm_thread = None
+    _keepwarm_stop.set()
+    if thread is not None:
+        thread.join(timeout=5)
+
+
+#: Per-process ``SocialApp`` lookups, keyed by (site, provider, client id).  An
+#: app changes only when an operator edits it; a save, delete or site change
+#: in this process clears the cache at once (``core.ttl_cache`` write hooks and
+#: ``invalidate_social_app_cache``), and other processes see the change
+#: within the TTL.
+_social_app_cache: MonotonicTTLCache[tuple[Any, ...], SocialApp] = MonotonicTTLCache(
+    ttl_seconds=300.0,
+    invalidated_by_labels=frozenset(
+        {"socialaccount.socialapp", "socialaccount.socialapp_sites", "sites.site"}
+    ),
+)
+
+
+def invalidate_social_app_cache(sender: Any = None, **kwargs: Any) -> None:
+    """``m2m_changed`` receiver for ``SocialApp.sites``: adding or removing a
+    site writes the through table without a ``post_save``."""
+
+    del sender, kwargs
+    _social_app_cache.clear()
+
+
+#: How often a returning social sign-in refreshes ``User.last_login``.
+LAST_LOGIN_REFRESH = timedelta(hours=1)
+
+#: ID-token claims that differ on every sign-in (issue/expiry times, token
+#: hashes, the nonce).  They say nothing about the member, so a sign-in whose
+#: other provider data is unchanged does not rewrite the stored row for them.
+VOLATILE_EXTRA_DATA_KEYS = frozenset(
+    {"iat", "exp", "at_hash", "c_hash", "nonce", "auth_time", "jti"}
+)
+
+
+def _stable_extra_data(data: object) -> object:
+    if isinstance(data, dict):
+        return {key: value for key, value in data.items() if key not in VOLATILE_EXTRA_DATA_KEYS}
+    return data
+
+
+def _lookup_by_socialaccount(self: SocialLogin) -> bool:
+    """``SocialLogin._lookup_by_socialaccount`` with one read and no write.
+
+    allauth reads the social account, then its user in a second query, and
+    rewrites the account row on every sign-in.  That ``UPDATE`` was the
+    callback's first write, so every later read -- the identity state and
+    the provider-uid conflict check included -- went to the remote primary
+    (intake f4482c77).  Here the account, its user and the user's identity
+    state come in one joined read, and the row is written later, by
+    ``_save_looked_up_account`` after the identity checks passed, and only
+    when the provider data actually changed.  No result is cached across
+    requests: every sign-in reads the identity state afresh.
+    """
+
+    assert not self.is_existing  # nosec
+    try:
+        account = SocialAccount.objects.select_related("user", "user__identity").get(
+            provider=self.account.provider, uid=self.account.uid
+        )
+    except SocialAccount.DoesNotExist:
+        return False
+    incoming = self.account.extra_data
+    changed = _stable_extra_data(account.extra_data) != _stable_extra_data(incoming)
+    account.extra_data = incoming
+    self.account = account
+    self.user = account.user
+    # Read in this request, so ``is_existing`` need not ask again.
+    self._dtc_loaded_user_pk = account.user.pk  # type: ignore[attr-defined]
+    self._dtc_account_changed = changed  # type: ignore[attr-defined]
+    self._store_token()
+    return True
+
+
+_allauth_is_existing = SocialLogin.is_existing
+
+
+def _is_existing(self: SocialLogin) -> bool:
+    """allauth's ``is_existing`` without the ``EXISTS`` for a user this request read.
+
+    allauth asks twice per callback whether the user row exists.  A user that
+    ``_lookup_by_socialaccount`` just read is known to exist; any other user
+    (a signup, a survivor swapped in by identity resolution) is still asked.
+    """
+
+    user = self.user
+    pk = getattr(user, "pk", None)
+    if pk is not None and pk == getattr(self, "_dtc_loaded_user_pk", None):
+        return True
+    return bool(_allauth_is_existing.fget(self))  # type: ignore[attr-defined]
+
+
+def _save_looked_up_account(request: HttpRequest | None, sociallogin: SocialLogin) -> None:
+    """Write the social account row deferred by ``_lookup_by_socialaccount``."""
+
+    if not hasattr(sociallogin, "_dtc_account_changed"):
+        return
+    if sociallogin._dtc_account_changed:
+        # ``last_login`` is ``auto_now``: the save stamps it.
+        sociallogin.account.save(update_fields=["extra_data", "last_login"])
+        sociallogin._dtc_account_changed = False
+    socialaccount_signals.social_account_updated.send(
+        sender=SocialLogin, request=request, sociallogin=sociallogin
+    )
+
+
+def install_social_login_lookup() -> None:
+    """Swap in the single-read lookup (``AccountsConfig.ready``); idempotent."""
+
+    SocialLogin._lookup_by_socialaccount = _lookup_by_socialaccount  # type: ignore[method-assign]
+    SocialLogin.is_existing = property(_is_existing)  # type: ignore[method-assign,assignment]
+
+
+def _mark_social_signin(request: HttpRequest | None) -> None:
+    if request is not None:
+        request._dtc_social_signin = True  # type: ignore[attr-defined]
+
+
+def update_last_login(
+    sender: Any, user: Any, request: HttpRequest | None = None, **kwargs: Any
+) -> None:
+    """Django's ``update_last_login``, at most hourly for a social sign-in.
+
+    Replaces the stock ``user_logged_in`` receiver (same ``dispatch_uid``).  A
+    provider sign-in whose ``last_login`` is under an hour old skips the
+    ``UPDATE`` on the primary; every other login -- password, a first sign-in
+    (``last_login`` empty), a social sign-in after an hour -- writes it exactly
+    as before.
+    """
+
+    last_login = getattr(user, "last_login", None)
+    if (
+        getattr(request, "_dtc_social_signin", False)
+        and last_login is not None
+        and timezone.now() - last_login < LAST_LOGIN_REFRESH
+    ):
+        return
+    django_update_last_login(sender, user, **kwargs)
 
 
 class ConsolidatingSocialAccountAdapter(DefaultSocialAccountAdapter):
@@ -801,12 +1046,14 @@ class ConsolidatingSocialAccountAdapter(DefaultSocialAccountAdapter):
 
     def get_app(self, request, provider, client_id=None):
         # allauth resolves the same app more than once per callback (the
-        # provider lookup and the OAuth client each ask).  Memoize it for the
-        # rest of this request only, so a changed or removed app is seen by
-        # the next request and nothing crosses requests, threads or workers.
+        # provider lookup and the OAuth client each ask), and every sign-in
+        # start and callback asks again.  The app is configuration, not
+        # member data: cache it per process (``_social_app_cache``), cleared
+        # on any write to apps or sites.  A missing app is never cached.
+        site_id = settings.SITE_ID if request is not None else None
         try:
-            return memoized(
-                ("socialaccount.get_app", provider, client_id),
+            return _social_app_cache.get_or_compute(
+                (site_id, provider, client_id),
                 lambda: super(ConsolidatingSocialAccountAdapter, self).get_app(
                     request, provider, client_id=client_id
                 ),
@@ -844,6 +1091,7 @@ class ConsolidatingSocialAccountAdapter(DefaultSocialAccountAdapter):
         return False
 
     def pre_social_login(self, request, sociallogin):
+        _mark_social_signin(request)
         if sociallogin.is_existing:
             self._validate_existing_connection(request, sociallogin)
             return
@@ -988,6 +1236,9 @@ class ConsolidatingSocialAccountAdapter(DefaultSocialAccountAdapter):
                 reason="provider_uid_conflict",
                 user_ids=(user.pk,),
             )
+        # The checks above read the state committed before this request; the
+        # account row is written only after they passed.
+        _save_looked_up_account(request, sociallogin)
         sociallogin.user = user
 
 

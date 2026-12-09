@@ -13,6 +13,7 @@ import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from datetime import timedelta
 from typing import Any
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
@@ -30,6 +31,8 @@ from django.core.cache import cache
 from django.db import connection, transaction
 from django.db.backends.base.base import BaseDatabaseWrapper
 from django.test import Client, RequestFactory, TestCase, TransactionTestCase, override_settings
+from django.utils import timezone
+from requests import Session as requests_Session
 
 from accounts.auth import (
     ConsolidatingSocialAccountAdapter,
@@ -48,6 +51,7 @@ from accounts.tests.test_imported_account_social_matching import (
     _FakeProviderSession,
 )
 from accounts_ext.models import IdentityState
+from course_management.observability.events import event_schema_version
 
 PASSWORD = "synthetic-password-9faef1b6"
 
@@ -162,22 +166,35 @@ class SignInRoundTripBudgetTests(TransactionTestCase):
         self.assertEqual(trips.commits, 0, trips.statements)
         self.assertLessEqual(trips.total, 14, trips.statements)
         self.assertFalse(any("SAVEPOINT" in sql for sql in trips.statements))
+        # The start POST already resolved the provider app in this process.
         app_reads = [sql for sql in trips.statements if "socialaccount_socialapp" in sql]
-        self.assertEqual(len(app_reads), 1, app_reads)
+        self.assertEqual(app_reads, [])
 
-    def test_provider_app_is_read_once_per_request_and_again_next_request(self) -> None:
+    def test_provider_app_is_read_once_per_process_and_again_after_a_change(self) -> None:
         routes = ImportedAccountSignInTestCase.google_routes(
             uid="google-uid-app-memo",
             email="app.memo@example.invalid",
         )
-        for _attempt in range(2):
+        app_reads: list[str] = []
+        for attempt in range(3):
+            if attempt == 2:
+                # An operator edit clears the per-process cache at once.
+                app = SocialApp.objects.get(provider="google")
+                app.name = "Google (edited)"
+                app.save()
             client = Client()
-            state = _start(client, "google")
             with count_round_trips() as trips:
+                state = _start(client, "google")
                 response = _finish(client, "google", state, routes)
             self.assertEqual(response.status_code, 302)
-            app_reads = [sql for sql in trips.statements if "socialaccount_socialapp" in sql]
-            self.assertEqual(len(app_reads), 1, app_reads)
+            app_reads.append(str(sum("socialaccount_socialapp" in sql for sql in trips.statements)))
+        self.assertEqual(app_reads, ["1", "0", "1"])
+
+    def test_removing_the_app_from_the_site_is_seen_by_the_next_request(self) -> None:
+        self.assertEqual(Client().post("/accounts/github/login/").status_code, 302)
+        app = SocialApp.objects.get(provider="github")
+        app.sites.clear()
+        self.assertEqual(Client().post("/accounts/github/login/").status_code, 404)
 
     def test_password_login_round_trips(self) -> None:
         user = User.objects.create_user(
@@ -601,3 +618,414 @@ class EmailCollisionTests(TestCase):
         self.assertFalse(
             _has_unresolved_email_collision(email="absorbed@example.invalid", user_id=member.pk)
         )
+
+
+# -- intake f4482c77: returning sign-in callbacks ------------------------------
+
+#: AC1 of intake f4482c77, for a returning member whose provider data is
+#: unchanged.  Production adds one primary statement these SQLite tests never
+#: run: ``SELECT pg_current_wal_lsn()`` for the read-your-own-writes cookie
+#: (``core.db_router``), so the local budgets are one lower.
+CALLBACK_STATEMENTS = 10 - 1
+CALLBACK_PRIMARY_STATEMENTS = 6 - 1
+
+
+class _ReplicaSettings:
+    """``django.conf.settings`` as the router sees it, with a standby configured."""
+
+    def __getattr__(self, name: str) -> Any:
+        if name == "DATABASES":
+            return {**settings.DATABASES, "replica": settings.DATABASES["default"]}
+        return getattr(settings, name)
+
+
+@dataclass
+class _Routed:
+    statements: list[tuple[str, str]] = field(default_factory=list)
+
+    @property
+    def primary(self) -> list[str]:
+        return [sql for alias, sql in self.statements if alias == "primary"]
+
+    def describe(self) -> str:
+        return "\n".join(f"{alias:8s} {sql[:140]}" for alias, sql in self.statements)
+
+
+@contextmanager
+def routed_statements() -> Iterator[_Routed]:
+    """Record each statement and where the read-replica router would send it.
+
+    The test database has no standby, so the production router is installed
+    with a standby alias in its settings and ``db_for_read`` notes its answer
+    but returns ``default``.  A write, a read the router sent to the primary,
+    and a read that bypassed the router (``using("default")``) count as
+    primary.
+    """
+
+    from django.db import router as django_router
+
+    from core import db_router
+
+    routed = _Routed()
+    decision = threading.local()
+    router_db_for_read = db_router.PrimaryReplicaRouter.db_for_read
+
+    def recording_db_for_read(self: Any, model: Any, **hints: Any) -> str:
+        decision.alias = router_db_for_read(self, model, **hints)
+        return "default"
+
+    def record(execute: Any, sql: str, params: Any, many: bool, context: Any) -> Any:
+        alias = getattr(decision, "alias", None)
+        decision.alias = None
+        if db_router._is_write_sql(sql) or alias != "replica":
+            routed.statements.append(("primary", sql))
+        else:
+            routed.statements.append(("standby", sql))
+        return execute(sql, params, many, context)
+
+    with (
+        patch.object(db_router, "settings", _ReplicaSettings()),
+        patch.object(db_router.PrimaryReplicaRouter, "db_for_read", recording_db_for_read),
+        patch.dict(django_router.__dict__, {"routers": [db_router.PrimaryReplicaRouter()]}),
+        override_settings(OBSERVABILITY_EVENT_BACKENDS=["log"]),
+        connection.execute_wrapper(record),
+    ):
+        yield routed
+
+
+class ReturningCallbackStatementTests(TransactionTestCase):
+    """AC1/AC2 of intake f4482c77: a returning provider sign-in reads the
+    standby until it writes the session, and its identity checks stay live.
+
+    Before (same harness): 17 statements, 13 on the primary -- allauth's
+    account ``UPDATE`` came first and pinned every later read to the primary.
+    """
+
+    def setUp(self) -> None:
+        cache.clear()
+        _sign_in_apps()
+        self.google = ImportedAccountSignInTestCase.google_routes(
+            uid="google-uid-returning", email="returning@example.invalid"
+        )
+        self.github = ImportedAccountSignInTestCase.github_routes(
+            uid="github-uid-returning",
+            profile_email="returning@example.invalid",
+            emails=(("returning@example.invalid", True, True),),
+        )
+        self.user = User.objects.create_user(
+            username="returning-member", email="returning@example.invalid"
+        )
+        self.user.set_unusable_password()
+        self.user.save()
+        EmailAddress.objects.create(
+            user=self.user, email="returning@example.invalid", verified=True, primary=True
+        )
+        for provider, routes in (("google", self.google), ("github", self.github)):
+            client = Client()
+            response = _finish(client, provider, _start(client, provider), routes)
+            self.assertEqual(response.status_code, 302)
+            self.assertEqual(int(client.session["_auth_user_id"]), self.user.pk)
+        # Every request that records an event keeps the per-process schema
+        # version warm; its cold read goes to the standby in production
+        # (``SchemaVersionReadTests``), which this harness cannot route.
+        event_schema_version()
+
+    def _returning(self, provider: str, routes: dict[str, object]) -> tuple[Client, Any, _Routed]:
+        client = Client()
+        state = _start(client, provider)
+        with routed_statements() as routed:
+            response = _finish(client, provider, state, routes)
+        return client, response, routed
+
+    def _set_last_login(self, age: timedelta) -> None:
+        User.objects.filter(pk=self.user.pk).update(last_login=timezone.now() - age)
+
+    def test_returning_callbacks_stay_within_the_statement_budget(self) -> None:
+        for provider, routes in (("google", self.google), ("github", self.github)):
+            for age in (timedelta(minutes=5), timedelta(days=3)):
+                with self.subTest(provider=provider, last_login_age=age):
+                    self._set_last_login(age)
+                    client, response, routed = self._returning(provider, routes)
+                    self.assertEqual(response.status_code, 302)
+                    self.assertEqual(int(client.session["_auth_user_id"]), self.user.pk)
+                    self.assertLessEqual(
+                        len(routed.statements), CALLBACK_STATEMENTS, routed.describe()
+                    )
+                    self.assertLessEqual(
+                        len(routed.primary), CALLBACK_PRIMARY_STATEMENTS, routed.describe()
+                    )
+                    # The identity and provider-uid checks run before the first write.
+                    first_write = next(
+                        i for i, (alias, sql) in enumerate(routed.statements) if alias == "primary"
+                    )
+                    reads = [sql for _alias, sql in routed.statements[:first_write]]
+                    self.assertTrue(
+                        any(
+                            "socialaccount_socialaccount" in sql and "INNER JOIN" in sql
+                            for sql in reads
+                        ),
+                        routed.describe(),
+                    )
+                    self.assertTrue(
+                        any(
+                            sql.lstrip().upper().startswith("SELECT")
+                            and "NOT" in sql
+                            and "socialaccount_socialaccount" in sql
+                            for sql in reads
+                        ),
+                        routed.describe(),
+                    )
+                    self.assertFalse(
+                        any(
+                            "socialaccount_socialaccount" in sql
+                            and sql.lstrip().upper().startswith("UPDATE")
+                            for sql in routed.primary
+                        ),
+                        routed.describe(),
+                    )
+
+    def test_session_key_is_rotated_and_the_old_row_removed(self) -> None:
+        client = Client()
+        state = _start(client, "google")
+        anonymous_key = client.session.session_key
+        self.assertIsNotNone(anonymous_key)
+        response = _finish(client, "google", state, self.google)
+        self.assertEqual(response.status_code, 302)
+        signed_in_key = client.session.session_key
+        self.assertNotEqual(signed_in_key, anonymous_key)
+        self.assertFalse(Session.objects.filter(session_key=anonymous_key).exists())
+        self.assertTrue(
+            UserSession.objects.filter(session_key=signed_in_key, user_id=self.user.pk).exists()
+        )
+
+    def test_quarantine_refuses_the_very_next_sign_in(self) -> None:
+        IdentityState.objects.filter(user=self.user).update(
+            identity_state=IdentityState.States.QUARANTINED
+        )
+        for provider, routes in (("google", self.google), ("github", self.github)):
+            with self.subTest(provider=provider):
+                client, response, _routed = self._returning(provider, routes)
+                self.assertEqual(response.status_code, 409)
+                self.assertNotIn("_auth_user_id", client.session)
+
+    def test_conflicting_provider_identity_refuses_the_very_next_sign_in(self) -> None:
+        # The account now also holds a different Google identity.
+        SocialAccount.objects.create(user=self.user, provider="google", uid="google-uid-other")
+        stored = SocialAccount.objects.get(provider="google", uid="google-uid-returning")
+        client, response, _routed = self._returning("google", self.google)
+        self.assertEqual(response.status_code, 409)
+        self.assertNotIn("_auth_user_id", client.session)
+        # A refused sign-in writes nothing to the account row.
+        self.assertEqual(SocialAccount.objects.get(pk=stored.pk).last_login, stored.last_login)
+
+    def test_deactivated_account_is_refused(self) -> None:
+        User.objects.filter(pk=self.user.pk).update(is_active=False)
+        client, response, _routed = self._returning("google", self.google)
+        self.assertNotIn("_auth_user_id", client.session)
+        self.assertNotEqual(response.status_code, 200)
+
+    def test_other_session_revocation_still_finds_the_new_session(self) -> None:
+        from accounts.auth import _flush_other_user_sessions
+
+        client, response, _routed = self._returning("google", self.google)
+        self.assertEqual(response.status_code, 302)
+        revoked_key = client.session.session_key
+
+        class _OtherBrowser:
+            session = SessionStore()
+
+        _OtherBrowser.session.create()
+        _flush_other_user_sessions(_OtherBrowser(), self.user)
+
+        self.assertFalse(Session.objects.filter(session_key=revoked_key).exists())
+        self.assertFalse(UserSession.objects.filter(session_key=revoked_key).exists())
+        self.assertNotIn("_auth_user_id", client.session)
+
+    def test_changed_provider_data_is_written(self) -> None:
+        stored = SocialAccount.objects.get(provider="google", uid="google-uid-returning")
+        changed = ImportedAccountSignInTestCase.google_routes(
+            uid="google-uid-returning", email="returning@example.invalid"
+        )
+        payload = next(iter(changed.values()))
+        assert isinstance(payload, dict)
+        payload["given_name"] = "Renamed"
+        _client, response, routed = self._returning("google", changed)
+        self.assertEqual(response.status_code, 302)
+        updated = SocialAccount.objects.get(pk=stored.pk)
+        self.assertEqual(updated.extra_data["given_name"], "Renamed")
+        self.assertGreater(updated.last_login, stored.last_login)
+        # The row is written after the checks, inside the primary budget.
+        self.assertLessEqual(
+            len(routed.primary), CALLBACK_PRIMARY_STATEMENTS + 1, routed.describe()
+        )
+
+    def test_token_claims_alone_do_not_rewrite_the_row(self) -> None:
+        stored = SocialAccount.objects.get(provider="google", uid="google-uid-returning")
+        reissued = ImportedAccountSignInTestCase.google_routes(
+            uid="google-uid-returning", email="returning@example.invalid"
+        )
+        payload = next(iter(reissued.values()))
+        assert isinstance(payload, dict)
+        payload.update({"iat": 1, "exp": 2, "at_hash": "synthetic"})
+        _client, response, _routed = self._returning("google", reissued)
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(SocialAccount.objects.get(pk=stored.pk).extra_data, stored.extra_data)
+
+    def test_last_login_is_refreshed_at_least_hourly(self) -> None:
+        recent = timezone.now() - timedelta(minutes=10)
+        User.objects.filter(pk=self.user.pk).update(last_login=recent)
+        self._returning("google", self.google)
+        self.assertEqual(User.objects.get(pk=self.user.pk).last_login, recent)
+
+        stale = timezone.now() - timedelta(hours=1, minutes=1)
+        User.objects.filter(pk=self.user.pk).update(last_login=stale)
+        before = timezone.now()
+        self._returning("github", self.github)
+        refreshed = User.objects.get(pk=self.user.pk).last_login
+        assert refreshed is not None
+        self.assertGreaterEqual(refreshed, before)
+
+    def test_password_login_still_updates_last_login_every_time(self) -> None:
+        member = User.objects.create_user(
+            username="password-last-login", email="pw.last@example.invalid", password=PASSWORD
+        )
+        EmailAddress.objects.create(user=member, email=member.email, verified=True, primary=True)
+        recent = timezone.now() - timedelta(minutes=10)
+        User.objects.filter(pk=member.pk).update(last_login=recent)
+        client = Client()
+        client.post("/accounts/login/", {"login": member.email, "password": PASSWORD})
+        self.assertEqual(int(client.session["_auth_user_id"]), member.pk)
+        refreshed = User.objects.get(pk=member.pk).last_login
+        assert refreshed is not None
+        self.assertGreater(refreshed, recent)
+
+
+class SchemaVersionReadTests(TestCase):
+    def test_schema_version_reads_the_standby_once_per_process(self) -> None:
+        from course_management.observability import events
+
+        databases = {**settings.DATABASES, "replica": settings.DATABASES["default"]}
+        with (
+            override_settings(DATABASES=databases),
+            patch.object(events, "get_str_setting", return_value="7") as read,
+        ):
+            self.assertEqual(event_schema_version(), "7")
+            self.assertEqual(event_schema_version(), "7")
+        read.assert_called_once_with("observability.event_schema_version", using="replica")
+
+    def test_a_settings_write_clears_the_process_copy(self) -> None:
+        from community_base.config.models import Setting as PackageSetting
+
+        from core.models import OperationalSetting
+        from core.ttl_cache import invalidate_ttl_caches_for_model
+        from course_management.observability import events
+
+        for model in (OperationalSetting, PackageSetting):
+            with self.subTest(model=model._meta.label):
+                with patch.object(events, "get_str_setting", side_effect=["1", "2"]):
+                    self.assertEqual(event_schema_version(), "1")
+                    self.assertTrue(invalidate_ttl_caches_for_model(model))
+                    self.assertEqual(event_schema_version(), "2")
+                invalidate_ttl_caches_for_model(model)
+
+
+class ProviderKeepWarmTests(TestCase):
+    """AC3 of intake f4482c77: keep-warm never reaches request handling."""
+
+    def tearDown(self) -> None:
+        from accounts.auth import stop_provider_keepwarm
+
+        stop_provider_keepwarm()
+        super().tearDown()
+
+    def test_a_round_through_an_unreachable_provider_is_swallowed(self) -> None:
+        import requests
+
+        from accounts.auth import PROVIDER_KEEPWARM_URLS, keep_provider_connections_warm
+
+        calls: list[tuple[str, Any]] = []
+
+        class _Unreachable(requests.Session):
+            def head(self, url: str | bytes, **kwargs: Any) -> requests.Response:  # type: ignore[override]
+                calls.append((str(url), kwargs.get("timeout")))
+                raise requests.ConnectionError("provider unreachable")
+
+        self.assertEqual(keep_provider_connections_warm(_Unreachable()), 0)
+        self.assertEqual([url for url, _ in calls], list(PROVIDER_KEEPWARM_URLS))
+        self.assertTrue(all(timeout == (2.0, 5.0) for _, timeout in calls))
+
+    def test_a_round_reuses_the_shared_provider_pool(self) -> None:
+        from accounts.auth import _keepwarm_session, _shared_provider_adapter
+
+        session = _keepwarm_session()
+        self.assertIs(
+            session.get_adapter("https://oauth2.googleapis.com/"), _shared_provider_adapter()
+        )
+        pooled = _get_pooled_provider_session()
+        self.assertIs(pooled.get_adapter("https://api.github.com/"), _shared_provider_adapter())
+
+    def test_off_unless_enabled(self) -> None:
+        from accounts.auth import start_provider_keepwarm
+
+        with override_settings(SOCIAL_PROVIDER_KEEPWARM=False):
+            self.assertFalse(start_provider_keepwarm())
+
+    def test_failing_keep_warm_thread_leaves_sign_in_working(self) -> None:
+        import requests
+
+        from accounts import auth
+
+        rounds = threading.Event()
+
+        def unreachable(session: Any = None) -> int:
+            rounds.set()
+            raise requests.ConnectionError("provider unreachable")
+
+        with (
+            override_settings(SOCIAL_PROVIDER_KEEPWARM=True),
+            patch.object(auth, "PROVIDER_KEEPWARM_INTERVAL", (0.01, 0.02)),
+            patch.object(auth, "keep_provider_connections_warm", unreachable),
+        ):
+            self.assertTrue(auth.start_provider_keepwarm())
+            self.assertFalse(auth.start_provider_keepwarm())  # one per process
+            self.assertTrue(rounds.wait(5))
+            assert auth._keepwarm_thread is not None
+            self.assertTrue(auth._keepwarm_thread.is_alive())
+
+            _sign_in_apps()
+            routes = ImportedAccountSignInTestCase.google_routes(
+                uid="google-uid-keepwarm", email="keepwarm@example.invalid"
+            )
+            client = Client()
+            response = _finish(client, "google", _start(client, "google"), routes)
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("_auth_user_id", client.session)
+
+    def test_sign_in_requests_default_to_the_provider_timeouts(self) -> None:
+        session = _get_pooled_provider_session()
+        with patch.object(requests_Session, "request", autospec=True) as request:
+            session.request("POST", "https://oauth2.googleapis.com/token")
+        self.assertEqual(request.call_args.kwargs["timeout"], (2.0, 5.0))
+
+
+class SignInStartReadsStandbyTests(TransactionTestCase):
+    """Item 4 of intake f4482c77: the start POST reads the standby until it writes."""
+
+    def setUp(self) -> None:
+        cache.clear()
+        _sign_in_apps()
+
+    def test_start_post_writes_only_the_session_on_the_primary(self) -> None:
+        for provider in ("google", "github"):
+            with self.subTest(provider=provider):
+                client = Client()
+                with routed_statements() as routed:
+                    response = client.post(f"/accounts/{provider}/login/")
+                self.assertEqual(response.status_code, 302)
+                self.assertTrue(
+                    all(
+                        sql.lstrip().upper().startswith(("INSERT", "UPDATE"))
+                        for sql in routed.primary
+                    ),
+                    routed.describe(),
+                )

@@ -28,6 +28,7 @@ ACCOUNT_CANONICAL_ORIGIN = CSRF_TRUSTED_ORIGINS[0]
 # DTC_APEX_CUTOVER=true. Secondary hosts and private responses stay restricted.
 NOINDEX = True
 APEX_CUTOVER_ENABLED = env_flag("DTC_APEX_CUTOVER", default=False)  # noqa: F405
+SOCIAL_PROVIDER_KEEPWARM = env_flag("SOCIAL_PROVIDER_KEEPWARM", default=True)  # noqa: F405
 DATABASES = {
     "default": database_from_environment(  # noqa: F405
         environment=RuntimeEnvironment.PRODUCTION,  # noqa: F405
