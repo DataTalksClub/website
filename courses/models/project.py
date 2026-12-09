@@ -1,3 +1,4 @@
+import json
 import math
 import re
 import statistics
@@ -281,6 +282,22 @@ class ProjectVote(models.Model):
         )
 
 
+def decode_review_criteria_options(options):
+    """Return review criteria options as stored data, decoding a JSON string.
+
+    The CMP content import copied ``options`` from a SQLite TEXT column, so
+    production rows hold the JSON array as a jsonb *string*.  Readers iterate
+    the options as a list of dicts; decoding here keeps them working without
+    rewriting the stored rows.
+    """
+    if isinstance(options, str):
+        try:
+            return json.loads(options)
+        except ValueError:
+            return options
+    return options
+
+
 class ReviewCriteriaTypes(Enum):
     RADIO_BUTTONS = "RB"
     CHECKBOXES = "CB"
@@ -323,6 +340,13 @@ class ReviewCriteria(models.Model):
     review_criteria_type = models.CharField(
         max_length=2, choices=REVIEW_CRITERIA_TYPES
     )
+
+    @classmethod
+    def from_db(cls, db, field_names, values):
+        instance = super().from_db(db, field_names, values)
+        if "options" in instance.__dict__:
+            instance.options = decode_review_criteria_options(instance.options)
+        return instance
 
     def median_score(self) -> int:
         result = 0
