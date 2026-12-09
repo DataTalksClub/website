@@ -23,6 +23,8 @@ from urllib.parse import urlsplit
 import mistune
 from django.utils.html import strip_tags
 
+from core.markdown_fences import normalize_fences, unwrap_markdown_fence
+
 from .models import SyncedDocument
 from .services import sanitize_rendered_html
 
@@ -658,9 +660,10 @@ def render_faq_answer(
     course_slug = question.get("course")
     if not isinstance(course_slug, str):
         course_slug = None
-    markdown = _replace_image_tokens(
-        question["answer"], question.get("images", []), course_slug=course_slug
-    )
+    # Repair the fence spellings strict CommonMark shows as raw source (a whole answer
+    # wrapped in a ``markdown`` fence, under-indented code in a list item's fence).
+    answer = normalize_fences(unwrap_markdown_fence(question["answer"]))
+    markdown = _replace_image_tokens(answer, question.get("images", []), course_slug=course_slug)
     # Keep checked-in FAQ source content unchanged while replacing its legacy site link in the
     # rendered answer.  This prevents public pages from sending readers back to the legacy alias.
     markdown = _SLACK_LEGACY_URL_RE.sub(

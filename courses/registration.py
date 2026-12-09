@@ -7,6 +7,7 @@ import bleach
 import mistune
 
 from core.markdown_actions import BUTTON_CLASS_VALUES, BUTTON_PARAGRAPH_CLASS, markdown_buttons
+from core.markdown_fences import normalize_fences
 from core.seo import PRODUCTION_CANONICAL_HOST
 
 YOUTUBE_EMBED_BASE_URL = "https://www.youtube.com/embed"
@@ -211,10 +212,7 @@ def _allowed_markdown_attribute(tag: str, name: str, value: str) -> bool:
         # course-asset prefix is the one site-relative exception: those paths
         # exist only as importer-created database rows.
         value = value.strip()
-        return bool(
-            _PUBLIC_IMAGE_SOURCE_RE.match(value)
-            or _MANAGED_COURSE_ASSET_RE.match(value)
-        )
+        return bool(_PUBLIC_IMAGE_SOURCE_RE.match(value) or _MANAGED_COURSE_ASSET_RE.match(value))
     return True
 
 
@@ -276,7 +274,7 @@ def render_markdown(markdown_text):
     if not markdown_text:
         return ""
 
-    rendered_html = _COURSE_MARKDOWN(markdown_text)
+    rendered_html = _COURSE_MARKDOWN(normalize_fences(markdown_text))
     sanitized_html = bleach.clean(
         rendered_html,
         tags=ALLOWED_MARKDOWN_TAGS,
