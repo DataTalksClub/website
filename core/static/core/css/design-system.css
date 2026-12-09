@@ -2562,6 +2562,50 @@ span.person-chip-name {
   width: 0.95rem;
 }
 
+/* A sponsor block (public/_event_sponsors.html): "Sponsored by" and each
+   sponsor's logo -- under an event's facts, and in a course landing's
+   Sponsors chapter -- quiet like the side headings.  The logo sits on the light
+   plate the sponsor directory uses (--chart-ground), because sponsor
+   marks are drawn for white. */
+.event-sponsors {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+}
+
+.event-sponsors-label {
+  color: var(--muted);
+  font-size: 0.92rem;
+  font-weight: 700;
+}
+
+.event-sponsor {
+  align-items: center;
+  background: var(--chart-ground);
+  border: var(--border-soft);
+  border-radius: var(--radius-media);
+  color: var(--ink);
+  display: inline-flex;
+  font-weight: 700;
+  min-height: 2.75rem;
+  padding: var(--space-2) var(--space-3);
+  text-decoration: none;
+}
+
+a.event-sponsor:hover {
+  border-color: var(--indigo-soft);
+}
+
+.event-sponsor img {
+  display: block;
+  height: auto;
+  max-height: 1.75rem;
+  max-width: 9rem;
+  object-fit: contain;
+  width: auto;
+}
+
 .person-about-episodes h3 {
   font-size: 1rem;
   margin: 0 0 var(--space-2);

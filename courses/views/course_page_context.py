@@ -750,6 +750,26 @@ def _family_instructors(family: Any) -> tuple[dict[str, Any], ...]:
     )
 
 
+def _family_sponsors(family: Any) -> dict[str, Any]:
+    """The family's directory sponsors for the events' sponsor block, and their notes.
+
+    ``courses.CourseSponsor`` rows in order, each read into the same entry an
+    event page draws (``events.sponsors.sponsor_entry``: name, logo URL, and
+    the ``/sponsors`` entry or the sponsor's own site), plus each link's
+    non-empty ``note`` -- the line on what the sponsor provides for this course.
+    No rows: no entries, and the page draws no Sponsors chapter.
+    """
+
+    from courses.models import CourseSponsor
+    from events.sponsors import sponsor_entry, sponsor_link_queryset
+
+    links = list(sponsor_link_queryset(CourseSponsor).filter(course=family))
+    return {
+        "entries": [sponsor_entry(link.sponsor) for link in links],
+        "notes": [link.note.strip() for link in links if link.note.strip()],
+    }
+
+
 def family_lede(family: Course) -> str:
     """Return the family's one-line lede, or nothing when it would repeat the heading.
 
@@ -1843,6 +1863,9 @@ def _family_public_context(family: Course, today, page_path: str) -> dict:
             ),
         ),
         "family_instructors": _family_instructors(family),
+        # The family's directory sponsors (courses.CourseSponsor), drawn with
+        # the event page's sponsor block, and what each provides.
+        "family_sponsors": _family_sponsors(family),
         "family_next_cohort": hero_next_cohort,
         "family_offered_cohort": offered_cohort,
         "family_register_label": f"Register for {cohort_words(offered_cohort)}",

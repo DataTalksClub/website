@@ -4,6 +4,7 @@ from django.contrib.auth import get_user_model
 from . import (  # noqa: F401
     cmp_import,
     cohort,
+    course_sponsor,
     curriculum,
     curriculum_import,
     email_verification,
@@ -36,6 +37,7 @@ from .cohort import (
     LeaderboardComplaint,
     RegistrationCampaign,
 )
+from .course_sponsor import CourseSponsor
 from .curriculum import (
     CurriculumFlowItem,
     FlowItem,
@@ -117,6 +119,7 @@ __all__ = (
     "PendingCourseRegistration",
     "CourseCurriculumImportRun",
     "Course",
+    "CourseSponsor",
     "CriteriaResponse",
     "DeliveryMode",
     "EmailVerification",

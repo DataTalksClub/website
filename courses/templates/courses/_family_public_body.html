@@ -1,8 +1,8 @@
 {% load faq project_gallery static %}
 {% comment %}
   The family landing's viewer-independent chapters (intro, program and
-  schedule, audience, course project, journey, instructors, proof, stories, certificate,
-  questions).  courses.views.course_page_context renders this once per
+  schedule, audience, course project, journey, instructors, sponsors, proof,
+  stories, certificate, questions).  courses.views.course_page_context renders this once per
   family/day/generation into the shared public cache, so signed-in readers
   reuse it (intake 912defc0).  It must never read the request, the user or a
   CSRF token: every per-viewer piece stays in course_family.html.
@@ -104,6 +104,27 @@
             {% for instructor in family_instructors %}
               {% include "public/_person_about.html" with person=instructor role=instructor.role bio_text=instructor.line only %}
             {% endfor %}
+          </div>
+        </section>
+      {% endif %}
+
+      {% if family_sponsors.entries %}
+        <section class="family-chapter family-sponsors" aria-labelledby="sponsors-heading" data-testid="course-sponsors">
+          <div class="band-head">
+            <div>
+              <h2 id="sponsors-heading">Sponsors</h2>
+              {% for note in family_sponsors.notes %}
+                <p>{{ note }}</p>
+              {% endfor %}
+            </div>
+          </div>
+          {% comment %}
+            The event page's sponsor block (public/event_detail.html): each
+            directory sponsor's logo on the light plate, linked to its
+            /sponsors entry or its own site, through public/_event_sponsors.html.
+          {% endcomment %}
+          <div class="event-sponsors">
+            {% include "public/_event_sponsors.html" with sponsors=family_sponsors.entries hide_label=True only %}
           </div>
         </section>
       {% endif %}
