@@ -508,8 +508,10 @@ but none after the last, at the course rows' block padding. Each item
 | # | Copy (title — description) | Action | Completes when | Skippable |
 | --- | --- | --- | --- | --- |
 | 1 | **Pick your first course** — Free, cohort-based, with homework, projects, and a certificate at the end. | `Browse courses` → `/courses` | `my_cohorts` non-empty (derived) | yes |
-| 2 | **Join the DataTalks.Club Slack** — Where course questions get asked and answered. | `Join Slack` → `/slack` | on click (persisted key) — no membership signal exists in this codebase, unlike AISL's `slack_member` | yes |
-| 3 | **Tell us about you** — Your name, country, and role prefill every course registration. Enter them once. | `Add your details` → `/accounts/welcome/` | profile-complete (derived, §7.1.2) | yes |
+| 2 | **Tell us about you** — Your name, country, and role prefill every course registration. Enter them once. | `Add your details` → `/accounts/welcome/` | profile-complete (derived, §7.1.2) | yes |
+| 3 | **Join the DataTalks.Club Slack** — Where course questions get asked and answered. | `Join Slack` → `/community/slack/` (the `slack_access` join flow) | the account is a Slack member, or has a pending/approved/joined join application (derived) — never on the click (owner 2026-12-09) | yes |
+
+Slack is always the last item (owner 2026-12-09).
 
 When all three are complete or skipped, the card swaps once to:
 
@@ -524,7 +526,7 @@ blank=True)` mirroring AISL's `user.dashboard_dismissals`, written through a
 POST endpoint (suggested `/accounts/home/dismiss/`, `@login_required`,
 allowlisted keys only, AISL precedent
 `ai-shipping-labs/accounts/views/account.py:687-761`). Keys:
-`getting_started_skip_course`, `getting_started_slack_done`,
+`getting_started_skip_course`,
 `getting_started_skip_slack`, `getting_started_skip_profile`,
 `getting_started_checklist` (the final dismiss), `profile_nudge` (§9).
 Progressive enhancement: each Skip is a real form POST that redirects back
@@ -945,10 +947,9 @@ code paths named, and state 1 was verified live today.
    Default: **yes** (same `Q(user)|Q(email_normalized)` rule the
    registration views use), becoming moot when `CourseRegistration.user`
    turns non-nullable per open-decisions §6.
-6. **Slack checklist completion** has no signal (no `slack_member` field
-   here, unlike AISL). Default: **complete-on-click + Skip**; a real signal
-   arrives, if ever, with the MemberProfile/Slack work
-   (open-decisions §19).
+6. **Slack checklist completion** — resolved (owner 2026-12-09):
+   complete-on-click hid unfinished checklists, so the item reads the
+   `slack_access` membership and join application, plus Skip.
 7. **Should signed-in users be able to reach the marketing homepage?**
    Default: **no dedicated path**; all of its content is in the masthead.
    Cheapest later fix is a footer link.

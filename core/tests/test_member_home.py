@@ -176,7 +176,7 @@ class MemberHomeStateTests(TestCase):
         self.assertLess(body.index('id="checklist-heading"'), body.index("Your courses"))
 
         self.member.home_dismissals = {
-            "getting_started_slack_done": True,
+            "getting_started_skip_slack": True,
             "getting_started_skip_profile": True,
         }
         self.member.save(update_fields=["home_dismissals"])
@@ -184,8 +184,64 @@ class MemberHomeStateTests(TestCase):
         self.assertIn("You're ready to go", body)
         self.assertGreater(body.index('id="checklist-heading"'), body.index("Your courses"))
 
-    def test_the_checklist_marks_done_items_and_leaves_one_action_per_open_item(self):
+    def test_a_slack_click_without_joining_keeps_the_unfinished_checklist_on_top(self):
+        """Owner 2026-12-09: the checklist left the home though Slack was never joined.
+
+        Clicking "Join Slack" on the home or the cohort page used to store
+        ``getting_started_slack_done``; with a course and a profile that made
+        the checklist "complete", so it dropped below the courses as the ready
+        card.  Slack is now done only when the member is in Slack or has asked
+        to join, and it is the last item, linking to the Slack join flow.
+        """
+
+        from django.apps import apps
+
+        cohort = _module_cohort(slug="zoomcamp-slack", year=2026, title="Zoomcamp Slack")
+        Enrollment.objects.create(student=self.member, course=cohort)
+        LearnerProfile.objects.update_or_create(
+            user=self.member,
+            defaults={
+                "certificate_name": "Ada Lovelace",
+                "country": "Germany",
+                "registration_role": "data_engineer",
+            },
+        )
+        # What an account carries after the old click-to-complete link.
         self.member.home_dismissals = {"getting_started_slack_done": True}
+        self.member.save(update_fields=["home_dismissals"])
+
+        body = self.client.get(reverse("home")).content.decode()
+        start = body.index('id="checklist-heading"')
+        card = body[start : body.index("</section>", start)]
+        self.assertNotIn("You're ready to go", body)
+        self.assertLess(start, body.index("Your courses"))
+        self.assertIn("2 of 3 done", card)
+        rows = card.split('class="list-row checklist-row')[1:]
+        self.assertEqual(len(rows), 3)
+        self.assertIn("Join the DataTalks.Club Slack", rows[-1])
+        self.assertIn(f'href="{reverse("slack-access:application")}"', rows[-1])
+        self.assertNotIn(f'href="{reverse("slack")}"', card)
+        self.assertNotIn('name="redirect_to"', card)
+
+        application = apps.get_model("slack_access", "Application")
+        request = application.objects.create(user=self.member, who="w", work="w", what="w")
+        body = self.client.get(reverse("home")).content.decode()
+        self.assertIn("You're ready to go", body)
+
+        request.state = "rejected"
+        request.save(update_fields=["state"])
+        body = self.client.get(reverse("home")).content.decode()
+        self.assertNotIn("You're ready to go", body)
+
+        request.delete()
+        apps.get_model("slack_access", "Membership").objects.create(
+            user=self.member, slack_user_id="U0SLACK"
+        )
+        body = self.client.get(reverse("home")).content.decode()
+        self.assertIn("You're ready to go", body)
+
+    def test_the_checklist_marks_done_items_and_leaves_one_action_per_open_item(self):
+        self.member.home_dismissals = {"getting_started_skip_slack": True}
         self.member.save(update_fields=["home_dismissals"])
 
         body = self.client.get(reverse("home")).content.decode()
@@ -571,9 +627,22 @@ class MemberHomeContextCacheTests(TestCase):
         body, _ = self._get()
         self.assertNotIn("Your courses", body)
         self.assertIsNotNone(backend.get(key))
-        self.member.home_dismissals = {"getting_started_slack_done": True}
+        self.member.home_dismissals = {"getting_started_skip_slack": True}
         self.member.save(update_fields=["home_dismissals"])
         self.assertIsNone(backend.get(key))
+
+    def test_a_slack_join_request_clears_the_entry(self):
+        from django.apps import apps
+
+        from courses.services.member_home_cache import _backend, member_home_key
+
+        key = member_home_key(self.member.pk)
+        self._get()
+        self.assertIsNotNone(_backend().get(key))
+        apps.get_model("slack_access", "Application").objects.create(
+            user=self.member, who="w", work="w", what="w"
+        )
+        self.assertIsNone(_backend().get(key))
 
     def test_another_members_write_keeps_this_members_entry(self):
         from courses.services.member_home_cache import _backend, member_home_key
@@ -660,7 +729,6 @@ class HomeDismissalTests(TestCase):
             frozenset(
                 {
                     "getting_started_skip_course",
-                    "getting_started_slack_done",
                     "getting_started_skip_slack",
                     "getting_started_skip_profile",
                     "getting_started_checklist",
@@ -706,16 +774,18 @@ class HomeDismissalTests(TestCase):
         self.assertEqual(self.other.home_dismissals, {})
         self.assertEqual(self.member.home_dismissals, {"getting_started_skip_slack": True})
 
-    def test_the_slack_row_records_the_click_and_still_goes_to_slack(self):
-        response = self.client.post(
-            self.url,
-            {"key": "getting_started_slack_done", "redirect_to": "slack"},
-        )
+    def test_slack_is_no_dismissal_and_no_redirect_target(self):
+        """Joining Slack is read from the join flow, never recorded on a click."""
 
-        self.assertEqual(response.status_code, 302)
-        self.assertEqual(response.headers["Location"], reverse("slack"))
-        self.member.refresh_from_db()
-        self.assertEqual(self.member.home_dismissals, {"getting_started_slack_done": True})
+        refused = self.client.post(
+            self.url, {"key": "getting_started_slack_done", "redirect_to": "slack"}
+        )
+        self.assertEqual(refused.status_code, 400)
+
+        response = self.client.post(
+            self.url, {"key": "getting_started_skip_slack", "redirect_to": "slack"}
+        )
+        self.assertRedirects(response, reverse("home"))
 
     def test_an_unknown_destination_falls_back_to_the_home_page(self):
         response = self.client.post(

@@ -7,8 +7,9 @@ The built context is kept here for ``MEMBER_HOME_CONTEXT_TTL`` seconds, per
 member, in the default cache, and is dropped:
 
 * when that member's own rows change -- an enrolment, a homework or project
-  submission, a course registration, a lesson read, the learner profile or
-  the account row (checklist dismissals) -- now and again after the write
+  submission, a course registration, a lesson read, the learner profile, a
+  Slack join application or membership, or the account row (checklist
+  dismissals) -- now and again after the write
   commits.  The registration confirm paths flip rows with a queryset
   ``UPDATE`` (no ``post_save``) and call ``forget_member_home`` themselves;
 * when any public content write bumps the anonymous page-cache generation
@@ -158,6 +159,9 @@ _MEMBER_ROWS = (
     ("courses", "CourseRegistration", "user_id"),
     ("courses", "UnitReadState", "user_id"),
     ("courses", "LearnerProfile", "user_id"),
+    # The checklist's Slack item reads the join flow's rows.
+    ("slack_access", "Application", "user_id"),
+    ("slack_access", "Membership", "user_id"),
 )
 
 
