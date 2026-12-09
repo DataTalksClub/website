@@ -1,4 +1,4 @@
-"""The cohort page's "Get set up" list for a learner in the cohort.
+"""The cohort page's "Your first steps" list for a learner in the cohort.
 
 The setup steps a registrant used to see once, on the registration done
 state, live where the learner comes back to: the cohort page (owner feedback
@@ -122,11 +122,13 @@ def cohort_setup_context(user, cohort, *, is_learner: bool, invite_link=None) ->
     steps = cohort_setup_steps(user, cohort, share_url=share_url)
     if all(step.complete for step in steps):
         return {"cohort_setup": None}
+    done_count = sum(1 for step in steps if step.complete)
     return {
         "cohort_setup": {
             "steps": steps,
-            "done_count": sum(1 for step in steps if step.complete),
+            "done_count": done_count,
             "total": len(steps),
+            "done_percent": round(100 * done_count / len(steps)),
             "dismiss_key": COURSE_SETUP_DISMISSED,
         }
     }

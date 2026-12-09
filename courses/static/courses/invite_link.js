@@ -2,8 +2,10 @@
  *
  * Any element with data-invite-copy="<url>" copies that URL.  A sibling
  * [data-invite-copy-status] inside the same row announces the result to
- * screen readers.  Without clipboard access the URL text is selected instead,
- * so it can still be copied by hand.  Safe to load more than once.
+ * screen readers.  Without clipboard access the URL is selected instead (the
+ * read-only field's value, or the element's text), so it can still be copied
+ * by hand.  Focusing the read-only field selects the whole link too.  Safe to
+ * load more than once.
  */
 (function () {
   if (window.dtcInviteCopyReady) {
@@ -25,6 +27,11 @@
   function selectUrl(button) {
     var target = rowOf(button).querySelector("[data-invite-url]");
     if (!target) {
+      return;
+    }
+    if (typeof target.select === "function") {
+      target.focus();
+      target.select();
       return;
     }
     try {
@@ -54,6 +61,13 @@
     selectUrl(button);
     announce(button, "Copy failed. The link is selected; copy it by hand.");
   }
+
+  document.addEventListener("focusin", function (event) {
+    var field = event.target;
+    if (field && field.matches && field.matches("input[data-invite-url]")) {
+      field.select();
+    }
+  });
 
   document.addEventListener("click", function (event) {
     var button = event.target.closest("[data-invite-copy]");

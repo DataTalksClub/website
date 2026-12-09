@@ -2,7 +2,7 @@
 
 Every cohort that takes registrations has an **Invite friends** page at
 `/courses/<family>/<cohort>/invite`. Learners reach it from the cohort page nav,
-from the "Get set up" invite row, from the registration done state and from
+from the "Your first steps" invite block, from the registration done state and from
 the email confirmation page. The page shows:
 
 - the learner's personal invite link (`courses.services.invite_links`);

@@ -277,7 +277,7 @@ the visitor's next registration on the same campaign records `referred_by` = the
 inviter's registration. Other campaigns, unknown codes and self-invites are ignored and
 never fail a registration; an existing `referred_by` (a cross-sell) is never replaced.
 The visitor is shown nothing about the inviter. The link appears in the cohort page's
-"Get set up" section (`courses/_invite_link.html`) and as one line per course on the
+"Your first steps" card (`courses/_invite_link.html`) and as one line per course on the
 member home, never on the registration done screen. Studio's campaign registrations page
 lists invite counts per inviter (same-campaign referrals only). This generalises CMP's
 GenMedia referral program; its existing referrals are carried over by

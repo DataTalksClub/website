@@ -441,7 +441,7 @@ def course_page_context(data: CoursePageData) -> dict:
         data.user, data.course, data.registration_campaign, wall_context
     )
     # The learner's personal invite link for this course, rendered by
-    # courses/_invite_link.html as a row of the "Get set up" list; None when
+    # courses/_invite_link.html under the "Your first steps" list; None when
     # there is nothing to invite to or the reader has no registration that can invite.
     context["invite_link"] = invite_link_for_family(
         data.user,

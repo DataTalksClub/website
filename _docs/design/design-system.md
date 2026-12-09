@@ -471,7 +471,7 @@ borders (a chevron, a tick, a chart key) are reviewed rows in that test.
 | Media frame | `--border-soft` | `--radius-media` | none | `.prose img`, `.prose-chart-card`, `.prose-scroll` (tables), `.prose pre`, `.player-frame`, `.unit-video`, `.book-cover`, event media, instructor photos |
 | In-content block | `--border-soft` (or `--border-quiet`) | `--radius-media` | none | `.callout`, `.prose blockquote`, `.cb-alert`, `.book-replies`, empty states |
 | Input | `--border-field` | `--radius-control` | none | `.field-input`, `.form-control`, `.cb-field`, entrance and event-register fields; read-only values use `--border-soft` |
-| Search field | `--border-strong` | `--radius-control` | none (the button beside it keeps `--shadow-cta`) | `.search-row` (`core/_search_row.html`): the field takes its Search button's ink edge, radius and 3.25rem height so the pair reads as one control; focus is `--outline-focus`. Every search box is this partial. The newsletter signup (`.newsletter-form-row`, `core/_newsletter_signup_form.html`) is the same pairing with Subscribe |
+| Search field | `--border-strong` | `--radius-control` | none (the button beside it keeps `--shadow-cta`) | `.search-row` (`core/_search_row.html`): the field takes its Search button's ink edge, radius and 3.25rem height so the pair reads as one control; focus is `--outline-focus`. Every search box is this partial. The newsletter signup (`.newsletter-form-row`, `core/_newsletter_signup_form.html`) is the same pairing with Subscribe, and `.copy-field` the same pairing joined edge to edge with Copy |
 | Button / CTA | `--border-strong` | `--radius-control` or `--radius-pill` | a `--shadow-cta*` token | `.cta`, `.signup-button`, `.pill-button`, `.cohort-tab`, nav toggles |
 | Filter pill / page number | `--border-soft`; the current one is filled `--ink` | `--radius-pill` (page numbers `--drawn-circle*`) | none; hover tints the edge to `--indigo-soft` | `.filter-pill` rows: podcast seasons, `/events` Upcoming/Past, course filters, and `.pagination` numbers. A choice among soft things, not a call to action |
 | Carousel arrow | `--border-soft` | `--radius-pill` | none; hover tints the edge to `--indigo-soft` like a soft card | `.scroller-button`: it pages through soft cards, so it wears their edge, not the CTA's ink. Ink chevron, 2.75rem (44px) disc, shared focus ring. Every carousel puts its arrows at the top right of the band head |
@@ -1230,6 +1230,21 @@ fields sit on `--sand`.
 2px V inset from the right edge, with `2.75rem` of right padding kept clear for it.
 The mark is two gradient squares rather than an SVG data URL so it reads the
 `--indigo` token and follows the theme; the invalid state keeps it.
+
+**A value to copy is a copy field.** `.copy-field` holds a readonly
+`.field-input` and the `.cta` that copies it, attached on its right so the pair
+reads as one control (the field takes the button's ink edge, as in the search row,
+and cuts a long value with an ellipsis). A personal invite link is the one user:
+`courses/_invite_link.html` draws `.invite-link` — optional `.invite-link-title`
+and `.invite-link-description`, then the copy field with "Share on X" beside it in
+`.invite-link-actions`, both full width on a phone.
+
+```html
+<div class="copy-field">
+  <input class="field-input" type="text" readonly value="…" aria-label="Your invite link">
+  <button class="cta cta-compact cta-secondary" type="button">Copy link</button>
+</div>
+```
 
 **A disabled field drops to a `--line-soft` edge; a readonly field does not.** WCAG
 1.4.11 exempts an *inactive* component from the 3:1 non-text floor, and readonly is

@@ -21,7 +21,7 @@ from accounts.home_dismissals import HOME_DISMISSAL_KEYS
 # names, never a caller-supplied path: an arbitrary `next` here would be an
 # open redirect on an authenticated POST.
 REDIRECT_TARGETS = frozenset({"home", "slack"})
-# The cohort page's "Get set up" list returns its reader to the cohort page
+# The cohort page's "Your first steps" list returns its reader to the cohort page
 # they dismissed an item on.  Only a same-site path under /courses/ is
 # accepted, so this is no open redirect either.
 RETURN_PATH_PREFIX = "/courses/"

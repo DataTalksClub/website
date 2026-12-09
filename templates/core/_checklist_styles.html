@@ -1,78 +1,124 @@
-      /* --- checklist ------------------------------------------------------ *
+      /* --- first steps checklist ------------------------------------------ *
        *
-       * The setup checklist card: the member home's "Getting started"
-       * (`core/_member_home_checklist.html`) and the cohort page's "Get set
-       * up" (`courses/_cohort_setup.html`).  One card, a heading row with an
-       * optional dismiss, a progress bar and a dashed row per step whose
-       * actions sit on the right; a done step reads quietly.
+       * The cohort page's "Your first steps" card
+       * (`courses/_cohort_setup.html`).  One card: a heading row whose
+       * dismiss sits on the title's centre line, a thin progress bar with its
+       * "1 of 3 done" note, then one row pattern for every step -- the state
+       * mark, the title over a one-line description, and a fixed action
+       * column so the steps' actions start on one line from row to row.  The
+       * rows share one block padding and the last draws no rule.  The invite
+       * link is not a step: it sits under the list on its own tinted panel.
        * ------------------------------------------------------------------ */
 
-      .checklist-ready-head,
-      .checklist-card > div:first-child {
+      .checklist-card-head {
         align-items: center;
+        column-gap: var(--space-4);
         display: flex;
         justify-content: space-between;
-        gap: var(--space-4);
       }
 
+      .checklist-card-head h2 {
+        margin: 0;
+      }
+
+      /* A real 2.75rem target, pulled back by its own inner space so the ×
+         itself lines up with the card's right edge and the title's centre. */
       .checklist-dismiss {
+        align-items: center;
         appearance: none;
         background: transparent;
         border: 0;
-        border-radius: var(--radius-sm);
+        border-radius: var(--radius-control);
         color: var(--body-text);
         cursor: pointer;
-        font-size: 1.1rem;
+        display: inline-flex;
+        font-size: 1.5rem;
+        justify-content: center;
         line-height: 1;
-        min-height: 1.5rem;
-        min-width: 1.5rem;
-        padding: 0;
+        margin: calc(var(--space-3) * -1);
+        min-height: 2.75rem;
+        min-width: 2.75rem;
       }
 
-      .checklist-row {
-        --row-cols: minmax(0, 1fr) auto;
-      }
-
-      .checklist-item-title {
+      .checklist-dismiss:hover {
         color: var(--ink);
-        font-weight: 700;
+      }
+
+      .checklist-progress {
+        align-items: center;
+        display: flex;
+        column-gap: var(--space-3);
+        flex-wrap: wrap;
+        row-gap: var(--space-1);
+      }
+
+      .checklist-progress .progress {
+        flex: 0 1 10rem;
+      }
+
+      .checklist-progress .mono-note {
         margin: 0;
+      }
+
+      .checklist-list > :last-child {
+        border-bottom: 0;
+      }
+
+      /* Mark, words, actions.  The action column has one width on every
+         row, and inside it the step's action fills the first track and
+         "Mark done" the second, so the buttons are one width and start on
+         one line whatever their labels say. */
+      .checklist-row {
+        align-items: center;
+        gap: var(--space-2) var(--space-4);
+        grid-template-columns: auto minmax(0, 1fr);
+      }
+
+      @media (min-width: 48rem) {
+        .checklist-row {
+          grid-template-columns: auto minmax(0, 1fr) 15rem;
+        }
+      }
+
+      /* The drawn-mark family (design-system "Borders": .step-number): an
+         empty hand-drawn circle while open, filled green with a check once
+         done.  Each row turns the radius so three marks still read as drawn. */
+      .checklist-mark {
+        align-items: center;
+        align-self: start;
+        background: var(--card);
+        border: var(--border-strong);
+        border-radius: var(--drawn-circle);
+        color: var(--on-green);
+        display: inline-flex;
+        font-size: 0.78rem;
+        font-weight: 800;
+        height: 1.5rem;
+        justify-content: center;
+        margin-top: 0.1rem;
+        width: 1.5rem;
+      }
+
+      .checklist-row:nth-child(2) .checklist-mark {
+        border-radius: var(--drawn-circle-b);
+      }
+
+      .checklist-row:nth-child(3) .checklist-mark {
+        border-radius: var(--drawn-circle-c);
+      }
+
+      .checklist-row.is-done .checklist-mark {
+        background: var(--green);
       }
 
       .checklist-item-description {
         color: var(--body-text);
         font-size: 0.88rem;
-        margin: 0.15rem 0 0;
+        margin: var(--space-1) 0 0;
       }
 
-      .checklist-row-actions {
-        align-items: center;
-        display: flex;
-        flex-wrap: wrap;
-        gap: var(--space-2);
-      }
-
-      .checklist-skip {
-        appearance: none;
-        background: transparent;
-        border: 0;
-        color: var(--body-text);
-        cursor: pointer;
-        font: inherit;
-        font-size: 0.85rem;
-        min-height: 1.5rem;
-        min-width: 1.5rem;
-        padding: var(--space-1) var(--space-1);
-        text-decoration: underline;
-        text-underline-offset: 0.2em;
-      }
-
-      @media (max-width: 47.99rem) {
-        .checklist-row-actions {
-          justify-content: space-between;
-        }
-      }
-
+      /* The title is the design system's `.checklist-item-title`, one rule
+         with the invite block's title, so the two read the same. */
       .checklist-row.is-done .checklist-item-title,
       .checklist-row.is-done .checklist-item-description {
         color: var(--muted);
@@ -80,4 +126,50 @@
 
       .checklist-row.is-done .checklist-item-title {
         font-weight: 600;
+      }
+
+      .checklist-row-actions {
+        align-items: center;
+        display: grid;
+        gap: var(--space-2);
+        grid-column: 2;
+        grid-template-columns: minmax(0, 1fr) 5.5rem;
+      }
+
+      @media (min-width: 48rem) {
+        .checklist-row-actions {
+          grid-column: 3;
+        }
+      }
+
+      .checklist-row-actions .checklist-primary {
+        width: 100%;
+      }
+
+      /* "Mark done": the quiet second action, a text button with the full
+         target height, centred on the primary's line. */
+      .checklist-skip {
+        appearance: none;
+        background: transparent;
+        border: 0;
+        border-radius: var(--radius-sm);
+        color: var(--body-text);
+        cursor: pointer;
+        font: inherit;
+        font-size: 0.85rem;
+        min-height: 2.75rem;
+        padding: 0 var(--space-1);
+        text-decoration: underline;
+        text-underline-offset: 0.2em;
+        white-space: nowrap;
+        width: 100%;
+      }
+
+      .checklist-skip:hover {
+        color: var(--indigo);
+      }
+
+      .checklist-invite {
+        margin-top: var(--space-2);
+        padding: var(--space-4);
       }

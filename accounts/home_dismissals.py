@@ -15,7 +15,7 @@ CHECKLIST_SLACK_DONE = "getting_started_slack_done"
 CHECKLIST_SKIP_SLACK = "getting_started_skip_slack"
 CHECKLIST_SKIP_PROFILE = "getting_started_skip_profile"
 CHECKLIST_DISMISSED = "getting_started_checklist"
-# The cohort page's "Get set up" list (courses/views/cohort_setup.py).  Slack
+# The cohort page's "Your first steps" list (courses/views/cohort_setup.py).  Slack
 # shares the checklist's own key, so joining from either surface completes both.
 COURSE_SETUP_YOUTUBE_DONE = "course_setup_youtube_done"
 COURSE_SETUP_SHARE_DONE = "course_setup_share_done"

@@ -5237,6 +5237,85 @@ select.form-control.is-invalid {
   }
 }
 
+/* Copy field: a read-only value (a personal link) with the button that
+   copies it attached on its right, so the two read as one control.  The
+   field takes the button's ink edge, like the search row, and gives up
+   its right edge and right corners to the button.  The value is cut with
+   an ellipsis rather than wrapping or widening the column; the whole
+   value is still what the field holds and what the button copies. */
+.copy-field {
+  display: flex;
+  min-width: 0;
+}
+
+.copy-field > .field-input {
+  border: var(--border-strong);
+  border-end-end-radius: 0;
+  border-inline-end: 0;
+  border-start-end-radius: 0;
+  flex: 1 1 auto;
+  font-size: 0.88rem;
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+  text-overflow: ellipsis;
+}
+
+.copy-field > .cta {
+  border-end-start-radius: 0;
+  border-start-start-radius: 0;
+  flex: none;
+}
+
+/* A personal invite link (`courses/_invite_link.html`): an optional
+   title, description and page link, then the copy field with "Share on
+   X" beside it.  On a phone the copy field and the share button each take
+   the full width, one under the other. */
+.invite-link {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.invite-link-text {
+  display: grid;
+  gap: var(--space-1);
+}
+
+/* The title of one item in a short card list: a first-steps row and the
+   invite block under it share it, so every item heading is one size. */
+.checklist-item-title,
+.invite-link-title {
+  color: var(--ink);
+  font-size: 1rem;
+  font-weight: 700;
+  margin: 0;
+}
+
+.invite-link-description {
+  color: var(--body-text);
+  font-size: 0.88rem;
+}
+
+.invite-link-actions {
+  align-items: center;
+  column-gap: var(--space-3);
+  display: flex;
+  flex-wrap: wrap;
+  row-gap: var(--space-2);
+}
+
+.invite-link-actions > .copy-field {
+  flex: 1 1 20rem;
+  max-width: 32rem;
+}
+
+@media (max-width: 35.99rem) {
+  .invite-link-actions > .copy-field,
+  .invite-link-actions > .cta {
+    flex-basis: 100%;
+    max-width: none;
+  }
+}
+
 /* CTA additions: the ink-and-bubble pair from the 6-series pages, a
    low-emphasis action with no resting fill, and a compact size for row
    actions (Register buttons in list rows). */

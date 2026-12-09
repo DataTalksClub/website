@@ -319,6 +319,11 @@ class InviteSurfaceTests(InviteLinkTestBase):
         self.assertIn("https://x.com/intent/post?", html)
         self.assertIn("Share on X", html)
         self.assertIn("courses/invite_link.js", html)
+        # The link sits in a read-only copy field, the Copy button attached to it.
+        field = html[html.index('<div class="copy-field">') :]
+        self.assertIn(f'value="{link.url}"', field[: field.index("</div>")])
+        self.assertIn("readonly", field[: field.index("</div>")])
+        self.assertIn(">Copy link</button>", field[: field.index("</div>")])
         self.assertEqual(render_to_string("courses/_invite_link.html", {}).strip(), "")
 
     def test_the_member_home_has_one_quiet_line_per_course(self):

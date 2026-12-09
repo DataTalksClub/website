@@ -105,9 +105,8 @@ DUPLICATE_BLOCKS: dict[str, int] = {
     "courses/templates/projects/_base.html": 10,
     "event_qna/static/events/qna/qna.css": 2,
     "surveys/templates/surveys/take.html": 2,
-    "templates/core/_checklist_styles.html": 5,
     "templates/core/home.html": 5,
-    "templates/core/member_home.html": 8,
+    "templates/core/member_home.html": 4,
     "templates/core/newsletter.html": 3,
     "templates/core/sponsors.html": 2,
     "templates/core/tour.html": 3,
@@ -147,7 +146,10 @@ BUNDLE_BUDGETS: dict[str, tuple[int, int]] = {
     # (eb329919, intake 05b8f58d: +197 B minified, +12 B gzipped); the FAQ list
     # folding again in two independent stacks (owner, 2026-12-09: +332 B
     # minified, +54 B gzipped).
-    "design-system.css": (79_600, 15_250),
+    # The copy field and invite-link block, shared by the cohort page's first
+    # steps, the Invite friends page and a referral-gated event (owner,
+    # 2026-12-09: +857 B minified, +87 B gzipped).
+    "design-system.css": (80_600, 15_400),
     "event-art.css": (4800, 1050),
     # The event series page's rules, moved out of its page <style> (intake 4a32dad2).
     "event-series.css": (1300, 500),

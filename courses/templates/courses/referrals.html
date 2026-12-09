@@ -39,9 +39,7 @@
         <section class="card" aria-labelledby="referral-link-heading" data-referral-link-state="{{ link_state }}">
           <h2 id="referral-link-heading">Your invite link</h2>
           {% if link_state == "can_invite" %}
-            <div class="row-list">
-              {% include "courses/_invite_link.html" with invite_primary=True invite_bare=True %}
-            </div>
+            {% include "courses/_invite_link.html" with invite_primary=True invite_bare=True %}
           {% elif link_state == "signed_out" %}
             <p class="referral-note">Sign in to get your personal invite link and see your progress.</p>
             <div>
