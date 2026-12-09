@@ -397,6 +397,9 @@
                     {% else %}
                       <p class="stats-question-count">{{ q.total }} answers</p>
                     {% endif %}
+                    {% if q.answer_key_unavailable %}
+                      <p class="stats-note">The correct answer for this question is not available right now.</p>
+                    {% endif %}
                     {% if q.choice_options %}
                       <div class="stats-options">
                         {% for opt in q.choice_options %}

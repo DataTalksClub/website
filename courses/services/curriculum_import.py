@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import posixpath
 import re
 from collections.abc import Mapping
@@ -67,6 +68,8 @@ from courses.services.curriculum_source import (
     ProjectFlowSource,
     UnitSource,
 )
+
+logger = logging.getLogger(__name__)
 
 _QUESTION_TYPES = {
     "multiple_choice": QuestionTypes.MULTIPLE_CHOICE.value,
@@ -1383,12 +1386,18 @@ class _CurriculumImporter:
         for field, value in self._provenance(source, source.source_path, source.content_id).items():
             setattr(homework, field, value)
         _validate_model(homework)
+        # A homework scored before this import has a closed question set: a question
+        # the repository adds now can never be answered, has no answers to score and
+        # would sit in the statistics as a question nobody saw.
+        questions_closed = homework.pk is not None and homework.state == HomeworkState.SCORED.value
         homework.save()
-        self._upsert_questions(homework, source)
+        self._upsert_questions(homework, source, questions_closed=questions_closed)
         self.counts["homeworks"] += 1
         return homework
 
-    def _upsert_questions(self, homework: Homework, source: HomeworkSource) -> None:
+    def _upsert_questions(
+        self, homework: Homework, source: HomeworkSource, *, questions_closed: bool = False
+    ) -> None:
         incoming_ids = {question.content_id for question in source.questions}
         stale = Question.objects.filter(
             homework=homework,
@@ -1401,15 +1410,23 @@ class _CurriculumImporter:
         stale.delete()
 
         for question_source in source.questions:
-            self._upsert_question(homework, source.source_path, question_source)
-            self.counts["questions"] += 1
+            question = self._upsert_question(
+                homework,
+                source.source_path,
+                question_source,
+                questions_closed=questions_closed,
+            )
+            if question is not None:
+                self.counts["questions"] += 1
 
     def _upsert_question(
         self,
         homework: Homework,
         source_path: str,
         source: HomeworkQuestionSource,
-    ) -> Question:
+        *,
+        questions_closed: bool = False,
+    ) -> Question | None:
         source_id = source.content_id
         question = Question.objects.filter(homework=homework, source_content_id=source_id).first()
         stable_match = Question.objects.filter(
@@ -1434,6 +1451,16 @@ class _CurriculumImporter:
                 raise CurriculumImportError("question_identity_collision", source_path=source_path)
             question = self._adoptable_question(homework, definition)
             adopted = question is not None
+            if question is None and questions_closed:
+                logger.warning(
+                    "curriculum_question_addition_skipped",
+                    extra={
+                        "homework_id": homework.pk,
+                        "source_path": source_path,
+                        "source_question_id": source.id,
+                    },
+                )
+                return None
             if question is None:
                 question = Question(homework=homework)
         elif stable_match is not None and stable_match.pk != question.pk:

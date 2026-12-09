@@ -1,7 +1,14 @@
+import uuid
 from datetime import timedelta
+from unittest.mock import patch
 
+from community_base.coursework.answer_crypto import (
+    HomeworkAnswerKeyring,
+    encrypt_choice_answer,
+)
 from django.contrib.auth import get_user_model
-from django.test import Client, TestCase
+from django.core.cache import cache
+from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
@@ -21,7 +28,7 @@ from courses.models import (
 User = get_user_model()
 
 
-class HomeworkQuestionStatsTestCase(TestCase):
+class HomeworkQuestionStatsFixture(TestCase):
     def setUp(self):
         self.client = Client()
         self.course = Cohort.objects.create(
@@ -67,9 +74,7 @@ class HomeworkQuestionStatsTestCase(TestCase):
             email=f"user-{User.objects.count()}@test.com",
             password="12345",
         )
-        enrollment = Enrollment.objects.create(
-            student=user, course=self.course
-        )
+        enrollment = Enrollment.objects.create(student=user, course=self.course)
         submission = Submission.objects.create(
             homework=self.homework,
             student=user,
@@ -98,6 +103,8 @@ class HomeworkQuestionStatsTestCase(TestCase):
             is_correct=True,
         )
 
+
+class HomeworkQuestionStatsTestCase(HomeworkQuestionStatsFixture):
     def test_question_stats_order_and_count(self):
         for _ in range(5):
             self.create_answers(2, "42")
@@ -199,4 +206,95 @@ class HomeworkQuestionStatsTestCase(TestCase):
             response,
             '<td class="stats-numeric">0</td>',
             count=6,
+        )
+
+
+@override_settings(
+    COURSE_HOMEWORK_ANSWER_KEYRING="",
+    CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}},
+)
+class MissingAnswerKeyStatsTestCase(HomeworkQuestionStatsFixture):
+    """A source-managed question whose key is not deployed (intake 920284be).
+
+    LLM Zoomcamp 2026 homework-01/03 carried an encrypted choice question while no
+    keyring was configured, and the public stats page answered 500.
+    """
+
+    def setUp(self):
+        super().setUp()
+        cache.clear()
+        self.encrypted_question = Question.objects.create(
+            homework=self.homework,
+            text="Encrypted pick",
+            question_type=QuestionTypes.MULTIPLE_CHOICE.value,
+            answer_type=AnswerTypes.ANY.value,
+            possible_answers="Red\nBlue",
+            source_content_id=uuid.uuid4(),
+            source_path="cohorts/2026/homework/01/homework.yaml",
+            source_commit_sha="a" * 40,
+            source_checksum="b" * 64,
+            source_question_id="encrypted-pick",
+            source_option_ids=["red", "blue"],
+            answer_envelope=encrypt_choice_answer(
+                ["blue"],
+                course_slug=self.course.course.slug,
+                homework_slug=self.homework.slug,
+                question_id="encrypted-pick",
+                keyring=HomeworkAnswerKeyring(
+                    active_key_id="undeployed", keys={"undeployed": b"k" * 32}
+                ),
+            ),
+            scores_for_correct_answer=1,
+        )
+        self.url = reverse(
+            "cohort_homework_statistics",
+            args=[self.course.course.slug, self.course.identifier, self.homework.slug],
+        )
+
+    @patch("core.operator_alerts.notify_operator_alert")
+    def test_stats_page_degrades_and_reports_the_missing_key(self, alert):
+        self.create_answers(2, "42")
+
+        with self.assertLogs("courses.homework_answer_resolution", "ERROR") as logs:
+            response = self.client.get(self.url)
+            second = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(second.status_code, 200)
+        self.assertContains(
+            response, "The correct answer for this question is not available right now."
+        )
+        stat = next(
+            q
+            for q in response.context["question_stats"]
+            if q.question_id == self.encrypted_question.id
+        )
+        self.assertTrue(stat.answer_key_unavailable)
+        self.assertEqual([o.label for o in stat.choice_options], ["Red", "Blue"])
+        self.assertFalse(any(o.is_correct for o in stat.choice_options))
+        # The other questions keep their full statistics.
+        choice = response.context["question_stats"][0]
+        self.assertFalse(choice.answer_key_unavailable)
+        self.assertTrue(choice.choice_options[1].is_correct)
+
+        # Every hit is an ERROR log event; the routed alert is sent once per window.
+        events = [r for r in logs.records if r.getMessage() == "homework_answer_key_unavailable"]
+        self.assertEqual(len(events), 2)
+        self.assertEqual(events[0].question_id, self.encrypted_question.id)
+        self.assertEqual(events[0].error_class, "HomeworkAnswerKeyUnavailable")
+        alert.assert_called_once_with(
+            "homework_answer_key_unavailable",
+            {"question_id": self.encrypted_question.id, "homework_id": self.homework.id},
+        )
+        self.assertNotIn("blue", " ".join(r.getMessage() for r in logs.records))
+
+    @patch("core.operator_alerts.notify_operator_alert", side_effect=RuntimeError("down"))
+    def test_a_failed_alert_still_renders_the_page(self, _alert):
+        with self.assertLogs("courses.homework_answer_resolution", "ERROR") as logs:
+            response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(
+            "homework_answer_key_unavailable_alert_failed",
+            [r.getMessage() for r in logs.records],
         )

@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 import json
+import logging
 from typing import TYPE_CHECKING
-
-from django.conf import settings
 
 from community_base.coursework.answer_crypto import (
     AnswerPayload,
@@ -15,9 +14,19 @@ from community_base.coursework.answer_crypto import (
     decrypt_answer,
     parse_keyring,
 )
+from django.conf import settings
+from django.core.cache import cache
 
 if TYPE_CHECKING:
     from courses.models.homework import Question
+
+logger = logging.getLogger(__name__)
+
+ANSWER_KEY_UNAVAILABLE_EVENT = "homework_answer_key_unavailable"
+# One Telegram notice per question per hour: the public stats page is hit by
+# crawlers, and an alert per page view would bury the channel.  Every hit is
+# still logged at ERROR.
+_ALERT_INTERVAL_SECONDS = 60 * 60
 
 
 def configured_keyring() -> HomeworkAnswerKeyring:
@@ -89,3 +98,25 @@ def _free_form_answer(payload: AnswerPayload) -> str:
     if isinstance(value, bool):
         return json.dumps(value)
     return str(value)
+
+
+def report_unavailable_answer(question: Question, error: HomeworkAnswerCryptoError) -> None:
+    """Tell operators that a question's answer key cannot be resolved.
+
+    Only identifiers and the exception class are reported: never the envelope,
+    key material, the exception text or the answer.
+    """
+
+    identifiers = {"question_id": question.pk, "homework_id": question.homework_id}
+    logger.error(
+        ANSWER_KEY_UNAVAILABLE_EVENT,
+        extra={**identifiers, "error_class": type(error).__name__},
+    )
+    if not cache.add(f"{ANSWER_KEY_UNAVAILABLE_EVENT}:{question.pk}", 1, _ALERT_INTERVAL_SECONDS):
+        return
+    from core.operator_alerts import notify_operator_alert
+
+    try:
+        notify_operator_alert(ANSWER_KEY_UNAVAILABLE_EVENT, identifiers)
+    except Exception:
+        logger.error(f"{ANSWER_KEY_UNAVAILABLE_EVENT}_alert_failed", extra=identifiers)
