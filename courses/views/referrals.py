@@ -65,7 +65,7 @@ def _viewer_registration(user, campaign) -> CourseRegistration | None:
 
 
 def _link_state(user, scope, inviter, invite_link) -> tuple[str, CourseRegistration | None]:
-    """Which invite-link state the viewer is in, and their unconfirmed registration if that is it."""
+    """The viewer's invite-link state, and their unconfirmed registration when that is the state."""
 
     if not getattr(user, "is_authenticated", False):
         return "signed_out", None
@@ -95,8 +95,10 @@ def _base_context(request, cohort, scope) -> dict:
     }
 
 
-def _progress_line(verified: int, pending: int, upcoming: RewardGroup | None, has_rewards: bool):
-    """"2 verified · 1 waiting to confirm · 1 more for the workshop"."""
+def _progress_line(
+    verified: int, pending: int, upcoming: RewardGroup | None, has_rewards: bool
+) -> str:
+    """The hero's one line, e.g. "2 verified · 1 waiting to confirm · 1 more for the workshop"."""
 
     parts = [f"{verified} verified"]
     if pending:

@@ -233,7 +233,9 @@ def inviter_standing(scope: ReferralScope, viewer_inviter_id: int | None) -> Inv
 def referral_leaderboard(
     scope: ReferralScope, *, viewer_inviter_id: int | None = None, limit: int | None = None
 ) -> ReferralLeaderboard:
-    """The top ``limit`` (default :data:`LEADERBOARD_SIZE`) inviters and, when outside them, the viewer's own row.
+    """The top ``limit`` inviters and, when outside them, the viewer's own row.
+
+    ``limit`` defaults to :data:`LEADERBOARD_SIZE`.
 
     Ranked by :func:`_ranked`. Inviters with no verified invite are not listed.
     """
