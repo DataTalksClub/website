@@ -48,10 +48,8 @@
 
 {% block page_head %}
   <div class="project-head">
-    <h1>Peer Evaluations</h1>
-    <p class="project-lede">
-      Complete the required reviews for this project.
-    </p>
+    <h1>{{ project.title }} peer reviews</h1>
+    <p class="project-lede">{{ course_family.title }} · {{ course.identifier }}</p>
     <div class="project-toolbar">
       {% if user.is_staff %}
     <a class="cta cta-compact cta-secondary interactive-lift" href="{% url 'cohort_project_submissions' course.course.slug course.identifier project.slug %}">
