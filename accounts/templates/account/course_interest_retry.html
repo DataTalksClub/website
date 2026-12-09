@@ -1,4 +1,5 @@
 {% extends "account/auth_page.html" %}
+{% load design_system %}
 {% comment %}
   The course download's Weekly form again, with what to fix.
 {% endcomment %}
@@ -11,20 +12,8 @@
   <meta name="robots" content="noindex">
 {% endblock %}
 
-{% block auth_styles %}
-  .download-interest-form {
-    display: grid;
-    gap: var(--space-3);
-  }
-
-  .download-interest-actions {
-    display: grid;
-    gap: var(--space-2);
-  }
-
-  .download-interest-actions .cta {
-    width: 100%;
-  }
+{% block design_system_css %}
+  {% design_system_css "course-download" %}
 {% endblock %}
 
 {% block auth_header %}

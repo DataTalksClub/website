@@ -284,6 +284,8 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "accounts.views.account_toggles.toggle_dark_mode": PRIVATE_DYNAMIC,
     "accounts.views.account_toggles.update_account_toggle": PRIVATE_DYNAMIC,
     "accounts.views.continuity.explicit_reauthentication": PRIVATE_DYNAMIC,
+    "accounts.views.course_interest.course_interest_confirm": PRIVATE_DYNAMIC,
+    "accounts.views.course_interest.course_interest_subscribe": PRIVATE_DYNAMIC,
     "accounts.views.disabled.disabled": PRIVATE_DYNAMIC,
     "accounts.views.email_preferences.account_email_preferences": PRIVATE_DYNAMIC,
     "accounts.views.home_dismissals.dismiss_home_item": PRIVATE_DYNAMIC,

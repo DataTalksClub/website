@@ -137,6 +137,8 @@ BUNDLE_BUDGETS: dict[str, tuple[int, int]] = {
     # The course landing page's and registration section's rules, moved out of
     # the page <style> (intake 1c968197).
     "course-family.css": (8100, 2100),
+    # The worksheet chapter and the optional Weekly signup's retry form.
+    "course-download.css": (640, 320),
     "course-registration.css": (7200, 1800),
     # The cohort "Invite friends" page (intake 8c371ed0).
     "course-referrals.css": (1500, 600),

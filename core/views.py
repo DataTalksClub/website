@@ -4,7 +4,7 @@ from datetime import date, timedelta
 from typing import Any
 
 from django.conf import settings
-from django.db import DatabaseError, connection
+from django.db import DatabaseError, OperationalError, connection
 from django.db.migrations.executor import MigrationExecutor
 from django.http import (
     Http404,
@@ -17,6 +17,7 @@ from django.http import (
 from django.shortcuts import render
 from django.template.loader import render_to_string
 from django.utils import timezone
+from django.utils.cache import add_never_cache_headers
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_safe
 
@@ -25,7 +26,7 @@ from accounts.navigation import login_url_for_path, safe_next_path
 from content import catalogue
 from content.article_faq import render_article_faq_answer
 from content.docs_reader import DOCS_ROOT_PATH, docs_page
-from content.event_content import event_groups
+from content.event_content import EventGroups, event_groups
 from content.person_chip import PersonChip, person_chip
 from content.podcast_content import ordered_podcasts
 from content.podcast_hub import hub_episode
@@ -116,7 +117,13 @@ def home(request: HttpRequest):
         # `Cache-Control: private, no-store` on every credential-bearing
         # request, `/` included).
         return render(request, "core/member_home.html", build_member_home_context(request))
-    events = event_groups()
+    events_unavailable = False
+    try:
+        events = event_groups()
+    except OperationalError:
+        # The anonymous homepage is also the container's rendered liveness probe.
+        events = EventGroups(upcoming=(), recent=())
+        events_unavailable = True
     catalog = course_catalog()
     # An empty catalogue is a normal state, not a failure: content arrives by
     # ingest, and a database that has not been ingested yet still has a homepage.
@@ -140,7 +147,7 @@ def home(request: HttpRequest):
     # (``/about``): nothing when no record is published or the database is unreachable.
     tour_content = homepage_tour_page()
     podcast_card = hub_episode(podcast) if podcast else None
-    return render(
+    response = render(
         request,
         "core/home.html",
         {
@@ -170,6 +177,9 @@ def home(request: HttpRequest):
             "tour_content": tour_content,
         },
     )
+    if events_unavailable:
+        add_never_cache_headers(response)
+    return response
 
 
 @require_safe

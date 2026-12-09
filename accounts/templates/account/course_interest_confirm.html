@@ -1,4 +1,5 @@
 {% extends "account/auth_page.html" %}
+{% load breadcrumbs %}
 {% comment %}
   The emailed link of the course download's Weekly signup.  Opening it only
   asks; the button confirms, so a mail scanner that follows links never
@@ -32,6 +33,10 @@
       {{ course_title }}. If you already get the Weekly, nothing else changes.
     </p>
   {% elif state == "confirmed" %}
+    {% if course_slug %}
+      {% url 'course_family' course_slug as family_url %}
+      {% breadcrumbs course_title family_url %}
+    {% endif %}
     <h1 id="auth-heading">You're subscribed</h1>
     <p class="entrance-lede">
       DataTalks.Club Weekly is on its way, and we've noted your interest in
@@ -62,13 +67,15 @@
     <form method="post" action="{% url 'course_interest_confirm' %}" class="entrance-actions">
       {% csrf_token %}
       <input type="hidden" name="token" value="{{ token }}">
-      <button type="submit" class="cta cta-primary interactive-lift">{% if state == "failed" %}Try again{% else %}Yes, subscribe me{% endif %}</button>
+      <button type="submit" class="cta cta-primary interactive-lift">
+        {% if state == "failed" %}
+          Try again
+        {% else %}
+          Yes, subscribe me
+        {% endif %}
+      </button>
     </form>
-  {% elif state == "confirmed" and course_slug %}
-    <div class="entrance-actions">
-      <a class="cta cta-primary interactive-lift" href="{% url 'course_family' course_slug %}">Back to {{ course_title }}</a>
-    </div>
-  {% else %}
+  {% elif state != "confirmed" or not course_slug %}
     <div class="entrance-actions">
       <a class="cta cta-primary interactive-lift" href="{% url 'course_list' %}">Browse courses</a>
     </div>

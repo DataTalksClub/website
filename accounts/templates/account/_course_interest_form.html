@@ -11,17 +11,25 @@
   <div class="field">
     <label class="field-label" for="{{ prefix }}-email">Email</label>
     <input
-      class="field-input{% if interest_error_field == 'email' %} is-invalid{% endif %}"
+      class="field-input
+        {% if interest_error_field == 'email' %}
+          is-invalid
+        {% endif %}"
       id="{{ prefix }}-email"
       type="email"
       name="email"
       autocomplete="email"
       value="{{ submitted_email|default:'' }}"
       required
-      {% if interest_error_field == 'email' %}aria-invalid="true" aria-describedby="{{ prefix }}-error"{% endif %}
+      {% if interest_error_field == 'email' %}
+        aria-invalid="true"
+        aria-describedby="{{ prefix }}-error"
+      {% endif %}
     >
     {% if interest_error and interest_error_field == 'email' %}
-      <p id="{{ prefix }}-error" class="a11y-error" role="alert"><span class="sr-only">Error:</span> {{ interest_error }}</p>
+      <p id="{{ prefix }}-error" class="a11y-error" role="alert">
+        <span class="sr-only">Error:</span> {{ interest_error }}
+      </p>
     {% endif %}
   </div>
   <div class="newsletter-honeypot" aria-hidden="true">
@@ -29,23 +37,31 @@
   </div>
   <div class="form-check">
     <input
-      class="form-check-input{% if interest_error_field == 'consent' %} is-invalid{% endif %}"
+      class="form-check-input
+        {% if interest_error_field == 'consent' %}
+          is-invalid
+        {% endif %}"
       id="{{ prefix }}-consent"
       type="checkbox"
       name="consent"
       value="yes"
       required
-      {% if interest_error_field == 'consent' %}aria-invalid="true" aria-describedby="{{ prefix }}-error"{% endif %}
+      {% if interest_error_field == 'consent' %}
+        aria-invalid="true"
+        aria-describedby="{{ prefix }}-error"
+      {% endif %}
     >
     <label class="form-check-label" for="{{ prefix }}-consent">
       Send me DataTalks.Club Weekly and note my interest in {{ download.course_title }}. I can unsubscribe anytime.
     </label>
   </div>
   {% if interest_error and interest_error_field != 'email' %}
-    <p id="{{ prefix }}-error" class="a11y-error" role="alert"><span class="sr-only">Error:</span> {{ interest_error }}</p>
+    <p id="{{ prefix }}-error" class="a11y-error" role="alert">
+      <span class="sr-only">Error:</span> {{ interest_error }}
+    </p>
   {% endif %}
-  <div class="download-interest-actions">
-    <button type="submit" class="cta cta-secondary cta-compact">Subscribe</button>
+  <div class="course-download-actions download-interest-actions">
+    <button type="submit" class="cta cta-secondary cta-compact interactive-lift">Subscribe</button>
     <p class="field-hint">We'll email you a link to confirm. Weekly starts after you confirm.</p>
   </div>
 </form>
