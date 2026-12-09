@@ -68,7 +68,7 @@
         {% elif resource.sample %}
           <figure class="resource-sample">
             <img
-              src="{% static resource.sample.path %}"
+              src="{{ resource.sample.url }}"
               width="{{ resource.sample.width }}"
               height="{{ resource.sample.height }}"
               alt="{{ resource.preview_alt }}"

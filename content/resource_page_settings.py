@@ -12,7 +12,6 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import URLValidator
 from django.db import DEFAULT_DB_ALIAS, transaction
-from django.templatetags.static import static
 from django.urls import reverse
 
 from content import catalogue
@@ -98,7 +97,7 @@ def _present(record: Mapping[str, Any], overrides: Mapping[str, Any]) -> dict[st
     if "preview_image" not in overrides:
         sample = sample_image(slug)
         if sample is not None:
-            page["preview_image"] = static(sample.path)
+            page["preview_image"] = sample.url
     page["page_url"] = f"{SITE_ORIGIN}{reverse('download_detail', args=[slug])}"
     page["delivery_kind"] = "redirect" if page["target_url"] else "generated_pdf"
     return page

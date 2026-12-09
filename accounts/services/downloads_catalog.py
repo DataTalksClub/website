@@ -117,9 +117,14 @@ class Resource:
 
 @dataclass(frozen=True)
 class SampleImage:
-    """A static crop of the real worksheet: its static path and pixel size."""
+    """A static crop of the real worksheet: its static path, URL and pixel size.
+
+    ``url`` is resolved here, where a failure can be caught, so templates never
+    hand a runtime value to ``{% static %}``.
+    """
 
     path: str
+    url: str
     width: int
     height: int
 
@@ -133,6 +138,7 @@ def sample_image(slug: str) -> SampleImage | None:
     """
 
     from django.contrib.staticfiles import finders
+    from django.contrib.staticfiles.storage import staticfiles_storage
     from PIL import Image
 
     path = f"{SAMPLE_DIRECTORY}/{slug}.webp"
@@ -144,7 +150,14 @@ def sample_image(slug: str) -> SampleImage | None:
             width, height = image.size
     except OSError:
         return None
-    return SampleImage(path=path, width=width, height=height)
+    try:
+        url = staticfiles_storage.url(path)
+    except Exception:
+        # A crop missing from the built manifest costs the page its sample,
+        # never the render (same reasoning as Testimonial.portrait_url).
+        logger.warning("Resource sample could not be resolved.", extra={"sample_path": path})
+        return None
+    return SampleImage(path=path, url=url, width=width, height=height)
 
 
 @dataclass(frozen=True)
