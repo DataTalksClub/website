@@ -535,6 +535,10 @@ module = [
     "courses.services.cmp_registration_referral_import",
     "courses.tests.test_cmp_registration_referral_import",
     "scripts.prod.import_cmp_registration_referrals",
+    # GenMedia decisions CMP already announced.
+    "courses.services.cmp_genmedia_decision_import",
+    "courses.tests.test_cmp_genmedia_decision_import",
+    "scripts.prod.import_cmp_genmedia_decisions",
     # Transactional mail health, homework answer batching, Tailwind & illustration builders.
     "accounts.tests.test_transactional_mail_health",
     "courses.tests.test_homework_answer_batching",

@@ -111,7 +111,9 @@ def import_cmp_genmedia_decisions(source: Path, *, apply: bool = False):
         if not same:
             result.site_newer_application += 1
             continue
-        decisions = {DECIDED[row.get("status")] for row in same if row.get("status") in DECIDED}
+        decisions = {
+            DECIDED[str(row.get("status"))] for row in same if row.get("status") in DECIDED
+        }
         if len(decisions) != 1:
             result.cmp_pending += 1
             continue

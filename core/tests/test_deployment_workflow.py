@@ -246,7 +246,7 @@ HISTORICAL_WORKFLOW_SHA256 = "d6730d36c41866adcfd933ef733132e26ea67d292ddd0334ca
 # Embedded homework enrolls its three modules in strict mypy (configuration only).
 # Course-family sponsors (courses.CourseSponsor, dtc courses sponsors) join
 # strict mypy (configuration only, no dependency change).
-STUDIO_COURSES_PYPROJECT_SHA256 = "40ea871e3b9621664db6979d95ec9f51c33bde853afcfc4a29913440da7f1360"
+STUDIO_COURSES_PYPROJECT_SHA256 = "f5cc5b97804deebd50e713ed481c0c13a57b36695268c130ff06614cbc893f50"
 # Issue #456's cb v0.5.28 pin bump moved the lock one advisory step
 # (urllib3 2.7.0 -> 2.8.0). Issue #462's v0.5.29 pin bump changes only the
 # community-base entry (tag and commit 22d5fcd0); the reviewed remediation
