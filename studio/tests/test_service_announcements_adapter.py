@@ -334,3 +334,61 @@ class EventBlastExcludesUnverifiedSeatsTests(TestCase):
         )
         self.assertEqual(resolved.audience_label, "All verified registrants")
         self.assertTrue(all(option.count <= 3 for option in resolved.options))
+
+
+class EventScopeNeverResolvesToAnotherEventTests(TestCase):
+    """A numeric scope id is a primary key only; public ids overlap that space."""
+
+    def test_a_pk_that_equals_another_events_public_id_resolves_to_its_own_event(self):
+        from studio.announcement_adapter import DtcAnnouncementAdapter
+
+        start = timezone.now() + timedelta(days=1)
+        target = Event.objects.create(
+            content_id=uuid.uuid4(),
+            public_id=99_101,
+            slug="target",
+            title="Target",
+            start_datetime=start,
+            status="upcoming",
+        )
+        # Another event whose public id is the target's primary key.
+        decoy = Event.objects.create(
+            content_id=uuid.uuid4(),
+            public_id=target.pk,
+            slug="decoy",
+            title="Decoy",
+            start_datetime=start,
+            status="upcoming",
+        )
+        EventRegistration.objects.create(
+            event=target,
+            normalized_email="target@dtc.test",
+            status=EventRegistration.Status.CONFIRMED,
+        )
+        EventRegistration.objects.create(
+            event=decoy,
+            normalized_email="decoy@dtc.test",
+            status=EventRegistration.Status.CONFIRMED,
+        )
+        adapter = DtcAnnouncementAdapter()
+        for scope_id in (str(target.pk), str(target.content_id)):
+            with self.subTest(scope_id=scope_id):
+                resolved = adapter.resolve_audience(scope_type="event", scope_id=scope_id)
+                self.assertEqual(resolved.scope_id, str(target.content_id))
+                self.assertEqual([r.email for r in resolved.recipients], ["target@dtc.test"])
+
+
+class SeriesAudienceTests(TestCase):
+    def test_series_subscribers_by_account_email_once(self):
+        from community_base.events.models import SeriesRegistration
+
+        from studio.announcement_adapter import DtcAnnouncementAdapter
+
+        series = EventSeries.objects.create(name="Weekly", slug="weekly-blast", cadence="none")
+        for name in ("s1", "s2"):
+            user = User.objects.create_user(username=name, email=f"{name}@DTC.test")
+            SeriesRegistration.objects.create(series=series, user=user)
+        resolved = DtcAnnouncementAdapter().resolve_audience(
+            scope_type="event_series", scope_id=str(series.pk)
+        )
+        self.assertEqual([r.email for r in resolved.recipients], ["s1@dtc.test", "s2@dtc.test"])

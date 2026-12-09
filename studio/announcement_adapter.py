@@ -49,7 +49,10 @@ class DtcAnnouncementAdapter:
             pk = int(text)
         except ValueError as exc:
             raise AnnouncementError("Event not found.") from exc
-        event = Event.objects.filter(Q(pk=pk) | Q(public_id=pk)).first()
+        # A number is the row's primary key only, never its public id: the two
+        # number spaces overlap, and an announcement must never reach the
+        # audience of a different event. Staff links carry the content UUID.
+        event = Event.objects.filter(pk=pk).first()
         if event is None:
             raise AnnouncementError("Event not found.")
         return event
@@ -147,20 +150,21 @@ class DtcAnnouncementAdapter:
         if mode != "confirmed":
             raise AnnouncementError(f"Unsupported series audience mode: {mode}")
 
+        # A SeriesRegistration row is a member's live subscription (series,
+        # user); the address is the member's, deduplicated.
         regs = (
-            SeriesRegistration.objects.filter(series=series, is_active=True)
+            SeriesRegistration.objects.filter(series=series)
             .select_related("user")
-            .order_by("normalized_email")
+            .order_by("user__email", "pk")
         )
-        recipients = tuple(
-            AnnouncementRecipient(
-                email=reg.normalized_email,
-                user=reg.user,
-                context={"series_name": series.name},
-            )
-            for reg in regs
-            if reg.normalized_email
-        )
+        by_email: dict[str, AnnouncementRecipient] = {}
+        for reg in regs:
+            email = (getattr(reg.user, "email", "") or "").strip().lower()
+            if email and email not in by_email:
+                by_email[email] = AnnouncementRecipient(
+                    email=email, user=reg.user, context={"series_name": series.name}
+                )
+        recipients = tuple(by_email[email] for email in sorted(by_email))
         return ResolvedAudience(
             scope_type="event_series",
             scope_id=str(series.pk),

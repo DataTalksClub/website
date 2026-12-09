@@ -174,6 +174,11 @@ BACKEND_PATTERN_EXCEPTIONS: dict[Path, frozenset[str]] = {
     # once failed the production apply). Only that trigger half is skipped off
     # PostgreSQL; the core-postgres job runs it.
     Path("events/tests/test_course_event_series_backfill.py"): frozenset({"connection.vendor"}),
+    # Assigning an event to a fresh cohort creates its course series once
+    # (intake 5e92fca7): the cohort's one-to-one CohortSignupEvents binding is
+    # row-locked (of=self) so two concurrent assignments cannot create two
+    # series. SQLite serializes the same transaction at database level.
+    Path("events/cohorts.py"): frozenset({"select_for_update"}),
     # A course-download Weekly signup (intake ac98c9c5) locks its one row per
     # address and course, so overlapping submissions after the cooldown issue
     # one confirmation token and email. PostgreSQL locks the row; SQLite

@@ -140,20 +140,57 @@ def set_event_cohort(
     link.hosts_cohort_qna = flag
     link.save()
     if event.event_series_id is None:
-        from event_registrants.models import CohortSignupEvents
-
-        signup_link = (
-            CohortSignupEvents.objects.filter(cohort=cohort, event_series__isnull=False)
-            .select_related("event_series")
-            .first()
-        )
-        if signup_link is not None:
-            Event.objects.filter(pk=event.pk, event_series__isnull=True).update(
-                event_series=signup_link.event_series
-            )
-            event.event_series = signup_link.event_series
+        ensure_cohort_series(cohort, event)
     _touch(event)
     return link
+
+
+def cohort_series_identity(cohort: Any) -> tuple[str, str]:
+    """The course cohort series' name and slug (shared with the backfill)."""
+
+    return (
+        f"{cohort.course.title} ({cohort.identifier})",
+        f"{cohort.course.slug}-{cohort.identifier}",
+    )
+
+
+def ensure_cohort_series(cohort: Any, event: Event) -> None:
+    """Put ``event`` into its cohort's course series, creating it on first use.
+
+    The ordinary Studio/API cohort assignment and the backfill share one
+    policy: community-base ``reconcile_package_cohort_events``. The cohort's
+    one-to-one ``CohortSignupEvents`` binding is locked first, so two
+    concurrent assignments for a fresh cohort create one series. An event
+    already in another series keeps it (the caller checks), and an event still
+    missing a type, a speaker or a description is left for an operator: the
+    write would trip the PostgreSQL completeness rule at COMMIT.
+    """
+
+    from community_base.events.series_sync import reconcile_package_cohort_events
+
+    from event_registrants.models import CohortSignupEvents
+    from events.publication import completeness_gaps
+
+    if completeness_gaps(event):
+        return
+    CohortSignupEvents.objects.get_or_create(cohort=cohort)
+    signup = (
+        CohortSignupEvents.objects.select_for_update(of=("self",))
+        .select_related("event_series")
+        .get(cohort=cohort)
+    )
+    series_name, series_slug = cohort_series_identity(cohort)
+    report = reconcile_package_cohort_events(
+        events=[event],
+        series_name=series_name,
+        series_slug=series_slug,
+        existing_series=signup.event_series,
+    )
+    if report.series_id is None:
+        return
+    if signup.event_series_id is None:
+        CohortSignupEvents.objects.filter(pk=signup.pk).update(event_series_id=report.series_id)
+    event.refresh_from_db(fields=("event_series", "series_position"))
 
 
 def _touch(event: Event) -> None:

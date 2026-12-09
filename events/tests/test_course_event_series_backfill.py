@@ -16,7 +16,7 @@ from courses.management.commands.backfill_course_event_series import (
     backfill_course_event_series,
 )
 from courses.models import Cohort, Course
-from event_registrants.models import CohortSignupEvents
+from event_registrants.models import CohortSignupEvents, EventCohort
 from events.cohorts import set_event_cohort
 from events.identity import encode_event_tags
 from events.publication import completeness_gaps
@@ -80,8 +80,10 @@ class CourseEventSeriesBackfillTests(TestCase):
             normalized_email="learner@dtc.test",
             status=EventRegistration.Status.CONFIRMED,
         )
-        set_event_cohort(
-            self.mediagen_qa, "production-ai-agents-generative-media/2026", hosts_qna=True
+        # A legacy cohort link written before assignment created the series
+        # (the state the production backfill repairs).
+        EventCohort.objects.create(
+            event=self.mediagen_qa, cohort=self.cohort, hosts_cohort_qna=True
         )
 
     def test_backfill_links_mediagen_qa_idempotently_and_preserves_registrations(self):
@@ -379,3 +381,69 @@ class IncompleteLegacyEventPostgresTests(IncompleteLegacyEventTests):
         self._commit_point()
         self.assertEqual(totals["events_linked"], 1)
         self.assertEqual(totals["cohorts_failed"], 0)
+
+
+class CohortAssignmentCreatesTheCourseSeriesTests(TestCase):
+    """Ordinary Studio/API cohort assignment needs no backfill for a new cohort."""
+
+    def setUp(self):
+        self.course = Course.objects.create(slug="llm-zoomcamp", title="LLM Zoomcamp")
+        self.cohort = Cohort.objects.create(
+            course=self.course, identifier="2027", slug="llm-zoomcamp-2027", title="2027"
+        )
+        self.now = timezone.now()
+
+    def _event(self, public_id, **fields):
+        return _complete_event(
+            content_id=uuid.uuid4(),
+            public_id=public_id,
+            slug=f"llm-event-{public_id}",
+            title=f"LLM Zoomcamp 2027 event {public_id}",
+            start_datetime=self.now + timedelta(days=public_id - 900),
+            status="upcoming",
+            **fields,
+        )
+
+    def test_a_fresh_cohort_gets_one_series_and_every_event_joins_it(self):
+        self.assertFalse(CohortSignupEvents.objects.filter(cohort=self.cohort).exists())
+        first = self._event(901)
+        set_event_cohort(first, "llm-zoomcamp/2027", hosts_qna=True)
+        first.refresh_from_db()
+        binding = CohortSignupEvents.objects.get(cohort=self.cohort)
+        self.assertIsNotNone(first.event_series_id)
+        self.assertEqual(binding.event_series_id, first.event_series_id)
+        self.assertEqual(first.event_series.slug, "llm-zoomcamp-2027")
+        self.assertEqual(first.event_series.name, "LLM Zoomcamp (2027)")
+
+        second = self._event(902)
+        set_event_cohort(second, "llm-zoomcamp/2027")
+        second.refresh_from_db()
+        self.assertEqual(second.event_series_id, first.event_series_id)
+        self.assertEqual(EventSeries.objects.filter(slug__startswith="llm-zoomcamp").count(), 1)
+        self.assertNotEqual(first.series_position, second.series_position)
+
+    def test_an_explicit_unrelated_series_is_kept(self):
+        other = EventSeries.objects.create(name="Office hours", slug="office-hours", cadence="none")
+        event = self._event(903, event_series=other)
+        set_event_cohort(event, "llm-zoomcamp/2027")
+        event.refresh_from_db()
+        self.assertEqual(event.event_series_id, other.pk)
+        self.assertFalse(
+            CohortSignupEvents.objects.filter(
+                cohort=self.cohort, event_series__isnull=False
+            ).exists()
+        )
+
+    def test_an_incomplete_event_joins_the_cohort_but_waits_for_its_series(self):
+        legacy = _incomplete_legacy_event(
+            content_id=uuid.uuid4(),
+            public_id=904,
+            slug="llm-legacy",
+            title="LLM legacy",
+            start_datetime=self.now,
+            status="upcoming",
+        )
+        self.addCleanup(lambda: Event.objects.filter(pk=legacy.pk).delete())
+        set_event_cohort(legacy, "llm-zoomcamp/2027")
+        legacy.refresh_from_db()
+        self.assertIsNone(legacy.event_series_id)

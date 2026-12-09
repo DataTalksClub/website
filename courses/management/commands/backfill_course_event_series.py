@@ -19,6 +19,7 @@ from django.db import IntegrityError, transaction
 
 from courses.models import Cohort, Course, RegistrationCampaign
 from event_registrants.models import CohortSignupEvents, EventCohort
+from events.cohorts import cohort_series_identity
 from events.publication import completeness_gaps
 
 _COURSE_COHORT_URL_RE = re.compile(r"/courses/([a-z0-9-]+)/([a-z0-9-]+)(?:/|$|[\"'?#])", re.I)
@@ -315,8 +316,7 @@ def backfill_course_event_series(
             continue
         signup = signup_by_cohort.get(cohort_id)
         existing_series = signup.event_series if signup else None
-        series_name = f"{cohort.course.title} ({cohort.identifier})"
-        series_slug = f"{cohort.course.slug}-{cohort.identifier}"
+        series_name, series_slug = cohort_series_identity(cohort)
 
         try:
             report = _reconcile_cohort(
