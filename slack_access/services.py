@@ -247,8 +247,18 @@ def review(user, application_id, *, approve):
     return application
 
 
-@transaction.atomic
 def issue_link(user):
+    return issue_link_with_application(user)[0]
+
+
+@transaction.atomic
+def issue_link_with_application(user):
+    """Mint a single-use invitation; return it with the application it was minted on.
+
+    The application page renders that same row, so the request does not read
+    it a second time (intake 7e1c92f6).
+    """
+
     _lock()
     _verified_unbanned(user)
     application = Application.objects.select_for_update().filter(user=user).first()
@@ -261,7 +271,7 @@ def issue_link(user):
     application.redirect_digest = hashlib.sha256(token.encode()).hexdigest()
     application.redirect_issued_at = timezone.now()
     application.save(update_fields=["redirect_digest", "redirect_issued_at"])
-    return token
+    return token, application
 
 
 def destination():

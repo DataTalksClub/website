@@ -44,30 +44,42 @@ def _invite_sponsor(token):
 @business_rate
 @require_http_methods(["GET", "HEAD", "POST"])
 def application(request):
-    current = Application.objects.filter(user=request.user).first()
-    form = ApplicationForm(request.POST or None)
-    error = ""
-    link = ""
-    if request.method == "POST":
-        if request.POST.get("action") == "issue":
-            try:
-                token = services.issue_link(request.user)
-                link = reverse("slack-access:redeem", args=[token])
-            except ValueError as exc:
-                error = str(exc)
-        elif request.POST.get("action") == "recheck_course":
-            services.refresh_course_approval(request.user)
-            return redirect("slack-access:application")
-        elif not current and form.is_valid():
-            sponsor = _invite_sponsor(request.GET["invite"]) if request.GET.get("invite") else None
-            current = services.apply(request.user, sponsor=sponsor, **form.cleaned_data)
-            return redirect("slack-access:application")
+    # The two button posts branch first: neither needs the questionnaire form,
+    # and each service call reads the Application under its own lock, so the
+    # request reads it once (intake 7e1c92f6).
+    action = request.POST.get("action") if request.method == "POST" else None
+    if action == "recheck_course":
+        services.refresh_course_approval(request.user)
+        return redirect("slack-access:application")
+    if action == "issue":
+        try:
+            token, current = services.issue_link_with_application(request.user)
+        except ValueError as exc:
+            return _application_page(request, _own_application(request.user), error=str(exc))
+        return _application_page(
+            request, current, link=reverse("slack-access:redeem", args=[token])
+        )
+    current = _own_application(request.user)
+    form = ApplicationForm(request.POST or None) if current is None else None
+    if request.method == "POST" and current is None and form is not None and form.is_valid():
+        sponsor = _invite_sponsor(request.GET["invite"]) if request.GET.get("invite") else None
+        services.apply(request.user, sponsor=sponsor, **form.cleaned_data)
+        return redirect("slack-access:application")
+    return _application_page(request, current, form=form)
+
+
+def _own_application(user):
+    return Application.objects.filter(user=user).first()
+
+
+def _application_page(request, current, *, form=None, error="", link=""):
     return render(
         request,
         "slack_access/application.html",
         {
             "application": current,
-            "form": form,
+            # Only the no-application page shows the questionnaire.
+            "form": form if form is not None or current else ApplicationForm(),
             "error": error,
             "link": link,
             "vouch_url": request.build_absolute_uri(

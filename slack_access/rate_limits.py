@@ -5,7 +5,9 @@ import math
 from datetime import UTC, timedelta
 from functools import wraps
 
-from django.db import DatabaseError, connection
+from community_base.jobs import schedule
+from community_base.jobs.registry import JobContext, JobPayload, register_handler
+from django.db import DatabaseError, connection, router
 from django.http import HttpResponse
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
@@ -14,6 +16,10 @@ from .models import ActionBucket
 
 LIMIT = 30
 WINDOW_SECONDS = 60
+#: Counters idle this long are purged by the worker (``purge_expired``).
+RETENTION = timedelta(days=1)
+PURGE_HANDLER = "slack_access.rate-limit-purge"
+PURGE_SCHEDULE = "slack_access.rate-limit-purge"
 
 
 class AdmissionDenied(RuntimeError):
@@ -33,16 +39,14 @@ def _aware(value):
 def admit(user_id, *, now=None):
     """Count one Slack mutation for ``user_id``; raise ``AdmissionDenied`` over the limit.
 
-    Two autocommit statements (the retention delete and one portable
-    ``INSERT ... ON CONFLICT DO UPDATE ... RETURNING``) instead of a
-    transaction of ten round trips (BEGIN, get_or_create in a savepoint, a
-    write fence, a re-read, the save, the delete, COMMIT): each goes over
-    WireGuard to the primary (intake 1c6399a0).  The upsert's row lock is
-    the write fence; concurrent requests for one subject serialize on it as
-    before.  Same window and limit: a window older than ``WINDOW_SECONDS``
-    restarts at this hit; a full window denies without counting (``hits``
-    parks at ``LIMIT + 1``).  The delete skips this subject, whose stale
-    window the upsert itself restarts.
+    One autocommit statement, a portable ``INSERT ... ON CONFLICT DO UPDATE
+    ... RETURNING``, instead of a transaction of ten round trips (intake
+    1c6399a0).  The upsert's row lock is the write fence; concurrent requests
+    for one subject serialize on it as before.  Same window and limit: a
+    window older than ``WINDOW_SECONDS`` restarts at this hit; a full window
+    denies without counting (``hits`` parks at ``LIMIT + 1``).  Retention of
+    other subjects' stale rows is ``purge_expired``, run by the worker's
+    schedule, not by the request (intake 7e1c92f6).
     """
 
     current = now or timezone.now()
@@ -50,7 +54,6 @@ def admit(user_id, *, now=None):
     ops = connection.ops
     table = ops.quote_name(ActionBucket._meta.db_table)
     expired_at = ops.adapt_datetimefield_value(current - timedelta(seconds=WINDOW_SECONDS))
-    purge_before = ops.adapt_datetimefield_value(current - timedelta(days=1))
     started = ops.adapt_datetimefield_value(current)
     upsert = (
         f"INSERT INTO {table} (subject_hash, window_started_at, hits, revision) "
@@ -65,12 +68,6 @@ def admit(user_id, *, now=None):
     )
     params = [subject, started, expired_at, expired_at, LIMIT, LIMIT + 1]
     with connection.cursor() as cursor:
-        # Only current counters matter. Bound retention without retaining a
-        # person's action history.
-        cursor.execute(
-            f"DELETE FROM {table} WHERE window_started_at < %s AND subject_hash <> %s",
-            [purge_before, subject],
-        )
         cursor.execute(upsert, params)
         hits, window_started_at = cursor.fetchone()
     if hits > LIMIT:
@@ -78,6 +75,30 @@ def admit(user_id, *, now=None):
             _aware(window_started_at) + timedelta(seconds=WINDOW_SECONDS) - current
         ).total_seconds()
         raise AdmissionDenied(math.ceil(remaining))
+
+
+def purge_expired(*, now=None):
+    """Delete counters idle for a day; returns how many rows went.
+
+    Only current counters matter, so retention stays bounded without keeping a
+    person's action history.  A purged subject's next hit simply starts a new
+    window, exactly as a stale row would have.
+    """
+
+    current = now or timezone.now()
+    return ActionBucket.objects.filter(window_started_at__lt=current - RETENTION)._raw_delete(
+        router.db_for_write(ActionBucket)
+    )
+
+
+@register_handler(PURGE_HANDLER)
+def run_purge_expired(context: JobContext, payload: JobPayload) -> None:
+    del context, payload
+    purge_expired()
+
+
+# Hourly on the worker (``WORKER_LOCAL_SCHEDULES``), off the request path.
+schedule(PURGE_HANDLER, cron="17 * * * *", payload={}, name=PURGE_SCHEDULE)
 
 
 def business_rate(view):

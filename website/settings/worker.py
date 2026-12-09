@@ -14,7 +14,8 @@ COMMUNITY_BASE = {**COMMUNITY_BASE, "JOBS_BACKEND": "sync"}  # noqa: F405
 # (core.worker_schedules).  Other registered schedules stay off until the
 # owner activates them.  The daily operator registration digest is on
 # (intake f47af4b3: it replaces CMP's digest now that registrations happen
-# here).
+# here).  The Slack rate-counter purge runs here, off the request path
+# (intake 7e1c92f6).
 RELAY_SYNC_SCHEDULES = os.getenv("RELAY_SYNC_SCHEDULES", "true").strip() != "false"
 WORKER_LOCAL_SCHEDULES = tuple(
     name.strip()
@@ -25,7 +26,8 @@ WORKER_LOCAL_SCHEDULES = tuple(
             "accounts.newsletter-sync-health,"
             "content.social-images-regenerate,"
             "content.media-variants-pregenerate,"
-            "courses.registration-digest"
+            "courses.registration-digest,"
+            "slack_access.rate-limit-purge"
         ),
     ).split(",")
     if name.strip()

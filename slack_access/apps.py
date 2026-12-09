@@ -6,4 +6,4 @@ class SlackAccessConfig(AppConfig):
     name = "slack_access"
 
     def ready(self):
-        from . import signals  # noqa: F401
+        from . import rate_limits, signals  # noqa: F401  (purge schedule, receivers)
