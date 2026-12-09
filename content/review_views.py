@@ -322,7 +322,9 @@ def _faq_detail_cache_key(
     digest = hashlib.sha256(
         f"{stamp[0]}:{stamp[1]}:{canonical_origin}:{release}".encode()
     ).hexdigest()[:16]
-    return f"faq:detail-body:v1:{course_slug}:{digest}"
+    # The key names the sync stamp, not the renderer, so a change to how answers
+    # render (v2: core.markdown_fences) bumps the version to retire stored bodies.
+    return f"faq:detail-body:v2:{course_slug}:{digest}"
 
 
 def _faq_detail_payload(
