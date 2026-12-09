@@ -532,6 +532,8 @@ module = [
     "courses.tests.test_leaderboard_page_cache",
     "courses.services.project_description",
     "courses.tests.test_project_page_states",
+    # Per-member cache of the signed-in home's context (intake 7e1c92f6).
+    "courses.services.member_home_cache",
 ]
 ignore_errors = false
 

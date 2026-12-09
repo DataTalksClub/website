@@ -57,6 +57,7 @@ __all__ = [
     "CHECKLIST_SKIP_PROFILE",
     "CHECKLIST_DISMISSED",
     "build_member_home_context",
+    "member_home_context",
     "profile_is_complete",
 ]
 
@@ -670,7 +671,26 @@ def _unconfirmed_registrations(user) -> list[CourseRegistration]:
     )
 
 
+def member_home_context(request) -> dict:
+    """The signed-in home's context, the member's own part cached for ~45 s.
+
+    ``courses.services.member_home_cache`` keeps the per-member part and drops
+    it on the member's own writes; the upcoming-events strip is public and is
+    read fresh (from its shared cache) on every request.
+    """
+
+    from courses.services.member_home_cache import cached_member_home_context
+
+    context = cached_member_home_context(request.user, lambda: _member_context(request))
+    context["upcoming_events"] = upcoming_events()
+    return context
+
+
 def build_member_home_context(request) -> dict:
+    return {**_member_context(request), "upcoming_events": upcoming_events()}
+
+
+def _member_context(request) -> dict:
     user = request.user
     now = timezone.now()
     today = timezone.localdate(now)
@@ -788,7 +808,6 @@ def build_member_home_context(request) -> dict:
         "discover_heading": (
             "Courses you can join today" if state == "state_1" else "More free courses"
         ),
-        "upcoming_events": upcoming_events(),
         "checklist_items": checklist,
         "checklist_complete": checklist_complete,
         "checklist_dismissed": checklist_dismissed,

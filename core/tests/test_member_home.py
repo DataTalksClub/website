@@ -12,7 +12,7 @@ from datetime import UTC, date, datetime, timedelta
 
 from django.contrib.auth import get_user_model
 from django.template.defaultfilters import date as date_filter
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
@@ -202,6 +202,9 @@ class MemberHomeStateTests(TestCase):
         self.assertNotIn('role="progressbar"', card)
         self.assertNotIn("mono-", card)
 
+    # An editor's homework state change reaches members through the ~45 s
+    # member-home entry's TTL; this test is about the builder, so it is off.
+    @override_settings(MEMBER_HOME_CONTEXT_TTL=0)
     def test_an_open_homework_deadline_reaches_the_card_and_a_submitted_one_does_not(self):
         cohort = _module_cohort(slug="ml-zoomcamp", year=2026, title="ML Zoomcamp")
         Enrollment.objects.create(student=self.member, course=cohort)
@@ -297,8 +300,13 @@ class MemberHomeStateTests(TestCase):
         self.assertIn("https://example.invalid/cert.pdf", body)
 
 
+@override_settings(MEMBER_HOME_CONTEXT_TTL=0)
 class MemberHomeQueryBudgetTests(TestCase):
-    """The member home reads a fixed number of queries per cohort, not per item."""
+    """The member home reads a fixed number of queries per cohort, not per item.
+
+    These budgets are for building the context (a cold request); the per-member
+    cache in front of it is ``MemberHomeContextCacheTests``.
+    """
 
     def test_more_homework_in_a_cohort_does_not_cost_more_queries(self):
         member = _member()
@@ -446,6 +454,160 @@ class MemberHomeQueryBudgetTests(TestCase):
             response = self.client.get(url)
         self.assertEqual(response.status_code, 200)
         return len(captured)
+
+
+class MemberHomeContextCacheTests(TestCase):
+    """Intake 7e1c92f6: the built context is cached per member for 30-60 s.
+
+    A warm request reads at most five statements (it was 13-15), the member's
+    own enrolment, submission, registration and lesson-read writes clear it,
+    and one member's entry is never served to another.
+    """
+
+    WARM_STATEMENT_BUDGET = 5
+
+    def setUp(self):
+        from courses.services.member_home_cache import _backend
+
+        _backend().clear()
+        self.member = _member()
+        self.client.force_login(self.member)
+        self.cohort = make_cohort(
+            make_family("cache-zoomcamp", "Cache Zoomcamp"),
+            2026,
+            start_date=date(2026, 1, 6),
+            homework_count=2,
+        )
+        Homework.objects.filter(course=self.cohort).update(
+            state=HomeworkState.OPEN.value, due_date=timezone.now() + timedelta(days=3)
+        )
+        self.enrollment = Enrollment.objects.create(student=self.member, course=self.cohort)
+
+    def _get(self, client=None):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        with CaptureQueriesContext(connection) as captured:
+            response = (client or self.client).get(reverse("home"))
+        self.assertEqual(response.status_code, 200)
+        # The test settings keep the page-cache generation in a database
+        # table; production keeps it in Redis, so it is no statement there.
+        statements = [
+            q["sql"]
+            for q in captured.captured_queries
+            if "django_anonymous_page_cache" not in q["sql"]
+        ]
+        return response.content.decode(), statements
+
+    def test_ttl_is_between_thirty_and_sixty_seconds(self):
+        from unittest.mock import patch
+
+        from courses.services import member_home_cache
+
+        self.assertGreaterEqual(member_home_cache.MEMBER_HOME_CONTEXT_TTL, 30)
+        self.assertLessEqual(member_home_cache.MEMBER_HOME_CONTEXT_TTL, 60)
+        backend = member_home_cache._backend()
+        with patch.object(backend, "set", wraps=backend.set) as stored:
+            self.client.get(reverse("home"))
+        key = member_home_cache.member_home_key(self.member.pk)
+        ttls = [call.args[2] for call in stored.call_args_list if call.args[0] == key]
+        self.assertEqual(ttls, [member_home_cache.MEMBER_HOME_CONTEXT_TTL])
+
+    def test_a_warm_request_runs_at_most_five_statements_and_renders_the_same_page(self):
+        cold_body, cold = self._get()
+        warm_body, warm = self._get()
+
+        self.assertGreater(len(cold), self.WARM_STATEMENT_BUDGET, cold)
+        self.assertLessEqual(len(warm), self.WARM_STATEMENT_BUDGET, warm)
+        self.assertFalse(any(sql.startswith('SELECT "courses_') for sql in warm), warm)
+        # Same page, up to the per-response CSRF token.
+        import re
+
+        def unmasked(body):
+            return re.sub(r'value="[A-Za-z0-9]{64}"', 'value="csrf"', body)
+
+        self.assertEqual(unmasked(warm_body), unmasked(cold_body))
+        self.assertIn("Cache Zoomcamp", warm_body)
+
+    def test_the_members_submission_clears_the_entry(self):
+        body, _ = self._get()
+        self.assertIn("0 of 2 modules submitted", body)
+        self._get()
+
+        Submission.objects.create(
+            homework=Homework.objects.filter(course=self.cohort).earliest("id"),
+            student=self.member,
+            enrollment=self.enrollment,
+        )
+
+        body, statements = self._get()
+        self.assertIn("1 of 2 modules submitted", body)
+        self.assertGreater(len(statements), self.WARM_STATEMENT_BUDGET)
+
+    def test_the_members_enrolment_clears_the_entry(self):
+        self._get()
+        other = make_cohort(
+            make_family("second-zoomcamp", "Second Zoomcamp"), 2026, start_date=date(2026, 1, 6)
+        )
+        self.assertNotIn("Second Zoomcamp", self._get()[0].split("Your courses", 1)[-1][:4000])
+
+        Enrollment.objects.create(student=self.member, course=other)
+
+        body, _ = self._get()
+        start = body.index("Your courses")
+        self.assertIn("Second Zoomcamp", body[start:])
+
+    def test_unenrolment_and_account_writes_clear_the_entry(self):
+        from courses.services.member_home_cache import _backend, member_home_key
+
+        backend = _backend()
+        key = member_home_key(self.member.pk)
+        self._get()
+        self.assertIsNotNone(backend.get(key))
+        self.enrollment.delete()
+        self.assertIsNone(backend.get(key))
+        body, _ = self._get()
+        self.assertNotIn("Your courses", body)
+        self.assertIsNotNone(backend.get(key))
+        self.member.home_dismissals = {"getting_started_slack_done": True}
+        self.member.save(update_fields=["home_dismissals"])
+        self.assertIsNone(backend.get(key))
+
+    def test_another_members_write_keeps_this_members_entry(self):
+        from courses.services.member_home_cache import _backend, member_home_key
+
+        self._get()
+        stranger = _member("stranger@example.invalid")
+        Enrollment.objects.create(student=stranger, course=self.cohort)
+        self.assertIsNotNone(_backend().get(member_home_key(self.member.pk)))
+        _, statements = self._get()
+        self.assertLessEqual(len(statements), self.WARM_STATEMENT_BUDGET)
+
+    def test_one_members_entry_is_never_served_to_another(self):
+        from django.test import Client
+
+        from courses.services.member_home_cache import _backend, member_home_key
+
+        mine, _ = self._get()
+        self._get()
+        stranger = _member("stranger@example.invalid")
+        other_client = Client()
+        other_client.force_login(stranger)
+
+        theirs, statements = self._get(other_client)
+
+        self.assertIn("Cache Zoomcamp", mine)
+        self.assertNotIn("Your courses", theirs)
+        self.assertIn("Getting started", theirs)
+        self.assertGreater(len(statements), self.WARM_STATEMENT_BUDGET)
+        # An entry under the stranger's key that names someone else (a key
+        # collision, a bad write) is refused, never rendered.
+        backend = _backend()
+        forged = dict(backend.get(member_home_key(self.member.pk)))
+        backend.set(member_home_key(stranger.pk), forged, 45)
+        theirs, _ = self._get(other_client)
+        self.assertNotIn("Your courses", theirs)
+        self.assertEqual(backend.get(member_home_key(stranger.pk))["user"], stranger.pk)
 
 
 class HomeDismissalTests(TestCase):

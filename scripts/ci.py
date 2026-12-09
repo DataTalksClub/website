@@ -542,6 +542,8 @@ PRODUCTION_IMPORT_PYTHON: Final = (
     "scripts/prod/import_historical_course_registrations.py",
     # Event-episode link batch repair script.
     "scripts/prod/import_event_episode_link_fixes.py",
+    # Per-member cache of the signed-in home's context (intake 7e1c92f6).
+    "courses/services/member_home_cache.py",
 )
 TYPECHECK_PATHS: Final = (
     "slack_access",

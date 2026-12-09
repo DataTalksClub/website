@@ -45,7 +45,7 @@ from core.navigation import group_primary_navigation, public_primary_navigation
 from core.newsletter import queue_newsletter_subscription
 from core.site_settings import public_announcement
 from core.sponsors import public_home_sponsors, public_sponsors, public_supporter_history
-from courses.services.member_home import build_member_home_context
+from courses.services.member_home import member_home_context
 from courses.services.testimonials import homepage_testimonials, tour_testimonials
 
 DEVELOPMENT_ROBOTS_BODY = "User-agent: *\nDisallow: /\n"
@@ -133,7 +133,7 @@ def home(request: HttpRequest):
         # (`core.middleware.ResponsePolicyMiddleware` already forces
         # `Cache-Control: private, no-store` on every credential-bearing
         # request, `/` included).
-        return render(request, "core/member_home.html", build_member_home_context(request))
+        return render(request, "core/member_home.html", member_home_context(request))
     events_unavailable = False
     try:
         events = event_groups()

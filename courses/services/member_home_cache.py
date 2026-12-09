@@ -1,0 +1,181 @@
+"""Per-member cache of the signed-in home's built context (intake 7e1c92f6).
+
+``build_member_home_context`` ran 13-15 statements and ~70-450 ms of CPU on
+every signed-in ``GET /``, although a member's courses, coursework and
+registrations change only when that member (or an editor) writes something.
+The built context is kept here for ``MEMBER_HOME_CONTEXT_TTL`` seconds, per
+member, in the default cache, and is dropped:
+
+* when that member's own rows change -- an enrolment, a homework or project
+  submission, a course registration, a lesson read, the learner profile or the
+  account row (checklist dismissals) -- after the write commits;
+* when any public content write bumps the anonymous page-cache generation
+  (cohorts, homework, projects, units, campaigns), and on every release,
+  because both are part of the key check;
+* when the account's checklist inputs (dismissals, address) differ from those
+  the entry was built for.
+
+Isolation: the key is the member's primary key, and the entry also stores
+that key and is refused if it names anyone else.  The upcoming-events strip is
+public and stays outside the entry.  Every cache failure falls back to
+building the context.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+from collections.abc import Callable
+from typing import Any
+
+from django.conf import settings
+from django.core.cache import caches
+from django.db import transaction
+
+logger = logging.getLogger(__name__)
+
+#: Bump when the shape of the cached context changes.
+MEMBER_HOME_CACHE_VERSION = 1
+#: Seconds a built context is served (the intake asks for 30-60 s).
+MEMBER_HOME_CONTEXT_TTL = 45
+_KEY_PREFIX = "member-home"
+
+
+def _ttl() -> int:
+    return int(getattr(settings, "MEMBER_HOME_CONTEXT_TTL", MEMBER_HOME_CONTEXT_TTL))
+
+
+def _backend() -> Any:
+    return caches["default"]
+
+
+def member_home_key(user_id: Any) -> str:
+    return f"{_KEY_PREFIX}:v{MEMBER_HOME_CACHE_VERSION}:{user_id}"
+
+
+def _fingerprint(user: Any) -> str:
+    """The account inputs the context reads straight off the user row."""
+
+    raw = json.dumps(
+        [user.email or "", user.home_dismissals or {}], sort_keys=True, default=str
+    ).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()[:24]
+
+
+def _stamp() -> tuple[str, str] | None:
+    from core.page_cache import _release_identity, cache_generation
+
+    generation = cache_generation()
+    if generation is None:
+        return None
+    return (_release_identity(), generation)
+
+
+def cached_member_home_context(user: Any, build: Callable[[], dict]) -> dict:
+    """``build()`` for ``user``, served from the member's entry while it is current."""
+
+    ttl = _ttl()
+    if ttl <= 0 or getattr(user, "pk", None) is None:
+        return build()
+    stamp = _stamp()
+    if stamp is None:
+        return build()
+    key = member_home_key(user.pk)
+    fingerprint = _fingerprint(user)
+    backend = _backend()
+    try:
+        entry = backend.get(key)
+    except Exception:
+        logger.warning("member home cache read failed", exc_info=True)
+        entry = None
+    if (
+        isinstance(entry, dict)
+        and entry.get("user") == user.pk
+        and entry.get("stamp") == stamp
+        and entry.get("fingerprint") == fingerprint
+    ):
+        return dict(entry["context"])
+    context = build()
+    try:
+        backend.set(
+            key,
+            {"user": user.pk, "stamp": stamp, "fingerprint": fingerprint, "context": context},
+            ttl,
+        )
+    except Exception:
+        logger.warning("member home cache write failed", exc_info=True)
+    return context
+
+
+def forget_member_home(user_id: Any) -> None:
+    """Drop ``user_id``'s entry now and again once the current transaction commits.
+
+    The second drop removes an entry a concurrent request may have rebuilt
+    from the rows as they were before this transaction committed.
+    """
+
+    if user_id is None:
+        return
+
+    def drop() -> None:
+        try:
+            _backend().delete(member_home_key(user_id))
+        except Exception:
+            logger.warning("member home cache delete failed", exc_info=True)
+
+    drop()
+    if transaction.get_connection().in_atomic_block:
+        transaction.on_commit(drop)
+
+
+def _owner(instance: Any, field: str) -> Any:
+    return getattr(instance, field, None)
+
+
+#: (app label, model name, field holding the member's id) for every row the
+#: member home reads per member.
+_MEMBER_ROWS = (
+    ("courses", "Enrollment", "student_id"),
+    ("courses", "Submission", "student_id"),
+    ("courses", "ProjectSubmission", "student_id"),
+    ("courses", "CourseRegistration", "user_id"),
+    ("courses", "UnitReadState", "user_id"),
+    ("courses", "LearnerProfile", "user_id"),
+)
+
+
+def _on_member_row_write(sender: Any, instance: Any, **kwargs: Any) -> None:
+    field = _FIELD_BY_MODEL.get(sender)
+    if field is not None:
+        forget_member_home(_owner(instance, field))
+
+
+def _on_user_write(sender: Any, instance: Any, **kwargs: Any) -> None:
+    forget_member_home(getattr(instance, "pk", None))
+
+
+_FIELD_BY_MODEL: dict[Any, str] = {}
+
+
+def connect_member_home_invalidation() -> None:
+    from django.apps import apps
+    from django.contrib.auth import get_user_model
+    from django.db.models.signals import post_delete, post_save
+
+    for app_label, model_name, field in _MEMBER_ROWS:
+        model = apps.get_model(app_label, model_name)
+        _FIELD_BY_MODEL[model] = field
+        for signal in (post_save, post_delete):
+            signal.connect(
+                _on_member_row_write,
+                sender=model,
+                dispatch_uid=f"member-home:{signal is post_save}:{model_name}",
+            )
+    user_model = get_user_model()
+    for signal in (post_save, post_delete):
+        signal.connect(
+            _on_user_write,
+            sender=user_model,
+            dispatch_uid=f"member-home:{signal is post_save}:user",
+        )
