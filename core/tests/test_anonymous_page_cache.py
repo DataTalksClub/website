@@ -460,6 +460,35 @@ class AnonymousPageCacheTests(TestCase):
                 with mock.patch.object(page_cache.time, "time", return_value=later):
                     self.assertEqual(self.client.get(path).headers.get("X-Page-Cache"), "HIT")
 
+    def test_count_mark_deferred_skips_only_count_marks_and_always_resets(self) -> None:
+        """Guards the finish click handing its count mark to the job (intake 59a84e14)."""
+
+        from unittest import mock
+
+        from django.apps import apps
+
+        from core import page_cache
+
+        registration = apps.get_model("courses.courseregistration")
+        with mock.patch.object(page_cache, "mark_public_counts_changed") as mark:
+            with self.captureOnCommitCallbacks(execute=True):
+                with page_cache.count_mark_deferred():
+                    page_cache._handle_model_write(sender=registration)
+            mark.assert_not_called()
+            generation_before = cache_generation()
+            with self.captureOnCommitCallbacks(execute=True):
+                with page_cache.count_mark_deferred():
+                    # Content writes inside the block still invalidate.
+                    page_cache._handle_model_write(sender=apps.get_model("content.synceddocument"))
+            self.assertNotEqual(cache_generation(), generation_before)
+            # An exception inside the block must not leave later writers deferred.
+            with self.assertRaises(RuntimeError):
+                with page_cache.count_mark_deferred():
+                    raise RuntimeError("boom")
+            with self.captureOnCommitCallbacks(execute=True):
+                page_cache._handle_model_write(sender=registration)
+            mark.assert_called_once()
+
     def test_learner_answers_and_operational_records_do_not_invalidate(self) -> None:
         from django.apps import apps
 
