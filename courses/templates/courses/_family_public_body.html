@@ -123,11 +123,17 @@
               <h2 id="instructors-heading">Instructors</h2>
             </div>
           </div>
-          <p class="person-chips">
-            {% for person in family_instructors %}
-              {% include "public/_person_chip.html" with person=person chip_external=True %}
+          {% comment %}
+            The events' people block (public/event_detail.html "Speakers"):
+            each instructor through public/_event_speaker.html -- the lead
+            chip with their role, their profile bio and own links -- in the
+            same .person-about-list (owner feedback 2026-12-09).
+          {% endcomment %}
+          <div class="person-about-list">
+            {% for instructor in family_instructors %}
+              {% include "public/_event_speaker.html" with speaker=instructor only %}
             {% endfor %}
-          </p>
+          </div>
         </section>
       {% endif %}
 

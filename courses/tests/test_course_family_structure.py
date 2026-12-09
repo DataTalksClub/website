@@ -4,7 +4,7 @@ One hero partial (courses/_course_hero.html), one section partial
 (courses/_course_sections.html) over one section shape, built from the campaign
 copy where it has it and from the family and cohort records otherwise.  The
 spec strip, the About chapter, the Tools chapter, the mono syllabus card and
-the closing panel are gone; instructors are person chips.
+the closing panel are gone; instructors are the events' people block.
 """
 
 from datetime import date, timedelta
@@ -16,40 +16,51 @@ from django.utils import timezone
 
 from courses.course_page_content import FamilySyllabusRow, family_course_sections
 from courses.models import Course, RegistrationCampaign, SharedCurriculum, SharedModule
-from courses.views.course_page_context import _family_instructor_chips
+from courses.views.course_page_context import _family_instructors
 from courses.views.registration_marketing import registration_marketing
 from test_support.course_catalog import make_cohort
 
 
-class FamilyInstructorChipsTests(SimpleTestCase):
-    def test_portraits_come_from_published_people_matched_by_name(self):
+class FamilyInstructorsTests(SimpleTestCase):
+    def test_instructors_become_event_speakers_from_their_profiles(self):
         from unittest import mock
 
         family = SimpleNamespace(
             instructors=[
                 {"name": "Ada Lovelace", "url": "https://example.com/ada"},
-                {"name": "No Profile", "url": ""},
+                {"name": "No Profile", "url": "https://example.com/none"},
             ]
         )
-        by_name = {
-            "ada lovelace": {
-                "slug": "ada-lovelace",
-                "title": "Ada Lovelace",
-                "public_path": "/people/ada-lovelace/",
-                "image_path": "/images/people/ada.jpg",
-                "media_available": True,
-            }
+        ada = {
+            "slug": "ada-lovelace",
+            "title": "Ada Lovelace",
+            "public_path": "/people/ada-lovelace/",
+            "image_path": "/images/people/ada.jpg",
+            "media_available": True,
+            "summary": "Ada is a mathematician at the Analytical Engine.",
+            "blocks": [{"kind": "paragraph", "text": "Ada wrote the first program."}],
+            "links": [{"label": "LinkedIn", "url": "https://linkedin.com/in/ada"}],
         }
-        with mock.patch("content.catalogue.raw_people_indexes", return_value=({}, {}, by_name)):
-            chips = _family_instructor_chips(family)
+        with (
+            mock.patch("content.catalogue.chip_people_by_slug", return_value={"ada-lovelace": ada}),
+            mock.patch(
+                "content.catalogue.chip_people_by_path",
+                return_value={"/people/ada-lovelace/": ada},
+            ),
+        ):
+            instructors = _family_instructors(family)
 
-        self.assertEqual(len(chips), 2)
-        self.assertEqual(chips[0].name, "Ada Lovelace")
-        self.assertEqual(chips[0].public_path, "https://example.com/ada")
-        self.assertEqual(chips[0].image_path, "/images/people/ada.jpg")
-        self.assertTrue(chips[0].media_available)
-        self.assertEqual(chips[1].name, "No Profile")
-        self.assertFalse(chips[1].media_available)
+        self.assertEqual(len(instructors), 2)
+        ada_record, none_record = instructors
+        self.assertEqual(ada_record["key"], "ada-lovelace")
+        self.assertEqual(ada_record["public_path"], "/people/ada-lovelace/")
+        self.assertEqual(ada_record["role"], "Mathematician at the Analytical Engine")
+        self.assertEqual(ada_record["bio_blocks"][0]["text"], "Ada wrote the first program.")
+        self.assertEqual(ada_record["profile_links"][0].url, "https://linkedin.com/in/ada")
+        # No profile: the events' own fallback -- the name, unlinked, no bio.
+        self.assertEqual(none_record["name"], "No Profile")
+        self.assertEqual(none_record["public_path"], "")
+        self.assertEqual(none_record["bio_blocks"], ())
 
 
 class FamilyCourseSectionsTests(SimpleTestCase):
@@ -179,11 +190,20 @@ class FamilyPageStructureTests(TestCase):
         ):
             self.assertNotContains(response, gone)
 
-    def test_instructors_are_person_chips(self):
+    def test_instructors_use_the_event_speakers_people_block(self):
         response = self.client.get(self.url)
+        body = response.content.decode()
+        section = body[body.index('class="family-chapter family-instructors"') :]
+        section = section[: section.index("</section>")]
 
-        self.assertContains(response, 'class="person-chip"', count=2)
-        self.assertContains(response, 'href="https://example.com/ada" target="_blank"')
-        self.assertContains(
-            response, '<span class="person-chip-name">Alan Turing</span>', html=True
-        )
+        # The same markup /events/<slug> draws its speakers with
+        # (public/_event_speaker.html -> public/_person_about.html).
+        self.assertIn('<div class="person-about-list">', section)
+        self.assertEqual(section.count('<article class="person-about">'), 2)
+        self.assertEqual(section.count('class="person-chip-lead person-about-credit"'), 2)
+        self.assertNotIn('class="person-chips"', section)
+        # Without a published profile: initials disc, plain name, no outside link.
+        self.assertIn('<span class="person-chip-name">Ada Lovelace</span>', section)
+        self.assertIn('<span class="person-chip-name">Alan Turing</span>', section)
+        self.assertIn('person-chip-initials" aria-hidden="true">AT</span>', section)
+        self.assertNotIn("https://example.com/ada", section)

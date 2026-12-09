@@ -1655,7 +1655,7 @@ state include).
 Every chapter is the same frame — a dashed seam above, a real `.band-head`, then the
 site's own components. The order is fixed: intro, dates, program (the tools named in
 its subline, the docs link under it), who it is for, what you build (the homepage's own
-plain stage cards in a `.card-grid-3`), instructors (person chips), what people built
+plain stage cards in a `.card-grid-3`), instructors (the events' speaker block, `public/_event_speaker.html` in a `.person-about-list`), what people built
 (the outcome numbers as `.stat-tiles-row`, then four project cards), stories, the
 certificate, the FAQ, how to take it (the cohort and self-paced option cards, until the
 registration panel replaces them), and for a signed-in learner their cohort editions.

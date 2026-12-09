@@ -14,7 +14,6 @@ from django.utils import timezone
 
 from content.docs_reader import docs_page
 from content.faq_data import faq_course_for_family_slug, rendered_faq_preview_questions
-from content.person_chip import PersonChip
 from core.page_cache import COUNT_FRESHNESS_SECONDS
 from core.runtime_config import get_str_setting
 from core.shared_public_cache import shared_public_value
@@ -600,44 +599,53 @@ def visible_course_editions(course: Cohort) -> list[Cohort]:
     )
 
 
-def _family_instructor_chips(family: Any) -> tuple[PersonChip, ...]:
-    """The family's instructors with their real profile portraits (t4341u).
+def _family_instructors(family: Any) -> tuple[dict[str, Any], ...]:
+    """The family's instructors as event speakers, for the events' people block.
 
     ``Course.instructors`` carries ``{"name", "url"}`` from the course
-    repository; the portrait belongs to the person, so it is joined here at
-    render time from the published people records (matched by name), exactly
-    as social cards already do -- never copied into the course row.  The link
-    stays the instructor's own URL, which may leave the site.  An instructor
-    with no published profile keeps their name and link and draws the
-    initials disc until their profile lands; missing profiles are a data
+    repository.  Each is matched by name to its published person record and
+    turned into the same ``{key, name, public_path}`` credit an event speaker
+    is, then joined to that profile's role, bio and own links by the events'
+    own adapter (``content.event_speakers``), so the course page draws its
+    instructors exactly as ``/events/<slug>`` draws its speakers (owner
+    feedback 2026-12-09: "the usual way we include people to events").  An
+    instructor with no published profile keeps their name, unlinked, over the
+    initials disc -- the events' own fallback; a missing profile is a data
     fix, not a silent drop.
     """
 
-    try:
-        from content.catalogue import raw_people_indexes
+    from content import catalogue
+    from content.event_speakers import event_speaker_records
 
-        _, _, by_name = raw_people_indexes()
+    try:
+        people_by_slug = catalogue.chip_people_by_slug()
+        people_by_path = catalogue.chip_people_by_path()
     except Exception:
-        by_name = {}
-    chips: list[PersonChip] = []
+        people_by_slug, people_by_path = {}, {}
+    by_name: dict[str, dict[str, Any]] = {}
+    for person in sorted(people_by_slug.values(), key=lambda row: str(row.get("slug", ""))):
+        title = str(person.get("title") or "").strip().casefold()
+        if title:
+            by_name.setdefault(title, person)
+    credits: list[dict[str, Any]] = []
     for instructor in family.instructors or ():
         if not isinstance(instructor, dict):
             continue
         name = str(instructor.get("name", "")).strip()
         if not name:
             continue
-        url = str(instructor.get("url", "") or "").strip()
-        person = by_name.get(name.casefold(), {}) if isinstance(by_name, dict) else {}
-        image_path = str(person.get("image_path") or "")
-        chips.append(
-            PersonChip(
-                name=name,
-                public_path=url,
-                image_path=image_path,
-                media_available=bool(person.get("media_available")) and bool(image_path),
-            )
+        person = by_name.get(name.casefold(), {})
+        public_path = str(person.get("public_path") or "")
+        credits.append(
+            {
+                "key": str(person.get("slug") or ""),
+                "name": name,
+                "public_path": public_path if public_path.startswith("/") else "",
+            }
         )
-    return tuple(chips)
+    return event_speaker_records(
+        credits, people_by_slug=people_by_slug, people_by_path=people_by_path
+    )
 
 
 def family_lede(family: Course) -> str:
@@ -1488,7 +1496,7 @@ def _family_public_context(family: Course, today, page_path: str) -> dict:
             syllabus_rows=syllabus_rows,
             tools=family_tools,
         ),
-        "family_instructors": _family_instructor_chips(family),
+        "family_instructors": _family_instructors(family),
         "family_next_cohort": hero_next_cohort,
         "family_offered_cohort": offered_cohort,
         "family_register_label": f"Register for {cohort_words(offered_cohort)}",
