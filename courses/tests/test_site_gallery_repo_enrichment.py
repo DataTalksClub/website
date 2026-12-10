@@ -137,7 +137,9 @@ class RepoEnrichmentGalleryTests(TestCase):
         row = self.submission_by_repo(response, self.gone_submission)
 
         self.assertTrue(row.repo_enrichment.is_unavailable)
-        self.assertContains(response, "Repository unavailable")
+        self.assertContains(response, "The author deleted this repository or made it private.")
+        self.assertNotContains(response, "The entry stays as part of the cohort record.")
+        self.assertNotContains(response, "Repository unavailable")
         self.assertNotContains(response, "github.com/learner/gone-project")
 
     def test_coursework_repo_has_no_pill_and_no_summary(self):
@@ -166,18 +168,35 @@ class RepoEnrichmentGalleryTests(TestCase):
                 self.assertEqual(len(listed), 5)
                 self.assertEqual(listed[-1], self.gone_submission.id)
 
-    def test_the_available_rows_keep_the_chosen_order(self):
-        listed = self.listed_ids(self.gallery("?sort=recent"))
+    def test_the_available_rows_keep_the_default_order(self):
+        listed = self.listed_ids(self.gallery())
 
         self.assertEqual(
             listed[:-1],
             [
-                self.unknown_submission.id,
-                self.coursework_submission.id,
-                self.low_submission.id,
                 self.rich_submission.id,
+                self.low_submission.id,
+                self.coursework_submission.id,
+                self.unknown_submission.id,
             ],
         )
+
+    def test_branch_submission_link_is_preserved_not_stripped_to_repo_root(self):
+        branch_url = (
+            "https://github.com/rafabuc/data-engineer-final-project/tree/001-transaction-pipeline"
+        )
+        self._enrichment(
+            repo="rafabuc/data-engineer-final-project",
+            effective_url="https://github.com/rafabuc/data-engineer-final-project",
+            confidence="high",
+        )
+        submission = self._submission(branch_url)
+
+        response = self.gallery()
+        row = self.submission_by_repo(response, submission)
+
+        self.assertEqual(row.repository_url, branch_url)
+        self.assertContains(response, f'href="{branch_url}"')
 
     def test_the_retired_hide_gone_parameter_is_ignored(self):
         response = self.gallery("?hide_unavailable=True")
@@ -291,7 +310,9 @@ class RepoEnrichmentGalleryTests(TestCase):
         self.assertEqual(row.repository_url, "")
         self.assertNotIn('href="https://github.com/IBRHASHEM', html)
         self.assertIn('data-repo-available="false"', html)
-        self.assertIn("repo-unavailable-badge", html)
+        self.assertNotIn("repo-unavailable-badge", html)
+        self.assertIn("The author deleted this repository or made it private.", html)
+        self.assertNotIn("The entry stays as part of the cohort record.", html)
         # The record stays: its author and status are still on the page.
         self.assertContains(response, removed.enrollment.display_name)
         # Listed after every available repository.
@@ -327,7 +348,4 @@ class RepoEnrichmentGalleryTests(TestCase):
         self.assertNotIn(self.gone_submission.id, hidden)
         self.assertIn(self.rich_submission.id, hidden)
         unchecked = self.gallery().content.decode()
-        checked = self.gallery("?repos=available").content.decode()
-        self.assertIn("Hide unavailable repositories", unchecked)
-        self.assertRegex(unchecked, r'name="repos" value="available"\s*>')
-        self.assertRegex(checked, r'name="repos" value="available"\s*checked>')
+        self.assertNotIn("Hide unavailable repositories", unchecked)

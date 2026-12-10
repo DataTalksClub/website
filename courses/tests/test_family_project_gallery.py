@@ -166,7 +166,7 @@ class FamilyProjectGallerySubmissionListTests(FamilyProjectGalleryTestBase):
 
         self.assertRedirects(
             response,
-            f"{self.gallery_url()}&cohort=2025&project=midterm-2025&sort=votes&page=2",
+            f"{self.gallery_url()}&cohort=2025&project=midterm-2025&page=2",
             status_code=301,
             fetch_redirect_response=False,
         )
@@ -205,17 +205,15 @@ class FamilyProjectGallerySubmissionListTests(FamilyProjectGalleryTestBase):
 
         self.assertEqual(response.status_code, 404)
 
-    def test_a_picked_cohort_narrows_the_list_and_drops_the_repeated_columns(self):
+    def test_a_picked_cohort_narrows_the_list_and_keeps_consistent_columns(self):
         response = self.get_gallery(cohort="2023")
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(
             [row.id for row in response.context["submissions"]], [self.submission_2023.id]
         )
-        # The picked course and cohort name every row's, so neither column shows.
-        self.assertNotContains(response, '<th class="gallery-col-course" scope="col">Course</th>')
-        self.assertNotContains(response, '<th class="gallery-col-cohort" scope="col">Cohort</th>')
-        for header in ("Project", "Author", "Status"):
+        # Table columns stay consistent regardless of active filters.
+        for header in ("Course", "Cohort", "Project", "Author", "Status"):
             self.assertContains(response, f"{header}</th>")
         self.assertNotContains(response, "Reviews</th>")
 
@@ -446,16 +444,13 @@ class ProjectGalleryScoreTests(FamilyProjectGalleryTestBase):
 
         self.assertNotContains(response, 'class="gallery-score"')
 
-    def test_highest_score_sort_puts_the_top_score_first(self):
-        self._score()
+    def test_score_without_rubric_max_shows_pts_label(self):
+        Project.objects.filter(pk=self.project_2025_a.pk).update(state="CO")
+        ProjectSubmission.objects.filter(pk=self.submission.pk).update(project_score=27)
 
-        response = self.get_gallery(sort="score")
+        response = self.get_gallery()
 
-        self.assertContains(response, '<option value="score" selected>Highest score</option>')
-        self.assertEqual(
-            [row.id for row in response.context["submissions"]],
-            [self.submission_2023.id, self.submission.id],
-        )
+        self.assertContains(response, '<span class="gallery-score">27 pts</span>', html=False)
 
 
 class ProjectGalleryTotalsTests(FamilyProjectGalleryTestBase):

@@ -118,9 +118,7 @@ class SiteGalleryAnonymousPageCacheTests(GalleryDatasetTestBase):
             family,
             f"{family}&cohort=2025",
             f"{family}&cohort=2025&project=capstone",
-            f"{family}&sort=votes",
-            f"{family}&cohort=2025&sort=recent&page=1",
-            self._url("?sort=recent"),
+            f"{family}&cohort=2025&page=1",
         ):
             with self.subTest(url=url):
                 self._assert_shared(url)
@@ -130,6 +128,7 @@ class SiteGalleryAnonymousPageCacheTests(GalleryDatasetTestBase):
         for query in (
             "&project=nope",  # a project without a cohort is dropped
             "&cohort=2025&project=nope",
+            "&sort=votes",
             "&sort=bogus",
             "&sort=votes&sort=recent",
         ):

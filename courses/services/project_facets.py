@@ -26,7 +26,6 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from typing import Any
-from urllib.parse import urlsplit
 
 SCHEMA = "project-facets-v1"
 CONFIDENCES = ("high", "medium")
@@ -84,7 +83,6 @@ def scope_for_family(slug: str) -> str:
 FILE = "file"
 README = "readme"
 DERIVED = "derived"
-URL = "url"
 BOOL = "bool"
 
 
@@ -170,9 +168,8 @@ _KEYS = (
         ("live", "deployable", "local-only", "unknown"),
         README,
         multi=False,
-        filter_scopes=ALL,
+        filter_scopes=NEVER,
     ),
-    FacetKey("live_url", "Live demo URL", (), README, multi=False, kind=URL),
     FacetKey(
         "hosting",
         "Hosting",
@@ -703,8 +700,6 @@ def normalize_value(key: str, raw: Any, context_text: str = "") -> str | None:
     token = " ".join(raw.strip().lower().split())
     if not token:
         return None
-    if spec.kind == URL:
-        return raw.strip()
     if token in spec.values:
         return token
     if key == "bi_tool" and token == "looker":
@@ -751,33 +746,6 @@ EVIDENCE_CHECKED_SERVER = "server"
 EVIDENCE_CHECKED_CLIENT = "client"
 _SHA256_PREFIX = re.compile(r"[0-9a-f]{16,64}")
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
-_PLACEHOLDER_URL = re.compile(
-    r"localhost|127\.0\.0\.1|0\.0\.0\.0|example\.(com|org)|your[-_]|<|>|\{|\}|placeholder|xxx",
-    re.I,
-)
-
-
-_LOCAL_HOST = re.compile(
-    r"(^|\.)localhost$|^0\.0\.0\.0$|^::1$|"
-    r"(^|[.-])(127|10)(\.|-)\d+(\.|-)\d+(\.|-)\d+([.-]|$)|"
-    r"(^|[.-])192(\.|-)168(\.|-)\d+(\.|-)\d+([.-]|$)|"
-    r"(^|[.-])172(\.|-)(1[6-9]|2\d|3[01])(\.|-)\d+(\.|-)\d+([.-]|$)"
-)
-
-
-def is_local_url(url: str) -> bool:
-    """A URL that only works on the author's machine or private network (spec rule 9).
-
-    localhost, 127.x, 0.0.0.0, ::1 and private ranges, also when wrapped in a
-    wildcard-DNS host such as ``127.0.0.1.nip.io``.  Such a project is
-    ``deployment=local-only`` with no ``live_url``.
-    """
-
-    try:
-        host = (urlsplit(url.strip()).hostname or "").lower()
-    except ValueError:
-        return False
-    return bool(host) and _LOCAL_HOST.search(host) is not None
 
 
 def _collapse(text: str) -> str:
@@ -967,14 +935,6 @@ def validate_record(record: Any, *, course_scope: str = "") -> ValidatedRecord:
                 problems.append(f"{key}:evidence_unverifiable_without_brief")
             elif quoted not in brief_text:
                 problems.append(f"{key}:evidence_not_verbatim")
-        if spec.kind == URL:
-            url = canonical[0]
-            if is_local_url(url):
-                problems.append("live_url:local_address_use_deployment_local_only")
-            elif not _valid_live_url(url):
-                problems.append("live_url:not_a_public_https_url")
-            elif brief_text and url.rstrip("/") not in brief_text:
-                problems.append("live_url:not_in_readme")
         if key == "cloud":
             for value in canonical:
                 # The brief carries the FILE FACTS line (Terraform providers,
@@ -991,18 +951,13 @@ def validate_record(record: Any, *, course_scope: str = "") -> ValidatedRecord:
             facts.append(FacetFact(key, value, str(level or "medium"), cleaned[:200]))
 
     keys_set = {fact.key for fact in facts}
-    deployment = next((fact.value for fact in facts if fact.key == "deployment"), "")
-    if deployment == "live" and "live_url" not in keys_set:
-        problems.append("deployment:live_needs_live_url")
-    if "live_url" in keys_set and deployment != "live":
-        problems.append("live_url:needs_deployment_live")
     for key in unknown:
         spec = KEYS.get(key) if isinstance(key, str) else None
         if spec is None or not spec.in_scope(scope):
             problems.append(f"unknown_lists_bad_key:{key}")
         elif key in keys_set:
             problems.append(f"unknown_and_filled:{key}")
-    optional = {"live_url", "hosting"}
+    optional = {"hosting"}
     for key in readme_keys_in_scope(scope):
         if key in optional or key == "repo_kind":
             continue
@@ -1040,18 +995,6 @@ def validate_record(record: Any, *, course_scope: str = "") -> ValidatedRecord:
         evidence_checked=EVIDENCE_CHECKED_CLIENT if client_checked else EVIDENCE_CHECKED_SERVER,
         brief_sha256=brief_sha256 if client_checked else "",
     )
-
-
-def _valid_live_url(url: str) -> bool:
-    try:
-        parsed = urlsplit(url)
-    except ValueError:
-        return False
-    if parsed.scheme != "https" or not parsed.hostname or "." not in parsed.hostname:
-        return False
-    if _PLACEHOLDER_URL.search(url):
-        return False
-    return not any(character.isspace() for character in url)
 
 
 # --- vocabulary export ----------------------------------------------------
@@ -1106,7 +1049,6 @@ _VALUE_LABELS = {
     "aws": "AWS",
     "azure": "Azure",
     "other-cloud": "Other cloud",
-    "live": "Live demo",
     "web-app": "Web app",
     "api": "API",
     "cli": "CLI",

@@ -68,7 +68,7 @@ DUPLICATE_BLOCKS: dict[str, int] = {
     "academy/templates/academy/_styles.html": 8,
     "accounts/templates/account/_auth_card_styles.html": 1,
     "accounts/templates/account/_entrance_styles.html": 3,
-    "core/static/core/css/course-family.css": 6,
+    "core/static/core/css/course-family.css": 5,
     "core/static/core/css/course-registration.css": 5,
     "core/static/core/css/design-system.css": 35,
     "core/static/core/css/event-art.css": 1,
@@ -139,8 +139,9 @@ BUNDLE_BUDGETS: dict[str, tuple[int, int]] = {
     # The journey as stacked stage rows, the intro in two columns and space
     # instead of dashed seams between chapters, the intro's facts card (owner,
     # 2026-12-09).  The proof cards' repository line and topic tags (4f5593d5,
-    # human project titles: +114 B minified, ~+3 B gzipped).
-    "course-family.css": (8790, 2290),
+    # human project titles: +114 B minified, ~+3 B gzipped).  Clickable facet
+    # chips and card spacing polish (2026-12-10: +273 B minified).
+    "course-family.css": (9100, 2360),
     # The worksheet chapter and the optional Weekly signup's retry form.
     "course-download.css": (640, 320),
     # The signup form rules moved to design-system.css (2026-12-09).

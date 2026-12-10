@@ -4,7 +4,7 @@ The gallery offers one single-value select per facet filter; the options and
 which filters appear come from :mod:`courses.services.project_facets` and from
 the facet rows of the repositories in the current scope:
 
-* universal filters (cloud, "Live demo", domain, project type, practices)
+* universal filters (cloud, domain, project type, practices)
   everywhere; course-specific ones only when the scope is one course family;
 * an option shows with its count of repositories and only when that count is
   above zero; a filter shows only when at least 25% of the scope's
@@ -37,7 +37,7 @@ PRACTICES = (
     ("ci", "has_ci", "CI"),
     ("tests", "has_tests", "Tests"),
 )
-_UNIVERSAL = ("cloud", "deployment", "domain", "app_type")
+_UNIVERSAL = ("cloud", "domain", "app_type")
 #: Course-specific filters in the order the bar shows them.
 _COURSE_FILTERS = (
     "orchestrator",
@@ -92,8 +92,6 @@ def valid_value(param: str, value: str, scope: str) -> bool:
         return False
     if param == "practice":
         return value in {name for name, _key, _label in PRACTICES}
-    if param == "deployment":
-        return value == "live"
     spec = vocab.KEYS[param]
     return value in spec.values and value != vocab.NONE
 
@@ -208,10 +206,7 @@ def facet_filters_from_rows(
         if not shown(param):
             continue
         spec = vocab.KEYS[param]
-        if param == "deployment":
-            values = ["live"]
-            label = "Live demo"
-        elif spec.kind == vocab.BOOL:
+        if spec.kind == vocab.BOOL:
             values = [vocab.TRUE]
             label = spec.label
         else:
@@ -228,25 +223,44 @@ def facet_filters_from_rows(
 
 
 def _option_label(param: str, value: str) -> str:
-    if param == "deployment":
-        return "Has a live demo"
     if value == vocab.TRUE:
         return "Yes"
     return vocab.value_label(value)
 
 
-def card_chips(rows: list[tuple[str, str]], limit: int = 4) -> list[str]:
-    """Up to ``limit`` chip labels from a repository's facet rows, fixed order."""
+def active_filter_label(param: str, value: str) -> str:
+    """Human label for an active facet filter chip in the gallery filter bar."""
+
+    if param == "practice":
+        for name, _key, label in PRACTICES:
+            if name == value:
+                return label
+    spec = vocab.KEYS.get(param)
+    if spec is not None and spec.kind == vocab.BOOL and value == vocab.TRUE:
+        return spec.label
+    return vocab.value_label(value)
+
+
+def card_chip_items(rows: list[tuple[str, str]], limit: int = 4) -> list[tuple[str, str, str]]:
+    """Up to ``limit`` ``(key, value, label)`` chip tuples from a repository's facet rows."""
 
     by_key: dict[str, list[str]] = {}
     for key, value in rows:
         by_key.setdefault(key, []).append(value)
-    chips: list[str] = []
+    items: list[tuple[str, str, str]] = []
+    seen_labels: set[str] = set()
     for key in vocab.CHIP_KEYS:
         for value in by_key.get(key, []):
-            if value in {vocab.NONE, "other", "other-cloud"} or len(chips) >= limit:
+            if value in {vocab.NONE, "other", "other-cloud"} or len(items) >= limit:
                 continue
             label = vocab.value_label(value)
-            if label not in chips:
-                chips.append(label)
-    return chips
+            if label not in seen_labels:
+                seen_labels.add(label)
+                items.append((key, value, label))
+    return items
+
+
+def card_chips(rows: list[tuple[str, str]], limit: int = 4) -> list[str]:
+    """Up to ``limit`` chip labels from a repository's facet rows, fixed order."""
+
+    return [label for _key, _value, label in card_chip_items(rows, limit=limit)]
