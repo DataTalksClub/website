@@ -45,6 +45,9 @@ from urllib.parse import urlsplit
 
 ORIGIN = "https://datatalks.club"
 SITEMAP_INDEX = f"{ORIGIN}/sitemap.xml"
+#: Public documents no sitemap lists that are still fetched cold by readers:
+#: the Atom feed is page-cached and edge-cached like a page (intake 3d5da444).
+EXTRA_URLS = (f"{ORIGIN}/feed.xml",)
 #: Named so the access log's crawler family (``core.redirect_usage``) can tell
 #: warm requests from real crawlers.
 USER_AGENT = "dtc-edge-warm/1.0 (+https://github.com/DataTalksClub/website)"
@@ -254,7 +257,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if not 0 < args.rate <= 5:
         parser.error("--rate must be in (0, 5]: the edge blocks an IP above ~6 per second")
-    urls = sitemap_urls()
+    sitemap_list = sitemap_urls()
+    urls = [*sitemap_list, *(url for url in EXTRA_URLS if url not in sitemap_list)]
     if args.paths.strip():
         patterns = json.loads(args.paths)
         if not isinstance(patterns, list) or not all(isinstance(p, str) for p in patterns):

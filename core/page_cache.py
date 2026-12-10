@@ -145,6 +145,8 @@ PAGE_CACHE_TABLE = "django_anonymous_page_cache"
 #: authenticated branch never reaches lookup or store because its requests
 #: are credential-bearing.
 BREAKDOWN_VIEW_PATH = "courses.views.course_leaderboard.leaderboard_score_breakdown_view"
+FEED_VIEW_PATH = "content.feeds.site_feed"
+SECTION_SITEMAP_VIEW_PATH = "content.public_views.section_sitemap"
 
 CACHEABLE_VIEWS = frozenset(
     {
@@ -203,7 +205,11 @@ CACHEABLE_VIEWS = frozenset(
         "academy.views.page",
         "content.review_views.faq_courses_json",
         "content.review_views.faq_course_json",
-        "content.public_views.section_sitemap",
+        SECTION_SITEMAP_VIEW_PATH,
+        # The Atom feed rendered ten full article bodies (Markdown and the
+        # sanitizer) on every request, ~360 ms of CPU (intake 3d5da444).  Its
+        # bytes are the same for every reader and change only with an article.
+        FEED_VIEW_PATH,
     }
 )
 
@@ -228,7 +234,6 @@ ANONYMOUS_BYPASS_ALLOWED: dict[str, str] = {
     "academy.views.sitemap": "XML sitemap, edge-cached (public partition)",
     "core.views.sitemap": "sitemap index, edge-cached (public partition)",
     "content.public_views.wiki_sitemap": "XML sitemap, edge-cached",
-    "content.feeds.site_feed": "RSS feed, edge-cached",
     "content.public_views.wiki_feed": "RSS feed, edge-cached",
     "content.public_views.wiki_graph_json": "JSON graph for the wiki page script, edge-cached",
     "content.public_views.wiki_search_json": "per-query search results (?q=)",
@@ -249,7 +254,12 @@ ANONYMOUS_BYPASS_ALLOWED: dict[str, str] = {
 #: Response types the page cache may keep.  Only the explicitly listed views
 #: above ever reach store, so a JSON or XML body is kept only for a view that
 #: was reviewed into ``CACHEABLE_VIEWS``.
-STORABLE_CONTENT_TYPES = ("text/html", "application/json", "application/xml")
+STORABLE_CONTENT_TYPES = (
+    "text/html",
+    "application/json",
+    "application/xml",
+    "application/atom+xml",
+)
 
 
 def _backend() -> Any:
@@ -322,14 +332,41 @@ VIEW_FAMILIES: dict[str, tuple[str, ...]] = {
     "content.public_views.event_detail": (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY),
     "content.public_views.event_detail_without_slug": (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY),
     "content.public_views.event_series_detail": (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY),
+    # Articles are synced documents: only the global generation moves them.
+    FEED_VIEW_PATH: (),
+}
+
+#: The families each section sitemap lists (intake 3d5da444): one view serves
+#: every section, and unscoped, any course or event write re-rendered all ten,
+#: so a crawler sweeping them every few minutes nearly always missed.  A
+#: section absent here (``courses``) depends on every family.  Pinned by the
+#: same cold-render test as ``VIEW_FAMILIES``.
+SECTION_SITEMAP_FAMILIES: dict[str, tuple[str, ...]] = {
+    "main": (),
+    "blog": (),
+    "podcast": (),
+    "books": (),
+    "docs": (),
+    "faq": (),
+    "wiki": (),
+    # The people list credits event speakers, as the person pages do.
+    "people": (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY),
+    "events": (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY),
 }
 
 
-def view_families(view_path: str | None) -> tuple[str, ...]:
-    """The families a cacheable view's page depends on (all when unreviewed)."""
+def view_families(view_path: str | None, kwargs: dict[str, Any] | None = None) -> tuple[str, ...]:
+    """The families a cacheable view's page depends on (all when unreviewed).
+
+    ``kwargs`` are the URL's arguments; a section sitemap's families depend on
+    its section.
+    """
 
     if view_path is None:
         return FAMILIES
+    if view_path == SECTION_SITEMAP_VIEW_PATH:
+        section = str((kwargs or {}).get("section") or "")
+        return SECTION_SITEMAP_FAMILIES.get(section, FAMILIES)
     return VIEW_FAMILIES.get(view_path, FAMILIES)
 
 
@@ -389,6 +426,25 @@ def cache_generation() -> str | None:
     if tokens is None:
         return None
     return hashlib.sha256("|".join(tokens[key] for key in sorted(tokens)).encode()).hexdigest()[:32]
+
+
+def family_generation(families: tuple[str, ...]) -> str | None:
+    """A token that changes only when a write to one of ``families`` commits.
+
+    For per-viewer values that read only those families (the signed-in member
+    home reads course rows): unlike ``cache_generation`` it ignores the global
+    generation, so an article sync or a settings edit keeps them.  Read with
+    the request's other tokens (one round trip); ``None`` on a backend outage.
+    """
+
+    tokens = _request_tokens()
+    if tokens is None:
+        return None
+    try:
+        parts = [tokens[_family_key(family)] for family in sorted(families)]
+    except KeyError:
+        return None
+    return hashlib.sha256("|".join(parts).encode()).hexdigest()[:32]
 
 
 def _all_generation_keys() -> list[str]:
@@ -670,6 +726,8 @@ _PUBLIC_CACHE_MODELS = frozenset(
         "content.contentsource",
         "content.eventmergedidentity",
         "content.eventsource",
+        # A resource page's website overrides (title, lead, target URL).
+        "content.resourcepagesettings",
         "content.synceddocument",
         "contenttypes.contenttype",
         "core.operationalsetting",
@@ -750,6 +808,12 @@ COUNT_FRESHNESS_SECONDS = 300
 COUNT_FREE_VIEWS = frozenset(
     {
         BREAKDOWN_VIEW_PATH,
+        # Machine documents and resource pages list content, never a count
+        # (intake 3d5da444): unlisted, every registration re-rendered them.
+        FEED_VIEW_PATH,
+        SECTION_SITEMAP_VIEW_PATH,
+        "accounts.views.downloads.downloads_index",
+        "accounts.views.downloads.download_detail",
         "content.public_views.article_detail",
         "content.public_views.book_detail",
         "content.public_views.collection_hub",
@@ -1537,7 +1601,8 @@ class AnonymousPageCacheMiddleware:
                     return unmatched
             return self.get_response(request)
         view_path = _resolved_view_path(request)
-        families = view_families(view_path)
+        match = getattr(request, "resolver_match", None)
+        families = view_families(view_path, getattr(match, "kwargs", None))
         hit = cached_response(
             key, count_sensitive=view_path not in COUNT_FREE_VIEWS, families=families
         )

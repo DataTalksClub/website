@@ -171,6 +171,24 @@ def test_main_with_paths_fetches_only_purged_urls(monkeypatch: pytest.MonkeyPatc
     assert fetched == []
 
 
+def test_main_also_warms_the_feed_no_sitemap_lists(monkeypatch: pytest.MonkeyPatch) -> None:
+    fetched: list[str] = []
+
+    def fake_warm(urls: list[str], **_kwargs: Any) -> sitemap_warm.Report:
+        fetched.extend(urls)
+        return sitemap_warm.Report(urls=len(urls), fetched=len(urls))
+
+    monkeypatch.setattr(sitemap_warm, "sitemap_urls", lambda: [*CHILDREN_URLS])
+    monkeypatch.setattr(sitemap_warm, "warm", fake_warm)
+
+    assert sitemap_warm.main([]) == 0
+    assert fetched == [*CHILDREN_URLS, "https://datatalks.club/feed.xml"]
+
+    fetched.clear()
+    assert sitemap_warm.main(["--paths", '["/feed.xml"]']) == 0
+    assert fetched == ["https://datatalks.club/feed.xml"]
+
+
 def test_edge_refresh_hands_its_invalidated_paths_to_the_warm() -> None:
     refresh = workflow("edge-refresh.yml")["jobs"]
     assert refresh["invalidate"]["outputs"]["paths"] == "${{ steps.plan.outputs.paths }}"

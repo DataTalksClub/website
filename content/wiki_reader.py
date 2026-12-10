@@ -26,7 +26,7 @@ from community_base.knowledge_base import hierarchy
 from community_base.knowledge_base.models import SECTION_WIKI, KnowledgeBasePage
 from django.db.models import Count, Max
 
-from core.ttl_cache import MonotonicTTLCache
+from core.ttl_cache import TieredTTLCache
 
 #: The sync source whose pages publish the wiki. A disabled source publishes
 #: nothing, the way a disabled source empties every other synced collection.
@@ -38,7 +38,10 @@ WIKI_SOURCE_SLUG = "dtc-podwiki"
 Record = dict[str, Any]
 
 
-_WIKI_STAMP_CACHE: MonotonicTTLCache[str, tuple[int, str]] = MonotonicTTLCache(
+# Shared across workers (intake 3d5da444): on its own five-second clock each
+# worker re-ran the aggregate on most /wiki/search requests.
+_WIKI_STAMP_CACHE: TieredTTLCache[str, tuple[int, str]] = TieredTTLCache(
+    "wiki-sync-stamp",
     invalidated_by_apps=frozenset({"cb_knowledge_base", "cb_content_sync"}),
 )
 
@@ -52,8 +55,9 @@ def wiki_sync_stamp() -> tuple[int, str]:
     cache below disguised as an empty catalogue.
 
     Within one request the aggregate runs once, memoized through the
-    per-request memo (``core.request_cache``), and across requests the stamp
-    is guarded by a short monotonic TTL with write invalidation.
+    per-request memo (``core.request_cache``), and across requests and workers
+    the stamp lives in the shared cache (``TieredTTLCache``) with write
+    invalidation.
     """
 
     from core.request_cache import memoized

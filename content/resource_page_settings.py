@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import time
 from collections.abc import Mapping
 from typing import Any
 from urllib.parse import unquote, urlsplit
@@ -11,7 +12,8 @@ from community_base.kernel.services import ServiceContext
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import URLValidator
-from django.db import DEFAULT_DB_ALIAS, transaction
+from django.db import transaction
+from django.db.models import QuerySet
 from django.urls import reverse
 
 from content import catalogue
@@ -61,19 +63,47 @@ def safe_web_url(value: str) -> bool:
     return parts.hostname is not None and parts.username is None and parts.password is None
 
 
+def overrides_queryset() -> QuerySet[ResourcePageSettings]:
+    """The override rows, read through the router: the local standby on a page GET.
+
+    A /resources page used to read its override on the primary (a WireGuard
+    round trip on every page-cache miss, intake 3d5da444) so that a page
+    re-rendered right after a CLI write could not store the replica's older
+    row.  The writer now refreshes the pages only once the standby shows the
+    write (``_refresh_pages_after_replica_replay``).
+    """
+
+    return ResourcePageSettings.objects.all()
+
+
 def resource_overrides() -> dict[str, dict[str, Any]]:
-    # The origin cache can refill immediately after a CLI write, before the replica replays it.
-    return dict(ResourcePageSettings.objects.using(DEFAULT_DB_ALIAS).values_list("slug", "values"))
+    return dict(overrides_queryset().values_list("slug", "values"))
 
 
 def resource_override(slug: str) -> dict[str, Any]:
-    return (
-        ResourcePageSettings.objects.using(DEFAULT_DB_ALIAS)
-        .filter(slug=slug)
-        .values_list("values", flat=True)
-        .first()
-        or {}
-    )
+    return overrides_queryset().filter(slug=slug).values_list("values", flat=True).first() or {}
+
+
+#: How long a resource write waits for the standby before refreshing pages anyway.
+REPLICA_REPLAY_WAIT_SECONDS = 2.0
+
+
+def _refresh_pages_after_replica_replay() -> None:
+    """Orphan the cached pages once the standby has replayed the committed write.
+
+    Pages read their override on the standby, so a refresh before it replays
+    would let the next render store the previous values.  Without a standby
+    (or a PostgreSQL position to compare) the refresh happens at once.
+    """
+
+    from core.db_router import primary_wal_lsn, replica_has_replayed
+
+    lsn = primary_wal_lsn()
+    if lsn is not None:
+        deadline = time.monotonic() + REPLICA_REPLAY_WAIT_SECONDS
+        while not replica_has_replayed(lsn) and time.monotonic() < deadline:
+            time.sleep(0.05)
+    invalidate_anonymous_page_cache(reason="content.resourcepagesettings")
 
 
 def page_metadata(record: Mapping[str, Any], overrides: Mapping[str, Any]) -> dict[str, Any]:
@@ -199,11 +229,10 @@ def update_resource(
                 raise ResourceSettingsError(
                     409, "resource_changed", "The resource changed during the update. Try again."
                 ) from exc
-            # A revisioned update uses a conditional UPDATE and skips the save signal.
-            if not created and settings.ANONYMOUS_PAGE_CACHE_ENABLED:
-                transaction.on_commit(
-                    lambda: invalidate_anonymous_page_cache(reason="content.resourcepagesettings")
-                )
+            # A revisioned update uses a conditional UPDATE and skips the save
+            # signal; a created row's signal fires before the standby has it.
+            if settings.ANONYMOUS_PAGE_CACHE_ENABLED:
+                transaction.on_commit(_refresh_pages_after_replica_replay)
             record_audit_event(
                 action="resources.catalog.updated",
                 target_type="content.resource_page",
