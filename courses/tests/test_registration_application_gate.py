@@ -153,7 +153,7 @@ class RegistrationApplicationGateTests(RegistrationCampaignBase):
         self.assertFalse(registration.email_confirmed)
         self.assertContains(response, "Check your inbox to finish registering")
         self.assertContains(response, "MUST click the confirmation link")
-        self.assertContains(response, "After confirming your email")
+        self.assertContains(response, "After you confirm your email, we review your application")
 
     def test_approval_submission_does_not_create_enrollment(self):
         url = self.campaign_url()
