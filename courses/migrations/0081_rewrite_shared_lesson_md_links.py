@@ -1,17 +1,50 @@
-"""Rewrite relative .md links in stored SharedLesson and SharedModule markdown."""
+"""Rewrite relative .md links in stored SharedLesson and SharedModule rows."""
 
 from __future__ import annotations
 
+import html
+import re
 from pathlib import PurePosixPath
 from typing import Any
 
 from community_base.curriculum.md_links import MODULE_OVERVIEW_SENTINEL, rewrite_md_links
 from django.db import migrations
 
+_HTML_HREF_RE = re.compile(r'(<a\b[^>]*?\bhref=)(["\'])([^"\']+)\2', re.IGNORECASE)
+
+
+def _rewrite_html_md_links(
+    rendered_html: str,
+    *,
+    course_slug: str,
+    module_slug: str,
+    unit_lookup: dict[str, dict[str, Any]],
+    source_path: str | None,
+) -> str:
+    """Rewrite relative .md ``<a href="...">`` targets in frozen rendered HTML."""
+    if not rendered_html:
+        return rendered_html
+
+    def replace(match: re.Match[str]) -> str:
+        prefix, quote, raw_href = match.groups()
+        target = html.unescape(raw_href)
+        probe = f"[link]({target})"
+        rewritten = rewrite_md_links(
+            probe,
+            course_slug=course_slug,
+            module_slug=module_slug,
+            unit_lookup=unit_lookup,
+            source_path=source_path,
+        )
+        if rewritten == probe:
+            return match.group(0)
+        new_href = rewritten[len("[link](") : -1]
+        return f"{prefix}{quote}{html.escape(new_href, quote=True)}{quote}"
+
+    return _HTML_HREF_RE.sub(replace, rendered_html)
+
 
 def rewrite_stored_shared_curriculum_links(apps, schema_editor):
-    from courses.registration import render_markdown
-
     SharedCurriculum = apps.get_model("courses", "SharedCurriculum")
     SharedModule = apps.get_model("courses", "SharedModule")
     SharedLesson = apps.get_model("courses", "SharedLesson")
@@ -52,7 +85,7 @@ def rewrite_stored_shared_curriculum_links(apps, schema_editor):
             }
 
         for mod in modules:
-            if mod.overview_markdown:
+            if mod.overview_markdown or mod.overview_rendered_html:
                 rewritten_overview = rewrite_md_links(
                     mod.overview_markdown,
                     course_slug=course_slug,
@@ -60,13 +93,23 @@ def rewrite_stored_shared_curriculum_links(apps, schema_editor):
                     unit_lookup=unit_lookup,
                     source_path=mod.source_path or None,
                 )
-                if rewritten_overview != mod.overview_markdown:
+                rewritten_overview_html = _rewrite_html_md_links(
+                    mod.overview_rendered_html,
+                    course_slug=course_slug,
+                    module_slug=mod.slug,
+                    unit_lookup=unit_lookup,
+                    source_path=mod.source_path or None,
+                )
+                if (
+                    rewritten_overview != mod.overview_markdown
+                    or rewritten_overview_html != mod.overview_rendered_html
+                ):
                     mod.overview_markdown = rewritten_overview
-                    mod.overview_rendered_html = render_markdown(rewritten_overview)
+                    mod.overview_rendered_html = rewritten_overview_html
                     mod.save(update_fields=["overview_markdown", "overview_rendered_html"])
 
             for lesson in lessons_by_module[mod.pk]:
-                if not lesson.content_markdown:
+                if not lesson.content_markdown and not lesson.rendered_html:
                     continue
                 rewritten = rewrite_md_links(
                     lesson.content_markdown,
@@ -75,9 +118,16 @@ def rewrite_stored_shared_curriculum_links(apps, schema_editor):
                     unit_lookup=unit_lookup,
                     source_path=lesson.source_path or None,
                 )
-                if rewritten != lesson.content_markdown:
+                rewritten_html = _rewrite_html_md_links(
+                    lesson.rendered_html,
+                    course_slug=course_slug,
+                    module_slug=mod.slug,
+                    unit_lookup=unit_lookup,
+                    source_path=lesson.source_path or None,
+                )
+                if rewritten != lesson.content_markdown or rewritten_html != lesson.rendered_html:
                     lesson.content_markdown = rewritten
-                    lesson.rendered_html = render_markdown(rewritten)
+                    lesson.rendered_html = rewritten_html
                     lesson.save(update_fields=["content_markdown", "rendered_html"])
 
 
