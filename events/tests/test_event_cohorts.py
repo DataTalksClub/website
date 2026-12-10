@@ -102,20 +102,18 @@ class QnaLinkTests(CohortFixture):
         self.assertEqual(shared_room_redirect(self.second), host_path)
         self.assertIsNone(shared_room_redirect(self.first))
 
-    def test_a_cohort_without_a_host_keeps_each_events_own_room(self) -> None:
+    def test_a_cohort_without_a_host_uses_its_series_room(self) -> None:
         set_event_cohort(self.second, "de-zoomcamp/2027")
         link = public_qna_link(self.second)
         assert link is not None
-        self.assertFalse(link.shared)
-        self.assertIn(f"/events/{self.second.public_id}/", link.path)
+        self.assertTrue(link.shared)
+        self.assertTrue(link.path.startswith("/events/series/qna/"))
 
-    def test_a_non_public_host_room_falls_back_to_the_events_own(self) -> None:
+    def test_an_archived_host_room_is_unavailable_for_the_series(self) -> None:
         set_event_cohort(self.first, "de-zoomcamp/2027", hosts_qna=True)
         set_event_cohort(self.second, "de-zoomcamp/2027")
         EventQnaSession.objects.filter(event=self.first).update(state="archived")
-        link = public_qna_link(self.second)
-        assert link is not None
-        self.assertFalse(link.shared)
+        self.assertIsNone(public_qna_link(self.second))
         self.assertIsNone(shared_room_redirect(self.second))
 
 

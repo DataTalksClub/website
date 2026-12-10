@@ -3,18 +3,16 @@
 Event Q&A is the website's own (``event_qna``, ``events.cohorts``).  Older
 descriptions carry a line such as "Ask your questions here:
 https://qna.dtcdev.click/r/<room>" pointing at the separate DataQnA host.  The
-event page never renders those as its Q&A path; this module finds them and
-removes them from the stored text, a whole line/paragraph at a time.
-
-It is called by the reviewed cleanup ``scripts/prod/import_event_cohorts.py
---clean-qna-links`` (never by a migration, never at render time).  A link that
-sits inside a longer paragraph, where dropping the paragraph would lose other
-copy, is reported for a human edit and left untouched.
+event page rewrites those links for readers after resolving the native room.
+The separate cleanup command, ``scripts/prod/import_event_cohorts.py
+--clean-qna-links``, can remove retired link-only blocks from the stored
+description after review. It reports mixed paragraphs that need a human edit.
 """
 
 from __future__ import annotations
 
 import hashlib
+import html
 import re
 from dataclasses import dataclass, field
 from typing import Any
@@ -31,6 +29,11 @@ EXTERNAL_QNA_HOSTS: tuple[str, ...] = ("qna.dtcdev.click",)
 
 _HOST_PATTERN = "|".join(re.escape(host) for host in EXTERNAL_QNA_HOSTS)
 EXTERNAL_QNA_URL = re.compile(rf"https?://(?:{_HOST_PATTERN})(?:/[^\s<>\"')\]]*)?", re.I)
+_RETIRED_URL = re.compile(
+    rf"(?:https?:)?//(?:{_HOST_PATTERN})(?=[:/?#\s<>\"')\]]|$)[^\s<>\"')\]]*", re.I
+)
+_HREF = re.compile(r"""(?P<prefix>\s+href\s*=\s*)(?P<quote>["'])(?P<url>.*?)(?P=quote)""", re.I)
+_HTML_TOKENS = re.compile(r"""(<!--.*?-->|<[!/A-Za-z](?:[^>"']|"[^"]*"|'[^']*')*>)""", re.S)
 _ROOM = re.compile(rf"https?://(?:{_HOST_PATTERN})/r/([A-Za-z0-9_-]+)", re.I)
 #: A block of HTML that is one paragraph or list item.
 _HTML_BLOCK = re.compile(r"<(p|li)\b[^>]*>.*?</\1>\s*", re.I | re.S)
@@ -46,6 +49,32 @@ AUDIT_TARGET_TYPE = "events.event"
 
 def has_external_qna_link(text: str) -> bool:
     return bool(text) and EXTERNAL_QNA_URL.search(text) is not None
+
+
+def is_retired_qna_url(url: object) -> bool:
+    return isinstance(url, str) and _RETIRED_URL.fullmatch(html.unescape(url).strip()) is not None
+
+
+def render_native_qna_links(description_html: str, *, native_path: str = "") -> str:
+    """Replace retired Q&A links in the rendered copy, preserving its other content."""
+    if not _RETIRED_URL.search(description_html):
+        return description_html
+
+    def replace_href(match: re.Match[str]) -> str:
+        if not is_retired_qna_url(match["url"]):
+            return match[0]
+        if not native_path:
+            return ""
+        return f'{match["prefix"]}"{html.escape(native_path, quote=True)}"'
+
+    segments = _HTML_TOKENS.split(description_html)
+    for index, segment in enumerate(segments):
+        if index % 2:
+            if re.match(r"<a\b", segment, re.I):
+                segments[index] = _HREF.sub(replace_href, segment)
+        else:
+            segments[index] = _RETIRED_URL.sub("on-site Q&amp;A", segment)
+    return "".join(segments)
 
 
 def external_qna_rooms(text: str) -> list[str]:

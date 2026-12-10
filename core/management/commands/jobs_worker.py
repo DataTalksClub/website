@@ -13,6 +13,7 @@ from core import page_refresh_process
 from core.safe_logging import safe_traceback
 from core.worker_healthcheck import touch_worker_heartbeat
 from core.worker_schedules import dispatch_due_schedules
+from events.launch_mail import recover_launches_from_old_workers
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +57,7 @@ class Command(BaseCommand):
                 close_old_connections()
                 touch_worker_heartbeat()
                 try:
+                    recover_launches_from_old_workers()
                     dispatch_due_schedules()
                 except Exception as error:
                     logger.error(

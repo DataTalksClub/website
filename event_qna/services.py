@@ -26,7 +26,10 @@ from django.utils.dateparse import parse_datetime
 
 from core.audit import AuditWriteContext, record_audit_event
 from core.models import RevisionConflict
+from core.page_cache import note_model_write
 from core.runtime_config import get_str_setting
+from event_registrants.models import EventCohort
+from events.cohorts import can_attend_qna, resolve_qna_room, series_qna_path
 from events.lifecycle import has_ended, is_published
 
 from .backend import BackendSession, get_qna_backend
@@ -301,22 +304,33 @@ def open_draft_sessions_of_upcoming_events(
     counts = {"draft_upcoming": 0, "opened": 0}
     drafts = (
         EventQnaSession.objects.using(using)
-        .select_related("event")
-        .filter(state=EventQnaSession.State.DRAFT)
+        .select_related("event__event_series", "event__cohort_link__cohort")
+        .filter(state=EventQnaSession.State.DRAFT, event__isnull=False)
         .order_by("event_id")
     )
     for session in drafts:
         event = session.event
-        if not is_published(event) or has_ended(event.start_datetime, event.end_datetime):
+        if (
+            event is None
+            or not is_published(event)
+            or has_ended(event.start_datetime, event.end_datetime)
+        ):
+            continue
+        room = resolve_qna_room(event, using=using)
+        if room is None or room.session.pk != session.pk:
             continue
         counts["draft_upcoming"] += 1
         if apply:
-            transition_session(
-                event.content_id,
-                EventQnaSession.State.OPEN,
-                using=using,
-                audit_context=audit_context,
-            )
+            with transaction.atomic(using=using):
+                _transition_locked(session, EventQnaSession.State.OPEN)
+                if audit_context is not None:
+                    _audit(
+                        "events.qna.lifecycle_changed",
+                        session,
+                        audit_context=audit_context,
+                        metadata={"state": session.state},
+                        using=using,
+                    )
             counts["opened"] += 1
     return counts
 
@@ -329,9 +343,17 @@ def open_draft_sessions_of_upcoming_events(
 def _event_row(event_id: uuid.UUID | str | int, *, using: str = DEFAULT_DB_ALIAS) -> Event:
     """The shared event row for any handle: identity UUID or integer row key."""
 
-    content_id = _coerce_event_id(event_id)
+    lookup = (
+        {"pk": event_id}
+        if isinstance(event_id, int) and not isinstance(event_id, bool)
+        else {"content_id": _coerce_event_id(event_id)}
+    )
     try:
-        return Event.objects.using(using).get(content_id=content_id)
+        return (
+            Event.objects.using(using)
+            .select_related("event_series", "cohort_link__cohort")
+            .get(**lookup)
+        )
     except Event.DoesNotExist as exc:
         raise QnaNotFound() from exc
 
@@ -339,25 +361,23 @@ def _event_row(event_id: uuid.UUID | str | int, *, using: str = DEFAULT_DB_ALIAS
 def _qna_session(
     event_id: uuid.UUID | str | int, *, using: str = DEFAULT_DB_ALIAS
 ) -> EventQnaSession:
-    try:
-        # The session FK stores the shared row's integer key, so resolve the
-        # handle to the row and filter by its primary key.
-        return (
-            EventQnaSession.objects.using(using)
-            .select_related("event")
-            .get(event_id=_event_row(event_id, using=using).pk)
-        )
-    except EventQnaSession.DoesNotExist as exc:
-        raise QnaNotFound() from exc
+    return qna_session_for(_event_row(event_id, using=using), using=using)
+
+
+def qna_session_for(event: Event, *, using: str = DEFAULT_DB_ALIAS) -> EventQnaSession:
+    room = resolve_qna_room(event, using=using)
+    if room is None:
+        raise QnaNotFound()
+    return room.session
 
 
 def _public_session(
-    event_id: uuid.UUID | str | int, *, using: str = DEFAULT_DB_ALIAS
+    event_id: uuid.UUID | str | int, *, user: Any = None, using: str = DEFAULT_DB_ALIAS
 ) -> EventQnaSession:
-    session = _qna_session(event_id, using=using)
-    # A public room opens under a published event, upcoming or past alike.
-    if not is_published(session.event):
+    event = _event_row(event_id, using=using)
+    if not can_attend_qna(event, user):
         raise QnaNotFound()
+    session = qna_session_for(event, using=using)
     if session.state == EventQnaSession.State.ARCHIVED:
         raise QnaArchived()
     if session.state == EventQnaSession.State.DRAFT:
@@ -381,6 +401,8 @@ def _bump_session(session: EventQnaSession, *, fields: tuple[str, ...] = ()) -> 
     session.revision = previous_revision + 1
     session.updated_at = timezone.now()
     values = {field: getattr(session, field) for field in fields}
+    if _preserve_occurrence_room(session):
+        values["is_event_override"] = True
     values.update(revision=session.revision, updated_at=session.updated_at)
     updated = (
         EventQnaSession.objects.using(using)
@@ -389,6 +411,59 @@ def _bump_session(session: EventQnaSession, *, fields: tuple[str, ...] = ()) -> 
     )
     if updated != 1:
         raise RevisionConflict(expected=previous_revision, actual=session.revision)
+    if "state" in fields or ("q_total" in fields and session.q_total <= 1):
+        note_model_write(Event)
+
+
+def _preserve_occurrence_room(session: EventQnaSession) -> bool:
+    if (
+        session.event_id is None
+        or session.is_event_override
+        or EventCohort.objects.using(session._state.db)
+        .filter(event_id=session.event_id, hosts_cohort_qna=True)
+        .exists()
+    ):
+        return False
+    session.is_event_override = True
+    return True
+
+
+@transaction.atomic
+def set_event_qna_room(
+    event_id: uuid.UUID | str | int,
+    *,
+    separate: bool,
+    expected_session: str,
+    expected_revision: int,
+    audit_context: AuditWriteContext,
+) -> None:
+    """Choose the room for one occurrence, keeping the other room intact."""
+    event = _event_row(event_id)
+    event = Event.objects.select_for_update().get(pk=event.pk)
+    if event.event_series_id is None:
+        raise QnaError(400, "no_event_series", "This event has no series Q&A to inherit.")
+    current = qna_session_for(event)
+    _check_session_identity(current, expected_session)
+    if current.revision != expected_revision:
+        raise RevisionConflict(expected=expected_revision, actual=current.revision)
+    own, _created = _get_or_create_session(event, using=DEFAULT_DB_ALIAS)
+    if own.is_event_override == separate:
+        return
+    own.is_event_override = separate
+    own.save(update_fields=("is_event_override", "updated_at"))
+    note_model_write(Event)
+    _audit(
+        "events.qna.room_scope_changed",
+        own,
+        audit_context=audit_context,
+        metadata={"event_id": str(event.content_id), "separate": separate},
+        using=DEFAULT_DB_ALIAS,
+    )
+
+
+def _check_session_identity(session: EventQnaSession, expected_session: str | None) -> None:
+    if expected_session is not None and expected_session != str(session.pk):
+        raise QnaError(409, "room_changed", "The event now uses another room. Refresh and retry.")
 
 
 def _transition_locked(session: EventQnaSession, target: str) -> EventQnaSession:
@@ -480,6 +555,7 @@ def update_session(
     using: str = DEFAULT_DB_ALIAS,
     actor_role: str = "operator",
     expected_revision: int | None = None,
+    expected_session: str | None = None,
     audit_context: AuditWriteContext | None = None,
 ) -> EventQnaSession:
     if actor_role == "cohost":
@@ -493,6 +569,7 @@ def update_session(
     with transaction.atomic(using=using):
         session = _qna_session(event_id, using=using)
         session = EventQnaSession.objects.using(using).get(pk=session.pk)
+        _check_session_identity(session, expected_session)
         if expected_revision is not None and session.revision != expected_revision:
             raise RevisionConflict(expected=expected_revision, actual=session.revision)
         _refresh_expiry(session)
@@ -604,6 +681,7 @@ def submit_question(
     text: object,
     author_name: object = None,
     participant: str,
+    expected_session: str | None = None,
     using: str = DEFAULT_DB_ALIAS,
 ) -> EventQnaQuestion:
     if not participant:
@@ -611,6 +689,7 @@ def submit_question(
     with transaction.atomic(using=using):
         session = _qna_session(event_id, using=using)
         session = EventQnaSession.objects.using(using).get(pk=session.pk)
+        _check_session_identity(session, expected_session)
         _refresh_expiry(session)
         if session.state != EventQnaSession.State.OPEN:
             raise QnaError(409, "questions_closed", "This Q&A session is not accepting questions.")
@@ -698,10 +777,12 @@ def update_question(
     using: str = DEFAULT_DB_ALIAS,
     audit_context: AuditWriteContext | None = None,
     expected_revision: int | None = None,
+    expected_session: str | None = None,
 ) -> EventQnaQuestion:
     with transaction.atomic(using=using):
         session = _qna_session(event_id, using=using)
         session = EventQnaSession.objects.using(using).get(pk=session.pk)
+        _check_session_identity(session, expected_session)
         if session.state == EventQnaSession.State.ARCHIVED:
             raise QnaArchived()
         if expected_revision is not None and session.revision != expected_revision:
@@ -773,6 +854,7 @@ def vote_question(
     *,
     participant: str,
     add: bool,
+    expected_session: str | None = None,
     using: str = DEFAULT_DB_ALIAS,
 ) -> tuple[int, bool]:
     if not participant:
@@ -781,6 +863,7 @@ def vote_question(
     with transaction.atomic(using=using):
         session = _qna_session(event_id, using=using)
         session = EventQnaSession.objects.using(using).get(pk=session.pk)
+        _check_session_identity(session, expected_session)
         _refresh_expiry(session)
         if session.state != EventQnaSession.State.OPEN:
             raise QnaError(409, "voting_closed", "Voting is closed for this Q&A session.")
@@ -893,9 +976,11 @@ def list_questions(
     moderator: bool = False,
     sort: str | None = None,
     statuses: set[str] | None = None,
+    expected_session: str | None = None,
     using: str = DEFAULT_DB_ALIAS,
 ) -> tuple[list[dict[str, Any]], dict[str, int], str, EventQnaSession]:
     session = _qna_session(event_id, using=using)
+    _check_session_identity(session, expected_session)
     if session.state == EventQnaSession.State.ARCHIVED and not moderator:
         raise QnaArchived()
     if session.state == EventQnaSession.State.DRAFT and not moderator:
@@ -972,7 +1057,8 @@ def create_cohost(
     if len(normalize_passcode(supplied)) < 6:
         raise QnaError(400, "invalid_passcode", "A co-host passcode is too short.")
     with transaction.atomic(using=using):
-        session = _qna_session(event_id, using=using)
+        event = _event_row(event_id, using=using)
+        session = qna_session_for(event, using=using)
         session = EventQnaSession.objects.using(using).get(pk=session.pk)
         if session.state == EventQnaSession.State.ARCHIVED:
             raise QnaArchived()
@@ -1000,6 +1086,8 @@ def create_cohost(
             break
         else:
             raise QnaError(503, "name_exhausted", "A co-host link could not be allocated.")
+        if _preserve_occurrence_room(session):
+            session.save(using=using, update_fields=("is_event_override",))
         if audit_context is not None:
             _audit(
                 "events.qna.cohost_created",
@@ -1012,7 +1100,7 @@ def create_cohost(
             "invite_id": invite.invite_id,
             "name": invite.name,
             "passcode": supplied,
-            "join_url": f"{event_qna_path(session.event)}/cohost/{invite.name}/",
+            "join_url": f"{event_qna_path(event)}/cohost/{invite.name}/",
             "created_at": invite.created_at.isoformat().replace("+00:00", "Z"),
         }
 
@@ -1022,11 +1110,12 @@ def redeem_cohost(
     name: object,
     passcode: object,
     *,
+    user: Any = None,
     using: str = DEFAULT_DB_ALIAS,
 ) -> tuple[EventQnaCohostInvite | None, str | None]:
     generic = "That link and passcode do not match. Check them with the host."
     try:
-        session = _public_session(event_id, using=using)
+        session = _public_session(event_id, user=user, using=using)
     except QnaError as error:
         return None, error.message
     normalized_name = normalize_cohost_name(name)
@@ -1222,17 +1311,26 @@ def event_qna_path(event: Event) -> str:
     return f"/events/{event.public_id}/{event.slug}/qna"
 
 
-def event_qna_share_url(event: Event) -> str:
+def event_qna_share_url(event: Event, session: EventQnaSession | None = None) -> str:
     """The absolute Q&A link a host shares, and the one the QR code encodes.
 
     The two have to be the same string: a QR code that resolved anywhere other
     than the shared link would send a room full of people to the wrong page.
     """
 
-    return f"{get_str_setting('site.origin.canonical')}{event_qna_path(event)}/"
+    room = session or qna_session_for(event)
+    if room.series_id is not None:
+        path = series_qna_path(room)
+    elif room.event_id != event.pk:
+        path = f"{event_qna_path(room.event)}/"
+    else:
+        path = f"{event_qna_path(event)}/"
+    return f"{get_str_setting('site.origin.canonical')}{path}"
 
 
-def serialize_public_config(session: EventQnaSession, *, moderator: bool = False) -> dict[str, Any]:
+def serialize_public_config(
+    session: EventQnaSession, *, event: Event | None = None, moderator: bool = False
+) -> dict[str, Any]:
     """The exact participant-facing Q&A configuration (audit EVT-09).
 
     The public frontend is coupled to this schema and nothing broader: an
@@ -1249,12 +1347,13 @@ def serialize_public_config(session: EventQnaSession, *, moderator: bool = False
     addition -- the host links -- and nothing else from the management DTO.
     """
 
-    event = session.event
+    event = event or session.event
+    assert event is not None
     open_now = session.state == EventQnaSession.State.OPEN
     config: dict[str, Any] = {
         "contract": "qna.v1",
         "api_base": f"{event_qna_path(event)}/api",
-        "share_url": event_qna_share_url(event),
+        "share_url": event_qna_share_url(event, session),
         "qr_url": f"{event_qna_path(event)}/qr.svg",
         "state": session.state,
         "settings": {
@@ -1280,11 +1379,13 @@ def serialize_public_config(session: EventQnaSession, *, moderator: bool = False
 def serialize_session(
     session: EventQnaSession,
     *,
+    event: Event | None = None,
     moderator: bool = False,
     include_questions: bool = False,
     using: str = DEFAULT_DB_ALIAS,
 ) -> dict[str, Any]:
-    event = session.event
+    event = event or session.event
+    assert event is not None
     result: dict[str, Any] = {
         "contract": "qna.v1",
         "api_base": f"{event_qna_path(event)}/api",
@@ -1301,7 +1402,7 @@ def serialize_session(
             "answered_placement": session.answered_placement,
             "default_sort": session.default_sort,
         },
-        "share_url": event_qna_share_url(event),
+        "share_url": event_qna_share_url(event, session),
         "qr_url": f"{event_qna_path(event)}/qr.svg",
         "present_url": f"/events/{event.public_id}/{event.slug}/qna/present/",
         "expires_at": session.expires_at.isoformat().replace("+00:00", "Z")
@@ -1327,6 +1428,7 @@ def serialize_session(
             event.id,
             moderator=moderator,
             sort=session.default_sort,
+            expected_session=str(session.pk),
             using=using,
         )
         result.update({"items": items, "counts": counts, "etag": etag})
@@ -1336,8 +1438,11 @@ def serialize_session(
 def admin_event_qna(
     event_id: uuid.UUID | str | int, *, using: str = DEFAULT_DB_ALIAS
 ) -> dict[str, Any]:
-    session = _qna_session(event_id, using=using)
-    return serialize_session(session, moderator=True, include_questions=True, using=using)
+    event = _event_row(event_id, using=using)
+    session = qna_session_for(event, using=using)
+    return serialize_session(
+        session, event=event, moderator=True, include_questions=True, using=using
+    )
 
 
 def _audit(

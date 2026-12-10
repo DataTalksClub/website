@@ -5,10 +5,10 @@ from .models import EventQnaCohostInvite, EventQnaQuestion, EventQnaSession, Eve
 
 @admin.register(EventQnaSession)
 class EventQnaSessionAdmin(admin.ModelAdmin):
-    list_display = ("event", "state", "q_total", "q_answered", "revision", "updated_at")
+    list_display = ("event", "series", "state", "q_total", "q_answered", "revision", "updated_at")
     list_filter = ("state", "backend_key")
-    search_fields = ("event__title", "event__id")
-    readonly_fields = ("id", "event", "revision", "created_at", "updated_at")
+    search_fields = ("event__title", "event__id", "series__name")
+    readonly_fields = ("id", "event", "series", "revision", "created_at", "updated_at")
 
 
 @admin.register(EventQnaQuestion)

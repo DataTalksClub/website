@@ -247,6 +247,11 @@ urlpatterns = [
     # Event-linked Q&A routes must precede the generic event detail route.  The
     # public numeric ID and current title slug remain the only Event lookup
     # inputs; the slug is cosmetic and stale spellings redirect on HTML only.
+    path(
+        "events/series/qna/<uuid:room_id>/",
+        qna_views.public_series_qna,
+        name="public-series-qna",
+    ),
     re_path(
         r"^events/(?P<event_id>[1-9][0-9]*)/(?P<slug>[-a-zA-Z0-9_]+)/qna/$",
         qna_views.public_qna,
@@ -311,6 +316,11 @@ urlpatterns = [
         r"^events/(?P<event_id>[1-9][0-9]*)/sign-in-dialog$",
         public_views.event_sign_in_dialog,
         name="public-event-sign-in-dialog",
+    ),
+    re_path(
+        r"^events/(?P<event_id>[1-9][0-9]{0,9})/join/online$",
+        public_views.event_join,
+        name="public-event-join",
     ),
     re_path(
         r"^events/(?P<event_id>[1-9][0-9]*)/registration-card$",

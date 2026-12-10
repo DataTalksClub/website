@@ -16,8 +16,8 @@ from core.navigation import InvalidSiteNavigation, SiteNavigationRevisionConflic
 from core.site_settings import InvalidSiteSettingsBatch, SiteSettingsRevisionConflict
 from core.sponsors import InvalidSponsor, SponsorNotFound, SponsorRevisionConflict
 from event_qna.errors import QnaError
-from event_qna.models import EventQnaSession
 from event_qna.services import (
+    _event_row,
     admin_event_qna,
     create_cohost,
     retry_event_qna_provision,
@@ -838,7 +838,7 @@ def _qna_update_result(
         expected_revision=expected_revision,
         audit_context=_qna_audit_context(request),
     )
-    return serialize_session(session, moderator=True)
+    return serialize_session(session, event=_event_row(int(event_id)), moderator=True)
 
 
 @admin_capability("events.qna.moderate")
@@ -895,8 +895,7 @@ def _qna_moderate_result(
         audit_context=_qna_audit_context(request),
         expected_revision=expected_revision,
     )
-    session = EventQnaSession.objects.get(event_id=int(event_id))
-    return {**serialize_question(question), "session_revision": session.revision}
+    return {**serialize_question(question), "session_revision": question.session.revision}
 
 
 @admin_capability("events.qna.provision.retry")

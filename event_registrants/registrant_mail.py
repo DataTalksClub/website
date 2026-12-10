@@ -40,9 +40,10 @@ from __future__ import annotations
 import contextlib
 import logging
 import re
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -188,6 +189,67 @@ def seat_context(registration: Any) -> dict[str, str]:
     if join_url:
         context["join_url"] = join_url
     return context
+
+
+def resolve_event_join_context(delivery: Any, context: dict[str, Any]) -> None:
+    """Resolve the current occurrence for delivery, including already-queued reminders."""
+    if delivery.purpose not in {CONFIRMED_PURPOSE, REMINDER_PURPOSE}:
+        return
+
+    from community_base.events.models import Event
+
+    from events.cohorts import attendee_qna_links_for
+
+    page_url = str(context.get("event_url", ""))
+    if not page_url.startswith(f"{_site_url()}/events/"):
+        return
+    match = re.fullmatch(r"/events/([0-9]{1,10})/[^/]+/?", urlsplit(page_url).path)
+    if match is None:
+        return
+    event = Event.objects.select_related("event_series").filter(public_id=match[1]).first()
+    if event is None:
+        return
+    apply_live_event_links(
+        event, context, user=delivery.recipient_user, link_for=attendee_qna_links_for(event)
+    )
+
+
+def apply_live_event_links(
+    event: Any,
+    context: dict[str, Any],
+    *,
+    user: Any,
+    link_for: Callable[[Any], Any],
+    include_stream: bool = True,
+) -> None:
+    """Refresh join and Q&A destinations without modifying durable mail snapshots."""
+    from community_base.kernel.access import can_access
+
+    from events.lifecycle import is_published
+    from events.stream_location import youtube_stream_url
+
+    if (
+        not is_published(event)
+        or (user is not None and not user.is_active)
+        or not can_access(user, event)
+        or (event.event_series_id is not None and not can_access(user, event.event_series))
+    ):
+        context.pop("join_url", None)
+        return
+    context["event_url"] = event_page_url(event)
+    if event.platform != "zoom":
+        context.pop("join_url", None)
+        if "calendar_url" in context:
+            context["calendar_url"] = google_calendar_url(
+                event, page_url=context["event_url"], join_url=""
+            )
+    if event.platform == "custom" and include_stream:
+        stream_url = youtube_stream_url(event.location)
+        if stream_url:
+            context["stream_url"] = stream_url
+    room = link_for(user)
+    if room is not None:
+        context["qna_url"] = f"{_site_url()}{room.path}"
 
 
 # --- the confirmation -------------------------------------------------------------

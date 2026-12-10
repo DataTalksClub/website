@@ -15,18 +15,67 @@
   </div>
 {% endblock %}
 
+{% block extra_styles %}
+  .qna-session-summary {
+    display: grid;
+    gap: var(--space-4);
+  }
+  .qna-session-summary > * {
+    min-width: 0;
+  }
+  .qna-session-qr {
+    margin: 0;
+  }
+  .qna-session-qr img {
+    display: block;
+    max-width: 100%;
+    height: auto;
+  }
+  @media (min-width: 52rem) {
+    .qna-session-summary {
+      grid-template-columns: minmax(0, 1fr) 10rem;
+    }
+    .qna-session-summary .admin-facts {
+      grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr));
+    }
+  }
+{% endblock %}
+
 {% block content %}
   {% if request.GET.saved or request.GET.retried %}
   <p class="admin-status" role="status">Saved.</p>
   {% endif %}
   <section class="admin-section" aria-labelledby="qna-summary-heading">
     <div class="admin-section-head"><h2 id="qna-summary-heading">Session</h2></div>
-    <dl class="admin-facts">
+    <div class="qna-session-summary">
+      <div class="admin-stack">
+        <dl class="admin-facts">
       <div><dt>State</dt><dd>{{ qna.state }}</dd></div>
-      <div><dt>Share URL</dt><dd><code class="mono-code">{{ qna.share_url }}</code></dd></div>
-      <div><dt>QR</dt><dd><img src="{{ qna.qr_url }}" alt="QR code for the public event Q&amp;A" width="160" height="160"></dd></div>
+      <div><dt>Share URL</dt><dd><a href="{{ qna.share_url }}">Open attendee Q&amp;A</a></dd></div>
+      <div><dt>Presenter</dt><dd><a href="{{ qna.present_url }}">Open presenter view</a></dd></div>
+      {% if event.event_series_id %}
+        <div><dt>Room</dt><dd>{% if separate_room %}Separate room for this event{% else %}Shared with {{ event.event_series.name }}{% endif %}</dd></div>
+      {% endif %}
       <div><dt>Questions</dt><dd>{{ qna.counts.questions }} total · {{ qna.counts.answered }} answered</dd></div>
-    </dl>
+        </dl>
+        {% if can_change_room %}
+      <form method="post" action="{% url 'studio:event-qna-update' event.id %}">
+        {% csrf_token %}
+        <input type="hidden" name="idempotency_key" value="{{ scope_idempotency_key }}">
+        <input type="hidden" name="revision" value="{{ qna.revision }}">
+        <input type="hidden" name="session_id" value="{{ qna.session_id }}">
+        {% if separate_room %}
+          <button type="submit" class="cta cta-secondary cta-compact" name="room_scope" value="series">Use series Q&amp;A</button>
+        {% else %}
+          <button type="submit" class="cta cta-secondary cta-compact" name="room_scope" value="separate">Use a separate room</button>
+        {% endif %}
+      </form>
+        {% endif %}
+      </div>
+      <figure class="qna-session-qr">
+        <img src="{{ qna.qr_url }}" alt="QR code for the public event Q&amp;A" width="160" height="160">
+      </figure>
+    </div>
   </section>
 
   <section class="admin-section" aria-labelledby="qna-settings-heading">
@@ -35,6 +84,7 @@
       {% csrf_token %}
       <input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">
       <input type="hidden" name="revision" value="{{ qna.revision }}">
+      <input type="hidden" name="session_id" value="{{ qna.session_id }}">
       <label>State <select name="state">
         {% for value, label in states %}<option value="{{ value }}"{% if qna.state == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
       </select></label>
@@ -55,6 +105,7 @@
           <form method="post" action="{% url 'studio:event-qna-moderate' event.id question.question_id %}">
             {% csrf_token %}<input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">
             <input type="hidden" name="revision" value="{{ qna.revision }}">
+            <input type="hidden" name="session_id" value="{{ qna.session_id }}">
             <button name="action" value="answer" type="submit">Answer</button>
             <button name="action" value="delete" type="submit">Delete</button>
             {% if question.pinned %}

@@ -78,4 +78,7 @@ def resolve_mail_context(*, delivery, context: Mapping[str, Any]) -> dict[str, A
     ):
         if not resolved.get(key):
             resolved[key] = value
+    from event_registrants.registrant_mail import resolve_event_join_context
+
+    resolve_event_join_context(delivery, resolved)
     return resolved

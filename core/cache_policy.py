@@ -527,6 +527,7 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "event_qna.studio_views.event_qna_retry": PRIVATE_DYNAMIC,
     "event_qna.studio_views.event_qna_update": PRIVATE_DYNAMIC,
     "event_qna.views.public_qna": PRIVATE_DYNAMIC,
+    "event_qna.views.public_series_qna": PRIVATE_DYNAMIC,
     "event_qna.views.qna_cohost_gate": PRIVATE_DYNAMIC,
     "event_qna.views.qna_host": PRIVATE_DYNAMIC,
     "event_qna.views.qna_present": PRIVATE_DYNAMIC,
@@ -542,6 +543,7 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "content.public_views.event_sign_in_dialog": PRIVATE_DYNAMIC,
     # This browser's own registration card (intake 7e1c92f6).
     "content.public_views.event_registration_card": PRIVATE_DYNAMIC,
+    "content.public_views.event_join": PRIVATE_DYNAMIC,
     "event_qna.views.qna_questions": PRIVATE_DYNAMIC,
     "event_qna.views.qna_vote": PRIVATE_DYNAMIC,
     "loginas.views.user_login": PRIVATE_DYNAMIC,
@@ -668,6 +670,7 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "studio.views.credential_rotate": PRIVATE_DYNAMIC,
     "studio.views.event_identity_detail": PRIVATE_DYNAMIC,
     "studio.views.event_identity_list": PRIVATE_DYNAMIC,
+    "studio.views.event_launch": PRIVATE_DYNAMIC,
     "studio.views.home": PRIVATE_DYNAMIC,
     "studio.views.site_navigation": PRIVATE_DYNAMIC,
     "studio.views.site_settings": PRIVATE_DYNAMIC,

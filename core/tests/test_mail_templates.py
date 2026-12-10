@@ -53,6 +53,7 @@ EXPECTED_KEYS = frozenset(
         "deadline-reminder",
         "registration-digest-operator",
         "enrollment-confirmation",
+        "event-launch",
         "event-registration-confirmed",
         "event-registration-verify",
         "event-reminder",

@@ -67,12 +67,12 @@ def test_issue_237_review_data_builds_distinct_course_contracts_and_routes() -> 
     assert b"19.5" in individual_wrapped.content
 
     qna_participant = responses["event-qna-participant"]
-    assert escape(qna_session.event.title).encode() in qna_participant.content
+    event = qna_session.event
+    assert event is not None
+    assert escape(event.title).encode() in qna_participant.content
     assert b"Event Q&amp;A" in qna_participant.content
     assert b'id="qna-sort"' in qna_participant.content
-    event_detail = Client().get(
-        f"/events/{qna_session.event.public_id}/{qna_session.event.slug}", follow=False
-    )
+    event_detail = Client().get(f"/events/{event.public_id}/{event.slug}", follow=False)
     assert event_detail.status_code == 200
 
     qna_cohost = responses["event-qna-cohost-gate"]

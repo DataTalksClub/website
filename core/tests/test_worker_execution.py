@@ -261,6 +261,9 @@ class WorkerLoopTests(SimpleTestCase):
             patch("core.management.commands.jobs_worker.close_old_connections") as close,
             patch("core.management.commands.jobs_worker.touch_worker_heartbeat") as heartbeat,
             patch(
+                "core.management.commands.jobs_worker.recover_launches_from_old_workers"
+            ) as recover,
+            patch(
                 "core.management.commands.jobs_worker.time.sleep",
                 side_effect=[None, KeyboardInterrupt],
             ) as sleep,
@@ -277,6 +280,7 @@ class WorkerLoopTests(SimpleTestCase):
             self.assertIs(call.kwargs["stdout"], command.stdout)
         self.assertEqual(close.call_count, 2)
         self.assertEqual(heartbeat.call_count, 2)
+        self.assertEqual(recover.call_count, 2)
         self.assertEqual([call.args for call in sleep.call_args_list], [(10,), (10,)])
 
     def test_failure_does_not_skip_sweep_sleep_or_next_poll(self):
@@ -288,6 +292,7 @@ class WorkerLoopTests(SimpleTestCase):
             ) as poll,
             patch("core.management.commands.jobs_worker.close_old_connections"),
             patch("core.management.commands.jobs_worker.touch_worker_heartbeat"),
+            patch("core.management.commands.jobs_worker.recover_launches_from_old_workers"),
             patch(
                 "core.management.commands.jobs_worker.time.sleep",
                 side_effect=[None, KeyboardInterrupt],

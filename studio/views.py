@@ -2,7 +2,9 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from community_base.events.models import Event
 from community_base.kernel.services import ServiceContext
 from django.http import (
     HttpRequest,
@@ -61,8 +63,17 @@ from core.sponsors import (
     SponsorRevisionConflict,
 )
 from event_registrants.models import EventOperatorConfig
-from events.identity import EventIdentityNotFound, get_event_identity, list_event_identities
+from event_registrants.registrant_mail import DEFAULT_TIMEZONE, event_when
+from events.admin_services import EventAdminError, launch_event
+from events.identity import (
+    EventIdentityNotFound,
+    list_event_identities,
+    resolve_uuid,
+    serialize_event_identity,
+)
+from events.launch_mail import LaunchResult, launch_available
 from events.picture_services import published_picture_record
+from events.stream_location import youtube_stream_url
 from management_api.query import PageQuery
 from management_auth.idempotency import (
     SecretUnavailableOnReplay,
@@ -1549,18 +1560,79 @@ def event_identity_detail(request: HttpRequest, event_id: uuid.UUID) -> HttpResp
     if request.method not in {"GET", "HEAD"}:
         return HttpResponseNotAllowed(("GET", "HEAD"))
     try:
-        identity = get_event_identity(event_id)
+        event = resolve_uuid(event_id)
         _audit_identity_access(request, event_id=event_id)
     except EventIdentityNotFound:
         return HttpResponse("Event identity unavailable", status=404)
+    return _render_event_identity(request, event)
+
+
+@capability_required("events.manage.update")
+def event_launch(request: HttpRequest, event_id: uuid.UUID) -> HttpResponse:
+    if not has_studio_capability(request, "events.identity.detail"):
+        return HttpResponse("Studio access denied", status=403)
+    try:
+        event = resolve_uuid(event_id)
+    except EventIdentityNotFound:
+        return HttpResponse("Event identity unavailable", status=404)
+    stream_url = request.POST.get("stream_url", "")
+    try:
+        expected_sequence = int(request.POST.get("sequence", ""))
+    except ValueError:
+        return _render_event_identity(
+            request,
+            event,
+            stream_url=stream_url,
+            error="Reload the event and try again.",
+            status=400,
+        )
+    try:
+        result = launch_event(
+            event_id,
+            stream_url,
+            expected_sequence=expected_sequence,
+            context=ServiceContext.from_current(actor_ref=f"staff:{request.user.pk}"),
+        )
+    except EventAdminError as exc:
+        event.refresh_from_db()
+        return _render_event_identity(
+            request, event, stream_url=stream_url, error=str(exc), status=exc.status
+        )
+    event.refresh_from_db()
+    return _render_event_identity(request, event, launch_result=result)
+
+
+def _render_event_identity(
+    request: HttpRequest,
+    event: Event,
+    *,
+    stream_url: str | None = None,
+    launch_result: LaunchResult | None = None,
+    error: str = "",
+    status: int = 200,
+) -> HttpResponse:
+    identity = serialize_event_identity(event)
+    try:
+        zone = ZoneInfo(event.timezone)
+    except (ValueError, ZoneInfoNotFoundError):
+        zone = ZoneInfo(DEFAULT_TIMEZONE)
+    can_launch = launch_available(event) and has_studio_capability(request, "events.manage.update")
     return render(
         request,
         "studio/event_identity_detail.html",
         {
             "identity": identity,
             "studio_navigation": _navigation(request),
-            "picture": _event_picture_panel(request, event_id, identity),
+            "picture": _event_picture_panel(request, event.content_id, identity),
+            "event": event,
+            "event_when": event_when(event, zone),
+            "can_launch": can_launch,
+            "can_manage_qna": has_studio_capability(request, "events.qna.read"),
+            "stream_url": youtube_stream_url(event.location) if stream_url is None else stream_url,
+            "launch_result": launch_result,
+            "launch_error": error,
         },
+        status=status,
     )
 
 

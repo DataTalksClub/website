@@ -17,11 +17,10 @@ from django.utils import timezone
 
 
 class EventQnaSession(models.Model):
-    """The website-owned Q&A session attached to exactly one Event.
+    """A native room owned by an occurrence or by its series.
 
-    The public Q&A behavior is adapted from DataQnA ``7704f99``.  The Event owns
-    exactly one session; questions, votes, and co-host grants are separate rows
-    so their privacy and idempotency invariants can be enforced transactionally.
+    The public behavior is adapted from DataQnA ``7704f99``. Questions, votes and
+    grants belong to this room independently of the occurrence used to open it.
     """
 
     class State(models.TextChoices):
@@ -44,7 +43,17 @@ class EventQnaSession(models.Model):
         "events.Event",
         on_delete=models.CASCADE,
         related_name="qna_session",
+        null=True,
+        blank=True,
     )
+    series = models.OneToOneField(
+        "events.EventSeries",
+        on_delete=models.PROTECT,
+        related_name="qna_session",
+        null=True,
+        blank=True,
+    )
+    is_event_override = models.BooleanField(default=False, db_default=False)
     state = models.CharField(max_length=16, choices=State.choices, default=State.DRAFT)
     listed = models.BooleanField(default=True)
     allow_names = models.BooleanField(default=True)
@@ -82,6 +91,13 @@ class EventQnaSession(models.Model):
         ordering = ("event_id", "id")
         constraints = [
             models.CheckConstraint(
+                condition=(
+                    Q(event__isnull=False, series__isnull=True)
+                    | Q(event__isnull=True, series__isnull=False, is_event_override=False)
+                ),
+                name="event_qna_exactly_one_owner",
+            ),
+            models.CheckConstraint(
                 condition=Q(revision__gte=1),
                 name="event_qna_session_revision_positive",
             ),
@@ -104,7 +120,7 @@ class EventQnaSession(models.Model):
         )
 
     def __str__(self) -> str:
-        return f"qna:{self.event_id}"
+        return f"qna:{self.id}"
 
 
 class EventQnaQuestion(models.Model):

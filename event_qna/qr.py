@@ -252,7 +252,8 @@ def svg(url: str) -> bytes:
     markup = (
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {size} {size}" '
         f'role="img" aria-label="{aria_label}">'
-        f'<path fill="currentColor" d="{"".join(paths)}"/></svg>'
+        f'<rect width="{size}" height="{size}" fill="#fff"/>'
+        f'<path fill="#000" d="{"".join(paths)}"/></svg>'
     )
     return markup.encode("ascii")
 
@@ -270,16 +271,16 @@ def png(url: str, *, size: int = 512) -> bytes:
     pixels = modules * scale
     rows: list[bytearray] = []
     for y in range(modules):
-        source_y = y // scale - 4
-        row = bytearray([255])
+        source_y = y - 4
+        row = bytearray([0])  # PNG filter: none.
         for x in range(modules):
-            source_x = x // scale - 4
+            source_x = x - 4
             dark = (
                 0 <= source_y < len(matrix)
                 and 0 <= source_x < len(matrix)
                 and matrix[source_y][source_x]
             )
-            row.extend((0 if dark else 255,) * 3)
+            row.extend((0 if dark else 255,) * (3 * scale))
         rows.extend(row for _ in range(scale))
     raw = b"".join(bytes(row) for row in rows)
     return b"\x89PNG\r\n\x1a\n" + b"".join(

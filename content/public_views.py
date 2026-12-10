@@ -54,7 +54,7 @@ from courses.models import (
     SharedModule,
 )
 from events import registration as _event_registration
-from events.cohorts import public_qna_link
+from events.cohorts import attendee_qna_link, public_qna_link
 from events.identity import (
     EventIdentityNotFound,
     canonical_detail_path,
@@ -63,6 +63,7 @@ from events.identity import (
     resolve_public_id,
 )
 from events.lifecycle import accepts_registrations
+from events.qna_links import render_native_qna_links
 from events.queries import (
     event_public_record,
     event_series_public_detail,
@@ -819,6 +820,10 @@ def _event_page_record(identity) -> tuple[dict, str]:
 
 @_public_event_route
 def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse:
+    from django.urls import reverse
+
+    from events.stream_location import effective_location
+
     try:
         identity = resolve_public_id(event_id)
         redirect_path = redirect_for_supplied_slug(identity, slug)
@@ -840,10 +845,8 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
     else:
         event, event_state = _event_page_record(identity)
         parts = event_page_parts(identity, event, event_state, event_id)
-        # Q&A room writes never bump the page-cache generation (``event_qna``
-        # is a non-public app there), so the entry lives one minute, and the
-        # minute bucket keeps an event that just ended from holding its
-        # open-room link (off the prefetch list: a new key every minute).
+        # A minute bucket keeps a standalone room from holding its upcoming
+        # link after the event ends (a new key also stays off the prefetch list).
         qna_link = shared_public_value(
             "event-qna-link",
             lambda: public_qna_link(identity),
@@ -852,8 +855,18 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
             ttl=60,
             prefetch=False,
         )
-    event = parts["event"]
+    studio_url = ""
+    if request.user.is_authenticated:
+        from studio.auth import has_studio_capability
+
+        qna_link = attendee_qna_link(identity, user=request.user)
+        if has_studio_capability(request, "events.identity.detail"):
+            studio_url = reverse("studio:event-identity-detail", args=[identity.content_id])
+    event = {**parts["event"]}
     qna_url = qna_link.path if qna_link is not None else ""
+    event["description_html"] = render_native_qna_links(
+        event["description_html"], native_path=qna_url
+    )
     # The registration card: a signed-in member's is rendered here (their
     # pages never reach the shared cache); a signed-out browser's own state is
     # loaded from ``event_registration_card`` so this page stays the same for
@@ -863,9 +876,13 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
     )
     event_registration_count_url = ""
     if event_state == "upcoming":
-        from django.urls import reverse
-
         event_registration_count_url = reverse("public-event-registration-count", args=[event_id])
+    join_url = ""
+    join_destination = ""
+    if not ended and identity.platform != "in_person":
+        join_url = reverse("public-event-join", args=[event_id])
+        if not event.get("online_on_zoom"):
+            join_destination = effective_location(identity.location, platform=identity.platform)
     response = _render(
         request,
         "public/event_detail.html",
@@ -879,11 +896,15 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
             "speaker_bios": parts["speaker_bios"],
             "event_state": event_state,
             "event_location": parts["event_location"],
+            "event_join_url": join_url,
+            "event_join_destination": join_destination,
             "episode": parts["episode"],
             **card,
             "event_registration_count_url": event_registration_count_url,
             "qna_url": qna_url,
             "qna_shared": bool(qna_link and qna_link.shared),
+            "qna_cohort": bool(qna_link and qna_link.cohort_title),
+            "event_studio_url": studio_url,
             "og_type": "event",
             "og_image_url": parts["og_image_url"],
             "structured_data": parts["structured_data"],
@@ -895,7 +916,7 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
         from core.page_cache import PAGE_CACHE_TTL_SECONDS, PAGE_TTL_CAP_ATTR
 
         setattr(request, PAGE_TTL_CAP_ATTR, PAGE_CACHE_TTL_SECONDS)
-    if event_state == "past":
+    if ended:
         # No registration card on a past event: the edge may keep it for the
         # long quiet window (website.cutover).  Its count no longer moves, so
         # a registration elsewhere does not re-render it either (intake
@@ -905,6 +926,53 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
         setattr(response, QUIET_RESPONSE_ATTR, True)
         setattr(response, COUNT_FREE_RESPONSE_ATTR, True)
     return response
+
+
+@require_safe
+def event_join(request: HttpRequest, event_id: str) -> HttpResponse:
+    """Resolve the current join destination independently of the cached event page."""
+    from community_base.events.models import EventRegistration
+    from community_base.kernel.access import can_access
+    from django.db.models import Q
+
+    from core.security import validate_url
+    from events.registration_rules import is_gated
+    from events.stream_location import effective_location
+
+    unavailable = _no_store(HttpResponse(status=404))
+    try:
+        event = resolve_public_id(event_id)
+    except EventIdentityNotFound:
+        return unavailable
+    user = request.user
+    if (
+        not accepts_registrations(event)
+        or event.platform == "in_person"
+        or not can_access(user, event)
+        or (event.event_series_id is not None and not can_access(user, event.event_series))
+    ):
+        return unavailable
+
+    zoom = event.platform == "zoom" and bool(event.zoom_join_url)
+    if zoom or is_gated(event):
+        if user.is_authenticated and user.email:
+            confirmed = EventRegistration.objects.filter(
+                Q(user=user) | Q(normalized_email=user.email.strip().lower()),
+                event=event,
+                status=EventRegistration.Status.CONFIRMED,
+            ).exists()
+        else:
+            seat = _remembered_email_registration(request, event)
+            confirmed = seat is not None and seat.status == EventRegistration.Status.CONFIRMED
+        if not confirmed:
+            return unavailable
+    destination = (
+        event.zoom_join_url if zoom else effective_location(event.location, platform=event.platform)
+    )
+    try:
+        return _no_store(HttpResponseRedirect(validate_url(destination, reject_private=True)))
+    except ValueError:
+        return unavailable
 
 
 def _registration_card_context(
@@ -990,7 +1058,9 @@ def _registration_card_context(
         and event.get("online_on_zoom")
         and (viewer_registered or (email_registration and not email_registration["pending"]))
     ):
-        zoom_join_url = identity.zoom_join_url
+        from django.urls import reverse
+
+        zoom_join_url = reverse("public-event-join", args=[identity.public_id])
     # A referral-gated event states its rule to everyone; a signed-in member
     # also sees their own verified progress and invite link, which never
     # reach the anonymous page cache (signed-in requests bypass it).

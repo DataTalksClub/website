@@ -27,6 +27,7 @@
     {% endif %}
     {% design_system_css "event-art" %}
     <style>
+      {% include "core/_studio_corner_link_styles.html" %}
       /* ------------------------------------------------------------------ *
        * Event detail, design system (issue #179).  The page a reader reaches by
        * clicking a row on /events, so it is written in that index's own
@@ -542,7 +543,7 @@
   >
     {% include "core/_site_shell_head.html" %}
     <main id="main-content" tabindex="-1">
-      <section class="band band-lavender event-page" aria-labelledby="event-heading">
+      <section class="band band-lavender event-page content-page-header" aria-labelledby="event-heading">
         <div class="shell">
           <article class="event-layout">
             {% comment %}
@@ -551,6 +552,7 @@
               2026-11-26: the lone trail should not float above the title).
             {% endcomment %}
             <header class="event-title-head">
+              {% include "core/_studio_corner_link.html" with href=event_studio_url only %}
               {% url 'events' as events_url %}
               {% breadcrumbs "Events" events_url %}
               <h1 id="event-heading">{{ event.title }}</h1>
@@ -669,7 +671,7 @@
                           {% else %}
                             <strong>Online</strong>
                           {% endif %}
-                          <a class="band-link" href="{{ event_location.url }}" target="_blank" rel="noopener noreferrer">
+                          <a class="band-link" href="{{ event_join_url|default:event_location.url }}" target="_blank" rel="noopener noreferrer">
                             {{ event_location.label }}<span class="sr-only"> (opens in a new tab)</span>
                           </a>
                         {% else %}
@@ -696,7 +698,7 @@
                         {% if "youtu" in link.url %}
                           <strong>YouTube</strong>
                         {% endif %}
-                        <a class="band-link" href="{{ link.url }}" target="_blank" rel="noopener noreferrer">
+                        <a class="band-link" href="{% if event_join_url and link.url == event_join_destination %}{{ event_join_url }}{% else %}{{ link.url }}{% endif %}" target="_blank" rel="noopener noreferrer">
                           {{ link.label }}<span class="sr-only"> (opens in a new tab)</span>
                         </a>
                       </span>
@@ -735,9 +737,9 @@
                       </span>
                       <span class="event-fact-text">
                         {% if qna_shared %}
-                          <strong>Course Q&amp;A</strong>
+                          <strong>{% if qna_cohort %}Course Q&amp;A{% else %}Series Q&amp;A{% endif %}</strong>
                           <a class="band-link" href="{{ qna_url }}" data-testid="event-qna-link">Ask a question</a>
-                          <span class="event-fact-sub">One room for every event of this course</span>
+                          <span class="event-fact-sub">{% if qna_cohort %}One room for every event of this course{% else %}Shared questions across the series{% endif %}</span>
                         {% else %}
                           <strong>Q&amp;A</strong>
                           <a class="band-link" href="{{ qna_url }}" data-testid="event-qna-link">Ask a question</a>

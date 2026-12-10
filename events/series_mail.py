@@ -46,6 +46,7 @@ from event_registrants.models import CohortSignupEvents
 from event_registrants.registrant_mail import (
     CONFIRMED_PURPOSE,
     DEFAULT_TIMEZONE,
+    apply_live_event_links,
     event_page_url,
     event_when,
 )
@@ -447,6 +448,18 @@ def submit_series_mail_batch(context: JobContext, payload: JobPayload) -> None:
         _suppress_deliveries(ids, reason=reason)
 
     if pending and event is not None:
+        from events.cohorts import attendee_qna_links_for
+
+        link_for = attendee_qna_links_for(event)
+        for delivery in pending:
+            delivery.context_data = dict(delivery.context_data)
+            apply_live_event_links(
+                event,
+                delivery.context_data,
+                user=eligible[delivery.recipient_email],
+                link_for=link_for,
+                include_stream=purpose == SERIES_SESSION_ADDED,
+            )
         batch = build_batch(
             pending,
             idempotency_key=_batch_key(event, audience, purpose),

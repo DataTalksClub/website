@@ -60,6 +60,7 @@ from .identity import (
     host_profile_url,
 )
 from .lifecycle import PUBLISHED_STATUSES, is_published
+from .qna_links import is_retired_qna_url
 from .sponsors import sponsor_entries, sponsor_links_prefetch
 
 
@@ -168,7 +169,9 @@ def _record(event: Event, *, registration_count: int = 0) -> dict[str, Any]:
         "links": [
             {"label": entry.get("label", ""), "url": entry.get("url", "")}
             for entry in (event.materials or [])
-            if isinstance(entry, dict) and not _is_registration_provider(entry.get("url", ""))
+            if isinstance(entry, dict)
+            and not _is_registration_provider(entry.get("url", ""))
+            and not is_retired_qna_url(entry.get("url", ""))
         ],
         # Where this event came from.  Provenance belongs to the identity, and
         # the reviewed tuple the imports resolve by lives on the site-owned

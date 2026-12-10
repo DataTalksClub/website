@@ -100,7 +100,9 @@ class EventPageLocationTests(TestCase):
         body = self._page()
 
         self.assertIn('data-testid="event-location"', body)
-        self.assertIn(f'href="{CHANNEL}"', body)
+        join = f"/events/{self.event.public_id}/join/online"
+        self.assertIn(f'href="{join}"', body)
+        self.assertEqual(self.client.get(join)["Location"], CHANNEL)
         self.assertIn("youtube.com/@DataTalksClub", body)
         self.assertIn("Live on YouTube", body)
         self.assertNotIn("Online on Zoom", body)
@@ -122,7 +124,9 @@ class EventPageLocationTests(TestCase):
 
         body = self._page()
 
-        self.assertIn(f'href="{video}"', body)
+        join = f"/events/{self.event.public_id}/join/online"
+        self.assertIn(f'href="{join}"', body)
+        self.assertEqual(self.client.get(join)["Location"], video)
         self.assertNotIn(f'href="{CHANNEL}"', body)
 
     def test_a_venue_is_shown_as_text(self) -> None:

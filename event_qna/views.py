@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import uuid
 from dataclasses import dataclass
 from typing import Any
 
+from community_base.kernel.access import LEVEL_LABELS, can_access
 from django.http import (
     HttpRequest,
     HttpResponse,
@@ -14,6 +16,7 @@ from django.http import (
 )
 from django.shortcuts import render
 from django.views.decorators.csrf import ensure_csrf_cookie
+from django.views.decorators.http import require_safe
 
 from accounts.studio_authorization import (
     StudioAuthenticationRequired,
@@ -24,8 +27,8 @@ from accounts.studio_sessions import session_reference
 from core.audit import AuditWriteContext
 from core.cache_policy import PUBLIC_SHORT_CACHE_CONTROL
 from core.models import RevisionConflict
-from events.cohorts import cohort_entry, shared_room_redirect
-from events.lifecycle import is_published
+from events.cohorts import can_attend_qna, cohort_entry, resolve_qna_room, shared_room_redirect
+from events.lifecycle import PUBLISHED_STATUSES
 from management_registry import CAPABILITY_REGISTRY
 from studio.auth import audit_capability_denial
 
@@ -77,16 +80,20 @@ def _body(request: HttpRequest) -> dict[str, Any]:
     return payload
 
 
-def _event(event_id: str, slug: str, *, redirect: bool = False) -> tuple[Any, HttpResponse | None]:
+def _event(
+    event_id: str, slug: str, *, redirect_for: HttpRequest | None = None
+) -> tuple[Any, HttpResponse | None]:
     try:
-        event = services.Event.objects.get(public_id=int(event_id))
+        event = services.Event.objects.select_related("event_series", "cohort_link__cohort").get(
+            public_id=int(event_id)
+        )
     except (ValueError, services.Event.DoesNotExist) as exc:
         raise services.QnaNotFound() from exc
     if event.public_id is None or str(event.public_id) != str(event_id):
         raise services.QnaNotFound()
     if slug != event.slug:
-        if redirect:
-            return event, HttpResponseRedirect(f"{services.event_qna_path(event)}/")
+        if redirect_for is not None and can_attend_qna(event, redirect_for.user):
+            return event, _private(HttpResponseRedirect(f"{services.event_qna_path(event)}/"))
         raise QnaError(404, "not_found", "The Q&A resource was not found.")
     return event, None
 
@@ -210,14 +217,16 @@ def _route_session(
     actor_capability: str = "events.qna.read",
     allow_host: bool = True,
 ) -> tuple[Any, ModerationActor | None]:
-    session = services._qna_session(event.id)  # shared service boundary; no direct mutation
+    session = services.qna_session_for(event)
     actor = (
         _moderation_actor(request, session, capability_key=actor_capability) if allow_host else None
     )
+    if actor is not None and actor.user_id is not None:
+        return session, actor
+    if not can_attend_qna(event, request.user):
+        raise services.QnaNotFound()
     if actor is not None:
         return session, actor
-    if not is_published(event):
-        raise services.QnaNotFound()
     if session.state == services.EventQnaSession.State.ARCHIVED:
         raise services.QnaArchived()
     if session.state == services.EventQnaSession.State.DRAFT:
@@ -225,10 +234,10 @@ def _route_session(
     return session, None
 
 
-def _config(session: Any, *, moderator: bool) -> dict[str, Any]:
+def _config(session: Any, event: Any, *, moderator: bool) -> dict[str, Any]:
     # EVT-09: the public page embeds the allowlisted participant config, never
     # the management serializer with its internal identifiers.
-    return services.serialize_public_config(session, moderator=moderator)
+    return services.serialize_public_config(session, event=event, moderator=moderator)
 
 
 def _hosted_cohort(event: Any) -> dict[str, Any] | None:
@@ -255,8 +264,8 @@ def _render_public_qna(
                 "event": event,
                 "session": session,
                 # The cohort whose shared room this is, when the event hosts one.
-                "qna_cohort": _hosted_cohort(event),
-                "qna_config": _config(session, moderator=actor is not None),
+                "qna_cohort": _hosted_cohort(event) if not session.is_event_override else None,
+                "qna_config": _config(session, event, moderator=actor is not None),
                 "moderator": actor is not None,
                 "form_error": form_error,
                 "form_text": form_text,
@@ -287,7 +296,13 @@ def _submit_question_html(
         _rate_identity(f"question:{session.id}", participant, window=10, limit=1)
         _rate_identity(f"question-hour:{session.id}", participant, window=3600, limit=20)
         _rate_ip(request, "question-ip", window=3600, limit=300)
-        services.submit_question(event.id, text=text, author_name=name, participant=participant)
+        services.submit_question(
+            event.id,
+            text=text,
+            author_name=name,
+            participant=participant,
+            expected_session=str(session.pk),
+        )
     except QnaError as error:
         return _with_participant(
             _render_public_qna(
@@ -326,7 +341,9 @@ def _submit_question_html(
 def public_qna(request: HttpRequest, event_id: str, slug: str) -> HttpResponse:
     try:
         _rate_ip(request, "public", window=300, limit=2000)
-        event, redirect = _event(event_id, slug, redirect=request.method in {"GET", "HEAD"})
+        event, redirect = _event(
+            event_id, slug, redirect_for=request if request.method in {"GET", "HEAD"} else None
+        )
         if redirect is not None:
             return redirect
         if request.method in {"GET", "HEAD"}:
@@ -334,7 +351,7 @@ def public_qna(request: HttpRequest, event_id: str, slug: str) -> HttpResponse:
             # own to show: its page sends visitors (and its QR code) to the
             # shared room, so every event of the cohort collects questions in
             # one place.  Temporary, because the cohort's host can change.
-            shared_path = shared_room_redirect(event)
+            shared_path = shared_room_redirect(event, user=request.user)
             if shared_path is not None:
                 return _private(HttpResponseRedirect(shared_path))
         session, actor = _route_session(event, request)
@@ -348,6 +365,39 @@ def public_qna(request: HttpRequest, event_id: str, slug: str) -> HttpResponse:
         )
     except (QnaError, RevisionConflict) as error:
         return _json_error(error)
+
+
+@require_safe
+def public_series_qna(request: HttpRequest, room_id: uuid.UUID) -> HttpResponse:
+    """Resolve the stable, opaque series link through an accessible occurrence."""
+    room = (
+        services.EventQnaSession.objects.select_related("series")
+        .filter(pk=room_id, series__isnull=False)
+        .first()
+    )
+    if room is None or not can_access(request.user, room.series):
+        return _json_error(services.QnaNotFound())
+    allowed_levels = [level for level in LEVEL_LABELS if can_access(request.user, level)]
+    event = (
+        services.Event.objects.select_related("event_series")
+        .filter(
+            event_series_id=room.series_id,
+            public_id__isnull=False,
+            status__in=PUBLISHED_STATUSES,
+            required_level__in=allowed_levels,
+        )
+        .exclude(qna_session__is_event_override=True)
+        .order_by("series_position", "pk")
+        .first()
+    )
+    if event is None:
+        return _json_error(services.QnaNotFound())
+    resolved = resolve_qna_room(event)
+    if resolved is None:
+        return _json_error(services.QnaNotFound())
+    if resolved.cohort_host is not None:
+        event = resolved.cohort_host.event
+    return _private(HttpResponseRedirect(f"{services.event_qna_path(event)}/"))
 
 
 def _api_context(
@@ -419,6 +469,7 @@ def qna_questions(request: HttpRequest, event_id: str, slug: str) -> HttpRespons
                 moderator=actor is not None,
                 sort=sort,
                 statuses=statuses,
+                expected_session=str(session.pk),
             )
             if request.headers.get("If-None-Match") == etag:
                 response = HttpResponse(status=304)
@@ -449,6 +500,7 @@ def qna_questions(request: HttpRequest, event_id: str, slug: str) -> HttpRespons
                 text=_body(request).get("text"),
                 author_name=_body(request).get("author_name"),
                 participant=participant,
+                expected_session=str(session.pk),
             )
             response = JsonResponse(
                 services.serialize_question(question, participant=participant, voted=True),
@@ -482,6 +534,7 @@ def qna_question(request: HttpRequest, event_id: str, slug: str, question_id: st
                 participant=participant,
                 moderator=actor is not None,
                 audit_context=actor.audit_context if actor is not None else None,
+                expected_session=str(session.pk),
             )
         except QnaError as error:
             if actor is None and error.status == 403:
@@ -506,7 +559,11 @@ def qna_vote(request: HttpRequest, event_id: str, slug: str, question_id: str) -
         participant, token = _participant(request)
         _rate_identity(f"vote:{session.id}", participant, window=3600, limit=120)
         score, voted = services.vote_question(
-            event.id, question_id, participant=participant, add=request.method == "POST"
+            event.id,
+            question_id,
+            participant=participant,
+            add=request.method == "POST",
+            expected_session=str(session.pk),
         )
         return _with_participant(_private(JsonResponse({"score": score, "voted": voted})), token)
     except (QnaError, RevisionConflict) as error:
@@ -516,11 +573,13 @@ def qna_vote(request: HttpRequest, event_id: str, slug: str, question_id: str) -
 def qna_cohost_gate(request: HttpRequest, event_id: str, slug: str, name: str) -> HttpResponse:
     try:
         _rate_ip(request, "public", window=300, limit=2000)
-        event, redirect = _event(event_id, slug, redirect=False)
+        event, redirect = _event(event_id, slug)
         if redirect is not None:
             return redirect
+        if not can_attend_qna(event, request.user):
+            raise services.QnaNotFound()
         if request.method == "GET":
-            session = services._public_session(event.id)
+            session = services._public_session(event.id, user=request.user)
             return _private(
                 render(
                     request,
@@ -533,7 +592,9 @@ def qna_cohost_gate(request: HttpRequest, event_id: str, slug: str, name: str) -
             response["Allow"] = "GET, POST"
             return _private(response)
         _rate_ip(request, "cohost", window=300, limit=10)
-        invite, error = services.redeem_cohost(event.id, name, request.POST.get("passcode", ""))
+        invite, error = services.redeem_cohost(
+            event.id, name, request.POST.get("passcode", ""), user=request.user
+        )
         if invite is None:
             session = services._qna_session(event.id)
             return _private(
@@ -563,11 +624,13 @@ def _host_page(
     request: HttpRequest, event_id: str, slug: str, *, presentation: bool
 ) -> HttpResponse:
     try:
-        event, redirect = _event(event_id, slug, redirect=False)
+        event, redirect = _event(event_id, slug)
         if redirect is not None:
             return redirect
-        session = services._qna_session(event.id)
+        session = services.qna_session_for(event)
         actor = _moderation_actor(request, session, capability_key="events.qna.read")
+        if (actor is None or actor.user_id is None) and not can_attend_qna(event, request.user):
+            raise services.QnaNotFound()
         if actor is None:
             raise QnaError(403, "forbidden", "A co-host grant or Studio authorization is required.")
         template = "events/qna/present.html" if presentation else "events/qna/host.html"
@@ -578,8 +641,8 @@ def _host_page(
                 {
                     "event": event,
                     "session": session,
-                    "qna": _config(session, moderator=True),
-                    "qna_config": _config(session, moderator=True),
+                    "qna": _config(session, event, moderator=True),
+                    "qna_config": _config(session, event, moderator=True),
                 },
             )
         )
@@ -597,13 +660,13 @@ def qna_present(request: HttpRequest, event_id: str, slug: str) -> HttpResponse:
 
 def qna_qr(request: HttpRequest, event_id: str, slug: str, kind: str) -> HttpResponse:
     try:
-        event, redirect = _event(event_id, slug, redirect=False)
+        event, redirect = _event(event_id, slug)
         if redirect is not None:
             return redirect
-        services._public_session(event.id)
+        session = services._public_session(event.id, user=request.user)
         if kind == "svg":
             response = HttpResponse(
-                qr.svg(services.event_qna_share_url(event)),
+                qr.svg(services.event_qna_share_url(event, session)),
                 content_type="image/svg+xml",
             )
         elif kind == "png":
@@ -614,11 +677,13 @@ def qna_qr(request: HttpRequest, event_id: str, slug: str, kind: str) -> HttpRes
             if not 64 <= size <= 2048:
                 raise QnaError(400, "invalid_size", "The QR size must be between 64 and 2048.")
             response = HttpResponse(
-                qr.png(services.event_qna_share_url(event), size=size),
+                qr.png(services.event_qna_share_url(event, session), size=size),
                 content_type="image/png",
             )
         else:
             raise QnaError(404, "not_found", "The QR resource was not found.")
+        if not can_attend_qna(event):
+            return _private(response)
         response["Cache-Control"] = PUBLIC_SHORT_CACHE_CONTROL
         return response
     except (QnaError, RevisionConflict) as error:

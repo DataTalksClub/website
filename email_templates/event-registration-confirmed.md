@@ -1,7 +1,7 @@
 ---
 name: Event registration confirmed
 subject: "You're registered: {{ event_title }}"
-optional_context: [join_url]
+optional_context: [join_url, stream_url, qna_url]
 ---
 
 Hi{% if user_name %} {{ user_name }}{% endif %},
@@ -14,6 +14,12 @@ You're registered for **{{ event_title }}**.
 
 This link is for you: please don't share it. We will also send it in the
 reminder before the event.
+{% endif %}
+{% if stream_url %}
+[Watch on YouTube]({{ stream_url }})
+{% endif %}
+{% if qna_url %}
+[On-site Q&A]({{ qna_url }})
 {% endif %}
 [Add to calendar]({{ calendar_url }}) · [Event page]({{ event_url }})
 

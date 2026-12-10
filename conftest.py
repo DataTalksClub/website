@@ -55,6 +55,9 @@ EXPECTED_LOCAL_RESPONSES: dict[str, tuple[tuple[re.Pattern[str], int], ...]] = {
     "test_unknown_same_origin_image_reaches_the_media_view": (
         (re.compile(r"^/images/not-a-recorded-media-object\.png$"), 404),
     ),
+    "test_event_page_studio_launch_browser_journey": (
+        (re.compile(r"^/studio/events/[\da-f-]{36}/launch/$"), 400),
+    ),
     # The homepage's article card names a post cover the offline media store
     # does not hold; the journey is about the podcast, not that image.
     "test_homepage_latest_episode_and_global_podcast_journey": (

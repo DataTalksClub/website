@@ -1,14 +1,13 @@
-"""The course cohort an event belongs to, and the Q&A room its link opens.
+"""Course cohort attachment and native event Q&A room resolution.
 
 An event's cohort is one ``event_registrants.EventCohort`` row.  This module is
 the one place that reads it into the shape the public pages and the admin API
 use, the one place that writes it, and the one place that decides which
 website Q&A room an event's "Q&A" link opens:
 
-* An event linked to a cohort whose Q&A host is set shares that host event's
-  room -- every pre-course Q&A, launch stream or workshop of one cohort
-  collects its questions in one place.
-* Any other event opens its own room, ``/events/<public-id>/<slug>/qna/``.
+* A series owns one shared room, and a curated cohort host can supply that room.
+* An occurrence may use a separate room, which stays available if it is detached.
+* A standalone event opens its own room unless it shares its cohort's host room.
 
 Q&A rooms are always the website's own (``event_qna``); no external Q&A
 service is ever a link target.
@@ -21,7 +20,9 @@ from dataclasses import dataclass
 from typing import Any
 
 from community_base.events.models import Event
-from django.db import transaction
+from community_base.kernel.access import can_access
+from django.db import DEFAULT_DB_ALIAS, transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from courses.models import Cohort
@@ -142,8 +143,31 @@ def set_event_cohort(
     link.save()
     if event.event_series_id is None:
         ensure_cohort_series(cohort, event)
+    if flag:
+        _ensure_curated_room_owner(event)
     _touch(event)
     return link
+
+
+def _ensure_curated_room_owner(event: Event) -> None:
+    """Keep an additional cohort host's room separate from the series default."""
+    override = (
+        event.event_series_id is not None
+        and EventCohort.objects.filter(
+            event__event_series_id=event.event_series_id,
+            hosts_cohort_qna=True,
+            event__qna_session__is_event_override=False,
+        )
+        .exclude(event=event)
+        .exists()
+    )
+    room, _created = EventQnaSession.objects.get_or_create(
+        event=event,
+        defaults={"state": EventQnaSession.State.OPEN, "is_event_override": override},
+    )
+    if override and not room.is_event_override:
+        room.is_event_override = True
+        room.save(update_fields=("is_event_override", "updated_at"))
 
 
 def cohort_series_identity(cohort: Any) -> tuple[str, str]:
@@ -198,6 +222,9 @@ def ensure_cohort_series(cohort: Any, event: Event) -> None:
     # This is the live assignment path. The historical backfill calls the
     # reconciliation helper directly, without triggering invitations.
     if event.pk in report.linked_event_ids and event.event_series_id == report.series_id:
+        from event_qna.series_rooms import ensure_series_room
+
+        ensure_series_room(report.series_id)
         normalize_future_published_event(event, now=timezone.now())
         series_occurrence_joined(event)
 
@@ -236,9 +263,9 @@ class QnaLink:
     """Where an event's "Q&A" link goes.  ``path`` is a website path, never external."""
 
     path: str
-    #: True when the room is the cohort's shared one (hosted by another event or this one).
+    #: True when the room is shared with the event series or cohort.
     shared: bool
-    #: The cohort's title when ``shared``; empty otherwise.
+    #: The course cohort's title when the room is hosted by one of its events.
     cohort_title: str = ""
 
     def as_dict(self) -> dict[str, Any]:
@@ -249,124 +276,160 @@ def qna_path(event: Event) -> str:
     return f"/events/{event.public_id}/{event.slug}/qna/"
 
 
-def qna_room_event(event: Event) -> tuple[Event, EventCohort | None]:
-    """The event whose room ``event``'s Q&A link opens, and the cohort link if shared.
+@dataclass(frozen=True, slots=True)
+class QnaRoom:
+    session: EventQnaSession
+    cohort_host: EventCohort | None = None
 
-    Structural only: it does not check whether that room is open.
+    @property
+    def shared(self) -> bool:
+        return self.session.series_id is not None or self.cohort_host is not None
+
+
+def series_qna_path(session: EventQnaSession) -> str:
+    return f"/events/series/qna/{session.pk}/"
+
+
+def can_attend_qna(event: Event, user: Any = None) -> bool:
+    return (
+        event.public_id is not None
+        and is_published(event)
+        and can_access(user, event)
+        and (event.event_series is None or can_access(user, event.event_series))
+    )
+
+
+def _can_share_host_room(event: Event) -> bool:
+    if event.public_id is None or not is_published(event):
+        return False
+    series = event.event_series
+    return can_access(None, event) or (
+        series is not None and event.required_level == series.required_level
+    )
+
+
+def resolve_qna_rooms(
+    events: list[Event], *, using: str = DEFAULT_DB_ALIAS
+) -> dict[int, QnaRoom | None]:
+    """Resolve each occurrence to one native room in a fixed number of queries.
+
+    A separate occurrence room wins. For a curated course Q&A, retain its
+    existing host room as the series default. Other series own their room
+    directly, so adding, moving or deleting occurrences leaves it intact.
     """
 
-    link = cohort_link(event)
-    if link is None:
-        return event, None
-    if link.hosts_cohort_qna:
-        return event, link
-    host = cohort_qna_host(link.cohort_id)
-    if host is None or host.event.public_id is None:
-        return event, None
-    return host.event, link
+    links = {event.pk: cohort_link(event) for event in events if event.event_series_id is None}
+    cohort_ids = {link.cohort_id for link in links.values() if link is not None}
+    series_ids = {event.event_series_id for event in events if event.event_series_id is not None}
+    hosts = []
+    if series_ids or cohort_ids:
+        hosts = list(
+            EventCohort.objects.using(using)
+            .select_related("event__event_series", "cohort")
+            .filter(hosts_cohort_qna=True)
+            .filter(Q(event__event_series_id__in=series_ids) | Q(cohort_id__in=cohort_ids))
+            .order_by("pk")
+        )
+    event_ids = {event.pk for event in events} | {host.event_id for host in hosts}
+    own_sessions: dict[int, EventQnaSession] = {}
+    series_rooms: dict[int, QnaRoom] = {}
+    for session in EventQnaSession.objects.using(using).filter(
+        Q(event_id__in=event_ids) | Q(series_id__in=series_ids)
+    ):
+        if session.event_id is not None:
+            own_sessions[session.event_id] = session
+        if session.series_id is not None:
+            series_rooms[session.series_id] = QnaRoom(session)
+
+    curated_series: dict[int, QnaRoom] = {}
+    curated_cohorts: dict[int, QnaRoom] = {}
+    for host in hosts:
+        host_session = own_sessions.get(host.event_id)
+        if host_session is None:
+            continue
+        curated_room = QnaRoom(host_session, host)
+        if (
+            host.event.event_series_id is not None
+            and not host_session.is_event_override
+            and _can_share_host_room(host.event)
+        ):
+            curated_series.setdefault(host.event.event_series_id, curated_room)
+        if can_attend_qna(host.event) and _room_is_linkable(host_session):
+            curated_cohorts.setdefault(host.cohort_id, curated_room)
+
+    rooms: dict[int, QnaRoom | None] = {}
+    for event in events:
+        own = own_sessions.get(event.pk)
+        if own is not None and own.is_event_override:
+            rooms[event.pk] = QnaRoom(own)
+        elif event.event_series_id is not None:
+            rooms[event.pk] = curated_series.get(event.event_series_id) or series_rooms.get(
+                event.event_series_id
+            )
+        else:
+            link = links[event.pk]
+            room = curated_cohorts.get(link.cohort_id) if link is not None else None
+            rooms[event.pk] = room or (QnaRoom(own) if own is not None else None)
+    return rooms
 
 
-def _session(event: Event) -> EventQnaSession | None:
-    return EventQnaSession.objects.filter(event_id=event.pk).first()
+def resolve_qna_room(event: Event, *, using: str = DEFAULT_DB_ALIAS) -> QnaRoom | None:
+    return resolve_qna_rooms([event], using=using)[event.pk]
+
+
+def _room_is_linkable(session: EventQnaSession) -> bool:
+    return session.state == EventQnaSession.State.OPEN or (
+        session.state == EventQnaSession.State.CLOSED and session.q_total > 0
+    )
+
+
+def _attendee_link(event: Event, room: QnaRoom | None, user: Any = None) -> QnaLink | None:
+    if room is None or not can_attend_qna(event, user):
+        return None
+    session = room.session
+    if not _room_is_linkable(session):
+        return None
+    if (
+        not session.q_total
+        and not room.shared
+        and has_ended(event.start_datetime, event.end_datetime)
+    ):
+        return None
+    if room.cohort_host is not None:
+        host = room.cohort_host
+        membership = cohort_link(event)
+        title = host.cohort.title if membership and membership.cohort_id == host.cohort_id else ""
+        return QnaLink(qna_path(host.event), shared=True, cohort_title=title)
+    if session.series_id is not None:
+        return QnaLink(series_qna_path(session), shared=True)
+    return QnaLink(qna_path(event), shared=False)
+
+
+def attendee_qna_link(event: Event, *, user: Any = None) -> QnaLink | None:
+    """The native link for this occurrence and a viewer entitled to attend it."""
+    return _attendee_link(event, resolve_qna_room(event), user)
+
+
+def attendee_qna_links_for(event: Event) -> Callable[[Any], QnaLink | None]:
+    """Resolve the room once, then apply access rules to each mail recipient."""
+    room = resolve_qna_room(event)
+    return lambda user: _attendee_link(event, room, user)
 
 
 def public_qna_link(event: Event) -> QnaLink | None:
-    """The Q&A link the public event page shows, or ``None`` for no link.
-
-    The shared cohort room wins while it is public (its host event published
-    and the room open, or closed with questions to read).  Otherwise the
-    event's own room: open while the event is still ahead or under way, and
-    after the event only when it holds questions.  A draft or archived room is
-    never linked; the room's own page answers 404/410 for those.
-    """
-
-    room_event, link = qna_room_event(event)
-    return _qna_link_for(event, room_event, link, _session)
+    return attendee_qna_link(event)
 
 
 def public_qna_links(events: list[Event]) -> dict[int, QnaLink | None]:
-    """:func:`public_qna_link` for many events in two statements (intake cc786590).
-
-    The admin event list used to resolve each row's room with its own
-    cohort-host and session lookups.  The events should carry
-    ``select_related("cohort_link__cohort")`` so the cohort link costs nothing.
-    """
-
-    links = {event.pk: cohort_link(event) for event in events}
-    host_cohorts = {
-        link.cohort_id for link in links.values() if link is not None and not link.hosts_cohort_qna
-    }
-    hosts: dict[int, EventCohort] = {}
-    if host_cohorts:
-        for host in (
-            EventCohort.objects.select_related("event")
-            .filter(cohort_id__in=host_cohorts, hosts_cohort_qna=True)
-            .order_by("pk")
-        ):
-            hosts.setdefault(host.cohort_id, host)
-    rooms: dict[int, tuple[Event, EventCohort | None]] = {}
-    for event in events:
-        link = links[event.pk]
-        if link is None:
-            rooms[event.pk] = (event, None)
-        elif link.hosts_cohort_qna:
-            rooms[event.pk] = (event, link)
-        else:
-            host_link = hosts.get(link.cohort_id)
-            if host_link is None or host_link.event.public_id is None:
-                rooms[event.pk] = (event, None)
-            else:
-                rooms[event.pk] = (host_link.event, link)
-    wanted = {event.pk for event in events} | {room.pk for room, _ in rooms.values()}
-    sessions: dict[int, EventQnaSession] = {}
-    if wanted:
-        for session in EventQnaSession.objects.filter(event_id__in=wanted).order_by("pk"):
-            sessions.setdefault(session.event_id, session)
-    return {
-        event.pk: _qna_link_for(event, *rooms[event.pk], lambda target: sessions.get(target.pk))
-        for event in events
-    }
+    """Batch adapter for the catalogue and Studio listings."""
+    rooms = resolve_qna_rooms(events)
+    return {event.pk: _attendee_link(event, rooms[event.pk]) for event in events}
 
 
-def _qna_link_for(
-    event: Event,
-    room_event: Event,
-    link: EventCohort | None,
-    session_of: Callable[[Event], EventQnaSession | None],
-) -> QnaLink | None:
-    if link is not None and is_published(room_event):
-        session = session_of(room_event)
-        if session is not None and (
-            session.state == EventQnaSession.State.OPEN
-            or (session.state == EventQnaSession.State.CLOSED and session.q_total > 0)
-        ):
-            return QnaLink(qna_path(room_event), shared=True, cohort_title=link.cohort.title)
-    if event.public_id is None or not is_published(event):
+def shared_room_redirect(event: Event, *, user: Any = None) -> str | None:
+    """Retain the historical redirect used by curated course Q&A links."""
+    room = resolve_qna_room(event)
+    link = _attendee_link(event, room, user)
+    if room is None or room.cohort_host is None or link is None:
         return None
-    session = session_of(event)
-    if session is None:
-        return None
-    if session.state not in {EventQnaSession.State.OPEN, EventQnaSession.State.CLOSED}:
-        return None
-    ended = has_ended(event.start_datetime, event.end_datetime)
-    if session.q_total > 0 or (session.state == EventQnaSession.State.OPEN and not ended):
-        return QnaLink(qna_path(event), shared=False)
-    return None
-
-
-def shared_room_redirect(event: Event) -> str | None:
-    """The shared room's path when ``event``'s own Q&A page should send visitors there.
-
-    An event that belongs to a cohort with a public shared room, and is not its
-    host, has no room of its own to show: its ``/qna/`` page redirects to the
-    shared one, so a link or QR code printed for any event of the cohort lands
-    in the same room.
-    """
-
-    room_event, link = qna_room_event(event)
-    if link is None or room_event.pk == event.pk:
-        return None
-    target = public_qna_link(event)
-    if target is None or not target.shared:
-        return None
-    return target.path
+    return link.path if room.cohort_host.event_id != event.pk else None

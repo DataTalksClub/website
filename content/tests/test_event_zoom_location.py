@@ -50,7 +50,11 @@ class EventZoomLocationTests(TestCase):
 
         body = self.client.get(self.path).content.decode()
 
-        self.assertIn(f'href="{JOIN_URL.replace("&", "&amp;")}"', body)
+        join = f"/events/{self.event.public_id}/join/online"
+        self.assertIn(f'href="{join}"', body)
+        response = self.client.get(join)
+        self.assertEqual(response["Location"], JOIN_URL)
+        self.assertIn("no-store", response["Cache-Control"])
         self.assertIn("Join the meeting", body)
         self.assertNotIn("Register to get the link", body)
 
@@ -68,6 +72,9 @@ class EventZoomLocationTests(TestCase):
         self.client.force_login(member)
 
         self.assertNotIn("example.invalid/zoom", self.client.get(self.path).content.decode())
+        self.assertEqual(
+            self.client.get(f"/events/{self.event.public_id}/join/online").status_code, 404
+        )
 
     def test_an_event_without_a_meeting_draws_no_zoom_row(self) -> None:
         Event.objects.filter(pk=self.event.pk).update(zoom_join_url="", location="")

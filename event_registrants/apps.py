@@ -14,7 +14,7 @@ class EventRegistrantsConfig(AppConfig):
         import event_registrants.signals  # noqa: F401
         from event_registrants import host_reminders, signup_events
         from event_registrants.registrant_mail import register_jobs
-        from events import series_mail
+        from events import launch_mail, series_mail  # noqa: F401
 
         series_registered.connect(
             series_mail.send_series_registration, dispatch_uid="dtc.send_series_registration"

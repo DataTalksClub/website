@@ -296,6 +296,7 @@ urlpatterns = [
         views.event_identity_detail,
         name="event-identity-detail",
     ),
+    path("events/<uuid:event_id>/launch/", views.event_launch, name="event-launch"),
     path(
         "events/<int:event_id>/qna/",
         qna_views.event_qna_detail,

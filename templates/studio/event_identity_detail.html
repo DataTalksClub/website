@@ -22,25 +22,104 @@
   {% breadcrumbs "Studio" studio_home_url "Event identities" studio_event_identity_list_url %}
 {% endblock %}
 
+{% block extra_styles %}
+  .event-launch-form {
+    display: grid;
+    gap: var(--space-3);
+  }
+  .event-launch-form > * {
+    min-width: 0;
+  }
+  .event-launch-form .cta,
+  .event-launch-form .field-input {
+    min-height: 2.75rem;
+  }
+  .event-launch-result a {
+    overflow-wrap: anywhere;
+  }
+  @media (min-width: 44rem) {
+    .event-launch-form {
+      align-items: end;
+      grid-template-columns: minmax(0, 1fr) max-content;
+    }
+    .event-launch-feedback {
+      grid-column: 1 / -1;
+      grid-row: 2;
+    }
+    .event-launch-form button {
+      grid-column: 2;
+      grid-row: 1;
+    }
+  }
+{% endblock %}
+
 {% block page_head %}
   <div class="admin-head">
     <h1>
       {{ identity.title }}
     </h1>
-    <div class="admin-toolbar">
-      <a href="{% url 'community_base_mail_announcement_compose' scope_type='event' scope_id=identity.id %}" class="cta cta-primary cta-compact">
-        Send announcement
-      </a>
-    </div>
+    <p class="admin-lede"><time datetime="{{ event.start_datetime|date:'c' }}">{{ event_when }}</time></p>
   </div>
 {% endblock %}
 
 {% block content %}
+  {% if can_launch or launch_error or launch_result %}
+    <section class="admin-section" aria-labelledby="event-launch-heading">
+      <div class="admin-section-head">
+        <h2 id="event-launch-heading">Launch YouTube stream</h2>
+      </div>
+      {% if launch_result %}
+        <div class="admin-notice event-launch-result" role="status">
+          <strong>Join link saved.</strong>
+          <a href="{{ launch_result.stream_url }}">{{ launch_result.stream_url }}</a>
+          {% if launch_result.repeat %}<p>This link already has a launch batch.</p>{% endif %}
+          {% if launch_result.preparing %}<p>Launch email batch queued.</p>{% endif %}
+          {% if launch_result.batch_failed %}<p>The launch email batch failed before submission.</p>{% endif %}
+          {% if launch_result.pending %}<p>{{ launch_result.pending }} email{{ launch_result.pending|pluralize }} queued for submission.</p>{% endif %}
+          {% if launch_result.provider_accepted %}<p>Relay accepted {{ launch_result.provider_accepted }} email{{ launch_result.provider_accepted|pluralize }}.</p>{% endif %}
+          {% if launch_result.suppressed %}<p>{{ launch_result.suppressed }} email{{ launch_result.suppressed|pluralize }} skipped.</p>{% endif %}
+          {% if launch_result.failed %}<p>{{ launch_result.failed }} email{{ launch_result.failed|pluralize }} failed.</p>{% endif %}
+          {% if not launch_result.preparing and not launch_result.batch_failed and not launch_result.pending and not launch_result.provider_accepted and not launch_result.suppressed and not launch_result.failed %}
+            <p>There were no eligible attendees to email.</p>
+          {% endif %}
+        </div>
+      {% endif %}
+      {% if can_launch %}
+        <p id="event-launch-effect">
+          Updates this event’s join link and emails the stream and on-site Q&amp;A to confirmed attendees and eligible learners in the linked course.
+          Saving a different video queues a new email.
+        </p>
+        <form method="post" action="{% url 'studio:event-launch' event_id=identity.id %}" class="event-launch-form">
+          {% csrf_token %}
+          <input type="hidden" name="sequence" value="{{ event.ics_sequence }}">
+          <label class="field" for="event-stream-url">
+            <span class="field-label">YouTube URL</span>
+            <input id="event-stream-url" class="field-input" type="url" name="stream_url"
+                   value="{{ stream_url }}" placeholder="https://www.youtube.com/watch?v=…"
+                   required maxlength="2048" aria-describedby="event-launch-effect{% if launch_error %} event-launch-error{% endif %}"
+                   {% if launch_error %}aria-invalid="true" autofocus{% endif %}>
+          </label>
+          {% if launch_error %}
+            <p class="admin-notice admin-notice-error event-launch-feedback" id="event-launch-error" role="alert">{{ launch_error }}</p>
+          {% endif %}
+          <button type="submit" class="cta cta-primary">Save and email attendees</button>
+        </form>
+      {% elif launch_error %}
+        <p class="admin-notice admin-notice-error" role="alert">{{ launch_error }}</p>
+      {% endif %}
+    </section>
+  {% endif %}
   <section class="admin-section" aria-labelledby="event-identity-heading">
     <div class="admin-section-head">
       <h2 id="event-identity-heading">
         Identity
       </h2>
+      <div class="admin-toolbar">
+        {% if can_manage_qna %}
+          <a class="cta cta-secondary cta-compact" href="{% url 'studio:event-qna-detail' event_id=event.pk %}">Manage Q&amp;A</a>
+        {% endif %}
+        <a class="cta cta-secondary cta-compact" href="{% url 'community_base_mail_announcement_compose' scope_type='event' scope_id=identity.id %}">Send announcement</a>
+      </div>
     </div>
     <dl class="admin-facts">
       <div>

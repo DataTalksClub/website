@@ -303,10 +303,16 @@ def attach_series_session(event: Event, series: EventSeries, *, position: int | 
     from community_base.events.models import Event, EventSeries
     from community_base.events.services import attach_event_to_series
 
+    from event_qna.series_rooms import ensure_series_room
+
     series = EventSeries.objects.select_for_update(of=("self",), no_key=True).get(pk=series.pk)
     event = Event.objects.select_for_update(of=("self",)).get(pk=event.pk)
     if event.event_series_id != series.pk:
         normalize_future_published_event(event, now=timezone.now())
+    elif position is None or event.series_position == position:
+        # A rolling old replica can create a series without its native room.
+        # The shared attach service short-circuits an existing attachment.
+        ensure_series_room(series.pk)
     return attach_event_to_series(event, series, position=position)
 
 

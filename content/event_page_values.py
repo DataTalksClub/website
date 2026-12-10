@@ -212,14 +212,21 @@ def event_page_parts(
         entity["endDate"] = event["ends_at"]
     place = event_location(event)
     if place is not None and place["url"]:
-        entity["location"] = {"@type": "VirtualLocation", "url": place["url"]}
-    # The page names the place while the event is ahead.  A Zoom event keeps
+        from community_base.kernel.access import can_access
+
+        if (
+            can_access(None, identity)
+            and (identity.event_series_id is None or can_access(None, identity.event_series))
+            and not event.get("referral_rule")
+        ):
+            entity["location"] = {"@type": "VirtualLocation", "url": place["url"]}
+    # The page names the place before and during the event. A Zoom event keeps
     # its own row (the join link stays behind a confirmed seat), and a place
     # already listed among the event's links is not repeated.
     shown_location = (
         place
         if place is not None
-        and event_state == "upcoming"
+        and not event_has_ended(event)
         and not event.get("online_on_zoom")
         and not (place["url"] and any(link["url"] == place["url"] for link in event["links"]))
         else None
@@ -294,13 +301,13 @@ def _ended_qna_links() -> dict[int, Any]:
             event
             for event in Event.objects.filter(
                 status__in=PUBLISHED_STATUSES, public_id__isnull=False
-            ).select_related("cohort_link__cohort")
+            ).select_related("cohort_link__cohort", "event_series")
             if has_ended(event.start_datetime, event.end_datetime)
         ]
         return public_qna_links(events)
 
-    # Q&A room writes never bump a generation (``event_qna`` is a non-public
-    # app), so a room's questions on an ended event show within a day.
+    # Room reachability transitions invalidate the event family. Votes and
+    # moderation that leave a link reachable do not churn this cache.
     return shared_public_value(
         "ended-event-qna-links",
         build,

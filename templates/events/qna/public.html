@@ -7,7 +7,7 @@
         <h1>Course Q&amp;A</h1>
         <p class="qna-event">One room for every event of <a href="{{ qna_cohort.path }}">{{ qna_cohort.title }}</a></p>
       {% else %}
-        <h1>Event Q&amp;A</h1>
+        <h1>{% if session.series_id %}Series{% else %}Event{% endif %} Q&amp;A</h1>
         <p class="qna-event"><a href="/events/{{ event.public_id }}/{{ event.slug }}">{{ event.title }}</a></p>
       {% endif %}
       <p id="qna-banner" class="qna-banner" role="status">{{ session.state|capfirst }}</p>

@@ -9,7 +9,7 @@ import unicodedata
 import uuid
 from collections.abc import Mapping
 from datetime import datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import mistune
 from community_base.events.models import Event, EventHost, EventRegistration, EventReminder, Host
@@ -78,6 +78,9 @@ from .pictures import (
 from .publication import EventNotPublishable, completeness_gaps, require_publishable
 from .sponsors import UnknownEventSponsor, set_event_sponsors, sponsor_entries
 from .stream_location import effective_location
+
+if TYPE_CHECKING:
+    from .launch_mail import LaunchResult
 
 DEFAULT_REMINDER_INTERVALS: tuple[str, ...] = ("24h", "20m")
 ALLOWED_BANNER_TYPES: dict[str, str] = ALLOWED_PICTURE_TYPES
@@ -179,6 +182,7 @@ def admin_event_queryset() -> QuerySet[Event]:
     """
 
     return Event.objects.select_related(
+        "event_series",
         "cohort_link__cohort__course",
         "operator_config__referral_campaign",
         "operator_config__referral_cohort",
@@ -1023,6 +1027,58 @@ def update_event(
     _consume_staged_picture(data.get("picture"))
     _audit_event_write(action="events.admin.updated", event=event, before=before, context=context)
     return {"event": serialize_admin_event(event, include_registrations=True)}
+
+
+@transaction.atomic
+def launch_event(
+    event_id: uuid.UUID,
+    stream_url: str,
+    *,
+    expected_sequence: int,
+    context: ServiceContext,
+) -> LaunchResult:
+    """Save this occurrence's join location and enqueue its launch mail together."""
+    from events.launch_mail import launch_available, queue_launch_mail
+    from events.stream_location import youtube_stream_url
+
+    canonical = youtube_stream_url(stream_url)
+    if not canonical:
+        raise EventAdminError("Enter an HTTPS YouTube watch, live, or youtu.be URL.")
+    event = _resolve_event(event_id, queryset=Event.objects.select_for_update())
+    if not launch_available(event):
+        raise EventAdminError("Only scheduled or live online events can be launched.", status=409)
+    if event.event_series_id is not None:
+        from event_qna.series_rooms import ensure_series_room
+
+        ensure_series_room(event.event_series_id)
+    else:
+        from event_qna.models import EventQnaSession
+        from event_qna.services import ensure_event_qna
+
+        if not EventQnaSession.objects.filter(event=event).exists():
+            ensure_event_qna(event_id)
+    changed = event.location != canonical or event.platform != "custom"
+    before = None
+    if changed:
+        if event.ics_sequence != expected_sequence:
+            raise EventAdminError(
+                "The event changed. Check its current link before trying again.",
+                status=409,
+            )
+        before = _audit_snapshot(event)
+        event.location = canonical
+        event.platform = "custom"
+        event.ics_sequence += 1
+        event.save(update_fields=("location", "platform", "ics_sequence", "updated_at"))
+    result = queue_launch_mail(event)
+    if changed or not result.repeat:
+        _audit_event_write(
+            action="events.admin.launched",
+            event=event,
+            before=before if before is not None else _audit_snapshot(event),
+            context=context,
+        )
+    return result
 
 
 def _field_values(instance: Any) -> dict[str, Any]:

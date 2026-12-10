@@ -20,7 +20,7 @@ from django.shortcuts import render
 from core.audit import AuditWriteContext
 from core.idempotency import JsonValue, execute_idempotent
 from core.models import RevisionConflict
-from studio.auth import capability_required
+from studio.auth import capability_required, has_studio_capability
 
 from .errors import QnaError
 from .services import (
@@ -28,8 +28,10 @@ from .services import (
     _event_row,
     admin_event_qna,
     create_cohost,
+    qna_session_for,
     retry_event_qna_provision,
     revoke_cohost,
+    set_event_qna_room,
     update_question,
     update_session,
 )
@@ -63,14 +65,19 @@ def _view_context(
     request: HttpRequest, event_id: uuid.UUID | int, *, error: str = ""
 ) -> dict[str, object]:
     qna = admin_event_qna(event_id)
-    event = (
-        EventQnaSession.objects.select_related("event").get(event_id=_event_row(event_id).pk).event
-    )
+    event = _event_row(event_id)
+    session = qna_session_for(event)
     return {
         "event": event,
         "qna": qna,
         "states": EventQnaSession.State.choices,
         "idempotency_key": uuid.uuid4(),
+        "scope_idempotency_key": uuid.uuid4(),
+        "separate_room": session.is_event_override,
+        "can_change_room": bool(
+            event.event_series_id is not None
+            and has_studio_capability(request, "events.qna.manage")
+        ),
         "error_message": error,
         "studio_navigation": (),
     }
@@ -108,12 +115,14 @@ def _session_update_result(
     payload: dict[str, Any],
     expected_revision: int,
     request: HttpRequest,
+    expected_session: str | None,
 ) -> dict[str, Any]:
     session = update_session(
         event_id,
         payload,
         actor_role="operator",
         expected_revision=expected_revision,
+        expected_session=expected_session,
         audit_context=_audit_context(request),
     )
     return {"revision": session.revision, "state": session.state}
@@ -126,6 +135,25 @@ def event_qna_update(request: HttpRequest, event_id: uuid.UUID | int) -> HttpRes
     try:
         expected_revision = _form_revision(request)
         key = _form_idempotency_key(request)
+        expected_session = request.POST.get("session_id")
+        room_scope = request.POST.get("room_scope")
+        if room_scope is not None:
+            if room_scope not in {"separate", "series"} or not expected_session:
+                raise QnaError(400, "invalid_room_scope", "Choose a room scope and try again.")
+            execute_idempotent(
+                scope=f"studio.events.qna.room-scope.user-{request.user.pk}",
+                key=key,
+                request={
+                    "event_id": str(event_id),
+                    "session_id": expected_session,
+                    "expected_revision": expected_revision,
+                    "room_scope": room_scope,
+                },
+                command=lambda: _room_scope_result(
+                    request, event_id, room_scope, expected_session, expected_revision
+                ),
+            )
+            return HttpResponseRedirect(f"/studio/events/{event_id}/qna/?saved=1")
         # Sparse settings: only the fields this form renders.  ``listed`` and
         # ``answered_placement`` are not on this form, so writing defaults for
         # them would silently reset values another operator set through the
@@ -146,14 +174,34 @@ def event_qna_update(request: HttpRequest, event_id: uuid.UUID | int) -> HttpRes
             key=key,
             request={
                 "event_id": str(event_id),
+                "session_id": expected_session,
                 "expected_revision": expected_revision,
                 **payload,
             },
-            command=lambda: _session_update_result(event_id, payload, expected_revision, request),
+            command=lambda: _session_update_result(
+                event_id, payload, expected_revision, request, expected_session
+            ),
         )
     except (QnaError, RevisionConflict) as error:
         return _error_response(request, event_id, error)
     return HttpResponseRedirect(f"/studio/events/{event_id}/qna/?saved=1")
+
+
+def _room_scope_result(
+    request: HttpRequest,
+    event_id: uuid.UUID | int,
+    room_scope: str,
+    expected_session: str,
+    expected_revision: int,
+) -> dict[str, JsonValue]:
+    set_event_qna_room(
+        event_id,
+        separate=room_scope == "separate",
+        expected_session=expected_session,
+        expected_revision=expected_revision,
+        audit_context=_audit_context(request),
+    )
+    return {"room_scope": room_scope}
 
 
 def _moderate_result(
@@ -162,6 +210,7 @@ def _moderate_result(
     payload: dict[str, Any],
     expected_revision: int,
     request: HttpRequest,
+    expected_session: str | None,
 ) -> dict[str, Any]:
     question = update_question(
         event_id,
@@ -170,9 +219,13 @@ def _moderate_result(
         moderator=True,
         audit_context=_audit_context(request),
         expected_revision=expected_revision,
+        expected_session=expected_session,
     )
-    revision = EventQnaSession.objects.get(event_id=_event_row(event_id).pk).revision
-    return {"status": question.status, "pinned": question.pinned, "revision": revision}
+    return {
+        "status": question.status,
+        "pinned": question.pinned,
+        "revision": question.session.revision,
+    }
 
 
 @capability_required("events.qna.moderate")
@@ -196,17 +249,19 @@ def event_qna_moderate(
     try:
         expected_revision = _form_revision(request)
         key = _form_idempotency_key(request)
+        expected_session = request.POST.get("session_id")
         execute_idempotent(
             scope=f"studio.events.qna.moderate.user-{request.user.pk}",
             key=key,
             request={
                 "event_id": str(event_id),
+                "session_id": expected_session,
                 "question_id": question_id,
                 "expected_revision": expected_revision,
                 **payload,
             },
             command=lambda: _moderate_result(
-                event_id, question_id, payload, expected_revision, request
+                event_id, question_id, payload, expected_revision, request, expected_session
             ),
         )
     except (QnaError, RevisionConflict) as error:
