@@ -698,9 +698,15 @@
                         {% if "youtu" in link.url %}
                           <strong>YouTube</strong>
                         {% endif %}
-                        <a class="band-link" href="{% if event_join_url and link.url == event_join_destination %}{{ event_join_url }}{% else %}{{ link.url }}{% endif %}" target="_blank" rel="noopener noreferrer">
-                          {{ link.label }}<span class="sr-only"> (opens in a new tab)</span>
-                        </a>
+                        {% if event_join_url and link.url == event_join_destination %}
+                          <a class="band-link" href="{{ event_join_url }}" target="_blank" rel="noopener noreferrer">
+                            {{ link.label }}<span class="sr-only"> (opens in a new tab)</span>
+                          </a>
+                        {% else %}
+                          <a class="band-link" href="{{ link.url }}" target="_blank" rel="noopener noreferrer">
+                            {{ link.label }}<span class="sr-only"> (opens in a new tab)</span>
+                          </a>
+                        {% endif %}
                       </span>
                     </li>
                   {% endfor %}
@@ -737,9 +743,17 @@
                       </span>
                       <span class="event-fact-text">
                         {% if qna_shared %}
-                          <strong>{% if qna_cohort %}Course Q&amp;A{% else %}Series Q&amp;A{% endif %}</strong>
+                          {% if qna_cohort %}
+                            <strong>Course Q&amp;A</strong>
+                          {% else %}
+                            <strong>Series Q&amp;A</strong>
+                          {% endif %}
                           <a class="band-link" href="{{ qna_url }}" data-testid="event-qna-link">Ask a question</a>
-                          <span class="event-fact-sub">{% if qna_cohort %}One room for every event of this course{% else %}Shared questions across the series{% endif %}</span>
+                          {% if qna_cohort %}
+                            <span class="event-fact-sub">One room for every event of this course</span>
+                          {% else %}
+                            <span class="event-fact-sub">Shared questions across the series</span>
+                          {% endif %}
                         {% else %}
                           <strong>Q&amp;A</strong>
                           <a class="band-link" href="{{ qna_url }}" data-testid="event-qna-link">Ask a question</a>
