@@ -349,7 +349,9 @@ class LeaderboardLessonSqlBudgetTests(TestCase):
         self.assertEqual(anon_resp.status_code, 200)
         self.assertLessEqual(len(anon_ctx), 9)
         self.assertEqual(self._count_table_queries(anon_ctx, "courses_course_family"), 0)
-        self.assertEqual(self._count_table_queries(anon_ctx, "courses_project"), 1)
+        # The cohort has not started: the page is the self-paced one and
+        # reads no project attempts.
+        self.assertEqual(self._count_table_queries(anon_ctx, "courses_project"), 0)
         self.assertLessEqual(self._count_table_queries(anon_ctx, "courses_sharedmodule"), 2)
 
         with CaptureQueriesContext(connection) as auth_ctx:
@@ -375,7 +377,9 @@ class LeaderboardLessonSqlBudgetTests(TestCase):
         self.assertEqual(anon_resp.status_code, 200)
         self.assertLessEqual(len(anon_ctx), 6)
         self.assertEqual(self._count_table_queries(anon_ctx, "courses_course_family"), 0)
-        self.assertEqual(self._count_table_queries(anon_ctx, "courses_project"), 1)
+        # The cohort has not started: the page is the self-paced one and
+        # reads no project attempts.
+        self.assertEqual(self._count_table_queries(anon_ctx, "courses_project"), 0)
         self.assertEqual(self._count_table_queries(anon_ctx, "courses_sharedmodule"), 1)
 
         with CaptureQueriesContext(connection) as auth_ctx:

@@ -380,14 +380,56 @@ class FlagOffTests(EmbeddedHomeworkTestCase):
         self.course.embedded_homework = False
         self.course.save()
 
-    def test_flag_off_restores_cohort_homework_pages(self) -> None:
-        self.assertEqual(self.client.get(self.homework_page()).status_code, 404)
+    """Without the flag a running cohort answers on its cohort page; the
+    module homework page is still there as content and practice."""
+
+    def run_cohort(self) -> None:
+        self.cohort_2026.start_date = timezone.localdate() - timedelta(days=7)
+        self.cohort_2026.save()
+
+    def test_flag_off_running_cohort_keeps_its_cohort_homework_page(self) -> None:
+        self.run_cohort()
         self.assertEqual(self.client.get(self.cohort_homework_page()).status_code, 200)
         module = self.client.get(self.module_url())
         self.assertContains(module, self.cohort_homework_page())
         self.assertNotContains(module, self.homework_page())
+        # The enrolled learner's open homework is submitted on the cohort page.
+        Enrollment.objects.create(student=self.learner, course=self.cohort_2026)
+        self.client.force_login(self.learner)
+        response = self.client.get(self.homework_page())
+        self.assertRedirects(
+            response, self.cohort_homework_page(), fetch_redirect_response=False
+        )
+        saved = self.client.post(
+            self.save_url(self.key(self.free_form)),
+            {"answer": "x", "revision": "0", "draft_token": ""},
+        )
+        self.assertEqual(saved.status_code, 403)
+        self.assertFalse(Submission.objects.filter(student=self.learner).exists())
+
+    def test_flag_off_self_paced_page_serves_the_homework_as_content(self) -> None:
+        """No cohort running: questions for everyone, practice when signed in."""
+
+        self.homework.state = HomeworkState.SCORED.value
+        self.homework.save()
+        public = self.client.get(self.homework_page())
+        self.assertEqual(public.status_code, 200)
+        self.assertContains(public, "Type the magic value.")
+        self.assertNotContains(public, FREE_FORM_KEY)
+        module = self.client.get(self.module_url())
+        self.assertContains(module, self.homework_page())
+        self.assertNotContains(module, self.cohort_homework_page())
         sitemap = self.client.get("/sitemaps/courses.xml").content.decode()
-        self.assertNotIn(self.homework_page(), sitemap)
+        self.assertIn(self.homework_page(), sitemap)
+
+        self.client.force_login(self.learner)
+        practice = self.client.get(self.homework_page())
+        self.assertEqual(practice.status_code, 200)
+        self.assertEqual(practice.context["embedded_mode"], "practice")
+        self.assertTrue(practice.context["rail_self_paced"])
+        self.assertIsNone(practice.context["rail_homework_state"])
+        self.assertNotContains(practice, FREE_FORM_KEY)
+        self.assertFalse(Submission.objects.filter(student=self.learner).exists())
 
 
 class SectionSplitTests(EmbeddedHomeworkTestCase):

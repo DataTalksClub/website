@@ -41,7 +41,6 @@ TEXT_LINK_BUTTON_CLASSES = {
     "episode-topics-more",
     "wiki-episodes-more",
     "chapters-more",
-    "rail-more",
     "summary-more",
     # The member home's quiet inline control under a course row (self-paced "Change").
     "your-course-invite-copy",

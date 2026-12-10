@@ -129,6 +129,34 @@ def live_cohort_is_running(cohort, today: date, last_deadline: date | None) -> b
     return closing >= today
 
 
+def cohort_runs_today(cohort) -> bool:
+    """Whether ``cohort`` is a live cohort running today.
+
+    The one question the cohort-free module, lesson and homework pages ask:
+    while a cohort runs they carry its deadlines and the learner's status; at
+    any other time they are the self-paced page, content only.  Public (a
+    cohort's dates and deadlines), so the last deadline is read from the
+    shared cache, once a day per cohort.
+    """
+
+    if cohort is None or cohort.delivery_mode != _LIVE or cohort.finished:
+        return False
+    today = timezone.localdate()
+    # Not started: nothing to read.
+    if cohort.start_date is None or cohort.start_date > today:
+        return False
+    from core.shared_public_cache import shared_public_value
+
+    cohort_id = cohort.pk
+    last_deadline = shared_public_value(
+        "cohort-last-deadline",
+        lambda: cohort_last_deadlines([cohort_id]).get(cohort_id),
+        parts=(cohort_id,),
+        bucket=today.isoformat(),
+    )
+    return live_cohort_is_running(cohort, today, last_deadline)
+
+
 def live_cohort_is_upcoming(cohort, today: date) -> bool:
     return (
         cohort.delivery_mode == _LIVE
@@ -271,7 +299,7 @@ class FamilyCourseState:
         if self.state == UPCOMING_ANNOUNCED:
             return "Start self-paced now"
         if self.state == BETWEEN:
-            return "Just notify me about the next cohort"
+            return "Notify me about the next cohort"
         return ""
 
     @property

@@ -98,7 +98,7 @@ class CourseStateMatrixTests(SimpleTestCase):
             "the next cohort when it's announced.",
         )
         self.assertEqual(state.primary_label, "Start self-paced")
-        self.assertEqual(state.secondary_label, "Just notify me about the next cohort")
+        self.assertEqual(state.secondary_label, "Notify me about the next cohort")
 
     def test_the_last_deadline_decides_not_the_end_date(self):
         # The end date passed but a peer review is still open: still running.
@@ -293,7 +293,11 @@ class FamilyPageStateTests(TestCase):
             hero,
         )
         self.assertIn(">Start self-paced</a>", hero)
-        self.assertIn(">Just notify me about the next cohort</a>", hero)
+        # "Notify me about the next cohort" is said once on the page, on the
+        # live-cohort card -- not in the hero, and never with "Just".
+        self.assertNotIn("otify me", hero)
+        self.assertNotIn("Just notify", body)
+        self.assertEqual(body.count(">Notify me about the next cohort</a>"), 1)
         self.assertNotIn("Next cohort", hero)
         self.assertNotIn("2026 cohort", hero)
         self.assertNotIn("2026", _title(body))

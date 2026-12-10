@@ -270,22 +270,44 @@ class PanelState:
     flash: str = ""
 
 
-def _preset_intent(request, form) -> None:
-    """An unbound form opened by "Start self-paced" / "Just notify me" (``?intent=``)."""
+#: What the form says for each intent while no cohort is open: its heading,
+#: its submit button (one label for both) and the sentence under the heading.
+#: courses/registration.js switches the three together when a link names an
+#: intent (``#register-<intent>``), so they can never disagree (owner
+#: 2026-12-10: a "Start self-paced" heading over a "Notify me" button).
+INTENT_LABELS = {
+    "self_paced": "Start self-paced",
+    "notify": "Notify me about the next cohort",
+}
+INTENT_SENTENCES = {
+    "self_paced": "All course materials are open now. No deadlines, no grading.",
+    "notify": "We email you when the next cohort is announced.",
+}
 
-    from courses.services.self_paced import INTENTS
 
-    if form is None or form.is_bound or "intent" not in form.fields:
-        return
+def _preset_intent(request, form, form_heading: str = "") -> str:
+    """Preset the form's hidden intent and return the intent the form is in.
+
+    ``?intent=`` (a "Start self-paced" / "Notify me about the next cohort"
+    link from another page) wins; a page whose own heading is "Start
+    self-paced" starts in that intent; otherwise the campaign's default.  A
+    bound form keeps what was posted.  ``""`` when the form carries no intent.
+    """
+
+    from courses.services.self_paced import INTENT_SELF_PACED, INTENTS
+
+    if form is None or "intent" not in form.fields:
+        return ""
+    if form.is_bound:
+        posted = str(form["intent"].value() or "")
+        return posted if posted in INTENTS else ""
     requested = request.GET.get("intent", "") if hasattr(request, "GET") else ""
     if requested in INTENTS:
         form.fields["intent"].initial = requested
-
-
-def _panel_state(request, campaign) -> PanelState:
-    panel = _panel_state_unpreset(request, campaign)
-    _preset_intent(request, panel.form)
-    return panel
+    elif form_heading == INTENT_LABELS[INTENT_SELF_PACED]:
+        form.fields["intent"].initial = INTENT_SELF_PACED
+    initial = str(form.fields["intent"].initial or "")
+    return initial if initial in INTENTS else ""
 
 
 def _panel_state_unpreset(request, campaign) -> PanelState:
@@ -338,9 +360,19 @@ def _panel_state_unpreset(request, campaign) -> PanelState:
     return PanelState("new_visitor", register_heading(campaign), form, flash=flash)
 
 
-def _state_sentence(campaign, signup_count) -> str:
+def _state_sentence(campaign, signup_count, intent: str = "") -> str:
+    """The one sentence under the section heading, or ``""`` with nothing to say.
+
+    With no cohort open the form's intent names what happens next.  Otherwise
+    the cohort's start and the registered count, then the price -- but never
+    the price alone: a lone "Free" under the heading said nothing (owner
+    2026-12-10).
+    """
+
     from courses.course_state import course_date
 
+    if intent in INTENT_SENTENCES:
+        return INTENT_SENTENCES[intent]
     parts = []
     cohort = campaign.current_course
     if cohort is not None and cohort.start_date:
@@ -353,6 +385,8 @@ def _state_sentence(campaign, signup_count) -> str:
             parts.append(f"Starts {course_date(cohort.start_date)}")
     if signup_count:
         parts.append(f"{signup_count:,} registered")
+    if not parts:
+        return ""
     parts.append("free" if campaign_requires_approval(campaign) else "Free")
     return " · ".join(parts)
 
@@ -389,10 +423,15 @@ def registration_panel_context(
 
     from courses.services.registration_counts import public_course_registration_count
 
-    panel = _panel_state(request, campaign)
-    if form_heading and panel.state in {"new_visitor", "member", "anonymous_form"}:
-        if not campaign_requires_approval(campaign):
-            panel.heading = form_heading
+    panel = _panel_state_unpreset(request, campaign)
+    form_state = panel.state in {"new_visitor", "member", "anonymous_form"}
+    approval = campaign_requires_approval(campaign)
+    intent = _preset_intent(request, panel.form, form_heading) if not approval else ""
+    # The page's own "Start self-paced" section follows the form's intent, so
+    # its heading, sentence and button always say the same thing.
+    intent_driven = bool(intent) and form_state and form_heading == INTENT_LABELS["self_paced"]
+    if form_heading and form_state and not approval:
+        panel.heading = INTENT_LABELS[intent] if intent_driven else form_heading
     form = panel.form
     user = request.user
     public_count = public_course_registration_count(campaign)
@@ -412,7 +451,19 @@ def registration_panel_context(
         "campaign": campaign,
         "registration_state": panel.state,
         "registration_heading": panel.heading,
-        "registration_state_sentence": _state_sentence(campaign, signup_count),
+        "registration_state_sentence": _state_sentence(
+            campaign, signup_count, intent if form_state else ""
+        ),
+        # Set when the heading and sentence follow the form's intent: the
+        # copy courses/registration.js swaps in for ``#register-<intent>``.
+        "registration_intent_copy": (
+            [
+                {"intent": key, "label": INTENT_LABELS[key], "sentence": INTENT_SENTENCES[key]}
+                for key in INTENT_LABELS
+            ]
+            if intent_driven
+            else []
+        ),
         # A done registration reads as an application whichever record gates
         # it; the form states keep the campaign's own setting.
         "registration_requires_approval": campaign_requires_approval(campaign)
