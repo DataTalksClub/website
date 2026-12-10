@@ -44,6 +44,9 @@ class Membership(models.Model):
 class Application(models.Model):
     public_id = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
 
+    VOUCH_APPROVAL = "vouch"
+    VOUCH_RENEWAL = "vouch_renewal"
+
     class State(models.TextChoices):
         PENDING = "pending", "Awaiting approval"
         APPROVED = "approved", "Approved"
@@ -83,6 +86,20 @@ class Application(models.Model):
 
     def __str__(self):
         return f"slack-application:{self.pk}"
+
+    @property
+    def awaiting_manual_renewal(self):
+        return self.state == self.State.PENDING and self.approval_source == self.VOUCH_APPROVAL
+
+    @property
+    def can_request_manual_renewal(self):
+        return (
+            self.state == self.State.APPROVED
+            and self.approval_source == self.VOUCH_APPROVAL
+            and self.joined_at is None
+            and self.invite_expires_at is not None
+            and self.invite_status() == "expired"
+        )
 
     @property
     def invite_expires_at(self):

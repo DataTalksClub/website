@@ -3,7 +3,7 @@
 An adapter over ``slack_access.services.apply`` kept in onboarding, so the
 Slack application owns its policy (verification, bans, the staff review
 queue) and onboarding only supplies the person's stored questionnaire
-answers.  Completing never approves: the request waits for the usual review.
+answers. Completing creates the request so the applicant can choose an approval route.
 """
 
 from __future__ import annotations
@@ -26,8 +26,8 @@ MAX_INVITE_LENGTH = 512
 
 MESSAGES = {
     "pending": (
-        "Your request to join DataTalks.Club Slack is in. We review every request and "
-        "email you once it is approved."
+        "Your request to join DataTalks.Club Slack is in. Open your request to see "
+        "how to ask for a member vouch or submit a LinkedIn post for review."
     ),
     "approved": "Your Slack request is approved. Open the request page to get your invitation.",
     "joined": "You are already a member of DataTalks.Club Slack.",
@@ -70,8 +70,8 @@ class SlackHandler(HandlerBase):
         return PageCopy(
             title="Join DataTalks.Club Slack",
             lede=(
-                "Tell us about yourself to request access. Our team reviews every request, "
-                "and an existing member can vouch for you."
+                "Tell us about yourself to request access. Ask a Slack member to vouch for you "
+                "or submit a post from your verified LinkedIn profile for review."
             ),
             submit="Request access",
         )

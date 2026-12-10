@@ -342,7 +342,6 @@ class InvitationEdgeTests(Fixtures, TestCase):
         applicant = self.person("applicant")
         application = services.apply(applicant, **self.answers)
         services.vouch(self.voucher_user, application.vouch_key)
-        services.review(self.staff, application.pk, approve=True)
         self.assertFalse(InvitationEdge.objects.exists())
         services.observe_join("UINVITE1", applicant.email, joined_at=timezone.now())
         edge = InvitationEdge.objects.get()
@@ -393,10 +392,10 @@ class InvitationEdgeTests(Fixtures, TestCase):
         with self.assertRaises(PermissionDenied):
             services.apply(self.person("other"), sponsor=self.voucher, **self.answers)
         RosterMember.objects.update(slack_state=ACTIVE)
-        services.vouch(self.voucher_user, application.vouch_key)
+        legacy = services.apply(self.person("legacy"), sponsor=self.voucher, **self.answers)
         RosterMember.objects.update(slack_state=DEACTIVATED)
         with self.assertRaisesMessage(PermissionDenied, "Sponsor access has been revoked"):
-            services.review(self.staff, application.pk, approve=True)
+            services.review(self.staff, legacy.pk, approve=True)
         RosterMember.objects.update(slack_state=ACTIVE)
         self.voucher.banned_at = timezone.now()
         self.voucher.save(update_fields=["banned_at"])

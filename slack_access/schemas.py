@@ -1,6 +1,7 @@
 """Allowlisted OpenAPI schemas; never describe or serialize provider secrets."""
 
 from .join_schemas import member_join_parameters, member_join_schemas
+from .models import Application
 
 #: The reviewer checklist's author item, worded the same in Studio and the API.
 #: The profile URL is optional, so the check is never "the author is the author".
@@ -38,7 +39,17 @@ def slack_schemas():
             "enum": ["pending", "approved", "joined", "rejected", "banned"],
         },
         # "course" remains only on historical rows approved before #670.
-        "approval_source": {"type": "string", "enum": ["", "course", "staff", "linkedin"]},
+        "approval_source": {
+            "type": "string",
+            "enum": [
+                "",
+                "course",
+                "staff",
+                "linkedin",
+                Application.VOUCH_APPROVAL,
+                Application.VOUCH_RENEWAL,
+            ],
+        },
     }
     slack_id = {"type": "string", "pattern": "^[UW][A-Z0-9]{5,31}$"}
     token = {"type": "string", "pattern": "^[0-9a-f]{64}$"}

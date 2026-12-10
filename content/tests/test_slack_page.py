@@ -144,6 +144,7 @@ class SlackPageTests(TestCase):
             "people who don't know a current member",
             "A Slack member vouches for you",
             "both accounts can be suspended",
+            "request manual addition from your application",
             "You prove you own a verified LinkedIn profile",
         ):
             with self.subTest(text=text):
@@ -164,7 +165,7 @@ class SlackPageTests(TestCase):
         self.assertNotIn("Questions before you join", self.body)
         self.assertIn(
             '<a class="band-link" href="/community/slack/">'
-            "get a new invitation on your request page →</a>",
+            "check the options on your request page →</a>",
             self.body,
         )
 

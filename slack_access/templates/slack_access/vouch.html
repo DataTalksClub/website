@@ -3,10 +3,10 @@
 {% block content %}
 <p>Request for site account #{{ applicant_id }}, created {{ requested_at|date:"j F Y" }}. Confirm this account reference with the person who shared this request.</p>
 <p id="slack-responsibility-warning" role="note"><strong>{{ warning }}</strong></p>
-<p>Vouching records you as the accountable sponsor. The community team reviews the application on this site.</p>
+<p>Vouching records you as the accountable sponsor. {% if is_appeal %}The community team reviews the appeal.{% else %}An eligible applicant receives a single-use invitation by email, valid for 24 hours.{% endif %}</p>
 {% if confirmed %}
-  <p role="status">Your vouch is recorded. The application is awaiting approval.</p>
-{% elif not pending %}
+  <p role="status">Your vouch is recorded.{% if automatic_approval %} The applicant's invitation was issued.{% elif is_appeal %} The appeal is awaiting review.{% else %} The application is awaiting review.{% endif %}</p>
+{% elif not pending and not is_appeal %}
   <p>This request is no longer awaiting a vouch.</p>
 {% elif user.is_authenticated %}
   <form method="post" class="cmp-form" novalidate>

@@ -5,7 +5,11 @@
   final line. A join-flow appeal (``route_subject="appeal"``) uses the same two
   routes and wording, naming the appeal instead of the request.
 {% endcomment %}
-<p>To keep spam and scams out of Slack, every {% firstof route_subject "request" %} needs one of these before the community team approves it.</p>
+{% if route_subject == 'appeal' %}
+  <p>The community team reviews every appeal. To keep spam and scams out of Slack, every appeal needs one of these forms of evidence.</p>
+{% else %}
+  <p>When a member vouches for you, we'll email you a single-use invitation valid for 24 hours. If you use LinkedIn, the community team reviews your post first.</p>
+{% endif %}
 <h2>Option 1: ask a member to vouch for you</h2>
 <p>Share this link with a DataTalks.Club Slack member who knows you. Your answers stay private.</p>
 <p><a href="{{ vouch_url }}">{{ vouch_url }}</a></p>

@@ -84,10 +84,19 @@ def test_newsletter_row_fits_its_available_column(
     panel = page.locator(selector)
     field = panel.get_by_label("Email")
     expect(field).to_be_visible()
-    field_box = field.bounding_box()
-    button_box = panel.get_by_role("button", name="Subscribe").bounding_box()
-    assert field_box is not None and button_box is not None
-    assert (button_box["y"] >= field_box["y"] + field_box["height"]) is stacked
+    expect(panel.get_by_role("button", name="Subscribe")).to_be_visible()
+    # Measure both controls in the same layout. A font swap can move the
+    # whole form between separate browser calls.
+    positions = field.evaluate(
+        """field => {
+            const button = field.form.querySelector('button[type="submit"]');
+            return {
+                fieldBottom: field.getBoundingClientRect().bottom,
+                buttonTop: button.getBoundingClientRect().top,
+            };
+        }"""
+    )
+    assert (positions["buttonTop"] >= positions["fieldBottom"]) is stacked, positions
 
 
 def test_three_up_card_grid_shows_two_a_row_on_a_tablet(page: Page, live_server) -> None:

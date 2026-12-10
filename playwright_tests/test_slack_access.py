@@ -7,21 +7,17 @@ from allauth.account.models import EmailAddress
 from community_base.mail.models import EmailDelivery
 from django.conf import settings as django_settings
 from django.contrib.auth import get_user_model
-from django.contrib.auth.models import Permission
 from django.test import Client
 from django.urls import reverse
 from playwright.sync_api import expect
 
-from slack_access import services
 from slack_access.models import Application, Membership
 
 pytestmark = [pytest.mark.core, pytest.mark.django_db(transaction=True)]
 
 
-def _person(name, *, staff=False):
-    user = get_user_model().objects.create_user(
-        username=name, email=f"dev+{name}@dtcdev.click", is_staff=staff
-    )
+def _person(name):
+    user = get_user_model().objects.create_user(username=name, email=f"dev+{name}@dtcdev.click")
     EmailAddress.objects.create(user=user, email=user.email, verified=True, primary=True)
     return user
 
@@ -48,12 +44,6 @@ def test_slack_forms_submit_with_browser_csrf_and_private_redirect(
     settings.SLACK_INVITE_URL = "https://join.slack.com/t/synthetic/shared_invite/test"
     applicant = _person(f"slack-browser-applicant-{width}")
     sponsor = _person(f"slack-browser-sponsor-{width}")
-    staff = _person(f"slack-browser-reviewer-{width}", staff=True)
-    staff.user_permissions.add(
-        Permission.objects.get(
-            content_type__app_label="slack_access", codename="review_applications"
-        )
-    )
     membership = Membership.objects.create(user=sponsor, slack_user_id=f"USYNTH{width}")
     page.set_viewport_size({"width": width, "height": 900})
     _sign_in(page, live_server, applicant)
@@ -78,7 +68,7 @@ def test_slack_forms_submit_with_browser_csrf_and_private_redirect(
     application.refresh_from_db()
     assert application.sponsor_id == membership.pk
 
-    services.review(staff, application.pk, approve=True)
+    assert application.state == Application.State.APPROVED
     _sign_in(page, live_server, applicant)
     page.goto(live_server.url + reverse("slack-access:application"))
     # The request page offers the same invite the approval email carries.

@@ -99,9 +99,10 @@ class FlowTests(TestCase):
         with self.assertRaises(PermissionDenied):
             services.review(self.staff, application.pk, approve=True)
         services.vouch(self.sponsor, application.vouch_key)
-        self.assertEqual(
-            services.review(self.staff, application.pk, approve=True).state, "approved"
-        )
+        application.refresh_from_db()
+        self.assertEqual(application.state, Application.State.APPROVED)
+        with self.assertRaises(PermissionDenied):
+            services.review(self.staff, application.pk, approve=True)
         self.assertTrue(Decision.objects.filter(application=application, action="vouch").exists())
 
     def test_vouch_requires_acknowledgement_and_blocks_self_and_reparenting(self):

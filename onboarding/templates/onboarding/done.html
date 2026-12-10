@@ -13,7 +13,7 @@
 <p data-onboarding-result="{{ intent.action }}">{{ intent.result_message }}</p>
 {% if handler.kind != "newsletter" %}<p>We also sent you an email with this confirmation.</p>{% endif %}
 {% if handler.kind != "slack" %}
-  <p>Want to talk to the community? Joining Slack is a separate request that our team reviews.</p>
+  <p>Want to talk to the community? You can request Slack access separately.</p>
 {% endif %}
 {% endblock %}
 {% block actions %}

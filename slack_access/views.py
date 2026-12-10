@@ -70,6 +70,9 @@ def application(request):
     if action == "reissue":
         services.reissue(request.user)
         return redirect("slack-access:application")
+    if action == "manual_renewal":
+        services.request_manual_renewal(request.user)
+        return redirect("slack-access:application")
     if action == "linkedin_code":
         services.linkedin_code(request.user)
         return redirect("slack-access:application")
@@ -230,7 +233,7 @@ def vouch(request, key):
         if not request.user.is_authenticated:
             raise PermissionDenied("Sign in to vouch.")
         if form.is_valid():
-            services.vouch(request.user, key)
+            current = services.vouch(request.user, key)
             confirmed = True
     return render(
         request,
@@ -239,7 +242,10 @@ def vouch(request, key):
             "form": form,
             "warning": VOUCH_WARNING,
             "confirmed": confirmed,
-            "pending": current.state == Application.State.PENDING or services.appealing(current),
+            "is_appeal": current.state == Application.State.BANNED and services.appealing(current),
+            "pending": current.state == Application.State.PENDING and not current.sponsor_id,
+            "automatic_approval": current.state == Application.State.APPROVED
+            and current.approval_source == Application.VOUCH_APPROVAL,
             "applicant_id": current.user_id,
             "requested_at": current.created_at,
         },

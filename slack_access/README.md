@@ -19,11 +19,12 @@ A reviewer needs an active staff session, `core.access_studio`, and explicit
 `slack_access.review_applications`. Website bans additionally require explicit
 `slack_access.ban_members`. Superuser status alone grants neither permission.
 
-Approval is staff-only for everyone (#670). Nothing else approves: course
+An active matched Slack member's first explicit vouch approves an eligible,
+email-verified pending applicant and emails their first invite (#670). Staff
+review existing sponsored requests, LinkedIn evidence, expired automatic
+invitations after a manual addition request, and join-flow appeals. Course
 enrollment or registration, events, downloads, newsletter signup and partner
-codes leave a request pending. Staff approval requires a member invitation or
-vouch, or reviewer-verified LinkedIn ownership evidence (`review()` refuses an
-application with neither).
+codes leave a Slack request pending.
 
 ## LinkedIn ownership route (#670)
 
@@ -49,10 +50,12 @@ On approval the site mints one **DTC invite** (account-bound, single-use, valid
 The same invite is on the request page, where the signed-in applicant can use
 it without the token. Only its digest is stored. GET/HEAD never consume it: the
 emailed link lands on a confirm page and POST redeems, after rechecking
-approval, bans, identity (bound, verified, active account) and expiry. If it
-expires unused while the approval stands, the request page reissues it, which
-invalidates the earlier token and sends no email. Consumption cannot be reset
-through the applicant UI. Joining invalidates any outstanding invite.
+approval, bans, identity (bound, verified, active account) and expiry. After an
+automatic vouch invitation expires unused, the applicant can request manual
+addition once from the request page. Studio reviews the same application with
+its original vouch. An approval issues and emails the next invite. Other
+approvals can reissue an expired unused invite from the request page without
+another email. Joining invalidates any outstanding invite.
 
 The **upstream Slack destination** is a different thing with its own lifecycle
 in Slack. Operators with an active staff Studio session and explicit

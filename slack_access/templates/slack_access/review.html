@@ -9,6 +9,9 @@
   <section class="list-row" style="--row-cols: minmax(0, 1fr)">
     <div>
     <h2>Applicant #{{ application.user_id }}</h2>
+    {% if application.state == 'pending' and application.approval_source == 'vouch' %}
+      <p><strong>Manual addition requested.</strong> The automatic invitation expired unused. Review the original vouch before issuing a new invitation.</p>
+    {% endif %}
     <dl><dt>Who</dt><dd>{{ application.who }}</dd><dt>Where they work</dt><dd>{{ application.work }}</dd><dt>What they do</dt><dd>{{ application.what }}</dd><dt>Accountable member</dt><dd>{{ application.sponsor_id|default:'No vouch yet' }}</dd><dt>LinkedIn evidence</dt><dd>{% if not application.linkedin or application.linkedin.status == 'awaiting' %}None submitted{% elif application.linkedin.status == 'submitted' %}Submitted, awaiting your check{% elif application.linkedin.status == 'verified' %}Verified{% else %}Marked mismatched ({{ application.linkedin.issue }}); waiting for the applicant to resubmit{% endif %}</dd></dl>
     {% if application.linkedin and application.linkedin.status == 'submitted' %}
       {% include "slack_access/_linkedin_review.html" with evidence=application.linkedin %}
