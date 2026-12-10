@@ -26,6 +26,7 @@ FIELD_MAP: dict[str, str] = {
     "topic": "catalog_topic",
     "level": "catalog_level",
     "duration_weeks": "catalog_duration_weeks",
+    "duration_from_cohort_dates": "catalog_duration_from_cohort_dates",
     "hours_per_week": "catalog_hours_per_week",
     "tools": "catalog_tools",
     "project": "catalog_project",
@@ -35,6 +36,7 @@ WRITABLE_FIELDS: tuple[str, ...] = tuple(FIELD_MAP)
 
 _TEXT_FIELDS = frozenset({"outcome", "description", "topic", "level", "hours_per_week", "project"})
 _LIST_FIELDS = frozenset({"tools", "fits"})
+BOOL_FIELDS = frozenset({"duration_from_cohort_dates"})
 
 
 class CourseCatalogError(Exception):
@@ -83,6 +85,8 @@ def _clean_value(field: str, value: Any) -> Any:
         if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
             raise CourseCatalogError(400, "invalid_field", f"{field} must be a list of strings.")
         return [item.strip() for item in value]
+    if field in BOOL_FIELDS:
+        return _clean_bool(field, value)
     # duration_weeks
     if value is None:
         return None
@@ -90,6 +94,12 @@ def _clean_value(field: str, value: Any) -> Any:
         raise CourseCatalogError(
             400, "invalid_field", "duration_weeks must be a positive integer or null."
         )
+    return value
+
+
+def _clean_bool(field: str, value: Any) -> bool:
+    if not isinstance(value, bool):
+        raise CourseCatalogError(400, "invalid_field", f"{field} must be true or false.")
     return value
 
 

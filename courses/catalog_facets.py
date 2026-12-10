@@ -18,6 +18,7 @@ and the filters never hide it while no filter is active.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import date
 
 from django.core.exceptions import ValidationError
 from django.db import models
@@ -135,6 +136,19 @@ def course_duration_weeks(module_count: int, projects_to_pass: int) -> int | Non
     if module_count < 1:
         return None
     return module_count + 1 + 3 * max(projects_to_pass, 0)
+
+
+def span_weeks(start: date | None, end: date | None) -> int | None:
+    """How many whole weeks a cohort runs from ``start`` to ``end``.
+
+    ``None`` unless both dates are on record and the end is after the start.
+    The running hero's "Week N of M" takes ``M`` from here too, so a family
+    that states its cohort's span never disagrees with it.
+    """
+
+    if start is None or end is None or end <= start:
+        return None
+    return max(1, round((end - start).days / 7))
 
 
 def duration_label(weeks: int | None) -> str:

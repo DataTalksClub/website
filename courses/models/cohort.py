@@ -15,6 +15,7 @@ from courses.catalog_facets import (
     CatalogLevel,
     CatalogTopic,
     course_duration_weeks,
+    span_weeks,
     validate_catalog_fits,
     validate_catalog_tools,
 )
@@ -152,6 +153,16 @@ class Course(SourceProvenanceModel):
         blank=True,
         help_text="Typical length of one cohort in weeks, for the catalogue card and filter.",
     )
+    catalog_duration_from_cohort_dates = models.BooleanField(
+        default=False,
+        db_default=False,
+        help_text=(
+            "The family's stated length is its cohort's own span, start date to end "
+            "date, instead of the length computed from its curriculum (modules and "
+            "projects to pass). Off for every family until a cohort is confirmed to "
+            "run that long."
+        ),
+    )
     catalog_hours_per_week = models.CharField(
         max_length=20,
         blank=True,
@@ -261,6 +272,9 @@ class Course(SourceProvenanceModel):
         cohort's homeworks, each a module; the projects to pass are that
         cohort's ``min_projects_to_pass``.  The reference cohort is the newest
         visible edition that has not finished, else the newest one.
+
+        A family recorded with ``catalog_duration_from_cohort_dates`` states
+        the reference cohort's span instead (``prime_duration_weeks``).
         """
 
         Course.prime_duration_weeks([(self, Cohort.objects.filter(course=self))])
@@ -271,7 +285,9 @@ class Course(SourceProvenanceModel):
         """Set ``duration_weeks`` on each family from its cohorts, in two reads in all.
 
         The catalogue passes every family with the cohorts it already holds, so
-        its cost does not grow with the number of families.
+        its cost does not grow with the number of families.  A family recorded
+        with ``catalog_duration_from_cohort_dates`` takes the reference
+        cohort's span and reads no curriculum for its length.
         """
 
         from courses.models.homework import Homework
@@ -334,9 +350,19 @@ class Course(SourceProvenanceModel):
             module_counts,
         )
         for family, cohort in pairs:
-            modules = shared.get(family.pk) or (homework.get(cohort.pk, 0) if cohort else 0)
-            projects_to_pass = cohort.min_projects_to_pass if cohort is not None else 1
-            family.__dict__["duration_weeks"] = course_duration_weeks(modules, projects_to_pass)
+            length = None
+            if family.catalog_duration_from_cohort_dates and cohort is not None:
+                # Owner, 2026-12-10: a cohort confirmed to run from its start
+                # date to its end date is the family's length (DE Zoomcamp 2027
+                # runs 12 weeks, 18 Jan to 12 Apr, through the final review;
+                # its curriculum alone says 10).  Nothing dated to measure
+                # falls through to the curriculum, as for every other family.
+                length = span_weeks(cohort.start_date, cohort.end_date)
+            if length is None:
+                modules = shared.get(family.pk) or (homework.get(cohort.pk, 0) if cohort else 0)
+                projects_to_pass = cohort.min_projects_to_pass if cohort is not None else 1
+                length = course_duration_weeks(modules, projects_to_pass)
+            family.__dict__["duration_weeks"] = length
 
     class Meta:
         db_table = "courses_course_family"

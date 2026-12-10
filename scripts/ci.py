@@ -504,6 +504,10 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/tests/test_course_catalog_feedback.py",
     # Owner, 2026-12-09: course length = (modules + 1) + 3 x projects to pass.
     "courses/tests/test_course_duration_formula.py",
+    # Owner, 2026-12-10: a confirmed cohort span as the length, and the family
+    # page's Course schema (intake 763286ac).
+    "courses/course_structured_data.py",
+    "courses/tests/test_course_structured_data.py",
     # Learner-profile gate, per-course registration questions, signup email
     # consent and the CMP learner-profile reconciler.
     "accounts/services/cmp_learner_profile_import.py",

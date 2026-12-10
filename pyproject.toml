@@ -623,6 +623,10 @@ module = [
     "api.tests.test_course_package_mail",
     # Cohort page costs (intake 2a615bbd).
     "courses.tests.test_cohort_page_costs",
+    # A confirmed cohort span as the course length; the family page's Course
+    # schema (intake 763286ac).
+    "courses.course_structured_data",
+    "courses.tests.test_course_structured_data",
 ]
 ignore_errors = false
 

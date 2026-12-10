@@ -129,7 +129,8 @@ class CatalogCard:
         """The card's facts line -- level, length, state -- only what the records hold.
 
         Level is the family's curated catalogue field; the length is the
-        family's ``Course.duration_weeks`` (modules and projects to pass), the
+        family's ``Course.duration_weeks`` (modules and projects to pass, or
+        its cohort's confirmed span where it is recorded to state one), the
         number its page says too; the last fact is the family's state today
         (``courses.course_state``), the same decision the family page's hero
         reads.  The length stays in weeks ("16 weeks"), the unit the card was

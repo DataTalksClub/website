@@ -32,6 +32,7 @@ _EMPTY_ENTRY = {
     "topic": "",
     "level": "",
     "duration_weeks": None,
+    "duration_from_cohort_dates": False,
     "hours_per_week": "",
     "tools": [],
     "project": "",

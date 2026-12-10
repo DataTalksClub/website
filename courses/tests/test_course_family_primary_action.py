@@ -249,13 +249,15 @@ class FamilyHeroStateLineTests(TestCase):
 
 class CourseStateLineUnitTests(SimpleTestCase):
     def test_the_family_length_not_the_cohort_span_is_the_length(self):
-        # DE 2027 runs Jan 18 - Apr 12 (12 weeks); the family's length is said.
-        cohort = SimpleNamespace(start_date=date(2027, 1, 18), end_date=date(2027, 4, 12))
+        # ML Zoomcamp 2026 runs 14 Sep - 25 Jan (19 weeks); its family's 16 is said.
+        # A cohort whose span is its family's length arrives as that length
+        # (``Course.duration_weeks``), never computed here.
+        cohort = SimpleNamespace(start_date=date(2026, 9, 14), end_date=date(2027, 1, 25))
 
         self.assertEqual(
-            course_state_line(next_cohort=cohort, duration_weeks=10),
+            course_state_line(next_cohort=cohort, duration_weeks=16),
             # The schedule's own date format, so the hero and the program agree.
-            "Starts Mon 18 Jan 2027 · 10 weeks · free",
+            "Starts Mon 14 Sep 2026 · 16 weeks · free",
         )
 
     def test_only_backed_parts_are_said(self):

@@ -13,6 +13,8 @@ from django.http import Http404
 from django.template.loader import render_to_string
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.html import strip_tags
+from django.utils.text import Truncator
 
 from content.docs_reader import docs_page
 from content.faq_data import faq_course_for_family_slug, rendered_faq_preview_questions
@@ -1566,6 +1568,40 @@ def _family_viewer_context(
     return {"is_authenticated": is_authenticated, "family_action": family_action, **wall}
 
 
+def _family_page_schema(
+    family: Course, course_state: FamilyCourseState, *, heading: str, state_driven: bool
+) -> dict[str, Any]:
+    """What the family page publishes about itself: its description, trail and schema.
+
+    The description is the one the ``<meta name="description">`` and the
+    ``Course`` node both say.  The trail is drawn by the template and published
+    as the ``BreadcrumbList``.  The ``Course`` node carries the live cohort the
+    state-driven hero advertises, as a ``CourseInstance`` with its canonical
+    dates (``courses/course_structured_data.py``); a family with no published
+    dated cohort to advertise publishes none and keeps its page as it was.
+    """
+
+    from content.public_views import _json_ld
+    from courses.course_structured_data import course_entity, family_page_trail
+
+    canonical_path = reverse("course_family", kwargs={"course_slug": family.slug})
+    values = {
+        "family_description": Truncator(strip_tags(family_lede(family))).chars(180) or family.title,
+        "breadcrumb_trail": family_page_trail(reverse("course_list"), heading, canonical_path),
+    }
+    if state_driven and course_state.has_dates and course_state.published:
+        values["structured_data"] = _json_ld(
+            course_entity(
+                family,
+                course_state.cohort,
+                url=f"{get_str_setting('site.origin.canonical')}{canonical_path}",
+                description=values["family_description"],
+            ),
+            values["breadcrumb_trail"],
+        )
+    return values
+
+
 def _family_public_context(family: Course, today, page_path: str) -> dict:
     """The viewer-independent family landing context, rendered chapters included.
 
@@ -2036,6 +2072,9 @@ def _family_public_context(family: Course, today, page_path: str) -> dict:
         "family_project_cards": project_cards,
         "built_cohort": project_cards[0].cohort if project_cards else None,
     }
+    context.update(
+        _family_page_schema(family, course_state, heading=heading, state_driven=state_driven)
+    )
     # The public chapters, rendered once with no request: the FAQ's structured
     # data reads its page URL from ``faq_page_url`` instead.
     context["family_public_body"] = render_to_string(
