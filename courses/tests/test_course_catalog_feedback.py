@@ -62,6 +62,7 @@ class ImportCourseCatalogFacetsTests(TestCase):
                     "topic": "data-engineering",
                     "level": "beginner",
                     "duration_weeks": 10,
+                    "duration_from_cohort_dates": True,
                     "tools": ["Docker", "dbt"],
                     "project": "A pipeline",
                     "fits": ["new-to-data"],
@@ -79,8 +80,30 @@ class ImportCourseCatalogFacetsTests(TestCase):
         family = Course.objects.get(slug="de-zoomcamp")
         self.assertEqual(family.catalog_tools, ["Docker", "dbt"])
         self.assertEqual(family.catalog_duration_weeks, 10)
+        self.assertIs(family.catalog_duration_from_cohort_dates, True)
 
         self.assertEqual(import_course_catalog_facets.run(path=path)["updated"], 0)
+
+    def test_a_file_that_omits_the_key_leaves_the_families_length_where_it_was(self):
+        family = Course.objects.create(
+            slug="de-zoomcamp", title="DE", catalog_duration_from_cohort_dates=True
+        )
+        path = self.write({"de-zoomcamp": {"level": "beginner"}})
+
+        import_course_catalog_facets.run(path=path)
+
+        self.assertIs(Course.objects.get(pk=family.pk).catalog_duration_from_cohort_dates, True)
+
+    def test_refuses_a_length_flag_that_is_not_true_or_false(self):
+        Course.objects.create(slug="de-zoomcamp", title="DE")
+        path = self.write({"de-zoomcamp": {"duration_from_cohort_dates": "yes"}})
+        with self.assertRaisesRegex(
+            import_course_catalog_facets.CatalogFacetImportFailure, "true or false"
+        ):
+            import_course_catalog_facets.run(path=path)
+        self.assertIs(
+            Course.objects.get(slug="de-zoomcamp").catalog_duration_from_cohort_dates, False
+        )
 
     def test_refuses_invalid_values_without_writing(self):
         Course.objects.create(slug="de-zoomcamp", title="DE")

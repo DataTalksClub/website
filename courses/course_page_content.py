@@ -566,8 +566,9 @@ def course_state_line(
     cohort starts (or, while one runs, when it ends), how long a cohort is,
     the weekly time and the price.  Each part is said only when a record backs
     it: the length is the family's ``Course.duration_weeks`` (its modules and
-    the projects to pass), never the cohort's calendar span; the hours the
-    catalogue facet -- never the free-text ``weekly_commitment`` prose.
+    the projects to pass, or its cohort's confirmed span where it is recorded
+    to state one); the hours the catalogue facet -- never the free-text
+    ``weekly_commitment`` prose.
     """
 
     parts: list[str] = []

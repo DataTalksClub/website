@@ -325,6 +325,7 @@ class CourseFamilyAdmin(ModelAdmin):
         "catalog_topic",
         "catalog_level",
         "catalog_duration_weeks",
+        "catalog_duration_from_cohort_dates",
         "catalog_hours_per_week",
         "catalog_tools",
         "catalog_project",

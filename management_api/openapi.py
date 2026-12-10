@@ -1336,6 +1336,14 @@ def generate_document() -> dict[str, Any]:
                         "topic": {"type": "string"},
                         "level": {"type": "string"},
                         "duration_weeks": {"type": ["integer", "null"]},
+                        "duration_from_cohort_dates": {
+                            "type": "boolean",
+                            "description": (
+                                "The family states its cohort's own span (start date to end "
+                                "date) as its length, instead of the length computed from "
+                                "its curriculum."
+                            ),
+                        },
                         "hours_per_week": {"type": "string"},
                         "tools": {"type": "array", "items": {"type": "string"}},
                         "project": {"type": "string"},
@@ -1363,6 +1371,7 @@ def generate_document() -> dict[str, Any]:
                         "topic": {"type": "string"},
                         "level": {"type": "string"},
                         "duration_weeks": {"type": ["integer", "null"], "minimum": 1},
+                        "duration_from_cohort_dates": {"type": "boolean"},
                         "hours_per_week": {"type": "string"},
                         "tools": {"type": "array", "items": {"type": "string"}},
                         "project": {"type": "string"},

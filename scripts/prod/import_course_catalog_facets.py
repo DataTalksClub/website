@@ -12,7 +12,9 @@ repository -- see ``_docs/architecture/database-only-content.md``).
 The file is a JSON object keyed by course family slug::
 
     {"de-zoomcamp": {"topic": "data-engineering", "level": "beginner",
-                     "duration_weeks": 10, "hours_per_week": "",
+                     "duration_weeks": 12,
+                     "duration_from_cohort_dates": true,
+                     "hours_per_week": "",
                      "tools": ["Docker", "dbt"], "project": "...",
                      "fits": ["new-to-data"]}}
 
@@ -49,11 +51,13 @@ FIELD_MAP = {
     "topic": "catalog_topic",
     "level": "catalog_level",
     "duration_weeks": "catalog_duration_weeks",
+    "duration_from_cohort_dates": "catalog_duration_from_cohort_dates",
     "hours_per_week": "catalog_hours_per_week",
     "tools": "catalog_tools",
     "project": "catalog_project",
     "fits": "catalog_fits",
 }
+BOOL_FIELDS = frozenset({"catalog_duration_from_cohort_dates"})
 
 
 class CatalogFacetImportFailure(RuntimeError):
@@ -96,7 +100,10 @@ def run(*, path: Path | None = None, apply: bool = True) -> dict[str, Any]:
             if key not in entry:
                 continue
             value = entry[key]
-            if value is None and field_name != "catalog_duration_weeks":
+            if field_name in BOOL_FIELDS:
+                if not isinstance(value, bool):
+                    raise CatalogFacetImportFailure(f"{slug}: {key} must be true or false")
+            elif value is None and field_name != "catalog_duration_weeks":
                 value = [] if field_name in {"catalog_tools", "catalog_fits"} else ""
             if getattr(course, field_name) != value:
                 setattr(course, field_name, value)

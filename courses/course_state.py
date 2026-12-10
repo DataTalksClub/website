@@ -35,6 +35,8 @@ from typing import Any
 from django.db.models import Max
 from django.utils import timezone
 
+from courses.catalog_facets import span_weeks
+
 LIVE_RUNNING = "live_running"
 UPCOMING_ANNOUNCED = "upcoming_announced"
 BETWEEN = "between"
@@ -427,10 +429,9 @@ def _week_of(cohort, today: date, last_deadline: date | None) -> tuple[int | Non
     """ "Week N of M" of a running cohort, from its start to its end (or last deadline)."""
 
     start = cohort.start_date
-    end = cohort.end_date or last_deadline
-    if start is None or end is None or end <= start:
+    total = span_weeks(start, cohort.end_date or last_deadline)
+    if total is None:
         return None, None
-    total = max(1, round((end - start).days / 7))
     week = min(total, (today - start).days // 7 + 1)
     return max(1, week), total
 
@@ -520,7 +521,8 @@ def cohort_facts_line(
         parts.append(f"{course_date(cohort.start_date)} – {course_date(cohort.end_date)}")
     elif cohort.start_date:
         parts.append(f"Starts {course_date(cohort.start_date)}")
-    # The family's length (``Course.duration_weeks``), not the dates' span.
+    # The family's length (``Course.duration_weeks``): its curriculum, or -- for
+    # a family recorded with ``catalog_duration_from_cohort_dates`` -- this span.
     if duration_weeks:
         parts.append(f"{duration_weeks} week{'' if duration_weeks == 1 else 's'}")
     if course_state.is_running and course_state.week and course_state.total_weeks:
