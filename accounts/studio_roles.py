@@ -84,17 +84,7 @@ _ROLE_PERMISSIONS: Mapping[str, frozenset[str]] = MappingProxyType(
             }
         ),
         "course_operator": frozenset(
-            {
-                STUDIO_ACCESS,
-                "courses.read_course_launch",
-                "courses.manage_course_launch",
-                "courses.view_course",
-                "courses.change_course",
-                "courses.view_project",
-                "courses.change_project",
-                "courses.view_projectsubmission",
-                "courses.change_projectsubmission",
-            }
+            {STUDIO_ACCESS, "courses.read_course_launch", "courses.manage_course_launch"}
         ),
         "event_operator": frozenset(
             {
