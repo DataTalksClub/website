@@ -12,11 +12,9 @@ Thanks for confirming your email. {{ result_message }}
 {% endif %}
 {% if slack_request %}**Your Slack request.** The button below opens your request page on our
 website. There you can see its status and ask a member who knows you to
-vouch for you. You get the invitation by email once our team approves it.
+vouch for you or submit a LinkedIn post for review.
 {% else %}**Talk to the community on Slack.** Ask questions, find study partners and
-meet people who work in data and AI. Joining Slack is a separate request:
-the button opens the request page on our website, and our team reviews every
-request before you get an invitation.
+meet people who work in data and AI. Use the button to request Slack access separately.
 {% endif %}
 [Join DataTalks.Club Slack]({{ slack_url }}){: .button}
 

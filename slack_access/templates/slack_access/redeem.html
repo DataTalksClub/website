@@ -6,7 +6,7 @@
     <h2 id="slack-redeem-error-title">Your invitation could not be used</h2>
     <p>{{ error }}</p>
   </section>
-  <p><a href="{% url 'slack-access:application' %}">Open your Slack request</a> to check its status or get a new invitation while your approval stands.</p>
+  <p><a href="{% url 'slack-access:application' %}">Open your Slack request</a> to check its status and see what to do next.</p>
 {% else %}
   <p>This invitation works once, only for the account it was sent to, and expires 24 hours after it was issued. Continue when you are ready to join Slack.</p>
   <form method="post" class="cmp-form">

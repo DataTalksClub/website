@@ -18,9 +18,7 @@ reminder before the event.
 [Add to calendar]({{ calendar_url }}) · [Event page]({{ event_url }})
 
 **Talk to the community on Slack.** Ask questions, find study partners and
-meet people who work in data and AI. Joining Slack is a separate request:
-the button opens the request page on our website, and our team reviews every
-request before you get an invitation.
+meet people who work in data and AI. Use the button to request Slack access separately.
 
 [Join DataTalks.Club Slack]({{ slack_url }}){: .button}
 

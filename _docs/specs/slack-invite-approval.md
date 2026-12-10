@@ -34,6 +34,12 @@ Vouching requires an explicit acknowledgement and a CSRF-protected authenticated
 POST. Self-vouching, banned sponsors, replay that changes the accountable sponsor,
 and unverified accounts are denied. Anonymous visitors may reach the shareable
 page and sign in, but cannot vouch. A token alone cannot approve or join Slack.
+An active, matched member's first explicit vouch for a pending, eligible
+applicant with verified email approves the application and emails its first
+invitation. Approval records the voucher as the actor. A repeated vouch adds
+no decision or email. Previously sponsored pending applications stay in the
+staff queue. A shareable member invitation can attach a sponsor when an
+application is created and still goes through staff review.
 
 An applicant who does not know a current member can instead prove ownership of
 a verified LinkedIn profile (#670). Each request has one short one-time code
@@ -67,8 +73,8 @@ sees the reason and resubmits. Verified evidence does not approve on its own.
 Approval happens on the website, with a staff-only review queue and explicit
 approve/reject actions. Staff approval requires a member vouch or
 reviewer-verified LinkedIn evidence; a LinkedIn approval records
-`approval_source="linkedin"`, has no voucher and creates no invitation edge. Everyone uses this staff approval path (#670): there is
-no automatic approval. Course enrollment or registration, events, downloads,
+`approval_source="linkedin"`, has no voucher and creates no invitation edge.
+Join-flow appeals also require an explicit staff decision. Course enrollment or registration, events, downloads,
 newsletter signup, partner codes and campaign timing never approve a Slack
 request; an application created alongside them stays pending until staff
 decide. (The earlier course auto-approval, last changed in 4cb89631, is
@@ -90,14 +96,17 @@ website access revocation and cannot be claimed without provider evidence.
 ## Link delivery and join detection
 
 Only an approved, unbanned applicant receives a site-owned DTC invite: an
-account-bound, single-use, opaque redirect link. Staff approval mints it and
+account-bound, single-use, opaque redirect link. A first explicit vouch or staff approval mints it and
 sends it in one transactional email (`email_templates/slack-access.md`, one per
 approval); the same invite is available on the signed-in request page. It
 expires 24 hours after issue in both places. Only its SHA-256 digest is stored;
 the raw token exists only in the approval email, so the email is recorded at
-mint time. If it expires unused while the approval stands, the applicant can
-reissue it from the request page; reissue invalidates the earlier token and
-sends no further email. GET/HEAD previews and mail scanners must not consume it:
+mint time. After an automatic vouch invitation expires unused, the signed-in
+applicant can request manual addition once. Studio shows the same application
+with its original vouch and the renewal request. Review it in the daily Slack
+queue. Approval emails one new invitation. For
+other approvals, the approved applicant can reissue an expired, unused link
+from the request page without another email. GET/HEAD previews and mail scanners must not consume it:
 the emailed link opens a page with a confirm button, and an explicit
 authenticated POST redeems. Before redirecting, the server rechecks the approval
 state, bans, identity (the signed-in account is the bound account, with a

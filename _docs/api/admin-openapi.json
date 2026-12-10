@@ -3884,7 +3884,9 @@
               "",
               "course",
               "staff",
-              "linkedin"
+              "linkedin",
+              "vouch",
+              "vouch_renewal"
             ],
             "type": "string"
           },
@@ -3957,7 +3959,9 @@
               "",
               "course",
               "staff",
-              "linkedin"
+              "linkedin",
+              "vouch",
+              "vouch_renewal"
             ],
             "type": "string"
           },

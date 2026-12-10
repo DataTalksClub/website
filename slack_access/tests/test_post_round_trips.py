@@ -25,6 +25,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from slack_access import services
+from slack_access.invitation_delivery import mint_invite
 from slack_access.models import ActionBucket, Application, Decision, Membership, MonitorState
 from slack_access.rate_limits import (
     LIMIT,
@@ -96,11 +97,16 @@ class SlackPostRoundTripTests(TestCase):
         with CaptureQueriesContext(connection) as ctx:
             response = self.client.post(url, {"acknowledge": "on"})
         self.assertEqual(response.status_code, 200)
-        # Was 24 before the rendered page's own (cached) chrome reads.
+        # A first vouch now records an approval and durable invite delivery.
         flow = _flow(ctx)
-        self.assertLessEqual(len(flow), 13, msg=f"Expected <= 13 queries, got {len(flow)}")
+        self.assertLessEqual(len(flow), 24, msg=f"Expected <= 24 queries, got {len(flow)}")
         application.refresh_from_db()
         self.assertEqual(application.sponsor_id, self.member.pk)
+        self.assertEqual(application.state, Application.State.APPROVED)
+        with CaptureQueriesContext(connection) as replay:
+            response = self.client.post(url, {"acknowledge": "on"})
+        self.assertEqual(response.status_code, 200)
+        self.assertLessEqual(len(_flow(replay)), 13)
 
     def test_non_member_vouch_is_refused_cheaply(self):
         application = services.apply(self.applicant, who="a", work="b", what="c")
@@ -207,7 +213,7 @@ class SlackPostRoundTripTests(TestCase):
 
     def test_redeem_branch_reads_the_application_once_and_builds_no_form(self):
         application = self._approved()
-        services._mint(application)
+        mint_invite(application)
         self.client.force_login(self.applicant)
         url = reverse("slack-access:application")
         with (

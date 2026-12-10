@@ -1,4 +1,4 @@
-"""#670: staff-only approval, the 24-hour DTC invite, and the protected upstream invite."""
+"""#670: staff approval, the 24-hour DTC invite, and the protected upstream invite."""
 
 import json
 import re
@@ -19,6 +19,7 @@ from accounts.studio_test_support import authenticated_studio_client
 from core.models import AuditEvent, IdempotencyRecord
 from courses.models import Cohort, Course, CourseRegistration, Enrollment, RegistrationCampaign
 from slack_access import services
+from slack_access.invitation_delivery import invite_digest
 from slack_access.models import (
     DTC_INVITE_LIFETIME,
     Application,
@@ -108,7 +109,7 @@ class StaffOnlyApprovalTests(Base):
         self.assertFalse(Decision.objects.filter(action__startswith="approve").exists())
         self.assertFalse(self.deliveries().exists())
 
-    def test_staff_approval_is_the_only_path_and_records_its_source(self):
+    def test_staff_approval_records_its_source(self):
         application = self.approve()
         self.assertEqual(application.state, Application.State.APPROVED)
         self.assertEqual(application.approval_source, "staff")
@@ -248,7 +249,7 @@ class DtcInviteTests(Base):
         services.reissue(self.applicant)
         application.refresh_from_db()
         digest = application.redirect_digest
-        self.assertEqual(digest, services._digest(old))
+        self.assertEqual(digest, invite_digest(old))
         Application.objects.filter(pk=application.pk).update(
             redirect_issued_at=timezone.now() - DTC_INVITE_LIFETIME - timedelta(seconds=1)
         )

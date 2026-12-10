@@ -16,9 +16,7 @@ read and work through them, but nothing is submitted or graded.
 {% if rollover %}When a live cohort is announced, we'll move you into it and email you. Your progress stays.{% else %}We won't move you into the next cohort. You can change that on your home page.{% endif %}
 
 **Talk to the community on Slack.** Ask questions, find study partners and
-meet people who work in data and AI. Joining Slack is a separate request:
-the button opens the request page on our website, and our team reviews every
-request before you get an invitation.
+meet people who work in data and AI. Use the button to request Slack access separately.
 
 [Join DataTalks.Club Slack]({{ slack_url }}){: .button}
 

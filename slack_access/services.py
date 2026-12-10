@@ -1,9 +1,7 @@
 """Transactional application policy, independent of HTML and Slack transport."""
 
-import hashlib
 import re
 import secrets
-from datetime import UTC
 from urllib.parse import urlsplit
 
 from allauth.account.models import EmailAddress
@@ -13,7 +11,6 @@ from django.contrib.auth import get_user_model
 from django.core.exceptions import ImproperlyConfigured, PermissionDenied
 from django.db import transaction
 from django.db.models import Exists, OuterRef
-from django.urls import reverse
 from django.utils import timezone
 
 from accounts.identity_resolution import identity_state_eligible
@@ -24,6 +21,7 @@ from management_auth.models import APIPrincipal
 from management_auth.services import principal_has_permission
 
 from . import graph
+from .invitation_delivery import invite_digest, issue_invite, mint_invite
 from .models import (
     Application,
     Decision,
@@ -190,16 +188,7 @@ def active_member(user):
     return member
 
 
-def _approve(application, actor, *, source="staff"):
-    _unbanned(application.user)
-    if application.state != Application.State.PENDING:
-        raise PermissionDenied("This application is no longer pending.")
-    if application.sponsor_id and (
-        application.sponsor.banned_at
-        or not application.sponsor.present
-        or _suspended_in_slack(application.sponsor_id)
-    ):
-        raise PermissionDenied("Sponsor access has been revoked.")
+def _record_approval(application, actor, *, source):
     application.state = Application.State.APPROVED
     application.approval_source = source
     application.approved_by = _actor_user(actor)
@@ -254,28 +243,63 @@ def apply(user, *, who, work, what, sponsor=None):
 def vouch(user, key):
     _lock()
     member = active_member(user)
-    application = Application.objects.select_for_update().get(vouch_key=key)
-    if application.user_id == user.pk or not (
-        application.state == Application.State.PENDING or appealing(application)
+    application = Application.objects.select_for_update().select_related("user").get(vouch_key=key)
+    if application.user_id == user.pk:
+        raise PermissionDenied("This request cannot be vouched for.")
+    if application.state == Application.State.APPROVED and (
+        application.approval_source == Application.VOUCH_APPROVAL
+        and application.sponsor_id == member.pk
     ):
+        return application
+    is_appeal = appealing(application)
+    if application.state != Application.State.PENDING and not is_appeal:
         raise PermissionDenied("This request cannot be vouched for.")
     if application.sponsor_id and application.sponsor_id != member.pk:
         raise PermissionDenied("An accountable sponsor is already recorded.")
     if application.sponsor_id == member.pk:
         return application
     application.sponsor = member
-    application.save(update_fields=["sponsor"])
     Decision.objects.create(application=application, actor=user, action="vouch")
+    if is_appeal:
+        application.save(update_fields=["sponsor"])
+        return application
+    _verified_unbanned(application.user)
+    _require_not_joined(application)
+    _record_approval(application, user, source=Application.VOUCH_APPROVAL)
+    issue_invite(application)
     return application
+
+
+def _require_not_joined(application):
+    if (
+        application.joined_at
+        or Membership.objects.filter(user_id=application.user_id, present=True).exists()
+    ):
+        raise PermissionDenied("This applicant has already joined Slack.")
+
+
+def _review_source(application):
+    if application.sponsor_id:
+        if (
+            application.sponsor.banned_at
+            or not application.sponsor.present
+            or _suspended_in_slack(application.sponsor_id)
+        ):
+            raise PermissionDenied("Sponsor access has been revoked.")
+        if application.awaiting_manual_renewal:
+            _require_not_joined(application)
+            return Application.VOUCH_RENEWAL
+        return "staff"
+    if LinkedInEvidence.objects.filter(
+        application=application, status=LinkedInEvidence.Status.VERIFIED
+    ).exists():
+        return "linkedin"
+    raise PermissionDenied("A member vouch or verified LinkedIn evidence is required.")
 
 
 @transaction.atomic
 def review(user, application_id, *, approve):
-    """Staff decision. Approval mints the DTC invite and emails it once.
-
-    The application leaves ``pending`` exactly once, so a replayed or repeated
-    approval is refused before a second invite or email can be produced.
-    """
+    """A staff decision applies to a pending application or renewal."""
 
     _lock()
     reviewer(user)
@@ -283,23 +307,13 @@ def review(user, application_id, *, approve):
         Application.objects.select_for_update().select_related("user").get(pk=application_id)
     )
     _verified(application.user)
-    if approve:
-        # Two accountable routes (#670): a member vouch, or LinkedIn ownership
-        # evidence a reviewer has verified. A LinkedIn approval has no voucher,
-        # so it never yields an invitation edge (``graph.record_confirmed_vouch``).
-        if application.sponsor_id:
-            source = "staff"
-        elif LinkedInEvidence.objects.filter(
-            application=application, status=LinkedInEvidence.Status.VERIFIED
-        ).exists():
-            source = "linkedin"
-        else:
-            raise PermissionDenied("A member vouch or verified LinkedIn evidence is required.")
-        _approve(application, user, source=source)
-        _email_invite(application, _mint(application))
-        return application
     if application.state != Application.State.PENDING:
         raise PermissionDenied("This application is no longer pending.")
+    if approve:
+        _unbanned(application.user)
+        _record_approval(application, user, source=_review_source(application))
+        issue_invite(application)
+        return application
     application.state = Application.State.REJECTED
     application.redirect_digest = ""
     application.save()
@@ -506,54 +520,34 @@ def review_linkedin(user, application_id, *, outcome, issue="", confirmed=False)
 # whose lifecycle is managed in Slack and whose value lives in ``InviteDestination``.
 
 
-def _digest(token):
-    return hashlib.sha256(token.encode()).hexdigest()
-
-
-def _mint(application):
-    token = secrets.token_urlsafe(32)
-    application.redirect_digest = _digest(token)
-    application.redirect_issued_at = timezone.now()
-    application.save(update_fields=["redirect_digest", "redirect_issued_at"])
-    return token
-
-
-def _email_invite(application, token):
-    """Record the one approval email; the raw token exists only in this message."""
-
-    from course_management.package_mail import (
-        PURPOSE_SLACK_ACCESS,
-        mail_idempotency_key,
-        send_package_mail,
-    )
-
-    site = str(settings.COMMUNITY_BASE["SITE_URL"]).rstrip("/")
-    expires_at = application.invite_expires_at.astimezone(UTC)
-    send_package_mail(
-        purpose=PURPOSE_SLACK_ACCESS,
-        to=application.user.email,
-        context={
-            "invite_url": f"{site}{reverse('slack-access:redeem', args=[token])}",
-            "request_url": f"{site}{reverse('slack-access:application')}",
-            "expires_at": f"{expires_at.day} {expires_at:%B %Y, %H:%M} UTC",
-        },
-        idempotency_key=mail_idempotency_key(
-            PURPOSE_SLACK_ACCESS, "approval", str(application.public_id)
-        ),
-        category="account",
-        user=application.user,
-    )
-
-
-def _approved_application(user):
-    """The caller's own approved application, rechecking identity and bans."""
-
+def _own_application_for_update(user):
     _verified_unbanned(user)
     application = Application.objects.select_for_update().filter(user=user).first()
     if application is None:
         raise PermissionDenied("No Slack application exists.")
+    return application
+
+
+def _approved_application(user):
+    application = _own_application_for_update(user)
     if application.state != Application.State.APPROVED:
         raise PermissionDenied("This invitation is unavailable or already used.")
+    return application
+
+
+@transaction.atomic
+def request_manual_renewal(user):
+    _lock()
+    application = _own_application_for_update(user)
+    if application.awaiting_manual_renewal:
+        return application
+    if not application.can_request_manual_renewal:
+        raise PermissionDenied("Only an expired, unused vouch invitation can enter manual review.")
+    _require_not_joined(application)
+    application.state = Application.State.PENDING
+    application.redirect_digest = ""
+    application.save(update_fields=["state", "redirect_digest"])
+    Decision.objects.create(application=application, actor=user, action="request_vouch_renewal")
     return application
 
 
@@ -569,11 +563,13 @@ def reissue(user):
 
     _lock()
     application = _approved_application(user)
+    if application.approval_source in {Application.VOUCH_APPROVAL, Application.VOUCH_RENEWAL}:
+        raise PermissionDenied("This invitation cannot be reissued from the request page.")
     status = application.invite_status()
     if status == "used":
         raise PermissionDenied("This invitation was already used.")
     if status == "expired":
-        _mint(application)
+        mint_invite(application)
         Decision.objects.create(application=application, actor=user, action="reissue")
     return application
 
@@ -600,7 +596,7 @@ def redeem(user, token):
 
     _lock()
     application = _approved_application(user)
-    return _consume(application, user, digest=_digest(token))
+    return _consume(application, user, digest=invite_digest(token))
 
 
 @transaction.atomic

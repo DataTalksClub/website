@@ -1,7 +1,7 @@
 {% extends "public/text_page.html" %}
 {% block title %}Join DataTalks.Club Slack{% endblock %}
 {% block content %}
-{% if not application %}<p>Tell us about yourself to request access. An existing member can invite or vouch for you, and the community team reviews every request here.</p>{% endif %}
+{% if not application %}<p>Tell us about yourself to request access. Ask a Slack member to vouch for you or submit a post from your verified LinkedIn profile for review.</p>{% endif %}
 <p>Your newsletter subscription is managed separately in account settings.</p>
 {% if error %}
   <section class="a11y-error-summary" role="alert" aria-labelledby="slack-access-error-title" tabindex="-1" data-focus-error-summary>
@@ -12,7 +12,9 @@
 {% if application %}
   <p><strong>Status: {{ application.get_state_display }}</strong></p>
   {% if application.state == 'pending' %}
-    {% if application.sponsor_id %}
+    {% if application.awaiting_manual_renewal %}
+      <p>Your request for manual addition is awaiting review. We'll email you if the community team approves a new invitation.</p>
+    {% elif application.sponsor_id %}
       <p>A member has vouched for you. Your application is awaiting review.</p>
     {% elif evidence.status == 'verified' %}
       <p>A reviewer verified your LinkedIn post. Your application is awaiting approval.</p>
@@ -30,6 +32,16 @@
         <input type="hidden" name="action" value="redeem">
         <div class="cmp-form-actions"><button type="submit" class="cta cta-primary interactive-lift">Join DataTalks.Club Slack</button></div>
       </form>
+    {% elif application.can_request_manual_renewal %}
+      <h2>Your invitation expired</h2>
+      <p>Request manual addition to Slack. The community team will review your application with the member's original vouch.</p>
+      <form method="post" class="cmp-form">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="manual_renewal">
+        <div class="cmp-form-actions"><button type="submit" class="cta cta-primary interactive-lift">Request manual addition</button></div>
+      </form>
+    {% elif application.approval_source == 'vouch_renewal' or application.approval_source == 'vouch' %}
+      <p>Your invitation is no longer available. <a href="mailto:{{ contact_email }}">Contact the community team</a> for help.</p>
     {% else %}
       {% if application.redirect_issued_at %}
         <h2>Your invitation expired</h2>
