@@ -1630,6 +1630,15 @@ def generate_document() -> dict[str, Any]:
                         "unknown": {"type": "array", "items": {"type": "string"}},
                         "file_facets": {"type": "object"},
                         "brief": {"type": "string"},
+                        "evidence_checked": {
+                            "type": "string",
+                            "enum": ["client"],
+                            "description": (
+                                "The CLI checked evidence verbatim against the local brief; "
+                                "send brief_sha256 instead of the brief."
+                            ),
+                        },
+                        "brief_sha256": {"type": "string", "pattern": "^[0-9a-f]{16,64}$"},
                         "dry_run": {"type": "boolean"},
                     },
                 },
