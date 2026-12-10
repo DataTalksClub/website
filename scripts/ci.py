@@ -308,6 +308,7 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/tests/test_site_project_gallery.py",
     "courses/views/project_gallery_groups.py",
     # Homework stepper navigation (answered-step marks).
+    "courses/templatetags/embedded_homework_tags.py",
     "courses/templatetags/homework_steps_nav.py",
     # Learner attempt flow, homework states, project criteria and the
     # cohort.yaml projects import.

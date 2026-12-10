@@ -147,7 +147,9 @@ always open and its summary is not drawn.
                 {% endif %}
               </p>
             {% endif %}
-            {% if current_homework.pk == rail_hw.pk and stepper %}
+            {% if current_homework.pk == rail_hw.pk and rail_homework_steps %}
+              {% include "courses/_rail_substeps.html" with items=rail_homework_steps label="Homework steps" done_suffix=", answered" testid="homework-rail-steps" %}
+            {% elif current_homework.pk == rail_hw.pk and stepper %}
               {% include "courses/_rail_substeps.html" with items=stepper|homework_nav_steps label="Homework steps" done_suffix=", answered" testid="homework-rail-steps" %}
             {% endif %}
           </li>

@@ -205,11 +205,29 @@ def homework_view(
     cohort_identifier: str | int | None = None,
     homework_step: str | None = None,
 ):
-    detail_objects = homework_detail_objects(
-        course_slug,
-        homework_slug,
-        cohort_identifier,
-    )
+    from django.http import Http404
+
+    try:
+        detail_objects = homework_detail_objects(
+            course_slug,
+            homework_slug,
+            cohort_identifier,
+        )
+    except Http404:
+        # ``<family>/<segment>/homework/<tail>`` matches both a cohort's
+        # homework (``<cohort>/homework/<hw_slug>``) and a shared module's
+        # stepped homework subpart (``<module>/homework/<step>``).  A module
+        # slug can never collide with a cohort identifier in the same family.
+        if cohort_identifier is not None and homework_step is None:
+            from courses.views.module_homework import module_homework_view
+
+            return module_homework_view(
+                request,
+                course_slug=course_slug,
+                module_slug=str(cohort_identifier),
+                homework_step=homework_slug,
+            )
+        raise
     course = detail_objects.course
     homework = detail_objects.homework
     questions = detail_objects.questions

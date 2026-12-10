@@ -2,11 +2,11 @@
 {% load breadcrumbs seo static design_system %}
 {% comment %}
   The cohort-free module homework page (courses.views.module_homework), shown in
-  the module rail like a lesson.  It reuses the lesson page's shell and rail and
-  replaces its body with the homework: instructions, the questions
-  (courses/_embedded_questions.html) and, for a learner in an open live cohort,
-  one "Review and submit" form.  Signed out, the page is the same for everyone
-  and carries no answer key, so it is page-cacheable and indexable.
+  the module rail like a lesson and split into subparts/steps (Introduction,
+  each question with inline answer controls, and Review / Review & submit),
+  matching AI Shipping Labs' stepped homework reader.  Signed out, the page is
+  the same for everyone and carries no answer key, so it is page-cacheable and
+  indexable.
 {% endcomment %}
 
 {% block document_title %}{{ homework.title }} — {{ module.title }} — {{ course_family.title }} — DataTalks.Club{% endblock %}
@@ -51,9 +51,9 @@
             {% url 'login' as login_url %}
             {% if embedded_mode == "public" %}
               {% if homework.state == "OP" %}
-                {% include "core/_callout.html" with tone="info" title="Log in to submit this homework." message="Answers are saved only for signed-in learners." button_url=login_url|add:"?next="|add:embedded_homework_url button_label="Log in to submit" button_variant="primary" %}
+                {% include "core/_callout.html" with tone="info" title="Log in to submit this homework." message="Answers are saved only for signed-in learners." button_url=login_url|add:"?next="|add:active_step.url button_label="Log in to submit" button_variant="primary" %}
               {% else %}
-                {% include "core/_callout.html" with tone="info" title="Log in to practice these questions." message="Your answers are saved as you go." button_url=login_url|add:"?next="|add:embedded_homework_url button_label="Log in to practice" button_variant="primary" %}
+                {% include "core/_callout.html" with tone="info" title="Log in to practice these questions." message="Your answers are saved as you go." button_url=login_url|add:"?next="|add:active_step.url button_label="Log in to practice" button_variant="primary" %}
               {% endif %}
             {% elif embedded_mode == "practice" %}
               <div class="callout callout-info" role="status" data-testid="practice-banner">
@@ -80,22 +80,114 @@
               {% endif %}
             {% endif %}
 
-            {% if embedded_editable %}
-              <form method="post" action="{{ embedded_homework_url }}" class="cmp-form eh-form" data-embedded-homework data-draft-token="{{ embedded_draft.token }}" data-revision="{{ embedded_draft.revision }}">
-                {% csrf_token %}
-                <input type="hidden" name="draft_token" value="{{ embedded_draft.token }}">
-                <input type="hidden" name="revision" value="{{ embedded_draft.revision }}">
-                <p class="eh-progress mono-note" aria-live="polite">
-                  <span data-answered-count>{{ embedded_answered }}</span> of {{ embedded_rows|length }} answered · <span data-autosave-status>answers save as you go</span>
-                </p>
+            {% if homework_steps|length > 1 %}
+              <nav class="eh-step-pills" aria-label="Homework steps" data-testid="homework-step-pills">
+                <ol class="eh-step-pill-list">
+                  {% for step in homework_steps %}
+                    <li>
+                      <a
+                        class="eh-step-pill{% if step.current %} is-current{% endif %}{% if step.done %} is-done{% endif %}"
+                        href="{{ step.url }}"
+                        data-step-pill="{{ step.key }}"
+                        {% if step.current %}aria-current="step"{% endif %}
+                        aria-label="Step {{ forloop.counter }}: {{ step.title }}{% if step.done %}, answered{% endif %}"
+                      >{{ forloop.counter }}{% if step.done %}<span class="eh-step-pill-check" aria-hidden="true">✓</span>{% endif %}</a>
+                    </li>
+                  {% endfor %}
+                </ol>
+              </nav>
+            {% endif %}
+
+            <p class="eh-progress mono-note" aria-live="polite" data-testid="homework-step-progress">
+              <span>Step {{ active_step_index }} of {{ homework_steps|length }}</span>
+              {% if embedded_editable %}
+                · <span data-answered-count data-base-answered="{{ embedded_answered }}">{{ embedded_answered }}</span> of {{ embedded_rows|length }} answered · <span data-autosave-status>answers save as you go</span>
+              {% endif %}
+            </p>
+
+            {% if active_step.kind == "intro" %}
+              <article class="prose prose-reading eh-doc" data-testid="homework-intro">
+                {{ embedded.sections.intro_html|safe }}
+                {% if embedded.sections.closest_match_note %}
+                  <p class="eh-closest-note" data-testid="homework-closest-match-note">{{ embedded.sections.closest_match_note }}</p>
+                {% endif %}
+              </article>
+              {% if next_step %}
+                <div class="eh-actions eh-step-actions" data-testid="homework-action-row">
+                  <a class="cta cta-primary cta-compact interactive-lift" href="{{ next_step.url }}">Start questions →</a>
+                </div>
+              {% endif %}
+
+            {% elif active_step.kind == "question" %}
+              {% if embedded_editable %}
+                <form method="post" action="{{ active_step.url }}" class="cmp-form eh-form" data-embedded-homework data-draft-token="{{ embedded_draft.token }}" data-revision="{{ embedded_draft.revision }}">
+                  {% csrf_token %}
+                  <input type="hidden" name="draft_token" value="{{ embedded_draft.token }}">
+                  <input type="hidden" name="revision" value="{{ embedded_draft.revision }}">
+                  <input type="hidden" name="intent" value="save">
+                  <article class="prose prose-reading eh-doc">
+                    {% include "courses/_embedded_questions.html" with embedded_rows=active_rows %}
+                  </article>
+                  <div class="eh-actions eh-step-actions" data-testid="homework-action-row">
+                    {% if previous_step %}
+                      <button class="cta cta-secondary cta-compact interactive-lift" type="submit" name="next_step" value="{{ previous_step.key }}">← Previous</button>
+                    {% endif %}
+                    {% if next_step %}
+                      <button class="cta cta-primary cta-compact interactive-lift" type="submit" name="next_step" value="{{ next_step.key }}">{% if next_step.kind == "review" %}Save &amp; review →{% else %}Save &amp; continue →{% endif %}</button>
+                    {% endif %}
+                  </div>
+                </form>
+              {% else %}
                 <article class="prose prose-reading eh-doc">
-                  {{ embedded.sections.intro_html|safe }}
-                  {% include "courses/_embedded_questions.html" %}
-                  {{ embedded.sections.closing_html|safe }}
+                  {% include "courses/_embedded_questions.html" with embedded_rows=active_rows %}
                 </article>
+                <div class="eh-actions eh-step-actions" data-testid="homework-action-row">
+                  {% if previous_step %}
+                    <a class="cta cta-secondary cta-compact interactive-lift" href="{{ previous_step.url }}">← Previous</a>
+                  {% endif %}
+                  {% if next_step %}
+                    <a class="cta cta-primary cta-compact interactive-lift" href="{{ next_step.url }}">{% if next_step.kind == "review" %}Review answers →{% else %}Continue →{% endif %}</a>
+                  {% endif %}
+                </div>
+              {% endif %}
+
+            {% else %}
+              <section class="eh-review" aria-labelledby="review-heading" id="review">
+                <h2 id="review-heading">{% if embedded_mode == "live" %}Review &amp; submit{% else %}Review{% endif %}</h2>
+                <ol class="eh-review-list" data-testid="homework-review-summary">
+                  {% for item in review_rows %}
+                    <li class="eh-review-item">
+                      <a class="band-link eh-review-link" href="{{ item.url }}">{{ item.title }}</a>
+                      {% if embedded_mode != "public" and embedded_mode != "blocked" %}
+                        <span class="eh-review-answer{% if not item.answered %} is-empty{% endif %}">{% if item.answer %}{{ item.answer|linebreaksbr }}{% else %}No answer saved{% endif %}</span>
+                        {% if item.result %}
+                          <span class="eh-result">
+                            {% if item.result.correct %}
+                              <span class="status-pill status-pill-mint">Correct</span>
+                            {% else %}
+                              <span class="status-pill status-pill-wait">Incorrect</span>
+                            {% endif %}
+                            {% if item.result.correct_answer %}
+                              <span class="mono-note">Correct answer: {{ item.result.correct_answer }}</span>
+                            {% endif %}
+                          </span>
+                        {% endif %}
+                      {% endif %}
+                    </li>
+                  {% endfor %}
+                </ol>
+
+                {% if embedded.sections.closing_html %}
+                  <article class="prose prose-reading eh-doc eh-closing">
+                    {{ embedded.sections.closing_html|safe }}
+                  </article>
+                {% endif %}
+
                 {% if embedded_mode == "live" %}
-                  <section class="eh-final" aria-labelledby="review-heading" id="review">
-                    <h2 id="review-heading">Review and submit</h2>
+                  <form method="post" action="{{ embedded_homework_url }}" class="cmp-form eh-form eh-final" data-embedded-homework data-draft-token="{{ embedded_draft.token }}" data-revision="{{ embedded_draft.revision }}">
+                    {% csrf_token %}
+                    <input type="hidden" name="draft_token" value="{{ embedded_draft.token }}">
+                    <input type="hidden" name="revision" value="{{ embedded_draft.revision }}">
                     {% if learning_in_public %}
                       <div class="eh-field" data-question-key="learning-in-public" data-question-kind="long_text" data-save-url="{{ learning_in_public.save_url }}">
                         <label class="field-label" for="learning-in-public">Learning in public links (one per line, up to {{ learning_in_public.cap }})</label>
@@ -112,23 +204,22 @@
                         {% endif %}
                       </div>
                     {% endfor %}
-                    <div class="eh-actions">
+                    <div class="eh-actions eh-step-actions" data-testid="homework-action-row">
+                      {% if previous_step %}
+                        <a class="cta cta-secondary cta-compact interactive-lift" href="{{ previous_step.url }}">← Back to last question</a>
+                      {% endif %}
+                      <button class="cta cta-secondary cta-compact interactive-lift" type="submit" name="intent" value="save" formnovalidate>Save answers</button>
                       <button class="cta cta-primary interactive-lift" type="submit" name="intent" value="submit">{% if submission %}Update submission{% else %}Submit homework{% endif %}</button>
-                      <button class="cta cta-secondary interactive-lift" type="submit" name="intent" value="save" formnovalidate>Save answers</button>
                     </div>
-                  </section>
+                  </form>
                 {% else %}
-                  <div class="eh-actions">
-                    <button class="cta cta-secondary interactive-lift" type="submit" name="intent" value="save">Save answers</button>
+                  <div class="eh-actions eh-step-actions" data-testid="homework-action-row">
+                    {% if previous_step %}
+                      <a class="cta cta-secondary cta-compact interactive-lift" href="{{ previous_step.url }}">← Back to last question</a>
+                    {% endif %}
                   </div>
                 {% endif %}
-              </form>
-            {% else %}
-              <article class="prose prose-reading eh-doc">
-                {{ embedded.sections.intro_html|safe }}
-                {% include "courses/_embedded_questions.html" %}
-                {{ embedded.sections.closing_html|safe }}
-              </article>
+              </section>
             {% endif %}
 
             <nav class="lesson-nav" aria-label="Module reading navigation">

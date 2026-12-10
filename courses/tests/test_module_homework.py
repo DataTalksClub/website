@@ -68,6 +68,16 @@ class EmbeddedHomeworkTestCase(SharedWorldTestCase):
             kwargs={"course_slug": self.course.slug, "module_slug": self.module.slug},
         )
 
+    def homework_step_page(self, step: str) -> str:
+        return reverse(
+            "shared_module_homework_step",
+            kwargs={
+                "course_slug": self.course.slug,
+                "module_slug": self.module.slug,
+                "homework_step": step,
+            },
+        )
+
     def cohort_homework_page(self, homework: Homework | None = None) -> str:
         homework = homework or self.homework
         return reverse(
@@ -92,9 +102,11 @@ class AnonymousModuleHomeworkTests(EmbeddedHomeworkTestCase):
         self.assertEqual(response.status_code, 200)
         content = response.content.decode()
         self.assertIn("Which option is the right one?", content)
-        self.assertIn("Type the magic value.", content)
         for label in CHOICE_LABELS:
             self.assertIn(label, content)
+        self.assertIn('data-eh-option-list="true"', content)
+        self.assertIn('class="eh-inline-control" type="radio"', content)
+        self.assertIn('data-testid="homework-rail-steps"', content)
         self.assertNotIn(FREE_FORM_KEY, content)
         self.assertNotIn("Correct answer", content)
         self.assertNotIn('name="answer-', content)
@@ -103,6 +115,13 @@ class AnonymousModuleHomeworkTests(EmbeddedHomeworkTestCase):
         self.assertIn(
             f'<link rel="canonical" href="https://datatalks.club{self.homework_page()}">', content
         )
+        # Second question lives on its own subpart step.
+        second = self.client.get(self.homework_step_page(self.key(self.free_form)))
+        self.assertEqual(second.status_code, 200)
+        second_content = second.content.decode()
+        self.assertIn("Type the magic value.", second_content)
+        self.assertNotIn(FREE_FORM_KEY, second_content)
+        self.assertNotIn('name="answer-', second_content)
 
     def test_public_serializer_never_loads_the_answer_key(self) -> None:
         self.assertNotIn("correct_answer", PUBLIC_QUESTION_FIELDS)
@@ -126,7 +145,7 @@ class AnonymousModuleHomeworkTests(EmbeddedHomeworkTestCase):
         self.assertEqual(second.headers.get("X-Page-Cache"), "HIT")
         for response in (first, second):
             content = response.content.decode()
-            self.assertIn("Type the magic value.", content)
+            self.assertIn("Which option is the right one?", content)
             self.assertNotIn(FREE_FORM_KEY, content)
             self.assertNotIn("Correct answer", content)
 
@@ -191,7 +210,9 @@ class LiveModuleHomeworkTests(EmbeddedHomeworkTestCase):
         page = self.client.get(self.homework_page())
         self.assertEqual(page.status_code, 200)
         self.assertContains(page, f'name="answer-{self.key(self.choice)}"')
-        self.assertContains(page, "Submit homework")
+        self.assertContains(page, "Save &amp; continue")
+        review_page = self.client.get(self.homework_step_page("review"))
+        self.assertContains(review_page, "Submit homework")
         # The GET draws an unsaved draft; the first autosave creates the row.
         self.assertFalse(HomeworkDraft.objects.exists())
         draft = page.context["embedded_draft"]
@@ -413,7 +434,7 @@ class FlagOffTests(EmbeddedHomeworkTestCase):
         self.homework.save()
         public = self.client.get(self.homework_page())
         self.assertEqual(public.status_code, 200)
-        self.assertContains(public, "Type the magic value.")
+        self.assertContains(public, "Which option is the right one?")
         self.assertNotContains(public, FREE_FORM_KEY)
         module = self.client.get(self.module_url())
         self.assertContains(module, self.homework_page())
@@ -469,13 +490,67 @@ class SectionSplitTests(EmbeddedHomeworkTestCase):
         )
         self.homework.save()
 
-        content = self.client.get(self.homework_page()).content.decode()
+        intro_content = self.client.get(self.homework_page()).content.decode()
+        self.assertEqual(intro_content.count("Intro words."), 1)
+        self.assertIn("Start questions", intro_content)
+        self.assertIn('data-testid="homework-rail-steps"', intro_content)
 
-        self.assertEqual(content.count("Question 1: Pick one"), 1)
-        self.assertEqual(content.count("Pick the right option."), 1)
-        self.assertEqual(content.count("Intro words."), 1)
-        # The authored prompt lists the options; the public view adds no second list.
-        self.assertEqual(content.count("Option gamma"), 1)
+        q1_content = self.client.get(
+            self.homework_step_page(self.key(self.choice))
+        ).content.decode()
+        self.assertIn('<h3 id="eh-label-', q1_content)
+        self.assertEqual(q1_content.count("Pick the right option."), 1)
+        # The authored prompt's bullet list is transformed in-place into inline radio controls
+        # with no duplicate option list.
+        self.assertEqual(q1_content.count("Option gamma"), 1)
+        self.assertIn('data-eh-option-list="true"', q1_content)
+        self.assertIn('class="eh-inline-control" type="radio"', q1_content)
+
+    def test_submit_results_block_is_stripped_and_closest_match_note_shown_on_intro_and_float_mcq(
+        self,
+    ) -> None:
+        float_q = Question.objects.create(
+            homework=self.homework,
+            text="What's the maximum fuel efficiency?",
+            question_type="MC",
+            possible_answers="21.2\n31.2\n41.2\n51.2",
+            correct_answer="3",
+        )
+        int_q = Question.objects.create(
+            homework=self.homework,
+            text="How many fuel types?",
+            question_type="MC",
+            possible_answers="1\n2\n3\n4",
+            correct_answer="2",
+        )
+        self.homework.instructions_markdown = (
+            "## Setup\n\nInstall pandas.\n\n"
+            "## Q1. Pick one\n\nPick.\n\n- Option alpha\n- Option beta\n- Option gamma\n\n"
+            "## Q2. Magic\n\nType it.\n\n"
+            "## Q3. Max fuel efficiency\n\nWhat is the max?\n\n- 21.2\n- 31.2\n- 41.2\n- 51.2\n\n"
+            "## Q4. Fuel types\n\nHow many?\n\n- 1\n- 2\n- 3\n- 4\n\n"
+            "## Learning in Public\n\nShare your progress.\n\n"
+            "## Submit the results\n\n"
+            "* Submit your results here: https://datatalks.club/courses/ml-zoomcamp-2026/homework/hw01\n"
+            "* If your answer doesn't match any option exactly, select the closest one.\n"
+        )
+        self.homework.save()
+
+        intro = self.client.get(self.homework_step_page("intro")).content.decode()
+        self.assertIn('data-testid="homework-closest-match-note"', intro)
+        self.assertIn("select the closest one", intro)
+
+        float_step = self.client.get(self.homework_step_page(self.key(float_q))).content.decode()
+        self.assertIn('data-testid="question-closest-match-note"', float_step)
+        self.assertIn("select the closest one", float_step)
+
+        int_step = self.client.get(self.homework_step_page(self.key(int_q))).content.decode()
+        self.assertNotIn('data-testid="question-closest-match-note"', int_step)
+
+        review = self.client.get(self.homework_step_page("review")).content.decode()
+        self.assertIn("Learning in Public", review)
+        self.assertNotIn("Submit the results", review)
+        self.assertNotIn("Submit your results here:", review)
 
 
 class CurrentCohortRedirectTests(EmbeddedHomeworkTestCase):
@@ -497,26 +572,59 @@ class CurrentCohortRedirectTests(EmbeddedHomeworkTestCase):
 
         self.assertEqual(self.client.get(self.cohort_homework_page()).status_code, 200)
 
-    def test_signed_in_page_is_one_document_with_inline_answers(self) -> None:
+    def test_signed_in_page_is_split_into_subparts_with_inline_answers(self) -> None:
         self.homework.instructions_markdown = (
             "Intro words.\n\n### Question 1: Pick one\n\nPick it.\n\n"
-            "### Question 2: Magic\n\nType it.\n\n## Submit\n\nSubmit here.\n"
+            "- Option alpha\n- Option beta\n- Option gamma\n\n"
+            "### Question 2: Magic\n\nType it.\n\n## Learning in Public\n\nShare here.\n"
         )
         self.homework.save()
         Enrollment.objects.create(student=self.learner, course=self.cohort_2026)
         self.client.force_login(self.learner)
 
-        content = self.client.get(self.homework_page()).content.decode()
+        intro_content = self.client.get(self.homework_page()).content.decode()
+        self.assertIn("Intro words.", intro_content)
+        self.assertIn("Step 1 of 4", intro_content)
+        self.assertIn('data-testid="homework-rail-steps"', intro_content)
+        self.assertRegex(intro_content, r"data-answered-count[^>]*>0</span> of 2 answered")
 
-        self.assertEqual(content.count('class="prose prose-reading eh-doc"'), 1)
-        intro, rest = content.split("Question 1: Pick one", 1)
-        self.assertIn("Intro words.", intro)
-        first, second = rest.split("Question 2: Magic", 1)
-        self.assertIn(f'name="answer-{self.key(self.choice)}"', first)
-        self.assertIn(f'name="answer-{self.key(self.free_form)}"', second)
-        self.assertIn("Submit here.", second)
-        self.assertRegex(content, r"data-answered-count>0</span> of 2 answered")
-        self.assertNotIn("Step 1 of", content)
+        q1_content = self.client.get(
+            self.homework_step_page(self.key(self.choice))
+        ).content.decode()
+        self.assertIn("Step 2 of 4", q1_content)
+        self.assertIn(f'name="answer-{self.key(self.choice)}"', q1_content)
+        self.assertIn('data-eh-option-list="true"', q1_content)
+        self.assertNotIn(f'name="answer-{self.key(self.free_form)}"', q1_content)
+
+        # Save & continue advances to Q2.
+        draft = self.client.get(self.homework_step_page(self.key(self.choice))).context[
+            "embedded_draft"
+        ]
+        nav = self.client.post(
+            self.homework_step_page(self.key(self.choice)),
+            {
+                "draft_token": str(draft.token),
+                "intent": "save",
+                "next_step": self.key(self.free_form),
+                f"present-{self.key(self.choice)}": "1",
+                f"answer-{self.key(self.choice)}": "2",
+            },
+        )
+        self.assertRedirects(
+            nav, self.homework_step_page(self.key(self.free_form)), fetch_redirect_response=False
+        )
+
+        q2_content = self.client.get(
+            self.homework_step_page(self.key(self.free_form))
+        ).content.decode()
+        self.assertIn("Step 3 of 4", q2_content)
+        self.assertIn(f'name="answer-{self.key(self.free_form)}"', q2_content)
+
+        review_content = self.client.get(self.homework_step_page("review")).content.decode()
+        self.assertIn("Step 4 of 4", review_content)
+        self.assertIn("Option beta", review_content)
+        self.assertIn("Share here.", review_content)
+        self.assertIn("Submit homework", review_content)
 
     def test_live_existing_submission_shows_confirmation_banner_and_prefilled_answers(self) -> None:
         enrollment = Enrollment.objects.create(student=self.learner, course=self.cohort_2026)
@@ -535,7 +643,11 @@ class CurrentCohortRedirectTests(EmbeddedHomeworkTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Submission recorded.")
         self.assertContains(response, "Update submission")
-        self.assertRegex(response.content.decode(), r"data-answered-count>2</span> of 2 answered")
+        self.assertContains(response, "Option beta")
+        self.assertContains(response, "42")
+        self.assertRegex(
+            response.content.decode(), r"data-answered-count[^>]*>2</span> of 2 answered"
+        )
 
     def test_relative_links_rewrite_to_lessons_and_github_and_header_links_github(self) -> None:
         self.course.github_repo_url = "https://github.com/DataTalksClub/example-course"

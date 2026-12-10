@@ -347,6 +347,7 @@ module = [
     "courses.tests.test_project_gallery_groups",
     "courses.tests.test_site_project_gallery",
     "courses.views.project_gallery_groups",
+    "courses.templatetags.embedded_homework_tags",
     "courses.templatetags.homework_steps_nav",
     "courses.services.attempt_flow",
     "courses.views.homework_states",
