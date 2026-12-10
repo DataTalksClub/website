@@ -21,6 +21,7 @@ from community_base.homework_steps.models import HomeworkDraft
 from django.contrib.auth import get_user_model
 from django.core.cache import cache, caches
 from django.db import connection
+from django.db.models import Model
 from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
@@ -192,6 +193,31 @@ class DashboardCostTests(CohortWorld):
             invalidate_anonymous_page_cache(reason="test", family=COURSES_FAMILY)
             self.client.get(self.dashboard_url())
         self.assertEqual(builder.call_count, 1)
+
+    @override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
+    def test_a_migration_outside_courses_keeps_the_shared_value(self) -> None:
+        """The context pickles courses models only; another app's migration keeps it."""
+
+        context = dashboard_context(self.cohort)
+        labels = set()
+
+        def collect(value: Any) -> None:
+            if isinstance(value, Model):
+                labels.add(value._meta.app_label)
+            elif isinstance(value, dict):
+                for item in value.values():
+                    collect(item)
+            elif isinstance(value, (list, tuple, set)):
+                for item in value:
+                    collect(item)
+
+        collect(context)
+        self.assertEqual(labels, {"courses"})
+        before = dashboard_module.dashboard_cache_key(self.cohort, 1)
+        with mock.patch(
+            "core.shared_public_cache.migration_fingerprint", return_value="another-app"
+        ):
+            self.assertEqual(dashboard_module.dashboard_cache_key(self.cohort, 1), before)
 
     @override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
     def test_cache_outage_still_renders_the_dashboard(self) -> None:

@@ -1,4 +1,7 @@
+import functools
+import hashlib
 import logging
+import os
 from typing import Any
 
 from django.conf import settings
@@ -7,7 +10,7 @@ from django.shortcuts import render
 from django.utils import timezone
 
 from core.request_phases import note_shared_value, shared_read
-from core.shared_public_cache import value_scope
+from core.shared_public_cache import builder_fingerprint
 from courses.views.dashboard_context import dashboard_context
 from courses.views.url_utils import get_cohort_or_404
 
@@ -34,6 +37,30 @@ def dashboard_shared_ttl(course) -> int:
     return DASHBOARD_FINISHED_TTL_SECONDS if course.finished else DASHBOARD_SHARED_TTL_SECONDS
 
 
+@functools.lru_cache(maxsize=1)
+def courses_migration_fingerprint() -> str:
+    """A digest of the ``courses`` app's migration file names (once per process).
+
+    The context pickles ``courses`` model instances only (the cohort, its
+    family and its homework), so only a ``courses`` migration can change what
+    they unpickle into.  The site-wide fingerprint
+    (``core.shared_public_cache.migration_fingerprint``) moved with every
+    release that added any migration: on 10 Dec an accounts migration re-keyed
+    every dashboard at 04:37 (intake 2a615bbd).
+    """
+
+    from django.apps import apps
+
+    directory = os.path.join(apps.get_app_config("courses").path, "migrations")
+    try:
+        names = sorted(
+            name for name in os.listdir(directory) if name.endswith(".py") and name != "__init__.py"
+        )
+    except OSError:
+        names = []
+    return hashlib.sha256("\n".join(names).encode("utf-8")).hexdigest()[:12]
+
+
 def dashboard_cache_key(course, leaderboard_version: Any) -> str:
     """The cohort's dashboard key: leaderboard version and lifecycle bucket only.
 
@@ -48,7 +75,8 @@ def dashboard_cache_key(course, leaderboard_version: Any) -> str:
     # cohort's pill does not.
     bucket = "" if course.finished else timezone.localdate().isoformat()
     return (
-        f"cohort-dashboard:v{DASHBOARD_CACHE_VERSION}:{value_scope(dashboard_context)}"
+        f"cohort-dashboard:v{DASHBOARD_CACHE_VERSION}:{courses_migration_fingerprint()}"
+        f"-{builder_fingerprint(dashboard_context)}"
         f":{course.pk}:{leaderboard_version}:{bucket}"
     )
 
