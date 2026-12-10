@@ -1782,6 +1782,18 @@ def _family_public_context(family: Course, today, page_path: str) -> dict:
         (campaign is not None and campaign.requires_approval)
         or (registration_cohort is not None and registration_cohort.requires_registration_approval)
     )
+    # What the catalogue's common "Can I join after a cohort starts?"
+    # (courses/_common_faq_items.html) may say here.  Its answer promises plain
+    # late registration; a cohort behind the approval wall is joined through
+    # its application instead.  While an application campaign is open the
+    # answer says so; once it has closed the question is not asked, so the
+    # page never promises a late joining nobody can apply for (owner, intake
+    # f23cd3c7).  The wall belongs to the cohort, so it outlives its campaign.
+    applications_open = campaign is not None and approval
+    applications_closed = not applications_open and any(
+        cohort is not None and cohort.requires_registration_approval
+        for cohort in (registration_cohort, front_cohort)
+    )
     # The family's one state today (courses/course_state.py): running,
     # announced, between cohorts or self-paced only.  The hero, its actions,
     # the join cards, the registration heading, the title and the h1 read it.
@@ -1982,6 +1994,11 @@ def _family_public_context(family: Course, today, page_path: str) -> dict:
         # questions (courses/_common_faq_items.html) its own FAQ preview does
         # not already ask; a stub family with nothing running does not.
         "family_has_a_real_cohort": front_cohort is not None,
+        # An application course answers "Can I join after a cohort starts?"
+        # with its application while applications are open, and drops the
+        # question once they have closed.
+        "family_applications_open": applications_open,
+        "family_applications_closed": applications_closed,
         "self_paced_cohort": self_paced_cohort,
         "enroll_cohort": enroll_cohort,
         "family_lede": family_lede(family),

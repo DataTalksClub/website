@@ -4,16 +4,29 @@
   course landing that runs a course draw them (inside the `faq` block tag, see
   core/templatetags/faq.py).  On a landing, `unless_asked` drops an item whose
   subject the course's own FAQ preview already asks.
+
+  A landing whose applications have closed (`family_applications_closed`, an
+  approval-walled cohort with no open application campaign) does not ask the
+  late-joining question at all: the answer would promise what nobody can
+  apply for.
 {% endcomment %}
 {% faqitem question="Is it really free?" unless_asked="free" %}
   Yes. Every video, homework and solution stays public — there is nothing
   to pay and nothing to upsell.
 {% endfaqitem %}
-{% faqitem question="Can I join after a cohort starts?" unless_asked="join,late start,already started" %}
-  Yes, while it is still running. Catch up on the recordings, submit
-  whatever homework is still open, and you can still earn the certificate if
-  you submit the project by its deadline.
-{% endfaqitem %}
+{% if not family_applications_closed %}
+  {% faqitem question="Can I join after a cohort starts?" unless_asked="join,late start,already started" %}
+    {% if family_applications_open %}
+      Yes. Applications are currently open{% if family_offered_cohort %} for
+      the {{ family_offered_cohort.identifier }} cohort{% endif %}, and approved
+      late joiners can use the recordings and submit work that is still open.
+    {% else %}
+      Yes, while it is still running. Catch up on the recordings, submit
+      whatever homework is still open, and you can still earn the certificate if
+      you submit the project by its deadline.
+    {% endif %}
+  {% endfaqitem %}
+{% endif %}
 {% faqitem question="How much time do I need?" unless_asked="how much time,hour,time do i need" %}
   About 10 to 15 hours a week, for the videos and the hands-on practice. Most
   people do it alongside a full-time job; each course's syllabus lays out its

@@ -53,12 +53,88 @@ class RegistrationApplicationGateTests(RegistrationCampaignBase):
 
         self.assertEqual(response.status_code, 200)
         # Approved copy (t4334u/t4336u): exactly two paragraphs, no heading.
-        self.assertContains(response, "Applications are open until Thu 26 Nov 2026.")
+        self.assertContains(response, "Applications are currently open for the 2026 cohort.")
         self.assertContains(response, "The course is medium to advanced.")
         self.assertContains(response, "capstone project due")
         self.assertContains(response, "Fri 15 Jan 2027.")
         self.assertNotContains(response, "Limited seats")
         self.assertNotContains(response, "acceptance is not")
+
+    @staticmethod
+    def page_text(response) -> str:
+        """The page's HTML with each run of whitespace folded to one space."""
+
+        return " ".join(response.content.decode().split())
+
+    def callout(self) -> str:
+        """The application callout's HTML, whitespace folded, as the page rendered it."""
+
+        response = self.client.get(self.campaign_url())
+        marker = 'class="callout callout-info registration-application"'
+        self.assertIn(marker, response.content.decode())
+        return self.page_text(response).split(marker)[1].split("</div>")[0]
+
+    def test_application_callout_names_no_cutoff_date_and_takes_late_joiners(self):
+        # Owner, intake f23cd3c7: applications are open now and no cutoff date
+        # is published; approved late joiners use the recordings and submit
+        # the work that is still open.
+        callout = self.callout()
+
+        self.assertIn(
+            "Approved late joiners can use the recordings and submit work that is still open.",
+            callout,
+        )
+        # The eligibility criteria are the approved ones, unchanged.
+        self.assertIn(
+            "We review each one and accept engineers who already know Python, Docker, "
+            "HTTP APIs and the command line.",
+            callout,
+        )
+        self.assertNotIn("open until", callout)
+        self.assertNotIn("Nov 2026", callout)
+        self.assertEqual(callout.count("<p"), 2)
+
+    def test_application_callout_names_the_campaigns_own_cohort(self):
+        # Never a hard-coded cohort: another edition's campaign says its own.
+        self.course.identifier = "2027"
+        self.course.save(update_fields=["identifier"])
+
+        response = self.client.get(self.campaign_url())
+
+        self.assertContains(response, "Applications are currently open for the 2027 cohort.")
+        self.assertNotContains(response, "for the 2026 cohort.")
+
+    def test_application_callout_falls_back_to_the_campaigns_edition_label(self):
+        self.campaign.current_course = None
+        self.campaign.save(update_fields=["current_course"])
+
+        response = self.client.get(self.campaign_url())
+
+        self.assertContains(response, "Applications are currently open for the 2026 cohort.")
+
+    def test_application_callout_names_no_cohort_the_campaign_does_not_have(self):
+        self.campaign.current_course = None
+        self.campaign.edition_label = ""
+        self.campaign.save(update_fields=["current_course", "edition_label"])
+
+        response = self.client.get(self.campaign_url())
+
+        self.assertIn(
+            "Applications are currently open. We review each one", self.page_text(response)
+        )
+
+    def test_an_open_campaign_shows_no_application_callout(self):
+        # The callout lives and dies with the application campaign: closing
+        # the campaign (a cutoff) takes "applications are currently open" with it.
+        self.campaign.requires_approval = False
+        self.campaign.application_notice = ""
+        self.campaign.save(update_fields=["requires_approval", "application_notice"])
+
+        response = self.client.get(self.campaign_url())
+
+        self.assertNotContains(response, "Applications are currently open")
+        self.assertNotContains(response, "Approved late joiners")
+        self.assertNotContains(response, "registration-application")
 
     def test_notice_already_in_the_copy_is_not_printed_twice(self):
         self.campaign.marketing_markdown = (
@@ -68,7 +144,7 @@ class RegistrationApplicationGateTests(RegistrationCampaignBase):
 
         response = self.client.get(self.campaign_url())
 
-        self.assertContains(response, "Applications are open until Thu 26 Nov 2026.")
+        self.assertContains(response, "Applications are currently open for the 2026 cohort.")
         self.assertContains(response, "Prerequisites: Python", count=1)
 
     def test_approval_campaign_requires_role_and_experience(self):
@@ -282,7 +358,7 @@ class ApplicationCampaignOpenCourseBoxTests(RegistrationCampaignBase):
         self.assertFalse(self.context_for(pending)["course_is_open"])
 
         response = self.client.get(self.campaign_url())
-        self.assertContains(response, "Applications are open until Thu 26 Nov 2026.")
+        self.assertContains(response, "Applications are currently open for the 2026 cohort.")
         self.assertNotContains(response, "The course is already open.")
         self.assertNotContains(response, "You can start now")
 
