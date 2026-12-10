@@ -282,3 +282,32 @@ class NotFoundWarmupTests(TestCase):
         with override_settings(ALLOWED_HOSTS=[".example.invalid", "testserver"]):
             views.warm_not_found()
         self.assertIsNotNone(views._anonymous_404_memo)
+
+
+class LeaderboardEntryDefaultBudgetTests(SimpleTestCase):
+    """The production default admits at most 120 anonymous breakdowns an hour.
+
+    10 Dec 2026: at 4 per minute the route admitted 99-154 an hour, only 34%
+    below the quiet 05Z hour of 9 Dec (210); a harvester asking 6 a minute
+    for an hour now gets 120 (intake 2a615bbd).
+    """
+
+    def setUp(self) -> None:
+        super().setUp()
+        cache.clear()
+        self.addCleanup(cache.clear)
+
+    def test_harvester_hour_is_capped_at_120(self) -> None:
+        from core.anonymous_rate_limit import (
+            DEFAULT_ENTRY_LIMIT,
+            DEFAULT_ENTRY_WINDOW_SECONDS,
+            admit_entry,
+        )
+
+        self.assertEqual((DEFAULT_ENTRY_LIMIT, DEFAULT_ENTRY_WINDOW_SECONDS), (2, 60))
+        with override_settings(
+            ANONYMOUS_LEADERBOARD_ENTRY_RATE=(DEFAULT_ENTRY_LIMIT, DEFAULT_ENTRY_WINDOW_SECONDS)
+        ):
+            start = 3_600_000.0
+            admitted = sum(admit_entry(now=start + second) is None for second in range(0, 3600, 10))
+        self.assertEqual(admitted, 120)
