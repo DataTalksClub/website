@@ -820,6 +820,8 @@ _PUBLIC_CACHE_MODELS = frozenset(
         "courses.project",
         "courses.projectcriteriaassignment",
         "courses.projectrepoenrichment",
+        # A repository's facet chips and live-demo link on the public gallery.
+        "courses.projectrepofacet",
         "courses.question",
         "courses.referralreward",
         "courses.referralrewardset",
