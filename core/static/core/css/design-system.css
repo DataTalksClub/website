@@ -5840,6 +5840,10 @@ select.form-control.is-invalid {
   padding: var(--space-3) var(--space-4);
 }
 
+.prose blockquote > * + * {
+  margin-top: var(--space-3);
+}
+
 .prose code {
   background: var(--lavender-deep);
   border: var(--border-soft);
