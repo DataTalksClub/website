@@ -307,6 +307,37 @@ class CourseIndexSelectionTests(GalleryDatasetTestBase):
                             list(reference.context["gallery_filters"].fields[field].choices),
                         )
 
+    @override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
+    def test_a_walk_through_one_course_builds_its_index_once(self) -> None:
+        # Every cohort, project, sort and page under a course reads the same
+        # index; no value keyed by the selection is written on the way.
+        reset_page_cache_state()
+        self.addCleanup(reset_page_cache_state)
+        base = reverse("all_projects")
+        recording = _RecordingBackend(shared_backend())
+        with (
+            mock.patch.object(page_cache, "_backend", lambda: recording),
+            mock.patch("core.shared_public_cache._backend", lambda: recording),
+        ):
+            for query in (
+                "course=ml-zoomcamp",
+                "course=ml-zoomcamp&cohort=2025",
+                "course=ml-zoomcamp&cohort=2024&sort=votes",
+                "course=ml-zoomcamp&cohort=2024&project=capstone",
+                "course=ml-zoomcamp&sort=recent&page=2",
+            ):
+                self.assertEqual(self.client.get(f"{base}?{query}").status_code, 200, query)
+        index_writes = [
+            key for key in recording.stored_keys if ":project-gallery-course-index:" in key
+        ]
+        self.assertEqual(len(index_writes), 1, index_writes)
+        for name in (
+            ":project-gallery-pks:",
+            ":project-gallery-facet-options:",
+            ":project-gallery-page:",
+        ):
+            self.assertFalse([key for key in recording.stored_keys if name in key], name)
+
     def test_unknown_course_and_cohort_still_404(self) -> None:
         base = reverse("all_projects")
         self.assertEqual(self.client.get(base, {"course": "no-such-course"}).status_code, 404)
