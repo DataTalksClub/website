@@ -217,7 +217,13 @@ def family_project_submissions(family: Course):
     submissions = ProjectSubmission.objects.filter(
         project__course_id__in=cohort_ids,
         volunteer_review_only=False,
-    ).select_related("project", "project__course", "enrollment")
+    ).select_related(
+        "project",
+        "project__course",
+        "enrollment",
+        "enrollment__student",
+        "enrollment__student__learner_profile",
+    )
     submissions = _with_repository_state(submissions.annotate(**_public_annotations()))
     return submissions.order_by(
         "repo_gone",
@@ -264,7 +270,14 @@ def site_project_submissions():
     submissions = ProjectSubmission.objects.filter(
         project__course_id__in=cohort_ids,
         volunteer_review_only=False,
-    ).select_related("project", "project__course", "project__course__course", "enrollment")
+    ).select_related(
+        "project",
+        "project__course",
+        "project__course__course",
+        "enrollment",
+        "enrollment__student",
+        "enrollment__student__learner_profile",
+    )
     # A submission with no repository link has nothing to show (owner,
     # 2026-12-09): it is left out of the rows and every count. A repository
     # that existed and was later deleted still has its link and stays.

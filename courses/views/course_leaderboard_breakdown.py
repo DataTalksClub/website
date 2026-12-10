@@ -163,6 +163,7 @@ def leaderboard_score_breakdown_context(enrollment, user):
 
     return {
         "enrollment": enrollment,
+        "is_own_record": is_own_record,
         "public_profile": breakdown["public_profile"],
         "show_public_profile_settings_link": show_public_profile_settings_link,
         "submissions": breakdown["submissions"],

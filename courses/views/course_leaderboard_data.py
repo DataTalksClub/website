@@ -1,11 +1,14 @@
 import logging
 from dataclasses import dataclass
 
+from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.core.paginator import Paginator
+from django.db.models import OuterRef, Subquery
 
 from courses.leaderboard_ranking import competition_ranks, rank_among
-from courses.models.cohort import Enrollment
+from courses.models.cohort import Enrollment, resolve_leaderboard_display_name
+from courses.models.learner_profile import LearnerProfile
 from courses.models.project import Project, ProjectState, ProjectSubmission
 
 logger = logging.getLogger(__name__)
@@ -128,7 +131,9 @@ def drop_leaderboard_pages(course_id: int) -> None:
 def current_student_leaderboard_enrollment(course, user):
     if user.is_authenticated:
         try:
-            enrollment = Enrollment.objects.get(
+            enrollment = Enrollment.objects.select_related(
+                "student", "student__learner_profile"
+            ).get(
                 student=user,
                 course=course,
             )
@@ -221,23 +226,50 @@ def passed_projects_by_enrollment(course, project_positions_by_id):
 
 
 def leaderboard_enrollment_rows(course):
-    """The cohort's visible learners in leaderboard order, four columns each.
+    """The cohort's visible learners in leaderboard order, with profile names.
 
     Highest score first, ties by id.  Only the columns the leaderboard draws
     are read: a cohort has thousands of learners, and loading whole
     ``Enrollment`` rows (and the joined account rows nothing here reads)
     made every cache miss cost a second or more on the production link.
+    A correlated subquery reads ``LearnerProfile.certificate_name`` directly
+    by ``student_id`` without joining ``accounts_user``.
     """
-    enrollments = Enrollment.objects.filter(
-        course=course,
-        display_on_leaderboard=True,
+    profile_name_subquery = Subquery(
+        LearnerProfile.objects.filter(user_id=OuterRef("student_id")).values(
+            "certificate_name"
+        )[:1]
     )
-    enrollments = enrollments.order_by("-total_score", "id")
+    enrollments = (
+        Enrollment.objects.filter(
+            course=course,
+            display_on_leaderboard=True,
+        )
+        .annotate(profile_name=profile_name_subquery)
+        .order_by("-total_score", "id")
+    )
     return enrollments.values_list(
         "id",
         "display_name",
         "total_score",
+        "display_public_profile",
+        "student_id",
+        "profile_name",
     )
+
+
+def _fallback_user_full_names(user_ids: set[int]) -> dict[int, str]:
+    if not user_ids:
+        return {}
+    user_model = get_user_model()
+    names: dict[int, str] = {}
+    for user_id, first_name, last_name in user_model.objects.filter(
+        id__in=user_ids
+    ).values_list("id", "first_name", "last_name"):
+        full_name = f"{first_name or ''} {last_name or ''}".strip()
+        if full_name:
+            names[user_id] = full_name
+    return names
 
 
 def build_leaderboard_data(course, cache_key):
@@ -256,9 +288,28 @@ def build_leaderboard_data(course, cache_key):
         project_positions_by_id,
     )
     rows = list(leaderboard_enrollment_rows(course))
-    ranks = competition_ranks([total_score for _, _, total_score in rows])
+    fallback_user_ids = {
+        student_id
+        for _, _, _, display_public_profile, student_id, profile_name in rows
+        if display_public_profile and not (profile_name or "").strip()
+    }
+    fallback_names = _fallback_user_full_names(fallback_user_ids)
+    ranks = competition_ranks([total_score for _, _, total_score, _, _, _ in rows])
     enrollments_data = []
-    for (enrollment_id, display_name, total_score), position in zip(rows, ranks, strict=True):
+    for (
+        enrollment_id,
+        enrollment_display_name,
+        total_score,
+        display_public_profile,
+        student_id,
+        profile_name,
+    ), position in zip(rows, ranks, strict=True):
+        display_name = resolve_leaderboard_display_name(
+            display_public_profile=display_public_profile,
+            enrollment_display_name=enrollment_display_name,
+            profile_name=profile_name,
+            user_full_name=fallback_names.get(student_id),
+        )
         enrollment_data = {
             "id": enrollment_id,
             "display_name": display_name,

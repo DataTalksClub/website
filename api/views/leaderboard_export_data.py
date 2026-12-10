@@ -109,7 +109,7 @@ def leaderboard_enrollments(course):
             course=course,
             display_on_leaderboard=True,
         )
-        .select_related("student")
+        .select_related("student", "student__learner_profile")
         .prefetch_related(*prefetches)
         .order_by(
             leaderboard_position,
@@ -133,7 +133,7 @@ def leaderboard_enrollment_entry(enrollment):
 
     entry = {
         "position": enrollment.position_on_leaderboard,
-        "display_name": enrollment.display_name,
+        "display_name": enrollment.public_display_name,
         "total_score": enrollment.total_score,
     }
     if hw_data:

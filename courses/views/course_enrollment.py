@@ -90,18 +90,32 @@ def enrollment_toggle_input_from_post(request):
     return field, enabled
 
 
+def _invalidate_enrollment_project_gallery_cache(enrollment_id: int) -> None:
+    from courses.models.project import ProjectSubmission
+    from courses.versioned_cache import PROJECT_LIST_ROWS_CACHE
+
+    project_ids = list(
+        ProjectSubmission.objects.filter(enrollment_id=enrollment_id)
+        .values_list("project_id", flat=True)
+        .distinct()
+    )
+    for project_id in project_ids:
+        PROJECT_LIST_ROWS_CACHE.bump_on_write(project_id)
+
+
 def update_enrollment_toggle_value(toggle_update):
     enrollment = toggle_update.enrollment
-    previous_display_on_leaderboard = enrollment.display_on_leaderboard
+    previous_value = getattr(enrollment, toggle_update.field)
     setattr(enrollment, toggle_update.field, toggle_update.enabled)
     enrollment.save(update_fields=[toggle_update.field])
 
-    if toggle_update.field != "display_on_leaderboard":
-        return
-    if previous_display_on_leaderboard == toggle_update.enabled:
+    if previous_value == toggle_update.enabled:
         return
 
-    invalidate_leaderboard_cache(toggle_update.course.id)
+    if toggle_update.field in {"display_on_leaderboard", "display_public_profile"}:
+        invalidate_leaderboard_cache(toggle_update.course.id)
+    if toggle_update.field == "display_public_profile":
+        _invalidate_enrollment_project_gallery_cache(enrollment.id)
 
 
 def _render_enrollment_form(request, course, enrollment, form):
@@ -122,17 +136,23 @@ def _render_enrollment_form(request, course, enrollment, form):
 #: Enrollment form fields the cohort leaderboard draws.  Its cached rows only
 #: change through explicit invalidation (see
 #: ``courses.views.course_leaderboard_data.LEADERBOARD_CACHE_TTL_SECONDS``).
-LEADERBOARD_FORM_FIELDS = frozenset({"display_on_leaderboard", "display_name"})
+LEADERBOARD_FORM_FIELDS = frozenset(
+    {"display_on_leaderboard", "display_name", "display_public_profile"}
+)
 
 
 def _save_enrollment_form(form, course, enrollment) -> None:
     # ``form.is_valid()`` has already copied the posted values onto the
     # instance, so compare against the form's initial values, not the
     # instance's attributes.
-    leaderboard_changed = bool(LEADERBOARD_FORM_FIELDS & set(form.changed_data))
+    changed = set(form.changed_data)
+    leaderboard_changed = bool(LEADERBOARD_FORM_FIELDS & changed)
+    public_profile_changed = "display_public_profile" in changed
     form.save()
     if leaderboard_changed:
         invalidate_leaderboard_cache(course.id)
+    if public_profile_changed and enrollment.pk:
+        _invalidate_enrollment_project_gallery_cache(enrollment.pk)
 
 
 def record_enrollment_created(request, course, enrollment):

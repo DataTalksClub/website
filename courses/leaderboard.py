@@ -133,7 +133,32 @@ def _register_breakdown_cache_signals() -> None:
             invalidate_leaderboard_cache(instance.course_id)
 
     def _on_profile_change(sender, instance, **kwargs):
+        from courses.versioned_cache import PROJECT_LIST_ROWS_CACHE
+
         invalidate_learner_profile_breakdown_cache(instance.user_id)
+        if not instance.user_id:
+            return
+        public_course_ids = list(
+            Enrollment.objects.filter(
+                student_id=instance.user_id,
+                display_public_profile=True,
+            )
+            .values_list("course_id", flat=True)
+            .distinct()
+        )
+        for course_id in public_course_ids:
+            invalidate_leaderboard_cache(course_id)
+        if public_course_ids:
+            project_ids = list(
+                ProjectSubmission.objects.filter(
+                    enrollment__student_id=instance.user_id,
+                    enrollment__display_public_profile=True,
+                )
+                .values_list("project_id", flat=True)
+                .distinct()
+            )
+            for project_id in project_ids:
+                PROJECT_LIST_ROWS_CACHE.bump_on_write(project_id)
 
     for model, handler, uid_prefix in (
         (Submission, _on_submission_change, "leaderboard_breakdown_sub"),

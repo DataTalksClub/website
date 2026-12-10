@@ -61,15 +61,18 @@ class CourseLeaderboardScoreBreakdownTests(CourseLeaderboardViewTestBase):
         response = self.client.get(url)
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Show public profile")
-        enrollment_url = reverse(
-            "cohort_enrollment",
+        self.assertContains(response, "Show my profile on the leaderboard")
+        toggle_url = reverse(
+            "cohort_leaderboard_toggle_public_profile",
             kwargs={
                 "course_slug": self.course.course.slug,
                 "cohort_identifier": self.course.identifier,
+                "enrollment_id": self.enrollment.id,
             },
         )
-        self.assertContains(response, f'href="{enrollment_url}"')
+        self.assertContains(response, f'action="{toggle_url}"')
+        self.assertContains(response, f'href="{reverse("account_settings")}"')
+        self.assertContains(response, "Edit profile")
 
     def test_score_breakdown_does_not_prompt_for_other_record(self):
         target = self.create_leaderboard_enrollment("e1", 100, 1)
@@ -79,9 +82,10 @@ class CourseLeaderboardScoreBreakdownTests(CourseLeaderboardViewTestBase):
         response = self.client.get(url)
 
         self.assertEqual(response.status_code, 200)
-        self.assertNotContains(response, "Show public profile")
+        self.assertNotContains(response, "Show my profile on the leaderboard")
+        self.assertNotContains(response, "Switch back to anonymous")
 
-    def test_score_breakdown_does_not_prompt_when_profile_public(self):
+    def test_score_breakdown_shows_switch_back_button_when_profile_public(self):
         self.enrollment.display_public_profile = True
         self.enrollment.save()
         self.client.force_login(self.user)
@@ -90,7 +94,226 @@ class CourseLeaderboardScoreBreakdownTests(CourseLeaderboardViewTestBase):
         response = self.client.get(url)
 
         self.assertEqual(response.status_code, 200)
-        self.assertNotContains(response, "Show public profile")
+        self.assertNotContains(response, "Show my profile on the leaderboard")
+        self.assertContains(response, "Switch back to anonymous")
+        self.assertContains(response, f'href="{reverse("account_settings")}"')
+
+    def test_one_click_deanon_shows_profile_data_and_reverts_to_anonymous(self):
+        LearnerProfile.objects.update_or_create(
+            user=self.user,
+            defaults={
+                "certificate_name": "Ada Lovelace",
+                "about_me": "Building ML pipelines in Python.",
+                "github_url": "https://github.com/adalovelace",
+                "linkedin_url": "https://linkedin.com/in/adalovelace",
+                "personal_website_url": "https://ada.example.com",
+                "x_url": "https://x.com/adalovelace",
+            },
+        )
+        self.enrollment.display_name = "Happy Boyd"
+        self.enrollment.total_score = 42
+        self.enrollment.position_on_leaderboard = 1
+        self.enrollment.save()
+        self.client.force_login(self.user)
+
+        breakdown_url = self.leaderboard_score_breakdown_url()
+        leaderboard_url = self.leaderboard_url()
+        toggle_url = reverse(
+            "cohort_leaderboard_toggle_public_profile",
+            kwargs={
+                "course_slug": self.course.course.slug,
+                "cohort_identifier": self.course.identifier,
+                "enrollment_id": self.enrollment.id,
+            },
+        )
+
+        # Default anonymous state: pseudonym shown, profile data hidden.
+        anon_breakdown = self.client.get(breakdown_url)
+        self.assertContains(anon_breakdown, "Happy Boyd")
+        self.assertNotContains(anon_breakdown, "Ada Lovelace")
+        self.assertNotContains(anon_breakdown, "Building ML pipelines in Python.")
+        self.assertNotContains(anon_breakdown, "https://github.com/adalovelace")
+
+        anon_lb = self.client.get(leaderboard_url)
+        self.assertContains(anon_lb, "Happy Boyd")
+        self.assertNotContains(anon_lb, "Ada Lovelace")
+        self.assertContains(anon_lb, "Show my profile on the leaderboard")
+
+        # 1-click de-anonymize: profile name, bio, and links appear immediately.
+        post_on = self.client.post(toggle_url, {"display_public_profile": "true"})
+        self.assertRedirects(post_on, breakdown_url)
+        self.enrollment.refresh_from_db()
+        self.assertTrue(self.enrollment.display_public_profile)
+
+        public_breakdown = self.client.get(breakdown_url)
+        self.assertContains(public_breakdown, "Ada Lovelace")
+        self.assertContains(public_breakdown, "Building ML pipelines in Python.")
+        self.assertContains(public_breakdown, "https://github.com/adalovelace")
+        self.assertContains(public_breakdown, "https://linkedin.com/in/adalovelace")
+        self.assertContains(public_breakdown, "https://ada.example.com")
+        self.assertContains(public_breakdown, "https://x.com/adalovelace")
+        self.assertContains(public_breakdown, "Switch back to anonymous")
+
+        public_lb = self.client.get(leaderboard_url)
+        self.assertContains(public_lb, "Ada Lovelace")
+        self.assertNotContains(public_lb, "Happy Boyd")
+        self.assertContains(public_lb, "Switch back to anonymous")
+
+        # Editing the account profile automatically updates the leaderboard & breakdown.
+        profile = LearnerProfile.objects.get(user=self.user)
+        profile.certificate_name = "Augusta Ada King"
+        profile.about_me = "Updated bio from profile."
+        profile.save()
+
+        updated_lb = self.client.get(leaderboard_url)
+        self.assertContains(updated_lb, "Augusta Ada King")
+        self.assertNotContains(updated_lb, "Ada Lovelace")
+
+        updated_breakdown = self.client.get(breakdown_url)
+        self.assertContains(updated_breakdown, "Augusta Ada King")
+        self.assertContains(updated_breakdown, "Updated bio from profile.")
+
+        # 1-click switch back to anonymous (with next=leaderboard_url) hides profile again.
+        post_off = self.client.post(
+            toggle_url,
+            {"display_public_profile": "false", "next": leaderboard_url},
+        )
+        self.assertRedirects(post_off, leaderboard_url)
+        self.enrollment.refresh_from_db()
+        self.assertFalse(self.enrollment.display_public_profile)
+
+        reverted_lb = self.client.get(leaderboard_url)
+        self.assertContains(reverted_lb, "Happy Boyd")
+        self.assertNotContains(reverted_lb, "Augusta Ada King")
+
+        reverted_breakdown = self.client.get(breakdown_url)
+        self.assertContains(reverted_breakdown, "Happy Boyd")
+        self.assertNotContains(reverted_breakdown, "Updated bio from profile.")
+        self.assertNotContains(reverted_breakdown, "https://github.com/adalovelace")
+
+    def test_deanon_falls_back_to_legacy_enrollment_display_name_when_profile_name_empty(self):
+        LearnerProfile.objects.update_or_create(
+            user=self.user,
+            defaults={
+                "certificate_name": "",
+                "about_me": "Bio without certificate name",
+            },
+        )
+        self.user.first_name = ""
+        self.user.last_name = ""
+        self.user.save(update_fields=["first_name", "last_name"])
+        self.enrollment.display_name = "Legacy Custom Name"
+        self.enrollment.display_public_profile = True
+        self.enrollment.total_score = 10
+        self.enrollment.position_on_leaderboard = 1
+        self.enrollment.save()
+
+        breakdown = self.client.get(self.leaderboard_score_breakdown_url())
+        self.assertContains(breakdown, "Legacy Custom Name")
+        self.assertContains(breakdown, "Bio without certificate name")
+
+        lb = self.client.get(self.leaderboard_url())
+        self.assertContains(lb, "Legacy Custom Name")
+
+    def test_deanon_toggle_authorization_csrf_and_safe_redirect(self):
+        other = self.create_leaderboard_enrollment("Other Student", 50, 1)
+        other_toggle_url = reverse(
+            "cohort_leaderboard_toggle_public_profile",
+            kwargs={
+                "course_slug": self.course.course.slug,
+                "cohort_identifier": self.course.identifier,
+                "enrollment_id": other.id,
+            },
+        )
+        own_toggle_url = reverse(
+            "cohort_leaderboard_toggle_public_profile",
+            kwargs={
+                "course_slug": self.course.course.slug,
+                "cohort_identifier": self.course.identifier,
+                "enrollment_id": self.enrollment.id,
+            },
+        )
+
+        # Unauthenticated POST redirects to login.
+        unauth = self.client.post(own_toggle_url, {"display_public_profile": "true"})
+        self.assertEqual(unauth.status_code, 302)
+        self.assertIn(reverse("login"), unauth.url)
+
+        # Authenticated user cannot toggle someone else's enrollment (403).
+        self.client.force_login(self.user)
+        forbidden = self.client.post(other_toggle_url, {"display_public_profile": "true"})
+        self.assertEqual(forbidden.status_code, 403)
+        other.refresh_from_db()
+        self.assertFalse(other.display_public_profile)
+
+        # GET is rejected (405).
+        get_resp = self.client.get(own_toggle_url)
+        self.assertEqual(get_resp.status_code, 405)
+
+        # Unsafe external next URL is ignored and falls back to breakdown URL.
+        safe_redirect = self.client.post(
+            own_toggle_url,
+            {"display_public_profile": "true", "next": "https://evil.example/phish"},
+        )
+        self.assertRedirects(safe_redirect, self.leaderboard_score_breakdown_url())
+
+        # CSRF protection is enforced.
+        csrf_client = Client(enforce_csrf_checks=True)
+        csrf_client.force_login(self.user)
+        csrf_rejected = csrf_client.post(own_toggle_url, {"display_public_profile": "false"})
+        self.assertEqual(csrf_rejected.status_code, 403)
+
+    def test_deanon_reflects_in_project_gallery(self):
+        self.course.visible = True
+        self.course.save(update_fields=["visible"])
+        self.course.course.visible = True
+        self.course.course.save(update_fields=["visible"])
+        LearnerProfile.objects.update_or_create(
+            user=self.user,
+            defaults={"certificate_name": "Grace Hopper"},
+        )
+        self.enrollment.display_name = "Quiet Otter"
+        self.enrollment.save(update_fields=["display_name"])
+        project = Project.objects.create(
+            course=self.course,
+            slug="capstone",
+            title="Capstone Project",
+            state=ProjectState.COMPLETED.value,
+            submission_due_date=timezone.now() - timedelta(days=2),
+            peer_review_due_date=timezone.now() - timedelta(days=1),
+        )
+        ProjectSubmission.objects.create(
+            project=project,
+            student=self.user,
+            enrollment=self.enrollment,
+            github_link="https://github.com/example/capstone-repo",
+            commit_id="0" * 40,
+            passed=True,
+            project_score=10,
+            total_score=10,
+        )
+        gallery_url = reverse("all_projects")
+
+        anon_gallery = self.client.get(gallery_url)
+        self.assertEqual(anon_gallery.status_code, 200)
+        self.assertContains(anon_gallery, "Quiet Otter")
+        self.assertNotContains(anon_gallery, "Grace Hopper")
+
+        self.client.force_login(self.user)
+        toggle_url = reverse(
+            "cohort_leaderboard_toggle_public_profile",
+            kwargs={
+                "course_slug": self.course.course.slug,
+                "cohort_identifier": self.course.identifier,
+                "enrollment_id": self.enrollment.id,
+            },
+        )
+        self.client.post(toggle_url, {"display_public_profile": "true"})
+
+        public_gallery = self.client.get(gallery_url)
+        self.assertEqual(public_gallery.status_code, 200)
+        self.assertContains(public_gallery, "Grace Hopper")
+        self.assertNotContains(public_gallery, "Quiet Otter")
 
     def test_score_breakdown_shows_score_equations(self):
         self.set_homework_score_breakdown_fixture()

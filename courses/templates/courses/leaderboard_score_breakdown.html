@@ -1,11 +1,11 @@
 {% extends "core/content_page.html" %}
 {% load breadcrumbs custom_filters %}
 
-{% block document_title %}{{ enrollment.display_name }} — {{ enrollment.course.title }} — DataTalks.Club{% endblock %}
+{% block document_title %}{{ enrollment.public_display_name }} — {{ enrollment.course.title }} — DataTalks.Club{% endblock %}
 
 {% block metadata %}
     <meta name="robots" content="noindex">
-    <meta name="description" content="How {{ enrollment.display_name }} scored on {{ enrollment.course.title }}.">
+    <meta name="description" content="How {{ enrollment.public_display_name }} scored on {{ enrollment.course.title }}.">
 {% endblock %}
 
 {% block page_styles %}
@@ -61,9 +61,18 @@
       }
 
       .record-actions {
+        align-items: center;
         display: flex;
         flex-wrap: wrap;
         gap: var(--space-3);
+      }
+
+      .record-inline-form {
+        margin: 0;
+      }
+
+      .record-edit-profile {
+        font-size: 0.92rem;
       }
 
       /* One tile, so the shared 2-up grid is held to a single column of the
@@ -209,6 +218,10 @@
           width: 100%;
         }
 
+        .record-inline-form .cta {
+          width: 100%;
+        }
+
         .flag-dialog-actions {
           display: grid;
         }
@@ -226,7 +239,12 @@
         {% url 'cohort_leaderboard' enrollment.course.course.slug enrollment.course.identifier as leaderboard_url %}
         {% breadcrumbs "Courses" course_list_url enrollment.course.course.title course_family_url enrollment.course.identifier cohort_url "Leaderboard" leaderboard_url %}
         <div class="record-hero-inner">
-          <h1 id="record-heading">{{ enrollment.display_name }}</h1>
+          <h1 id="record-heading">{{ enrollment.public_display_name }}</h1>
+          {% if is_own_record and not enrollment.display_public_profile %}
+            <p class="record-about">
+              Your leaderboard record is anonymous by default. Show your profile to display your name, bio, and links from your account profile.
+            </p>
+          {% endif %}
           {% if public_profile and public_profile.about_me %}
             <p class="record-about">
               <strong>About me:</strong>
@@ -260,9 +278,22 @@
               {% url 'studio_courses_enrollment_edit' course_slug=enrollment.course.slug enrollment_id=enrollment.id as admin_enrollment_url %}
               {% include "core/_button.html" with href=admin_enrollment_url label="Admin" variant="secondary" compact=True title="Admin: Edit Enrollment" %}
             {% endif %}
-            {% if show_public_profile_settings_link %}
-              {% url 'cohort_enrollment' enrollment.course.course.slug enrollment.course.identifier as public_profile_url %}
-              {% include "core/_button.html" with href=public_profile_url label="Show public profile" variant="secondary" compact=True %}
+            {% if is_own_record %}
+              <form
+                method="post"
+                action="{% url 'cohort_leaderboard_toggle_public_profile' course_slug=enrollment.course.course.slug cohort_identifier=enrollment.course.identifier enrollment_id=enrollment.id %}"
+                class="record-inline-form"
+              >
+                {% csrf_token %}
+                {% if enrollment.display_public_profile %}
+                  <input type="hidden" name="display_public_profile" value="false">
+                  <button type="submit" class="cta cta-compact cta-secondary interactive-lift">Switch back to anonymous</button>
+                {% else %}
+                  <input type="hidden" name="display_public_profile" value="true">
+                  <button type="submit" class="cta cta-compact cta-primary interactive-lift">Show my profile on the leaderboard</button>
+                {% endif %}
+              </form>
+              <a class="band-link record-edit-profile" href="{% url 'account_settings' %}">Edit profile →</a>
             {% endif %}
             {% url 'cohort_leaderboard_complaint' course_slug=enrollment.course.course.slug cohort_identifier=enrollment.course.identifier enrollment_id=enrollment.id as flag_url %}
             {% if user.is_authenticated %}
@@ -270,7 +301,7 @@
               class="leaderboard-flag-button cta cta-compact cta-secondary interactive-lift"
               type="button"
               data-flag-url="{{ flag_url }}"
-              data-flag-name="{{ enrollment.display_name }}"
+              data-flag-name="{{ enrollment.public_display_name }}"
             >Flag this record</button>
             {% else %}
             {# Flagging needs an account; the anonymous page carries no CSRF token, so it stays in the page cache (intake 9da950e8). #}

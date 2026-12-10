@@ -89,9 +89,14 @@
       }
 
       .leaderboard-you-actions {
+        align-items: center;
         display: flex;
         flex-wrap: wrap;
         gap: var(--space-3);
+      }
+
+      .leaderboard-inline-form {
+        margin: 0;
       }
 
       /* --- the ranked rows ---------------------------------------------- */
@@ -232,6 +237,10 @@
         .leaderboard-you-actions {
           display: grid;
         }
+
+        .leaderboard-inline-form .cta {
+          width: 100%;
+        }
       }
 {% endblock %}
 
@@ -263,14 +272,30 @@
                 {% endif %}
               </p>
               <p class="leaderboard-note">
-                Display name: {{ current_student_enrollment.display_name }}
+                Display name: {{ current_student_enrollment.public_display_name }}
                 <a class="band-link" href="{% url 'cohort_enrollment' course.course.slug course.identifier %}">(change)</a>
               </p>
               {% if not current_student_enrollment.display_on_leaderboard %}
                 <p class="leaderboard-note">Your record is hidden from the public leaderboard.</p>
               {% endif %}
-              {% if current_student_enrollment.display_on_leaderboard %}
-                <div class="leaderboard-you-actions">
+              <div class="leaderboard-you-actions">
+                <form
+                  method="post"
+                  action="{% url 'cohort_leaderboard_toggle_public_profile' course_slug=course.course.slug cohort_identifier=course.identifier enrollment_id=current_student_enrollment.id %}"
+                  class="leaderboard-inline-form"
+                >
+                  {% csrf_token %}
+                  <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                  {% if current_student_enrollment.display_public_profile %}
+                    <input type="hidden" name="display_public_profile" value="false">
+                    <button type="submit" class="cta cta-compact cta-secondary interactive-lift">Switch back to anonymous</button>
+                  {% else %}
+                    <input type="hidden" name="display_public_profile" value="true">
+                    <button type="submit" class="cta cta-compact cta-primary interactive-lift">Show my profile on the leaderboard</button>
+                  {% endif %}
+                </form>
+                <a class="band-link leaderboard-note" href="{% url 'account_settings' %}">Edit profile →</a>
+                {% if current_student_enrollment.display_on_leaderboard %}
                   {% if current_student_page_number %}
                     {% with page_number=current_student_page_number|stringformat:"s" record_id=current_student_enrollment.id|stringformat:"s" %}
                       {% with record_url="?page="|add:page_number|add:"#record-"|add:record_id %}
@@ -284,8 +309,8 @@
                       {% endwith %}
                     {% endwith %}
                   {% endif %}
-                </div>
-              {% endif %}
+                {% endif %}
+              </div>
             </aside>
           {% endif %}
         </div>

@@ -677,7 +677,7 @@
                   </td>
                   <td class="gallery-cell-words" data-label="Author">
                     <a href="{% url 'cohort_leaderboard_score_breakdown' course_slug=submission.family.slug cohort_identifier=submission.cohort.identifier enrollment_id=submission.enrollment.id %}" rel="nofollow">
-                      {{ submission.enrollment.display_name }}
+                      {{ submission.enrollment.public_display_name }}
                     </a>
                   </td>
                   <td class="gallery-cell-fact gallery-cell-result" data-label="Result">

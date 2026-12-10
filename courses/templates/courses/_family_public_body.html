@@ -157,7 +157,7 @@
                   {% endif %}
                   <p class="family-proof-byline">
                     by
-                    <a href="{% url 'cohort_leaderboard_score_breakdown' course_slug=course_family.slug cohort_identifier=submission.cohort.identifier enrollment_id=submission.enrollment.id %}" rel="nofollow">{{ submission.enrollment.display_name }}</a>
+                    <a href="{% url 'cohort_leaderboard_score_breakdown' course_slug=course_family.slug cohort_identifier=submission.cohort.identifier enrollment_id=submission.enrollment.id %}" rel="nofollow">{{ submission.enrollment.public_display_name }}</a>
                     · {{ submission.cohort.identifier }} cohort
                   </p>
                   {% if submission.repo_enrichment.public_summary %}

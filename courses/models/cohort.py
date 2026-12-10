@@ -1167,6 +1167,30 @@ class CourseRegistration(models.Model):
         return f"{self.email_normalized} registered for {self.campaign}"
 
 
+def resolve_leaderboard_display_name(
+    *,
+    display_public_profile: bool,
+    enrollment_display_name: str,
+    profile_name: str | None = None,
+    user_full_name: str | None = None,
+) -> str:
+    """Return the public display name for an enrollment.
+
+    Anonymous by default (``display_public_profile=False``): returns the
+    enrollment's ``display_name`` (the generated pseudonym or per-course
+    handle). When de-anonymized (``display_public_profile=True``): reads
+    directly from the learner's account profile (``LearnerProfile.certificate_name``
+    first, then ``User.get_full_name()``), falling back cleanly to
+    ``enrollment_display_name`` if those profile fields are empty.
+    """
+    if display_public_profile:
+        for candidate in (profile_name, user_full_name):
+            cleaned = (candidate or "").strip()
+            if cleaned:
+                return cleaned
+    return enrollment_display_name
+
+
 class Enrollment(models.Model):
     class Meta:
         unique_together = ["student", "course"]
@@ -1216,6 +1240,22 @@ class Enrollment(models.Model):
         verbose_name="Disable learning in public",
         help_text="When enabled, all learning in public scores are removed and future submissions are not counted"
     )
+
+    @property
+    def public_display_name(self) -> str:
+        if not self.display_public_profile:
+            return self.display_name
+        from courses.models.learner_profile import learner_profile_for
+
+        profile = learner_profile_for(self.student)
+        profile_name = profile.certificate_name if profile is not None else None
+        user_full_name = self.student.get_full_name() if self.student_id else ""
+        return resolve_leaderboard_display_name(
+            display_public_profile=True,
+            enrollment_display_name=self.display_name,
+            profile_name=profile_name,
+            user_full_name=user_full_name,
+        )
 
     def save(self, *args, **kwargs):
         if not self.display_name:

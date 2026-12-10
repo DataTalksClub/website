@@ -120,6 +120,11 @@ urlpatterns = [
         name="cohort_leaderboard_score_breakdown",
     ),
     path(
+        "<slug:course_slug>/<slug:cohort_identifier>/leaderboard/<int:enrollment_id>/profile-visibility",
+        course_leaderboard.toggle_leaderboard_public_profile_view,
+        name="cohort_leaderboard_toggle_public_profile",
+    ),
+    path(
         "<slug:course_slug>/<slug:cohort_identifier>/leaderboard/<int:enrollment_id>/report",
         course_leaderboard.leaderboard_complaint_view,
         name="cohort_leaderboard_complaint",
@@ -323,6 +328,11 @@ urlpatterns = [
         "<slug:course_slug>/leaderboard/<int:enrollment_id>/",
         course_leaderboard.leaderboard_score_breakdown_view,
         name="leaderboard_score_breakdown",
+    ),
+    path(
+        "<slug:course_slug>/leaderboard/<int:enrollment_id>/profile-visibility",
+        course_leaderboard.toggle_leaderboard_public_profile_view,
+        name="leaderboard_toggle_public_profile",
     ),
     path(
         "<slug:course_slug>/leaderboard/<int:enrollment_id>/report",

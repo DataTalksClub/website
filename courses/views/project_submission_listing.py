@@ -1,8 +1,11 @@
 from typing import cast
 
+from django.contrib.auth import get_user_model
 from django.core.paginator import Page, Paginator
-from django.db.models import Count, Q
+from django.db.models import Count, OuterRef, Q, Subquery
 
+from courses.models.cohort import resolve_leaderboard_display_name
+from courses.models.learner_profile import LearnerProfile
 from courses.models.project import (
     PeerReviewState,
     ProjectState,
@@ -41,6 +44,10 @@ class _PublicEnrollmentRef:
         self.id = enrollment_id
         self.pk = enrollment_id
         self.display_name = display_name
+
+    @property
+    def public_display_name(self) -> str:
+        return self.display_name
 
 
 class _PublicProjectSubmissionRow:
@@ -149,8 +156,15 @@ def paginate_project_submissions(request, submissions):
 
 def project_submission_row_tuples(project) -> list[tuple]:
     """Ordered public submission value tuples for an assignment, without ORM hydration."""
-    return list(
-        _project_submissions_queryset(project).values_list(
+    profile_name_subquery = Subquery(
+        LearnerProfile.objects.filter(user_id=OuterRef("enrollment__student_id")).values(
+            "certificate_name"
+        )[:1]
+    )
+    raw_rows = list(
+        _project_submissions_queryset(project)
+        .annotate(enrollment_profile_name=profile_name_subquery)
+        .values_list(
             "pk",
             "github_link",
             "passed",
@@ -160,8 +174,71 @@ def project_submission_row_tuples(project) -> list[tuple]:
             "review_count",
             "enrollment_id",
             "enrollment__display_name",
+            "enrollment__display_public_profile",
+            "enrollment__student_id",
+            "enrollment_profile_name",
         )
     )
+    fallback_user_ids = {
+        student_id
+        for (
+            _,
+            _,
+            _,
+            _,
+            _,
+            _,
+            _,
+            _,
+            _,
+            display_public_profile,
+            student_id,
+            profile_name,
+        ) in raw_rows
+        if display_public_profile and not (profile_name or "").strip()
+    }
+    fallback_names: dict[int, str] = {}
+    if fallback_user_ids:
+        user_model = get_user_model()
+        for user_id, first_name, last_name in user_model.objects.filter(
+            id__in=fallback_user_ids
+        ).values_list("id", "first_name", "last_name"):
+            full_name = f"{first_name or ''} {last_name or ''}".strip()
+            if full_name:
+                fallback_names[user_id] = full_name
+
+    return [
+        (
+            pk,
+            github_link,
+            passed,
+            project_score,
+            repo_status,
+            vote_count,
+            review_count,
+            enrollment_id,
+            resolve_leaderboard_display_name(
+                display_public_profile=display_public_profile,
+                enrollment_display_name=enrollment_display_name,
+                profile_name=profile_name,
+                user_full_name=fallback_names.get(student_id),
+            ),
+        )
+        for (
+            pk,
+            github_link,
+            passed,
+            project_score,
+            repo_status,
+            vote_count,
+            review_count,
+            enrollment_id,
+            enrollment_display_name,
+            display_public_profile,
+            student_id,
+            profile_name,
+        ) in raw_rows
+    ]
 
 
 def project_submission_rows(project) -> list:
@@ -174,7 +251,11 @@ def _project_submissions_queryset(project):
         project=project,
         volunteer_review_only=False,
     )
-    submissions = submissions.select_related("enrollment")
+    submissions = submissions.select_related(
+        "enrollment",
+        "enrollment__student",
+        "enrollment__student__learner_profile",
+    )
     submissions = submissions.annotate(
         vote_count=Count("votes", distinct=True),
         review_count=Count(

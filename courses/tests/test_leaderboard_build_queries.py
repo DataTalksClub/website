@@ -156,12 +156,23 @@ class EnrollmentFormLeaderboardInvalidationTests(TestCase):
 
         self.assertIsNone(cache.get(f"leaderboard:{self.course.id}"))
 
-    def test_unrelated_change_keeps_cached_rows(self):
+    def test_public_profile_change_invalidates_cached_rows(self):
         self.save(
             {
                 "display_name": "Old Name",
                 "display_on_leaderboard": "on",
                 "display_public_profile": "on",
+            }
+        )
+
+        self.assertIsNone(cache.get(f"leaderboard:{self.course.id}"))
+
+    def test_unrelated_change_keeps_cached_rows(self):
+        self.save(
+            {
+                "display_name": "Old Name",
+                "display_on_leaderboard": "on",
+                "certificate_name": "Cert Name While Anonymous",
             }
         )
 
