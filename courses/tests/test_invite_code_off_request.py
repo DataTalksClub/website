@@ -90,6 +90,16 @@ class CohortPageInviteCodeTests(InviteLinkTestBase):
         self.assertEqual(create_missing_invite_codes(), 1)
         self.assertIsNotNone(stored_invite_code(self.learner))
 
+    def test_worker_backfills_a_confirmed_registration_matched_only_by_email(self) -> None:
+        CourseRegistration.objects.filter(user=self.learner).update(user=None)
+        self.assertEqual(create_missing_invite_codes(), 1)
+
+        code = stored_invite_code(self.learner)
+        self.assertIsNotNone(code)
+        response, primary, inserts = self._first_view()
+        self.assertEqual((inserts, primary), ([], []))
+        self.assertTrue(response.context["invite_link"].url.endswith(f"?ref={code}"))
+
     def test_the_sweep_runs_on_the_worker(self) -> None:
         from community_base.jobs.registry import registered_schedules
 

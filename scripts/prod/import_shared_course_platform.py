@@ -818,9 +818,12 @@ def _mapping() -> dict[
         {
             "homework": _COPIED,
             "last_calculated": "copied verbatim (decision 13)",
-            **concrete(site.HomeworkStatistics, {"id", "homework", "last_calculated"}),
+            **concrete(
+                site.HomeworkStatistics, {"id", "homework", "last_calculated", "answer_groups"}
+            ),
+            "answer_groups": _STAYS,
         },
-        written(site.HomeworkStatistics, set()),
+        written(site.HomeworkStatistics, {"answer_groups"}),
         frozenset(),
     )
 
@@ -1740,14 +1743,14 @@ def _import_answers(site: Any, maps: _Maps, report: _Report) -> None:
 def _import_homework_statistics(site: Any, maps: _Maps, report: _Report) -> None:
     from community_base.coursework.models import HomeworkStatistics
 
-    rows = list(site.HomeworkStatistics.objects.select_related("homework").order_by("pk"))
+    rows = list(site.HomeworkStatistics.objects.defer("answer_groups").order_by("pk"))
     report.family("homework_statistics", len(rows))
     stat_fields = [
         field.name
         for field in site.HomeworkStatistics._meta.get_fields()
         if getattr(field, "concrete", False)
         and not field.primary_key
-        and field.name not in {"homework", "last_calculated"}
+        and field.name not in {"homework", "last_calculated", "answer_groups"}
     ]
     for row in rows:
         values = {name: getattr(row, name) for name in stat_fields}

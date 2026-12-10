@@ -9,6 +9,7 @@ free-form table orders ties exactly as the row-by-row count did.
 """
 
 from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from community_base.coursework.answer_crypto import HomeworkAnswerCryptoError
@@ -52,9 +53,10 @@ class QuestionStat:
 
 #: One distinct answer of one question: ``(answer text, times given, times correct)``.
 AnswerGroup = tuple[str | None, int, int]
+AnswerGroups = dict[str, list[AnswerGroup]]
 
 
-def answer_groups(homework: Homework) -> dict[int, list[AnswerGroup]]:
+def answer_groups(homework: Homework) -> AnswerGroups:
     """Each question's distinct answers with their counts, in one grouped statement."""
 
     rows = (
@@ -67,18 +69,27 @@ def answer_groups(homework: Homework) -> dict[int, list[AnswerGroup]]:
         )
         .order_by("first")
     )
-    groups: dict[int, list[AnswerGroup]] = {}
+    groups: AnswerGroups = {}
     for row in rows:
-        groups.setdefault(row["question_id"], []).append(
+        groups.setdefault(str(row["question_id"]), []).append(
             (row["answer_text"], row["given"], row["correct"])
         )
     return groups
 
 
-def homework_question_stats(homework: Homework) -> list[QuestionStat]:
-    questions = list(Question.objects.filter(homework=homework).order_by("id"))
-    groups = answer_groups(homework)
-    return [_build_question_stat(question, groups.get(question.id, [])) for question in questions]
+def homework_question_stats(
+    homework: Homework,
+    *,
+    questions: Sequence[Question] | None = None,
+    groups: AnswerGroups | None = None,
+) -> list[QuestionStat]:
+    if questions is None:
+        questions = list(Question.objects.filter(homework=homework).order_by("id"))
+    if groups is None:
+        groups = answer_groups(homework)
+    return [
+        _build_question_stat(question, groups.get(str(question.pk), [])) for question in questions
+    ]
 
 
 def _build_question_stat(question: Question, groups: list[AnswerGroup]) -> QuestionStat:

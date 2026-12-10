@@ -44,9 +44,10 @@ from urllib.parse import urlencode
 from uuid import UUID
 
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
-from django.db.models import Count, F, Max, Q, QuerySet
-from django.db.models.functions import Coalesce
+from django.db.models import Count, Exists, F, Max, OuterRef, Q, QuerySet
+from django.db.models.functions import Coalesce, Lower, Trim
 from django.urls import reverse
 
 from courses.models.cohort import Cohort, Course, CourseRegistration, RegistrationCampaign
@@ -164,13 +165,17 @@ def create_missing_invite_codes(limit: int = INVITE_CODE_SWEEP_LIMIT) -> int:
     the next run.  Returns how many members were missing one.
     """
 
+    confirmed = CourseRegistration.objects.filter(email_confirmed=True)
+    linked = confirmed.filter(user_id=OuterRef("pk"))
+    # The cohort page also recognizes a registration by normalized email.
+    by_email = confirmed.exclude(email_normalized="").filter(
+        email_normalized=Lower(Trim(OuterRef("email")))
+    )
     user_ids = list(
-        CourseRegistration.objects.filter(
-            email_confirmed=True, user__isnull=False, user__invite_code__isnull=True
-        )
-        .values_list("user_id", flat=True)
-        .distinct()
-        .order_by("user_id")[:limit]
+        get_user_model()
+        .objects.filter(Exists(linked) | Exists(by_email), invite_code__isnull=True)
+        .order_by("pk")
+        .values_list("pk", flat=True)[:limit]
     )
     InviteCode.objects.bulk_create(
         [InviteCode(user_id=user_id, code=_new_code()) for user_id in user_ids],

@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
 from django.contrib import messages
@@ -12,7 +13,7 @@ from core.seo import PRODUCTION_CANONICAL_HOST
 from courses.assignment_statistics import homework_statistics_preview
 from courses.homework_question_stats import QuestionStat, homework_question_stats
 from courses.models.cohort import Cohort
-from courses.models.homework import Homework, HomeworkStatistics, Submission
+from courses.models.homework import Homework, HomeworkStatistics, Question, Submission
 from courses.versioned_cache import HOMEWORK_STATS_PAGE_CACHE
 from courses.views.homework_context import _savepoint_scope, homework_detail_objects
 from courses.views.url_utils import canonical_cohort_url_kwargs
@@ -41,14 +42,16 @@ def homework_stats_page_data(homework: Homework) -> HomeworkStatsPageData:
     return homework_stats_page_entry(homework)[0]
 
 
-def homework_stats_page_entry(homework: Homework) -> tuple[HomeworkStatsPageData, dict]:
+def homework_stats_page_entry(
+    homework: Homework, questions: Sequence[Question] | None = None
+) -> tuple[HomeworkStatsPageData, dict]:
     """The page's statistics, read without a single write (intake 5dc7f3e2).
 
     A homework with no statistics row yet, or one written before its
     submissions arrived ("0 submissions" over a breakdown counting 969),
     shows the row computed in memory from its submissions; the worker stores
-    it (``courses.homework_statistics_jobs``), and that write replaces this
-    cache's generation.  The first view used to create the row on the
+    it (``courses.homework_statistics_jobs``), and that write bumps this
+    homework's version.  The first view used to create the row on the
     primary inside the GET.
 
     Returns the data and the page-cache dependency read before it was built:
@@ -74,7 +77,9 @@ def homework_stats_page_entry(homework: Homework) -> tuple[HomeworkStatsPageData
             stats = homework_statistics_preview(homework)
         page_data = HomeworkStatsPageData(
             stats=stats,
-            question_stats=homework_question_stats(homework),
+            question_stats=homework_question_stats(
+                homework, questions=questions, groups=stats.answer_groups
+            ),
         )
         if any(stat.answer_key_unavailable for stat in page_data.question_stats):
             raise _DegradedStatistics(page_data)
@@ -125,8 +130,9 @@ def scored_homework_statistics_response(
     request: HttpRequest,
     course: Cohort,
     homework: Homework,
+    questions: Sequence[Question],
 ):
-    page_data, dependency = homework_stats_page_entry(homework)
+    page_data, dependency = homework_stats_page_entry(homework, questions)
     if not request.user.is_authenticated:
         # The anonymous render joins the page cache (intake 5dc7f3e2): it is
         # the same for every visitor (no answer key) and is served only while
@@ -181,5 +187,6 @@ def homework_statistics(
         request,
         course,
         homework,
+        detail_objects.questions,
     )
     return response
