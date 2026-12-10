@@ -51,6 +51,12 @@
         margin-top: var(--space-5);
       }
 
+      .lesson-edit-note {
+        color: var(--muted);
+        font-size: 0.88rem;
+        margin-top: var(--space-5);
+      }
+
       .lesson-nav {
         align-items: center;
         border-top: var(--seam);
@@ -107,6 +113,18 @@
             {% endif %}
 
             {% include "courses/_delivery_panel.html" with terminal_homework=terminal_homework %}
+
+            {% if lesson_edit_url %}
+              <p class="lesson-edit-note" data-testid="lesson-edit-pr">
+                See an error?
+                <a
+                  class="band-link"
+                  href="{{ lesson_edit_url }}"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >Send a PR to update this lesson</a>.
+              </p>
+            {% endif %}
 
             <nav class="lesson-nav" aria-label="Module reading navigation">
                 {% if previous_lesson %}

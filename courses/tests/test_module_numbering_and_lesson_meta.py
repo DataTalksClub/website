@@ -77,15 +77,16 @@ class ModuleNumberingTests(SimpleTestCase):
 
 class ExtrasHeadingTests(SimpleTestCase):
     def test_heading_names_only_what_the_module_has(self) -> None:
-        self.assertEqual(ModuleSyllabus(notes=LINK).extras_heading, "Community notes")
+        self.assertEqual(ModuleSyllabus(notes=LINK).extras_heading, "")
+        self.assertFalse(ModuleSyllabus(notes=LINK).has_extras)
         self.assertEqual(ModuleSyllabus(code_url="https://x").extras_heading, "Code")
         self.assertEqual(
-            ModuleSyllabus(code_url="https://x", notes=LINK).extras_heading,
-            "Code and community notes",
+            ModuleSyllabus(recordings=LINK, code_url="https://x").extras_heading,
+            "Recordings and code",
         )
         self.assertEqual(
-            ModuleSyllabus(recordings=LINK, code_url="https://x", notes=LINK).extras_heading,
-            "Recordings, code and notes",
+            ModuleSyllabus(recordings=LINK, further=LINK, code_url="https://x").extras_heading,
+            "Recordings, further reading and code",
         )
         self.assertEqual(ModuleSyllabus().extras_heading, "")
 
@@ -103,6 +104,24 @@ class LessonMetaTests(SimpleTestCase):
         self.assertEqual(lesson_body_html(html, "Introduction"), html)
         self.assertEqual(
             lesson_body_html("<p>a</p><h2>Intro</h2>", "Intro"), "<p>a</p><h2>Intro</h2>"
+        )
+
+    def test_legacy_notes_sections_are_stripped(self) -> None:
+        html = (
+            "<h2>What's next</h2><p>Stay tuned.</p>"
+            "<h2>Notes</h2><hr><h3>Summary</h3><p>Old student notes.</p>"
+        )
+        self.assertEqual(
+            lesson_body_html(html, "Summary"), "<h2>What's next</h2><p>Stay tuned.</p>"
+        )
+
+        with_following = (
+            "<p>Intro.</p><h2>Community notes</h2><ul><li>Link</li></ul>"
+            "<h2>Exercises</h2><p>Do 1.</p>"
+        )
+        self.assertEqual(
+            lesson_body_html(with_following, "Intro"),
+            "<p>Intro.</p><h2>Exercises</h2><p>Do 1.</p>",
         )
 
     def test_description_is_the_first_real_paragraph_cut_near_155(self) -> None:
@@ -177,8 +196,9 @@ class SharedPagesNumberingTests(SharedWorldTestCase):
         self.assertIn("Module 3 ·", body[: body.index('data-testid="course-rail"')])
         self.assertContains(response, '<h1 id="module-heading">Deep Learning</h1>', html=False)
         self.assertContains(response, "<title>Deep Learning — LLM Zoomcamp")
-        self.assertContains(response, '<h2 id="extras-heading">Community notes</h2>', html=False)
+        self.assertNotContains(response, "Community notes")
         self.assertNotContains(response, "Recordings, code and notes")
+        self.assertNotContains(response, 'data-testid="module-extras"')
 
     def test_continue_to_next_module_uses_the_next_rail_row(self) -> None:
         from django.contrib.auth import get_user_model
@@ -211,6 +231,41 @@ class SharedPagesNumberingTests(SharedWorldTestCase):
         self.assertNotContains(response, "<h2>Introduction</h2>")
         self.assertContains(response, "<h2>Setup</h2>")
         self.assertNotContains(response, "in the current LLM Zoomcamp curriculum")
+
+    def test_module_overview_renders_intro_and_non_license_sections(self) -> None:
+        self.module.overview_intro_markdown = (
+            "In this module we build an agent. Start with [Intro](01-intro.md)."
+        )
+        self.module.overview_sections = [
+            {"heading": "License", "markdown": "CC-BY 4.0 boilerplate."},
+            {"heading": "Setup guides", "markdown": "- [Local setup](https://example.com/setup)"},
+        ]
+        self.module.save(update_fields=["overview_intro_markdown", "overview_sections"])
+
+        response = self.client.get(self.module_url())
+
+        self.assertContains(response, 'data-testid="module-build"')
+        self.assertContains(response, "In this module we build an agent.")
+        self.assertContains(response, f'href="{self.lesson_url()}"')
+        self.assertContains(response, "Setup guides")
+        self.assertNotContains(response, "CC-BY 4.0 boilerplate.")
+
+    def test_lesson_page_renders_github_edit_pr_link(self) -> None:
+        self.course.github_repo_url = "https://github.com/DataTalksClub/llm-zoomcamp"
+        self.course.save(update_fields=["github_repo_url"])
+        self.module.code_url = (
+            "https://github.com/DataTalksClub/llm-zoomcamp/tree/master/01-agentic-rag"
+        )
+        self.module.save(update_fields=["code_url"])
+
+        response = self.client.get(self.lesson_url())
+
+        self.assertContains(response, 'data-testid="lesson-edit-pr"')
+        self.assertContains(response, "Send a PR to update this lesson")
+        self.assertContains(
+            response,
+            f'href="https://github.com/DataTalksClub/llm-zoomcamp/edit/master/{self.lesson.source_path}"',
+        )
 
 
 class LessonTitlesAreUniqueTests(SharedWorldTestCase):

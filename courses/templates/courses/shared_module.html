@@ -14,34 +14,40 @@
 
 {% block page_styles %}
       {% comment %}
-        One shared module, laid out the way AI Shipping Labs lays a module
-        out: the module rail on the left (this module only: its lessons and
-        homework -- the lesson pages' own rail) and the module's syllabus
-        beside it.  The cream header carries the trail,
-        the title, the one-line summary and the key facts, the signed-in
-        learner's progress and the page's one primary action.  The syllabus
-        holds what the rail cannot say: what you'll build, the lessons with
-        their descriptions and lengths grouped into the module's parts, the
-        homework with its status, and the recordings, code and notes.  The
-        rail stays compact (titles and ticks); the syllabus is the rich list.
+        One shared module: the module rail on the left (this module only: its
+        lessons and homework) and the module's overview, topic breakdown,
+        homework and resources beside it.  The cream header pairs the trail,
+        title, summary, facts, signed-in progress and primary/secondary actions
+        with the course's illustration so the wide header stays balanced.
       {% endcomment %}
       :root {
         --page: var(--lavender);
       }
 
+      .module-hero {
+        padding-block: var(--space-6);
+      }
+
       .module-hero .breadcrumbs {
-        margin-bottom: var(--space-eyebrow);
-        margin-top: calc(var(--space-3) * -1);
+        margin-bottom: var(--space-3);
+        margin-top: 0;
+      }
+
+      .module-hero-grid {
+        align-items: center;
+        display: grid;
+        gap: var(--space-4) var(--space-6);
       }
 
       .module-hero-inner {
         display: grid;
-        gap: var(--space-stack);
+        gap: var(--space-3);
         max-width: calc(var(--measure) + 2.5rem);
+        min-width: 0;
       }
 
       .module-hero h1 {
-        font-size: clamp(2.1rem, 4.9vw, 3.2rem);
+        font-size: clamp(1.9rem, 4.2vw, 2.75rem);
         letter-spacing: -0.03em;
         text-wrap: balance;
       }
@@ -49,7 +55,8 @@
       .module-lede {
         color: var(--body-text);
         font-size: clamp(0.95rem, 1.5vw, 1.05rem);
-        line-height: 1.6;
+        line-height: 1.55;
+        max-width: var(--measure);
       }
 
       .module-progress {
@@ -62,8 +69,30 @@
         align-items: center;
         display: flex;
         flex-wrap: wrap;
-        gap: var(--space-3) var(--space-5);
-        margin-top: var(--space-2);
+        gap: var(--space-3);
+        margin-top: var(--space-1);
+      }
+
+      .module-hero-art {
+        display: none;
+      }
+
+      @media (min-width: 48rem) {
+        .module-hero-grid {
+          grid-template-columns: minmax(0, 1fr) 11rem;
+        }
+
+        .module-hero-art {
+          aspect-ratio: 1;
+          display: block;
+          justify-self: end;
+          width: 11rem;
+        }
+
+        .module-hero-art .doodle {
+          height: 100%;
+          object-fit: contain;
+        }
       }
 
       .module-main {
@@ -72,8 +101,25 @@
       }
 
       .module-intro {
-        font-size: 1.05rem;
+        font-size: 1.02rem;
         line-height: 1.7;
+      }
+
+      .module-overview-prose > :first-child {
+        margin-top: 0;
+      }
+
+      .module-overview-prose > :last-child {
+        margin-bottom: 0;
+      }
+
+      .module-overview-section {
+        margin-top: var(--space-5);
+      }
+
+      .module-overview-section h3 {
+        font-size: 1.1rem;
+        margin-bottom: var(--space-2);
       }
 
       .module-outcomes {
@@ -99,79 +145,66 @@
       }
 
       .syllabus-part-head h3 {
-        font-size: 1.15rem;
+        font-size: 1.12rem;
       }
 
-      .syllabus-lessons {
-        background: var(--card);
-        border: var(--border-soft);
-        border-radius: var(--radius-card);
+      .syllabus-outline {
+        border-top: var(--rule);
+        display: grid;
         list-style: none;
         margin: 0;
-        overflow: hidden;
         padding: 0;
       }
 
-      .syllabus-lesson {
-        align-items: start;
-        display: grid;
-        gap: var(--space-3);
-        grid-template-columns: 1.9rem minmax(0, 1fr) auto;
-        padding: var(--space-3) var(--space-4);
-      }
-
-      .syllabus-lesson + .syllabus-lesson {
-        border-top: var(--rule);
-      }
-
-      .syllabus-lesson.is-next {
-        background: var(--lavender-deep);
-      }
-
-      /* The shared disc spans the accordion summary's two lines; a lesson
-         row holds its own title and description beside it. */
-      .syllabus-lesson .module-number {
-        grid-row: auto;
-      }
-
-      .syllabus-lesson .module-number.is-read {
-        background: var(--mint);
-        border-color: var(--green-deep);
-        color: var(--green-deep);
-      }
-
-      .syllabus-lesson-text {
+      .syllabus-topic {
+        border-bottom: var(--rule);
         display: grid;
         gap: var(--space-1);
-        min-width: 0;
+        padding: var(--space-3) 0;
       }
 
-      .syllabus-lesson-link {
-        align-items: center;
+      .syllabus-topic.is-next {
+        background: var(--lavender-deep);
+        border-radius: var(--radius-control);
+        padding-inline: var(--space-3);
+      }
+
+      .syllabus-topic-head {
+        align-items: baseline;
+        display: flex;
+        gap: var(--space-3);
+        justify-content: space-between;
+      }
+
+      .syllabus-topic-link {
         color: var(--ink);
-        display: inline-flex;
         font-weight: 700;
-        min-height: 1.9rem;
         text-decoration: none;
       }
 
-      .syllabus-lesson-link:hover,
-      .syllabus-lesson-link:focus-visible {
+      .syllabus-topic-link:hover,
+      .syllabus-topic-link:focus-visible {
         text-decoration: underline;
         text-underline-offset: 0.2em;
       }
 
-      .syllabus-lesson-desc {
+      .syllabus-topic-desc {
         color: var(--body-text);
         font-size: 0.92rem;
-        line-height: 1.5;
+        line-height: 1.55;
       }
 
-      .syllabus-lesson-meta {
+      .syllabus-topic-meta {
         align-items: center;
         display: inline-flex;
-        min-height: 1.9rem;
+        flex: none;
+        gap: var(--space-2);
         white-space: nowrap;
+      }
+
+      .syllabus-topic-done {
+        color: var(--green-deep);
+        font-weight: 700;
       }
 
       .module-work {
@@ -238,15 +271,6 @@
       }
 
       @media (max-width: 47.99rem) {
-        .syllabus-lesson {
-          grid-template-columns: 1.9rem minmax(0, 1fr);
-        }
-
-        .syllabus-lesson-meta {
-          grid-column: 2;
-          min-height: 0;
-        }
-
         .module-extra {
           grid-template-columns: minmax(0, 1fr);
         }
@@ -269,52 +293,56 @@
         {% url 'course_list' as course_list_url %}
         {% url 'course_family' course_family.slug as course_family_url %}
         {% breadcrumbs "Courses" course_list_url course_family.title course_family_url %}
-        <div class="module-hero-inner">
-          <h1 id="module-heading">{{ module.display_title }}</h1>
-          {% if module.summary %}
-            <p class="module-lede">{{ module.summary }}</p>
-          {% endif %}
-          <p class="mono-note" data-testid="module-facts">
-            Module {{ module.number }} ·
-            {{ lessons|length }} lesson{{ lessons|length|pluralize }}
-            {% if syllabus.total_minutes %}
-              · {{ syllabus.total_minutes|minutes_label }}
+        <div class="module-hero-grid">
+          <div class="module-hero-inner">
+            <h1 id="module-heading">{{ module.display_title }}</h1>
+            {% if module.summary %}
+              <p class="module-lede">{{ module.summary }}</p>
             {% endif %}
-            {% if rail_homework and rail_homework.due_date and not rail_self_paced %}
-              · homework {% if rail_homework.state == "OP" %}due{% else %}closed{% endif %} {{ rail_homework.due_date|date:"M j, Y" }}
+            <p class="mono-note" data-testid="module-facts">
+              Module {{ module.number }} ·
+              {{ lessons|length }} lesson{{ lessons|length|pluralize }}
+              {% if syllabus.total_minutes %}
+                · {{ syllabus.total_minutes|minutes_label }}
+              {% endif %}
+              {% if rail_homework and rail_homework.due_date and not rail_self_paced %}
+                · homework {% if rail_homework.state == "OP" %}due{% else %}closed{% endif %} {{ rail_homework.due_date|date:"M j, Y" }}
+              {% endif %}
+            </p>
+            {% if user.is_authenticated and lessons %}
+              <div class="module-progress" data-testid="module-progress">
+                {% include "core/_progress_bar.html" with value=read_count max=lessons|length percent=read_percent label="Lessons done" %}
+                <p class="mono-note">{{ read_count }} of {{ lessons|length }} lesson{{ lessons|length|pluralize }} done{% if rail_homework_state %} · homework {{ rail_homework_state.label|lower }}{% endif %}</p>
+              </div>
             {% endif %}
-          </p>
-          {% if user.is_authenticated and lessons %}
-            <div class="module-progress" data-testid="module-progress">
-              {% include "core/_progress_bar.html" with value=read_count max=lessons|length percent=read_percent label="Lessons done" %}
-              <p class="mono-note">{{ read_count }} of {{ lessons|length }} lesson{{ lessons|length|pluralize }} done{% if rail_homework_state %} · homework {{ rail_homework_state.label|lower }}{% endif %}</p>
-            </div>
-          {% endif %}
-          {% if primary_action %}
-            <div class="module-actions">
-              {% include "core/_button.html" with href=primary_action.url label=primary_action.label aria_label=primary_action.aria variant="primary" %}
-              {% if primary_action.note %}
-                <span class="mono-note">{{ primary_action.note }}</span>
-              {% endif %}
-              {% if registration_action %}
-                {% include "core/_button.html" with href=registration_action.url label=registration_action.label aria_label=registration_action.aria variant="secondary" %}
-              {% endif %}
-            </div>
-          {% endif %}
+            {% if primary_action %}
+              <div class="module-actions">
+                {% include "core/_button.html" with href=primary_action.url label=primary_action.label aria_label=primary_action.aria variant="primary" compact=True %}
+                {% if registration_action %}
+                  {% include "core/_button.html" with href=registration_action.url label=registration_action.label aria_label=registration_action.aria variant="secondary" compact=True %}
+                {% endif %}
+              </div>
+            {% endif %}
+          </div>
+          <div class="module-hero-art" aria-hidden="true">
+            {% include "core/_course_illustration.html" with family_slug=course_family.slug sizes="176px" fetchpriority="high" only %}
+          </div>
         </div>
 {% endblock %}
 
 {% block page_content %}
       <div class="module-layout shell-breakout">
         <div class="module-main">
-          {% if syllabus.intro or syllabus.outcomes %}
+          {% if syllabus.has_overview %}
             <section aria-labelledby="build-heading" data-testid="module-build">
               <div class="band-head">
                 <div>
-                  <h2 id="build-heading">What you'll build</h2>
+                  <h2 id="build-heading">Module overview</h2>
                 </div>
               </div>
-              {% if syllabus.intro %}
+              {% if syllabus.intro_html %}
+                <div class="prose module-overview-prose">{{ syllabus.intro_html|safe }}</div>
+              {% elif syllabus.intro %}
                 <p class="module-intro">{{ syllabus.intro }}</p>
               {% endif %}
               {% if syllabus.outcomes %}
@@ -324,13 +352,21 @@
                   {% endfor %}
                 </ul>
               {% endif %}
+              {% for section in syllabus.sections %}
+                <div class="module-overview-section">
+                  {% if section.heading %}
+                    <h3>{{ section.heading }}</h3>
+                  {% endif %}
+                  <div class="prose module-overview-prose">{{ section.html|safe }}</div>
+                </div>
+              {% endfor %}
             </section>
           {% endif %}
 
           <section aria-labelledby="lessons-heading" data-testid="module-syllabus">
             <div class="band-head">
               <div>
-                <h2 id="lessons-heading">Lessons</h2>
+                <h2 id="lessons-heading">What you'll cover</h2>
               </div>
             </div>
             {% for part in syllabus.parts %}
@@ -343,22 +379,24 @@
                     {% endif %}
                   </div>
                 {% endif %}
-                <ol class="syllabus-lessons" start="{{ part.first }}" aria-label="{% if part.title %}{{ part.title }}{% else %}Lessons in this module{% endif %}">
+                <ol class="syllabus-outline" start="{{ part.first }}" aria-label="{% if part.title %}{{ part.title }}{% else %}Lessons in this module{% endif %}">
                   {% for row in part.lessons %}
-                    <li class="syllabus-lesson{% if read_count and primary_action and row.url == primary_action.url %} is-next{% endif %}">
-                      {% if row.is_read %}
-                        <span class="module-number is-read" aria-hidden="true">✓</span>
-                      {% else %}
-                        <span class="module-number" aria-hidden="true">{{ row.number }}</span>
-                      {% endif %}
-                      <div class="syllabus-lesson-text">
-                        <a class="syllabus-lesson-link" href="{{ row.url }}">{{ row.lesson.title }}{% if row.is_read %}<span class="sr-only">, done</span>{% endif %}</a>
-                        {% if row.description %}
-                          <p class="syllabus-lesson-desc">{{ row.description }}</p>
+                    <li class="syllabus-topic{% if read_count and primary_action and row.url == primary_action.url %} is-next{% endif %}">
+                      <div class="syllabus-topic-head">
+                        <a class="syllabus-topic-link" href="{{ row.url }}">{{ row.lesson.title }}{% if row.is_read %}<span class="sr-only">, done</span>{% endif %}</a>
+                        {% if row.minutes or row.is_read %}
+                          <span class="mono-note syllabus-topic-meta">
+                            {% if row.is_read %}
+                              <span class="syllabus-topic-done" aria-hidden="true">✓</span>
+                            {% endif %}
+                            {% if row.minutes %}
+                              {{ row.minutes|minutes_label }}
+                            {% endif %}
+                          </span>
                         {% endif %}
                       </div>
-                      {% if row.minutes %}
-                        <span class="mono-note syllabus-lesson-meta">{{ row.minutes|minutes_label }}</span>
+                      {% if row.description %}
+                        <p class="syllabus-topic-desc">{{ row.description }}</p>
                       {% endif %}
                     </li>
                   {% endfor %}
@@ -455,16 +493,6 @@
                     <dt>Code</dt>
                     <dd>
                       <a class="band-link" href="{{ syllabus.code_url }}">Module code on GitHub</a>
-                    </dd>
-                  </div>
-                {% endif %}
-                {% if syllabus.notes %}
-                  <div class="module-extra">
-                    <dt>Community notes</dt>
-                    <dd>
-                      {% for link in syllabus.notes %}
-                        <a class="band-link" href="{{ link.url }}">{{ link.title }}</a>
-                      {% endfor %}
                     </dd>
                   </div>
                 {% endif %}
