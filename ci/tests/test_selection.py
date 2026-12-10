@@ -280,6 +280,10 @@ def test_focused_runner_uses_parallel_noninteractive_command_and_only_validated_
             "event_qna",
             "event_registrants",
             "events",
+            # Resource management API and device login read resources content
+            # (76815c02).
+            "management_api",
+            "management_auth",
         ],
         check=True,
     )
