@@ -2,6 +2,7 @@ import statistics
 from functools import partial
 
 from django.db import transaction
+from django.db.models import F
 
 from core.ttl_cache import invalidate_ttl_caches_for_model
 
@@ -122,14 +123,18 @@ def _stats_are_stale(stats, submissions):
     return stats.total_submissions != submissions.count()
 
 
+def serialize_homework_statistics_writes(homework_id: int) -> None:
+    """Keep scoring, imports and snapshot calculation in the same write order."""
+    # A same-value update takes a write lock, even before a stats row exists.
+    Homework.objects.filter(pk=homework_id).update(state=F("state"))
+
+
 @transaction.atomic
 def calculate_homework_statistics(homework, force=False):
     if homework.state != HomeworkState.SCORED.value:
         raise ValueError(f"Cannot calculate statistics for unscored homework {homework}")
 
-    # Lock the owner so imports can invalidate a snapshot even while the worker
-    # is creating the first statistics row.
-    Homework.objects.select_for_update().values("pk").get(pk=homework.pk)
+    serialize_homework_statistics_writes(homework.pk)
     stats, created = HomeworkStatistics.objects.get_or_create(homework=homework)
     submissions = Submission.objects.filter(homework=homework)
 

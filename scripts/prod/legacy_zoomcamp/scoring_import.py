@@ -46,6 +46,7 @@ from courses.models import (
     QuestionTypes,
     Submission,
 )
+from courses.assignment_statistics import serialize_homework_statistics_writes
 from courses.services.curriculum_import import derived_cohort_description
 from courses.versioned_cache import HOMEWORK_STATS_PAGE_CACHE
 
@@ -403,7 +404,7 @@ def _import_homework(
         # historical migration -- so a failed row leaves every earlier row
         # committed and a re-run repairs only what is missing.
         with transaction.atomic():
-            Homework.objects.select_for_update().values("pk").get(pk=homework.pk)
+            serialize_homework_statistics_writes(homework.pk)
             user, _ = get_or_create_learner(source_key, hash_to_email.get(source_key))
             enrollment, _ = get_or_create_enrollment(user, cohort)
 
