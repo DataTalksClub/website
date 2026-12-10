@@ -29,7 +29,7 @@ from courses.models.cohort import (
     DeliveryMode,
     RegistrationCampaign,
 )
-from courses.models.project import ProjectSubmission
+from courses.models.project import Project, ProjectSubmission
 from test_support.course_catalog import (
     build_reviewed_catalog,
     drop_cohort,
@@ -85,6 +85,42 @@ class CourseCatalogSourceTests(TestCase):
             side_effect=OperationalError("unable to open database file"),
         ):
             self.assertEqual(course_catalog(), ())
+
+
+class CourseCatalogProjectCountTests(TestCase):
+    """The card counts distinct projects, the family page's semantics."""
+
+    def _project(self, cohort: Cohort, slug: str, title: str) -> None:
+        Project.objects.create(
+            course=cohort,
+            slug=slug,
+            title=title,
+            submission_due_date=timezone.now(),
+            peer_review_due_date=timezone.now(),
+        )
+
+    def test_two_attempts_of_one_capstone_count_as_one_project(self) -> None:
+        family = make_family("data-engineering-zoomcamp", "Data Engineering Zoomcamp")
+        cohort = make_cohort(family, 2027)
+        self._project(cohort, "capstone-1", "Capstone Project Attempt 1")
+        self._project(cohort, "capstone-2", "Capstone Project Attempt 2")
+
+        (card,) = course_catalog()
+
+        self.assertEqual(card.project_count, 1)
+        body = self.client.get(reverse("home")).content.decode()
+        self.assertNotIn("2 projects", " ".join(body.split()))
+
+    def test_distinct_projects_still_count_separately(self) -> None:
+        family = make_family("ml-zoomcamp", "Machine Learning Zoomcamp")
+        cohort = make_cohort(family, 2027)
+        self._project(cohort, "midterm", "Midterm Project")
+        self._project(cohort, "capstone-1", "Capstone Project Attempt 1")
+        self._project(cohort, "capstone-2", "Capstone Project Attempt 2")
+
+        (card,) = course_catalog()
+
+        self.assertEqual(card.project_count, 2)
 
 
 class CourseCatalogSelectionTests(TestCase):
@@ -703,8 +739,9 @@ class HomepageCourseOrderTests(TestCase):
 
         # Cohorts, their build items, every family's campaigns, every
         # cohort's last deadline, and every family's modules and homework for
-        # its length: six reads, none of them per family.
-        self.assertEqual(before, 6)
+        # its length, and every cohort's project titles (attempts of one project
+        # count once): seven reads, none of them per family.
+        self.assertEqual(before, 7)
         self.assertEqual(queries(), before)
 
     def test_a_failed_state_read_leaves_the_cards_without_their_state_lines(self) -> None:
