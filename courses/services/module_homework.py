@@ -476,20 +476,6 @@ def split_question_sections(markdown: str) -> tuple[str, list[tuple[int, str, st
 
 _MARKDOWN_LINK_RE = re.compile(r"(?<!\!)\[([^\]]*)\]\(([^)\n]+)\)")
 _FENCED_CODE_RE = re.compile(r"(?ms)^[ \t]*(`{3,}|~{3,})[^\n]*\n.*?^[ \t]*\1[ \t]*(?:\n|$)")
-_GFM_ALERT_RE = re.compile(
-    r"(?m)^([ \t]*>[ \t]*)\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*\n([ \t]*>[ \t]*)"
-)
-
-
-def _normalize_gfm_alerts(markdown: str) -> str:
-    """Turn GitHub-Flavored Markdown blockquote alerts into clean bold labels."""
-
-    if "[!" not in markdown:
-        return markdown
-    return _GFM_ALERT_RE.sub(
-        lambda m: f"{m.group(1)}**{m.group(2).title()}:** ",
-        markdown,
-    )
 
 
 def homework_github_url(homework: Homework) -> str:
@@ -616,7 +602,7 @@ def homework_sections(homework: Homework) -> HomeworkSections:
     def build() -> HomeworkSections:
         if not markdown.strip():
             return HomeworkSections()
-        rewritten = _normalize_gfm_alerts(_rewrite_homework_markdown_links(homework, markdown))
+        rewritten = _rewrite_homework_markdown_links(homework, markdown)
         intro, sections, closing = split_question_sections(rewritten)
         if intro:
             first_line, _, rest = intro.partition("\n")

@@ -499,6 +499,15 @@ def shared_lesson_view(
     )
     canonical_url = f"https://datatalks.club{canonical_path}"
     request._resolved_canonical_url = canonical_url  # type: ignore[attr-defined]
+    from courses.registration import youtube_embed_url
+
+    raw_embed_url = youtube_embed_url(lesson.video_url)
+    video_embed_url = (
+        raw_embed_url if raw_embed_url.startswith("https://www.youtube.com/embed/") else ""
+    )
+    video_watch_url = video_embed_url.replace(
+        "https://www.youtube.com/embed/", "https://www.youtube.com/watch?v=", 1
+    )
     return render(
         request,
         "courses/shared_lesson.html",
@@ -513,6 +522,8 @@ def shared_lesson_view(
                 or f"{lesson.title}: a lesson of {module.display_title} in {course.title}.",
             ),
             "lesson_html": lesson_body_html(lesson.rendered_html, lesson.title),
+            "video_embed_url": video_embed_url,
+            "video_watch_url": video_watch_url,
             "lesson_edit_url": shared_lesson_edit_url(
                 course, module, lesson, cohort=panel["delivery_cohort"]
             ),

@@ -78,31 +78,6 @@
 
       {% include "courses/_lesson_video_styles.html" %}
 
-      .unit-navigation {
-        align-items: center;
-        border-top: var(--seam);
-        display: flex;
-        flex-wrap: wrap;
-        gap: var(--space-3);
-        justify-content: space-between;
-        margin-top: var(--space-section);
-        padding-top: var(--space-5);
-      }
-
-      .unit-navigation-next {
-        margin-left: auto;
-      }
-
-      @media (max-width: 47.99rem) {
-        .unit-navigation {
-          align-items: stretch;
-          display: grid;
-        }
-
-        .unit-navigation-next {
-          margin-left: 0;
-        }
-      }
 {% endblock %}
 
 {% block header_band_class %}unit-hero{% endblock %}

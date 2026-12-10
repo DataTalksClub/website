@@ -22,6 +22,7 @@ YOUTUBE_EMBED_BASE_URL = "https://www.youtube.com/embed"
 ALLOWED_MARKDOWN_TAGS = [
     "a",
     "abbr",
+    "audio",
     "b",
     "blockquote",
     "br",
@@ -51,6 +52,7 @@ ALLOWED_MARKDOWN_TAGS = [
     "p",
     "pre",
     "s",
+    "source",
     "span",
     "strong",
     "sub",
@@ -64,12 +66,14 @@ ALLOWED_MARKDOWN_TAGS = [
     "tr",
     "u",
     "ul",
+    "video",
 ]
 ALLOWED_MARKDOWN_ATTRIBUTES = {
     # ``class`` on a link and a paragraph exists only for the body button
     # (``core.markdown_actions``); ``_allowed_markdown_attribute`` admits the
     # exact class strings that plugin writes and nothing else.
     "a": ["class", "href", "title", "rel", "target"],
+    "audio": ["controls", "loop", "muted", "preload", "src"],
     # A fenced block carries its language as ``class="language-<name>"`` on the
     # ``code`` element.  That single class is the only thing the browser's code
     # runtime reads out of a sanitized body, and without it every course sample
@@ -81,8 +85,20 @@ ALLOWED_MARKDOWN_ATTRIBUTES = {
     "div": ["aria-label", "class", "role", "tabindex"],
     "img": ["alt", "height", "loading", "src", "title", "width"],
     "p": ["class"],
+    "source": ["src", "type"],
     "td": ["colspan", "rowspan"],
     "th": ["colspan", "rowspan", "scope"],
+    "video": [
+        "controls",
+        "height",
+        "loop",
+        "muted",
+        "playsinline",
+        "poster",
+        "preload",
+        "src",
+        "width",
+    ],
 }
 ALLOWED_MARKDOWN_PROTOCOLS = ["http", "https", "mailto"]
 
@@ -205,7 +221,9 @@ def _allowed_markdown_attribute(tag: str, name: str, value: str) -> bool:
         return value in BUTTON_CLASS_VALUES
     if tag == "p" and name == "class":
         return value == BUTTON_PARAGRAPH_CLASS
-    if tag == "img" and name == "src":
+    if (tag in ("img", "audio", "video", "source") and name == "src") or (
+        tag == "video" and name == "poster"
+    ):
         # Repository-relative sources are resolved before rendering.  Anything
         # still relative here cannot be fetched from this site, and ``data:``
         # or ``javascript:`` sources are never course content.  The managed
@@ -216,14 +234,42 @@ def _allowed_markdown_attribute(tag: str, name: str, value: str) -> bool:
     return True
 
 
+_GFM_ALERT_TONES = {
+    "NOTE": "callout-info",
+    "TIP": "callout-info",
+    "IMPORTANT": "callout-info",
+    "WARNING": "callout-attention",
+    "CAUTION": "callout-attention",
+}
+_GFM_ALERT_PREFIX_RE = re.compile(
+    r"\A\s*<p>\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]"
+    r"(?:(?:</p>\s*)|(?:<br\s*/?>\s*|\s+))",
+    re.IGNORECASE,
+)
+
+
 class _CourseMarkdownRenderer(mistune.HTMLRenderer):
-    """Render Mermaid fences as inert, escaped source for the browser runtime."""
+    """Render Mermaid fences and GFM alert blockquotes for course bodies."""
 
     def block_code(self, code: str, info: str | None = None) -> str:
         language = (info or "").strip().partition(" ")[0].lower()
         if language == "mermaid":
             return f'<div class="mermaid">{html.escape(code)}</div>\n'
         return super().block_code(code, info)
+
+    def block_quote(self, text: str) -> str:
+        match = _GFM_ALERT_PREFIX_RE.match(text)
+        if match is None:
+            return super().block_quote(text)
+        kind = match.group(1).upper()
+        rest = text[match.end() :]
+        if not match.group(0).rstrip().endswith("</p>"):
+            rest = f"<p>{rest}"
+        if not rest.strip():
+            return super().block_quote(text)
+        tone = _GFM_ALERT_TONES[kind]
+        label = kind.title()
+        return f'<div class="callout {tone}" role="note">\n<strong>{label}</strong>\n{rest}</div>\n'
 
     def heading(self, text: str, level: int, **attrs: object) -> str:
         """Keep the page title as the unit surface's only level-one heading."""

@@ -132,6 +132,15 @@ _ASSET_CONTENT_TYPES = {
     ".jpeg": "image/jpeg",
     ".gif": "image/gif",
     ".webp": "image/webp",
+    ".mp3": "audio/mpeg",
+    ".wav": "audio/wav",
+    ".ogg": "audio/ogg",
+    ".m4a": "audio/mp4",
+    ".flac": "audio/flac",
+    ".aac": "audio/aac",
+    ".mp4": "video/mp4",
+    ".webm": "video/webm",
+    ".mov": "video/quicktime",
     ".ipynb": "application/x-ipynb+json",
     ".py": "text/x-python",
 }
@@ -168,8 +177,18 @@ def _absolute_readme_links(markdown: str, *, resolve) -> str:
     return _README_LINK.sub(replace, markdown)
 
 
+_HTML_MEDIA_TAG_RE = re.compile(
+    r"<(?:img|audio|video|source)\b[^>]*>",
+    re.IGNORECASE,
+)
+_HTML_MEDIA_ATTR_RE = re.compile(
+    r"""(?P<prefix>\b(?:src|poster)\s*=\s*)(?P<quote>["'])(?P<value>[^"']+)(?P=quote)""",
+    re.IGNORECASE,
+)
+
+
 def _rewrite_image_references(markdown: str, asset_paths: Mapping[str, str]) -> str:
-    """Point relative image references at their managed public paths."""
+    """Point relative Markdown and HTML media references at their managed public paths."""
 
     pattern = re.compile(r"!\[([^\]]*)\]\(([^)\s]+)\)")
 
@@ -180,7 +199,19 @@ def _rewrite_image_references(markdown: str, asset_paths: Mapping[str, str]) -> 
             return match.group(0)
         return f"![{alt}]({public})"
 
-    return pattern.sub(replace, markdown)
+    def replace_html_tag(tag_match: re.Match[str]) -> str:
+        def replace_attr(attr_match: re.Match[str]) -> str:
+            target = attr_match.group("value").strip()
+            public = asset_paths.get(target)
+            if public is None:
+                return attr_match.group(0)
+            q = attr_match.group("quote")
+            return f"{attr_match.group('prefix')}{q}{public}{q}"
+
+        return _HTML_MEDIA_ATTR_RE.sub(replace_attr, tag_match.group(0))
+
+    rewritten = pattern.sub(replace, markdown)
+    return _HTML_MEDIA_TAG_RE.sub(replace_html_tag, rewritten)
 
 
 # Every shape ``derived_cohort_description`` has written: the current wording
@@ -1105,21 +1136,35 @@ class _CurriculumImporter:
         _note_update(SharedLesson, stale_lessons.update(published=False, retired_at=timezone.now()))
 
     def _asset_references(self, unit_source: UnitSource) -> list[tuple[str, bool]]:
-        """Relative image references plus declared code sources of one lesson.
+        """Relative media references plus declared code sources of one lesson.
 
-        Image references are Markdown-relative to the lesson's module; the
-        parser already resolved code sources to repository-relative paths.
+        Markdown and HTML media references are relative to the lesson's module;
+        the parser already resolved code sources to repository-relative paths.
         """
 
         references: list[tuple[str, bool]] = []
+        seen: set[tuple[str, bool]] = set()
+
+        def add_ref(target: str, already_resolved: bool) -> None:
+            key = (target, already_resolved)
+            if key not in seen:
+                seen.add(key)
+                references.append(key)
+
         for match in self._IMAGE_REFERENCE.finditer(unit_source.markdown):
             target = match.group(1)
             if self._EXTERNAL_REFERENCE.match(target):
                 # Absolute external HTTPS references stay external untouched.
                 continue
-            references.append((target, False))
+            add_ref(target, False)
+        for tag_match in _HTML_MEDIA_TAG_RE.finditer(unit_source.markdown):
+            for attr_match in _HTML_MEDIA_ATTR_RE.finditer(tag_match.group(0)):
+                target = attr_match.group("value").strip()
+                if not target or self._EXTERNAL_REFERENCE.match(target):
+                    continue
+                add_ref(target, False)
         for code in unit_source.metadata.code:
-            references.append((code.source_path, True))
+            add_ref(code.source_path, True)
         return references
 
     def _resolve_asset_source_path(

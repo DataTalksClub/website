@@ -420,23 +420,25 @@
       }
 
       .course-rail-top {
-        align-items: center;
+        align-items: flex-start;
         display: flex;
         gap: var(--space-2);
         justify-content: space-between;
-        margin-bottom: var(--space-2);
+        margin-bottom: var(--space-3);
       }
 
       .course-rail-back {
-        align-items: center;
+        align-items: flex-start;
         color: var(--muted);
         display: inline-flex;
         font-size: 0.85rem;
         font-weight: 700;
-        gap: 0.25rem;
+        gap: var(--space-1);
+        line-height: 1.35;
         min-height: 1.75rem;
         min-width: 0;
         overflow-wrap: anywhere;
+        padding-top: var(--space-1);
         text-decoration: none;
       }
 
@@ -444,8 +446,8 @@
         border: var(--border-soft);
         border-radius: var(--radius-control);
         color: var(--muted);
-        height: 2rem;
-        width: 2rem;
+        height: 1.75rem;
+        width: 1.75rem;
       }
 
       .course-rail-toggle:hover {
@@ -454,9 +456,9 @@
       }
 
       .course-rail-toggle svg {
-        height: 1.05rem;
+        height: 0.95rem;
         stroke-width: 1.75;
-        width: 1.05rem;
+        width: 0.95rem;
       }
 
       .course-rail-back:hover {
@@ -621,5 +623,68 @@
         .course-rail-neighbour {
           height: 2.75rem;
           width: 2.75rem;
+        }
+      }
+
+      /* Bottom prev/next lesson navigation shared by `shared_lesson.html` and
+         `unit.html`: two equal columns on desktop so long lesson titles wrap
+         inside their own column instead of staggering into offset rows, and a
+         full-width stack on phones. */
+      .lesson-nav,
+      .unit-navigation {
+        align-items: stretch;
+        border-top: var(--seam);
+        display: grid;
+        gap: var(--space-3);
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        margin-top: var(--space-6);
+        padding-top: var(--space-5);
+      }
+
+      .lesson-nav > *,
+      .unit-navigation > * {
+        min-width: 0;
+      }
+
+      .lesson-nav > .cta,
+      .unit-navigation > .cta {
+        justify-self: start;
+        text-align: left;
+      }
+
+      .lesson-nav-next,
+      .unit-navigation-next {
+        display: flex;
+        grid-column: 2;
+        justify-content: flex-end;
+      }
+
+      .lesson-nav-next .cta,
+      .unit-navigation-next .cta {
+        text-align: right;
+      }
+
+      @media (max-width: 47.99rem) {
+        .lesson-nav,
+        .unit-navigation {
+          grid-template-columns: minmax(0, 1fr);
+        }
+
+        .lesson-nav > .cta,
+        .unit-navigation > .cta {
+          justify-self: stretch;
+          text-align: center;
+        }
+
+        .lesson-nav-next,
+        .unit-navigation-next {
+          grid-column: auto;
+          justify-content: stretch;
+        }
+
+        .lesson-nav-next .cta,
+        .unit-navigation-next .cta {
+          text-align: center;
+          width: 100%;
         }
       }

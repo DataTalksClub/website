@@ -438,6 +438,26 @@ class LessonExternalLinkTests(SharedWorldTestCase):
             '<a href="/courses/llm-zoomcamp/01-agentic-rag">module overview</a>',
         )
 
+    def test_lesson_video_player_renders_when_video_url_is_set(self) -> None:
+        self.lesson.video_url = "https://youtu.be/ssxOBJDUdYw"
+        self.lesson.save(update_fields=("video_url",))
+
+        response = self.client.get(self.lesson_url())
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'src="https://www.youtube.com/embed/ssxOBJDUdYw"')
+        self.assertContains(response, 'href="https://www.youtube.com/watch?v=ssxOBJDUdYw"')
+        self.assertContains(response, "Watch on YouTube")
+
+    def test_lesson_video_player_omitted_for_non_youtube_url(self) -> None:
+        self.lesson.video_url = "https://videos.example.invalid/watch?v=abc123"
+        self.lesson.save(update_fields=("video_url",))
+
+        response = self.client.get(self.lesson_url())
+
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, '<div class="lesson-video-block">')
+
     def test_archived_delivery_notice_links_to_github_in_a_new_tab(self) -> None:
         archive_sha = "c" * 40
         archive_cohort = Cohort.objects.create(

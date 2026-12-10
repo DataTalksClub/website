@@ -274,6 +274,33 @@ class SharedCurriculumImportTests(TestCase):
         )
         self.assertTrue(default_storage.exists(code_asset.storage_key))
 
+    def test_html_img_and_audio_assets_are_stored_and_rewritten(self) -> None:
+        snapshot = fixture_snapshot()
+        snapshot["01-agentic-rag/assets/sample.webp"] = b"RIFF\x00\x00\x00\x00WEBPVP8 "
+        snapshot["01-agentic-rag/assets/greeting.mp3"] = b"ID3\x03\x00\x00\x00\x00\x00\x00"
+        snapshot["01-agentic-rag/01-lesson.md"] = (
+            b"---\nvideo_url: https://www.youtube.com/watch?v=fixture-intro\n---\n\n"
+            b"# Introduction\n\n"
+            b'<table><tr><td><img src="assets/sample.webp" alt="Sample"></td>'
+            b'<td><audio src="assets/greeting.mp3" controls></audio></td></tr></table>\n'
+        )
+        import_course_repository_curriculum(
+            make_command(snapshot, commit_sha="e" * 40)
+        )
+
+        lesson = SharedLesson.objects.get(slug="01-lesson")
+        img_asset = SharedCurriculumAsset.objects.get(
+            lesson=lesson, source_path="01-agentic-rag/assets/sample.webp"
+        )
+        audio_asset = SharedCurriculumAsset.objects.get(
+            lesson=lesson, source_path="01-agentic-rag/assets/greeting.mp3"
+        )
+        self.assertEqual(img_asset.content_type, "image/webp")
+        self.assertEqual(audio_asset.content_type, "audio/mpeg")
+        self.assertIn(f'src="{img_asset.public_path}"', lesson.rendered_html)
+        self.assertIn(f'<audio src="{audio_asset.public_path}" controls>', lesson.rendered_html)
+        self.assertNotIn("assets/greeting.mp3", lesson.rendered_html)
+
     def test_editing_current_markdown_updates_the_one_shared_row(self) -> None:
         self.import_fixture()
         snapshot = fixture_snapshot()

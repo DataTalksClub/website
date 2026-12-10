@@ -5355,8 +5355,8 @@ select.form-control.is-invalid {
    air than a paragraph on both sides, so it reads as an object set into
    the text rather than a paragraph with a border (owner feedback
    2026-11-24). */
-.prose > * + :is(pre, .code-block, .prose-scroll, blockquote, figure),
-.prose > :is(pre, .code-block, .prose-scroll, blockquote, figure) + * {
+.prose > * + :is(pre, .code-block, .prose-scroll, blockquote, figure, .callout),
+.prose > :is(pre, .code-block, .prose-scroll, blockquote, figure, .callout) + * {
   margin-top: var(--space-5);
 }
 
@@ -5715,6 +5715,23 @@ select.form-control.is-invalid {
 .prose b {
   color: var(--ink);
   font-weight: 800;
+}
+
+.prose .callout-attention > strong {
+  color: var(--olive);
+}
+
+.prose audio {
+  display: block;
+  margin-top: var(--space-2);
+  max-width: 100%;
+}
+
+.prose video {
+  border-radius: var(--radius-media);
+  display: block;
+  height: auto;
+  max-width: 100%;
 }
 
 /* A quotation is a block the body hands over to someone else, so it takes

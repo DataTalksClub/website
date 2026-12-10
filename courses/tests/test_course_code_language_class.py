@@ -67,3 +67,67 @@ class CourseCodeLanguageClassTests(SimpleTestCase):
 
         self.assertIn('<div class="mermaid">', rendered)
         self.assertNotIn("language-mermaid", rendered)
+
+
+class CourseGfmAlertTests(SimpleTestCase):
+    def test_info_alerts_render_as_info_callouts(self):
+        for marker, label in (("NOTE", "Note"), ("TIP", "Tip"), ("IMPORTANT", "Important")):
+            with self.subTest(marker=marker):
+                rendered = render_markdown(
+                    f"> [!{marker}]\n> Before you start: see [Setup](#setup)."
+                )
+
+                self.assertIn('<div class="callout callout-info" role="note">', rendered)
+                self.assertIn(f"<strong>{label}</strong>", rendered)
+                self.assertIn("Before you start: see", rendered)
+                self.assertNotIn(f"[!{marker}]", rendered)
+                self.assertNotIn("<blockquote>", rendered)
+
+    def test_attention_alerts_render_as_attention_callouts(self):
+        for marker, label in (("WARNING", "Warning"), ("CAUTION", "Caution")):
+            with self.subTest(marker=marker):
+                rendered = render_markdown(f"> [!{marker}]\n> Stop your endpoints when done.")
+
+                self.assertIn('<div class="callout callout-attention" role="note">', rendered)
+                self.assertIn(f"<strong>{label}</strong>", rendered)
+                self.assertIn("Stop your endpoints when done.", rendered)
+                self.assertNotIn(f"[!{marker}]", rendered)
+                self.assertNotIn("<blockquote>", rendered)
+
+    def test_plain_blockquote_and_fenced_alert_marker_stay_untouched(self):
+        plain = render_markdown("> How do you build a production AI system?")
+        self.assertIn("<blockquote>", plain)
+        self.assertNotIn("callout", plain)
+
+        fenced = render_markdown("```markdown\n> [!NOTE]\n> Literal example\n```")
+        self.assertIn("[!NOTE]", fenced)
+        self.assertNotIn("callout", fenced)
+
+
+class CourseMediaTagTests(SimpleTestCase):
+    def test_managed_audio_and_video_tags_survive_sanitization(self):
+        lesson_id = "11111111-1111-4111-8111-111111111111"
+        checksum = "a" * 64
+        audio_src = f"/course-assets/lessons/{lesson_id}/{checksum}/3_greeting.mp3"
+        video_src = f"/course-assets/lessons/{lesson_id}/{checksum}/clip.mp4"
+        poster_src = f"/course-assets/lessons/{lesson_id}/{checksum}/poster.webp"
+
+        rendered = render_markdown(
+            f'<audio src="{audio_src}" controls preload="metadata" onerror="alert(1)"></audio>\n'
+            f'<video controls playsinline poster="{poster_src}">'
+            f'<source src="{video_src}" type="video/mp4"></video>'
+        )
+
+        self.assertIn(f'<audio src="{audio_src}" controls preload="metadata">', rendered)
+        self.assertIn(f'<video controls playsinline="" poster="{poster_src}">', rendered)
+        self.assertIn(f'<source src="{video_src}" type="video/mp4">', rendered)
+        self.assertNotIn("onerror", rendered)
+
+    def test_relative_or_javascript_media_sources_are_stripped(self):
+        rendered = render_markdown(
+            '<audio src="assets/3_greeting.mp3" controls></audio>'
+            '<video src="javascript:alert(1)" controls></video>'
+        )
+
+        self.assertNotIn("assets/3_greeting.mp3", rendered)
+        self.assertNotIn("javascript:", rendered)
