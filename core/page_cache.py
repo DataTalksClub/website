@@ -301,11 +301,18 @@ COURSES_FAMILY = "courses"
 #: one docs push re-saved ~110 pages and, with no family, each save orphaned
 #: every stored page (intake 78b03d11).
 KNOWLEDGE_BASE_FAMILY = "knowledge-base"
+#: The public project gallery's per-repository enrichment and facet rows.  An
+#: enrichment import saves them one row per commit: on 10 Dec 2026, filed under
+#: ``courses``, ~4,300 bumps in two hours dropped every course page, the
+#: courses sitemap on each crawler sweep and every member's home entry
+#: (intake 3d5da444).  Only the gallery surfaces read them.
+PROJECT_GALLERY_FAMILY = "project-gallery"
 FAMILIES: tuple[str, ...] = (
     EVENTS_FAMILY,
     COURSE_CATALOGUE_FAMILY,
     COURSES_FAMILY,
     KNOWLEDGE_BASE_FAMILY,
+    PROJECT_GALLERY_FAMILY,
 )
 
 #: Models (``label_lower``) of a family, checked before the app-level map.
@@ -314,6 +321,8 @@ _FAMILY_BY_MODEL: dict[str, str] = {
     "courses.cohort": COURSE_CATALOGUE_FAMILY,
     "content.eventsource": EVENTS_FAMILY,
     "content.eventmergedidentity": EVENTS_FAMILY,
+    "courses.projectrepoenrichment": PROJECT_GALLERY_FAMILY,
+    "courses.projectrepofacet": PROJECT_GALLERY_FAMILY,
 }
 
 #: App labels (``AppConfig.label``) whose remaining models form a family.
@@ -399,10 +408,13 @@ VIEW_FAMILIES: dict[str, tuple[str, ...]] = {
 #: The families each section sitemap lists (intake 3d5da444): one view serves
 #: every section, and unscoped, any course or event write re-rendered all ten,
 #: so a crawler sweeping them every few minutes nearly always missed.  A
-#: section absent here (``courses``) depends on every family.  Pinned by the
-#: same cold-render test as ``VIEW_FAMILIES``.
+#: section absent here depends on every family.  Pinned by the same
+#: cold-render test as ``VIEW_FAMILIES``.
 SECTION_SITEMAP_FAMILIES: dict[str, tuple[str, ...]] = {
     "main": (),
+    # Cohorts, curricula and the gallery's existence (passed submissions);
+    # unscoped, each gallery enrichment row re-rendered it (10 Dec 2026).
+    "courses": (COURSE_CATALOGUE_FAMILY, COURSES_FAMILY),
     "blog": (),
     "podcast": (),
     "books": (),

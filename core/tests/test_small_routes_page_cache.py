@@ -189,6 +189,23 @@ class SectionSitemapPageCacheTests(_PageCacheCase):
         self.assertTrue(self._is_hit("/sitemaps/events.xml"))
         self.assertTrue(self._is_hit("/sitemaps/blog.xml"))
 
+    def test_a_gallery_enrichment_write_keeps_the_courses_section(self) -> None:
+        # 10 Dec 2026: filed under ``courses``, an enrichment import's ~4,300
+        # row commits in two hours re-rendered this section on every sweep.
+        from core.page_cache import PROJECT_GALLERY_FAMILY, _write_family
+
+        for label in ("courses.projectrepoenrichment", "courses.projectrepofacet"):
+            with self.subTest(model=label):
+                self.assertEqual(_write_family(apps.get_model(label)), PROJECT_GALLERY_FAMILY)
+                self._store("/sitemaps/courses.xml")
+                self._commit_write(label)
+                self.assertTrue(self._is_hit("/sitemaps/courses.xml"))
+        # Gallery pages are unlisted in VIEW_FAMILIES, so they still refresh.
+        self.assertIn(
+            PROJECT_GALLERY_FAMILY,
+            view_families("courses.views.site_project_gallery.site_project_gallery_view"),
+        )
+
     def test_a_write_to_a_listed_model_refreshes_the_section(self) -> None:
         for label, path in (
             ("events.event", "/sitemaps/events.xml"),
@@ -235,7 +252,7 @@ class SectionSitemapPageCacheTests(_PageCacheCase):
         self.assertLessEqual(set(SECTION_SITEMAP_FAMILIES), set(SITEMAP_SECTIONS))
         for families in SECTION_SITEMAP_FAMILIES.values():
             self.assertLessEqual(set(families), set(FAMILIES))
-        self.assertEqual(view_families(SECTION_SITEMAP, {"section": "courses"}), FAMILIES)
+        self.assertEqual(view_families(SECTION_SITEMAP, {"section": "unknown"}), FAMILIES)
         self.assertEqual(view_families(SECTION_SITEMAP), FAMILIES)
 
 
