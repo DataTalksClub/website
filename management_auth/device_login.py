@@ -1,27 +1,14 @@
-"""Device-login credential minting for the shared device flow.
-
-The package calls ``mint_device_credential(*, user, label, request)`` after
-an admin approves a grant in the browser. It issues a management
-``APICredential`` on the approver's human principal with the entitled
-course-launch scopes, so the CLI works exactly like a Studio-issued scoped
-token. Least privilege is enforced throughout: only scopes the approver
-explicitly holds are minted, and an approver without explicit launch
-permissions fails closed instead of minting.
-
-``is_device_login_admin`` is the site admin definition for this surface
-(``DEVICE_LOGIN_ADMIN_CHECK``): an active, eligible user with explicit
-course-launch management permission. The site_admin role carries it;
-``is_staff``/superuser alone never bypass the registry.
-"""
+"""Authorize shared device login and mint registry-scoped management credentials."""
 
 from __future__ import annotations
 
 from community_base.kernel.redaction import is_sensitive_text
+from django.contrib.auth.models import Permission
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from accounts.identity_resolution import identity_state_eligible
-from accounts.navigation import can_access_course_studio
+from accounts.navigation import can_access_course_studio, can_access_studio
 from accounts.studio_authorization import has_explicit_permission
 from accounts.studio_roles import STUDIO_ACCESS
 from content.resource_capabilities import RESOURCE_SCOPES
@@ -116,16 +103,30 @@ DEVICE_LOGIN_SCOPES = (
 )
 _LAUNCH_MANAGE_PERMISSION = "courses.manage_course_launch"
 _EVENT_MANAGE_PERMISSION = "event_registrants.manage_events"
+_SLACK_REVIEW_PERMISSION = "slack_access.review_applications"
+_SLACK_REVIEW_SCOPES = (
+    "studio.home.read",
+    "slack.applications.list",
+    "slack.applications.review",
+    "slack.applications.linkedin_review",
+)
+
+
+def _can_manage_courses_or_events(user) -> bool:
+    return has_explicit_permission(user, _LAUNCH_MANAGE_PERMISSION) or has_explicit_permission(
+        user, _EVENT_MANAGE_PERMISSION
+    )
+
+
+def _can_review_slack(user) -> bool:
+    return can_access_studio(user) and has_explicit_permission(user, _SLACK_REVIEW_PERMISSION)
 
 
 def is_device_login_admin(user) -> bool:
     return bool(
         getattr(user, "is_active", False)
         and identity_state_eligible(user)
-        and (
-            has_explicit_permission(user, _LAUNCH_MANAGE_PERMISSION)
-            or has_explicit_permission(user, _EVENT_MANAGE_PERMISSION)
-        )
+        and (_can_manage_courses_or_events(user) or _can_review_slack(user))
     )
 
 
@@ -157,19 +158,11 @@ def _credential_name(label: str) -> str:
     return candidate
 
 
-def mint_device_credential(*, user, label: str, request) -> dict:
-    from django.contrib.auth.models import Permission
-
-    from management_auth.models import APICredential
+def _entitled_permissions(user, candidates: tuple[str, ...]) -> dict[str, Permission]:
     from management_registry import CAPABILITY_REGISTRY
 
-    principal = _principal_for(user)
-    # The fresh principal carries no permissions of its own; mirror the
-    # approver's explicit grants onto it (never more) so scope checks see
-    # the same authority the user already holds. Human checks always
-    # re-verify the live user grant, so later revocation still fails closed.
-    entitled = []
-    for scope in DEVICE_LOGIN_SCOPES:
+    entitled = {}
+    for scope in candidates:
         capability = CAPABILITY_REGISTRY.get(scope)
         if capability is None:
             raise ValueError(f"unknown credential scope: {scope}")
@@ -179,20 +172,40 @@ def mint_device_credential(*, user, label: str, request) -> dict:
         permission = Permission.objects.filter(
             content_type__app_label=app_label, codename=codename
         ).first()
-        if permission is None:
-            continue
-        principal.permissions.add(permission)
-        entitled.append(scope)
-    if can_access_course_studio(user):
+        if permission is not None:
+            entitled[scope] = permission
+    return entitled
+
+
+def mint_device_credential(*, user, label: str, request) -> dict:
+    from management_auth.models import APICredential
+
+    if not getattr(user, "is_active", False) or not identity_state_eligible(user):
+        raise ValueError("approver is not eligible for device login")
+
+    entitled = {}
+    if _can_manage_courses_or_events(user):
+        legacy = _entitled_permissions(user, DEVICE_LOGIN_SCOPES)
+        if {"courses.launch.read", "events.manage.list"}.intersection(legacy):
+            entitled.update(legacy)
+    if entitled and can_access_course_studio(user):
         studio_app, studio_codename = STUDIO_ACCESS.split(".", 1)
         studio_permission = Permission.objects.filter(
             content_type__app_label=studio_app, codename=studio_codename
         ).first()
         if studio_permission is not None:
-            principal.permissions.add(studio_permission)
-            entitled.append(COMPATIBILITY_COURSE_OPERATIONS_SCOPE)
-    if "courses.launch.read" not in entitled and "events.manage.list" not in entitled:
-        raise ValueError("approver needs course launch or event management read access")
+            entitled[COMPATIBILITY_COURSE_OPERATIONS_SCOPE] = studio_permission
+    if _can_review_slack(user):
+        slack_review = _entitled_permissions(user, _SLACK_REVIEW_SCOPES)
+        if {"studio.home.read", "slack.applications.list"} <= slack_review.keys():
+            entitled.update(slack_review)
+    if not entitled:
+        raise ValueError("approver needs course launch, event management, or Slack review access")
+
+    # Mirror only the grants used by these scopes. Human checks re-verify the
+    # user's live permission on each request, including after revocation.
+    principal = _principal_for(user)
+    principal.permissions.add(*entitled.values())
     scopes = normalize_scopes(entitled, principal=principal)
     name = _credential_name(label)
     expires_at = timezone.now() + DEFAULT_CREDENTIAL_LIFETIME
