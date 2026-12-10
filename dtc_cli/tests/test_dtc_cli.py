@@ -544,6 +544,42 @@ def test_client_formats_cloudfront_403_clearly() -> None:
     assert "test-cf-id" in str(exc_info.value)
 
 
+def test_client_write_verbs_send_through_the_public_methods_and_gzip_helper_stays_public() -> None:
+    import gzip
+
+    import httpx
+    from dtc_cli import client as client_module
+    from dtc_cli.client import DtcClient
+
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"ok": True})
+
+    client = DtcClient("https://datatalks.club", "tok")
+    client._force_ipv4 = True
+    client._http = httpx.Client(
+        base_url="https://datatalks.club", transport=httpx.MockTransport(handler)
+    )
+    assert client.patch("/api/v1/admin/events/1", json_body={"a": 1}, idempotency_key="k1") == {
+        "ok": True
+    }
+    client.put("/api/v1/admin/events/1", json_body={"b": 2}, idempotency_key="k2")
+    client.delete("/api/v1/admin/events/1", idempotency_key="k3")
+    client.post_gzip("/api/v1/admin/x", json_body={"c": 3}, idempotency_key="k4")
+
+    assert [r.method for r in seen] == ["PATCH", "PUT", "DELETE", "POST"]
+    assert [r.headers["Idempotency-Key"] for r in seen] == ["k1", "k2", "k3", "k4"]
+    assert json.loads(seen[0].content) == {"a": 1}
+    assert json.loads(seen[1].content) == {"b": 2}
+    assert seen[2].content == b""
+    assert seen[3].headers["Content-Encoding"] == "gzip"
+    assert seen[3].content == client_module.gzip_body({"c": 3})
+    assert json.loads(gzip.decompress(seen[3].content)) == {"c": 3}
+    assert client_module.gzip_body({"c": 3}) == client_module.gzip_body({"c": 3})
+
+
 def test_events_create_stops_a_hung_picture_render_with_a_clear_error(tmp_path) -> None:
     import subprocess
 
