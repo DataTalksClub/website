@@ -2741,7 +2741,7 @@ class RemoteSmokeSafetyTests(SimpleTestCase):
                 200,
                 noindex,
                 b"<title>DataTalks.Club \xe2\x80\x94 free courses for data and AI engineers</title>"
-                b"Learn the fundamentals. Build real projects. Share your work."
+                b"Free courses and a community for learning data and AI"
                 b"Free Zoomcamps: multi-week courses in data and AI where you do weekly homework, "
                 b"build a project of your own, and get help from 100,000+ people in Slack."
                 + f"Version {VERSION_A}".encode()
@@ -2751,7 +2751,7 @@ class RemoteSmokeSafetyTests(SimpleTestCase):
             Response(
                 200,
                 noindex,
-                b"Learn the fundamentals. Build real projects. Share your work."
+                b"Free courses and a community for learning data and AI"
                 b'<link rel="canonical" href="https://datatalks.club/">',
             ),
             Response(
@@ -2846,7 +2846,7 @@ class RemoteSmokeSafetyTests(SimpleTestCase):
                     noindex,
                     b"<title>DataTalks.Club \xe2\x80\x94 free courses for data "
                     b"and AI engineers</title>"
-                    b"Learn the fundamentals. Build real projects. Share your work."
+                    b"Free courses and a community for learning data and AI"
                     b"Free, project-based courses where you learn to build and build to learn"
                     + f"Version {VERSION_A}".encode()
                     + b'<link rel="stylesheet" href="/static/core.fixture.css">',
@@ -2859,7 +2859,7 @@ class RemoteSmokeSafetyTests(SimpleTestCase):
                 Response(
                     200,
                     noindex,
-                    b"Learn the fundamentals. Build real projects. Share your work."
+                    b"Free courses and a community for learning data and AI"
                     + f"Version {VERSION_A}".encode()
                     + b'<link rel="stylesheet" href="/static/courses.fixture.css">',
                 ),
@@ -3016,7 +3016,7 @@ class SmokeFailureTokenScreeningTests(SimpleTestCase):
             Response(
                 200,
                 noindex,
-                b"Learn the fundamentals. Build real projects. Share your work."
+                b"Free courses and a community for learning data and AI"
                 b'<link rel="canonical" href="https://datatalks.club/">',
             ),
             Response(

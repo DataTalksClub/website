@@ -28,7 +28,7 @@ from courses.views.course_homeworks import get_homeworks_for_course
 from courses.views.course_projects import get_projects_for_course
 from test_support.course_catalog import make_cohort, make_family
 
-MARKETING_HEADING = "Learn the fundamentals. Build real projects. Share your work."
+MARKETING_HEADING = "Free courses and a community for learning data and AI"
 
 # Every query the signed-in home may read, whatever the member holds: session,
 # user and identity, the cohort union, enrollments, one homework and one project

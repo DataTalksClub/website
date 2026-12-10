@@ -303,9 +303,7 @@ class HomepageCourseRenderingTests(TestCase):
         featured = 1 if "data-featured-course" in body else 0
         self.assertEqual(rendered_cards + featured, 6)
         text = " ".join(body.split())
-        self.assertIn(
-            "One free account. Six courses. 155,000+ subscribers and 100,000+ in Slack.", text
-        )
+        self.assertIn("Six free courses, 155,000+ subscribers and 100,000+ people in Slack", text)
         self.assertNotIn("people learning with you", text)
         # The subscriber count also stays under the newsletter heading.
         self.assertIn("Join 155,000+ subscribers to our weekly newsletter.", text)
@@ -669,7 +667,7 @@ class HomepageCourseOrderTests(TestCase):
         self.assertEqual(len(band), len(catalog) - 1)
         self.assertEqual(body.count("data-featured-course"), 1)
         self.assertNotIn("LLM Zoomcamp", scroller)
-        self.assertIn("One free account. Six courses.", " ".join(body.split()))
+        self.assertIn("Six free courses,", " ".join(body.split()))
 
     def test_the_catalogue_costs_the_same_however_many_families_exist(self) -> None:
         def queries() -> int:
