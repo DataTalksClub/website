@@ -6,12 +6,18 @@ Timeline for an ``auto`` row (all provider work goes through Dapier):
 * from start − 60 min: ``prepare`` creates or reconciles the YouTube broadcast
   and stream and points the Zoom meeting's custom livestream at them
   (``prepared``); a reschedule re-prepares against the same ids;
+* from start − 10 min: when the row holds a real prepared watch URL, the
+  existing launch path (``events.admin_services.launch_event``) points the
+  event's Join link at it and queues the one launch email batch.  The row
+  stays ``prepared``: the notice is tracked by ``published_ref``, never by the
+  lifecycle, so it can neither end the row nor hold the start back;
 * from the scheduled start: ``start`` asks Dapier to start Zoom's livestream,
   which Dapier refuses until Zoom reports the meeting as started by the host —
   so the stream never goes out early (``starting``);
 * YouTube auto-starts on ingest; ``check`` confirms ``live``;
-* only then the existing launch path (``events.admin_services.launch_event``)
-  saves the watch URL and queues the one launch email batch (``sent``).
+* the launch path runs once more: a link that already has its batch queues
+  nothing, and only a stream that never got its notice is mailed here
+  (``sent``).
 
 ``manual`` suspends every provider call: the operator's own Zoom "Stream on
 YouTube" plus the Studio paste-and-save form keep working unchanged.
@@ -38,6 +44,8 @@ from .dapier import DapierError
 from .models import EventLivestream
 
 PREPARE_LEAD = timedelta(minutes=60)
+#: Attendees get the prepared link this long before the scheduled start.
+NOTICE_LEAD = timedelta(minutes=10)
 MAX_ATTEMPTS = 6
 #: Look this far around now for rows the reconcile tick should advance.
 HORIZON_PAST = timedelta(hours=6)
@@ -81,6 +89,10 @@ def prepare_at(event: Event) -> datetime:
     return event.start_datetime - PREPARE_LEAD
 
 
+def notice_at(event: Event) -> datetime:
+    return event.start_datetime - NOTICE_LEAD
+
+
 def serialize(row: EventLivestream) -> dict[str, Any]:
     event = row.event
     error = None
@@ -103,6 +115,8 @@ def serialize(row: EventLivestream) -> dict[str, Any]:
         "watch_url": row.watch_url or None,
         "studio_url": row.studio_url or None,
         "prepare_at": _iso(prepare_at(event)),
+        "notice_at": _iso(notice_at(event)),
+        "notice_sent": notice_sent(row),
         "prepared_at": _iso(row.prepared_at),
         "started_at": _iso(row.started_at),
         "live_at": _iso(row.live_at),
@@ -347,23 +361,33 @@ def _check(row: EventLivestream, now: datetime) -> None:
         )
 
 
-def _send(row: EventLivestream, event: Event, now: datetime) -> None:
-    """The existing launch path: save the watch URL and queue one batch."""
-    from events.admin_services import EventAdminError, launch_event
-    from events.launch_mail import _latest_launch
+def _link_ref(row: EventLivestream) -> str:
+    """The launch-batch reference of the row's prepared watch URL, or ``""``."""
     from events.series_mail import _member_key
     from events.stream_location import youtube_stream_url
 
+    canonical = youtube_stream_url(row.watch_url)
+    return _member_key(canonical) if canonical else ""
+
+
+def _studio_launch(row: EventLivestream, event: Event, ref: str) -> bool:
+    """Whether Studio launched this occurrence with a link automation never published."""
+    from events.launch_mail import _latest_launch
+
     latest = _latest_launch(event.pk)
-    canonical = youtube_stream_url(row.watch_url) or row.watch_url
-    if latest is not None and latest.payload.get("stream_ref") != _member_key(canonical):
-        # Someone already launched this occurrence by hand: never email twice.
-        row.state = State.MANUAL
-        row.mode = Mode.MANUAL
-        row.last_error_code = "manual_launch_exists"
-        row.last_error_message = "A launch email was already sent from Studio; automation stopped."
-        row.last_error_at = now
-        return
+    launched = latest.payload.get("stream_ref") if latest is not None else None
+    return launched is not None and launched not in {ref, row.published_ref}
+
+
+def _publish_link(row: EventLivestream, event: Event, ref: str) -> None:
+    """Point the event's Join link at the prepared broadcast and queue its batch.
+
+    ``launch_event`` is idempotent per link: one that already has its batch
+    queues nothing more, another real link queues an update.
+    """
+
+    from events.admin_services import EventAdminError, launch_event
+
     try:
         launch_event(
             event.content_id,
@@ -373,6 +397,62 @@ def _send(row: EventLivestream, event: Event, now: datetime) -> None:
         )
     except EventAdminError as error:
         raise DapierError("launch_failed", str(error)[:300]) from None
+    row.published_ref = ref
+
+
+def notice_sent(row: EventLivestream) -> bool:
+    """Whether attendees already hold the row's current prepared link."""
+    ref = _link_ref(row)
+    return bool(ref) and row.published_ref == ref
+
+
+def _notice(row: EventLivestream, event: Event, now: datetime) -> bool:
+    """From start − 10 min, publish the prepared link and queue its batch, once per link.
+
+    Only a real watch URL prepared for the current start goes out; a launch
+    made from Studio with another link is left alone.  A failure is recorded
+    for the operator and retried next tick, but never fails the row: the
+    host-gated start and the go-live send still run.
+    """
+
+    ref = _link_ref(row)
+    if (
+        not ref
+        or row.published_ref == ref
+        or row.prepared_for_start != event.start_datetime
+        or _studio_launch(row, event, ref)
+    ):
+        return True
+    try:
+        with transaction.atomic():
+            # The Join link and the batch land together or not at all.
+            _publish_link(row, event, ref)
+    except DapierError as error:
+        row.published_ref = ""
+        row.last_error_code = "notice_failed"
+        row.last_error_message = _safe_error_text(
+            f"The stream link was not emailed yet: {error.message}"
+        )
+        row.last_error_at = now
+        return False
+    if row.last_error_code == "notice_failed":
+        _clear_error(row)
+    return True
+
+
+def _send(row: EventLivestream, event: Event, now: datetime) -> None:
+    """The existing launch path: save the watch URL and queue one batch."""
+
+    ref = _link_ref(row)
+    if _studio_launch(row, event, ref):
+        # Someone already launched this occurrence by hand: never email twice.
+        row.state = State.MANUAL
+        row.mode = Mode.MANUAL
+        row.last_error_code = "manual_launch_exists"
+        row.last_error_message = "A launch email was already sent from Studio; automation stopped."
+        row.last_error_at = now
+        return
+    _publish_link(row, event, ref)
     row.sent_at = now
     row.state = State.SENT
 
@@ -432,6 +512,16 @@ def advance(row: EventLivestream, now: datetime) -> None:
         ):
             _prepare(row, event, now)
             row.save()
+        if (
+            row.state == State.WAITING
+            and row.broadcast_id
+            and row.prepared_for_start == event.start_datetime
+        ):
+            # Resumed from manual with resources still prepared for this start.
+            row.state = State.PREPARED
+        noticed = True
+        if row.state == State.PREPARED and now >= notice_at(event):
+            noticed = _notice(row, event, now)
         if row.state == State.PREPARED and now >= event.start_datetime:
             if not _start(row, now):
                 return
@@ -441,8 +531,8 @@ def advance(row: EventLivestream, now: datetime) -> None:
             row.save()
         if row.state == State.LIVE:
             _send(row, event, now)
-        if row.state != State.MANUAL:
-            # A manual hand-over keeps its reason visible to the operator.
+        if row.state != State.MANUAL and (noticed or row.state != State.PREPARED):
+            # A manual hand-over and a pending notice keep their reason visible.
             _clear_error(row)
     except DapierError as error:
         _record_error(row, error, now)

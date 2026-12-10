@@ -122,9 +122,13 @@
       {% elif livestream.state == "sent" %}
         <p>It went live on YouTube and attendees were emailed the stream link. Saving a different link above would email them again.</p>
       {% elif livestream.state == "live" %}
-        <p>Live on YouTube. Emailing attendees now.</p>
+        <p>Live on YouTube.{% if livestream.notice_sent %} Attendees already have the link.{% else %} Emailing attendees now.{% endif %}</p>
+      {% elif livestream.notice_sent %}
+        <p>Attendees were emailed the stream link. The stream starts once the host starts the Zoom meeting, not before the scheduled time.</p>
+      {% elif livestream.state == "prepared" or livestream.state == "starting" %}
+        <p>YouTube is prepared. Attendees get the link 10 minutes before the start; the stream starts once the host starts the Zoom meeting.</p>
       {% else %}
-        <p>Scheduled: YouTube is prepared at <time datetime="{{ livestream.prepare_when|date:'c' }}">{{ livestream.prepare_label }}</time>, the stream starts once the host starts the Zoom meeting, and attendees are emailed when YouTube is live. Opted in on the event’s DataOps Card.</p>
+        <p>YouTube is prepared at <time datetime="{{ livestream.prepare_when|date:'c' }}">{{ livestream.prepare_label }}</time> and attendees get the link 10 minutes before the start. The stream starts once the host starts the Zoom meeting. Opted in on the event’s DataOps Card.</p>
       {% endif %}
       {% if livestream_error %}
         <p class="admin-notice admin-notice-error" role="alert">{{ livestream_error }}</p>

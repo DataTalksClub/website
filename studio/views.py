@@ -1675,6 +1675,8 @@ def _livestream_panel(request: HttpRequest, event: Event) -> dict[str, Any] | No
         "sent": "Went live, attendees emailed",
         "manual": "Manual",
     }.get(data["state"], data["state_label"])
+    if data["notice_sent"] and data["state"] in {"prepared", "starting"}:
+        data["state_label"] = "Link emailed"
     data["tone"] = "mint" if data["state"] == "manual" else data["tone"]
     data["can_retry"] = data["state"] == "failed" and has_studio_capability(
         request, "events.livestream.retry"

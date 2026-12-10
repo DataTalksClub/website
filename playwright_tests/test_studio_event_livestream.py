@@ -13,6 +13,7 @@ from playwright.sync_api import Page, expect
 from accounts.studio_test_support import make_studio_user
 from courses.models.learner_profile import ensure_learner_profile
 from event_livestream.models import EventLivestream
+from events.series_mail import _member_key
 from events.tests.cohort_fixtures import make_event
 
 pytestmark = [pytest.mark.full, pytest.mark.django_db(transaction=True)]
@@ -40,6 +41,26 @@ STATES = {
         "state": "live",
         "broadcast_id": "abcDeFG1234",
         "watch_url": WATCH,
+    },
+    "prepared": {
+        "mode": "auto",
+        "state": "prepared",
+        "broadcast_id": "abcDeFG1234",
+        "watch_url": WATCH,
+    },
+    "emailed": {
+        "mode": "auto",
+        "state": "prepared",
+        "broadcast_id": "abcDeFG1234",
+        "watch_url": WATCH,
+        "published_ref": _member_key(WATCH),
+    },
+    "livenoticed": {
+        "mode": "auto",
+        "state": "live",
+        "broadcast_id": "abcDeFG1234",
+        "watch_url": WATCH,
+        "published_ref": _member_key(WATCH),
     },
     "failedlong": {
         "mode": "auto",
@@ -87,7 +108,14 @@ def test_studio_livestream_panel(page: Page, live_server, width, scheme, state) 
         expect(panel.get_by_role("link", name=WATCH)).to_be_visible()
     if state == "waiting":
         # The prepare time is shown in the event's own zone, not UTC.
-        expect(panel).to_contain_text(" CET, the stream starts once the host starts")
+        expect(panel).to_contain_text(" CET and attendees get the link 10 minutes before")
+    labels = {"waiting": "Scheduled", "prepared": "Prepared", "emailed": "Link emailed"}
+    if state in labels:
+        expect(panel.locator(".status-pill")).to_have_text(labels[state])
+    if state == "emailed":
+        expect(panel).to_contain_text("Attendees were emailed the stream link")
+    if state == "livenoticed":
+        expect(panel).to_contain_text("Attendees already have the link")
     assert page.evaluate(
         "document.documentElement.scrollWidth <= document.documentElement.clientWidth"
     )

@@ -166,11 +166,27 @@ class LivestreamStateMachineTests(TestCase):
         self.assertEqual(prepare["zoom_meeting_id"], ZOOM)
         self.assertEqual(prepare["event_ref"], f"dtc-event-{self.event.content_id}")
 
+        # Up to T-10 attendees get nothing.
+        row = self._tick(self.start - timedelta(minutes=11))
+        self.assertFalse(JobIntent.objects.filter(handler=HANDLER).exists())
+        self.event.refresh_from_db()
+        self.assertNotEqual(self.event.location, WATCH)
+
+        # At T-10 the prepared link becomes the Join link and its one batch is queued;
+        # the lifecycle stays prepared.
+        row = self._tick(self.start - timedelta(minutes=10))
+        self.assertEqual(row.state, "prepared")
+        self.assertEqual(row.sent_at, None)
+        self.event.refresh_from_db()
+        self.assertEqual(self.event.location, WATCH)
+        self.assertEqual(JobIntent.objects.filter(handler=HANDLER).count(), 1)
+
         # Before the scheduled start nothing is started, even if the host is in early.
         self.fake.meeting_started = True
         row = self._tick(self.start - timedelta(minutes=5))
         self.assertNotIn("start", self.fake.ops())
         self.assertEqual(row.state, "prepared")
+        self.assertEqual(JobIntent.objects.filter(handler=HANDLER).count(), 1)
 
         # At start time but the host has not started Zoom: wait, no error.
         self.fake.meeting_started = False
@@ -181,8 +197,8 @@ class LivestreamStateMachineTests(TestCase):
         self.fake.meeting_started = True
         row = self._tick(self.start + timedelta(minutes=1))
         self.assertEqual(row.state, "starting")
-        self.assertFalse(JobIntent.objects.filter(handler=HANDLER).exists())
 
+        # Going live confirms the same link: no second batch.
         self.fake.youtube_live = True
         row = self._tick(self.start + timedelta(minutes=2))
         self.assertEqual(row.state, "sent")
@@ -258,6 +274,177 @@ class LivestreamStateMachineTests(TestCase):
         self.assertEqual(row.state, "manual")
         self.assertEqual(row.last_error_code, "manual_launch_exists")
         self.assertEqual(JobIntent.objects.filter(handler=HANDLER).count(), 1)
+
+    def _batches(self) -> int:
+        return JobIntent.objects.filter(handler=HANDLER).count()
+
+    def _location(self) -> str:
+        self.event.refresh_from_db()
+        return self.event.location
+
+    def test_no_youtube_watch_url_publishes_and_sends_nothing(self) -> None:
+        self._enable()
+        before = self._location()
+        original = FakeDapier.__call__
+
+        def prepare_bad(fake, op, payload, **kw):
+            result = original(fake, op, payload, **kw)
+            if op == "prepare":
+                result["watch_url"] = "https://example.com/not-youtube"
+            return result
+
+        with patch.object(FakeDapier, "__call__", prepare_bad):
+            self._tick(self.start - timedelta(minutes=30))
+            row = self._tick(self.start - timedelta(minutes=9))
+        self.assertEqual(row.state, "prepared")
+        self.assertEqual(row.published_ref, "")
+        self.assertEqual(self._batches(), 0)
+        self.assertEqual(self._location(), before)
+
+    def test_obsolete_preparation_is_never_sent(self) -> None:
+        self._enable()
+        self._tick(self.start - timedelta(minutes=30))
+        # Rescheduled; re-preparing for the new start fails, so the old link stays unsent.
+        new_start = self.start + timedelta(minutes=5)
+        self.event.start_datetime = new_start
+        self.event.end_datetime = new_start + timedelta(hours=1)
+        self.event.save(update_fields=("start_datetime", "end_datetime"))
+        self.fake.fail["prepare"] = DapierError("dapier_error", "YouTube is down.")
+        row = self._tick(new_start - timedelta(minutes=8))
+        self.assertEqual(row.published_ref, "")
+        self.assertEqual(self._batches(), 0)
+        self.assertNotEqual(self._location(), WATCH)
+
+    def test_late_preparation_sends_once_the_link_exists(self) -> None:
+        self._enable()
+        self.fake.fail["prepare"] = DapierError("dapier_error", "YouTube is slow.")
+        row = self._tick(self.start - timedelta(minutes=12))
+        row = self._tick(self.start - timedelta(minutes=9))
+        self.assertEqual(self._batches(), 0)
+        del self.fake.fail["prepare"]
+        row = self._tick(self.start - timedelta(minutes=3))
+        self.assertEqual(row.state, "prepared")
+        self.assertEqual(self._batches(), 1)
+        self.assertEqual(self._location(), WATCH)
+        # Repeated and concurrent-looking ticks never queue it again.
+        self._tick(self.start - timedelta(minutes=2))
+        self._tick(self.start - timedelta(minutes=2))
+        self.assertEqual(self._batches(), 1)
+
+    def test_failed_notice_is_soft_and_the_live_path_still_sends_once(self) -> None:
+        from events.admin_services import EventAdminError
+
+        self._enable()
+        self._tick(self.start - timedelta(minutes=30))
+        with patch(
+            "events.admin_services.launch_event",
+            side_effect=EventAdminError("Open the on-site Q&A before emailing attendees."),
+        ):
+            row = self._tick(self.start - timedelta(minutes=10))
+        self.assertEqual(row.state, "prepared")
+        self.assertEqual(row.last_error_code, "notice_failed")
+        self.assertEqual(row.attempts, 0)
+        self.assertEqual(self._batches(), 0)
+        # The notice never went out: the host-gated start and go-live send still run.
+        self.fake.meeting_started = self.fake.youtube_live = True
+        with patch(
+            "events.admin_services.launch_event",
+            side_effect=EventAdminError("Open the on-site Q&A before emailing attendees."),
+        ):
+            row = self._tick(self.start + timedelta(minutes=1))
+        self.assertEqual(row.state, "live")
+        row = self._tick(self.start + timedelta(minutes=2))
+        self.assertEqual(row.state, "sent")
+        self.assertEqual(self._batches(), 1)
+        self.assertEqual(self._location(), WATCH)
+
+    def test_studio_launch_before_t10_is_not_replaced(self) -> None:
+        from community_base.kernel.services import ServiceContext
+
+        from events.admin_services import launch_event
+
+        self._enable()
+        self._tick(self.start - timedelta(minutes=30))
+        other = "https://www.youtube.com/watch?v=zzzzzzzzzzz"
+        launch_event(
+            self.event.content_id,
+            other,
+            expected_sequence=self.event.ics_sequence,
+            context=ServiceContext.from_current(actor_ref="staff:test"),
+        )
+        row = self._tick(self.start - timedelta(minutes=10))
+        self.assertEqual(row.state, "prepared")
+        self.assertEqual(self._batches(), 1)
+        self.assertEqual(self._location(), other)
+
+    def test_studio_replacement_after_notice_emails_an_update_and_automation_stops(self) -> None:
+        from community_base.kernel.services import ServiceContext
+
+        from events.admin_services import launch_event
+
+        self._enable()
+        self._tick(self.start - timedelta(minutes=30))
+        self._tick(self.start - timedelta(minutes=10))
+        self.assertEqual(self._batches(), 1)
+        context = ServiceContext.from_current(actor_ref="staff:test")
+        self.event.refresh_from_db()
+        # Saving the same link again in Studio dedupes; a different real link is an update.
+        launch_event(
+            self.event.content_id, WATCH, expected_sequence=self.event.ics_sequence, context=context
+        )
+        self.assertEqual(self._batches(), 1)
+        other = "https://www.youtube.com/watch?v=zzzzzzzzzzz"
+        launch_event(
+            self.event.content_id, other, expected_sequence=self.event.ics_sequence, context=context
+        )
+        self.assertEqual(self._batches(), 2)
+        self._tick(self.start - timedelta(minutes=5))
+        self.fake.meeting_started = self.fake.youtube_live = True
+        row = self._tick(self.start + timedelta(minutes=1))
+        self.assertEqual(row.state, "manual")
+        self.assertEqual(self._batches(), 2)
+        self.assertEqual(self._location(), other)
+
+    def test_new_prepared_link_after_notice_sends_an_update(self) -> None:
+        self._enable()
+        self._tick(self.start - timedelta(minutes=30))
+        self._tick(self.start - timedelta(minutes=10))
+        EventLivestream.objects.filter(event=self.event).update(
+            prepared_for_start=None, broadcast_id=""
+        )
+        newer = "https://www.youtube.com/watch?v=newBroadc12"
+        original = FakeDapier.__call__
+
+        def prepare_new(fake, op, payload, **kw):
+            result = original(fake, op, payload, **kw)
+            if op == "prepare":
+                result["watch_url"] = newer
+            return result
+
+        with patch.object(FakeDapier, "__call__", prepare_new):
+            row = self._tick(self.start - timedelta(minutes=8))
+            row = self._tick(self.start - timedelta(minutes=7))
+        self.assertEqual(row.state, "prepared")
+        self.assertEqual(self._batches(), 2)
+        self.assertEqual(self._location(), newer)
+
+    def test_existing_prepared_row_without_receipt_gets_its_notice(self) -> None:
+        self._enable()
+        self._tick(self.start - timedelta(minutes=30))
+        EventLivestream.objects.filter(event=self.event).update(published_ref="")
+        row = self._tick(self.start - timedelta(minutes=10))
+        self.assertEqual(self._batches(), 1)
+        self.assertTrue(row.published_ref)
+
+    def test_resume_automatic_after_manual_still_starts(self) -> None:
+        self._enable()
+        self._tick(self.start - timedelta(minutes=30))
+        configure_livestream({"mode": "manual"}, event_id=self.event.content_id)
+        configure_livestream({"mode": "auto"}, event_id=self.event.content_id)
+        self.fake.meeting_started = True
+        row = self._tick(self.start + timedelta(minutes=1))
+        self.assertEqual(row.state, "starting")
+        self.assertEqual(self.fake.ops().count("prepare"), 1)
 
     def test_unconfigured_dapier_reports_not_configured(self) -> None:
         self._enable()
@@ -461,6 +648,24 @@ class LivestreamPanelWordingTests(TestCase):
         response = self.client.get(self.detail)
         self.assertContains(response, "Went live, attendees emailed")
         self.assertContains(response, "would email them again")
+
+    def test_prepared_state_promises_the_link_ten_minutes_before(self) -> None:
+        self._state(state="prepared", watch_url=WATCH)
+        response = self.client.get(self.detail)
+        self.assertContains(response, "Prepared")
+        self.assertContains(response, "10 minutes before the start")
+
+    def test_emailed_link_reads_as_link_emailed_until_live(self) -> None:
+        from events.series_mail import _member_key
+
+        self._state(state="prepared", watch_url=WATCH, published_ref=_member_key(WATCH))
+        response = self.client.get(self.detail)
+        self.assertContains(response, "Link emailed")
+        self.assertContains(response, "Attendees were emailed the stream link")
+        EventLivestream.objects.filter(event=self.event).update(state="live")
+        response = self.client.get(self.detail)
+        self.assertContains(response, "Attendees already have the link")
+        self.assertNotContains(response, "Emailing attendees now")
 
     def test_manual_state_hides_the_provider_facts(self) -> None:
         self._state(mode="manual", state="manual")
