@@ -24,7 +24,7 @@ when the app sees only a CloudFront address (``vip=xff1``) and a harvester
 spreads one walk over many edge addresses.  Anonymous requests to one
 learner's score breakdown (``.../leaderboard/<enrollment_id>/``) therefore
 also share one counter for the whole route, independent of any address
-(``ANONYMOUS_LEADERBOARD_ENTRY_RATE``, 4 per minute).  Over it the reply
+(``ANONYMOUS_LEADERBOARD_ENTRY_RATE``, 2 per minute).  Over it the reply
 is the same 429 with ``Retry-After``; signed-in members never reach either
 counter, and a cache outage admits.
 """
@@ -57,12 +57,13 @@ _KEY_PREFIX = "anon-rate:leaderboard"
 ENTRY_PATH = re.compile(r"^/courses/[^/]+/(?:[^/]+/)?leaderboard/\d+/?$")
 
 #: Anonymous breakdown renders admitted per window for the whole route, all
-#: clients together (at most 240 an hour).  Replayed against the 9 Dec 2026
+#: clients together (at most 120 an hour).  Replayed against the 9 Dec 2026
 #: log, 10 per 10 s would have refused 26% of that day's renders and 10% in
 #: its quietest hours, because the harvester also walks steadily between its
-#: bursts; 4 per minute refuses 40-81% in every hour.  A reader opens one or
-#: two records, and a refused one is told when to retry (under a minute).
-DEFAULT_ENTRY_LIMIT = 4
+#: bursts.  4 per minute admitted 99-154 an hour on 10 Dec, only 34% below the
+#: quiet 05Z hour of 9 Dec (210); 2 per minute halves that.  A reader opens one
+#: or two records, and a refused one is told when to retry (under a minute).
+DEFAULT_ENTRY_LIMIT = 2
 DEFAULT_ENTRY_WINDOW_SECONDS = 60
 _ENTRY_KEY = "anon-rate:leaderboard-entry:route"
 

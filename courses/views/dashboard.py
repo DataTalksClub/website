@@ -2,6 +2,7 @@ import functools
 import hashlib
 import logging
 import os
+import time
 from typing import Any
 
 from django.conf import settings
@@ -105,6 +106,54 @@ def cohort_dashboard_context(course) -> dict[str, Any]:
     except Exception:  # A cache backend outage must never fail a page.
         logger.warning("cohort dashboard cache store failed", exc_info=True)
     return context
+
+
+#: Wall-clock budget of one release's dashboard warm (about 60 visible cohorts
+#: at 50-150 ms per cold build; a stored value costs one lookup).
+DASHBOARD_WARM_MAX_SECONDS = 60.0
+
+
+def warm_cohort_dashboards(*, max_seconds: float = DASHBOARD_WARM_MAX_SECONDS) -> dict[str, int]:
+    """Store every visible cohort's shared dashboard value that is not stored yet.
+
+    Run once per release by ``warm_anonymous_page_cache``.  Dashboards are
+    requested a few times an hour, almost always on a cohort nobody opened
+    within the value's lifetime, so on 10 Dec 05:08-07:26Z none of 4 requests
+    was warm although repeats hit (intake 2a615bbd).  Reads only; the value is
+    the same for every viewer and is keyed exactly as the page keys it.
+    """
+
+    counts = {"built": 0, "already": 0, "failed": 0, "stopped_early": 0}
+    if not getattr(settings, "ANONYMOUS_PAGE_CACHE_ENABLED", False):
+        return counts
+    from courses.models import Cohort
+
+    backend = caches["anonymous_pages"]
+    started = time.monotonic()
+    cohorts = Cohort.objects.select_related("course").filter(visible=True).order_by("-year", "-id")
+    for cohort in cohorts:
+        if time.monotonic() - started > max_seconds:
+            counts["stopped_early"] = 1
+            break
+        try:
+            leaderboard_version = cache.get(f"leaderboard_cache_version:{cohort.pk}", 1)
+            key = dashboard_cache_key(cohort, leaderboard_version)
+            if backend.get(key, _MISSING) is not _MISSING:
+                counts["already"] += 1
+                continue
+            backend.set(key, dashboard_context(cohort), dashboard_shared_ttl(cohort))
+            counts["built"] += 1
+        except Exception:  # One cohort or a cache outage never stops the warm.
+            counts["failed"] += 1
+            logger.warning("cohort dashboard warm failed", exc_info=True)
+    logger.info(
+        "cohort_dashboards_warmed built=%d already=%d failed=%d stopped_early=%d",
+        counts["built"],
+        counts["already"],
+        counts["failed"],
+        counts["stopped_early"],
+    )
+    return counts
 
 
 def dashboard_view(request, course_slug: str, cohort_identifier: str | int | None = None):
