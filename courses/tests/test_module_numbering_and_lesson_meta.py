@@ -155,6 +155,38 @@ class LessonMetaTests(SimpleTestCase):
             "What is ML — Introduction to Machine Learning · ML Zoomcamp",
         )
 
+    def test_lesson_body_rewrites_managed_raster_images_to_responsive_webp(self) -> None:
+        lesson_id = "5ea05b76-964e-4833-a595-b1a833dce6ca"
+        checksum = "6" * 64
+        html = (
+            f'<p><img src="/course-assets/lessons/{lesson_id}/{checksum}/spam.jpg" '
+            'alt="Spam diagram"></p>'
+        )
+
+        result = lesson_body_html(html, "ML vs Rules")
+
+        self.assertIn(f'src="/images/_course/1200/{lesson_id}/{checksum}/spam.jpg.webp"', result)
+        self.assertIn(f"/images/_course/480/{lesson_id}/{checksum}/spam.jpg.webp 480w", result)
+        self.assertIn(f"/images/_course/800/{lesson_id}/{checksum}/spam.jpg.webp 800w", result)
+        self.assertIn(f"/images/_course/1200/{lesson_id}/{checksum}/spam.jpg.webp 1200w", result)
+        self.assertIn(f"/images/_course/1600/{lesson_id}/{checksum}/spam.jpg.webp 1600w", result)
+        self.assertIn('sizes="(max-width: 768px) calc(100vw - 2rem), 768px"', result)
+        self.assertIn('loading="lazy"', result)
+        self.assertIn('decoding="async"', result)
+
+    def test_lesson_body_keeps_svg_src_but_adds_lazy_and_async(self) -> None:
+        lesson_id = "5ea05b76-964e-4833-a595-b1a833dce6ca"
+        checksum = "7" * 64
+        src = f"/course-assets/lessons/{lesson_id}/{checksum}/flow.svg"
+        html = f'<p><img src="{src}" alt="Flow"></p>'
+
+        result = lesson_body_html(html, "ML vs Rules")
+
+        self.assertIn(f'src="{src}"', result)
+        self.assertNotIn("srcset=", result)
+        self.assertIn('loading="lazy"', result)
+        self.assertIn('decoding="async"', result)
+
 
 class SharedPagesNumberingTests(SharedWorldTestCase):
     """The rail and module page number modules by slug; the lesson page head is its own."""
