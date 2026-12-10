@@ -168,6 +168,18 @@ class ManagementAuthCacheTests(TestCase):
             self.assertEqual(self.get().status_code, 200)
             self.assertEqual(hashed.call_count, 3)
 
+    def test_cached_success_does_not_admit_another_secret_for_the_same_credential(self) -> None:
+        # The cached success is keyed on the presented secret, so a wrong
+        # secret for an already-verified credential is still hashed and refused.
+        with self.count_hashes() as hashed:
+            self.assertEqual(self.get().status_code, 200)
+            self.assertEqual(self.get().status_code, 200)
+            self.assertEqual(hashed.call_count, 1)
+            self.assertEqual(self.get(self.wrong_token()).status_code, 401)
+            self.assertEqual(hashed.call_count, 2)
+            self.assertEqual(self.get().status_code, 200)
+            self.assertEqual(hashed.call_count, 2)
+
     def test_rate_limit_still_stops_repeated_wrong_secrets(self) -> None:
         wrong = self.wrong_token()
         with self.count_hashes() as hashed:
