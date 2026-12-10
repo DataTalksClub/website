@@ -75,9 +75,10 @@ class SlackPostRoundTripTests(TestCase):
         # in-request retention DELETE, then 12 with the view's own Application
         # read before the service's locked one (intake 7e1c92f6), then 11 with
         # course eligibility still checked here (removed by #670), and 11 again
-        # with the request's LinkedIn evidence row (one insert; its code is
-        # unique by construction, so no lookup or retry).
-        self.assertLessEqual(len(ctx), 11, msg=f"Expected <= 11 queries, got {len(ctx)}")
+        # with the request's LinkedIn evidence row (one insert), then 12: the
+        # code is random rather than derived from the row id (which leaked how
+        # many applications exist), so one lookup keeps it unique (#670 W7).
+        self.assertLessEqual(len(ctx), 12, msg=f"Expected <= 12 queries, got {len(ctx)}")
         self.assertEqual(len(self._application_reads(ctx)), 1)
         self.assertFalse(any(q["sql"].startswith("DELETE") for q in ctx.captured_queries))
         application = Application.objects.get(user=self.applicant)

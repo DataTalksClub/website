@@ -145,7 +145,7 @@ def test_suspended_member_appeals_with_linkedin_and_staff_reinstate(page, live_s
     _shot(page, f"{width}-studio-appeal-review")
     for label in (
         "The post is public.",
-        re.compile("The author is the profile claimed"),
+        re.compile("The post.s author is the applicant"),
         "The profile displays LinkedIn identity verification.",
         re.compile("The post matches the approved template"),
     ):
@@ -196,8 +196,16 @@ def test_join_checks_enforce_state_and_switch_back(page, live_server, fake, widt
     fits = select.evaluate(
         """node => {
             const style = getComputedStyle(node);
+            // <body> is a flex column, so an in-flow probe would stretch to the
+            // page width; positioned absolutely it shrinks to its text.  The
+            // ``font`` shorthand can serialize as "", so copy the longhands.
             const probe = document.createElement("span");
-            probe.style.font = style.font;
+            for (const name of ["fontFamily", "fontSize", "fontWeight", "fontStyle",
+                                "letterSpacing"]) {
+                probe.style[name] = style[name];
+            }
+            probe.style.position = "absolute";
+            probe.style.visibility = "hidden";
             probe.style.whiteSpace = "nowrap";
             probe.textContent = node.options[node.selectedIndex].text;
             document.body.append(probe);

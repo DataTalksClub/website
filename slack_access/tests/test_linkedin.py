@@ -4,12 +4,14 @@ import json
 import re
 from datetime import timedelta
 from typing import Any
+from unittest.mock import patch
 
 from allauth.account.models import EmailAddress
 from community_base.mail.models import EmailDelivery
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.core.exceptions import PermissionDenied
+from django.db import IntegrityError, transaction
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -29,6 +31,7 @@ from slack_access.models import (
     Membership,
     RosterMember,
 )
+from slack_access.schemas import LINKEDIN_AUTHOR_CHECK, slack_schemas
 
 POST = "https://www.linkedin.com/posts/synthetic-person_dtc-activity-7100000000000000000-abcd"
 PROFILE = "https://www.linkedin.com/in/synthetic-person/"
@@ -84,10 +87,41 @@ class CodeTests(Base):
         self.assertEqual(self.apply().linkedin_evidence.code, codes[0])
         self.assertEqual(LinkedInEvidence.objects.count(), 2)
 
-    def test_codes_are_distinct_by_construction(self):
-        codes = {services._code_for(Application(pk=pk)) for pk in range(1, 20001)}
-        self.assertEqual(len(codes), 20000)
+    def test_codes_are_random_not_derived_from_the_row_id(self):
+        # The id-derived code leaked how many applications exist: the next
+        # code was a fixed step from the last.  A random code has no relation
+        # to the id, and repeated mints for the same id differ.
+        codes = {services._new_code() for _ in range(2000)}
+        self.assertEqual(len(codes), 2000)
         self.assertTrue(all(CODE.fullmatch(code) for code in codes))
+        self.assertFalse(hasattr(services, "_code_for"))
+
+    def test_a_code_another_request_holds_is_never_reused(self):
+        taken = self.apply().linkedin_evidence.code
+        fresh = "DTC-ZZZZZZ" if taken != "DTC-ZZZZZZ" else "DTC-YYYYYY"
+        draws = iter(taken[4:] + fresh[4:])
+        with patch.object(services.secrets, "choice", lambda alphabet: next(draws)):
+            self.assertEqual(services._new_code(), fresh)
+
+    def test_the_code_column_is_unique_in_the_database(self):
+        first = self.apply()
+        second = self.apply(self.person("li-unique"))
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            LinkedInEvidence.objects.filter(application=second).update(
+                code=first.linkedin_evidence.code
+            )
+
+    def test_a_stored_code_is_kept_exactly_as_shown(self):
+        # A request that already showed a code (any earlier scheme) keeps it,
+        # case and all, on every later read and resubmission.
+        application = Application.objects.create(
+            user=self.applicant, who="Synthetic", work="Synthetic", what="Synthetic"
+        )
+        LinkedInEvidence.objects.create(application=application, code="DTC-Ab3kQ9")
+        self.assertEqual(services.linkedin_code(self.applicant).code, "DTC-Ab3kQ9")
+        services.submit_linkedin(self.applicant, post_url=POST)
+        self.assertEqual(LinkedInEvidence.objects.get(application=application).code, "DTC-Ab3kQ9")
+        self.assertContains(self.page(), "DTC-Ab3kQ9")
 
     def test_code_has_no_look_alikes_and_is_shown_verbatim_to_applicant_and_reviewer(self):
         self.assertFalse(set(services._CODE_ALPHABET) & set("0O1lIi"))
@@ -360,7 +394,7 @@ class StudioAndApiTests(Base):
         for item in (
             "Open the post, then its author's profile.",
             "The post is public.",
-            "The author is the profile claimed in the application.",
+            LINKEDIN_AUTHOR_CHECK,
             "The profile displays LinkedIn identity verification.",
             "The post matches the approved template, with the request code",
         ):
@@ -370,6 +404,31 @@ class StudioAndApiTests(Base):
         # No route is satisfied yet, so approval is not offered.
         self.assertContains(page, "Approval needs a member vouch or verified LinkedIn evidence.")
         self.assertNotContains(page, 'value="approve"')
+
+    def test_the_author_check_is_never_a_self_comparison(self):
+        # The profile URL is optional, so the item names the applicant, not
+        # "the profile claimed"; Studio and the admin API say the same thing.
+        application = self.apply()
+        services.submit_linkedin(self.applicant, post_url=POST)
+        body = self.studio.get(reverse("studio:slack-review")).content.decode()
+        self.assertIn(LINKEDIN_AUTHOR_CHECK, body)
+        self.assertNotIn("The author is the profile claimed", body)
+        self.assertIn(application.linkedin_evidence.code, body)
+        checklist = slack_schemas()["SlackLinkedInReviewRequest"]["properties"]["checklist"]
+        self.assertEqual(
+            checklist["properties"]["author_is_claimed_profile"]["description"],
+            LINKEDIN_AUTHOR_CHECK,
+        )
+        self.assertEqual(checklist["required"], list(services.LINKEDIN_CHECKLIST))
+        self.assertEqual(len(services.LINKEDIN_CHECKLIST), 4)
+
+    def test_review_queue_separates_each_application(self):
+        self.submitted()
+        self.apply(self.person("li-second"))
+        page = self.studio.get(reverse("studio:slack-review"))
+        body = page.content.decode()
+        self.assertEqual(body.count('<div class="row-list">'), 1)
+        self.assertEqual(body.count('class="list-row"'), 2)
 
     def test_studio_verify_needs_every_checklist_item(self):
         application = self.submitted()

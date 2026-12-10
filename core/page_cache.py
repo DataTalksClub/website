@@ -1397,8 +1397,9 @@ QUERY_READ_KEYS: dict[str, frozenset[str]] = {
     "content.public_views.events": frozenset(),
     "content.public_views.events_past": frozenset(),
     "content.public_views.event_series_detail": frozenset(),
-    # ``?registered=`` renders the registration card's outcome message.
-    "content.public_views.event_detail": frozenset({"registered"}),
+    # ``?registered=`` renders the registration card's outcome message;
+    # ``?confirmed=email`` adds that the onboarding link confirmed the address.
+    "content.public_views.event_detail": frozenset({"registered", "confirmed"}),
     "content.public_views.podcast_hub": frozenset(),
     "content.public_views.article_detail": frozenset(),
     "content.public_views.book_detail": frozenset(),

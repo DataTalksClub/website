@@ -214,6 +214,12 @@ class EventOnEngineTests(RegistrantMailTestCase):
         intent.refresh_from_db()
         self.assertIn("registered=not_eligible", intent.result_url)
         self.assertFalse(EventRegistration.objects.exists())
+        self.client.force_login(user)
+        landing = self.client.get(intent.result_url)
+        self.assertContains(landing, "You can't register yet.")
+        self.assertContains(landing, "Your email address is confirmed.")
+        form_refusal = self.client.get(f"{self.path}?registered=not_eligible")
+        self.assertNotContains(form_refusal, "Your email address is confirmed.")
 
     def test_closed_event_refuses_the_form_and_a_late_completion(self):
         email = _address("event-late")
@@ -226,8 +232,17 @@ class EventOnEngineTests(RegistrantMailTestCase):
         done = Client().post(_confirm_path(email))
         self.assertEqual(done.status_code, 302)
         self.assertFalse(EventRegistration.objects.exists())
-        self.assertIn("registered=closed", PendingIntent.objects.get().result_url)
+        result_url = PendingIntent.objects.get().result_url
+        self.assertIn("registered=closed", result_url)
         self.assertIn("registered=closed", self._register(self.client, email)["Location"])
+        # Back on the event page from the emailed link, the refusal also says
+        # the address is confirmed; the form's own refusal does not.
+        landing = self.client.get(result_url)
+        self.assertContains(landing, "Registration for this event is closed.")
+        self.assertContains(landing, "Your email address is confirmed.")
+        form_refusal = self.client.get(f"{self.path}?registered=closed")
+        self.assertContains(form_refusal, "Registration for this event is closed.")
+        self.assertNotContains(form_refusal, "Your email address is confirmed.")
 
     def test_an_old_event_confirmation_link_still_confirms_the_seat(self):
         email = "old-link@example.invalid"
@@ -340,6 +355,24 @@ class CourseOnEngineTests(TestCase):
         self.assertTrue(registered.context_data["slack_url"].endswith("/community/slack/"))
         section = self.client.get(self.page).content.decode()
         self.assertIn("Thanks for confirming your email, you&#x27;re registered for", section)
+
+    def test_the_course_company_prefills_where_they_work_and_stays_editable(self):
+        email = _address("course-company")
+        response = self.client.post(
+            self.action, self._payload(email, company_name="Synthetic Labs")
+        )
+        page = self.client.get(response["Location"])
+        self.assertContains(page, 'name="work" value="Synthetic Labs"')
+        self.client.post(
+            "/onboarding/course/",
+            {**ANSWERS, "email": email, "work": "Synthetic University"},
+        )
+        self.assertEqual(PendingIntent.objects.get().entrance["work"], "Synthetic University")
+
+    def test_no_company_leaves_where_they_work_empty(self):
+        response = self.client.post(self.action, self._payload(_address("course-nocompany")))
+        page = self.client.get(response["Location"]).content.decode()
+        self.assertRegex(page, r'<input type="text" name="work"(?![^>]*value=)[^>]*>')
 
     def test_an_application_campaign_stays_pending_review(self):
         self.campaign.requires_approval = True

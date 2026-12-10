@@ -24,6 +24,58 @@
   </div>
 {% endblock %}
 
+{% block extra_styles %}
+  /* Six columns do not fit a phone, and a scrolled frame read as clipped
+     ("REDEMP…").  Below the design system's narrow breakpoint each code
+     stacks, as `.prose-scroll:has(thead)` does: the row is a block led by its
+     code, and every other cell prints its column heading above its value.
+     The heading row stays in the page for a screen reader. */
+  @media (max-width: 35.99rem) {
+    .partner-code-table,
+    .partner-code-table :is(tbody, tr, th, td) {
+      display: block;
+      min-width: 0;
+    }
+
+    .partner-code-table thead {
+      clip-path: inset(50%);
+      height: 1px;
+      overflow: hidden;
+      position: absolute;
+      white-space: nowrap;
+      width: 1px;
+    }
+
+    .partner-code-table tbody tr {
+      border-bottom: var(--rule);
+      padding-block: var(--space-3);
+    }
+
+    .partner-code-table tbody tr:last-child {
+      border-bottom: 0;
+    }
+
+    .partner-code-table th,
+    .partner-code-table td {
+      border-bottom: 0;
+      padding: 0;
+    }
+
+    .partner-code-table td {
+      margin-top: var(--space-2);
+    }
+
+    .partner-code-table td[data-label]::before {
+      color: var(--muted);
+      content: attr(data-label);
+      display: block;
+      font-size: 0.75rem;
+      font-weight: 700;
+      letter-spacing: 0.01em;
+    }
+  }
+{% endblock %}
+
 {% block content %}
   {% if field_errors %}
     {% include "partners/_errors.html" %}
@@ -36,7 +88,7 @@
     </div>
     {% if codes %}
       <div class="admin-scroll" tabindex="0" role="region" aria-label="Partner codes">
-        <table class="admin-table">
+        <table class="admin-table partner-code-table">
           <thead>
             <tr>
               <th scope="col">Code</th>
@@ -53,15 +105,15 @@
                 <th scope="row">
                   <a href="{% url 'studio:partner-code-detail' row.code.public_id %}">{{ row.code.code }}</a>
                 </th>
-                <td>{{ row.code.partner_name }}</td>
-                <td>
+                <td data-label="Partner">{{ row.code.partner_name }}</td>
+                <td data-label="Status">
                   <span class="status-pill{% if row.status == 'active' %} status-pill-live{% endif %}">{{ row.status|capfirst }}</span>
                 </td>
-                <td>
+                <td data-label="Redemptions">
                   {{ row.code.redemption_count }}{% if row.code.max_redemptions %} / {{ row.code.max_redemptions }}{% endif %}
                 </td>
-                <td>{{ row.code.expires_at|date:"Y-m-d H:i" }}</td>
-                <td><code>{{ row.code.destination }}</code></td>
+                <td data-label="Expires (UTC)">{{ row.code.expires_at|date:"Y-m-d H:i" }}</td>
+                <td data-label="Destination"><code>{{ row.code.destination }}</code></td>
               </tr>
             {% endfor %}
           </tbody>

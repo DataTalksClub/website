@@ -290,6 +290,15 @@ class StudioTests(TestCase):
         data.update(overrides)
         return data
 
+    def test_list_rows_label_every_cell_so_a_phone_can_stack_them(self):
+        make_code(max_redemptions=25)
+        self.client.force_login(self.staff)
+        body = self.client.get(self.list_url).content.decode()
+        self.assertIn('class="admin-table partner-code-table"', body)
+        self.assertIn("@media (max-width: 35.99rem)", body)
+        for label in ("Partner", "Status", "Redemptions", "Expires (UTC)", "Destination"):
+            self.assertIn(f'data-label="{label}"', body)
+
     def test_anonymous_is_sent_to_sign_in_and_others_are_denied(self):
         response = self.client.get(self.list_url)
         self.assertEqual(response.status_code, 302)

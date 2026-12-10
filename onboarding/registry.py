@@ -90,6 +90,8 @@ class ActionHandler(Protocol):
 
     def page_copy(self, context: Mapping[str, Any]) -> PageCopy: ...
 
+    def entrance_initial(self, answers: Mapping[str, Any]) -> dict[str, str]: ...
+
     def on_finish(self, request: HttpRequest, intent: PendingIntent) -> None: ...
 
 
@@ -116,6 +118,11 @@ class HandlerBase:
             lede="Tell us a little about yourself first.",
             submit="Continue",
         )
+
+    def entrance_initial(self, answers: Mapping[str, Any]) -> dict[str, str]:
+        """Questionnaire prefills from the domain form's carried answers; editable."""
+
+        return {}
 
     def on_finish(self, request: HttpRequest, intent: PendingIntent) -> None:
         """Leave what the result page needs in this browser's session."""

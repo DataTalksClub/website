@@ -79,6 +79,13 @@ def test_operator_creates_and_disables_a_code_and_the_link_routes(page, live_ser
 
     page.goto(live_server.url + reverse("studio:partner-code-list"))
     expect(page.get_by_role("cell", name="0 / 25")).to_be_visible()
+    # Nothing is clipped: on a phone each code stacks with its column labels.
+    frame = page.locator(".admin-scroll").first
+    assert frame.evaluate("el => el.scrollWidth <= el.clientWidth"), "the code list overflows"
+    if width < 576:
+        redemptions = page.locator('td[data-label="Redemptions"]')
+        label = redemptions.evaluate("el => getComputedStyle(el, '::before').content")
+        assert label == '"Redemptions"', label
     _shot(page, "studio-list", width)
 
     # The public link remembers the code and lands on the destination prefilled.

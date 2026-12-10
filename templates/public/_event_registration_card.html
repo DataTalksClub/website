@@ -148,6 +148,9 @@
         <p>
           <strong>Registration for this event is closed.</strong>
         </p>
+        {% if request.GET.confirmed == "email" %}
+          <p>Your email address is confirmed.</p>
+        {% endif %}
       </div>
     {% elif registered == "not_eligible" or registered == "sign_in_required" %}
       <div
@@ -163,6 +166,9 @@
             <strong>You can't register yet.</strong>
           {% endif %}
         </p>
+        {% if registered == "not_eligible" and request.GET.confirmed == "email" %}
+          <p>Your email address is confirmed.</p>
+        {% endif %}
       </div>
     {% endif %}
     {% if event_state == "upcoming" and registered != "ok" and not viewer_registered and not email_registration %}

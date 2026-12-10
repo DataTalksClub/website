@@ -56,8 +56,9 @@ team reviews applications once a day, to leave the post public until approval,
 and that it may be deleted once approved. No email address or private
 information is required. Once a day a reviewer opens the post, then its author's
 profile, and checks the SOP (#670 "Daily application review"): the post is
-public; the author is the profile claimed in the application; the profile
-displays LinkedIn identity verification; the post matches the approved template
+public; the post's author is the applicant (it matches the claimed profile if
+one was given; otherwise the reviewer checks the post author's own profile for
+LinkedIn verification); the profile displays LinkedIn identity verification; the post matches the approved template
 with the request code on the final line. The reviewer either verifies it
 (recording reviewer and time) or marks it mismatched with a reason (`missing`,
 `private`, `mismatched`); a mismatched request stays pending and the applicant

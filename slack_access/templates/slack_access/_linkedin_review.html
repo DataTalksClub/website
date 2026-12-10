@@ -24,7 +24,7 @@
     </div>
     <div class="form-check">
       <input class="form-check-input" id="li-author-{{ application.id }}" type="checkbox" name="check_author_is_claimed_profile" required>
-      <label class="form-check-label" for="li-author-{{ application.id }}">The author is the profile claimed in the application{% if not evidence.profile_url %} (none given: the author's own profile){% endif %}.</label>
+      <label class="form-check-label" for="li-author-{{ application.id }}">The post's author is the applicant: it matches the claimed profile if one was given; otherwise check the post author's own profile for LinkedIn verification.</label>
     </div>
     <div class="form-check">
       <input class="form-check-input" id="li-verified-{{ application.id }}" type="checkbox" name="check_profile_identity_verified" required>

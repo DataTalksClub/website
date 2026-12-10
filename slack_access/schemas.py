@@ -2,6 +2,13 @@
 
 from .join_schemas import member_join_parameters, member_join_schemas
 
+#: The reviewer checklist's author item, worded the same in Studio and the API.
+#: The profile URL is optional, so the check is never "the author is the author".
+LINKEDIN_AUTHOR_CHECK = (
+    "The post's author is the applicant: it matches the claimed profile if one was "
+    "given; otherwise check the post author's own profile for LinkedIn verification."
+)
+
 
 def _object(properties, required=None):
     return {
@@ -106,7 +113,10 @@ def slack_schemas():
                 "checklist": _object(
                     {
                         "post_public": {"type": "boolean"},
-                        "author_is_claimed_profile": {"type": "boolean"},
+                        "author_is_claimed_profile": {
+                            "type": "boolean",
+                            "description": LINKEDIN_AUTHOR_CHECK,
+                        },
                         "profile_identity_verified": {"type": "boolean"},
                         "post_matches_template_and_code": {"type": "boolean"},
                     }

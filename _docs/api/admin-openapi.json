@@ -4474,6 +4474,7 @@
             "additionalProperties": false,
             "properties": {
               "author_is_claimed_profile": {
+                "description": "The post's author is the applicant: it matches the claimed profile if one was given; otherwise check the post author's own profile for LinkedIn verification.",
                 "type": "boolean"
               },
               "post_matches_template_and_code": {

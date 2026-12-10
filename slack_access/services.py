@@ -314,7 +314,8 @@ def review(user, application_id, *, approve):
 # from their own verified LinkedIn profile, and submits the post and profile
 # URLs. A reviewer checks the evidence by hand. The code is public by design (it
 # is posted on LinkedIn), so it is stored as is; uniqueness binds it to one
-# request. Nothing here approves: staff approval still decides.
+# request. It is random, not derived from the row id, so it does not reveal how
+# many applications exist. Nothing here approves: staff approval still decides.
 
 #: No 0/O, 1/I/L: the code is read off a screen and typed into a post.
 _CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
@@ -328,20 +329,23 @@ _POST_PATH = re.compile(
 LINKEDIN_URL_MAX = 500
 
 
-_CODE_SPACE = len(_CODE_ALPHABET) ** _CODE_LENGTH
-#: Coprime with the code space, so ``pk -> pk * _CODE_STEP mod space`` is a
-#: bijection: every application gets a distinct, non-sequential code with no
-#: lookup or retry.
-_CODE_STEP = 387_420_489
+#: Collisions in 31**6 (about 887 million) codes are vanishingly rare; the unique
+#: constraint on ``LinkedInEvidence.code`` is the backstop if retries run out.
+_CODE_ATTEMPTS = 8
 
 
-def _code_for(application):
-    value = (application.pk * _CODE_STEP) % _CODE_SPACE
-    characters = []
-    for _ in range(_CODE_LENGTH):
-        value, index = divmod(value, len(_CODE_ALPHABET))
-        characters.append(_CODE_ALPHABET[index])
-    return "DTC-" + "".join(reversed(characters))
+def _new_code():
+    """A random code that no request holds yet; it reveals nothing about row counts.
+
+    Callers hold the graph lock, so the existence check cannot race another mint.
+    A stored code is never regenerated: a request keeps the code it was shown.
+    """
+
+    for _ in range(_CODE_ATTEMPTS):
+        code = "DTC-" + "".join(secrets.choice(_CODE_ALPHABET) for _ in range(_CODE_LENGTH))
+        if not LinkedInEvidence.objects.filter(code=code).exists():
+            return code
+    return code
 
 
 def _evidence(application, *, new=False):
@@ -353,7 +357,7 @@ def _evidence(application, *, new=False):
         )
         if evidence is not None:
             return evidence
-    return LinkedInEvidence.objects.create(application=application, code=_code_for(application))
+    return LinkedInEvidence.objects.create(application=application, code=_new_code())
 
 
 def clean_linkedin_url(value, *, kind):
@@ -455,8 +459,9 @@ def review_linkedin(user, application_id, *, outcome, issue="", confirmed=False)
     """A reviewer's verdict on submitted LinkedIn evidence; it does not approve.
 
     ``verify`` needs every ``LINKEDIN_CHECKLIST`` item confirmed: the post is
-    public; its author is the profile claimed in the application; that profile
-    displays LinkedIn identity verification; the post matches the approved
+    public; its author is the applicant (it matches the claimed profile if one was
+    given, otherwise the reviewer checks the post author's own profile); that
+    profile displays LinkedIn identity verification; the post matches the approved
     template with the request code on the final line. ``mismatch``
     keeps the request in review with a reason category the applicant sees,
     and the applicant can resubmit.

@@ -23,6 +23,9 @@ from ..models import PendingIntent
 from ..registry import CompletionResult, HandlerBase, PageCopy
 
 EVENT_KEY = "event"
+#: Marks a refusal reached from the emailed link: the event card adds that the
+#: address is confirmed (``core.page_cache.QUERY_READ_KEYS`` lets it through).
+CONFIRMED_QUERY = "confirmed=email"
 
 
 def _event(context: Mapping[str, Any]) -> Any:
@@ -76,12 +79,12 @@ class EventHandler(HandlerBase):
         page = canonical_detail_path(event)
         if not accepts_registrations(event):
             return CompletionResult(
-                url=f"{page}?registered=closed",
+                url=f"{page}?registered=closed&{CONFIRMED_QUERY}",
                 message=f"Registration for {event.title} has closed, so no seat was saved.",
             )
         if not may_register(user, event):
             return CompletionResult(
-                url=f"{page}?registered=not_eligible",
+                url=f"{page}?registered=not_eligible&{CONFIRMED_QUERY}",
                 message=(
                     f"{event.title} has a registration rule your account does not meet yet. "
                     "The event page explains it."

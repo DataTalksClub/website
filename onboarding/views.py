@@ -144,6 +144,12 @@ def start(request: HttpRequest, action: str) -> HttpResponse:
         initial.update(
             who=answers.who, what=answers.what, work=answers.work, not_working=answers.not_working
         )
+    # A domain form's own answer (a course's Company) fills what the saved
+    # answers leave empty; the visitor can still edit it.
+    if not initial.get("not_working"):
+        for name, value in handler.entrance_initial((carry or {}).get("answers") or {}).items():
+            if not initial.get(name):
+                initial[name] = value
     form = EntranceForm(
         request.POST if request.method == "POST" else None,
         initial=initial,

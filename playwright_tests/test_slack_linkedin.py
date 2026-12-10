@@ -157,7 +157,7 @@ def test_linkedin_route_submit_mismatch_resubmit_verify_and_approve(
     _goto(page, live_server, live_server.url + reverse("studio:slack-review"))
     for label in (
         "The post is public.",
-        "The author is the profile claimed in the application",
+        "The post's author is the applicant",
         "The profile displays LinkedIn identity verification.",
         "The post matches the approved template",
     ):

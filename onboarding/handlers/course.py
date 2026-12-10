@@ -115,6 +115,14 @@ class CourseHandler(HandlerBase):
             submit="Apply" if application else "Register",
         )
 
+    def entrance_initial(self, answers: Mapping[str, Any]) -> dict[str, str]:
+        """The course form's Company answer prefills "Where do you work or study?"."""
+
+        company = answers.get("company_name")
+        if isinstance(company, str) and company.strip():
+            return {"work": company.strip()[:500]}
+        return {}
+
     def complete(self, user: Any, intent: PendingIntent) -> CompletionResult:
         from courses.models.learner_profile import learner_profile_for
         from courses.services import registration_flow as flow
