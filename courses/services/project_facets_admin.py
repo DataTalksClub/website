@@ -51,13 +51,20 @@ def repo_scopes(repo_lower: str) -> set[str]:
 
 def _facet_state(row: ProjectRepoEnrichment | None) -> dict[str, Any]:
     if row is None:
-        return {"facets_version": "", "facets_extracted_at": None, "facets": {}, "rows": []}
+        return {
+            "facets_version": "",
+            "facets_evidence_checked": "",
+            "facets_extracted_at": None,
+            "facets": {},
+            "rows": [],
+        }
     rows = list(row.facet_rows.order_by("key", "value"))
     grouped: dict[str, list[str]] = {}
     for fact in rows:
         grouped.setdefault(fact.key, []).append(fact.value)
     return {
         "facets_version": row.facets_version,
+        "facets_evidence_checked": row.facets_evidence_checked,
         "facets_extracted_at": (
             row.facets_extracted_at.isoformat() if row.facets_extracted_at else None
         ),
@@ -120,12 +127,17 @@ def _check(record: Any) -> tuple[ProjectRepoEnrichment, vocab.ValidatedRecord]:
     return row, validated
 
 
-def _replace(row: ProjectRepoEnrichment, facts: list[vocab.FacetFact], *, apply: bool) -> str:
+def _replace(row: ProjectRepoEnrichment, validated: vocab.ValidatedRecord, *, apply: bool) -> str:
     """Replace ``row``'s facet set; return ``created``/``updated``/``unchanged``."""
 
-    wanted = sorted(fact.as_tuple() for fact in facts)
+    wanted = sorted(fact.as_tuple() for fact in validated.facts)
     current = sorted(row.facet_rows.values_list("key", "value", "confidence", "evidence"))
-    if current == wanted and row.facets_version == vocab.SCHEMA:
+    if (
+        current == wanted
+        and row.facets_version == vocab.SCHEMA
+        and row.facets_evidence_checked == validated.evidence_checked
+        and row.facets_brief_sha256 == validated.brief_sha256
+    ):
         return "unchanged"
     outcome = "updated" if row.facets_version or current else "created"
     if apply:
@@ -146,7 +158,17 @@ def _replace(row: ProjectRepoEnrichment, facts: list[vocab.FacetFact], *, apply:
             )
             locked.facets_version = vocab.SCHEMA
             locked.facets_extracted_at = timezone.now()
-            locked.save(update_fields=["facets_version", "facets_extracted_at", "updated_at"])
+            locked.facets_evidence_checked = validated.evidence_checked
+            locked.facets_brief_sha256 = validated.brief_sha256
+            locked.save(
+                update_fields=[
+                    "facets_version",
+                    "facets_extracted_at",
+                    "facets_evidence_checked",
+                    "facets_brief_sha256",
+                    "updated_at",
+                ]
+            )
     return outcome
 
 
@@ -156,7 +178,7 @@ def _one(record: Any, *, apply: bool) -> dict[str, Any]:
         row, validated = _check(record)
     except vocab.FacetRecordError as error:
         return {"repo": repo, "result": "rejected", "problems": error.problems, "warnings": []}
-    outcome = _replace(row, validated.facts, apply=apply)
+    outcome = _replace(row, validated, apply=apply)
     return {
         "repo": row.repo,
         "result": outcome,

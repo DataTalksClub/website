@@ -378,7 +378,7 @@ def self_paced() -> None:
     With no live cohort the family page registers learners for the next
     cohort and, with "Start self-paced", also enrolls them in this cohort so
     they can start at once (ungraded).  Without a self-paced cohort the page
-    can only offer "Just notify me".
+    can only offer "Notify me".
     """
 
 

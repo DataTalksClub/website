@@ -76,7 +76,7 @@ class ResourcePageSettingsApiTests(TestCase):
         self.assertIn("private, no-store", before["Cache-Control"])
         self.assertEqual(before.json()["page_url"], f"https://datatalks.club/resources/{SLUG}")
         self.assertEqual(before.json()["delivery_kind"], "generated_pdf")
-        self.assertTrue(before.json()["preview_image"].endswith(".webp"))
+        self.assertEqual(before.json()["preview_image"], "")
         patch = {
             "title": "Public title",
             "page_lead": "Public description",
@@ -189,7 +189,9 @@ class ResourceDeliveryTests(TestCase):
         landing = self.client.get(reverse("download_detail", args=[SLUG]))
         self.assertContains(landing, "Public resource title")
         self.assertContains(landing, "Public resource description.")
-        self.assertContains(landing, "A single practice task.")
+        # The hand-written "inside" lines are no longer printed: the page
+        # draws the worksheet's own counts and first blocks instead.
+        self.assertNotContains(landing, "A single practice task.")
         self.assertNotContains(landing, self.target_url)
 
         verification = EmailVerification.objects.create(email_normalized="visitor@example.org")

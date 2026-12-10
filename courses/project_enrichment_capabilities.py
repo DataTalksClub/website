@@ -178,6 +178,8 @@ _FACET_RECORD_FIELDS = (
     "unknown",
     "file_facets",
     "brief",
+    "evidence_checked",
+    "brief_sha256",
     "dry_run",
 )
 
@@ -189,6 +191,7 @@ def _facets_factory() -> dict:
         "has_enrichment_row": False,
         "scopes": [],
         "facets_version": "",
+        "facets_evidence_checked": "",
         "facets_extracted_at": None,
         "facets": {},
         "rows": [],

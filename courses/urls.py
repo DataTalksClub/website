@@ -180,16 +180,11 @@ urlpatterns = [
         name="cohort_projects_eval_delete",
     ),
     path(
-        "<slug:course_slug>/viewing-as",
-        shared_course.viewing_as_view,
-        name="course_viewing_as",
-    ),
-    path(
         "<slug:course_slug>/<slug:module_slug>",
         shared_course.shared_module_view,
         name="shared_module",
     ),
-    # The cohort-free module homework page (``Course.embedded_homework``).
+    # The cohort-free module homework page: the homework as course content.
     # Its literal ``homework`` segment ranks it ahead of the generic lesson
     # shape, so a lesson can never be routed at this path.
     path(

@@ -2513,6 +2513,10 @@
           "brief": {
             "type": "string"
           },
+          "brief_sha256": {
+            "pattern": "^[0-9a-f]{16,64}$",
+            "type": "string"
+          },
           "confidence": {
             "type": "object"
           },
@@ -2524,6 +2528,13 @@
           },
           "evidence": {
             "type": "object"
+          },
+          "evidence_checked": {
+            "description": "The CLI checked evidence verbatim against the local brief; send brief_sha256 instead of the brief.",
+            "enum": [
+              "client"
+            ],
+            "type": "string"
           },
           "facets": {
             "type": "object"

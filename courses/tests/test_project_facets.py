@@ -167,7 +167,7 @@ class FacetValidationTests(SimpleTestCase):
         case("live_needs_live_url", lambda r: r["facets"].pop("live_url"))
         case(
             "not_a_public_https_url",
-            lambda r: r["facets"].update(live_url="http://localhost:8501"),
+            lambda r: r["facets"].update(live_url="http://demo.example.net/app"),
         )
         case("confidence_missing", lambda r: r["confidence"].pop("domain"))
         case("evidence_missing", lambda r: r["evidence"].pop("domain"))
@@ -186,6 +186,35 @@ class FacetValidationTests(SimpleTestCase):
                 problems = _problems(record)
                 self.assertTrue(problems, name)
                 self.assertTrue(any(name in problem for problem in problems), (name, problems))
+
+    def test_local_addresses_are_never_a_live_url(self) -> None:
+        for url in ("http://localhost:8000", "https://127.0.0.1:5180", "https://10.1.2.3.nip.io"):
+            with self.subTest(url=url):
+                problems = _problems(
+                    _record(
+                        facets={
+                            **_record()["facets"],
+                            "live_url": url,
+                        }
+                    )
+                )
+                self.assertIn("live_url:local_address_use_deployment_local_only", problems)
+        self.assertFalse(vocab.is_local_url("https://168.138.70.166.nip.io"))
+        self.assertFalse(vocab.is_local_url("https://demo.onrender.com"))
+
+    def test_client_checked_record_needs_no_brief_but_keeps_server_checks(self) -> None:
+        record = _record(evidence_checked="client", brief_sha256="ab" * 32)
+        record.pop("brief")
+        result = vocab.validate_record(record)
+        self.assertEqual(result.evidence_checked, "client")
+        self.assertEqual(result.brief_sha256, "ab" * 32)
+        missing_hash = _record(evidence_checked="client")
+        missing_hash.pop("brief")
+        self.assertIn("brief_sha256_missing_or_invalid", _problems(missing_hash))
+        out_of_vocabulary = copy.deepcopy(record)
+        out_of_vocabulary["facets"]["warehouse"] = ["mongodb"]
+        self.assertTrue(any("not_in_vocabulary" in p for p in _problems(out_of_vocabulary)))
+        self.assertIn("evidence_checked_invalid", _problems(_record(evidence_checked="maybe")))
 
     def test_file_evidence_needs_no_brief_and_file_keys_from_worker_are_ignored(self) -> None:
         record = {
@@ -268,6 +297,18 @@ class FacetAdminApiTests(TestCase):
         self.assertEqual(shown.status_code, 200)
         self.assertEqual(shown.json()["facets"]["cloud"], ["gcp"])
         self.assertEqual(shown.json()["scopes"], ["de"])
+
+    def test_client_checked_import_stores_the_flag(self) -> None:
+        record = _record(evidence_checked="client", brief_sha256="cd" * 32)
+        record.pop("brief")
+        response = self._send("post", f"{API}/import", {"items": [record]})
+        self.assertEqual(response.json()["created"], 1, response.content)
+        row = ProjectRepoEnrichment.objects.get(repo_lower="learner/gdelt-flow")
+        self.assertEqual(row.facets_evidence_checked, "client")
+        self.assertEqual(row.facets_brief_sha256, "cd" * 32)
+        replay = self._send("post", f"{API}/import", {"items": [record]}).json()
+        self.assertEqual(replay["unchanged"], 1)
+        self.assertLess(len(json.dumps({"items": [record]}).encode()), 7000)
 
     def test_put_refuses_bad_record_wrong_course_and_missing_row(self) -> None:
         bad = self._send("put", API, _record(course="llm"))

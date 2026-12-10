@@ -406,9 +406,10 @@ SECTION_SITEMAP_FAMILIES: dict[str, tuple[str, ...]] = {
     "blog": (),
     "podcast": (),
     "books": (),
-    "docs": (),
+    # Docs and wiki pages are knowledge-base rows (91d877a6 gave them a family).
+    "docs": (KNOWLEDGE_BASE_FAMILY,),
     "faq": (),
-    "wiki": (),
+    "wiki": (KNOWLEDGE_BASE_FAMILY,),
     # The people list credits event speakers, as the person pages do.
     "people": (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY),
     "events": (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY),
@@ -820,6 +821,8 @@ _PUBLIC_CACHE_MODELS = frozenset(
         "courses.project",
         "courses.projectcriteriaassignment",
         "courses.projectrepoenrichment",
+        # A repository's facet chips and live-demo link on the public gallery.
+        "courses.projectrepofacet",
         "courses.question",
         "courses.referralreward",
         "courses.referralrewardset",

@@ -10,6 +10,7 @@ from django.db.models import Count, Q
 from django.utils.functional import cached_property
 
 from accounts.models import User
+from core.ttl_cache import SharedTTLCache
 from courses.catalog_facets import (
     CatalogLevel,
     CatalogTopic,
@@ -45,6 +46,25 @@ class DeliveryMode(models.TextChoices):
 class CurriculumSource(models.TextChoices):
     CURRENT = "current", "Current"
     GITHUB_ARCHIVE = "github_archive", "GitHub archive"
+
+
+#: A family length's module counts (``Course.prime_duration_weeks``), shared
+#: across workers until a module, homework or edition is written.
+_DURATION_COUNTS_CACHE: SharedTTLCache[
+    tuple[tuple[int, int | None], ...], tuple[dict[int, int], dict[int, int]]
+] = SharedTTLCache(
+    "courses.family_duration_counts",
+    ttl_seconds=3600,
+    invalidated_by_labels=frozenset(
+        {
+            "courses.homework",
+            "courses.sharedmodule",
+            "courses.sharedcurriculum",
+            "courses.cohort",
+            "courses.course",
+        }
+    ),
+)
 
 
 class Course(SourceProvenanceModel):
@@ -275,31 +295,43 @@ class Course(SourceProvenanceModel):
         ]
         if not pairs:
             return
-        shared: dict[int, int] = dict(
-            SharedModule.objects.filter(
-                curriculum__course__in=[family.pk for family, _ in pairs],
-                published=True,
-                retired_at__isnull=True,
-            )
-            .values_list("curriculum__course")
-            .annotate(count=Count("id"))
-            .order_by()
-        )
-        homework_cohorts = [
-            cohort.pk
-            for family, cohort in pairs
-            if cohort is not None and not shared.get(family.pk)
-        ]
-        homework: dict[int, int] = (
-            dict(
-                Homework.objects.filter(course__in=homework_cohorts)
-                .exclude(title__icontains="[draft]")
-                .values_list("course")
+
+        def module_counts() -> tuple[dict[int, int], dict[int, int]]:
+            shared: dict[int, int] = dict(
+                SharedModule.objects.filter(
+                    curriculum__course__in=[family.pk for family, _ in pairs],
+                    published=True,
+                    retired_at__isnull=True,
+                )
+                .values_list("curriculum__course")
                 .annotate(count=Count("id"))
                 .order_by()
             )
-            if homework_cohorts
-            else {}
+            homework_cohorts = [
+                cohort.pk
+                for family, cohort in pairs
+                if cohort is not None and not shared.get(family.pk)
+            ]
+            homework: dict[int, int] = (
+                dict(
+                    Homework.objects.filter(course__in=homework_cohorts)
+                    .exclude(title__icontains="[draft]")
+                    .values_list("course")
+                    .annotate(count=Count("id"))
+                    .order_by()
+                )
+                if homework_cohorts
+                else {}
+            )
+            return shared, homework
+
+        # The counts change only with a module, homework or edition write: the
+        # homepage and /courses read them once per change, not per request.
+        shared, homework = _DURATION_COUNTS_CACHE.get_or_compute(
+            tuple(
+                (family.pk, cohort.pk if cohort is not None else None) for family, cohort in pairs
+            ),
+            module_counts,
         )
         for family, cohort in pairs:
             modules = shared.get(family.pk) or (homework.get(cohort.pk, 0) if cohort else 0)

@@ -53,15 +53,110 @@
   gap: var(--space-4);
 }
 
-/* The crop of the real worksheet (one module card, cut from the PDF by
-   scripts/build_resource_samples.py): paper on the card surface. */
-.resource-sample {
+/* What's inside: the worksheet's counts, then its first blocks whole.  The
+   blocks are markup drawn from the synced record, laid out the way the PDF
+   prints a block: the number, the concept, its checklist and, last, the
+   mini task. */
+.resource-stats {
   display: grid;
-  gap: var(--space-2);
+  gap: var(--space-3);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   margin: 0;
 }
 
-.resource-sample img {
+.resource-stats div {
+  background: var(--card);
+  border: var(--border-soft);
+  border-radius: var(--radius-card);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: var(--space-3) var(--space-4);
+}
+
+.resource-stats dd {
+  color: var(--ink);
+  font-size: 1.6rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 800;
+  line-height: 1.1;
+  margin: 0;
+}
+
+.resource-stats dt {
+  color: var(--body-text);
+  font-size: 0.85rem;
+  order: 2;
+}
+
+.resource-preview-note {
+  color: var(--body-text);
+  margin: 0;
+}
+
+.resource-block {
+  font-size: 0.95rem;
+  gap: var(--space-3);
+}
+
+.resource-block-head {
+  align-items: baseline;
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: auto minmax(0, 1fr);
+}
+
+.resource-block-number {
+  color: var(--green-text);
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 800;
+}
+
+.resource-block h3 {
+  font-size: 1.1rem;
+  margin: 0;
+}
+
+.resource-block-focus {
+  color: var(--body-text);
+  margin: 0;
+}
+
+/* The shared .cb-list, at the tighter rhythm of one block's checks. */
+.resource-checks {
+  gap: var(--space-2);
+}
+
+/* A tick box as the PDF draws it: an empty square to tick on paper, so it
+   is a drawing here, not a control. */
+.resource-checks li {
+  color: var(--ink);
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: 1.1rem minmax(0, 1fr);
+}
+
+.resource-checks li::before {
+  border: 2px solid var(--line);
+  border-radius: var(--radius-sm);
+  content: "";
+  height: 1.1rem;
+  margin-top: 0.2rem;
+  width: 1.1rem;
+}
+
+.resource-checks .resource-task {
+  border-top: var(--rule);
+  margin-top: var(--space-2);
+  padding-top: var(--space-3);
+}
+
+.resource-figure {
+  margin: 0;
+}
+
+.resource-figure img {
   background: var(--card);
   border: var(--border-soft);
   border-radius: var(--radius-card);

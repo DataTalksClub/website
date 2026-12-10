@@ -120,14 +120,8 @@ def page_metadata(record: Mapping[str, Any], overrides: Mapping[str, Any]) -> di
 
 def _present(record: Mapping[str, Any], overrides: Mapping[str, Any]) -> dict[str, Any]:
     """The CLI shows effective preview and delivery metadata as well as editable fields."""
-    from accounts.services.downloads_catalog import sample_image
-
     page = page_metadata(record, overrides)
     slug = str(page["slug"])
-    if "preview_image" not in overrides:
-        sample = sample_image(slug)
-        if sample is not None:
-            page["preview_image"] = sample.url
     page["page_url"] = f"{SITE_ORIGIN}{reverse('download_detail', args=[slug])}"
     page["delivery_kind"] = "redirect" if page["target_url"] else "generated_pdf"
     return page

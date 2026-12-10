@@ -44,12 +44,20 @@
   {% endcomment %}
   <section class="card ready-card" aria-labelledby="next-heading">
     {% if outcome.file_ready %}
-      <a class="cta cta-primary ready-action interactive-lift" href="{% url 'download_file' resource.slug %}?token={{ file_token|urlencode }}"{% if not resource.has_custom_target %} download{% endif %}>{% if resource.has_custom_target %}Get the resource{% else %}Download the PDF{% endif %}</a>
+      {% if resource.has_custom_target %}
+        <a class="cta cta-primary ready-action interactive-lift" href="{% url 'download_file' resource.slug %}?token={{ file_token|urlencode }}">Get the resource</a>
+      {% else %}
+        <a class="cta cta-primary ready-action interactive-lift" href="{% url 'download_file' resource.slug %}?token={{ file_token|urlencode }}" download>Download the PDF</a>
+      {% endif %}
       <p class="mono-note">The link works for 7 days.</p>
       <h2 id="next-heading">What happens next</h2>
     {% else %}
       <h2 id="next-heading">Check your inbox</h2>
-      <p>We sent you one email with a confirmation link. Click it to {% if resource.has_custom_target %}open the resource{% else %}get the PDF{% endif %}. We send nothing else until you do.</p>
+      {% if resource.has_custom_target %}
+        <p>We sent you one email with a confirmation link. Click it to open the resource. We send nothing else until you do.</p>
+      {% else %}
+        <p>We sent you one email with a confirmation link. Click it to get the PDF. We send nothing else until you do.</p>
+      {% endif %}
     {% endif %}
     {% if outcome.registration or outcome.newsletter %}
       <ul>

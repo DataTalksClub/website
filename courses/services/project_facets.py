@@ -740,13 +740,44 @@ RECORD_KEYS = frozenset(
         "unknown",
         "file_facets",
         "brief",
+        "evidence_checked",
+        "brief_sha256",
     }
 )
+#: ``evidence_checked`` values: the server checked evidence against the brief
+#: sent with the record, or the CLI checked it against the local brief (the
+#: edge caps request bodies at 8 KB, so a brief cannot always travel).
+EVIDENCE_CHECKED_SERVER = "server"
+EVIDENCE_CHECKED_CLIENT = "client"
+_SHA256_PREFIX = re.compile(r"[0-9a-f]{16,64}")
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _PLACEHOLDER_URL = re.compile(
     r"localhost|127\.0\.0\.1|0\.0\.0\.0|example\.(com|org)|your[-_]|<|>|\{|\}|placeholder|xxx",
     re.I,
 )
+
+
+_LOCAL_HOST = re.compile(
+    r"(^|\.)localhost$|^0\.0\.0\.0$|^::1$|"
+    r"(^|[.-])(127|10)(\.|-)\d+(\.|-)\d+(\.|-)\d+([.-]|$)|"
+    r"(^|[.-])192(\.|-)168(\.|-)\d+(\.|-)\d+([.-]|$)|"
+    r"(^|[.-])172(\.|-)(1[6-9]|2\d|3[01])(\.|-)\d+(\.|-)\d+([.-]|$)"
+)
+
+
+def is_local_url(url: str) -> bool:
+    """A URL that only works on the author's machine or private network (spec rule 9).
+
+    localhost, 127.x, 0.0.0.0, ::1 and private ranges, also when wrapped in a
+    wildcard-DNS host such as ``127.0.0.1.nip.io``.  Such a project is
+    ``deployment=local-only`` with no ``live_url``.
+    """
+
+    try:
+        host = (urlsplit(url.strip()).hostname or "").lower()
+    except ValueError:
+        return False
+    return bool(host) and _LOCAL_HOST.search(host) is not None
 
 
 def _collapse(text: str) -> str:
@@ -786,6 +817,8 @@ class ValidatedRecord:
     scope: str
     facts: list[FacetFact]
     warnings: list[str]
+    evidence_checked: str = EVIDENCE_CHECKED_SERVER
+    brief_sha256: str = ""
 
 
 class FacetRecordError(ValueError):
@@ -841,6 +874,13 @@ def validate_record(record: Any, *, course_scope: str = "") -> ValidatedRecord:
         brief = None
     brief_text = _collapse(brief or "")
     brief_lower = brief_text.lower()
+    checked = record.get("evidence_checked")
+    brief_sha256 = str(record.get("brief_sha256") or "")
+    client_checked = checked == EVIDENCE_CHECKED_CLIENT and not brief_text
+    if checked not in (None, EVIDENCE_CHECKED_CLIENT):
+        problems.append("evidence_checked_invalid")
+    if checked == EVIDENCE_CHECKED_CLIENT and not _SHA256_PREFIX.fullmatch(brief_sha256):
+        problems.append("brief_sha256_missing_or_invalid")
 
     facets = record.get("facets") or {}
     confidence = record.get("confidence") or {}
@@ -921,13 +961,17 @@ def validate_record(record: Any, *, course_scope: str = "") -> ValidatedRecord:
         is_file = excerpt.startswith(FILE_EVIDENCE_PREFIX)
         if not is_file:
             quoted = excerpt.removeprefix("README:").strip()
-            if not brief_text:
+            if client_checked:
+                pass  # the CLI checked it verbatim against the local brief
+            elif not brief_text:
                 problems.append(f"{key}:evidence_unverifiable_without_brief")
             elif quoted not in brief_text:
                 problems.append(f"{key}:evidence_not_verbatim")
         if spec.kind == URL:
             url = canonical[0]
-            if not _valid_live_url(url):
+            if is_local_url(url):
+                problems.append("live_url:local_address_use_deployment_local_only")
+            elif not _valid_live_url(url):
                 problems.append("live_url:not_a_public_https_url")
             elif brief_text and url.rstrip("/") not in brief_text:
                 problems.append("live_url:not_in_readme")
@@ -936,8 +980,10 @@ def validate_record(record: Any, *, course_scope: str = "") -> ValidatedRecord:
                 # The brief carries the FILE FACTS line (Terraform providers,
                 # cloud workflow steps), so one keyword search covers both.
                 haystack = f"{brief_lower} {excerpt.lower()}"
-                if value in CLOUD_KEYWORDS and not any(
-                    _has_word(haystack, word) for word in CLOUD_KEYWORDS[value]
+                if (
+                    value in CLOUD_KEYWORDS
+                    and not client_checked
+                    and not any(_has_word(haystack, word) for word in CLOUD_KEYWORDS[value])
                 ):
                     problems.append(f"cloud:{value}_without_service_keyword")
         cleaned = clean_evidence(excerpt, owner)
@@ -986,7 +1032,14 @@ def validate_record(record: Any, *, course_scope: str = "") -> ValidatedRecord:
     unique: dict[tuple[str, str], FacetFact] = {}
     for fact in facts:
         unique.setdefault((fact.key, fact.value), fact)
-    return ValidatedRecord(repo=repo, scope=scope, facts=list(unique.values()), warnings=warnings)
+    return ValidatedRecord(
+        repo=repo,
+        scope=scope,
+        facts=list(unique.values()),
+        warnings=warnings,
+        evidence_checked=EVIDENCE_CHECKED_CLIENT if client_checked else EVIDENCE_CHECKED_SERVER,
+        brief_sha256=brief_sha256 if client_checked else "",
+    )
 
 
 def _valid_live_url(url: str) -> bool:

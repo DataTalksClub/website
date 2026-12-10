@@ -210,6 +210,12 @@ class GalleryUncachedPageStatementTests(GalleryDatasetTestBase):
         self._anonymous_miss(f"{base}?sort=votes")
         _response, queries = self._anonymous_miss(f"{base}?page=2&sort=votes")
         self.assertLessEqual(len(queries), 2, [sql[:160] for sql in queries])
+        # A walk through one course's pages (the most common miss in
+        # production): the picked course is shared too, so page 2 is still
+        # its rows plus their enrichments and card facets.
+        self._anonymous_miss(f"{base}?course=de-zoomcamp")
+        _response, queries = self._anonymous_miss(f"{base}?course=de-zoomcamp&page=2")
+        self.assertLessEqual(len(queries), 2, [sql[:160] for sql in queries])
 
     def test_ordering_counts_and_pagination_are_unchanged(self) -> None:
         base = reverse("all_projects")

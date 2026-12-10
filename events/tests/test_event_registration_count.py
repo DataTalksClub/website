@@ -321,10 +321,16 @@ class RegistrationCountPageTests(TestCase):
 
         def measure() -> int:
             # Cold: the records are rebuilt, so the row fetch is measured too.
+            from core.runtime_config import reset_runtime_settings_cache
             from core.ttl_cache import clear_all_ttl_caches
 
             _cached_published_records.cache_clear()
             clear_all_ttl_caches()
+            # The settings stamp is re-read once its 5 s TTL lapses; under a
+            # loaded parallel run the inserts below can take longer than that,
+            # which added that one read to the second measure only.  Both
+            # measures start from a cold settings cache instead.
+            reset_runtime_settings_cache()
             with CaptureQueriesContext(connection) as captured:
                 response = self.client.get("/events")
             self.assertEqual(response.status_code, 200)

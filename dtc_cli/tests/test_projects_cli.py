@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from unittest.mock import MagicMock, patch
 
 from click.testing import CliRunner
@@ -82,13 +83,29 @@ def test_projects_enrichment_import_validates_everything_before_writing(tmp_path
     assert failing.post.call_count == 1  # the dry run only; nothing written
 
 
-def test_projects_facets_import_merges_briefs_and_chunks(tmp_path) -> None:
-    worker = tmp_path / "batch-001.out.jsonl"
-    worker.write_text(
-        '{"repo": "A/B", "schema": "project-facets-v1", "course": "de"}\n', encoding="utf-8"
+def test_projects_facets_import_checks_evidence_locally_and_sends_no_brief(tmp_path) -> None:
+    brief = "=== a/b | course=de\nFILE FACTS: iac=terraform(google)\n--- README ---\n" + (
+        "Pipeline on **BigQuery** with Kestra. " * 400
     )
+    good = {
+        "repo": "A/B",
+        "schema": "project-facets-v1",
+        "course": "de",
+        "facets": {"warehouse": ["bigquery"], "cloud": ["gcp"], "bi_tool": ["looker"]},
+        "evidence": {
+            "warehouse": "Pipeline on **BigQuery** with Kestra.",
+            "cloud": "FILE: terraform provider google",
+            "bi_tool": "Pipeline on **BigQuery**",
+        },
+    }
+    bad = {**good, "repo": "c/d", "evidence": {"warehouse": "Paraphrased text"}}
+    worker = tmp_path / "batch-001.out.jsonl"
+    worker.write_text(json.dumps(good) + "\n" + json.dumps(bad) + "\n", encoding="utf-8")
     (tmp_path / "batch-001.briefs.jsonl").write_text(
-        '{"repo": "a/b", "brief": "README text", "file_facets": {"has_docker": true}}\n',
+        json.dumps({"repo": "a/b", "brief": brief, "file_facets": {"has_docker": True}})
+        + "\n"
+        + json.dumps({"repo": "c/d", "brief": brief, "file_facets": {}})
+        + "\n",
         encoding="utf-8",
     )
     runner = CliRunner()
@@ -99,14 +116,42 @@ def test_projects_facets_import_merges_briefs_and_chunks(tmp_path) -> None:
         imported = runner.invoke(cli, ["projects", "facets", "import", str(worker), "--dry-run"])
         vocab = runner.invoke(cli, ["projects", "facets", "vocab", "--course", "de"])
         shown = runner.invoke(cli, ["projects", "facets", "show", "a/b"])
-    assert imported.exit_code == 0, imported.output
+    assert imported.exit_code != 0  # the paraphrased record is rejected locally
+    assert "evidence_not_verbatim" in imported.output
     assert vocab.exit_code == 0, vocab.output
     assert shown.exit_code == 0, shown.output
     body = fake_client.post.call_args.kwargs["json_body"]
-    assert body["dry_run"] is True
-    assert body["items"][0]["brief"] == "README text"
-    assert body["items"][0]["file_facets"] == {"has_docker": True}
+    assert len(json.dumps(body).encode()) <= 7000
+    sent = body["items"]
+    assert [item["repo"] for item in sent] == ["A/B"]
+    assert "brief" not in sent[0]
+    assert sent[0]["evidence_checked"] == "client"
+    assert len(sent[0]["brief_sha256"]) == 64
+    assert sent[0]["file_facets"] == {"has_docker": True}
+    assert sent[0]["facets"]["bi_tool"] == ["other"]  # no Looker Studio link in the brief
     api = "/api/v1/admin/project-enrichment/facets"
     assert fake_client.post.call_args.args == (f"{api}/import",)
     assert fake_client.get.call_args_list[0].args == (f"{api}/vocabulary",)
-    assert fake_client.get.call_args_list[1].kwargs == {"params": {"repo": "a/b"}}
+
+
+def test_byte_chunks_stay_under_the_edge_limit() -> None:
+    from dtc_cli.commands.projects import MAX_REQUEST_BYTES, byte_chunks
+
+    items = [{"repo": f"o/r{i}", "description": "x" * 200} for i in range(200)]
+    chunks = byte_chunks(items, key="records", extra={"dry_run": False})
+    assert sum(len(chunk) for chunk in chunks) == 200
+    for chunk in chunks:
+        assert len(json.dumps({"records": chunk, "dry_run": False}).encode()) <= MAX_REQUEST_BYTES
+
+
+def test_local_live_url_is_rejected_before_sending() -> None:
+    from dtc_cli import facet_evidence
+
+    record = {
+        "repo": "a/b",
+        "facets": {"deployment": "live", "live_url": "http://localhost:8000"},
+        "evidence": {},
+    }
+    _sent, problems = facet_evidence.check(record, "Open http://localhost:8000 to use it.")
+    assert "live_url:local_address_use_deployment_local_only" in problems
+    assert not facet_evidence.is_local_url("https://18.197.170.116.sslip.io/app")

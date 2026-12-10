@@ -1156,8 +1156,12 @@ class _MediaIndexHolder:
     * A path the held index does not know is re-checked synchronously at most
       every ``MISS_RECHECK_SECONDS``, so an image published by a sync a moment
       ago is not answered with a 404 until the next refresh.
-    * A model write in this process (the registered TTL-cache hook) or a test
-      reset marks the index dirty, and the next call rebuilds synchronously.
+    * A write in this process to a model the index is built from (a synced
+      document; the registered TTL-cache hook) or a test reset marks the index
+      dirty, and the next call rebuilds synchronously.  Other ``content``
+      writes do not: a web replica stores social cards and episode pictures
+      on requests, and when that dirtied the index the next image request
+      rebuilt it inline (db_n 14-15 after the 10 Dec deploy).
     """
 
     REFRESH_SECONDS = 30.0
@@ -1171,13 +1175,14 @@ class _MediaIndexHolder:
         self._checked_at = 0.0
         self._dirty = False
         self._refreshing = False
-        self.invalidated_by_apps = frozenset({"content", "cb_content_sync"})
+        self.invalidated_by_models = frozenset({("content", "synceddocument")})
+        self.invalidated_by_apps = frozenset({"cb_content_sync"})
         from core.ttl_cache import _registered_caches, _registry_lock
 
         with _registry_lock:
             _registered_caches.append(self)
 
-    # The core.ttl_cache registry protocol: a write to a content model in this
+    # The core.ttl_cache registry protocol: a write to a synced document in this
     # process, or the suite's reset between tests, marks the index dirty.
     def clear(self) -> None:
         with self._lock:
@@ -1185,7 +1190,12 @@ class _MediaIndexHolder:
 
     def matches_model(self, sender: type[Any]) -> bool:
         meta = getattr(sender, "_meta", None)
-        return meta is not None and meta.app_label in self.invalidated_by_apps
+        if meta is None:
+            return False
+        return (
+            meta.app_label in self.invalidated_by_apps
+            or (meta.app_label, meta.model_name) in self.invalidated_by_models
+        )
 
     def invalidate_for_write(self) -> None:
         self.clear()

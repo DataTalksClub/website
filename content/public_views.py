@@ -3225,17 +3225,40 @@ def media(request: HttpRequest, media_path: str) -> HttpResponseBase:
     record = catalogue.media_at(public_path)
     if record is None:
         raise Http404
-    store = media_store()
+    # A disk-tier hit (and a conditional request for it) is answered from the
+    # record's stored checksum alone.  ``media_store()`` resolves its configuration from
+    # the runtime-settings registry, which costs 1-15 SQL statements on a cold
+    # or expired read, so it is only built when the bytes must come from the
+    # store (intake fb007a68: originals showed db_n 1/15 after the tier shipped).
+    # The tier file is re-hashed against the record's checksum, so a hit is
+    # exactly the bytes the store would verify and serve.
+    from content import media_disk_tier
+
+    payload: bytes | None = None
     try:
-        etag = _media_etag(store.expected_checksum(record))
+        checksum = record_checksum(record)
+    except MediaStoreError:
+        checksum = ""
+    if checksum:
+        payload = media_disk_tier.read_original(checksum)
+    if payload is not None:
+        etag = _media_etag(checksum)
         if _etag_matches(request, etag):
             return _image_response(
                 HttpResponseNotModified(), etag=etag, cache_control=PUBLIC_MEDIA_CACHE_CONTROL
             )
-        payload = read_media_object_cached(store, record)
-    except MediaStoreError as error:
-        _record_media_failure(request, store=store, record=record, error=error)
-        return _media_unavailable()
+    else:
+        store = media_store()
+        try:
+            etag = _media_etag(store.expected_checksum(record))
+            if _etag_matches(request, etag):
+                return _image_response(
+                    HttpResponseNotModified(), etag=etag, cache_control=PUBLIC_MEDIA_CACHE_CONTROL
+                )
+            payload = read_media_object_cached(store, record)
+        except MediaStoreError as error:
+            _record_media_failure(request, store=store, record=record, error=error)
+            return _media_unavailable()
     response = FileResponse(
         BytesIO(payload),
         content_type=record["content_type"],
@@ -3455,9 +3478,10 @@ def _section_records(section: str) -> tuple[tuple[str, str], ...]:
             (f"/courses/{course}/{module}/{lesson}", curriculum_lastmod.get(course, ""))
             for course, module, lesson in shared_lessons
         )
-        # A course with embedded homework also publishes each module's
-        # cohort-free homework page, dated by its curriculum's last import
-        # (a rollover to the next cohort's homework is such an import).
+        # Every shared course also publishes each module's cohort-free
+        # homework page (the homework as course content), dated by its
+        # curriculum's last import (a rollover to the next cohort's homework
+        # is such an import).
         homework_modules = (
             CohortSharedModule.objects.filter(
                 terminal_homework__isnull=False,
@@ -3465,7 +3489,6 @@ def _section_records(section: str) -> tuple[tuple[str, str], ...]:
                 shared_module__published=True,
                 shared_module__retired_at__isnull=True,
                 shared_module__curriculum__course__visible=True,
-                shared_module__curriculum__course__embedded_homework=True,
             )
             .order_by("shared_module__curriculum__course__slug", "shared_module__position", "id")
             .values_list(

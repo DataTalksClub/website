@@ -70,7 +70,7 @@ DUPLICATE_BLOCKS: dict[str, int] = {
     "accounts/templates/account/_entrance_styles.html": 3,
     "core/static/core/css/course-family.css": 6,
     "core/static/core/css/course-registration.css": 5,
-    "core/static/core/css/design-system.css": 37,
+    "core/static/core/css/design-system.css": 35,
     "core/static/core/css/event-art.css": 1,
     "core/static/core/css/graph.css": 2,
     "core/static/core/css/podcast-player.css": 4,
@@ -83,7 +83,7 @@ DUPLICATE_BLOCKS: dict[str, int] = {
     "course_platform_templates/socialaccount/login_cancelled.html": 3,
     "course_platform_templates/socialaccount/signup.html": 3,
     "courses/templates/courses/_lesson_video_styles.html": 1,
-    "courses/templates/courses/_module_rail_styles.html": 11,
+    "courses/templates/courses/_module_rail_styles.html": 10,
     "courses/templates/courses/_submission_page.html": 3,
     "courses/templates/courses/course.html": 6,
     "courses/templates/courses/course_list.html": 2,
@@ -168,12 +168,17 @@ BUNDLE_BUDGETS: dict[str, tuple[int, int]] = {
     # labels, consent rows, fineprint and actions) moved here out of
     # course-registration.css so every lead form loads it (2026-12-09:
     # +1.6 kB minified, +60 B gzipped; course-registration.css -1.7 kB).
-    "design-system.css": (85_300, 16_180),
+    # The sticky footer and the consent-banner room moved into the footer
+    # (2026-12-10: nothing below the site footer, ~+220 B minified).
+    "design-system.css": (85_600, 16_180),
     # Module homework page and anchored lesson questions (embedded homework).
     "embedded-homework.css": (1820, 590),
     # The downloads catalogue, resource and reply pages' rules, moved out of
-    # their page <style> blocks (intake 223bd9d8).
-    "downloads.css": (1010, 410),
+    # their page <style> blocks (intake 223bd9d8).  bb7b8a1c's "Inside the PDF"
+    # section (the three counts, the first two worksheet blocks as text and their
+    # tick boxes) is new markup the resource page draws: 2342 B / 720 B gzipped,
+    # reset 2% above.
+    "downloads.css": (2390, 735),
     "event-art.css": (4800, 1050),
     # The event series page's rules, moved out of its page <style> (intake 4a32dad2).
     "event-series.css": (1300, 500),

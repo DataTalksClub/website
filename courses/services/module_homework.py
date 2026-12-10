@@ -1,11 +1,13 @@
 """Homework questions embedded in the cohort-free course content.
 
-A course with ``Course.embedded_homework`` on serves each shared module's
-homework at ``/courses/<course>/<module>/homework`` and, for a question the
-course repository anchors to a lesson (``Question.lesson``), on that lesson
-page too.  The question text stays on its one cohort-owned ``Question`` row:
-this module only decides *which* cohort's homework a reader sees and *what*
-they may do with it.
+Every shared course serves each shared module's homework at
+``/courses/<course>/<module>/homework`` and, for a question the course
+repository anchors to a lesson (``Question.lesson``), on that lesson page too:
+the homework as course content.  ``Course.embedded_homework`` decides only
+whether a running cohort's open homework is answered and submitted there
+(``courses.views.module_homework``).  The question text stays on its one
+cohort-owned ``Question`` row: this module only decides *which* cohort's
+homework a reader sees and *what* they may do with it.
 
 Which homework (:func:`module_homework_placement`):
 
