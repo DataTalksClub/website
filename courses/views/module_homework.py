@@ -222,6 +222,13 @@ def _embedded_homework(
         return None
     homework = placement.terminal_homework
     assert homework is not None
+    # The family and the cohort are already in hand: the practice notice and
+    # the GitHub link read them through these relations (intake 2a615bbd).
+    cohort = placement.cohort
+    if cohort.course_id == course.pk:
+        cohort.course = course
+    if homework.course_id == cohort.pk:
+        homework.course = cohort
     questions = public_questions(homework)
     if not user.is_authenticated:
         return EmbeddedHomework(

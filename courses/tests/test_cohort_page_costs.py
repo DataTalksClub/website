@@ -309,6 +309,37 @@ class ModuleHomeworkCostTests(module_homework_tests.EmbeddedHomeworkTestCase):
 
 
 @override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
+class PracticeModuleHomeworkCostTests(module_homework_tests.EmbeddedHomeworkTestCase):
+    """A self-paced learner's practice page also costs at most 13 statements.
+
+    Production's signed-in module homework is mostly practice (17 statements
+    before: the family, the cohort and the reader's enrollments were read
+    twice).
+    """
+
+    def setUp(self) -> None:
+        super().setUp()
+        Enrollment.objects.create(student=self.learner, course=self.cohort_self_paced)
+        self.client.force_login(self.learner)
+
+    def test_practice(self) -> None:
+        self.client.get(self.homework_page())  # seeds the draft, warms process caches
+        with CaptureQueriesContext(connection) as captured:
+            response = self.client.get(self.homework_page())
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["embedded_mode"], "practice")
+        self.assertLessEqual(len(_app_queries(captured)), 13, _sql(captured))
+        self.assertContains(response, "Practice mode.")
+        self.assertEqual(response.context["homework_github_url"], homework_github_url_fresh(self))
+
+
+def homework_github_url_fresh(case: PracticeModuleHomeworkCostTests) -> str:
+    from courses.services.module_homework import homework_github_url
+
+    return homework_github_url(Homework.objects.get(pk=case.homework.pk))
+
+
+@override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
 class CohortHomeworkPageCacheTests(CohortWorld):
     def setUp(self) -> None:
         super().setUp()
