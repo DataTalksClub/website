@@ -76,12 +76,18 @@ def _review(application_id: UUID, endpoint: str, body: dict, key: str | None) ->
 @applications.command("review")
 @click.argument("application_id", type=click.UUID)
 @click.argument("action", type=click.Choice(["approve", "reject"]))
+@click.option("--reason", help="Reason to email to the applicant when rejecting.")
 @click.option("--idempotency-key", help="Reuse a key when retrying the same decision.")
-def review_application(application_id: UUID, action: str, idempotency_key: str | None) -> None:
+def review_application(
+    application_id: UUID, action: str, reason: str | None, idempotency_key: str | None
+) -> None:
     """Approve or reject an application that is still pending."""
-    _review(
-        application_id, "review", {"action": action, "expected_state": "pending"}, idempotency_key
-    )
+    body = {"action": action, "expected_state": "pending"}
+    if reason is not None:
+        if action != "reject":
+            raise click.UsageError("--reason is available for reject decisions.")
+        body["reason"] = reason
+    _review(application_id, "review", body, idempotency_key)
 
 
 @applications.command("linkedin-verify")

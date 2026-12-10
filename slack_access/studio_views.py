@@ -16,6 +16,7 @@ from studio.auth import audit_capability_denial, capability_required
 
 from .management_services import SlackManagementError
 from .models import Application, Suspension
+from .moderator_decisions import review_queue_context
 from .rate_limits import business_rate
 from .services import LINKEDIN_CHECKLIST, appealing
 from .views import private
@@ -28,7 +29,7 @@ def _invoke(request, key, payload):
     if request.method == "POST":
         allowed = {"csrfmiddlewaretoken", "idempotency_key"}
         if key == "slack.applications.review":
-            allowed |= {"application_id", "action", "expected_state"}
+            allowed |= {"application_id", "action", "expected_state", "reason"}
         elif key == "slack.applications.linkedin_review":
             allowed |= {"application_id", "outcome", "issue", "expected_status", *LINKEDIN_CHECKS}
         elif key == "slack.branches.suspend":
@@ -97,15 +98,7 @@ def review(request):
         )
     except SlackManagementError as error:
         return _error(error, request)
-    return render(
-        request,
-        "slack_access/review.html",
-        {
-            "applications": result["applications"],
-            "next_after": result["next_after"],
-            "idempotency_key": uuid.uuid4(),
-        },
-    )
+    return render(request, "slack_access/review.html", review_queue_context(result))
 
 
 @private
@@ -113,16 +106,13 @@ def review(request):
 @business_rate
 @require_http_methods(["POST"])
 def review_action(request):
+    payload = {
+        field: request.POST.get(field) for field in ("application_id", "action", "expected_state")
+    }
+    if payload["action"] == "reject" and request.POST.get("reason"):
+        payload["reason"] = request.POST["reason"]
     try:
-        _invoke(
-            request,
-            "slack.applications.review",
-            {
-                "application_id": request.POST.get("application_id"),
-                "action": request.POST.get("action"),
-                "expected_state": request.POST.get("expected_state"),
-            },
-        )
+        _invoke(request, "slack.applications.review", payload)
     except (
         SlackManagementError,
         IdempotencyConflict,

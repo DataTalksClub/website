@@ -13,9 +13,16 @@
   <p><strong>Status: {{ application.get_state_display }}</strong></p>
   {% if application.state == 'pending' %}
     {% if application.awaiting_manual_renewal %}
-      <p>Your request for manual addition is awaiting review. We'll email you if the community team approves a new invitation.</p>
+      <p>Your request for manual addition is awaiting review. We'll email you after the community team reviews it.</p>
     {% elif application.sponsor_id %}
       <p>A member has vouched for you. Your application is awaiting review.</p>
+    {% endif %}
+    {% if application.awaiting_manual_renewal or application.sponsor_id %}
+      {% if evidence.status == 'mismatched' %}
+        {% include "slack_access/_approval_routes.html" with correction_only=True %}
+      {% elif evidence.status == 'submitted' %}
+        <p>Your LinkedIn post is also awaiting review.</p>
+      {% endif %}
     {% elif evidence.status == 'verified' %}
       <p>A reviewer verified your LinkedIn post. Your application is awaiting approval.</p>
     {% else %}

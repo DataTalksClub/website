@@ -66,6 +66,7 @@ stays a plain link.
 | `enrollment-confirmation` | Enrollment confirmed in a cohort | `course_title`, `course_url`, `cohort_name` |
 | `certificate-ready` | Completion certificate is available | `course_title`, `certificate_url` |
 | `slack-access` | The DataTalks.Club Slack invitation, sent once when staff approve a Slack request (`slack_access.services.review`). The button is the account-bound, single-use DTC invite (opaque token only; valid 24 hours, the same invite as on the request page), never the upstream Slack URL | `invite_url`, `expires_at` (UTC text), `request_url` |
+| `slack-application-decision` | A saved moderator correction, rejection, or confirmation of existing Slack membership | `outcome`, `details`, `next_step`, `request_url` |
 | `slack-join-suspended` | Sent once when join enforcement (#670) records Moderator's confirmed Slack deactivation of a member who joined before their request was approved (`slack_access.enforcement`), to the matched account's verified address; never before that result is recorded, and never without a matched DTC account | `appeal_url` |
 | `slack-appeal-approved` | Sent once after an approved join-flow appeal, when Moderator confirms the same Slack account is active again (`slack_access.enforcement`) | `request_url` (the appeal page) |
 | `slack-appeal-declined` | Sent once when staff decline a join-flow appeal (`slack_access.appeals.decide`) | `request_url` (the appeal page) |
