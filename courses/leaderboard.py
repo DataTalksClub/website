@@ -132,11 +132,15 @@ def _register_breakdown_cache_signals() -> None:
         if instance.course_id:
             invalidate_leaderboard_cache(instance.course_id)
 
-    def _on_profile_change(sender, instance, **kwargs):
+    def _on_profile_change(
+        sender, instance, created=False, update_fields=None, **kwargs
+    ):
         from courses.versioned_cache import PROJECT_LIST_ROWS_CACHE
 
         invalidate_learner_profile_breakdown_cache(instance.user_id)
-        if not instance.user_id:
+        if created or not instance.user_id:
+            return
+        if update_fields is not None and "certificate_name" not in update_fields:
             return
         public_course_ids = list(
             Enrollment.objects.filter(
