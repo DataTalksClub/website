@@ -3,6 +3,7 @@
 from .join_schemas import member_join_parameters, member_join_schemas
 from .models import Application
 from .moderator_decisions import MAX_DECLINE_REASON_LENGTH
+from .reconciliation_schemas import reconciliation_parameters, reconciliation_schemas
 
 #: The reviewer checklist's author item, worded the same in Studio and the API.
 #: The profile URL is optional, so the check is never "the author is the author".
@@ -244,11 +245,12 @@ def slack_schemas():
             }
         ),
         **member_join_schemas(),
+        **reconciliation_schemas(),
     }
 
 
 def slack_parameters(key, parameters):
-    parameters = member_join_parameters(key, parameters)
+    parameters = reconciliation_parameters(key, member_join_parameters(key, parameters))
     if key.startswith("slack."):
         parameters = [
             {**parameter, "schema": {"type": "string", "minLength": 1, "maxLength": 128}}

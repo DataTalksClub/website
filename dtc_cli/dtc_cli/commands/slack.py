@@ -7,6 +7,7 @@ from uuid import UUID
 import click
 
 from dtc_cli.client import APIError, get_client
+from dtc_cli.commands.slack_reconcile import reconcile
 from dtc_cli.output import emit
 
 API = "/api/v1/admin/slack/applications"
@@ -140,3 +141,6 @@ def linkedin_correct(application_id: UUID, issue: str, idempotency_key: str | No
         {"outcome": "mismatch", "issue": issue, "expected_status": "submitted"},
         idempotency_key,
     )
+
+
+slack.add_command(reconcile)

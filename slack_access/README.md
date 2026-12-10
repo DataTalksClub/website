@@ -239,3 +239,36 @@ an abuse ban on a join-flow suspended member closes its appeal.
 Issue the Dapier token with
 `uv run --frozen python manage.py slack_join_callback_credential [--revoke-previous]`:
 the token is printed once on stdout, metadata on stderr; it expires after 89 days.
+
+## Already-member reconciliation (intake 10858875)
+
+A pending request whose applicant is already a present, unbanned, active,
+baseline-validated Slack member needs no approval and no invite. The review API
+cannot say that without falsely declining or approving, so two capabilities
+record it (`slack/reconciliation.py`, same service for Studio, the bearer API
+and `dtc slack reconcile`):
+
+- `slack.reconciliation.preview` (GET, read-only): `eligible_count`, aggregate
+  `excluded` counts by reason, a page of eligible rows and a `scope_token`.
+- `slack.reconciliation.apply` (POST, idempotency key required): takes
+  `confirmed`, `expected_count` and `scope_token`. Under the graph lock it
+  re-derives eligibility and refuses with `409 scope_conflict` unless the count
+  and token still match the preview.
+
+Eligible means all of: pending request; exactly linked `Membership` (the
+account's own one-to-one link); present; not banned or suspended; a roster row
+for the configured workspace and the same Slack ID that is active and
+baseline-validated; a verified, active, eligible account; no reported join that
+is ambiguous or names another account. Left alone, with a count per reason:
+`timestamp_only` (a joined date but no exact membership), `unmatched`,
+`not_present`, `banned`, `no_roster`, `not_baseline`, `slack_inactive`,
+`workspace_mismatch`, `identity_ineligible`, `identity_ambiguous`.
+
+Per request the effect is `state=joined`, an `already_member` `Decision` row and
+a cleared invite digest. The actual `joined_at` (filled only from an observed
+Slack join when missing, never invented), `approval_source`, `approved_by`,
+`approved_at`, the sponsor and all earlier decisions stay as recorded. No mail,
+invite, vouch or invitation edge, approval, roster change or ban. The result
+reads the scope back in the same transaction (`remaining_eligible` must be 0
+and every request must read as joined) or the whole command rolls back. A rerun
+finds nothing pending, so it changes nothing.

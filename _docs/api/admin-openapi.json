@@ -5063,6 +5063,266 @@
         ],
         "type": "object"
       },
+      "SlackReconciliationPreview": {
+        "additionalProperties": false,
+        "properties": {
+          "applications": {
+            "items": {
+              "$ref": "#/components/schemas/SlackReconciliationRow"
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
+          "eligible_count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "excluded": {
+            "additionalProperties": false,
+            "properties": {
+              "banned": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "identity_ambiguous": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "identity_ineligible": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "no_roster": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "not_baseline": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "not_present": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "slack_inactive": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "timestamp_only": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "unmatched": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "workspace_mismatch": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "timestamp_only",
+              "unmatched",
+              "not_present",
+              "banned",
+              "no_roster",
+              "not_baseline",
+              "slack_inactive",
+              "workspace_mismatch",
+              "identity_ineligible",
+              "identity_ambiguous"
+            ],
+            "type": "object"
+          },
+          "next_after": {
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "scope_token": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "workspace_id": {
+            "maxLength": 32,
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspace_id",
+          "eligible_count",
+          "excluded",
+          "scope_token",
+          "applications",
+          "next_after"
+        ],
+        "type": "object"
+      },
+      "SlackReconciliationRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmed": {
+            "const": true,
+            "type": "boolean"
+          },
+          "expected_count": {
+            "maximum": 200000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "scope_token": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "confirmed",
+          "expected_count",
+          "scope_token"
+        ],
+        "type": "object"
+      },
+      "SlackReconciliationResult": {
+        "additionalProperties": false,
+        "properties": {
+          "application_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "excluded": {
+            "additionalProperties": false,
+            "properties": {
+              "banned": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "identity_ambiguous": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "identity_ineligible": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "no_roster": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "not_baseline": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "not_present": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "slack_inactive": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "timestamp_only": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "unmatched": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "workspace_mismatch": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "timestamp_only",
+              "unmatched",
+              "not_present",
+              "banned",
+              "no_roster",
+              "not_baseline",
+              "slack_inactive",
+              "workspace_mismatch",
+              "identity_ineligible",
+              "identity_ambiguous"
+            ],
+            "type": "object"
+          },
+          "reconciled_count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "remaining_eligible": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "replayed": {
+            "type": "boolean"
+          },
+          "workspace_id": {
+            "maxLength": 32,
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspace_id",
+          "reconciled_count",
+          "application_ids",
+          "excluded",
+          "remaining_eligible",
+          "replayed"
+        ],
+        "type": "object"
+      },
+      "SlackReconciliationRow": {
+        "additionalProperties": false,
+        "properties": {
+          "approval_source": {
+            "maxLength": 16,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "joined_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "slack_user_id": {
+            "maxLength": 32,
+            "type": "string"
+          },
+          "sponsor_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "user_id": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "user_id",
+          "slack_user_id",
+          "joined_at",
+          "sponsor_id",
+          "approval_source"
+        ],
+        "type": "object"
+      },
       "SlackReviewRequest": {
         "additionalProperties": false,
         "properties": {
@@ -20242,6 +20502,329 @@
         "x-capability-key": "slack.members.slack_status",
         "x-concurrency": "none",
         "x-django-permission": "slack_access.ban_members",
+        "x-idempotency": "required",
+        "x-rate-class": "write",
+        "x-rate-cost": 5
+      }
+    },
+    "/slack/reconciliation/already-members": {
+      "get": {
+        "operationId": "slack.reconciliation.preview",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SlackReconciliationPreview"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": [
+              "slack.reconciliation.preview"
+            ]
+          }
+        ],
+        "summary": "Preview pending Slack requests from members already present in Slack (read-only)",
+        "x-audit-action": "slack.reconciliation.preview",
+        "x-capability-key": "slack.reconciliation.preview",
+        "x-concurrency": "none",
+        "x-django-permission": "slack_access.review_applications",
+        "x-idempotency": "none",
+        "x-rate-class": "read",
+        "x-rate-cost": 1
+      },
+      "post": {
+        "operationId": "slack.reconciliation.apply",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SlackReconciliationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SlackReconciliationResult"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": [
+              "slack.reconciliation.apply"
+            ]
+          }
+        ],
+        "summary": "Mark exactly the previewed already-member requests as joined, with no mail or approval",
+        "x-audit-action": "slack.reconciliation.apply",
+        "x-capability-key": "slack.reconciliation.apply",
+        "x-concurrency": "none",
+        "x-django-permission": "slack_access.review_applications",
         "x-idempotency": "required",
         "x-rate-class": "write",
         "x-rate-cost": 5
