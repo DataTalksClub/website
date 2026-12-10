@@ -491,6 +491,23 @@ class CoursePageRenderTests(CourseDetailViewTestBase):
 
         self.assertNotContains(response, 'class="course-registered"')
 
+    def test_past_cohort_shows_how_many_people_signed_up(self):
+        campaign = RegistrationCampaign.objects.create(
+            slug="past-cohort-campaign", title="Past Cohort", current_course=None
+        )
+        CourseRegistration.objects.create(
+            campaign=campaign, course=self.course, email="one@example.com"
+        )
+        CourseRegistration.objects.create(
+            campaign=campaign, course=self.course, email="two@example.com"
+        )
+        self.course.finished = True
+        self.course.save(update_fields=["finished"])
+
+        response = self.client.get(self.course_url())
+
+        self.assertContains(response, "2 people signed up")
+
     def test_the_lede_is_the_written_promise_never_a_derived_description(self):
         """The importer fills a required field with a placeholder; it is not copy."""
         self.course.course.outcome = "Build production-grade data pipelines."

@@ -421,6 +421,37 @@ def course_page_context(data: CoursePageData, *, request=None) -> dict:
     course_state = family_course_state(state_cohorts, today, last_deadlines=last_deadlines)
     cohort_running = live_cohort_is_running(data.course, today, last_deadlines.get(data.course.pk))
     is_self_paced_cohort = data.course.delivery_mode == DeliveryMode.SELF_PACED.value
+    cohort_last_deadline = last_deadlines.get(data.course.pk)
+    is_past_cohort = (
+        not cohort_running
+        and not is_self_paced_cohort
+        and (
+            bool(data.course.finished)
+            or (data.course.end_date is not None and data.course.end_date < today)
+            or (cohort_last_deadline is not None and cohort_last_deadline < today)
+        )
+    )
+    primary_action = cohort_primary_action(
+        registration_wall_blocked=wall_context["registration_wall_blocked"],
+        registration_campaign=data.registration_campaign,
+        # A self-paced edition is never "closed": its way in is module 1.
+        next_edition_campaign=None if is_self_paced_cohort else data.next_edition_campaign,
+        has_enrollment=user_context["has_enrollment"],
+        has_registration=user_context["has_registration"],
+        materials_url=materials_url,
+        materials_on_platform=materials_on_platform,
+        current_homework_url=current_homework_url(data.course, data.homeworks),
+        cohort_running=cohort_running,
+        cohort_year=str(data.course.identifier)
+        if str(data.course.identifier).isdigit()
+        else str(data.course.year),
+        next_edition_label=course_state.primary_label,
+    )
+    past_cohort_registered_count = (
+        public.get("registered_count", 0)
+        if is_past_cohort and (primary_action is None or primary_action.kind != "register")
+        else 0
+    )
     if is_self_paced_cohort and not curriculum_flow:
         # A self-paced edition places no modules of its own: its curriculum is
         # the family's shared modules, listed here as the family page lists them.
@@ -479,26 +510,12 @@ def course_page_context(data: CoursePageData, *, request=None) -> dict:
         "is_module_curriculum": is_module_curriculum,
         "materials_url": materials_url,
         "materials_on_platform": materials_on_platform,
-        "primary_action": cohort_primary_action(
-            registration_wall_blocked=wall_context["registration_wall_blocked"],
-            registration_campaign=data.registration_campaign,
-            # A self-paced edition is never "closed": its way in is module 1.
-            next_edition_campaign=None if is_self_paced_cohort else data.next_edition_campaign,
-            has_enrollment=user_context["has_enrollment"],
-            has_registration=user_context["has_registration"],
-            materials_url=materials_url,
-            materials_on_platform=materials_on_platform,
-            current_homework_url=current_homework_url(data.course, data.homeworks),
-            cohort_running=cohort_running,
-            cohort_year=str(data.course.identifier)
-            if str(data.course.identifier).isdigit()
-            else str(data.course.year),
-            next_edition_label=course_state.primary_label,
-        ),
+        "primary_action": primary_action,
         "course_state": course_state,
         "cohort_running": cohort_running,
         "is_self_paced_cohort": is_self_paced_cohort,
         "signup_count": signup_count,
+        "past_cohort_registered_count": past_cohort_registered_count,
         "has_completed_projects": has_completed_course_projects,
         "is_authenticated": data.user.is_authenticated,
         "assignments_visible": assignments_visible,
@@ -638,6 +655,12 @@ def _cohort_public_values(cohort: Cohort) -> dict:
             else ()
         ),
         "series_path": cohort_series_path(cohort),
+        "registered_count": (
+            CourseRegistration.objects.filter(course=cohort)
+            .values("email_normalized")
+            .distinct()
+            .count()
+        ),
     }
 
 

@@ -24,6 +24,13 @@
         --page: var(--lavender);
       }
 
+      /* Single-column score breakdown: hold the shared reading measure
+         (--reading-width: 44rem) to match the cohort page and leaderboard. */
+      .record-hero > .content-shell,
+      .record-content > .content-shell {
+        max-width: var(--reading-width);
+      }
+
       /* ------------------------------------------------------------------ *
        * Page-specific rules.
        * ------------------------------------------------------------------ */
@@ -209,6 +216,7 @@
 {% endblock %}
 
 {% block header_band_class %}record-hero{% endblock %}
+{% block content_band_class %}record-content{% endblock %}
 {% block header_attributes %}aria-labelledby="record-heading"{% endblock %}
 
 {% block page_header %}

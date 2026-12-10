@@ -54,6 +54,15 @@
         --page: var(--lavender);
       }
 
+      /* Single-column cohort page (hero, workspace tabs, syllabus timeline,
+         editions): hold the shared reading measure (--reading-width: 44rem)
+         so rows and deadlines stay visually connected instead of stretching
+         apart across the wider 56rem column (owner feedback 2026-12-10). */
+      .course-hero > .content-shell,
+      .course-content > .content-shell {
+        max-width: var(--reading-width);
+      }
+
       /* --- hero --------------------------------------------------------- */
 
       /* The breadcrumb links carry the system's 2.75rem target height, so the
@@ -287,6 +296,9 @@
 {% block header_band_class %}
   course-hero
 {% endblock %}
+{% block content_band_class %}
+  course-content
+{% endblock %}
 {% block header_attributes %}
   aria-labelledby="course-heading"
 {% endblock %}
@@ -318,6 +330,9 @@
           {% endcomment %}
           {% if course_lede %}
             <div class="course-lede">{{ course_lede|urlize_target_blank }}</div>
+          {% endif %}
+          {% if past_cohort_registered_count %}
+            <p class="course-registered">{{ past_cohort_registered_count|intcomma }} people signed up</p>
           {% endif %}
           {% comment %}
             Page goal: one primary action, chosen by the registration state and

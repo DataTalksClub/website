@@ -44,9 +44,8 @@ def dashboard_question_difficulty(course):
         group["questions"].append(dashboard_question_row(row))
 
     for group in groups:
-        # Hardest first inside a homework, so a reader scanning one group
-        # meets its worst question first instead of hunting a flat table.
-        group["questions"].sort(key=_question_sort_key)
+        # Keep natural question order (question_id: Question 1, 2, 3...) —
+        # the bar length and color already highlight the hardest question.
         answered = [
             q["pct_correct"] for q in group["questions"]
             if q["pct_correct"] is not None
@@ -56,13 +55,6 @@ def dashboard_question_difficulty(course):
         group["answers_per_question"] = group["questions"][0]["total"]
 
     return groups
-
-
-def _question_sort_key(question):
-    pct_correct = question["pct_correct"]
-    # Unanswered questions (no submissions yet) sort last rather than first,
-    # since "no data" is not the same finding as "hard".
-    return (pct_correct is None, pct_correct if pct_correct is not None else 0)
 
 
 def dashboard_question_row(row):

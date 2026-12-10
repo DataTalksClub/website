@@ -163,3 +163,41 @@ class DashboardQuestionDifficultyTestCase(TestCase):
         homework_titles = [g["homework_title"] for g in groups]
         self.assertIn("Homework 1", homework_titles)
         self.assertNotIn("Homework 2", homework_titles)
+
+    def test_questions_keep_natural_order_within_a_homework(self):
+        harder_later_question = Question.objects.create(
+            homework=self.homework,
+            text="Question 2: Harder question",
+            question_type=QuestionTypes.MULTIPLE_CHOICE.value,
+            answer_type=AnswerTypes.INTEGER.value,
+            scores_for_correct_answer=1,
+        )
+        for index, (q1_ok, q2_ok) in enumerate(((True, False), (True, False), (True, True))):
+            user = User.objects.create_user(
+                username=f"order-student{index}@test.com",
+                email=f"order-student{index}@test.com",
+                password="12345",
+            )
+            enrollment = Enrollment.objects.create(student=user, course=self.course)
+            submission = Submission.objects.create(
+                homework=self.homework, student=user, enrollment=enrollment
+            )
+            Answer.objects.create(
+                submission=submission,
+                question=self.graded_question,
+                answer_text="4",
+                is_correct=q1_ok,
+            )
+            Answer.objects.create(
+                submission=submission,
+                question=harder_later_question,
+                answer_text="1",
+                is_correct=q2_ok,
+            )
+
+        response = self.client.get(self.dashboard_url())
+        questions = response.context["question_difficulty"][0]["questions"]
+        self.assertEqual(
+            [q["text"] for q in questions],
+            ["What is 2 + 2?", "Question 2: Harder question"],
+        )

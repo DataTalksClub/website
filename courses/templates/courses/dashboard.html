@@ -527,6 +527,11 @@
         font-weight: 700;
       }
 
+      .hw-title .status-pill {
+        margin-inline-start: var(--space-2);
+        vertical-align: middle;
+      }
+
       .hw-title .mono-note {
         display: block;
       }
@@ -891,23 +896,13 @@
         {% breadcrumbs "Courses" course_list_url course_family.title course_family_url course.identifier cohort_url %}
         <div>
           <h1 id="dashboard-heading">{{ course.title }} Dashboard</h1>
-          <div class="hero-facts">
-            <span class="status-pill status-pill-{{ lifecycle_status.variant }}">{{ lifecycle_status.words }}</span>
-            {% if course.first_homework_scored %}
-              <span class="mono-note">
-                {% if engagement_span_start and engagement_span_end %}
-                  homework {{ engagement_span_start }} – {{ engagement_span_end }} ·
-                {% endif %}
-                {{ homeworks_scored_count }} scored homework{{ homeworks_scored_count|pluralize }}
-                {% if projects_count %}
-                  · {{ projects_count }} project{{ projects_count|pluralize }}
-                {% endif %}
-              </span>
-            {% endif %}
-          </div>
+          {% if course.first_homework_scored and engagement_span_start and engagement_span_end %}
+            <div class="hero-facts">
+              <span class="mono-note">{{ engagement_span_start }} – {{ engagement_span_end }}</span>
+            </div>
+          {% endif %}
           {% if course.first_homework_scored %}
             <p class="dashboard-lede">
-              How the whole cohort did.
               <strong>{{ registered_count|thousands }}</strong> people registered;
               <strong>{{ enrolled_count|thousands }}</strong> started the coursework and sent
               <strong>{{ homework_total_submissions|thousands }}</strong> homework submissions.
@@ -946,7 +941,7 @@
             {% if course.first_homework_scored %}
               <nav class="jump-nav" aria-label="On this page">
                 <span class="mono-label">On this page</span>
-                <a class="band-link" href="#overview-heading">Overview</a>
+                <a class="band-link" href="#overview">Overview</a>
                 {% if homework_stats %}
                   <a class="band-link" href="#homework-heading">Homework</a>
                 {% endif %}
@@ -1001,13 +996,7 @@
         </section>
       {% else %}
 
-      <section class="dashboard-section" aria-labelledby="overview-heading">
-        <div class="band-head">
-          <div>
-            <h2 id="overview-heading">Overview</h2>
-            <p>Sign-ups, submissions and outcomes for the cohort. Percentages are of everyone who started the coursework.</p>
-          </div>
-        </div>
+      <section id="overview" class="dashboard-section" aria-label="Overview">
         <div class="stat-tiles dashboard-stat-tiles">
           <div class="stat-tile">
             <strong>{{ registered_count|thousands }}</strong>
@@ -1153,7 +1142,12 @@
 
             {% for hw_stat in homework_stats %}
               <div class="list-row hw-row" role="row">
-                <div class="hw-title" role="cell">{{ hw_stat.homework.title }}</div>
+                <div class="hw-title" role="cell">
+                  {{ hw_stat.homework.title }}
+                  {% if hw_stat.is_hardest_tier %}
+                    <span class="status-pill status-pill-wait">hardest tier</span>
+                  {% endif %}
+                </div>
                 <div class="meter" role="cell">
                   <span class="hw-mobile-label mono-label">Submitted</span>
                   {% include "core/_progress_bar.html" with value=hw_stat.completion_rate max=100 percent=hw_stat.completion_rate label=hw_stat.homework.title label_suffix=" submitted" %}
@@ -1188,9 +1182,6 @@
                       {% include "core/_progress_bar.html" with value=hw_stat.score_ratio_pct max=100 percent=hw_stat.score_ratio_pct label=hw_stat.homework.title label_suffix=" median score" %}
                       <span class="meter-num">
                         {{ hw_stat.score_dots.filled }} <small>of {{ hw_stat.score_dots.total }}</small>
-                        {% if hw_stat.is_hardest_tier %}
-                          <span class="status-pill status-pill-wait">hardest tier</span>
-                        {% endif %}
                       </span>
                     {% else %}
                       <span class="meter-num">-</span>
@@ -1305,11 +1296,7 @@
           </div>
           {% if submission_timing_degenerate %}
             <div class="panel panel-dashed">
-              <p>
-                <strong>Submission timing isn't available for this cohort.</strong>
-                Every recorded submission has a timestamp later than its deadline.
-                The times were recorded on import, not at submission.
-              </p>
+              <p><strong>Submission timing isn't available for this cohort.</strong></p>
             </div>
           {% else %}
             <div class="timing-layout">
@@ -1352,10 +1339,7 @@
           <div class="band-head">
             <div>
               <h2 id="engagement-heading">Engagement over time</h2>
-              <p>
-                Homework submissions per week, across all assignments. The chart shows a
-                week with no submissions as an empty bar instead of skipping it.
-              </p>
+              <p>Homework submissions per week, across all assignments.</p>
             </div>
           </div>
           {% if engagement_chart %}
@@ -1397,25 +1381,6 @@
                   {{ engagement_dropped_count }} submission{{ engagement_dropped_count|pluralize }} recorded far outside the cohort's own dates are not shown.
                 {% endif %}
               </span>
-              <details class="table-fold">
-                <summary class="band-link">Show the {{ engagement_trend|length }} weeks as a table</summary>
-                <table class="week-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">Week of</th>
-                      <th class="week-table-numeric" scope="col">Submissions</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {% for week in engagement_trend %}
-                      <tr>
-                        <td>{{ week.label }}</td>
-                        <td class="week-table-numeric">{{ week.count }}</td>
-                      </tr>
-                    {% endfor %}
-                  </tbody>
-                </table>
-              </details>
             </div>
           {% endif %}
         </section>

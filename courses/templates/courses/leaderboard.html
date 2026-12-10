@@ -32,6 +32,13 @@
        * the three columns it lays out to and the marks inside them.
        * ------------------------------------------------------------------ */
 
+      /* Single-column leaderboard: hold the shared reading measure
+         (--reading-width: 44rem) to match the cohort page. */
+      .leaderboard-hero > .content-shell,
+      .leaderboard-content > .content-shell {
+        max-width: var(--reading-width);
+      }
+
       /* The breadcrumb links carry the system's 2.75rem target height, so the
          row brings its own air; fold most of it into the band's top padding. */
       .leaderboard-hero .breadcrumbs {
@@ -229,6 +236,7 @@
 {% endblock %}
 
 {% block header_band_class %}leaderboard-hero{% endblock %}
+{% block content_band_class %}leaderboard-content{% endblock %}
 {% block header_attributes %}aria-labelledby="leaderboard-heading"{% endblock %}
 
 {% block page_header %}
@@ -284,19 +292,7 @@
 {% endblock %}
 
 {% block page_content %}
-        <section aria-labelledby="standings-heading">
-          <div class="band-head">
-            <div>
-              <h2 id="standings-heading">Standings</h2>
-              {% if leaderboard_started %}
-                <p>
-                  Open a student to see how their score is made up. Each ★ marks a
-                  passed project, and its color is the same for that project in
-                  every row.
-                </p>
-              {% endif %}
-            </div>
-          </div>
+        <section aria-label="Leaderboard standings">
           {% if enrollments and leaderboard_started %}
             <div class="row-list">
               <div
