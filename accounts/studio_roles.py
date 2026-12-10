@@ -44,6 +44,14 @@ _ROLE_PERMISSIONS: Mapping[str, frozenset[str]] = MappingProxyType(
                 "courses.read_course_launch",
                 "courses.manage_course_launch",
                 "courses.send_course_launch",
+                "courses.view_course",
+                "courses.change_course",
+                "courses.view_project",
+                "courses.change_project",
+                "courses.view_projectsubmission",
+                "courses.change_projectsubmission",
+                "courses.view_certificatetemplate",
+                "courses.change_certificatetemplate",
                 EVENT_QNA_VIEW,
                 EVENT_QNA_MANAGE,
                 EVENT_ADMIN_VIEW,
@@ -76,7 +84,17 @@ _ROLE_PERMISSIONS: Mapping[str, frozenset[str]] = MappingProxyType(
             }
         ),
         "course_operator": frozenset(
-            {STUDIO_ACCESS, "courses.read_course_launch", "courses.manage_course_launch"}
+            {
+                STUDIO_ACCESS,
+                "courses.read_course_launch",
+                "courses.manage_course_launch",
+                "courses.view_course",
+                "courses.change_course",
+                "courses.view_project",
+                "courses.change_project",
+                "courses.view_projectsubmission",
+                "courses.change_projectsubmission",
+            }
         ),
         "event_operator": frozenset(
             {

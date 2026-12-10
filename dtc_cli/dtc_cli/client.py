@@ -138,14 +138,15 @@ class DtcClient:
         self,
         path: str,
         *,
-        json_body: dict[str, Any] | None = None,
+        json_body: dict[str, Any] | list[Any] | None = None,
         idempotency_key: str | None = None,
         extra_headers: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         headers = {"Idempotency-Key": idempotency_key or str(uuid.uuid4())}
         if extra_headers:
             headers.update(extra_headers)
-        return self._request("POST", path, json=json_body or {}, headers=headers)
+        payload = {} if json_body is None else json_body
+        return self._request("POST", path, json=payload, headers=headers)
 
     def post_gzip(
         self,
@@ -191,6 +192,15 @@ def gzip_body(body: dict[str, Any]) -> bytes:
     ) -> dict[str, Any]:
         headers = {"Idempotency-Key": idempotency_key or str(uuid.uuid4())}
         return self._request("PATCH", path, json=json_body or {}, headers=headers)
+
+    def delete(
+        self,
+        path: str,
+        *,
+        idempotency_key: str | None = None,
+    ) -> dict[str, Any]:
+        headers = {"Idempotency-Key": idempotency_key or str(uuid.uuid4())}
+        return self._request("DELETE", path, headers=headers)
 
 
 def get_client(

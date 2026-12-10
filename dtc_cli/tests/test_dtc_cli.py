@@ -1053,3 +1053,138 @@ def test_courses_submission_link_and_gallery_titles_commands(tmp_path) -> None:
             "dry_run": True,
         },
     )
+
+
+def test_courses_creation_deadline_questions_and_waitlist_commands(tmp_path) -> None:
+    runner = CliRunner()
+    fake = MagicMock()
+    fake.post.return_value = {"ok": True}
+    fake.patch.return_value = {"ok": True}
+    fake.get.return_value = {"id": 42, "slug": "homework-1"}
+    fake.delete.return_value = {"deleted": True}
+
+    qfile = tmp_path / "questions.json"
+    qfile.write_text(json.dumps([{"text": "Q1?", "question_type": "FF", "correct_answer": "42"}]))
+
+    with patch("dtc_cli.commands.courses.get_client", return_value=fake):
+        r_cohort = runner.invoke(
+            cli,
+            [
+                "courses",
+                "cohort-create",
+                "de-zoomcamp-2027",
+                "--title",
+                "DE Zoomcamp 2027",
+                "--start-date",
+                "2027-01-15",
+            ],
+        )
+        r_hw = runner.invoke(
+            cli,
+            [
+                "courses",
+                "homework-create",
+                "de-zoomcamp-2027",
+                "--name",
+                "Homework 1",
+                "--due-date",
+                "2027-01-22T23:59:00Z",
+            ],
+        )
+        r_hw_dl = runner.invoke(
+            cli,
+            [
+                "courses",
+                "homework-deadline",
+                "de-zoomcamp-2027",
+                "homework-1",
+                "--due-date",
+                "2027-01-25T23:59:00Z",
+                "--state",
+                "CL",
+            ],
+        )
+        r_proj = runner.invoke(
+            cli,
+            [
+                "courses",
+                "project-create",
+                "de-zoomcamp-2027",
+                "--name",
+                "Capstone",
+                "--submission-due-date",
+                "2027-03-01T23:59:00Z",
+                "--peer-review-due-date",
+                "2027-03-08T23:59:00Z",
+            ],
+        )
+        r_proj_dl = runner.invoke(
+            cli,
+            [
+                "courses",
+                "project-deadline",
+                "de-zoomcamp-2027",
+                "capstone",
+                "--submission-due-date",
+                "2027-03-03T23:59:00Z",
+            ],
+        )
+        r_q_add = runner.invoke(
+            cli,
+            ["courses", "questions", "add", "de-zoomcamp-2027", "homework-1", "--file", str(qfile)],
+        )
+        r_q_del = runner.invoke(
+            cli, ["courses", "questions", "delete", "de-zoomcamp-2027", "42", "99"]
+        )
+        r_wl = runner.invoke(
+            cli,
+            [
+                "courses",
+                "waitlist-move",
+                "de-zoomcamp",
+                "--from-cohort",
+                "de-zoomcamp-2026",
+                "--dry-run",
+            ],
+        )
+
+    for res in (r_cohort, r_hw, r_hw_dl, r_proj, r_proj_dl, r_q_add, r_q_del, r_wl):
+        assert res.exit_code == 0, res.output
+
+    fake.post.assert_any_call(
+        "/api/courses/",
+        json_body={
+            "slug": "de-zoomcamp-2027",
+            "title": "DE Zoomcamp 2027",
+            "start_date": "2027-01-15",
+        },
+    )
+    fake.post.assert_any_call(
+        "/api/courses/de-zoomcamp-2027/homeworks/",
+        json_body={"name": "Homework 1", "due_date": "2027-01-22T23:59:00Z"},
+    )
+    fake.patch.assert_any_call(
+        "/api/courses/de-zoomcamp-2027/homeworks/by-slug/homework-1/",
+        json_body={"due_date": "2027-01-25T23:59:00Z", "state": "CL"},
+    )
+    fake.post.assert_any_call(
+        "/api/courses/de-zoomcamp-2027/projects/",
+        json_body={
+            "name": "Capstone",
+            "submission_due_date": "2027-03-01T23:59:00Z",
+            "peer_review_due_date": "2027-03-08T23:59:00Z",
+        },
+    )
+    fake.patch.assert_any_call(
+        "/api/courses/de-zoomcamp-2027/projects/by-slug/capstone/",
+        json_body={"submission_due_date": "2027-03-03T23:59:00Z"},
+    )
+    fake.post.assert_any_call(
+        "/api/courses/de-zoomcamp-2027/homeworks/42/questions/",
+        json_body=[{"text": "Q1?", "question_type": "FF", "correct_answer": "42"}],
+    )
+    fake.delete.assert_called_once_with("/api/courses/de-zoomcamp-2027/homeworks/42/questions/99/")
+    fake.post.assert_any_call(
+        "/api/registration-campaigns/de-zoomcamp/registrations/move-to-waitlist/",
+        json_body={"rollover": True, "dry_run": True, "from_cohort": "de-zoomcamp-2026"},
+    )

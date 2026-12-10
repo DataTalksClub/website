@@ -22,6 +22,7 @@ from courses.services.project_enrichment_admin import (
     set_project_enrichment,
 )
 from courses.services.project_facets_admin import (
+    clear_project_facets,
     import_project_facets,
     list_facet_queue,
     read_facet_vocabulary,
@@ -347,6 +348,44 @@ PROJECT_FACETS_QUEUE = Capability(
     test_factory=lambda: {"schema": "", "total": 0, "without_enrichment_row": 0, "items": []},
 )
 
+PROJECT_FACETS_CLEAR = Capability(
+    key="courses.project_facets.clear",
+    description="Clear stored gallery facets for up to 100 repositories (with dry run)",
+    service_kind=ServiceKind.COMMAND,
+    service=clear_project_facets,
+    django_permission="courses.change_project",
+    studio=AdapterMetadata(
+        route="studio:project-facets-clear",
+        method="POST",
+        operation_id="courses.project_facets.clear.html",
+        writable_fields=("repos", "dry_run"),
+    ),
+    admin_api=AdapterMetadata(
+        route=f"{_ROUTE}/facets/clear",
+        method="POST",
+        operation_id="admin.courses.project_facets.clear",
+        scopes=("courses.project_facets.clear",),
+        request_schema="ProjectFacetsClearRequest",
+        result_schema="ProjectFacetsClearResponse",
+        writable_fields=("repos", "dry_run"),
+        rate_class="write",
+        rate_cost=1,
+    ),
+    idempotency=IdempotencyPolicy.OPTIONAL,
+    concurrency=ConcurrencyPolicy.NONE,
+    audit_action="courses.project_facets.cleared",
+    redacted_fields=("authorization", "cookie"),
+    test_factory=lambda: {
+        "dry_run": False,
+        "total": 0,
+        "cleared": 0,
+        "unchanged": 0,
+        "not_found": 0,
+        "rejected": 0,
+        "results": [],
+    },
+)
+
 PROJECT_ENRICHMENT_CAPABILITIES = (
     PROJECT_ENRICHMENT_READ,
     PROJECT_ENRICHMENT_SET,
@@ -355,6 +394,7 @@ PROJECT_ENRICHMENT_CAPABILITIES = (
     PROJECT_FACETS_READ,
     PROJECT_FACETS_SET,
     PROJECT_FACETS_IMPORT,
+    PROJECT_FACETS_CLEAR,
     PROJECT_FACETS_VOCABULARY,
     PROJECT_FACETS_QUEUE,
 )

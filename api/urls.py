@@ -102,6 +102,11 @@ urlpatterns = [
         registration_campaigns.registration_campaign_registrations_view,
         name="api_registration_campaign_registrations",
     ),
+    path(
+        "registration-campaigns/<slug:campaign_slug>/registrations/move-to-waitlist/",
+        registration_campaigns.registration_campaign_move_to_waitlist_view,
+        name="api_registration_campaign_move_to_waitlist",
+    ),
     # Homeworks
     path(
         "courses/<slug:course_slug>/homeworks/",

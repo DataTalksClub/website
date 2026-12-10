@@ -82,6 +82,12 @@ def project_facets_import(request: Any) -> JsonResponse:
     return _invoke(request, "courses.project_facets.import", payload)
 
 
+@admin_capability("courses.project_facets.clear")
+def project_facets_clear(request: Any) -> JsonResponse:
+    payload = parse_json_object(request, max_bytes=IMPORT_MAX_BYTES)
+    return _invoke(request, "courses.project_facets.clear", payload)
+
+
 @admin_capability("courses.project_facets.vocabulary")
 def project_facets_vocabulary(request: Any) -> JsonResponse:
     return _invoke(request, "courses.project_facets.vocabulary", _query(request, ("course",)))

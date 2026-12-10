@@ -377,3 +377,68 @@ def facets_queue_cmd(
         click.echo(f"{len(data.get('items', []))} repositories written to {output}")
         return
     emit(data, "json")
+
+
+def _read_repo_lines(path: Path) -> list[str]:
+    repos: list[str] = []
+    for number, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("{"):
+            try:
+                record = json.loads(line)
+            except ValueError as exc:
+                raise click.ClickException(f"{path}:{number}: not JSON ({exc}).") from exc
+            if not isinstance(record, dict) or not str(record.get("repo") or "").strip():
+                raise click.ClickException(f"{path}:{number}: JSON line must have a 'repo' field.")
+            repos.append(str(record["repo"]).strip())
+        else:
+            repos.append(line)
+    return repos
+
+
+@facets.command("clear")
+@click.argument("repos", nargs=-1)
+@click.option(
+    "--file",
+    "path",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    default=None,
+    help="Plain text (one owner/name or URL per line) or JSONL with a 'repo' field.",
+)
+@click.option("--dry-run", is_flag=True, help="Report what would be cleared; write nothing.")
+def facets_clear_cmd(repos: tuple[str, ...], path: Path | None, dry_run: bool) -> None:
+    """Clear (delete) stored facets for one or more repositories."""
+    targets = [r.strip() for r in repos if r.strip()]
+    if path is not None:
+        targets.extend(_read_repo_lines(path))
+    if not targets:
+        raise click.UsageError("Pass at least one REPO argument or --file PATH.")
+
+    client = get_client()
+    total: dict[str, Any] = {
+        "dry_run": dry_run,
+        "total": len(targets),
+        "cleared": 0,
+        "unchanged": 0,
+        "not_found": 0,
+        "rejected": 0,
+        "results": [],
+    }
+    start = 0
+    for index in range(0, len(targets), MAX_ITEMS):
+        chunk = targets[index : index + MAX_ITEMS]
+        data = client.post_gzip(
+            f"{FACETS_API}/clear", json_body={"repos": chunk, "dry_run": dry_run}
+        )
+        for key in ("cleared", "unchanged", "not_found", "rejected"):
+            total[key] += int(data.get(key, 0))
+        total["results"] += [
+            {**result, "line": int(result.get("line", 0)) + start}
+            for result in data.get("results", [])
+        ]
+        start += len(chunk)
+    emit(total, "json")
+    if total["rejected"]:
+        raise click.ClickException(f"{total['rejected']} repo(s) rejected (see results).")

@@ -1,3 +1,5 @@
+import json
+
 from core.models import AuditEvent
 from courses.models import Cohort, CourseRegistration, RegistrationCampaign
 
@@ -169,3 +171,59 @@ class RegistrationCampaignAPITestCase(RegistrationCampaignAPITestBase):
             data["registrations"][0]["company_name"],
             "Acme Data",
         )
+
+    def test_move_registrations_to_waitlist(self):
+        campaign = self.create_campaign()
+        reg1 = CourseRegistration.objects.create(
+            campaign=campaign,
+            course=self.course,
+            email="one@example.com",
+            name="One",
+            country="Germany",
+            region="Europe",
+            accepted_newsletter=True,
+        )
+        reg2 = CourseRegistration.objects.create(
+            campaign=campaign,
+            course=self.course,
+            email="two@example.com",
+            name="Two",
+            country="Germany",
+            region="Europe",
+            accepted_newsletter=True,
+        )
+        url = f"/api/registration-campaigns/{campaign.slug}/registrations/move-to-waitlist/"
+
+        # Fails closed while campaign still promotes an active cohort
+        active_resp = self.client.post(url, data=json.dumps({}), content_type="application/json")
+        self.assertEqual(active_resp.status_code, 400)
+        self.assertEqual(active_resp.json()["code"], "campaign_has_active_cohort")
+
+        # Stop registration (current_course -> None)
+        self.patch_campaign(self.client, {"current_course": None})
+
+        # Dry run counts without mutating
+        dry_resp = self.client.post(
+            url,
+            data=json.dumps({"from_cohort": self.course.slug, "dry_run": True}),
+            content_type="application/json",
+        )
+        self.assertEqual(dry_resp.status_code, 200, dry_resp.content)
+        self.assertEqual(dry_resp.json()["matched"], 2)
+        self.assertEqual(dry_resp.json()["moved"], 0)
+        reg1.refresh_from_db()
+        self.assertEqual(reg1.course_id, self.course.id)
+
+        # Move only one@example.com
+        resp = self.client.post(
+            url,
+            data=json.dumps({"from_cohort": self.course.slug, "emails": ["ONE@example.com"]}),
+            content_type="application/json",
+        )
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertEqual(resp.json()["moved"], 1)
+        reg1.refresh_from_db()
+        reg2.refresh_from_db()
+        self.assertIsNone(reg1.course_id)
+        self.assertTrue(reg1.rollover)
+        self.assertEqual(reg2.course_id, self.course.id)

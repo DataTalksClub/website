@@ -79,9 +79,19 @@ COURSE_CATALOG_SCOPES = (
     "courses.catalog.update",
     "courses.project.read",
     "courses.project.update",
+    "courses.peer_reviews.read",
+    "courses.peer_reviews.assign",
     # ``dtc courses repos list|set``: project repository availability.
     "courses.project_repos.list",
     "courses.project_repos.update",
+)
+#: Certificate templates and issuance (``dtc certificates``).
+CERTIFICATE_SCOPES = (
+    "courses.certificate_template.read",
+    "courses.certificate_template.write",
+    "courses.certificate.list",
+    "courses.certificate.preview",
+    "courses.certificate.issue",
 )
 #: Sponsor directory and course-family sponsors, so ``dtc sponsors`` and
 #: ``dtc courses sponsors`` work from the same device login (owner 2026-12-09:
@@ -102,6 +112,7 @@ PROJECT_ENRICHMENT_SCOPES = (
     "courses.project_facets.read",
     "courses.project_facets.write",
     "courses.project_facets.import",
+    "courses.project_facets.clear",
     "courses.project_facets.vocabulary",
     "courses.project_facets.queue",
 )
@@ -110,6 +121,7 @@ DEVICE_LOGIN_SCOPES = (
     *EVENT_SCOPES,
     *COURSE_PAGE_SCOPES,
     *COURSE_CATALOG_SCOPES,
+    *CERTIFICATE_SCOPES,
     *SPONSOR_SCOPES,
     *PROJECT_ENRICHMENT_SCOPES,
     *RESOURCE_SCOPES,

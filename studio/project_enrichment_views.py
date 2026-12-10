@@ -91,6 +91,14 @@ def project_facets_import(request: Any) -> JsonResponse:
     return _run(request, "courses.project_facets.import", payload)
 
 
+@capability_required("courses.project_facets.clear")
+def project_facets_clear(request: Any) -> JsonResponse:
+    payload = _body(request)
+    if isinstance(payload, JsonResponse):
+        return payload
+    return _run(request, "courses.project_facets.clear", payload)
+
+
 @capability_required("courses.project_facets.vocabulary")
 def project_facets_vocabulary(request: Any) -> JsonResponse:
     payload = {"course": request.GET["course"]} if request.GET.get("course") else {}

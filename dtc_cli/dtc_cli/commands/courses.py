@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import csv
+import json
+from pathlib import Path
+from typing import Any
 
 import click
 
@@ -450,3 +453,494 @@ def gallery_titles_cmd(rows_file, dry_run: bool) -> None:
         json_body={"rows": rows, "dry_run": dry_run},
     )
     emit(data, "json")
+
+
+# --- Staff REST API helpers & commands (/api/courses/...) -----------------
+
+HOMEWORK_STATES = ("OP", "CL", "SC")
+PROJECT_STATES = ("OP", "PR", "CO", "CL")
+QUESTION_TYPES = ("MC", "FF")
+ANSWER_TYPES = ("STR", "INT", "FLOAT")
+
+
+def _homework_path(cohort_slug: str, homework: str) -> str:
+    if homework.isdigit():
+        return f"/api/courses/{cohort_slug}/homeworks/{int(homework)}/"
+    return f"/api/courses/{cohort_slug}/homeworks/by-slug/{homework}/"
+
+
+def _resolve_homework_id(cohort_slug: str, homework: str) -> int:
+    if homework.isdigit():
+        return int(homework)
+    detail = get_client().get(f"/api/courses/{cohort_slug}/homeworks/by-slug/{homework}/")
+    hw_id = detail.get("id")
+    if not isinstance(hw_id, int):
+        raise click.ClickException(f"Could not resolve homework id for '{homework}'.")
+    return hw_id
+
+
+def _project_api_path(cohort_slug: str, project: str) -> str:
+    if project.isdigit():
+        return f"/api/courses/{cohort_slug}/projects/{int(project)}/"
+    return f"/api/courses/{cohort_slug}/projects/by-slug/{project}/"
+
+
+def _load_json_items(path: Path) -> list[dict[str, Any]]:
+    raw = path.read_text(encoding="utf-8").strip()
+    if not raw:
+        raise click.ClickException(f"{path} is empty.")
+    if raw.startswith("["):
+        parsed = json.loads(raw)
+        if not isinstance(parsed, list) or not all(isinstance(x, dict) for x in parsed):
+            raise click.ClickException(f"{path}: expected a JSON array of objects.")
+        return parsed
+    if raw.startswith("{") and "\n" not in raw:
+        parsed_obj = json.loads(raw)
+        if not isinstance(parsed_obj, dict):
+            raise click.ClickException(f"{path}: expected a JSON object.")
+        return [parsed_obj]
+    # Try whole-file JSON object first, else JSONL.
+    try:
+        parsed_doc = json.loads(raw)
+    except ValueError:
+        items: list[dict[str, Any]] = []
+        for number, line in enumerate(raw.splitlines(), start=1):
+            if not line.strip():
+                continue
+            obj = json.loads(line)
+            if not isinstance(obj, dict):
+                raise click.ClickException(f"{path}:{number}: expected a JSON object.") from None
+            items.append(obj)
+        return items
+    if isinstance(parsed_doc, dict):
+        if isinstance(parsed_doc.get("questions"), list):
+            return list(parsed_doc["questions"])
+        return [parsed_doc]
+    raise click.ClickException(f"{path}: expected JSON object, array, or JSONL.")
+
+
+@courses.command("cohort-create")
+@click.argument("slug")
+@click.option("--title", required=True, help="Cohort title, e.g. 'Data Engineering Zoomcamp 2027'.")
+@click.option("--identifier", default=None, help="Cohort identifier (e.g. 2027).")
+@click.option("--description", default=None, help="Cohort description.")
+@click.option("--start-date", default=None, help="Start date in YYYY-MM-DD format.")
+@click.option("--end-date", default=None, help="End date in YYYY-MM-DD format.")
+@click.option("--github-repo-url", default=None, help="Course GitHub repository URL.")
+@click.option("--registration-url", default=None, help="Registration URL.")
+@click.option("--hashtag", default=None, help="Social media hashtag.")
+@click.option("--min-projects-to-pass", type=int, default=None)
+@click.option("--project-passing-score", type=int, default=None)
+@click.option("--hidden", is_flag=True, help="Create cohort with visible=false.")
+@click.option("--finished", is_flag=True, help="Create cohort with finished=true.")
+def cohort_create_cmd(
+    slug: str,
+    title: str,
+    identifier: str | None,
+    description: str | None,
+    start_date: str | None,
+    end_date: str | None,
+    github_repo_url: str | None,
+    registration_url: str | None,
+    hashtag: str | None,
+    min_projects_to_pass: int | None,
+    project_passing_score: int | None,
+    hidden: bool,
+    finished: bool,
+) -> None:
+    """Create a new course cohort (staff token)."""
+    body: dict[str, Any] = {"slug": slug, "title": title}
+    for key, value in (
+        ("identifier", identifier),
+        ("description", description),
+        ("start_date", start_date),
+        ("end_date", end_date),
+        ("github_repo_url", github_repo_url),
+        ("registration_url", registration_url),
+        ("social_media_hashtag", hashtag),
+        ("min_projects_to_pass", min_projects_to_pass),
+        ("project_passing_score", project_passing_score),
+    ):
+        if value is not None:
+            body[key] = value
+    if hidden:
+        body["visible"] = False
+    if finished:
+        body["finished"] = True
+    emit(get_client().post("/api/courses/", json_body=body), "json")
+
+
+@courses.command("homeworks")
+@click.argument("cohort_slug")
+def homeworks_list_cmd(cohort_slug: str) -> None:
+    """List homeworks for a cohort."""
+    emit(get_client().get(f"/api/courses/{cohort_slug}/homeworks/"), "json")
+
+
+@courses.command("homework-create")
+@click.argument("cohort_slug")
+@click.option("--name", required=True, help="Homework title/name.")
+@click.option(
+    "--due-date",
+    required=True,
+    help="Exact due date/time (ISO-8601, e.g. 2026-12-20T23:59:00Z).",
+)
+@click.option("--slug", default=None, help="Optional homework slug (defaults to slugified name).")
+@click.option("--description", default="", help="Optional Markdown description.")
+@click.option("--instructions-url", default=None, help="Optional instructions URL.")
+@click.option(
+    "--questions-file",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    default=None,
+    help="Optional JSON/JSONL file of questions to create with the homework.",
+)
+def homework_create_cmd(
+    cohort_slug: str,
+    name: str,
+    due_date: str,
+    slug: str | None,
+    description: str,
+    instructions_url: str | None,
+    questions_file: Path | None,
+) -> None:
+    """Create a homework in COHORT_SLUG (staff token)."""
+    body: dict[str, Any] = {"name": name, "due_date": due_date}
+    if slug:
+        body["slug"] = slug
+    if description:
+        body["description"] = description
+    if instructions_url:
+        body["instructions_url"] = instructions_url
+    if questions_file is not None:
+        body["questions"] = _load_json_items(questions_file)
+    emit(get_client().post(f"/api/courses/{cohort_slug}/homeworks/", json_body=body), "json")
+
+
+@courses.command("homework-deadline")
+@click.argument("cohort_slug")
+@click.argument("homework")
+@click.option(
+    "--due-date",
+    default=None,
+    help="Exact due date/time (ISO-8601, e.g. 2026-12-20T23:59:00Z).",
+)
+@click.option(
+    "--state",
+    type=click.Choice(HOMEWORK_STATES),
+    default=None,
+    help="Optional homework state (OP=open, CL=closed, SC=scored).",
+)
+def homework_deadline_cmd(
+    cohort_slug: str, homework: str, due_date: str | None, state: str | None
+) -> None:
+    """Set an exact deadline (and/or state) on any homework, including closed ones.
+
+    HOMEWORK is a homework slug or numeric id.
+    """
+    body: dict[str, Any] = {}
+    if due_date is not None:
+        body["due_date"] = due_date
+    if state is not None:
+        body["state"] = state
+    if not body:
+        raise click.UsageError("Give --due-date and/or --state.")
+    emit(get_client().patch(_homework_path(cohort_slug, homework), json_body=body), "json")
+
+
+@courses.command("projects")
+@click.argument("cohort_slug")
+def projects_list_cmd(cohort_slug: str) -> None:
+    """List projects for a cohort."""
+    emit(get_client().get(f"/api/courses/{cohort_slug}/projects/"), "json")
+
+
+@courses.command("project-create")
+@click.argument("cohort_slug")
+@click.option("--name", required=True, help="Project title/name.")
+@click.option(
+    "--submission-due-date",
+    required=True,
+    help="Exact submission deadline (ISO-8601, e.g. 2026-12-20T23:59:00Z).",
+)
+@click.option(
+    "--peer-review-due-date",
+    required=True,
+    help="Exact peer-review deadline (ISO-8601, e.g. 2026-12-27T23:59:00Z).",
+)
+@click.option("--slug", default=None, help="Optional project slug (defaults to slugified name).")
+@click.option("--description", default="", help="Optional Markdown description.")
+@click.option("--instructions-url", default=None, help="Optional instructions URL.")
+def project_create_cmd(
+    cohort_slug: str,
+    name: str,
+    submission_due_date: str,
+    peer_review_due_date: str,
+    slug: str | None,
+    description: str,
+    instructions_url: str | None,
+) -> None:
+    """Create a project in COHORT_SLUG (staff token)."""
+    body: dict[str, Any] = {
+        "name": name,
+        "submission_due_date": submission_due_date,
+        "peer_review_due_date": peer_review_due_date,
+    }
+    if slug:
+        body["slug"] = slug
+    if description:
+        body["description"] = description
+    if instructions_url:
+        body["instructions_url"] = instructions_url
+    emit(get_client().post(f"/api/courses/{cohort_slug}/projects/", json_body=body), "json")
+
+
+@courses.command("project-deadline")
+@click.argument("cohort_slug")
+@click.argument("project")
+@click.option(
+    "--submission-due-date",
+    default=None,
+    help="Exact submission deadline (ISO-8601).",
+)
+@click.option(
+    "--peer-review-due-date",
+    default=None,
+    help="Exact peer-review deadline (ISO-8601).",
+)
+@click.option(
+    "--state",
+    type=click.Choice(PROJECT_STATES),
+    default=None,
+    help="Optional project state (OP=open, PR=peer review, CO=completed, CL=closed).",
+)
+def project_deadline_cmd(
+    cohort_slug: str,
+    project: str,
+    submission_due_date: str | None,
+    peer_review_due_date: str | None,
+    state: str | None,
+) -> None:
+    """Set exact submission/peer-review deadlines (and/or state) on a project.
+
+    PROJECT is a project slug or numeric id.
+    """
+    body: dict[str, Any] = {}
+    if submission_due_date is not None:
+        body["submission_due_date"] = submission_due_date
+    if peer_review_due_date is not None:
+        body["peer_review_due_date"] = peer_review_due_date
+    if state is not None:
+        body["state"] = state
+    if not body:
+        raise click.UsageError(
+            "Give --submission-due-date, --peer-review-due-date, and/or --state."
+        )
+    emit(get_client().patch(_project_api_path(cohort_slug, project), json_body=body), "json")
+
+
+@courses.group("questions")
+def questions_group() -> None:
+    """List, add, update, or delete homework questions (staff token)."""
+
+
+@questions_group.command("list")
+@click.argument("cohort_slug")
+@click.argument("homework")
+def questions_list_cmd(cohort_slug: str, homework: str) -> None:
+    """List questions for HOMEWORK (slug or numeric id) in COHORT_SLUG."""
+    hw_id = _resolve_homework_id(cohort_slug, homework)
+    emit(get_client().get(f"/api/courses/{cohort_slug}/homeworks/{hw_id}/questions/"), "json")
+
+
+@questions_group.command("add")
+@click.argument("cohort_slug")
+@click.argument("homework")
+@click.option(
+    "--file",
+    "path",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    default=None,
+    help="JSON array, JSON object, or JSONL of question definitions.",
+)
+@click.option("--text", default=None, help="Question prompt text (inline mode).")
+@click.option(
+    "--question-type",
+    type=click.Choice(QUESTION_TYPES),
+    default="FF",
+    show_default=True,
+    help="MC (multiple choice) or FF (free form).",
+)
+@click.option(
+    "--answer-type",
+    type=click.Choice(ANSWER_TYPES),
+    default=None,
+    help="Expected answer type for free-form questions (STR, INT, FLOAT).",
+)
+@click.option(
+    "--option",
+    "options",
+    multiple=True,
+    help="Possible answer choice (repeatable for MC questions).",
+)
+@click.option(
+    "--correct-answer", default="", help="Correct answer value (or 1-based index for MC)."
+)
+@click.option(
+    "--score", type=int, default=1, show_default=True, help="Points for a correct answer."
+)
+def questions_add_cmd(
+    cohort_slug: str,
+    homework: str,
+    path: Path | None,
+    text: str | None,
+    question_type: str,
+    answer_type: str | None,
+    options: tuple[str, ...],
+    correct_answer: str,
+    score: int,
+) -> None:
+    """Add one or more questions to HOMEWORK (slug or numeric id) in COHORT_SLUG."""
+    if path is not None and text is not None:
+        raise click.UsageError("Use either --file or --text, not both.")
+    if path is not None:
+        payload: Any = _load_json_items(path)
+    elif text is not None:
+        item: dict[str, Any] = {
+            "text": text,
+            "question_type": question_type,
+            "correct_answer": correct_answer,
+            "scores_for_correct_answer": score,
+        }
+        if answer_type is not None:
+            item["answer_type"] = answer_type
+        if options:
+            item["possible_answers"] = list(options)
+        payload = item
+    else:
+        raise click.UsageError("Provide --file PATH or --text QUESTION.")
+    hw_id = _resolve_homework_id(cohort_slug, homework)
+    emit(
+        get_client().post(
+            f"/api/courses/{cohort_slug}/homeworks/{hw_id}/questions/",
+            json_body=payload,
+        ),
+        "json",
+    )
+
+
+@questions_group.command("update")
+@click.argument("cohort_slug")
+@click.argument("homework")
+@click.argument("question_id", type=int)
+@click.option("--text", default=None)
+@click.option("--question-type", type=click.Choice(QUESTION_TYPES), default=None)
+@click.option("--answer-type", type=click.Choice(ANSWER_TYPES), default=None)
+@click.option("--option", "options", multiple=True, help="Replace possible answers (repeatable).")
+@click.option("--correct-answer", default=None)
+@click.option("--score", type=int, default=None)
+def questions_update_cmd(
+    cohort_slug: str,
+    homework: str,
+    question_id: int,
+    text: str | None,
+    question_type: str | None,
+    answer_type: str | None,
+    options: tuple[str, ...],
+    correct_answer: str | None,
+    score: int | None,
+) -> None:
+    """Update a question on HOMEWORK (slug or numeric id)."""
+    body: dict[str, Any] = {}
+    for key, value in (
+        ("text", text),
+        ("question_type", question_type),
+        ("answer_type", answer_type),
+        ("correct_answer", correct_answer),
+        ("scores_for_correct_answer", score),
+    ):
+        if value is not None:
+            body[key] = value
+    if options:
+        body["possible_answers"] = list(options)
+    if not body:
+        raise click.UsageError("Name at least one field to update.")
+    hw_id = _resolve_homework_id(cohort_slug, homework)
+    emit(
+        get_client().patch(
+            f"/api/courses/{cohort_slug}/homeworks/{hw_id}/questions/{question_id}/",
+            json_body=body,
+        ),
+        "json",
+    )
+
+
+@questions_group.command("delete")
+@click.argument("cohort_slug")
+@click.argument("homework")
+@click.argument("question_id", type=int)
+def questions_delete_cmd(cohort_slug: str, homework: str, question_id: int) -> None:
+    """Delete a question with no submitted answers from HOMEWORK."""
+    hw_id = _resolve_homework_id(cohort_slug, homework)
+    emit(
+        get_client().delete(
+            f"/api/courses/{cohort_slug}/homeworks/{hw_id}/questions/{question_id}/"
+        ),
+        "json",
+    )
+
+
+@courses.command("waitlist-move")
+@click.argument("campaign_slug")
+@click.option(
+    "--from-cohort",
+    default=None,
+    help="Only move registrations currently assigned to this cohort slug.",
+)
+@click.option(
+    "--email",
+    "emails",
+    multiple=True,
+    help="Only move these email addresses (repeatable).",
+)
+@click.option(
+    "--emails-file",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    default=None,
+    help="Plain-text file of email addresses to move (one per line).",
+)
+@click.option(
+    "--no-rollover",
+    is_flag=True,
+    help="Set rollover=false (notify only, do not auto-enroll on next cohort open).",
+)
+@click.option("--dry-run", is_flag=True, help="Count matching registrations without writing.")
+def waitlist_move_cmd(
+    campaign_slug: str,
+    from_cohort: str | None,
+    emails: tuple[str, ...],
+    emails_file: Path | None,
+    no_rollover: bool,
+    dry_run: bool,
+) -> None:
+    """Move existing registrations on CAMPAIGN_SLUG onto the next cohort's waitlist.
+
+    The campaign must have registration stopped (no active current cohort).
+    """
+    body: dict[str, Any] = {"rollover": not no_rollover, "dry_run": dry_run}
+    if from_cohort:
+        body["from_cohort"] = from_cohort
+    email_list = [e.strip() for e in emails if e.strip()]
+    if emails_file is not None:
+        for line in emails_file.read_text(encoding="utf-8").splitlines():
+            cleaned = line.strip()
+            if cleaned and not cleaned.startswith("#"):
+                email_list.append(cleaned)
+    if email_list:
+        body["emails"] = email_list
+    emit(
+        get_client().post(
+            f"/api/registration-campaigns/{campaign_slug}/registrations/move-to-waitlist/",
+            json_body=body,
+        ),
+        "json",
+    )

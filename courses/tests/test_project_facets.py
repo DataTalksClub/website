@@ -29,6 +29,7 @@ SCOPES = [
     "courses.project_facets.read",
     "courses.project_facets.write",
     "courses.project_facets.import",
+    "courses.project_facets.clear",
     "courses.project_facets.vocabulary",
 ]
 
@@ -352,3 +353,39 @@ class FacetAdminApiTests(TestCase):
         self.assertEqual(after["total"], 0)
         everything = self.client.get(f"{API}/queue", {"pending": "false"}, headers=self.headers)
         self.assertEqual(everything.json()["total"], 1)
+
+    def test_clear_deletes_facets_and_metadata(self) -> None:
+        self._send("put", API, _record())
+        self.assertGreater(ProjectRepoFacet.objects.count(), 0)
+
+        dry = self._send(
+            "post",
+            f"{API}/clear",
+            {"repos": ["learner/gdelt-flow", "nobody/missing"], "dry_run": True},
+        )
+        self.assertEqual(dry.status_code, 200, dry.content)
+        dry_body = dry.json()
+        self.assertEqual(dry_body["cleared"], 1)
+        self.assertEqual(dry_body["not_found"], 1)
+        self.assertGreater(ProjectRepoFacet.objects.count(), 0)
+
+        applied = self._send(
+            "post",
+            f"{API}/clear",
+            {"repos": ["learner/gdelt-flow", "nobody/missing"], "dry_run": False},
+        )
+        self.assertEqual(applied.status_code, 200, applied.content)
+        body = applied.json()
+        self.assertEqual(body["cleared"], 1)
+        self.assertEqual(body["not_found"], 1)
+        self.assertEqual(ProjectRepoFacet.objects.count(), 0)
+
+        row = ProjectRepoEnrichment.objects.get(repo_lower="learner/gdelt-flow")
+        self.assertEqual(row.facets_version, "")
+        self.assertIsNone(row.facets_extracted_at)
+        self.assertEqual(row.facets_evidence_checked, "")
+        self.assertEqual(row.facets_brief_sha256, "")
+
+        replay = self._send("post", f"{API}/clear", {"repos": ["learner/gdelt-flow"]})
+        self.assertEqual(replay.status_code, 200)
+        self.assertEqual(replay.json()["unchanged"], 1)
