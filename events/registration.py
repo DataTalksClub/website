@@ -25,6 +25,8 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
+from events.lifecycle import UPCOMING, status_q
+
 if TYPE_CHECKING:
     from community_base.events.models import EventSeries
 
@@ -253,9 +255,10 @@ def skip_series_session(series: EventSeries, user: Any, public_id: int) -> bool:
     series = EventSeries.objects.select_for_update(of=("self",), no_key=True).get(pk=series.pk)
     if not SeriesRegistration.objects.filter(series=series, user=user).exists():
         return False
+    now = timezone.now()
     event = (
         series.events.select_for_update(of=("self",))
-        .filter(public_id=public_id, start_datetime__gt=timezone.now(), status="upcoming")
+        .filter(status_q(UPCOMING, now), public_id=public_id, start_datetime__gt=now)
         .first()
     )
     if event is None:

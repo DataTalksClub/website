@@ -52,6 +52,7 @@ from event_registrants.registrant_mail import (
 from event_registrants.sender import mail_sender_kwargs
 from event_registrants.signup_events import HANDLER as COHORT_SIGNUP_HANDLER
 from events.cohorts import cohort_link
+from events.lifecycle import UPCOMING, derived_status
 
 SERIES_REGISTERED = "series-registration-confirmed"
 SERIES_SESSION_ADDED = "series-session-added"
@@ -196,12 +197,13 @@ def _member_key(email: str) -> str:
 
 
 def _event_current(event: Event, series_id: int | None) -> bool:
+    now = timezone.now()
     return bool(
         series_id is not None
         and event.event_series_id == series_id
         and event.event_series.is_active
-        and event.is_upcoming
-        and event.start_datetime > timezone.now()
+        and derived_status(event, now) == UPCOMING
+        and event.start_datetime > now
         and event.public_id
     )
 
