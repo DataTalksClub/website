@@ -170,7 +170,10 @@ BUNDLE_BUDGETS: dict[str, tuple[int, int]] = {
     # +1.6 kB minified, +60 B gzipped; course-registration.css -1.7 kB).
     # The sticky footer and the consent-banner room moved into the footer
     # (2026-12-10: nothing below the site footer, ~+220 B minified).
-    "design-system.css": (85_600, 16_180),
+    # Wide tables (.prose-scroll:has(th:nth-child(4))) inside .module-layout
+    # stay within .module-main instead of breaking out across the sticky rail
+    # (2026-12-10: +96 B minified).
+    "design-system.css": (85_700, 16_180),
     # Module homework page and anchored lesson questions (embedded homework).
     "embedded-homework.css": (1820, 640),
     # The downloads catalogue, resource and reply pages' rules, moved out of
@@ -354,3 +357,16 @@ class CssGuardrailTests(SimpleTestCase):
         self.assertEqual(css_audit.colour_literals_in_value("var(--ink) transparent"), [])
         self.assertIsNotNone(css_audit.SHARED_COMPONENT.match(".card"))
         self.assertIsNone(css_audit.SHARED_COMPONENT.match(".home-card"))
+
+    def test_wide_prose_tables_do_not_break_out_inside_module_layout(self) -> None:
+        css = css_audit.stylesheet_text("core/static/core/css/design-system.css")
+        rules = [
+            rule
+            for rule in css_audit.rules(css)
+            if rule.selector == ".module-layout .prose-scroll:has(th:nth-child(4))"
+        ]
+        self.assertEqual(len(rules), 1)
+        decls = dict(css_audit.declarations(rules[0].body))
+        self.assertEqual(decls.get("margin-inline"), "0")
+        self.assertEqual(decls.get("max-width"), "100%")
+        self.assertEqual(decls.get("width"), "auto")

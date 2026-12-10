@@ -6257,12 +6257,21 @@ select.form-control.is-invalid {
    (44rem) without wrapping every cell into a tower, so it breaks out
    to the ordinary content width, centred on the text column, and
    shrinks back to the viewport on small screens (owner feedback
-   2026-11-24).  Narrow tables stay in the column. */
+   2026-11-24).  Narrow tables stay in the column.  Inside a side-by-side
+   rail layout (`.module-layout`), negative inline margins pull the table
+   across the sticky navigation rail on the left, so wide tables stay
+   within `.module-main` and scroll horizontally inside `.prose-scroll`. */
 .prose-scroll:has(th:nth-child(4)) {
   --table-breakout: min(var(--content-width), calc(100vw - 2 * var(--shell-gutter)));
   margin-inline: calc((100% - var(--table-breakout)) / 2);
   max-width: none;
   width: var(--table-breakout);
+}
+
+.module-layout .prose-scroll:has(th:nth-child(4)) {
+  margin-inline: 0;
+  max-width: 100%;
+  width: auto;
 }
 
 .prose-scroll:focus-visible {
