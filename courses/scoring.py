@@ -197,6 +197,7 @@ def score_homework_submissions(
             )
             return (HomeworkScoringStatus.FAIL, error)
 
+        assignment_statistics.serialize_homework_statistics_writes(homework.pk)
         _score_and_persist_homework_submissions(homework_id)
         _mark_homework_scored(homework)
         record_event(

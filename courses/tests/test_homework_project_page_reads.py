@@ -194,7 +194,7 @@ class HomeworkStatsSharedCacheTests(HomeworkDetailViewTestBase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(primary, [])
-        self.assertEqual(_reads_of(_app_queries(captured), "courses_answer"), 1)
+        self.assertEqual(_reads_of(_app_queries(captured), "courses_answer"), 0)
         self.assertEqual(
             response.context["stats"].pk,
             HomeworkStatistics.objects.get(homework=self.homework).pk,

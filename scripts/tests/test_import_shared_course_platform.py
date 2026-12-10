@@ -218,6 +218,7 @@ def _import_family_graph() -> None:
         homework=homework,
         total_submissions=1,
         max_total_score=7,
+        answer_groups={str(provenanced_question.pk): [["4", 1, 1]]},
     )
 
     criteria = site.ReviewCriteria.objects.create(

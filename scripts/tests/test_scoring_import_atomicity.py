@@ -116,6 +116,24 @@ class ScoringImportAtomicityTests(TestCase):
             (answer.question.text, answer.answer_text) for answer in submission.answer_set.all()
         )
 
+    def test_replay_at_the_same_submission_count_drops_the_stats_snapshot(self) -> None:
+        from courses.assignment_statistics import backfill_homework_statistics
+        from courses.models import HomeworkStatistics
+
+        self._write_rows([{"email": HASH_ONE, "question1": 1, "question2": 1, "total_score": 2}])
+        self._import()
+        self.assertEqual(backfill_homework_statistics(), 1)
+        before = HomeworkStatistics.objects.get()
+        self.assertIsNotNone(before.answer_groups)
+
+        self._write_rows([{"email": HASH_ONE, "question1": 0, "question2": 1, "total_score": 1}])
+        self._import()
+        self.assertFalse(HomeworkStatistics.objects.exists())
+        self.assertEqual(backfill_homework_statistics(), 1)
+        after = HomeworkStatistics.objects.get()
+        self.assertEqual(after.total_submissions, before.total_submissions)
+        self.assertNotEqual(after.answer_groups, before.answer_groups)
+
     def test_a_failure_during_answer_insertion_keeps_the_prior_state(self) -> None:
         """Replay with the re-insertion faulted: the populated submission
         keeps its prior answers and score totals -- the delete rolled back."""

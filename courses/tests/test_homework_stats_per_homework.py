@@ -173,7 +173,8 @@ class HomeworkStatsPerHomeworkTests(HomeworkDetailViewTestBase):
         self.assertEqual(free_form.free_form_values[0], ("42", 80))
 
     def test_a_miss_runs_at_most_four_statements_and_loads_no_answer_row(self) -> None:
-        self.client.get(self.stats_url())  # the cohort and homework rows' shared values
+        # A page-cache miss with shared catalogue and site chrome already warm.
+        self.client.get(self.stats_url())
         HOMEWORK_STATS_PAGE_CACHE.bump(self.homework.pk)
         loaded: list[Any] = []
 
@@ -183,18 +184,35 @@ class HomeworkStatsPerHomeworkTests(HomeworkDetailViewTestBase):
         post_init.connect(count, sender=Answer, weak=False)
         self.addCleanup(post_init.disconnect, count, sender=Answer)
         with primary_routing() as primary, CaptureQueriesContext(connection) as captured:
-            # A query string outside the page's grammar: rendered, never a stored hit.
-            response = self.client.get(self.stats_url() + "?miss=1")
+            response = self.client.get(self.stats_url())
 
         self.assertEqual(response.status_code, 200)
+        self.assertNotEqual(response.headers.get("X-Page-Cache"), "HIT")
         queries = _app_queries(captured)
         self.assertLessEqual(len(queries), 4, "\n".join(sql[:160] for sql in queries))
         self.assertEqual(loaded, [])
         self.assertEqual(primary, [])
         answer_reads = [sql for sql in queries if '"courses_answer"' in sql]
-        self.assertEqual(len(answer_reads), 1, answer_reads)
-        self.assertIn("GROUP BY", answer_reads[0])
+        self.assertEqual(answer_reads, [])
         self.assertEqual(response.context["stats"].total_submissions, LEARNERS)
+        self.assertEqual(response.context["question_stats"][0].total, LEARNERS)
+        self.assertEqual(response.context["question_stats"][0].correct, 80)
+
+    def test_worker_backfills_preexisting_summary_and_rescoring_replaces_groups(self) -> None:
+        from courses.assignment_statistics import calculate_homework_statistics
+
+        HomeworkStatistics.objects.filter(homework=self.homework).update(answer_groups=None)
+        self.assertEqual(backfill_homework_statistics(), 1)
+        self.assertEqual(backfill_homework_statistics(), 0)
+        self._store_both()
+        Answer.objects.filter(question=self.question1).update(is_correct=True)
+
+        with self.captureOnCommitCallbacks(execute=True):
+            calculate_homework_statistics(self.homework, force=True)
+
+        response = self.client.get(self.stats_url())
+        self.assertEqual(response.context["question_stats"][0].correct, LEARNERS)
+        self.assertTrue(self._stored(self.other))
 
     def _stored(self, homework: Homework) -> bool:
         return self.client.get(self.stats_url(homework)).headers.get("X-Page-Cache") == "HIT"

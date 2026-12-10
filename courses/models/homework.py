@@ -364,6 +364,8 @@ class HomeworkStatistics(models.Model):
     )
 
     total_submissions = models.IntegerField(default=0)
+    # Null marks a row the worker has yet to aggregate.
+    answer_groups = models.JSONField(null=True, editable=False)
 
     # Fields for questions_score
     min_questions_score = models.IntegerField(null=True, blank=True)

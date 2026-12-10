@@ -2,10 +2,13 @@ import statistics
 from functools import partial
 
 from django.db import transaction
+from django.db.models import F
 
 from core.ttl_cache import invalidate_ttl_caches_for_model
 
+from .homework_question_stats import answer_groups
 from .models.homework import (
+    Homework,
     HomeworkState,
     HomeworkStatistics,
     Submission,
@@ -120,37 +123,30 @@ def _stats_are_stale(stats, submissions):
     return stats.total_submissions != submissions.count()
 
 
+def serialize_homework_statistics_writes(homework_id: int) -> None:
+    """Keep scoring, imports and snapshot calculation in the same write order."""
+    # A same-value update takes a write lock, even before a stats row exists.
+    Homework.objects.filter(pk=homework_id).update(state=F("state"))
+
+
+@transaction.atomic
 def calculate_homework_statistics(homework, force=False):
     if homework.state != HomeworkState.SCORED.value:
-        raise ValueError(
-            f"Cannot calculate statistics for unscored homework {homework}"
-        )
+        raise ValueError(f"Cannot calculate statistics for unscored homework {homework}")
 
-    if not force:
-        # A page view reads the stored row from the standby; only the first
-        # view of a freshly scored homework goes to the primary to create it.
-        stats = HomeworkStatistics.objects.filter(homework=homework).first()
-        submissions = Submission.objects.filter(homework=homework)
-        if stats is not None and not _stats_are_stale(stats, submissions):
-            return stats
-
-    stats, created = HomeworkStatistics.objects.get_or_create(
-        homework=homework
-    )
+    serialize_homework_statistics_writes(homework.pk)
+    stats, created = HomeworkStatistics.objects.get_or_create(homework=homework)
     submissions = Submission.objects.filter(homework=homework)
 
-    if force or created or _stats_are_stale(stats, submissions):
+    if force or created or stats.answer_groups is None or _stats_are_stale(stats, submissions):
         calculated_stats = calculate_raw_homework_statistics(homework)
-        _persist_field_stats(
-            stats, calculated_stats, HOMEWORK_STAT_FIELDS
-        )
+        _persist_field_stats(stats, calculated_stats, HOMEWORK_STAT_FIELDS)
+        stats.answer_groups = answer_groups(homework)
         stats.save()
         # The save replaced the shared stats-page entry at once, but a page
         # view that read the pre-commit rows meanwhile may have stored them
         # again; replace it once more when the rescoring commits.
-        transaction.on_commit(
-            partial(invalidate_ttl_caches_for_model, HomeworkStatistics)
-        )
+        transaction.on_commit(partial(invalidate_ttl_caches_for_model, HomeworkStatistics))
 
     return stats
 
@@ -177,16 +173,15 @@ BACKFILL_LIMIT = 200
 
 
 def homeworks_needing_statistics():
-    """Scored homeworks with no statistics row, or one that miscounts their submissions."""
+    """Scored homeworks with missing aggregates or a stale submission count."""
     from django.db.models import Count, F, Q
-
-    from .models.homework import Homework
 
     return (
         Homework.objects.filter(state=HomeworkState.SCORED.value)
         .annotate(submission_count=Count("submission"))
         .filter(
             Q(statistics__isnull=True)
+            | Q(statistics__answer_groups__isnull=True)
             | ~Q(statistics__total_submissions=F("submission_count"))
         )
         .order_by("pk")

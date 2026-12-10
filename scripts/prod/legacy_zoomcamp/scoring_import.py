@@ -38,6 +38,7 @@ from courses.models import (
     Cohort,
     Homework,
     HomeworkState,
+    HomeworkStatistics,
     Project,
     ProjectState,
     ProjectSubmission,
@@ -45,7 +46,9 @@ from courses.models import (
     QuestionTypes,
     Submission,
 )
+from courses.assignment_statistics import serialize_homework_statistics_writes
 from courses.services.curriculum_import import derived_cohort_description
+from courses.versioned_cache import HOMEWORK_STATS_PAGE_CACHE
 
 from .editions import EditionSource, HomeworkSource, ProjectSource
 from .email_recovery import build_hash_to_email_map
@@ -401,6 +404,7 @@ def _import_homework(
         # historical migration -- so a failed row leaves every earlier row
         # committed and a re-run repairs only what is missing.
         with transaction.atomic():
+            serialize_homework_statistics_writes(homework.pk)
             user, _ = get_or_create_learner(source_key, hash_to_email.get(source_key))
             enrollment, _ = get_or_create_enrollment(user, cohort)
 
@@ -461,7 +465,14 @@ def _import_homework(
                 )
                 for column, (question, points) in questions.items()
             )
+            # A replay can change answers without changing the submission count.
+            # Drop the old snapshot inside the same transaction as the replacement.
+            HomeworkStatistics.objects.filter(
+                homework=homework, answer_groups__isnull=False
+            ).delete()
 
+    # A request during the import may have cached an in-memory preview.
+    HOMEWORK_STATS_PAGE_CACHE.bump_on_write(homework.pk)
     return (
         homework,
         submission_count,
