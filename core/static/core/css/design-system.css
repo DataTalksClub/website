@@ -5952,42 +5952,50 @@ select.form-control.is-invalid {
    longest label the control ever carries ("Try again") plus its offset. */
 .code-block-gutter {
   float: right;
-  height: 2.4rem;
+  height: 1.75rem;
   pointer-events: none;
-  width: 5rem;
+  width: 2rem;
 }
 
-/* At rest this is a fully transparent control sitting a little below the
-   block's top corner, so the sample looks exactly as it does with no
-   JavaScript at all.  `opacity` is the whole mechanism on purpose:
-   `display: none` or `visibility: hidden` would take the button out of the
-   tab order and out of the accessibility tree, which is what makes the
-   common "reveal on hover" pattern unusable from a keyboard.  It stays
-   2rem tall — comfortably past the 24px target-size floor — because being
-   quieter must not mean being harder to hit. */
+/* At rest this is a fully transparent icon control sitting in the block's top
+   corner, so the sample looks exactly as it does with no JavaScript at all.
+   `opacity` is the whole mechanism on purpose: `display: none` or
+   `visibility: hidden` would take the button out of the tab order and out of
+   the accessibility tree, which is what makes the common "reveal on hover"
+   pattern unusable from a keyboard.  It stays 1.75rem (28px) square — past the
+   24px target-size floor — while staying subtle and leaving code lines full
+   width. */
 .code-block-copy {
   align-items: center;
-  background: var(--card);
-  border: var(--border-soft);
+  background: transparent;
+  border: 1px solid transparent;
   border-radius: var(--radius-control);
-  color: var(--ink);
+  color: var(--muted);
   cursor: pointer;
   display: inline-flex;
-  font-family: var(--font-sans);
-  font-size: 0.72rem;
-  font-weight: 700;
+  height: 1.75rem;
   justify-content: center;
-  min-height: 2rem;
-  min-width: 3rem;
+  min-height: 1.75rem;
+  min-width: 1.75rem;
   opacity: 0;
-  padding: var(--space-1) var(--space-2);
+  padding: 0;
   position: absolute;
-  right: 0.6rem;
-  top: 0.9rem;
+  right: 0.5rem;
+  top: 0.5rem;
   transition: background-color 0.15s ease, border-color 0.15s ease,
     color 0.15s ease, opacity 0.15s ease;
-  white-space: nowrap;
+  width: 1.75rem;
   z-index: 1;
+}
+
+.code-block-copy svg {
+  fill: none;
+  height: 0.95rem;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.8;
+  width: 0.95rem;
 }
 
 /* Pointing at the sample, or focusing anything inside the frame, is the
@@ -6016,7 +6024,8 @@ select.form-control.is-invalid {
 @media (hover: none) {
   .code-block-copy {
     opacity: 1;
-    top: 0.6rem;
+    right: 0.45rem;
+    top: 0.45rem;
   }
 
   .code-block-gutter {
@@ -6024,23 +6033,22 @@ select.form-control.is-invalid {
   }
 
   .prose .code-block pre {
-    padding-top: var(--space-7);
+    padding-top: var(--space-6);
   }
 }
 
 .code-block-copy:hover,
 .code-block-copy:focus-visible {
   background: var(--lavender-deep);
-  border-color: var(--indigo);
+  border-color: transparent;
+  color: var(--ink);
 }
 
 .code-block-copy.is-copied {
-  border-color: var(--code-success);
   color: var(--code-success);
 }
 
 .code-block-copy.is-error {
-  border-color: var(--code-error);
   color: var(--code-error);
 }
 

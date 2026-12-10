@@ -8,6 +8,10 @@
     <meta name="description" content="{% if module.summary %}{{ module.summary }}{% else %}Lessons for {{ module.display_title }}, part of the current {{ course_family.title }} curriculum.{% endif %}">
 {% endblock %}
 
+{% block head_extra %}
+    {% include "courses/_module_rail_prepaint.html" %}
+{% endblock %}
+
 {% block page_styles %}
       {% comment %}
         One shared module, laid out the way AI Shipping Labs lays a module

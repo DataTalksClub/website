@@ -30,7 +30,23 @@ always open and its summary is not drawn.
 {% course_rail_outline module as outline %}
 {% rail_homework_and_cohort as rail_target %}
 {% with rail_hw=rail_target.homework rail_co=rail_target.cohort rail_self_paced=rail_target.self_paced %}
-<nav class="module-sidebar module-rail course-rail" aria-labelledby="course-rail-heading" data-testid="course-rail">
+<button
+  class="rail-toggle rail-restore course-rail-toggle interactive-lift"
+  id="module-rail-restore"
+  type="button"
+  aria-controls="module-rail"
+  aria-expanded="false"
+  aria-label="Show course menu"
+  title="Show course menu"
+  data-testid="module-rail-restore"
+>
+  <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+    <rect width="18" height="18" x="3" y="3" rx="2"/>
+    <path d="M9 3v18"/>
+    <path d="m14 9 3 3-3 3"/>
+  </svg>
+</button>
+<nav id="module-rail" class="module-sidebar module-rail course-rail" aria-labelledby="course-rail-heading" data-testid="course-rail">
   <details class="course-rail-fold" open data-course-rail-fold>
     <summary class="course-rail-summary">
       <span class="course-rail-summary-text">
@@ -43,9 +59,27 @@ always open and its summary is not drawn.
     </summary>
     <div class="course-rail-body">
       <div class="course-rail-head">
-        <a class="course-rail-back" href="{% url 'course_family' course_family.slug %}" data-testid="rail-course-link">
-          <span aria-hidden="true">←</span> {{ course_family.title }}
-        </a>
+        <div class="course-rail-top">
+          <a class="course-rail-back" href="{% url 'course_family' course_family.slug %}" data-testid="rail-course-link">
+            <span aria-hidden="true">←</span> {{ course_family.title }}
+          </a>
+          <button
+            class="rail-toggle rail-collapse course-rail-toggle interactive-lift"
+            id="module-rail-collapse"
+            type="button"
+            aria-controls="module-rail"
+            aria-expanded="true"
+            aria-label="Hide course menu"
+            title="Hide course menu"
+            data-testid="module-rail-collapse"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <rect width="18" height="18" x="3" y="3" rx="2"/>
+              <path d="M9 3v18"/>
+              <path d="m16 15-3-3 3-3"/>
+            </svg>
+          </button>
+        </div>
         <div class="course-rail-eyebrow">
           <p class="mono-note">Module {{ outline.current.number|default:module.number }} · {{ lessons|length }} lesson{{ lessons|length|pluralize }}</p>
           {% if outline.previous or outline.next %}
@@ -141,4 +175,5 @@ always open and its summary is not drawn.
     })();
   </script>
 </nav>
+{% include "courses/_module_rail_script.html" %}
 {% endwith %}

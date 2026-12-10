@@ -15,6 +15,10 @@
 
 {% block document_title %}{{ homework.title }} — {{ course.title }} — DataTalks.Club{% endblock %}
 
+{% block head_extra %}
+  {% if shared_homework_module %}{% include "courses/_module_rail_prepaint.html" %}{% endif %}
+{% endblock %}
+
 {% block seo_meta %}
   <meta name="description" content="{{ homework.description|striptags|truncatechars:180 }}">
   <meta property="og:type" content="website">

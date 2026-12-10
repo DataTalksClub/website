@@ -219,12 +219,11 @@ def test_the_revealed_copy_control_covers_no_code(
     padding = frame.locator("pre").evaluate("(node) => getComputedStyle(node).paddingTop")
     assert padding == "16px", padding
 
-    # The same has to hold for the state the control keeps after a press, which
-    # carries the longest label the control ever shows.
+    # The same has to hold for the state the control keeps after a press.
     page.evaluate(
         """() => {
           const button = document.querySelector('.code-block-copy');
-          button.textContent = 'Try again';
+          button.setAttribute('data-copy-state', 'error');
           button.classList.add('is-error');
         }"""
     )

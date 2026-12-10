@@ -223,12 +223,13 @@ def test_a_code_sample_can_be_copied_with_accessible_feedback(
         code = frame.locator("pre code")
         expected = code.text_content() or ""
         button = frame.get_by_role("button", name="Copy code")
-        expect(button).to_have_text("Copy")
+        expect(button.locator("svg")).to_have_count(1)
         button.focus()
         button.press("Enter")
 
         expect(frame.get_by_role("status")).to_have_text("Code copied to clipboard.")
-        expect(button).to_have_text("Copied")
+        expect(button).to_have_attribute("data-copy-state", "copied")
+        expect(button).to_have_attribute("title", "Copied")
         assert page.evaluate("navigator.clipboard.readText()") == expected
     finally:
         context.close()
@@ -264,7 +265,8 @@ def test_a_copy_failure_explains_the_manual_fallback(
         expect(frame.get_by_role("status")).to_have_text(
             "Could not copy code. Select and copy it manually."
         )
-        expect(button).to_have_text("Try again")
+        expect(button).to_have_attribute("data-copy-state", "error")
+        expect(button).to_have_attribute("title", "Could not copy code")
         expect(button).to_have_class(re.compile(r"\bis-error\b"))
     finally:
         context.close()
@@ -397,7 +399,7 @@ def test_the_copy_control_is_invisible_until_hover_or_keyboard_focus(
 
         # The answer to a press stays painted once the pointer and focus leave.
         page.keyboard.press("Enter")
-        expect(button).to_have_text("Copied")
+        expect(button).to_have_attribute("data-copy-state", "copied")
         page.evaluate("() => document.activeElement.blur()")
         page.mouse.move(1, 1)
         expect(button).to_have_css("opacity", "1")

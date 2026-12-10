@@ -432,8 +432,55 @@
     code.setAttribute("data-code-language", language);
   }
 
+  var SVG_NS = "http://www.w3.org/2000/svg";
+
+  function createSvgElement(tag, attrs) {
+    var node = document.createElementNS(SVG_NS, tag);
+    Object.keys(attrs).forEach(function (key) {
+      node.setAttribute(key, attrs[key]);
+    });
+    return node;
+  }
+
+  function createCopyIcon(kind) {
+    var svg = createSvgElement("svg", {
+      viewBox: "0 0 24 24",
+      "aria-hidden": "true",
+      focusable: "false",
+    });
+    if (kind === "copied") {
+      svg.appendChild(createSvgElement("path", { d: "M20 6 9 17l-5-5" }));
+    } else if (kind === "error") {
+      svg.appendChild(createSvgElement("path", { d: "M18 6 6 18" }));
+      svg.appendChild(createSvgElement("path", { d: "m6 6 12 12" }));
+    } else {
+      svg.appendChild(
+        createSvgElement("rect", {
+          width: "14",
+          height: "14",
+          x: "8",
+          y: "8",
+          rx: "2",
+          ry: "2",
+        })
+      );
+      svg.appendChild(
+        createSvgElement("path", {
+          d: "M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2",
+        })
+      );
+    }
+    return svg;
+  }
+
+  function setButtonIcon(button, kind) {
+    button.textContent = "";
+    button.appendChild(createCopyIcon(kind));
+  }
+
   function setButtonReady(button) {
-    button.textContent = "Copy";
+    setButtonIcon(button, "copy");
+    button.setAttribute("title", "Copy code");
     button.disabled = false;
     button.removeAttribute("aria-busy");
     button.removeAttribute("data-copy-state");
@@ -468,7 +515,8 @@
   }
 
   function showFailure(button, status, code) {
-    button.textContent = "Try again";
+    setButtonIcon(button, "error");
+    button.setAttribute("title", "Could not copy code");
     button.setAttribute("data-copy-state", "error");
     button.classList.add("is-error");
     button.disabled = false;
@@ -508,8 +556,9 @@
     var button = document.createElement("button");
     button.className = "code-block-copy";
     button.type = "button";
-    button.textContent = "Copy";
     button.setAttribute("aria-label", "Copy code");
+    button.setAttribute("title", "Copy code");
+    setButtonIcon(button, "copy");
 
     var status = document.createElement("span");
     status.className = "sr-only code-block-copy-status";
@@ -533,7 +582,8 @@
 
       writeToClipboard(code.textContent || "").then(
         function () {
-          button.textContent = "Copied";
+          setButtonIcon(button, "copied");
+          button.setAttribute("title", "Copied");
           button.disabled = false;
           button.removeAttribute("aria-busy");
           button.setAttribute("data-copy-state", "copied");
