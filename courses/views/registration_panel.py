@@ -588,19 +588,11 @@ def handle_registration_post(
                 {"kind": "new_visitor", "data": _form_data_for_session(request)},
             )
             return _redirect(page_path)
-        pending = flow.start_pending_registration(
-            campaign, request.POST.get("email", ""), visitor_form.cleaned_data
+        # The shared onboarding entrance (issue #670): the questionnaire, then
+        # the emailed link, then the registration (``onboarding.handlers.course``).
+        return _begin_onboarding(
+            request, campaign, visitor_form, email=request.POST.get("email", "")
         )
-        registration = pending.registration if pending.completed_at is not None else None
-        if registration is not None:
-            # A confirmed address registers at once (intake 196ce58e); nobody
-            # is signed in.  Only a registration this submit made is shown.
-            if registration.created_at >= pending.created_at:
-                remember_completed(request, campaign, registration)
-                set_flash(request, campaign, FLASH_REGISTERED)
-            return _redirect(page_path)
-        _session_set(request, SESSION_PENDING, campaign, pending.pk)
-        return _redirect(page_path)
 
     if request.user.is_authenticated:
         if flow.existing_registration(campaign, user=request.user) is not None:
@@ -616,6 +608,12 @@ def handle_registration_post(
                 {"kind": "member", "data": _form_data_for_session(request)},
             )
             return _redirect(page_path)
+        from onboarding import entry as onboarding_entry
+
+        if onboarding_entry.needs_questionnaire(request.user):
+            # A member without saved questionnaire answers (or a verified
+            # address) answers it once; one with both registers below.
+            return _begin_onboarding(request, campaign, form, email=request.user.email)
         registration, created = flow.save_member_registration(
             form, request=request, source=cross_sell.peek_link_source(request, campaign)
         )
@@ -648,6 +646,34 @@ def handle_registration_post(
     _session_set(request, SESSION_LEGACY_PENDING, campaign, registration.pk)
     set_flash(request, campaign, FLASH_REGISTERED)
     return _redirect(page_path)
+
+
+def _begin_onboarding(request, campaign, form, *, email: str) -> HttpResponse:
+    """Carry the section's valid answers to the onboarding questionnaire."""
+
+    from courses.services.invite_links import remembered_invite
+    from onboarding import entry as onboarding_entry
+
+    context: dict[str, Any] = {"campaign": campaign.slug}
+    invite = remembered_invite(request, campaign)
+    if invite is not None:
+        context["ref"] = invite
+    source = cross_sell.peek_link_source(request, campaign)
+    if source:
+        context["source"] = source
+    newsletter = (
+        form.cleaned_data.get("accepted_newsletter") is True
+        if "accepted_newsletter" in form.fields
+        else None
+    )
+    return onboarding_entry.begin(
+        request,
+        "course",
+        context=context,
+        answers=flow.answers_payload(form.cleaned_data),
+        email=email,
+        newsletter=newsletter,
+    )
 
 
 def _apply_link_source(request, campaign, registration) -> None:

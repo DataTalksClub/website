@@ -47,6 +47,7 @@ from courses.models import (
 from courses.models.learner_profile import LearnerProfile
 from courses.services.registration_contacts import HANDLER as CONTACTS_HANDLER
 from courses.services.registration_flow import REGISTRATION_CREATED_HANDLER
+from onboarding.tests.helpers import answered_member
 
 
 def _fake_mx(host="mx.example.net.", preference=10):
@@ -168,7 +169,7 @@ class RegistrationPostBudgetTests(_RegistrationPostCase):
         """A first POST fills the shared campaign cache; its row is removed."""
 
         other = Client()
-        other.force_login(account)
+        other.force_login(answered_member(account))
         with (
             override_settings(COMMUNITY_BASE=self._relay()),
             patch("community_base.jobs.backends.relay.submit_async", return_value=True),
@@ -183,7 +184,7 @@ class RegistrationPostBudgetTests(_RegistrationPostCase):
     def test_warm_member_post_stays_within_budget_and_sends_confirmation(self):
         account = self._member()
         client = Client()
-        client.force_login(account)
+        client.force_login(answered_member(account))
         # Mail context, delivery row and the contacts intent left the request
         # (intake 488a5ac3): it writes one durable intent with the row.
         # The token rides in the INSERT and the profile read by the form is
@@ -279,19 +280,13 @@ class RegistrationPostBudgetTests(_RegistrationPostCase):
                         "accepted_newsletter": "on",
                     },
                 )
+        # The visitor's answers go to the onboarding questionnaire (issue
+        # #670): nothing is stored or mailed for the course before its link.
         self.assertEqual(response.status_code, 302)
+        self.assertEqual(response["Location"], "/onboarding/course/")
         self.assertLessEqual(len(ctx), 35, msg=f"Expected <= 35 queries, got {len(ctx)}")
-        self.assertTrue(
-            PendingCourseRegistration.objects.filter(
-                email_normalized="latfix-new@example.com"
-            ).exists()
-        )
-        self.assertTrue(
-            EmailDelivery.objects.filter(
-                template_key="course-registration-pending",
-                recipient_email="latfix-new@example.com",
-            ).exists()
-        )
+        self.assertFalse(PendingCourseRegistration.objects.exists())
+        self.assertFalse(EmailDelivery.objects.exists())
 
     def test_application_campaign_still_waits_for_approval(self):
         self.campaign.requires_approval = True
@@ -302,7 +297,7 @@ class RegistrationPostBudgetTests(_RegistrationPostCase):
             patch("community_base.jobs.backends.relay.submit_async", return_value=True),
         ):
             client = Client()
-            client.force_login(account)
+            client.force_login(answered_member(account))
             with self.captureOnCommitCallbacks(execute=True):
                 response = client.post(
                     self.action,
@@ -333,7 +328,7 @@ class RegistrationPostBudgetTests(_RegistrationPostCase):
             ),
         ):
             client = Client()
-            client.force_login(account)
+            client.force_login(answered_member(account))
             with (
                 self.assertLogs("courses.services.registration_flow", level="ERROR"),
                 self.captureOnCommitCallbacks(execute=True),
@@ -397,7 +392,7 @@ class RegistrationPostBudgetTests(_RegistrationPostCase):
             patch("courses.views.registration.replica_reads", spy),
         ):
             client = Client()
-            client.force_login(account)
+            client.force_login(answered_member(account))
             with self.captureOnCommitCallbacks(execute=True):
                 response = client.post(self.action, {"page": self.page})
         self.assertEqual(response.status_code, 302)
@@ -427,7 +422,7 @@ class RegistrationPostBudgetTests(_RegistrationPostCase):
             patch("community_base.jobs.backends.relay.submit_async", return_value=True),
         ):
             client = Client()
-            client.force_login(account)
+            client.force_login(answered_member(account))
             with (
                 self.assertLogs("accounts.signin_phases", level="INFO") as logs,
                 self.captureOnCommitCallbacks(execute=True),
@@ -458,7 +453,7 @@ class RegistrationPostSharedConfigTests(_RegistrationPostCase):
 
     def _post(self, account, data=None):
         client = Client()
-        client.force_login(account)
+        client.force_login(answered_member(account))
         with (
             override_settings(COMMUNITY_BASE=self._relay()),
             patch("community_base.jobs.backends.relay.submit_async", return_value=True),
@@ -541,7 +536,7 @@ class RegistrationPostSharedConfigTests(_RegistrationPostCase):
 
         account = self._member(email="latfix-src@example.com")
         client = Client()
-        client.force_login(account)
+        client.force_login(answered_member(account))
         session = client.session
         source = next(iter(cross_sell.LINK_SOURCES.values()))
         session[cross_sell.SESSION_SOURCE_KEY] = {str(self.campaign.pk): source}

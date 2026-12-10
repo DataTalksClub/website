@@ -67,9 +67,20 @@ mail/jobs may receive identifiers from domains, but domains do not import worker
   action answers, explicit newsletter consent, token digest, expiry,
   completion), the verification and follow-up mail, and the action-handler
   registry (`onboarding.registry`: `validate(context)` and
-  `complete(user, intent) -> CompletionResult(url, message)`). Handlers adapt
-  the owning domain's services (the Slack handler calls
-  `slack_access.services.apply`); domains never import onboarding views.
+  `complete(user, intent) -> CompletionResult(url, message, followup)`).
+  Handlers adapt the owning domain's services: Slack calls
+  `slack_access.services.apply`, the event seat
+  `events.registration.register_seat`, the course registration
+  `courses.services.registration_flow.register_confirmed_address`, the
+  worksheet `accounts.services.downloads_catalog` (its signed file link), and
+  the newsletter the form's one queued Relay signup
+  (`core.newsletter.queue_newsletter_subscription`). A domain form hands a
+  visitor (or a member without saved answers) to the questionnaire through
+  `onboarding.entry`; domains never import onboarding views. The engine's
+  confirm click confirms the address in `courses.services.email_verification`
+  before the handler runs, so the domain registers a proven address at once
+  and sends its own confirmation, which carries the Slack button
+  (`followup=False`: one email per signup).
   Accounts are resolved through `accounts.services.confirmed_accounts`, and
   a ticked newsletter box becomes confirmed consent through
   `accounts.services.newsletter_consent`.

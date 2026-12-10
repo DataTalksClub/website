@@ -28,6 +28,7 @@ from event_registrants.models import EventOperatorConfig, RegistrationRule
 from event_registrants.signup_events import event_accepts_signup_seat
 from events.admin_services import EventAdminError, create_speaker, update_event
 from events.registration_rules import may_register, referral_rule
+from onboarding.tests.helpers import answered_member
 
 Status = CourseRegistration.Status
 
@@ -98,7 +99,7 @@ class ReferralGateBase(TestCase):
 
     def signed_in(self, user=None) -> Client:
         client = Client()
-        client.force_login(user or self.learner)
+        client.force_login(answered_member(user or self.learner))
         return client
 
     def seat(self, email="learner@example.com") -> Seat | None:
@@ -337,10 +338,10 @@ class GatedDetailPageTests(ReferralGateBase):
         response = Client().post(
             self.register_url, {"email": "friend@example.com", "newsletter_consent": "on"}
         )
-        self.assertEqual(response["Location"], self.page)
-        seat = self.seat("friend@example.com")
-        assert seat is not None
-        self.assertEqual(seat.status, Seat.Status.PENDING_VERIFICATION)
+        # An open event's email form goes on to the onboarding questionnaire
+        # (issue #670); the seat waits for that link.
+        self.assertEqual(response["Location"], "/onboarding/event/")
+        self.assertIsNone(self.seat("friend@example.com"))
 
 
 class OtherEntryPointTests(ReferralGateBase):

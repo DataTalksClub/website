@@ -1,14 +1,15 @@
 ---
 name: Your signup is complete
 subject: "Your DataTalks.Club signup is confirmed"
+optional_context: [result_url, result_label]
 ---
 
 Hi{% if user_name %} {{ user_name }}{% endif %},
 
 Thanks for confirming your email. {{ result_message }}
-
-[See it on DataTalks.Club]({{ result_url }})
-
+{% if result_url %}
+[{{ result_label }}]({{ result_url }})
+{% endif %}
 {% if slack_request %}**Your Slack request.** The button below opens your request page on our
 website. There you can see its status and ask a member who knows you to
 vouch for you. You get the invitation by email once our team approves it.

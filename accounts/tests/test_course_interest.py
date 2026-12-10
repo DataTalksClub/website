@@ -188,32 +188,22 @@ class AssociationTests(CourseInterestBase):
 @override_settings(DOWNLOADS_CATALOG_ENABLED=False, DOWNLOADS_GATE_LEGACY_PDF=False)
 @patch(SEND)
 class SubmitTests(CourseInterestBase):
-    def test_a_valid_request_stores_one_row_and_sends_one_confirmation(self, send):
+    def test_a_valid_request_continues_to_the_onboarding_questionnaire(self, send):
+        # Issue #670: the course page's signup is the onboarding ``download``
+        # action; its one emailed link records the row (with the interest tag),
+        # so the form itself stores nothing and sends nothing.
         with self.captureOnCommitCallbacks(execute=True):
             response = self.post()
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Check your inbox")
-        self.assertNotContains(response, READER, status_code=200)
-        self.assertNotContains(response, READER.lower(), status_code=200)
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response["Location"], "/onboarding/download/")
         self.assertIn("no-store", response["Cache-Control"])
-        row = CourseInterestSignup.objects.get()
-        self.assertEqual(
-            (row.normalized_email, row.course_slug, row.download_slug, row.confirmed_at),
-            (READER.lower(), "ml-zoomcamp", "ml-zoomcamp-roadmap-tracker", None),
-        )
-        self.assertEqual(row.consent_version, course_interest.CONSENT_VERSION)
-        send.assert_called_once()
-        token = send.call_args.args[2]
-        self.assertEqual(row.confirmation_token_digest, course_interest.digest(token))
-        self.assertNotIn(token, row.confirmation_token_digest)
-
-    def test_a_repeat_inside_the_cooldown_sends_nothing_more(self, send):
-        with self.captureOnCommitCallbacks(execute=True):
-            self.post()
-        with self.captureOnCommitCallbacks(execute=True):
-            self.assertContains(self.post(), "Check your inbox")
-        self.assertEqual(send.call_count, 1)
-        self.assertEqual(CourseInterestSignup.objects.get().submissions, 2)
+        self.assertNotIn(READER.lower(), response["Location"])
+        carried = self.client.session["onboarding_carry"]["download"]
+        self.assertEqual(carried["context"], {"download": "ml-zoomcamp-roadmap-tracker"})
+        self.assertEqual(carried["email"], READER.lower())
+        self.assertIs(carried["newsletter"], True)
+        self.assertFalse(CourseInterestSignup.objects.exists())
+        send.assert_not_called()
 
     def test_bad_input_is_refused_without_a_row(self, send):
         cases = {
@@ -255,7 +245,7 @@ class SubmitTests(CourseInterestBase):
 
     def test_an_address_is_rate_limited(self, send):
         statuses = [self.post().status_code for _ in range(3)]
-        self.assertEqual(statuses, [200, 200, 429])
+        self.assertEqual(statuses, [302, 302, 429])
 
     def test_a_reserved_test_address_gets_no_mail(self, send):
         download = resolved()

@@ -20,6 +20,7 @@ from accounts.tests.relay_fixtures import NEWSLETTER_KEY
 from courses.models import CourseRegistration
 from courses.services.registration_contacts import HANDLER, queue_registration_contacts
 from courses.tests.registration_campaign_base import RegistrationCampaignBase
+from onboarding.tests.helpers import answered_member
 
 CONTACT = {
     "contact_id": 19,
@@ -82,7 +83,7 @@ class RegistrationContactsTests(RegistrationCampaignBase):
 
     def submit(self, **changes):
         user = self.member()
-        self.client.force_login(user)
+        self.client.force_login(answered_member(user))
         payload = self.registration_payload(email="Contact@Example.invalid")
         payload.update(changes)
         with self.captureOnCommitCallbacks(execute=True):
@@ -117,11 +118,14 @@ class RegistrationContactsTests(RegistrationCampaignBase):
         self.assertEqual(intent.payload, {"registration_id": registration.pk})
         self.assertEqual(intent.status, JobIntent.Status.SUCCEEDED)
         self.assertEqual(intent.max_attempts, MAX_ATTEMPTS)
-        self.assertEqual(request.call_count, 3)
+        # Plus the account consent's opt-out read: a form's box never
+        # overrides an opt-out Relay holds (#670).
+        self.assertEqual(request.call_count, 4)
         preferences_reads = [
             call for call in request.call_args_list if call.args == ("GET", PREFERENCES_URL)
         ]
-        self.assertEqual(len(preferences_reads), 1)
+        # The registration's and the account consent's opt-out reads.
+        self.assertEqual(len(preferences_reads), 2)
         self.assertEqual(preferences_reads[0].args, ("GET", PREFERENCES_URL))
         args, kwargs = request.call_args
         self.assertEqual(args, ("POST", "https://relay.example.invalid/api/contacts"))
@@ -141,7 +145,7 @@ class RegistrationContactsTests(RegistrationCampaignBase):
         self.assertTrue(registration.accepted_newsletter)
         self.assertFalse(registration.accepted_nebius_sharing)
         self.assertEqual(run_intent(intent.pk), "not_claimed")
-        self.assertEqual(request.call_count, 3)
+        self.assertEqual(request.call_count, 4)
 
     @patch("courses.services.registration_contacts.notify_operator_alert")
     @patch("community_base.mail.relay.RequestsTransport.request")

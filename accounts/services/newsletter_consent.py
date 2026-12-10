@@ -156,11 +156,62 @@ def record_confirmed_consent(user, *, source: str, now=None) -> None:
     _push_if_active(user)
 
 
-def _push_if_active(user) -> None:
-    from accounts.services.newsletter_relay import queue_account_consent
+def activate_signup_consent(user, *, source: str, now=None) -> bool:
+    """Activate a signup form's explicit newsletter box; push it unless Relay opted out.
 
-    if newsletter_state(user) == STATE_ACTIVE:
+    The onboarding engine's consent (issue #670): the account records the
+    decision now, and the push after commit first checks Relay for an
+    unsubscribe, bounce or complaint, which always wins over a form's box
+    (``newsletter_relay.queue_account_consent_checked``).  An already-active
+    subscription is left as it is.  Returns whether anything changed.
+    """
+
+    if user.newsletter_subscribed:
+        return False
+    _activate(user, now or timezone.now(), source)
+    user.save(update_fields=list(_FIELDS))
+    _push_if_active(user)
+    return True
+
+
+def record_list_signup(user, *, source: str, now=None) -> bool:
+    """Record a confirmed signup that the newsletter's own Relay pipeline delivers.
+
+    The newsletter form's signup goes to Relay through its one queued list
+    call (``core.newsletter.queue_newsletter_subscription``); the account only
+    remembers the decision so later forms do not ask again.  Nothing is
+    pushed from here: a second push would be a second pipeline.  An
+    already-active subscription is left as it is.  Returns whether anything
+    changed.
+    """
+
+    if user.newsletter_subscribed:
+        return False
+    _activate(user, now or timezone.now(), source)
+    user.save(update_fields=list(_FIELDS))
+    return True
+
+
+def _push_if_active(user) -> None:
+    """Push an active consent after commit.
+
+    A box ticked on a signup or registration form never overrides an
+    unsubscribe, bounce or complaint Relay already holds (#670): its push
+    checks first.  Only the member's own choice on the account page pushes
+    directly, so turning the newsletter back on there still works.
+    """
+
+    from accounts.services.newsletter_relay import (
+        queue_account_consent,
+        queue_account_consent_checked,
+    )
+
+    if newsletter_state(user) != STATE_ACTIVE:
+        return
+    if user.newsletter_consent_source == ACCOUNT_SETTINGS_SOURCE:
         queue_account_consent(user)
+    else:
+        queue_account_consent_checked(user)
 
 
 class NewsletterConfirmError(ValueError):

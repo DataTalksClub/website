@@ -27,6 +27,7 @@ from courses.services.invite_links import (
     invite_link_for_family,
 )
 from courses.tests.registration_campaign_base import RegistrationCampaignBase
+from onboarding.tests.helpers import answered_member
 
 
 def _link(user, family) -> InviteLink:
@@ -73,7 +74,7 @@ class InviteLinkTestBase(RegistrationCampaignBase):
 
     def register_signed_user(self):
         user = self.create_signed_user()
-        self.client.force_login(user)
+        self.client.force_login(answered_member(user))
         response = self.client.post(self.campaign_url(), self.blank_optional_logged_in_payload())
         # The registration form posts and redirects back to the #register section.
         self.assertEqual(response.status_code, 302)
@@ -145,7 +146,7 @@ class WhoHasALinkTests(InviteLinkTestBase):
         self.assertIsNone(invite_link_for_family(self.inviter, self.family))
 
     def test_the_cohort_page_exposes_the_link_to_its_registrant_only(self):
-        self.client.force_login(self.inviter)
+        self.client.force_login(answered_member(self.inviter))
         response = self.client.get(self.course_url())
         self.assertEqual(response.context["invite_link"].url.split("?ref=")[1], self.code)
 
@@ -207,13 +208,13 @@ class AttributionTests(InviteLinkTestBase):
         self.assertNotContains(response, "invited by", status_code=200)
 
     def test_self_referral_is_ignored(self):
-        self.client.force_login(self.inviter)
+        self.client.force_login(answered_member(self.inviter))
         self.client.get(self.invite_url())
         self.assertNotIn(SESSION_KEY, self.client.session)
 
     def test_opening_your_own_link_signed_out_and_registering_again_attributes_nothing(self):
         self.client.get(self.invite_url())  # anonymous: the code is not known to be theirs
-        self.client.force_login(self.inviter)
+        self.client.force_login(answered_member(self.inviter))
         self.client.post(self.campaign_url(), self.blank_optional_logged_in_payload())
         self.inviter_registration.refresh_from_db()
         self.assertIsNone(self.inviter_registration.referred_by_id)
@@ -329,7 +330,7 @@ class InviteSurfaceTests(InviteLinkTestBase):
     def test_the_member_home_course_rows_carry_no_invite(self):
         """Owner 2026-12-09: "let's not make invite intrusive"; it lives on the cohort page."""
 
-        self.client.force_login(self.inviter)
+        self.client.force_login(answered_member(self.inviter))
         response = self.client.get(reverse("home"))
         self.assertContains(response, "Your courses")
         self.assertNotContains(response, "data-invite-copy")
@@ -339,7 +340,7 @@ class InviteSurfaceTests(InviteLinkTestBase):
     def test_the_registration_done_state_offers_no_invite(self):
         self.client.get(self.invite_url())
         user = self.create_signed_user()
-        self.client.force_login(user)
+        self.client.force_login(answered_member(user))
         # The done state is the course page's #register section the POST returns to.
         response = self.client.post(
             self.campaign_url(), self.blank_optional_logged_in_payload(), follow=True

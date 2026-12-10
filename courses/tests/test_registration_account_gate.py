@@ -18,6 +18,7 @@ from accounts.models import User
 from courses.models import CourseRegistration
 from courses.models.pending_registration import PendingCourseRegistration
 from courses.tests.registration_campaign_base import RegistrationCampaignBase
+from onboarding.tests.helpers import answered_member
 
 
 @override_settings(REGISTRATION_REQUIRES_ACCOUNT=True)
@@ -49,9 +50,12 @@ class RegistrationAccountGateTests(RegistrationCampaignBase):
     def test_an_anonymous_post_registers_nobody_until_the_link_is_confirmed(self):
         response = self.client.post(self.campaign_url(), self.registration_payload())
 
+        # The onboarding questionnaire comes next (issue #670); nothing is
+        # stored for the course before its emailed link is confirmed.
         self.assertEqual(response.status_code, 302)
+        self.assertEqual(response["Location"], "/onboarding/course/")
         self.assertEqual(CourseRegistration.objects.count(), 0)
-        self.assertEqual(PendingCourseRegistration.objects.count(), 1)
+        self.assertEqual(PendingCourseRegistration.objects.count(), 0)
 
     @override_settings(REGISTRATION_REQUIRES_ACCOUNT=False)
     def test_turning_the_gate_off_restores_the_anonymous_form(self):
@@ -72,7 +76,7 @@ class RegistrationFinalStepTests(RegistrationCampaignBase):
 
     def test_a_known_profile_is_not_asked_for_again(self):
         user = self.create_signed_user()
-        self.client.force_login(user)
+        self.client.force_login(answered_member(user))
 
         response = self.client.get(self.campaign_url())
 
@@ -84,7 +88,7 @@ class RegistrationFinalStepTests(RegistrationCampaignBase):
 
     def test_the_email_is_never_editable_and_the_escape_hatch_stays(self):
         user = self.create_signed_user()
-        self.client.force_login(user)
+        self.client.force_login(answered_member(user))
 
         response = self.client.get(self.campaign_url())
 
@@ -94,7 +98,7 @@ class RegistrationFinalStepTests(RegistrationCampaignBase):
 
     def test_missing_details_are_asked_inline(self):
         user = self.blank_profile_user()
-        self.client.force_login(user)
+        self.client.force_login(answered_member(user))
 
         response = self.client.get(self.campaign_url())
 
@@ -103,7 +107,7 @@ class RegistrationFinalStepTests(RegistrationCampaignBase):
 
     def test_registering_copies_the_profile_onto_the_registration(self):
         user = self.create_signed_user()
-        self.client.force_login(user)
+        self.client.force_login(answered_member(user))
 
         response = self.client.post(
             self.campaign_url(),
@@ -120,7 +124,7 @@ class RegistrationFinalStepTests(RegistrationCampaignBase):
 
     def test_an_unverified_member_is_asked_to_check_the_inbox(self):
         user = self.create_signed_user()
-        self.client.force_login(user)
+        self.client.force_login(answered_member(user))
 
         response = self.client.post(
             self.campaign_url(),
@@ -133,7 +137,7 @@ class RegistrationFinalStepTests(RegistrationCampaignBase):
 
     def test_an_already_registered_member_sees_the_registered_state(self):
         user = self.create_registered_course_user()
-        self.client.force_login(user)
+        self.client.force_login(answered_member(user))
 
         response = self.client.get(self.campaign_url())
 
@@ -142,7 +146,7 @@ class RegistrationFinalStepTests(RegistrationCampaignBase):
 
     def test_consent_is_still_required_and_still_arrives_unticked(self):
         user = self.create_signed_user()
-        self.client.force_login(user)
+        self.client.force_login(answered_member(user))
 
         rendered = self.client.get(self.campaign_url())
 

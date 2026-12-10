@@ -367,6 +367,7 @@ def send_self_paced_welcome(registration: CourseRegistration, generation: str = 
 
     from course_management.mail_payloads import registration_email
     from course_management.package_mail import mail_idempotency_key, send_package_mail
+    from course_management.public_urls import slack_request_url
 
     email = registration_email(registration)
     if not email:
@@ -385,6 +386,7 @@ def send_self_paced_welcome(registration: CourseRegistration, generation: str = 
             "start_url": _site_url(first_module_url(family, cohort)),
             "rollover": bool(registration.rollover),
             "self_paced_only": family_is_self_paced_only(family),
+            "slack_url": slack_request_url(),
         },
         idempotency_key=mail_idempotency_key(WELCOME_PURPOSE, *key_parts),
         category="email_course_updates",

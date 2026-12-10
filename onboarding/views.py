@@ -23,16 +23,14 @@ from django.views.decorators.http import require_http_methods
 
 from accounts.services import newsletter_consent
 
-from . import services
+from . import entry, services
 from .forms import EntranceForm
 from .models import PendingIntent
 from .partner_codes import remembered_code_value, usable_code
 from .partners import PARTNER_CODE_KEY, clean_partner_code
-from .registry import ActionHandler, get_handler
+from .registry import ActionHandler, PageCopy, get_handler
 
 SESSION_INTENTS = "onboarding_intents"
-#: An address typed into the newsletter form, carried to the questionnaire.
-SESSION_EMAIL = "onboarding_email"
 MAX_REMEMBERED = 10
 LOGIN_BACKEND = "accounts.backends.DurableAccountBackend"
 
@@ -85,6 +83,8 @@ def _finish(request: HttpRequest, intent: PendingIntent) -> HttpResponse:
 
     user = _signed_in(request)
     handler = get_handler(intent.action)
+    if handler is not None:
+        handler.on_finish(request, intent)
     if (
         user is not None
         and user.pk == intent.user_id
@@ -117,6 +117,13 @@ def _start_context(request: HttpRequest, source: Any) -> dict[str, str]:
 def start(request: HttpRequest, action: str) -> HttpResponse:
     handler = _handler_or_404(action)
     user = _signed_in(request)
+    carry = entry.carried(request, handler.kind)
+    if handler.requires_context and carry is None:
+        # An event, course or worksheet signup starts on its own page, whose
+        # form supplies what it is for.
+        raise Http404("Start from the page you want to sign up on.")
+    carried_context = dict((carry or {}).get("context") or {})
+    carried_newsletter = (carry or {}).get("newsletter")
     editing = request.method != "POST" and request.GET.get("edit") == "1"
     editing = editing or request.POST.get("edit") == "1"
     reuse = user is not None and not editing and services.member_can_reuse(user)
@@ -126,12 +133,13 @@ def start(request: HttpRequest, action: str) -> HttpResponse:
         and user is not None
         and newsletter_consent.newsletter_state(user) == newsletter_consent.STATE_ACTIVE
     )
-    ask_newsletter = handler.newsletter_is_action or (
-        user is None or newsletter_consent.registration_asks_newsletter(user)
+    ask_newsletter = carried_newsletter is None and (
+        handler.newsletter_is_action
+        or (user is None or newsletter_consent.registration_asks_newsletter(user))
     )
     initial: dict[str, Any] = {}
     if user is None:
-        initial["email"] = request.session.get(SESSION_EMAIL, "")
+        initial["email"] = str((carry or {}).get("email") or "")
     elif answers is not None:
         initial.update(
             who=answers.who, what=answers.what, work=answers.work, not_working=answers.not_working
@@ -149,21 +157,27 @@ def start(request: HttpRequest, action: str) -> HttpResponse:
     )
     if request.method == "POST" and not already_subscribed and form.is_valid():
         cleaned = form.cleaned_data
+        newsletter = (
+            carried_newsletter is True
+            if carried_newsletter is not None
+            else cleaned.get("newsletter") is True
+        )
         try:
             intent = services.start_intent(
                 action=handler.kind,
                 email=cleaned.get("email", ""),
                 user=user,
                 entrance=None if reuse else services.entrance_payload(cleaned),
-                context=start_context,
-                newsletter=cleaned.get("newsletter") is True,
+                answers=dict((carry or {}).get("answers") or {}),
+                context={**carried_context, **start_context},
+                newsletter=newsletter,
             )
         except services.IntentError as error:
             form.add_error(None, _INTENT_ERRORS.get(error.code, _INTENT_ERRORS["ambiguous"]))
         except ValidationError as error:
             form.add_error(None, error)
         else:
-            request.session.pop(SESSION_EMAIL, None)
+            entry.forget(request, handler.kind)
             _remember(request, intent)
             if intent.completed_at is not None:
                 return _finish(request, intent)
@@ -173,6 +187,7 @@ def start(request: HttpRequest, action: str) -> HttpResponse:
         "onboarding/start.html",
         {
             "handler": handler,
+            "copy": _page_copy(handler, carried_context),
             "form": form,
             "reuse": reuse,
             "answers": answers if reuse else None,
@@ -183,6 +198,17 @@ def start(request: HttpRequest, action: str) -> HttpResponse:
             "needs_verification": user is not None and not services.member_email_verified(user),
         },
     )
+
+
+def _page_copy(handler: ActionHandler, context: dict[str, Any]) -> PageCopy:
+    """The handler's heading for this context; an unusable context reads generically."""
+
+    try:
+        return handler.page_copy(context)
+    except (LookupError, ValueError, TypeError, ValidationError):
+        return PageCopy(
+            title="Sign up", lede="Tell us a little about yourself first.", submit="Continue"
+        )
 
 
 _INTENT_ERRORS = {
@@ -214,6 +240,7 @@ def sent(request: HttpRequest, public_id: Any) -> HttpResponse:
         {
             "intent": intent,
             "handler": _handler_or_404(intent.action),
+            "action_title": services.action_title(intent),
             "resend_status": status,
         },
     )
@@ -264,6 +291,13 @@ def _confirm_page(
         {
             "intent": intent,
             "handler": handler,
+            "action_title": services.action_title(intent) if intent is not None else "",
+            # The "we keep your saved answers" line only means something when
+            # the address already has an account (this page is reachable only
+            # through the emailed link, so it reveals nothing to a stranger).
+            "existing_account": outcome == "ready"
+            and intent is not None
+            and services.address_has_account(intent),
             "outcome": outcome,
             "resend_status": resend_status,
             "error_message": _INTENT_ERRORS.get(outcome, ""),

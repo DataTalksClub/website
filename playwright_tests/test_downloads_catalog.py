@@ -14,13 +14,14 @@ from pathlib import Path
 
 import pytest
 import yaml
+from community_base.mail.models import EmailDelivery
 from django.utils import timezone
 from playwright.sync_api import Page, expect
 
 from accounts.models import CourseInterestSignup
 from accounts.tests.test_course_interest import publish
 from content.tests.test_download_worksheets import _worksheet
-from courses.models import Cohort, Course, RegistrationCampaign
+from courses.models import Cohort, Course, CourseRegistration, RegistrationCampaign
 from courses.models.pending_registration import PendingCourseRegistration
 
 pytestmark = [pytest.mark.full, pytest.mark.django_db(transaction=True)]
@@ -179,34 +180,33 @@ def test_catalogue_detail_and_download(
     assert not PendingCourseRegistration.objects.exists()
     _check(page, f"detail-error-{label}-{theme}.png")
 
-    sent: list[str] = []
-    monkeypatch.setattr(
-        "courses.services.registration_flow._send_pending_mail",
-        lambda pending, token: sent.append(token),
-    )
     page.get_by_label("Subscribe to the newsletter").check()
     page.get_by_role("button", name="Send confirmation email").click()
-    # First touch (intake 223bd9d8): the reply never carries the file; the
-    # one email's link does.
-    expect(page.get_by_role("heading", level=1)).to_have_text("Confirm your email to download")
-    expect(page.locator("body")).not_to_contain_text("reader@example.com")
-    assert page.locator(".cta-primary").count() == 0
+    # The onboarding questionnaire comes next (issue #670); the reply never
+    # carries the file, only the one emailed link's confirmation does.
+    page.wait_for_url("**/onboarding/download/")
     assert page.locator("a[href*='/file?token=']").count() == 0
+    page.get_by_label("Who are you?").fill("A synthetic reader")
+    page.get_by_label("What do you do?").fill("Synthetic reading")
+    page.get_by_label("Where do you work or study?").fill("Synthetic University")
+    page.get_by_role("button", name="Get the worksheet", exact=True).click()
+    expect(page.get_by_role("heading", level=1)).to_have_text("Check your email")
     _check(page, f"ready-{label}-{theme}.png")
-    pending = PendingCourseRegistration.objects.get()
-    assert pending.campaign.slug == "de-zoomcamp"
+    assert not PendingCourseRegistration.objects.exists()
     assert not CourseInterestSignup.objects.exists()
-    [token] = sent
 
-    # The emailed cohort link: confirm, registered, and the file.
-    from django.urls import reverse
-
-    page.goto(f"{live_server.url}{reverse('registration_pending_confirm', args=[token])}")
-    page.get_by_role("button", name="Confirm and register").click()
-    expect(page.get_by_role("heading", level=1)).to_have_text("You're registered")
-    link = page.get_by_role("link", name="Download the PDF")
+    # The emailed onboarding link: confirm, registered for the cohort, the file.
+    delivery = EmailDelivery.objects.filter(
+        purpose="onboarding-verify", recipient_email="reader@example.com"
+    ).latest("pk")
+    confirm_url = delivery.context_data["confirm_url"]
+    page.goto(f"{live_server.url}{confirm_url[confirm_url.index('/onboarding/') :]}")
+    page.get_by_role("button", name="Confirm my email", exact=True).click()
+    expect(page.get_by_role("heading", level=1)).to_have_text("Your email is confirmed")
+    link = page.get_by_role("link", name="Download the worksheet")
     expect(link).to_be_visible()
     assert page.locator(".cta-primary").count() == 1
+    assert CourseRegistration.objects.get().campaign.slug == "de-zoomcamp"
     _check(page, f"confirmed-{label}-{theme}.png")
     fetched = page.request.get(f"{live_server.url}{link.get_attribute('href')}")
     assert fetched.status == 200 and fetched.body().startswith(b"%PDF")

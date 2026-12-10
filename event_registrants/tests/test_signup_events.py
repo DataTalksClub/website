@@ -139,10 +139,9 @@ class ConfirmedSignupTests(SignupEventsBase):
 
     def test_new_visitor_completion_registers_events(self):
         client = Client()
+        path = self.visitor_signup(client)
         with self.captureOnCommitCallbacks(execute=True):
-            client.post(self.action, self.new_visitor_payload())
-        with self.captureOnCommitCallbacks(execute=True):
-            client.post(self.confirm_path("new.person@example.com"))
+            client.post(path)
         account = User.objects.get(email="new.person@example.com")
         self.assertEqual(self.seat_events(account), {self.kickoff.pk, self.session.pk})
         self.assertEqual(self.event_mails("new.person@example.com").count(), 1)
@@ -389,10 +388,9 @@ class ApprovalTests(SignupEventsBase):
         self.make_application()
         client = Client()
         payload = self.new_visitor_payload("applicant@example.com", **self.APPLICATION_ANSWERS)
+        path = self.visitor_signup(client, payload)
         with self.captureOnCommitCallbacks(execute=True):
-            client.post(self.action, payload)
-        with self.captureOnCommitCallbacks(execute=True):
-            client.post(self.confirm_path("applicant@example.com"))
+            client.post(path)
         account = User.objects.get(email="applicant@example.com")
         registration = CourseRegistration.objects.get(user=account)
         self.assertEqual(registration.status, CourseRegistration.Status.PENDING)

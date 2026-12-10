@@ -21,6 +21,7 @@ from django.utils import timezone
 from playwright.sync_api import Page, expect
 
 from events.identity import canonical_detail_path, create_event_identity
+from onboarding.tests.helpers import answered_member
 from playwright_tests.accessibility_support import assert_accessible_page
 from test_support.event_pictures import TEST_EVENT_DESCRIPTION, TEST_EVENT_PICTURE
 
@@ -51,7 +52,7 @@ def test_unconfirmed_member_waits_on_the_email_link(
     email = f"member-{suffix}@example.invalid"
     user = get_user_model().objects.create_user(username=email, email=email, password="pw")
     client = Client()
-    client.force_login(user)
+    client.force_login(answered_member(user))
     page.context.add_cookies(
         [{"name": "sessionid", "value": client.cookies["sessionid"].value, "url": live_server.url}]
     )

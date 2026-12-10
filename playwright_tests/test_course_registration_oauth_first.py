@@ -19,6 +19,7 @@ from playwright.sync_api import Page, expect
 
 from accounts.models import User
 from courses.models import Cohort, Course, CourseRegistration, RegistrationCampaign
+from onboarding.tests.helpers import answered_member
 
 pytestmark = [pytest.mark.full, pytest.mark.django_db(transaction=True)]
 
@@ -99,7 +100,7 @@ def test_oauth_first_layout_and_prefilled_member_flow(
     )
 
     dj_client = Client()
-    dj_client.force_login(oauth_user)
+    dj_client.force_login(answered_member(oauth_user))
     session_cookie = dj_client.cookies[settings.SESSION_COOKIE_NAME]
     page.context.add_cookies(
         [
@@ -179,18 +180,24 @@ def test_secondary_email_only_path_end_to_end(page: Page, live_server) -> None:
         email_fold.locator('input[name="accepted_newsletter"]').check()
         email_fold.locator("[data-registration-submit]").click()
 
-        expect(page.locator('#register [data-registration-state="check_email"]')).to_be_visible()
-        expect(page.locator("#register")).to_contain_text("secondary.email@example.com")
+        # The onboarding questionnaire, then its one emailed link (issue #670).
+        page.wait_for_url("**/onboarding/course/")
+        expect(page.locator("#id_email")).to_have_value("secondary.email@example.com")
+        page.get_by_label("Who are you?").fill("A secondary person")
+        page.get_by_label("What do you do?").fill("Synthetic data science")
+        page.get_by_label("Where do you work or study?").fill("Synthetic University")
+        page.get_by_role("button", name="Register", exact=True).click()
+        expect(page.get_by_role("heading", name="Check your email", level=1)).to_be_visible()
 
         delivery = EmailDelivery.objects.filter(
-            template_key="course-registration-pending",
+            template_key="onboarding-verify",
             recipient_email="secondary.email@example.com",
         ).latest("pk")
         confirm_url = delivery.context_data["confirm_url"]
-        confirm_path = confirm_url[confirm_url.index("/courses/") :]
+        confirm_path = confirm_url[confirm_url.index("/onboarding/") :]
 
         page.goto(f"{live_server.url}{confirm_path}")
-        page.locator("button", has_text="Confirm and register").click()
+        page.get_by_role("button", name="Confirm my email", exact=True).click()
 
         expect(page.locator('#register [data-registration-state="done"]')).to_be_visible()
         expect(page.locator("#register a", has_text="Go to the course")).to_be_visible()

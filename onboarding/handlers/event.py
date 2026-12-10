@@ -1,0 +1,123 @@
+"""The ``event`` action: a seat at a DataTalks.Club event.
+
+The event page's form (``content.public_views.event_register``) applies the
+event's own gates first -- open for registration, the referral rule, a valid
+address, the required newsletter box -- and carries its answers here.  The
+seat itself is taken by the one seat service, ``events.registration.register_seat``,
+once the address is confirmed: the engine's click confirmed it, so the seat
+is confirmed at once and the event's own "you're registered" email (date,
+calendar link, the private Zoom link, the Slack button) is the one follow-up.
+The rules are checked again here, because time passes between the form and
+the click: a closed event or a referral rule the account does not meet takes
+no seat.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+from django.core.exceptions import ValidationError
+
+from ..models import PendingIntent
+from ..registry import CompletionResult, HandlerBase, PageCopy
+
+EVENT_KEY = "event"
+
+
+def _event(context: Mapping[str, Any]) -> Any:
+    from community_base.events.models import Event
+
+    raw = context.get(EVENT_KEY)
+    if not isinstance(raw, str) or not raw.isdigit():
+        raise ValidationError("Choose an event to register for.")
+    event_id = int(raw)
+    event = Event.objects.select_related("operator_config").filter(pk=event_id).first()
+    if event is None:
+        raise ValidationError("This event is not available.")
+    return event
+
+
+class EventHandler(HandlerBase):
+    kind = "event"
+    title = "register for a DataTalks.Club event"
+    return_to_result = True
+    result_label = "Open the event page"
+    requires_context = True
+    requires_confirmed_address = True
+
+    def validate(self, context: Mapping[str, Any]) -> dict[str, Any]:
+        from events.lifecycle import accepts_registrations
+
+        event = _event(context)
+        if not accepts_registrations(event):
+            raise ValidationError("Registration for this event has closed.")
+        return {EVENT_KEY: str(event.pk)}
+
+    def describe(self, context: Mapping[str, Any]) -> str:
+        return f"register for {_event(context).title}"
+
+    def page_copy(self, context: Mapping[str, Any]) -> PageCopy:
+        return PageCopy(
+            title=f"Register for {_event(context).title}",
+            lede=(
+                "Tell us a little about yourself. Then confirm your email and your seat is saved."
+            ),
+            submit="Register",
+        )
+
+    def complete(self, user: Any, intent: PendingIntent) -> CompletionResult:
+        from events.identity import canonical_detail_path
+        from events.lifecycle import accepts_registrations
+        from events.registration import register_seat
+        from events.registration_rules import may_register
+
+        event = _event(intent.context or {})
+        page = canonical_detail_path(event)
+        if not accepts_registrations(event):
+            return CompletionResult(
+                url=f"{page}?registered=closed",
+                message=f"Registration for {event.title} has closed, so no seat was saved.",
+            )
+        if not may_register(user, event):
+            return CompletionResult(
+                url=f"{page}?registered=not_eligible",
+                message=(
+                    f"{event.title} has a registration rule your account does not meet yet. "
+                    "The event page explains it."
+                ),
+            )
+        answers = intent.answers or {}
+        sponsor = answers.get("sponsor_sharing_consent")
+        seat = register_seat(
+            event,
+            account=user,
+            email=intent.email_normalized,
+            display_name=str(
+                answers.get("display_name") or user.get_full_name() or user.username or ""
+            ),
+            newsletter_consent=intent.newsletter_consent,
+            company=str(answers.get("company") or ""),
+            sponsor_consent=sponsor if isinstance(sponsor, bool) else None,
+            # The engine applied the account's newsletter consent already.
+            member_newsletter_opt_in=False,
+        )
+        if seat.confirmed_now:
+            # The event's own "you're registered" email is the one follow-up.
+            return CompletionResult(
+                url=f"{page}?registered=ok",
+                message=f"You're registered for {event.title}. We emailed you the details.",
+                followup=False,
+            )
+        if seat.confirmed:
+            return CompletionResult(
+                url=f"{page}?registered=ok",
+                message=f"You're already registered for {event.title}.",
+            )
+        # Only a member whose address is still unconfirmed gets here: the
+        # seat's own confirmation email is the next step.
+        return CompletionResult(
+            url=page,
+            message=f"Check your email to confirm your seat at {event.title}.",
+            followup=False,
+        )

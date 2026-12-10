@@ -19,6 +19,7 @@ from django.utils import timezone
 from courses.models.email_verification import EmailVerification
 from courses.services import email_verification
 from event_registrants.tests.test_registrant_mail import RegistrantMailTestCase
+from onboarding.tests.helpers import answered_member
 
 VERIFY = "event-registration-verify"
 NEWSLETTER_CONFIRM = "newsletter-confirm"
@@ -35,6 +36,9 @@ class FirstTouchTests(RegistrantMailTestCase):
         if fields:
             get_user_model().objects.filter(pk=user.pk).update(**fields)
             user.refresh_from_db()
+        # A member with saved questionnaire answers keeps the one-click form
+        # (issue #670); everyone else starts on the onboarding questionnaire.
+        answered_member(user)
         self.client.force_login(user)
         return user
 
@@ -116,26 +120,27 @@ class FirstTouchTests(RegistrantMailTestCase):
         self.assertEqual(self.seat_of(email).status, EventRegistration.Status.CONFIRMED)
         self.assertEqual(self.purposes(email), [registrant_mail_purpose()])
 
-    def test_email_form_for_a_confirmed_address_registers_without_taking_the_box(self):
+    def test_email_form_goes_to_the_onboarding_questionnaire_even_for_a_confirmed_address(self):
+        # Typing an address proves nothing about who typed it (issue #670):
+        # the seat waits for the onboarding link, whatever the address state.
         email = "known-guest@example.invalid"
         EmailVerification.objects.create(email_normalized=email, confirmed_at=timezone.now())
 
         with self.captureOnCommitCallbacks(execute=True):
-            self.client.post(f"{self.path}/register", {"email": email, "newsletter_consent": "on"})
+            response = self.client.post(
+                f"{self.path}/register", {"email": email, "newsletter_consent": "on"}
+            )
 
-        seat = self.seat_of(email)
-        self.assertEqual(seat.status, EventRegistration.Status.CONFIRMED)
-        # Nobody proved the address on this post: no consent is recorded.
-        self.assertIsNone(seat.newsletter_consent)
-        self.assertEqual(self.purposes(email), [registrant_mail_purpose()])
+        self.assertEqual(response["Location"], "/onboarding/event/")
+        self.assertFalse(EventRegistration.objects.filter(normalized_email=email).exists())
+        self.assertEqual(self.purposes(email), [])
 
-    def test_email_form_retry_sends_only_links_within_the_cap(self):
-        email = "guest@example.invalid"
+    def test_member_retry_sends_only_links_within_the_cap(self):
+        email = "retrying-member@example.invalid"
+        self.member(email)
         for _ in range(7):
             with self.captureOnCommitCallbacks(execute=True):
-                self.client.post(
-                    f"{self.path}/register", {"email": email, "newsletter_consent": "on"}
-                )
+                self.client.post(f"{self.path}/register", {"newsletter_consent": "on"})
 
         self.assertEqual(self.seat_of(email).status, EventRegistration.Status.PENDING_VERIFICATION)
         purposes = self.purposes(email)
@@ -144,8 +149,9 @@ class FirstTouchTests(RegistrantMailTestCase):
 
     def test_one_click_confirms_every_first_touch_waiting_on_the_address(self):
         email = "two-places@example.invalid"
+        self.member(email)
         with self.captureOnCommitCallbacks(execute=True):
-            self.client.post(f"{self.path}/register", {"email": email, "newsletter_consent": "on"})
+            self.client.post(f"{self.path}/register", {"newsletter_consent": "on"})
         self.assertEqual(self.seat_of(email).status, EventRegistration.Status.PENDING_VERIFICATION)
 
         # A course (or account) confirmation click proves the address too.

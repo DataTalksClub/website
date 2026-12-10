@@ -14,6 +14,8 @@ from django.contrib.auth.models import AnonymousUser
 from django.template.loader import render_to_string
 from django.test import RequestFactory, TestCase
 
+from onboarding.tests.helpers import answered_member
+
 PUBLIC_PATH = "/events/4242/form-check"
 
 
@@ -172,53 +174,38 @@ class EventRegisterPostQueryBudgetTests(TestCase):
         self.url = f"/events/{self.event.public_id}/{self.event.slug}/register"
 
     def test_warm_anonymous_post_stays_within_query_budget_and_preserves_verification(self) -> None:
-        from unittest.mock import patch
+        """A visitor's email form only hands the answers to the onboarding questionnaire.
+
+        Issue #670: no seat and no email until the onboarding link is clicked
+        (``onboarding/tests/test_actions.py``), so the POST stays cheap.
+        """
 
         from community_base.events.models import EventRegistration
         from community_base.mail.models import EmailDelivery
-        from django.conf import settings
         from django.db import connection
-        from django.test import Client, override_settings
+        from django.test import Client
         from django.test.utils import CaptureQueriesContext
 
-        from event_registrants.models import EventRegistrationMeta
-
-        relay_cfg = {**settings.COMMUNITY_BASE, "JOBS_BACKEND": "relay", "RELAY_SUBMIT_ASYNC": True}
-        with (
-            override_settings(COMMUNITY_BASE=relay_cfg),
-            patch("community_base.jobs.backends.relay.submit_async", return_value=True),
-        ):
-            # Warm per-process TTL caches (template version, academy slug, operational settings).
-            Client().post(
+        Client().post(
+            self.url,
+            {"email": "warm@example.com", "display_name": "Warm", "newsletter_consent": "on"},
+        )
+        client = Client()
+        with CaptureQueriesContext(connection) as ctx:
+            response = client.post(
                 self.url,
-                {"email": "warm@example.com", "display_name": "Warm", "newsletter_consent": "on"},
+                {"email": "anon@example.com", "display_name": "Anon", "newsletter_consent": "on"},
             )
 
-            client = Client()
-            with CaptureQueriesContext(connection) as ctx:
-                response = client.post(
-                    self.url,
-                    {
-                        "email": "anon@example.com",
-                        "display_name": "Anon",
-                        "newsletter_consent": "on",
-                    },
-                )
-
         self.assertEqual(response.status_code, 302)
-        self.assertEqual(response["Location"], f"/events/{self.event.public_id}/{self.event.slug}")
+        self.assertEqual(response["Location"], "/onboarding/event/")
         self.assertLessEqual(len(ctx), 20, msg=f"Expected <= 20 queries, got {len(ctx)}")
-
-        reg = EventRegistration.objects.get(event=self.event, normalized_email="anon@example.com")
-        self.assertEqual(reg.status, EventRegistration.Status.PENDING_VERIFICATION)
-        self.assertEqual((reg.abuse_metadata or {}).get("verification_sends"), 1)
-        self.assertTrue(EventRegistrationMeta.objects.filter(registration=reg).exists())
-        self.assertEqual(
-            EmailDelivery.objects.filter(
-                purpose="event-registration-verify", recipient_email="anon@example.com"
-            ).count(),
-            1,
-        )
+        self.assertFalse(EventRegistration.objects.exists())
+        self.assertFalse(EmailDelivery.objects.exists())
+        carried = client.session["onboarding_carry"]["event"]
+        self.assertEqual(carried["context"], {"event": str(self.event.pk)})
+        self.assertEqual(carried["email"], "anon@example.com")
+        self.assertIs(carried["newsletter"], True)
 
     def test_warm_authenticated_post_stays_within_query_budget_and_is_idempotent(self) -> None:
         from unittest.mock import patch
@@ -260,11 +247,11 @@ class EventRegisterPostQueryBudgetTests(TestCase):
             patch("community_base.jobs.backends.relay.submit_async", return_value=True),
         ):
             warm_client = Client()
-            warm_client.force_login(warm_user)
+            warm_client.force_login(answered_member(warm_user))
             warm_client.post(self.url, {})
 
             client = Client()
-            client.force_login(user)
+            client.force_login(answered_member(user))
             with CaptureQueriesContext(connection) as ctx:
                 response = client.post(self.url, {})
 

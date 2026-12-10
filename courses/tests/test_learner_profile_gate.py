@@ -32,6 +32,7 @@ from courses.services.learner_profile_gate import (
     GATE_STALE,
     profile_gate_state,
 )
+from onboarding.tests.helpers import answered_member
 
 COMPLETE_PROFILE = {
     "certificate_name": "Ada Learner",
@@ -72,7 +73,7 @@ class LearnerProfileGateTestBase(TestCase):
         self.user = User.objects.create_user(
             username="gate-learner", email="gate-learner@example.com", password="pw-123456789"
         )
-        self.client.force_login(self.user)
+        self.client.force_login(answered_member(self.user))
 
     def campaign_url(self, campaign=None):
         campaign = campaign or self.campaign
@@ -345,7 +346,7 @@ class PostSignupOnboardingTests(TestCase):
 
     def test_the_onboarding_step_can_be_skipped_back_to_next(self):
         user = User.objects.create_user(username="skip-one", email="skip@example.com")
-        self.client.force_login(user)
+        self.client.force_login(answered_member(user))
 
         page = self.client.get(reverse("account_welcome"), {"next": "/events/", "onboarding": "1"})
 
@@ -356,8 +357,8 @@ class PostSignupOnboardingTests(TestCase):
 class VerifiedEmailRegistrationTests(LearnerProfileGateTestBase):
     def test_a_verified_account_email_still_requires_registration_confirmation(self):
         self.give_profile()
-        EmailAddress.objects.create(
-            user=self.user, email=self.user.email, verified=True, primary=True
+        EmailAddress.objects.update_or_create(
+            user=self.user, email=self.user.email, defaults={"verified": True, "primary": True}
         )
 
         with self.captureOnCommitCallbacks(execute=True):
@@ -411,8 +412,8 @@ class RegistrationQuestionTests(LearnerProfileGateTestBase):
 
     def test_the_profile_is_copied_onto_the_registration(self):
         self.give_profile(years_experience="1_3", linkedin_url="https://linkedin.com/in/ada")
-        EmailAddress.objects.create(
-            user=self.user, email=self.user.email, verified=True, primary=True
+        EmailAddress.objects.update_or_create(
+            user=self.user, email=self.user.email, defaults={"verified": True, "primary": True}
         )
 
         self.client.post(self.campaign_url(), {"accepted_newsletter": "on"})
@@ -454,8 +455,8 @@ class RegistrationQuestionTests(LearnerProfileGateTestBase):
             requires_approval=True,
         )
         self.give_profile()
-        EmailAddress.objects.create(
-            user=self.user, email=self.user.email, verified=True, primary=True
+        EmailAddress.objects.update_or_create(
+            user=self.user, email=self.user.email, defaults={"verified": True, "primary": True}
         )
 
         page = self.client.get(self.campaign_url(mediagen))

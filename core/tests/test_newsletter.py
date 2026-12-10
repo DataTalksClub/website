@@ -17,7 +17,7 @@ from community_base.jobs.operations import run_due
 from django.conf import settings
 from django.core import signing
 from django.core.cache import cache
-from django.test import SimpleTestCase, TestCase, override_settings
+from django.test import Client, SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.html import escape
@@ -44,6 +44,36 @@ RELAY_SETTINGS = {
 class NewsletterSignupTests(TestCase):
     def setUp(self) -> None:
         cache.clear()
+
+    def answered_member_session(self) -> None:
+        """A member with saved answers posts straight to the queue (issue #670).
+
+        A visitor goes through the onboarding questionnaire first, and its
+        confirmation completes through this same queue
+        (``onboarding/tests/test_actions.py``).
+        """
+
+        from accounts.models import User
+        from onboarding.tests.helpers import answered_member
+
+        if "_auth_user_id" in self.client.session:
+            return
+        member = User.objects.create_user(
+            username="newsletter-member", email="newsletter-member@example.invalid"
+        )
+        self.client.force_login(answered_member(member))
+
+    def test_a_visitor_post_goes_to_the_onboarding_questionnaire(self) -> None:
+        response = self.client.post(
+            reverse("newsletter"),
+            data=json.dumps({"email": "visitor@example.com", "company": "", "page": ""}),
+            content_type="application/json",
+            HTTP_ACCEPT="application/json",
+        )
+        self.assertEqual(response.json()["redirect"], "/onboarding/newsletter/")
+        self.assertFalse(PendingNewsletterSignup.objects.exists())
+        html = self.client.post(reverse("newsletter"), {"email": "visitor@example.com"})
+        self.assertEqual(html["Location"], "/onboarding/newsletter/")
 
     def test_home_renders_newsletter_signup_form_and_stays_cacheable(self) -> None:
         response = self.client.get(reverse("home"))
@@ -108,6 +138,7 @@ class NewsletterSignupTests(TestCase):
         self.assertContains(response, "<loc>https://datatalks.club/newsletter</loc>")
 
     def _post_json(self, email: str = "subscriber@example.invalid", **extra: str):
+        self.answered_member_session()
         return self.client.post(
             reverse("newsletter"),
             data=json.dumps({"email": email, "company": "", **extra}),
@@ -205,7 +236,8 @@ class NewsletterSignupTests(TestCase):
         mock_request.assert_not_called()
 
     def _status(self, token: object):
-        return self.client.post(
+        # The token alone names the signup: the status read needs no session.
+        return Client().post(
             reverse("newsletter-status"),
             data=json.dumps({"status_token": token}),
             content_type="application/json",
@@ -301,6 +333,7 @@ class NewsletterSignupTests(TestCase):
 
     @patch("community_base.mail.relay.RequestsTransport.request")
     def test_html_form_post_works_without_javascript(self, mock_request: Mock) -> None:
+        self.answered_member_session()
         response = self.client.post(
             reverse("newsletter"),
             data={"email": "subscriber@example.invalid", "company": ""},
@@ -412,11 +445,13 @@ const deps = {
   setTimeout(fn) { return setImmediate(() => { fn(); shown.push(status.textContent); }); },
   clearTimeout() {},
   page() { return 'https://datatalks.club/'; },
+  navigate(path) { navigated.push(path); },
 };
+const navigated = [];
 signup.attach(form, deps);
 submit({preventDefault() {}});
 setTimeout(() => {
-  process.stdout.write(JSON.stringify({calls, text: status.textContent, shown}));
+  process.stdout.write(JSON.stringify({calls, text: status.textContent, shown, navigated}));
 }, 200);
 """
 
@@ -467,6 +502,28 @@ class NewsletterScriptTests(SimpleTestCase):
 
         self.assertEqual(result["text"], "QUEUED")
         self.assertEqual(len(result["calls"]), 2)
+
+    def test_the_questionnaire_answer_opens_the_onboarding_page_and_polls_nothing(self) -> None:
+        result = self.run_submit(
+            [
+                {
+                    "ok": True,
+                    "status": "questionnaire",
+                    "message": "ONE MORE STEP",
+                    "redirect": "/onboarding/newsletter/",
+                }
+            ]
+        )
+
+        self.assertEqual(result["navigated"], ["/onboarding/newsletter/"])
+        self.assertEqual(len(result["calls"]), 1)
+
+    def test_an_off_site_redirect_is_never_followed(self) -> None:
+        result = self.run_submit(
+            [{"ok": True, "status": "questionnaire", "message": "X", "redirect": "//evil"}]
+        )
+
+        self.assertEqual(result["navigated"], [])
 
     def test_an_outcome_that_never_arrives_stops_after_the_poll_limit(self) -> None:
         result = self.run_submit([self.queued()])

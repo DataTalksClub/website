@@ -485,6 +485,22 @@ def submit(item: Resource, form, *, offer: CohortOffer | None, viewer=None, now=
     return Outcome(token, proven, registration, newsletter)
 
 
+def download_answers(form, *, offer: CohortOffer | None) -> dict[str, Any]:
+    """A valid form's answers for the onboarding ``download`` action.
+
+    The contact fields, and ``enroll`` only while the page offered the next
+    cohort, its box is ticked and the address is not registered already.
+    """
+
+    from courses.services.registration_flow import answers_payload
+
+    answers = answers_payload(form.cleaned_data)
+    answers["enroll"] = bool(
+        offer is not None and form.cleaned_data.get("enroll") and not form.already_registered
+    )
+    return answers
+
+
 def _address_state(email: str) -> tuple[int, bool]:
     """The address's verification row id and whether it is confirmed."""
 

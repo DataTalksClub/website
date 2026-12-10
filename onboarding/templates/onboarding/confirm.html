@@ -10,7 +10,7 @@
 {% block content %}
 <div data-onboarding-confirm="{{ outcome }}">
 {% if outcome == "ready" %}
-  <p>One click to finish: confirm <strong>{{ intent.email }}</strong> to {{ handler.title }}.</p>
+  <p>One click to finish: confirm <strong>{{ intent.email }}</strong> to {{ action_title }}.</p>
   {% if intent.entrance %}
     <p>These answers were sent with this request:</p>
     <ul data-onboarding-answers>
@@ -18,7 +18,7 @@
       <li><strong>What do you do?</strong> {{ intent.entrance.what }}</li>
       <li><strong>Where do you work or study?</strong> {% if intent.entrance.not_working %}Not currently working or studying{% if intent.entrance.work %} ({{ intent.entrance.work }}){% endif %}{% else %}{{ intent.entrance.work }}{% endif %}</li>
     </ul>
-    <p>If your account already has saved answers, we keep those.</p>
+    {% if existing_account %}<p data-onboarding-existing-account>If your account already has saved answers, we keep those.</p>{% endif %}
   {% endif %}
   <form method="post" class="cmp-form">
     {% csrf_token %}

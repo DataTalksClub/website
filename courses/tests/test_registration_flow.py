@@ -9,6 +9,7 @@ campaign URL, and the anonymous course page staying cacheable (no CSRF token).
 
 from __future__ import annotations
 
+import re
 from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -25,6 +26,7 @@ from accounts.models import User
 from courses.models import Cohort, Course, CourseRegistration, RegistrationCampaign
 from courses.models.learner_profile import LearnerProfile
 from courses.models.pending_registration import PendingCourseRegistration
+from onboarding.tests.helpers import answered_member
 from slack_access.models import Application
 
 SLACK_ANSWERS = {"who": "Test learner", "work": "Test workplace", "what": "Study data"}
@@ -61,9 +63,22 @@ class RegistrationFlowBase(TestCase):
         self.campaign.requires_approval = True
         self.campaign.save(update_fields=["requires_approval"])
 
-    def member(self, email="member@example.com", *, profile=True, confirmed_days_ago=1, **user):
+    def member(
+        self,
+        email="member@example.com",
+        *,
+        profile=True,
+        confirmed_days_ago=1,
+        answered=True,
+        **user,
+    ):
         account = User.objects.create_user(username=email, email=email, password="pw")
         EmailAddress.objects.create(user=account, email=email, verified=True, primary=True)
+        if answered:
+            # Saved questionnaire answers keep the member on the one-click
+            # form (issue #670); without them the onboarding questionnaire
+            # comes first (``onboarding/tests/test_actions.py``).
+            answered_member(account)
         if user:
             User.objects.filter(pk=account.pk).update(**user)
             account.refresh_from_db()
@@ -91,6 +106,24 @@ class RegistrationFlowBase(TestCase):
             **extra,
         }
 
+    def visitor_signup(self, client, payload=None):
+        """A new visitor's course form, then the onboarding questionnaire (issue #670).
+
+        Returns the path of the one emailed link, which completes the
+        registration (``onboarding.handlers.course``).
+        """
+
+        payload = payload or self.new_visitor_payload()
+        response = client.post(self.action, payload)
+        self.assertEqual(response["Location"], "/onboarding/course/")
+        client.post("/onboarding/course/", {"email": payload["email"], **SLACK_ANSWERS})
+        delivery = EmailDelivery.objects.filter(
+            template_key="onboarding-verify", recipient_email=payload["email"]
+        ).latest("pk")
+        match = re.search(r"/onboarding/confirm/[^/]+/", delivery.context_data["confirm_url"])
+        assert match is not None
+        return match.group(0)
+
     def confirm_path(self, email):
         delivery = EmailDelivery.objects.filter(
             template_key="course-registration-pending", recipient_email=email
@@ -109,23 +142,20 @@ class NewVisitorTests(RegistrationFlowBase):
         # The cached anonymous page carries no CSRF token.
         self.assertNotIn('<input type="hidden" name="csrfmiddlewaretoken"', page)
 
-        with self.captureOnCommitCallbacks(execute=True):
-            response = client.post(self.action, self.new_visitor_payload())
-        self.assertRedirects(response, f"{self.page}#register", fetch_redirect_response=False)
+        # The form is CSRF-exempt and hands the answers to the onboarding
+        # questionnaire (issue #670), whose own form carries a token.
+        response = client.post(self.action, self.new_visitor_payload())
+        self.assertEqual(response["Location"], "/onboarding/course/")
         self.assertFalse(CourseRegistration.objects.exists())
+        self.assertFalse(PendingCourseRegistration.objects.exists())
         self.assertFalse(User.objects.filter(email="new.person@example.com").exists())
-        pending = PendingCourseRegistration.objects.get()
-        self.assertNotIn("new.person", pending.token_hash)
-        check = client.get(self.page).content.decode()
-        self.assertIn("Check your email", check)
-        self.assertIn("new.person@example.com", check)
 
-        path = self.confirm_path("new.person@example.com")
+        path = self.visitor_signup(Client(), self.new_visitor_payload())
         self.assertNotIn("new.person", path)
         other_device = Client()
         # A mail scanner's GET registers nobody.
         confirm_page = other_device.get(path)
-        self.assertContains(confirm_page, "Confirm and register")
+        self.assertContains(confirm_page, "Confirm my email")
         self.assertFalse(CourseRegistration.objects.exists())
 
         with self.captureOnCommitCallbacks(execute=True):
@@ -139,7 +169,7 @@ class NewVisitorTests(RegistrationFlowBase):
         self.assertEqual(registration.country, "Germany")
         self.assertTrue(registration.accepted_newsletter)
         self.assertTrue(account.newsletter_subscribed)
-        self.assertEqual(account.newsletter_consent_source, "course registration")
+        self.assertEqual(account.newsletter_consent_source, "onboarding")
         profile = LearnerProfile.objects.get(user=account)
         self.assertEqual(profile.certificate_name, "New Person")
         self.assertIsNotNone(profile.profile_confirmed_at)
@@ -157,7 +187,7 @@ class NewVisitorTests(RegistrationFlowBase):
         self.assertEqual(slack.status_code, 302)
         self.assertEqual(Application.objects.get(user=account).state, Application.State.PENDING)
 
-        # The link again: nothing new, back to the course page.
+        # The link again: nothing new.
         again = other_device.post(path)
         self.assertEqual(again.status_code, 302)
         self.assertEqual(CourseRegistration.objects.count(), 1)
@@ -175,11 +205,9 @@ class NewVisitorTests(RegistrationFlowBase):
             prereq_python="on",
             accepted_nebius_sharing="on",
         )
-        with self.captureOnCommitCallbacks(execute=True):
-            self.client.post(self.action, payload)
-        path = self.confirm_path("applicant@example.com")
-        self.assertContains(Client().get(path), "Confirm and apply")
         browser = Client()
+        path = self.visitor_signup(browser, payload)
+        self.assertContains(Client().get(path), "apply for Flow Zoomcamp")
         with self.captureOnCommitCallbacks(execute=True):
             browser.post(path)
         registration = CourseRegistration.objects.get()
@@ -209,11 +237,10 @@ class NewVisitorTests(RegistrationFlowBase):
 
     def test_an_address_with_an_account_is_registered_but_not_signed_in(self):
         account = self.member("known@example.com", newsletter_subscribed=False)
-        with self.captureOnCommitCallbacks(execute=True):
-            self.client.post(self.action, self.new_visitor_payload(email="known@example.com"))
+        path = self.visitor_signup(Client(), self.new_visitor_payload(email="known@example.com"))
         browser = Client()
         with self.captureOnCommitCallbacks(execute=True):
-            browser.post(self.confirm_path("known@example.com"))
+            browser.post(path)
         registration = CourseRegistration.objects.get()
         self.assertEqual(registration.user, account)
         self.assertNotIn("_auth_user_id", browser.session)
@@ -662,26 +689,25 @@ class OAuthFirstRegistrationTests(RegistrationFlowBase):
                     "accepted_newsletter": "on",
                 },
             )
-        self.assertRedirects(post_resp, f"{self.page}#register", fetch_redirect_response=False)
+        # A new member answers the entrance questionnaire once (issue #670);
+        # a provider sign-in does not confirm the address, so the onboarding
+        # link to the account's own address completes the registration.
+        self.assertEqual(post_resp["Location"], "/onboarding/course/")
+        self.assertFalse(CourseRegistration.objects.exists())
+        self.client.post("/onboarding/course/", SLACK_ANSWERS)
+        self.assertFalse(CourseRegistration.objects.exists())
+        delivery = EmailDelivery.objects.get(
+            template_key="onboarding-verify", recipient_email="jane.oauth@gmail.com"
+        )
+        match = re.search(r"/onboarding/confirm/[^/]+/", delivery.context_data["confirm_url"])
+        assert match is not None
+        with self.captureOnCommitCallbacks(execute=True):
+            confirm_resp = self.client.post(match.group(0))
+        self.assertRedirects(confirm_resp, f"{self.page}#register", fetch_redirect_response=False)
         registration = CourseRegistration.objects.get()
         self.assertEqual(registration.user, oauth_user)
         self.assertEqual(registration.email_normalized, "jane.oauth@gmail.com")
         self.assertEqual(registration.name, "Jane OAuth")
         self.assertEqual(registration.country, "Germany")
-        self.assertFalse(registration.email_confirmed)
-        self.assertTrue(registration.email_confirmation_token)
-        self.assertTrue(
-            EmailDelivery.objects.filter(
-                template_key="course-registration-confirmation",
-                recipient_email="jane.oauth@gmail.com",
-            ).exists()
-        )
-        # Clicking the confirmation email link confirms the registration.
-        with self.captureOnCommitCallbacks(execute=True):
-            confirm_resp = self.client.get(
-                reverse("registration_confirm", args=[registration.email_confirmation_token])
-            )
-        self.assertEqual(confirm_resp.status_code, 200)
-        registration.refresh_from_db()
         self.assertTrue(registration.email_confirmed)
         self.assertEqual(registration.user, oauth_user)

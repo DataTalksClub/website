@@ -12,9 +12,14 @@ One entrance for every signup:
    and survey sign-ups do it (``accounts.services.confirmed_accounts``), the
    answers move to the account, a ticked newsletter box becomes confirmed
    consent, and the action's handler runs.
-3. Exactly one follow-up email (``onboarding-completed``) confirms the action
-   and carries the **Join DataTalks.Club Slack** button, which opens the DTC
-   request page and never approves anything.
+3. Exactly one follow-up email confirms the action and carries the **Join
+   DataTalks.Club Slack** button, which opens the DTC request page and never
+   approves anything: ``onboarding-completed`` for the Slack request and a
+   worksheet, or the domain's own confirmation (an event's or a course's
+   "you're registered", the newsletter's Relay welcome) when the handler
+   says so (``CompletionResult.followup``).  A proven click first confirms
+   the address for every first touch (``courses.services.email_verification``),
+   so the event, course and worksheet services register it at once.
 
 A confirmation that creates a new account signs the clicking browser in, the
 same as ``PendingCourseRegistration`` (accepted in the #670 tester review); an
@@ -125,9 +130,67 @@ def member_email_verified(user: Any) -> bool:
 
 
 def member_can_reuse(user: Any) -> bool:
-    """A signed-in member with answers and a verified address skips both steps."""
+    """A signed-in member with answers and a verified address skips both steps.
 
-    return member_email_verified(user) and answers_for(user) is not None
+    One read: every event, course, worksheet and newsletter POST asks it, so it
+    stays a single indexed lookup on the hot path.
+    """
+
+    if user is None or not getattr(user, "pk", None) or not (user.email or "").strip():
+        return False
+    return (
+        EntranceAnswers.objects.filter(
+            user_id=user.pk,
+            user__emailaddress__email__iexact=user.email.strip(),
+            user__emailaddress__verified=True,
+        )
+        .values_list("pk", flat=True)
+        .first()
+        is not None
+    )
+
+
+def action_title(intent: PendingIntent) -> str:
+    """What the visitor asked for, for this intent ("register for <event>")."""
+
+    handler = get_handler(intent.action)
+    if handler is None:
+        return ""
+    try:
+        return handler.describe(intent.context or {})
+    except (LookupError, ValueError, TypeError, ValidationError):
+        return handler.title
+
+
+def address_has_account(intent: PendingIntent) -> bool:
+    """Whether the intent's address already belongs to an account."""
+
+    from django.contrib.auth import get_user_model
+
+    if intent.user_id is not None:
+        return True
+    email = intent.email_normalized
+    return (
+        EmailAddress.objects.filter(email__iexact=email).exists()
+        or get_user_model().objects.filter(email__iexact=email).exists()
+    )
+
+
+def _completes_at_once(handler: ActionHandler, user: Any) -> bool:
+    """A signed-in member skips the emailed link when the address is already proven.
+
+    Every action needs the account address verified; an event, course or
+    worksheet also needs the address itself confirmed by one of our links
+    (the first-touch rule, ``courses.services.email_verification``).
+    """
+
+    if user is None or not member_email_verified(user):
+        return False
+    if not handler.requires_confirmed_address:
+        return True
+    from courses.services import email_verification
+
+    return email_verification.is_confirmed(user.email)
 
 
 def entrance_payload(cleaned_data: dict[str, Any]) -> dict[str, Any]:
@@ -205,11 +268,10 @@ def _issue_token(intent: PendingIntent, now: datetime) -> str:
 
 
 def _send_verify_mail(intent: PendingIntent, token: str) -> None:
-    handler = _handler(intent.action)
     send_package_mail(
         purpose=VERIFY_PURPOSE,
         to=intent.email_normalized,
-        context={"action_title": handler.title, "confirm_url": _confirm_url(token)},
+        context={"action_title": action_title(intent), "confirm_url": _confirm_url(token)},
         idempotency_key=mail_idempotency_key(
             VERIFY_PURPOSE, str(intent.pk), _token_hash(token)[:24]
         ),
@@ -258,7 +320,7 @@ def start_intent(
         PendingIntent.objects.filter(
             completed_at__isnull=True, expires_at__lt=now - PURGE_AFTER
         ).delete()
-        if user is not None and member_email_verified(user):
+        if _completes_at_once(handler, user):
             intent = PendingIntent.objects.create(
                 action=action,
                 context=cleaned_context,
@@ -388,16 +450,46 @@ def _resolve_account(intent: PendingIntent, *, proven: bool) -> tuple[Any, bool]
     return user, created
 
 
-def _apply_newsletter(user: Any, intent: PendingIntent, *, proven: bool, now: datetime) -> None:
-    """Only an explicit tick subscribes; the click that proved the address is the opt-in."""
+def _confirm_address(intent: PendingIntent, now: datetime) -> None:
+    """The click is one of our confirmation links: the address is confirmed.
 
-    if not intent.newsletter_consent:
+    The first-touch state (``courses.services.email_verification``) is what
+    the event, course and worksheet services ask, so they register a proven
+    address at once; whatever else waited on the address (an event seat, a
+    course sign-up) is confirmed with it, as any of our links does.
+    """
+
+    from courses.services import email_verification
+
+    email_verification.confirm_address(
+        intent.email_normalized,
+        method=email_verification.EmailVerification.Method.ONBOARDING_LINK,
+        now=now,
+    )
+
+
+def _apply_newsletter(
+    user: Any, intent: PendingIntent, handler: ActionHandler, *, proven: bool, now: datetime
+) -> None:
+    """Only an explicit tick subscribes; a Relay opt-out always wins.
+
+    A handler that owns the consent (the newsletter's list signup, the
+    download's interest signup) pushes it through its own one pipeline, so
+    the engine adds nothing.  Otherwise the account records the tick and the
+    push after commit first checks Relay for an opt-out
+    (``newsletter_consent.activate_signup_consent``).  A member's own tick on
+    an account whose address was never clicked still gets the
+    ``newsletter-confirm`` email first (no push before that click).
+    """
+
+    if not intent.newsletter_consent or handler.owns_newsletter_consent:
         return
-    if proven:
-        newsletter_consent.activate_confirmed_consent(user, source=NEWSLETTER_SOURCE, now=now)
+    if user.newsletter_subscribed:
+        return
+    if proven or newsletter_consent.email_signup_already_confirmed(user):
+        newsletter_consent.activate_signup_consent(user, source=NEWSLETTER_SOURCE, now=now)
     elif newsletter_consent.newsletter_state(user) == newsletter_consent.STATE_OFF:
-        # A verified member: an email + password account is active at once; a
-        # social sign-in still confirms the opt-in by its own emailed link.
+        # Pending until its own emailed link; nothing reaches Relay before it.
         newsletter_consent.record_signup_email_choice(
             user, subscribe=True, now=now, source=NEWSLETTER_SOURCE
         )
@@ -407,12 +499,16 @@ def _send_followup(intent: PendingIntent, user: Any, handler: ActionHandler) -> 
     result_url = intent.result_url
     if result_url.startswith("/"):
         result_url = f"{site_url()}{result_url}"
+    if handler.kind == "slack":
+        # The Join button opens the request itself: it is the only link.
+        result_url = ""
     send_package_mail(
         purpose=FOLLOWUP_PURPOSE,
         to=intent.email_normalized,
         context={
             "result_message": intent.result_message,
             "result_url": result_url,
+            "result_label": handler.result_label or "See it on DataTalks.Club",
             "slack_url": slack_request_url(),
             # Block-tag-only flag: the Slack request's own wording.
             "slack_request": handler.kind == "slack",
@@ -447,12 +543,14 @@ def complete_intent(
             raise IntentError("expired")
         handler = _handler(intent.action)
         user, created = _resolve_account(intent, proven=proven)
+        if proven:
+            _confirm_address(intent, now)
         if intent.entrance and (created or intent.user_id is not None or answers_for(user) is None):
             # A signed-out start for an existing account never replaces the
             # answers that account saved: anyone can type someone else's
             # address, so the click only fills answers the account lacks.
             save_answers(user, intent.entrance, now)
-        _apply_newsletter(user, intent, proven=proven, now=now)
+        _apply_newsletter(user, intent, handler, proven=proven, now=now)
         result = handler.complete(user, intent)
         run_partner_hooks(user, intent)
         intent.user = user
@@ -473,7 +571,8 @@ def complete_intent(
                 "answers",
             ]
         )
-        _send_followup(intent, user, handler)
+        if result.followup:
+            _send_followup(intent, user, handler)
     logger.info(
         "onboarding_intent_completed",
         extra={"intent_id": intent.pk, "action": intent.action, "user_id": user.pk},

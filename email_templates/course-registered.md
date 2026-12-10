@@ -12,4 +12,11 @@ application and will email you once it is reviewed; submitting does not reserve 
 {% endif %}
 [Open the course]({{ course_url }})
 
+**Talk to the community on Slack.** Ask questions, find study partners and
+meet people who work in data and AI. Joining Slack is a separate request:
+the button opens the request page on our website, and our team reviews every
+request before you get an invitation.
+
+[Join DataTalks.Club Slack]({{ slack_url }}){: .button}
+
 — {{ site_name }}

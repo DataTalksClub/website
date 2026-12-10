@@ -38,6 +38,7 @@ from courses.models.learner_profile import LearnerProfile
 from courses.models.project import Project, ProjectState, ProjectSubmission
 from courses.services import email_verification, self_paced
 from courses.services.registration_campaigns import open_new_cohort
+from onboarding.tests.helpers import answered_member
 
 WELCOME = "course-registered-self-paced"
 ANNOUNCED = "course-cohort-announced"
@@ -132,7 +133,7 @@ class SelfPacedBase(TestCase):
 
 class RegistrationFormTests(SelfPacedBase):
     def test_form_asks_the_next_cohort_box_checked_by_default(self):
-        self.client.force_login(self.member())
+        self.client.force_login(answered_member(self.member()))
         page = self.client.get(self.page).content.decode()
         self.assertIn('name="rollover"', page)
         self.assertIn("Do you want to be enrolled in the next cohort?", page)
@@ -147,7 +148,7 @@ class RegistrationFormTests(SelfPacedBase):
     def test_open_cohort_form_has_no_box(self):
         self.campaign.current_course = self.next_cohort()
         self.campaign.save()
-        self.client.force_login(self.member())
+        self.client.force_login(answered_member(self.member()))
         page = self.client.get(self.page).content.decode()
         self.assertNotIn('name="rollover"', page)
 
@@ -167,7 +168,7 @@ class RegistrationFormTests(SelfPacedBase):
 
     def test_notify_cta_registers_without_self_paced_enrollment(self):
         account = self.member()
-        self.client.force_login(account)
+        self.client.force_login(answered_member(account))
         page = self.client.get(f"{self.page}?intent=notify").content.decode()
         self.assertIn('name="intent" value="notify"', page)
         with self.captureOnCommitCallbacks(execute=True):
@@ -194,7 +195,7 @@ class RegistrationFormTests(SelfPacedBase):
 class SelfPacedRegistrationTests(SelfPacedBase):
     def test_member_starts_self_paced(self):
         account = self.member()
-        self.client.force_login(account)
+        self.client.force_login(answered_member(account))
         with self.captureOnCommitCallbacks(execute=True):
             response = self.client.post(
                 self.action,
@@ -218,7 +219,7 @@ class SelfPacedRegistrationTests(SelfPacedBase):
 
     def test_notify_only_has_no_enrollment(self):
         account = self.member()
-        self.client.force_login(account)
+        self.client.force_login(answered_member(account))
         with self.captureOnCommitCallbacks(execute=True):
             self.client.post(
                 self.action, {"page": self.page, "intent": "notify", "accepted_newsletter": "on"}
@@ -231,7 +232,7 @@ class SelfPacedRegistrationTests(SelfPacedBase):
     def test_reregistering_resets_a_past_cohort_row(self):
         account = self.member()
         old = self.registration("member@example.com", user=account, course=self.past)
-        self.client.force_login(account)
+        self.client.force_login(answered_member(account))
         page = self.client.get(self.page).content.decode()
         self.assertIn('name="rollover"', page)
         with self.captureOnCommitCallbacks(execute=True):
@@ -255,7 +256,7 @@ class SelfPacedRegistrationTests(SelfPacedBase):
     def test_finished_card_continues_self_paced(self):
         account = self.member()
         Enrollment.objects.create(student=account, course=self.past)
-        self.client.force_login(account)
+        self.client.force_login(answered_member(account))
         home = self.client.get("/").content.decode()
         self.assertIn("Continue self-paced and join the next cohort", home)
         with self.captureOnCommitCallbacks(execute=True):
@@ -359,7 +360,7 @@ class RolloverTests(SelfPacedBase):
     def test_my_course_toggle(self):
         account = self.member("in@example.com")
         row = self.registration("in@example.com", user=account)
-        self.client.force_login(account)
+        self.client.force_login(answered_member(account))
         response = self.client.post(
             reverse("self_paced_rollover", args=[row.pk]), {"action": "off", "next": "/"}
         )
@@ -367,7 +368,7 @@ class RolloverTests(SelfPacedBase):
         row.refresh_from_db()
         self.assertFalse(row.rollover)
         other = self.member("other@example.com")
-        self.client.force_login(other)
+        self.client.force_login(answered_member(other))
         response = self.client.post(reverse("self_paced_rollover", args=[row.pk]), {"action": "on"})
         self.assertEqual(response.status_code, 404)
 
@@ -393,7 +394,7 @@ class PracticeModeTests(SelfPacedBase):
             text="Anything?",
             question_type=QuestionTypes.FREE_FORM.value,
         )
-        self.client.force_login(self.account)
+        self.client.force_login(answered_member(self.account))
 
     def homework_url(self):
         return reverse("cohort_homework", args=[self.family.slug, self.live.identifier, "hw1"])

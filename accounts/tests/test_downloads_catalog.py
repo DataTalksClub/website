@@ -17,6 +17,7 @@ from content.sync_parsers.downloads import worksheet_record
 from content.tests.test_download_worksheets import REJECTED, _worksheet
 from courses.models import Cohort, Course, CourseRegistration, RegistrationCampaign
 from courses.models.pending_registration import PendingCourseRegistration
+from onboarding.tests.helpers import answered_member
 
 MX = "courses.email_validation.email_domain_has_mx"
 DE = "data-engineering-roadmap-tracker"
@@ -25,11 +26,25 @@ READER = "reader@example.com"
 
 
 class DownloadsBase(TestCase):
+    #: Post the form as a signed-in member with saved questionnaire answers,
+    #: who keeps the form's own path; a visitor goes through the onboarding
+    #: questionnaire first (issue #670, ``onboarding/tests/test_actions.py``).
+    answered_member_session = False
+
     def setUp(self) -> None:
         super().setUp()
         patcher = patch(MX, return_value=True)
         patcher.start()
         self.addCleanup(patcher.stop)
+        if self.answered_member_session:
+            from django.contrib.auth import get_user_model
+
+            from onboarding.tests.helpers import answered_member
+
+            member = get_user_model().objects.create_user(
+                username="downloads-member", email="downloads-member@example.com"
+            )
+            self.client.force_login(answered_member(member))
         self.family = Course.objects.create(slug="de-zoomcamp", title="Data Engineering Zoomcamp")
         self.cohort = Cohort.objects.create(
             course=self.family,
@@ -222,6 +237,8 @@ class DetailTests(DownloadsBase):
 
 
 class SubmitTests(DownloadsBase):
+    answered_member_session = True
+
     def test_the_newsletter_box_is_required_and_nothing_is_stored_without_it(self) -> None:
         response = self.post(DE, self.course_payload(newsletter=""))
         self.assertEqual(response.status_code, 400)
@@ -480,6 +497,8 @@ MAILED = "reader@learners.example.org.uk"
 class FirstTouchReleaseTests(DownloadsBase):
     """The download's own confirmation link releases the file (intake 223bd9d8)."""
 
+    answered_member_session = True
+
     # Not a reserved test domain, so the confirmation mail is built (and
     # captured by the patch; nothing is sent).
 
@@ -523,6 +542,8 @@ REGISTERED_MAIL = "courses.services.registration_flow.dispatch_registration_crea
 @override_settings(COMMUNITY_BASE=RELAY_SETTINGS, RELAY_NEWSLETTER_API_KEY=NEWSLETTER_KEY)
 class DownloadGateTests(DownloadsBase):
     """No file for a typed address alone (intake 223bd9d8, operator notes 17/20/36)."""
+
+    answered_member_session = True
 
     def _confirmed(self, email: str = MAILED):
         from courses.models.email_verification import EmailVerification
@@ -609,7 +630,7 @@ class DownloadGateTests(DownloadsBase):
         member = get_user_model().objects.create_user(
             username="member", email=MAILED, password="x-unused-123"
         )
-        self.client.force_login(member)
+        self.client.force_login(answered_member(member))
         response = self.post(DE, self.course_payload(enroll="", email=MAILED))
         page = response.content.decode()
         self.assertIn("Your download is ready", page)
@@ -623,7 +644,7 @@ class DownloadGateTests(DownloadsBase):
         member = get_user_model().objects.create_user(
             username="member", email="member@example.com", password="x-unused-123"
         )
-        self.client.force_login(member)
+        self.client.force_login(answered_member(member))
         # Someone else's confirmed address, and their own unconfirmed one.
         for email in (MAILED, "member@example.com"):
             with self.subTest(email):
@@ -641,43 +662,12 @@ class DownloadGateTests(DownloadsBase):
 class DownloadRetryReplayTests(DownloadsBase):
     """Cross-form retry and replay around the token's expiry (intake 223bd9d8)."""
 
+    answered_member_session = True
+
     def _download_token(self, pending_mail) -> str:
         with self.captureOnCommitCallbacks(execute=True):
             self.post(DE, self.course_payload(email=MAILED))
         return pending_mail.call_args.args[1]
-
-    @override_settings(REGISTRATION_REQUIRES_ACCOUNT=True)
-    def test_a_course_form_retry_keeps_the_download_on_the_fresh_link(self) -> None:
-        from django.urls import reverse
-
-        with patch(PENDING_MAIL) as pending_mail, patch(REGISTERED_MAIL) as registered:
-            first = self._download_token(pending_mail)
-            # The same address then uses the regular course form.
-            with self.captureOnCommitCallbacks(execute=True):
-                self.client.post(
-                    reverse("registration_campaign", args=[self.campaign.slug]),
-                    {
-                        "page": reverse("course_family", args=[self.family.slug]),
-                        "email": MAILED,
-                        "name": "Reader Person",
-                        "country": "Germany",
-                        "role": CourseRegistration.Role.DATA_ENGINEER,
-                        "accepted_newsletter": "on",
-                    },
-                )
-            self.assertEqual(pending_mail.call_count, 2)
-            second = pending_mail.call_args.args[1]
-            registered.assert_not_called()
-        self.assertNotEqual(first, second)
-        pending = PendingCourseRegistration.objects.get()
-        self.assertEqual(pending.payload["download_slug"], DE)
-        # The replaced link no longer works; the fresh one hands over the file.
-        stale = self.client.get(reverse("registration_pending_confirm", args=[first]))
-        self.assertEqual(stale.status_code, 404)
-        done = self.client.post(reverse("registration_pending_confirm", args=[second]))
-        self.assertEqual(done.status_code, 200)
-        self.assertIn("Download the PDF", done.content.decode())
-        self.assertEqual(CourseRegistration.objects.count(), 1)
 
     def test_confirmed_custom_target_opens_without_a_pdf_download_attribute(self) -> None:
         from django.urls import reverse

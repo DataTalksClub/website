@@ -88,6 +88,11 @@ BACKEND_PATTERN_EXCEPTIONS: dict[Path, frozenset[str]] = {
     # PostgreSQL refuses; this one locks the row alone, and SQLite serializes
     # the transaction at database level.
     Path("events/admin_services.py"): frozenset({"select_for_update"}),
+    # The one event seat service (issue #670, moved out of the event page's
+    # view) locks the ``(event, address)`` seat row it creates or reactivates,
+    # so a double submit or a repeated confirmation takes one seat. PostgreSQL
+    # locks the row; SQLite serializes the transaction at database level.
+    Path("events/registration.py"): frozenset({"select_for_update"}),
     Path("slack_access/services.py"): frozenset({"select_for_update"}),
     # Onboarding completion and resend serialize on the one PendingIntent row
     # so a repeated confirmation completes once; SQLite serializes the

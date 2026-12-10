@@ -10,6 +10,7 @@ from datetime import timedelta
 from urllib.parse import urlencode
 
 from allauth.account.models import EmailAddress
+from community_base.jobs.models import JobIntent
 from community_base.mail.models import EmailDelivery
 from django.core import signing
 from django.core.exceptions import ValidationError
@@ -18,6 +19,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from accounts.models import User
+from accounts.services.newsletter_relay import CONSENT_HANDLER
 from onboarding import partners, services
 from onboarding.models import EntranceAnswers, PendingIntent
 from onboarding.registry import CompletionResult, get_handler, register, registered_kinds
@@ -79,7 +81,7 @@ class ModelAndRegistryTests(TestCase):
         self.assertEqual(answers.work_answer, "Not currently working (career break)")
 
     def test_builtin_handlers_are_registered_and_unknown_kinds_refused(self):
-        self.assertEqual(registered_kinds(), ("slack", "newsletter"))
+        self.assertEqual(registered_kinds(), ("slack", "newsletter", "event", "course", "download"))
 
         class Bogus:
             kind = "bogus"
@@ -87,8 +89,8 @@ class ModelAndRegistryTests(TestCase):
         with self.assertRaises(ValueError):
             register(Bogus())  # type: ignore[arg-type]
         with self.assertRaises(LookupError):
-            services.start_intent(action="event", email=_address("x"), entrance=ANSWERS)
-        self.assertEqual(self.client.get("/onboarding/event/").status_code, 404)
+            services.start_intent(action="partner", email=_address("x"), entrance=ANSWERS)
+        self.assertEqual(self.client.get("/onboarding/partner/").status_code, 404)
 
     def test_handler_interface_signature(self):
         handler = get_handler("slack")
@@ -398,7 +400,10 @@ class NewsletterTests(TestCase):
         with self.assertRaises(ValidationError):
             services.start_intent(action="newsletter", email=_address("reader"), entrance=ANSWERS)
 
-    def test_confirmed_newsletter_signup_subscribes_with_consent_evidence(self):
+    def test_confirmed_newsletter_signup_goes_through_the_queued_relay_pipeline(self):
+        from accounts.tests.relay_fixtures import RELAY_SETTINGS
+        from core.models import PendingNewsletterSignup
+
         self.client.post(
             "/onboarding/newsletter/",
             {"email": _address("reader"), **ANSWERS, "newsletter": "on"},
@@ -406,24 +411,30 @@ class NewsletterTests(TestCase):
         intent = PendingIntent.objects.get()
         self.assertTrue(intent.newsletter_consent)
         self.assertIsNotNone(intent.consented_at)
+        self.assertFalse(PendingNewsletterSignup.objects.exists())
         user_count = User.objects.count()
-        response = self.client.post(reverse("onboarding:confirm", args=[_last_token()]))
+        with self.settings(COMMUNITY_BASE=RELAY_SETTINGS):
+            response = self.client.post(reverse("onboarding:confirm", args=[_last_token()]))
         self.assertRedirects(
             response,
             reverse("onboarding:done", args=[intent.public_id]),
             fetch_redirect_response=False,
         )
         self.assertEqual(User.objects.count(), user_count + 1)
+        # The one newsletter pipeline: the form's queued Relay signup, whose
+        # welcome email is the follow-up.  No second (account-consent) push.
+        self.assertEqual(PendingNewsletterSignup.objects.get().normalized_email, _address("reader"))
         user = User.objects.get(email=_address("reader"))
+        # The account remembers the decision without a push of its own.
         self.assertTrue(user.newsletter_subscribed)
-        self.assertEqual(user.newsletter_consent_source, services.NEWSLETTER_SOURCE)
+        self.assertEqual(user.newsletter_consent_source, "newsletter form")
+        self.assertFalse(JobIntent.objects.filter(handler=CONSENT_HANDLER).exists())
         done = self.client.get(response["Location"])
-        self.assertContains(done, "subscribed to the DataTalks.Club newsletter")
+        self.assertContains(done, "subscribed to the weekly DataTalks.Club newsletter")
         self.assertContains(done, "Join DataTalks.Club Slack")
         self.assertContains(done, 'href="/community/slack/"')
         self.assertFalse(Application.objects.exists())
-        followup = _deliveries(services.FOLLOWUP_PURPOSE).get()
-        self.assertFalse(followup.context_data["slack_request"])
+        self.assertFalse(_deliveries(services.FOLLOWUP_PURPOSE).exists())
 
     def test_slack_signup_subscribes_only_when_the_box_is_ticked(self):
         for name, ticked in (("unticked", False), ("ticked", True)):

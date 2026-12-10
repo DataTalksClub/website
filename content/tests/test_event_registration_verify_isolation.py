@@ -50,11 +50,29 @@ class EventRegistrationVerifyIsolationTests(EventRegisterPostQueryBudgetTests):
     def _pending_token(self, client: Client, email: str) -> str:
         from community_base.events.models import EventRegistration
         from community_base.events.tokens import generate_registration_token
+        from django.utils import timezone
 
-        client.post(
-            self.url, {"email": email, "display_name": "Reader", "newsletter_consent": "on"}
+        from events.registration import EVENT_VERIFICATION_TTL
+
+        # A guest seat whose link the email form sent before issue #670: such
+        # links keep working until they expire.
+        registration = EventRegistration.objects.create(
+            event=self.event,
+            original_email=email,
+            normalized_email=email,
+            display_name="Reader",
+            status=EventRegistration.Status.PENDING_VERIFICATION,
+            verification_expires_at=timezone.now() + EVENT_VERIFICATION_TTL,
+            newsletter_consent=True,
+            newsletter_consent_version="synthetic",
+            newsletter_consent_source="event-registration",
+            newsletter_consented_at=timezone.now(),
         )
-        registration = EventRegistration.objects.get(event=self.event, normalized_email=email)
+        session = client.session
+        session["event_email_registrations"] = {
+            str(self.event.pk): {"registration": str(registration.pk), "email": email}
+        }
+        session.save()
         return generate_registration_token(registration, action="verify")
 
     def _stored_page_keys(self) -> list[str]:
@@ -174,17 +192,9 @@ class EventRegistrationVerifyIsolationTests(EventRegisterPostQueryBudgetTests):
             stranger = Client()
             stranger.get(page_path)
             client = Client()
-            posted = client.post(
-                self.url,
-                {
-                    "email": "reader@example.com",
-                    "display_name": "Reader",
-                    "newsletter_consent": "on",
-                },
-            )
-            self.assertEqual(posted.status_code, 302)
-            self.assertEqual(posted.cookies["dtc_event_reg"].value, "1")
-            self.assertFalse(posted.cookies["dtc_event_reg"]["httponly"])
+            # A guest seat from the email form before issue #670 (new visitors
+            # now go through onboarding): this browser remembers it.
+            token = self._pending_token(client, "reader@example.com")
             page = client.get(page_path)
             self.assertNotContains(page, "reader@example.com")
             self.assertContains(page, f'data-registration-card-url="{card_path}"')
@@ -192,15 +202,9 @@ class EventRegistrationVerifyIsolationTests(EventRegisterPostQueryBudgetTests):
             self.assertContains(pending, "reader@example.com")
             self.assertContains(pending, "One last step")
 
-            from community_base.events.models import EventRegistration
-            from community_base.events.tokens import generate_registration_token
-
-            registration = EventRegistration.objects.get(
-                event=self.event, normalized_email="reader@example.com"
-            )
-            token = generate_registration_token(registration, action="verify")
             verified = client.get(VERIFY_PATH, {"token": token})
             self.assertEqual(verified.cookies["dtc_event_reg"].value, "1")
+            self.assertFalse(verified.cookies["dtc_event_reg"]["httponly"])
             confirmed = client.get(card_path)
             self.assertContains(confirmed, "registered for this event.")
             self.assertContains(confirmed, "Create my free account")

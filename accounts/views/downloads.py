@@ -99,6 +99,19 @@ def download_detail(request: HttpRequest, slug: str) -> HttpResponse:
     if not form.is_valid():
         context = _detail_context(item, form, offer)
         return _private(render(request, "account/downloads/detail.html", context, status=400))
+    from onboarding import entry as onboarding_entry
+
+    if onboarding_entry.needs_questionnaire(request.user):
+        # The shared onboarding entrance (issue #670): the questionnaire, the
+        # emailed link, then the file (``onboarding.handlers.download``).
+        return onboarding_entry.begin(
+            request,
+            "download",
+            context={"download": item.slug},
+            answers=downloads_catalog.download_answers(form, offer=offer),
+            email=str(form.data.get("email") or form.cleaned_data["email"]).strip(),
+            newsletter=True,
+        )
     try:
         outcome = downloads_catalog.submit(item, form, offer=offer, viewer=request.user)
     except downloads_catalog.SubmitRefused:

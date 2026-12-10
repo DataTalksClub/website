@@ -23,37 +23,44 @@ import re
 from allauth.account.models import EmailAddress
 from community_base.mail.models import EmailDelivery
 from django.test import override_settings
-from django.urls import reverse
 
 from course_management.package_mail import send_registration_confirmation_mail
 from courses.models import CourseRegistration
 from courses.tests.registration_campaign_base import RegistrationCampaignBase
+from onboarding.tests.helpers import answered_member
 
 CONFIRM_LINK_PATTERN = re.compile(r"/accounts/confirm-email/([-:\w]+)/")
 
 
 @override_settings(REGISTRATION_REQUIRES_ACCOUNT=True)
 class RegistrationConfirmationVerifyEmailMailTests(RegistrationCampaignBase):
-    def test_registering_with_an_unverified_account_queues_a_verify_prompt(self):
+    def test_an_unverified_member_confirms_through_the_onboarding_link(self):
+        # Issue #670: a member whose account address is not verified answers
+        # the questionnaire and gets the onboarding link at that address; its
+        # click verifies the account address and registers, with one email.
         user = self.create_signed_user()
-        self.client.force_login(user)
+        self.client.force_login(answered_member(user, verify=False))
 
+        response = self.client.post(self.campaign_url(), self.blank_optional_logged_in_payload())
+        self.assertEqual(response["Location"], "/onboarding/course/")
+        self.client.post("/onboarding/course/", {"who": "A", "what": "B", "work": "C"})
+        self.assertFalse(CourseRegistration.objects.exists())
+        delivery = EmailDelivery.objects.get(template_key="onboarding-verify")
+        self.assertEqual(delivery.recipient_email, user.email)
+        link = re.search(r"/onboarding/confirm/[^/]+/", delivery.context_data["confirm_url"])
+        assert link is not None
         with self.captureOnCommitCallbacks(execute=True):
-            self.client.post(self.campaign_url(), self.blank_optional_logged_in_payload())
-
-        delivery = EmailDelivery.objects.get(template_key="course-registration-confirmation")
-        prompt = delivery.context_data["verify_email_prompt"]
-        self.assertIn("One last step: verify your email", prompt)
-        self.assertIn("so we can email you when the course starts", prompt)
-        match = CONFIRM_LINK_PATTERN.search(prompt)
-        self.assertIsNotNone(match, prompt)
-        address = EmailAddress.objects.get(user=user, email__iexact=user.email)
-        self.assertFalse(address.verified)
+            self.client.post(link.group(0))
+        self.assertTrue(EmailAddress.objects.get(user=user, email__iexact=user.email).verified)
+        self.assertTrue(CourseRegistration.objects.get().email_confirmed)
+        self.assertFalse(
+            EmailDelivery.objects.filter(template_key="course-registration-confirmation").exists()
+        )
 
     def test_verified_account_still_sends_confirmation_without_account_verify_prompt(self):
         user = self.create_signed_user()
         EmailAddress.objects.create(user=user, email=user.email, verified=True, primary=True)
-        self.client.force_login(user)
+        self.client.force_login(answered_member(user))
 
         with self.captureOnCommitCallbacks(execute=True):
             self.client.post(self.campaign_url(), self.blank_optional_logged_in_payload())
@@ -97,7 +104,7 @@ class RegistrationConfirmationVerifyEmailScreenTests(RegistrationCampaignBase):
 
     def test_the_screen_asks_an_unverified_registrant_to_check_the_inbox(self):
         user = self.create_signed_user()
-        self.client.force_login(user)
+        self.client.force_login(answered_member(user))
 
         response = self.client.post(
             self.campaign_url(), self.blank_optional_logged_in_payload(), follow=True
@@ -110,7 +117,7 @@ class RegistrationConfirmationVerifyEmailScreenTests(RegistrationCampaignBase):
     def test_the_screen_asks_a_verified_registrant_to_confirm_registration_email(self):
         user = self.create_signed_user()
         EmailAddress.objects.create(user=user, email=user.email, verified=True, primary=True)
-        self.client.force_login(user)
+        self.client.force_login(answered_member(user))
 
         response = self.client.post(
             self.campaign_url(), self.blank_optional_logged_in_payload(), follow=True
@@ -122,7 +129,7 @@ class RegistrationConfirmationVerifyEmailScreenTests(RegistrationCampaignBase):
     def test_the_screen_has_no_what_to_do_next_rows(self):
         user = self.create_signed_user()
         EmailAddress.objects.create(user=user, email=user.email, verified=True, primary=True)
-        self.client.force_login(user)
+        self.client.force_login(answered_member(user))
 
         response = self.client.post(
             self.campaign_url(), self.blank_optional_logged_in_payload(), follow=True
@@ -134,7 +141,7 @@ class RegistrationConfirmationVerifyEmailScreenTests(RegistrationCampaignBase):
 
     def test_revisiting_while_registered_shows_the_registered_state(self):
         user = self.create_registered_course_user()
-        self.client.force_login(user)
+        self.client.force_login(answered_member(user))
 
         response = self.client.get(self.campaign_url())
 
@@ -143,31 +150,20 @@ class RegistrationConfirmationVerifyEmailScreenTests(RegistrationCampaignBase):
 
     def test_clicking_the_emailed_link_verifies_and_the_screen_acknowledges_it(self):
         user = self.create_signed_user()
-        self.client.force_login(user)
+        self.client.force_login(answered_member(user, verify=False))
 
+        self.client.post(self.campaign_url(), self.blank_optional_logged_in_payload())
+        self.client.post("/onboarding/course/", {"who": "A", "what": "B", "work": "C"})
+        delivery = EmailDelivery.objects.get(template_key="onboarding-verify")
+        link = re.search(r"/onboarding/confirm/[^/]+/", delivery.context_data["confirm_url"])
+        assert link is not None
         with self.captureOnCommitCallbacks(execute=True):
-            self.client.post(self.campaign_url(), self.blank_optional_logged_in_payload())
-        delivery = EmailDelivery.objects.get(template_key="course-registration-confirmation")
-        match = CONFIRM_LINK_PATTERN.search(delivery.context_data["verify_email_prompt"])
-        assert match is not None
-        key = match.group(1)
-
-        confirm_response = self.client.post(reverse("account_confirm_email", args=[key]))
-        self.assertIn(confirm_response.status_code, (200, 302))
+            self.client.post(link.group(0))
 
         address = EmailAddress.objects.get(user=user, email__iexact=user.email)
         self.assertTrue(address.verified)
-
-        # The account link is one of our confirmation links: it proves the
-        # address, so the registration waiting on it is confirmed too and the
-        # registration link has nothing left to do (intake 196ce58e).
         registration = CourseRegistration.objects.get()
         self.assertTrue(registration.email_confirmed)
-        confirm_url = reverse(
-            "registration_confirm",
-            kwargs={"token": registration.email_confirmation_token},
-        )
-        self.assertContains(self.client.get(confirm_url), "already confirmed")
 
         response = self.client.get(self.campaign_url())
         self.assertNotContains(response, "Check your inbox to finish registering")

@@ -1,0 +1,862 @@
+"""Events, courses, worksheets and the newsletter on the onboarding engine (#670, W2b).
+
+Each flow: a new visitor goes through the questionnaire, the emailed link and
+the completion, and gets one registration and one email; a returning member
+keeps the one-click path; the flow's own rules still hold; a repeated
+confirmation changes nothing; the flow's older emailed links still work; a
+partner code is carried; the newsletter is only ever an explicit tick.
+Synthetic people only, at ``dev+...@dtcdev.click`` or ``example.invalid``.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from datetime import timedelta
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import patch
+
+from allauth.account.models import EmailAddress
+from community_base.events.models import Event, EventRegistration
+from community_base.mail.models import EmailDelivery
+from django.test import Client, TestCase, override_settings
+from django.urls import reverse
+from django.utils import timezone
+
+from accounts.models import User
+from accounts.tests.relay_fixtures import NEWSLETTER_KEY, RELAY_SETTINGS
+from accounts.tests.test_downloads_catalog import DE, DownloadsBase
+from core.models import PendingNewsletterSignup
+from courses.models import Cohort, Course, CourseRegistration, RegistrationCampaign
+from courses.models.email_verification import EmailVerification
+from courses.models.pending_registration import PendingCourseRegistration
+from courses.services import email_verification, registration_flow
+from event_registrants.models import EventOperatorConfig, RegistrationRule
+from event_registrants.tests.test_registrant_mail import RegistrantMailTestCase
+from onboarding import services
+from onboarding.models import EntranceAnswers, PendingIntent
+from partners.models import PartnerCode, PartnerRedemption
+
+ANSWERS = {
+    "who": "A synthetic learner",
+    "what": "I study synthetic data",
+    "work": "Synthetic University",
+}
+CONFIRM_LINK = re.compile(r"/onboarding/confirm/([^/]+)/")
+EVENT_CONFIRMED = "event-registration-confirmed"
+COURSE_REGISTERED = "course-registered"
+
+
+def _address(name: str) -> str:
+    return f"dev+w2b-{name}@dtcdev.click"
+
+
+def _purposes(email: str) -> list[str]:
+    return sorted(
+        EmailDelivery.objects.filter(recipient_email=email).values_list("purpose", flat=True)
+    )
+
+
+def _confirm_path(email: str) -> str:
+    delivery = EmailDelivery.objects.filter(
+        purpose=services.VERIFY_PURPOSE, recipient_email=email
+    ).latest("pk")
+    match = CONFIRM_LINK.search(delivery.context_data["confirm_url"])
+    assert match is not None
+    return reverse("onboarding:confirm", args=[match.group(1)])
+
+
+def _ready_member(email: str, *, answers: bool = True, confirmed: bool = True) -> User:
+    """A signed-in-able member: verified account address, optionally saved answers."""
+
+    user = User.objects.create_user(username=email, email=email, password="x-unused-123")
+    EmailAddress.objects.create(user=user, email=email, verified=True, primary=True)
+    if answers:
+        EntranceAnswers.objects.create(
+            user=user,
+            who="Returning",
+            what="Returning work",
+            work="Corp",
+            answered_at=timezone.now(),
+        )
+    if confirmed:
+        EmailVerification.objects.create(email_normalized=email, confirmed_at=timezone.now())
+    return user
+
+
+def _ready_member_for(user: User) -> User:
+    from onboarding.tests.helpers import answered_member
+
+    return answered_member(user)
+
+
+def _partner_code() -> PartnerCode:
+    return PartnerCode.objects.create(
+        partner_name="Synthetic Partner",
+        code="W2B-PARTNER",
+        destination="/events/",
+        expires_at=timezone.now() + timedelta(days=30),
+    )
+
+
+class EventOnEngineTests(RegistrantMailTestCase):
+    def _register(self, client: Client, email: str, **extra) -> Any:
+        return client.post(
+            f"{self.path}/register",
+            {
+                "email": email,
+                "display_name": "Synthetic Guest",
+                "newsletter_consent": "on",
+                **extra,
+            },
+        )
+
+    def test_new_visitor_questionnaire_then_link_then_one_seat_and_one_email(self):
+        email = _address("event-new")
+        response = self._register(self.client, email)
+        self.assertEqual(response["Location"], "/onboarding/event/")
+        self.assertFalse(EventRegistration.objects.exists())
+        page = self.client.get(response["Location"])
+        self.assertContains(page, "Register for A Zoom session")
+        self.assertContains(page, f'value="{email}"')
+        # The event form already asked the newsletter question: not twice.
+        self.assertNotContains(page, 'name="newsletter"')
+
+        sent = self.client.post("/onboarding/event/", {"email": email, **ANSWERS})
+        self.assertEqual(sent.status_code, 302)
+        self.assertEqual(_purposes(email), [services.VERIFY_PURPOSE])
+        delivery = EmailDelivery.objects.get(purpose=services.VERIFY_PURPOSE)
+        self.assertEqual(delivery.context_data["action_title"], "register for A Zoom session")
+        self.assertFalse(EventRegistration.objects.exists())
+
+        path = _confirm_path(email)
+        other_device = Client()
+        self.assertEqual(other_device.get(path).status_code, 200)
+        self.assertFalse(EventRegistration.objects.exists())
+        with self.captureOnCommitCallbacks(execute=True):
+            done = other_device.post(path)
+            again = other_device.post(path)
+
+        self.assertEqual(done["Location"], f"{self.path}?registered=ok")
+        self.assertEqual(again.status_code, 302)
+        seat = EventRegistration.objects.get()
+        account = User.objects.get(email=email)
+        self.assertEqual(seat.status, EventRegistration.Status.CONFIRMED)
+        self.assertEqual(seat.user_id, account.pk)
+        self.assertEqual(seat.display_name, "Synthetic Guest")
+        self.assertTrue(seat.newsletter_consent)
+        self.assertTrue(account.newsletter_subscribed)
+        # One email after the link: the event's own confirmation, with the
+        # Zoom link and the Join DataTalks.Club Slack button.
+        self.assertEqual(_purposes(email), sorted([services.VERIFY_PURPOSE, EVENT_CONFIRMED]))
+        confirmed = EmailDelivery.objects.get(purpose=EVENT_CONFIRMED)
+        self.assertIn("join_url", confirmed.context_data)
+        self.assertTrue(confirmed.context_data["slack_url"].endswith("/community/slack/"))
+        self.assertEqual(EntranceAnswers.objects.get(user=account).who, ANSWERS["who"])
+        self.assertEqual(
+            EmailVerification.objects.get(email_normalized=email).confirmed_by,
+            EmailVerification.Method.ONBOARDING_LINK,
+        )
+
+    def test_returning_member_keeps_the_one_click_seat(self):
+        email = _address("event-member")
+        self.client.force_login(_ready_member(email))
+        response = self.client.post(f"{self.path}/register", {"newsletter_consent": "on"})
+        self.assertEqual(response["Location"], f"{self.path}?registered=ok")
+        self.assertEqual(EventRegistration.objects.get().status, EventRegistration.Status.CONFIRMED)
+        self.assertFalse(PendingIntent.objects.exists())
+        self.assertEqual(_purposes(email), [EVENT_CONFIRMED])
+
+    def test_member_without_answers_answers_once_and_needs_no_link(self):
+        email = _address("event-unanswered")
+        self.client.force_login(_ready_member(email, answers=False))
+        response = self.client.post(f"{self.path}/register", {"newsletter_consent": "on"})
+        self.assertEqual(response["Location"], "/onboarding/event/")
+        done = self.client.post("/onboarding/event/", ANSWERS)
+        self.assertEqual(done["Location"], f"{self.path}?registered=ok")
+        self.assertEqual(EventRegistration.objects.get().status, EventRegistration.Status.CONFIRMED)
+        self.assertEqual(_purposes(email), [EVENT_CONFIRMED])
+
+    def test_referral_gated_event_stays_closed_to_the_email_form(self):
+        family = Course.objects.create(slug="gate-zoomcamp", title="Gate Zoomcamp")
+        cohort = Cohort.objects.create(
+            course=family, slug="gate-2027", title="Gate 2027", year=2027
+        )
+        campaign = RegistrationCampaign.objects.create(
+            slug="gate-zoomcamp", title="Gate Zoomcamp", current_course=cohort
+        )
+        EventOperatorConfig.objects.update_or_create(
+            event=self.event,
+            defaults={
+                "registration_rule": RegistrationRule.COURSE_REFERRALS,
+                "referral_campaign": campaign,
+                "referral_cohort": cohort,
+                "referral_threshold": 3,
+            },
+        )
+        response = self._register(self.client, _address("event-gated"))
+        self.assertIn("registered=sign_in_required", response["Location"])
+        self.assertFalse(PendingIntent.objects.exists())
+        # A member who does not meet the rule takes no seat even through a
+        # completion that was started earlier.
+        user = _ready_member(_address("event-gated-member"))
+        intent = PendingIntent.objects.create(
+            action="event",
+            context={"event": str(self.event.pk)},
+            email=user.email,
+            email_normalized=user.email,
+            user=user,
+            token_hash="x" * 64,
+            expires_at=timezone.now() + timedelta(days=1),
+        )
+        services.complete_intent(intent, proven=False)
+        intent.refresh_from_db()
+        self.assertIn("registered=not_eligible", intent.result_url)
+        self.assertFalse(EventRegistration.objects.exists())
+
+    def test_closed_event_refuses_the_form_and_a_late_completion(self):
+        email = _address("event-late")
+        self._register(self.client, email)
+        self.client.post("/onboarding/event/", {"email": email, **ANSWERS})
+        Event.objects.filter(pk=self.event.pk).update(
+            start_datetime=timezone.now() - timedelta(days=2),
+            end_datetime=timezone.now() - timedelta(days=2) + timedelta(hours=1),
+        )
+        done = Client().post(_confirm_path(email))
+        self.assertEqual(done.status_code, 302)
+        self.assertFalse(EventRegistration.objects.exists())
+        self.assertIn("registered=closed", PendingIntent.objects.get().result_url)
+        self.assertIn("registered=closed", self._register(self.client, email)["Location"])
+
+    def test_an_old_event_confirmation_link_still_confirms_the_seat(self):
+        email = "old-link@example.invalid"
+        with self.captureOnCommitCallbacks(execute=True):
+            seat = self.guest_link(email)
+        verify_url = EmailDelivery.objects.get(
+            purpose="event-registration-verify", recipient_email=email
+        ).context_data["verify_url"]
+        with self.captureOnCommitCallbacks(execute=True):
+            self.client.get(verify_url[verify_url.index("/events/") :])
+        seat.refresh_from_db()
+        self.assertEqual(seat.status, EventRegistration.Status.CONFIRMED)
+        self.assertEqual(_purposes(email).count(EVENT_CONFIRMED), 1)
+
+    def test_partner_code_is_carried_from_the_event_form_and_redeemed_once(self):
+        code = _partner_code()
+        email = _address("event-partner")
+        self._register(self.client, email)
+        page = self.client.get("/onboarding/event/?partner=W2B-PARTNER")
+        self.assertContains(page, 'name="partner" value="W2B-PARTNER"')
+        self.client.post(
+            "/onboarding/event/?partner=W2B-PARTNER",
+            {"email": email, "partner": "W2B-PARTNER", **ANSWERS},
+        )
+        intent = PendingIntent.objects.get()
+        self.assertEqual(
+            intent.context, {"event": str(self.event.pk), "partner_code": "W2B-PARTNER"}
+        )
+        path = _confirm_path(email)
+        with self.captureOnCommitCallbacks(execute=True):
+            Client().post(path)
+            Client().post(path)
+        self.assertEqual(PartnerRedemption.objects.filter(code=code).count(), 1)
+        self.assertEqual(EventRegistration.objects.count(), 1)
+
+    def test_a_bare_event_questionnaire_without_its_form_is_a_404(self):
+        self.assertEqual(self.client.get("/onboarding/event/").status_code, 404)
+
+
+@override_settings(REGISTRATION_REQUIRES_ACCOUNT=True)
+class CourseOnEngineTests(TestCase):
+    def setUp(self):
+        mx = patch(
+            "courses.email_validation._mx_records_for_domain",
+            return_value=[SimpleNamespace(exchange="mx.example.net.", preference=10)],
+        )
+        mx.start()
+        self.addCleanup(mx.stop)
+        self.family = Course.objects.create(slug="w2b-zoomcamp", title="W2B Zoomcamp")
+        self.cohort = Cohort.objects.create(
+            course=self.family,
+            slug="w2b-zoomcamp-2027",
+            title="W2B Zoomcamp 2027",
+            description="x",
+            year=2027,
+            start_date=timezone.localdate() + timedelta(days=40),
+        )
+        self.campaign = RegistrationCampaign.objects.create(
+            slug="w2b-zoomcamp",
+            title="W2B Zoomcamp",
+            current_course=self.cohort,
+            is_active=True,
+        )
+        self.page = reverse("course_family", args=[self.family.slug])
+        self.action = reverse("registration_campaign", args=[self.campaign.slug])
+
+    def _payload(self, email: str, **extra) -> dict:
+        return {
+            "page": self.page,
+            "email": email,
+            "name": "New Person",
+            "country": "Germany",
+            "role": CourseRegistration.Role.DATA_ENGINEER,
+            "accepted_newsletter": "on",
+            **extra,
+        }
+
+    def _through_onboarding(self, client: Client, email: str) -> Any:
+        response = client.post(self.action, self._payload(email))
+        self.assertEqual(response["Location"], "/onboarding/course/")
+        client.post("/onboarding/course/", {"email": email, **ANSWERS})
+        with self.captureOnCommitCallbacks(execute=True):
+            return client.post(_confirm_path(email))
+
+    def test_new_visitor_registers_once_after_the_link_with_one_email(self):
+        email = _address("course-new")
+        response = self.client.post(self.action, self._payload(email))
+        page = self.client.get(response["Location"])
+        self.assertContains(page, "Register for W2B Zoomcamp")
+        self.client.post("/onboarding/course/", {"email": email, **ANSWERS})
+        self.assertFalse(CourseRegistration.objects.exists())
+        self.assertFalse(PendingCourseRegistration.objects.exists())
+        self.assertEqual(_purposes(email), [services.VERIFY_PURPOSE])
+
+        path = _confirm_path(email)
+        with self.captureOnCommitCallbacks(execute=True):
+            done = self.client.post(path)
+            self.client.post(path)
+        self.assertEqual(done["Location"], f"{self.page}#register")
+        registration = CourseRegistration.objects.get()
+        account = User.objects.get(email=email)
+        self.assertEqual(registration.user, account)
+        self.assertTrue(registration.email_confirmed)
+        self.assertEqual(registration.status, CourseRegistration.Status.APPROVED)
+        self.assertEqual(registration.country, "Germany")
+        self.assertTrue(registration.accepted_newsletter)
+        self.assertTrue(account.newsletter_subscribed)
+        self.assertEqual(_purposes(email), sorted([services.VERIFY_PURPOSE, COURSE_REGISTERED]))
+        registered = EmailDelivery.objects.get(purpose=COURSE_REGISTERED)
+        self.assertTrue(registered.context_data["slack_url"].endswith("/community/slack/"))
+        section = self.client.get(self.page).content.decode()
+        self.assertIn("Thanks for confirming your email, you&#x27;re registered for", section)
+
+    def test_an_application_campaign_stays_pending_review(self):
+        self.campaign.requires_approval = True
+        self.campaign.save(update_fields=["requires_approval"])
+        email = _address("course-apply")
+        self.client.post(
+            self.action,
+            self._payload(
+                email,
+                experience="Some Python",
+                motivation="Synthetic motivation",
+                prereq_python="on",
+                accepted_nebius_sharing="on",
+            ),
+        )
+        page = self.client.get("/onboarding/course/")
+        self.assertContains(page, "Apply for W2B Zoomcamp")
+        self.client.post("/onboarding/course/", {"email": email, **ANSWERS})
+        with self.captureOnCommitCallbacks(execute=True):
+            self.client.post(_confirm_path(email))
+        registration = CourseRegistration.objects.get()
+        self.assertEqual(registration.status, CourseRegistration.Status.PENDING)
+        self.assertEqual(registration.motivation, "Synthetic motivation")
+
+    def test_a_personal_invite_link_credits_its_inviter(self):
+        inviter_user = _ready_member(_address("course-inviter"))
+        inviter = CourseRegistration.objects.create(
+            campaign=self.campaign,
+            course=self.cohort,
+            user=inviter_user,
+            email=inviter_user.email,
+            email_confirmed=True,
+            status=CourseRegistration.Status.APPROVED,
+        )
+        from courses.services.invite_links import invite_code_for
+
+        code = invite_code_for(inviter_user)
+        self.client.get(f"{self.action}?ref={code}")
+        email = _address("course-invitee")
+        self._through_onboarding(self.client, email)
+        invitee = CourseRegistration.objects.get(email_normalized=email)
+        self.assertEqual(invitee.referred_by_id, inviter.pk)
+
+    def test_returning_member_registers_in_one_click(self):
+        email = _address("course-member")
+        member = _ready_member(email)
+        from courses.models.learner_profile import LearnerProfile
+
+        LearnerProfile.objects.update_or_create(
+            user=member,
+            defaults={
+                "certificate_name": "Member Person",
+                "country": "Canada",
+                "registration_role": CourseRegistration.Role.DATA_SCIENTIST,
+                "profile_confirmed_at": timezone.now(),
+            },
+        )
+        self.client.force_login(member)
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(
+                self.action, {"page": self.page, "accepted_newsletter": "on"}
+            )
+        self.assertEqual(response["Location"], f"{self.page}#register")
+        self.assertEqual(CourseRegistration.objects.get().user, member)
+        self.assertFalse(PendingIntent.objects.exists())
+
+    def test_an_old_new_visitor_link_still_completes(self):
+        email = "old-course-link@example.invalid"
+        pending = PendingCourseRegistration.objects.create(
+            campaign=self.campaign,
+            email=email,
+            email_normalized=email,
+            payload={"name": "Old Link", "country": "Germany", "role": "data_engineer"},
+            token_hash=registration_flow._token_hash("old-token"),
+            expires_at=timezone.now() + timedelta(days=3),
+        )
+        path = reverse("registration_pending_confirm", args=["old-token"])
+        self.assertEqual(self.client.get(path).status_code, 200)
+        with self.captureOnCommitCallbacks(execute=True):
+            self.client.post(path)
+        pending.refresh_from_db()
+        self.assertIsNotNone(pending.completed_at)
+        self.assertEqual(CourseRegistration.objects.get().email_normalized, email)
+
+
+@override_settings(COMMUNITY_BASE=RELAY_SETTINGS, RELAY_NEWSLETTER_API_KEY=NEWSLETTER_KEY)
+class NewsletterOnEngineTests(TestCase):
+    def _post_json(self, client: Client, email: str):
+        return client.post(
+            reverse("newsletter"),
+            data=json.dumps({"email": email, "company": "", "page": "https://datatalks.club/"}),
+            content_type="application/json",
+            HTTP_ACCEPT="application/json",
+        )
+
+    def test_visitor_goes_through_the_questionnaire_and_the_queued_relay_signup(self):
+        email = _address("newsletter-new")
+        answer = self._post_json(self.client, email).json()
+        self.assertEqual(answer["status"], "questionnaire")
+        self.assertEqual(answer["redirect"], "/onboarding/newsletter/")
+        self.assertFalse(PendingNewsletterSignup.objects.exists())
+        page = self.client.get(answer["redirect"])
+        self.assertContains(page, f'value="{email}"')
+        self.assertContains(page, 'name="newsletter"')
+        # Consent is explicit: no tick, no intent.
+        refused = self.client.post("/onboarding/newsletter/", {"email": email, **ANSWERS})
+        self.assertEqual(refused.status_code, 200)
+        self.assertFalse(PendingIntent.objects.exists())
+        self.client.post("/onboarding/newsletter/", {"email": email, "newsletter": "on", **ANSWERS})
+        self.assertFalse(PendingNewsletterSignup.objects.exists())
+        path = _confirm_path(email)
+        Client().post(path)
+        Client().post(path)
+        signup = PendingNewsletterSignup.objects.get()
+        self.assertEqual(signup.normalized_email, email)
+        self.assertEqual(signup.page, "https://datatalks.club/")
+        # Relay's welcome is the one follow-up; no account-consent push either.
+        self.assertEqual(_purposes(email), [services.VERIFY_PURPOSE])
+        from community_base.jobs.models import JobIntent
+
+        from accounts.services.newsletter_relay import CONSENT_HANDLER
+
+        self.assertFalse(JobIntent.objects.filter(handler=CONSENT_HANDLER).exists())
+        # The account records the decision, so later forms do not ask again.
+        account = User.objects.get(email=email)
+        self.assertTrue(account.newsletter_subscribed)
+        from accounts.services.newsletter_consent import registration_asks_newsletter
+
+        self.assertFalse(registration_asks_newsletter(account))
+
+    def test_returning_member_is_queued_at_once(self):
+        email = _address("newsletter-member")
+        self.client.force_login(_ready_member(email))
+        answer = self._post_json(self.client, email).json()
+        self.assertEqual(answer["status"], "subscribed")
+        self.assertTrue(PendingNewsletterSignup.objects.filter(normalized_email=email).exists())
+
+
+class FollowUpCopyTests(TestCase):
+    """PM follow-ups carried from W2a."""
+
+    def _slack_start(self, email: str) -> None:
+        self.client.post("/onboarding/slack/", {"email": email, **ANSWERS})
+
+    def test_slack_follow_up_has_the_button_as_its_only_call_to_action(self):
+        email = _address("slack-followup")
+        self._slack_start(email)
+        self.client.post(_confirm_path(email))
+        followup = EmailDelivery.objects.get(purpose=services.FOLLOWUP_PURPOSE)
+        self.assertEqual(followup.context_data["result_url"], "")
+        self.assertTrue(followup.context_data["slack_request"])
+
+    def test_saved_answers_line_only_for_an_existing_account(self):
+        new = _address("confirm-new")
+        self._slack_start(new)
+        self.assertNotContains(self.client.get(_confirm_path(new)), "we keep those")
+        existing = _address("confirm-existing")
+        _ready_member(existing, answers=False)
+        self._slack_start(existing)
+        self.assertContains(self.client.get(_confirm_path(existing)), "we keep those")
+
+
+class AddressConfirmationTests(TestCase):
+    def test_the_onboarding_click_confirms_the_address_for_every_first_touch(self):
+        email = _address("first-touch")
+        self.client.post("/onboarding/slack/", {"email": email, **ANSWERS})
+        self.assertFalse(email_verification.is_confirmed(email))
+        self.client.post(_confirm_path(email))
+        self.assertTrue(email_verification.is_confirmed(email))
+
+
+@override_settings(COMMUNITY_BASE=RELAY_SETTINGS, RELAY_NEWSLETTER_API_KEY=NEWSLETTER_KEY)
+class DownloadOnEngineTests(DownloadsBase):
+    def test_new_visitor_gets_the_file_and_the_cohort_after_the_link_with_one_email(self):
+        email = _address("download-new")
+        response = self.post(DE, self.course_payload(email=email))
+        self.assertEqual(response["Location"], "/onboarding/download/")
+        page = self.client.get(response["Location"])
+        self.assertContains(page, "Get Data Engineering Roadmap Tracker")
+        self.assertNotContains(page, 'name="newsletter"')
+        self.client.post("/onboarding/download/", {"email": email, **ANSWERS})
+        self.assertEqual(_purposes(email), [services.VERIFY_PURPOSE])
+        self.assertFalse(CourseRegistration.objects.exists())
+
+        path = _confirm_path(email)
+        with self.captureOnCommitCallbacks(execute=True):
+            done = self.client.post(path)
+            self.client.post(path)
+        result = self.client.get(done["Location"])
+        self.assertContains(result, "Your worksheet is ready")
+        self.assertContains(result, "next cohort of Data Engineering Zoomcamp")
+        link = result.content.decode().split(f'href="/resources/{DE}/file?')[1].split('"')[0]
+        pdf = Client().get(f"/resources/{DE}/file?{link}")
+        self.assertEqual(pdf.status_code, 200)
+        self.assertEqual(pdf["Content-Type"], "application/pdf")
+        registration = CourseRegistration.objects.get()
+        self.assertTrue(registration.email_confirmed)
+        # The download's interest signup is its one consent record and push;
+        # the engine records no account consent of its own for it.
+        self.assertFalse(User.objects.get(email=email).newsletter_subscribed)
+        # One email after the link: the worksheet, with the Slack button.
+        self.assertEqual(
+            _purposes(email), sorted([services.VERIFY_PURPOSE, services.FOLLOWUP_PURPOSE])
+        )
+        followup = EmailDelivery.objects.get(purpose=services.FOLLOWUP_PURPOSE)
+        self.assertIn(f"/resources/{DE}/file?token=", followup.context_data["result_url"])
+        self.assertEqual(followup.context_data["result_label"], "Download the worksheet")
+
+    def test_the_newsletter_box_stays_required(self):
+        response = self.post(DE, self.course_payload(email=_address("no-box"), newsletter=""))
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(PendingIntent.objects.exists())
+
+
+@override_settings(COMMUNITY_BASE=RELAY_SETTINGS, RELAY_NEWSLETTER_API_KEY=NEWSLETTER_KEY)
+class DownloadConsentAndTagTests(DownloadsBase):
+    """Item 1 of the W2b review: the same consent and interest tag on every path."""
+
+    def test_onboarding_download_records_the_interest_signup_and_pushes_its_tags(self):
+        from unittest.mock import patch as mock_patch
+
+        from community_base.jobs.models import JobIntent
+
+        from accounts.models import CourseInterestSignup
+        from accounts.services import course_interest
+
+        email = _address("download-tags")
+        self.post(DE, self.course_payload(email=email, enroll=""))
+        self.client.post("/onboarding/download/", {"email": email, **ANSWERS})
+        with self.captureOnCommitCallbacks(execute=True):
+            self.client.post(_confirm_path(email))
+        signup = CourseInterestSignup.objects.get(normalized_email=email)
+        self.assertEqual((signup.course_slug, signup.download_slug), ("de-zoomcamp", DE))
+        self.assertIsNotNone(signup.confirmed_at)
+        self.assertEqual(signup.consent_version, course_interest.CONSENT_VERSION)
+        self.assertEqual(signup.contact_details["name"], "Reader Person")
+        self.assertTrue(JobIntent.objects.filter(handler=course_interest.CONTACTS_HANDLER).exists())
+        with (
+            mock_patch(
+                "accounts.services.newsletter_relay.relay_batch_opt_out_reasons",
+                return_value=[None],
+            ),
+            mock_patch("accounts.services.newsletter_relay.push_consent") as push,
+        ):
+            self.assertEqual(course_interest.sync_confirmed_interest(signup.pk), "synced")
+        push.assert_called_once_with(email, course_interest.interest_tags("de-zoomcamp"))
+        self.assertEqual(
+            course_interest.interest_tags("de-zoomcamp"),
+            ["consent-site", "consent-course-download", "course-interest-de-zoomcamp"],
+        )
+        # A replayed job pushes nothing again.
+        with mock_patch("accounts.services.newsletter_relay.push_consent") as again:
+            self.assertEqual(course_interest.sync_confirmed_interest(signup.pk), "synced")
+        again.assert_not_called()
+
+    def test_a_relay_opt_out_still_wins_over_the_onboarding_signup(self):
+        from unittest.mock import patch as mock_patch
+
+        from accounts.models import CourseInterestSignup
+        from accounts.services import course_interest, downloads_catalog
+
+        item = downloads_catalog.resource(DE)
+        assert item is not None
+        course_interest.record_confirmed_interest(
+            downloads_catalog._interest_download(item), email=_address("opted-out")
+        )
+        signup = CourseInterestSignup.objects.get()
+        with (
+            mock_patch(
+                "accounts.services.newsletter_relay.relay_batch_opt_out_reasons",
+                return_value=["global_unsubscribe"],
+            ),
+            mock_patch("accounts.services.newsletter_relay.push_consent") as push,
+        ):
+            self.assertEqual(course_interest.sync_confirmed_interest(signup.pk), "opted_out")
+        push.assert_not_called()
+
+
+@override_settings(
+    COMMUNITY_BASE=RELAY_SETTINGS,
+    RELAY_NEWSLETTER_API_KEY=NEWSLETTER_KEY,
+    DOWNLOADS_CATALOG_ENABLED=False,
+    DOWNLOADS_GATE_LEGACY_PDF=False,
+)
+class CourseInterestFormOnEngineTests(DownloadsBase):
+    """Item 2 of the W2b review: the course page's worksheet signup uses onboarding."""
+
+    def test_the_course_page_signup_goes_through_onboarding_with_one_email(self):
+        from accounts.models import CourseInterestSignup
+
+        email = _address("interest-form")
+        response = self.client.post(
+            f"/resources/{DE}/subscribe", {"email": email, "consent": "yes"}
+        )
+        self.assertEqual(response["Location"], "/onboarding/download/")
+        self.assertFalse(CourseInterestSignup.objects.exists())
+        page = self.client.get("/onboarding/download/")
+        self.assertContains(page, "Get Data Engineering Roadmap Tracker")
+        self.assertNotContains(page, 'name="newsletter"')
+        self.client.post("/onboarding/download/", {"email": email, **ANSWERS})
+        self.assertEqual(_purposes(email), [services.VERIFY_PURPOSE])
+        with self.captureOnCommitCallbacks(execute=True):
+            done = self.client.post(_confirm_path(email))
+        signup = CourseInterestSignup.objects.get(normalized_email=email)
+        self.assertEqual(signup.course_slug, "de-zoomcamp")
+        self.assertIsNotNone(signup.confirmed_at)
+        result = self.client.get(done["Location"])
+        self.assertContains(result, "Your worksheet is ready")
+        self.assertContains(result, f"/resources/{DE}.pdf")
+        # One email after the link (the worksheet, with the Slack button); no
+        # second confirmation from the old double opt-in.
+        self.assertEqual(
+            _purposes(email), sorted([services.VERIFY_PURPOSE, services.FOLLOWUP_PURPOSE])
+        )
+
+    def test_the_consent_box_and_a_valid_address_are_still_required(self):
+        missing = self.client.post(f"/resources/{DE}/subscribe", {"email": _address("x")})
+        self.assertEqual(missing.status_code, 400)
+        invalid = self.client.post(
+            f"/resources/{DE}/subscribe", {"email": "not-an-address", "consent": "yes"}
+        )
+        self.assertEqual(invalid.status_code, 400)
+        self.assertFalse(PendingIntent.objects.exists())
+
+    def test_a_link_the_old_form_sent_still_confirms(self):
+        from unittest.mock import patch as mock_patch
+
+        from accounts.services import course_interest
+        from accounts.tests.test_course_interest import TRANSPORT, relay
+
+        download = course_interest.resolve_download(DE)
+        assert download is not None
+        token = course_interest.submit(download, email="reader@example.invalid", consent=True)
+        assert token
+        with mock_patch(TRANSPORT, side_effect=relay()):
+            confirmed = self.client.post("/downloads/subscribe/confirm", {"token": token})
+        self.assertEqual(confirmed.status_code, 200)
+
+
+OPTED_OUT = "global_unsubscribe"
+
+
+def _run_contact_jobs(*, opted_out: bool) -> list[tuple[str, list[str]]]:
+    """Run every queued job (as the worker would); return each Relay consent push."""
+
+    from community_base.jobs.models import JobIntent
+    from community_base.jobs.operations import run_due
+
+    from accounts.services import newsletter_relay
+
+    pushed: list[tuple[str, list[str]]] = []
+    reason = OPTED_OUT if opted_out else None
+    JobIntent.objects.update(available_at=timezone.now())
+    with (
+        patch.object(newsletter_relay, "relay_batch_opt_out_reasons", return_value=[reason]),
+        patch.object(newsletter_relay, "relay_opt_out_reason", return_value=reason),
+        patch.object(
+            newsletter_relay,
+            "push_consent",
+            side_effect=lambda email, tags: pushed.append((email, list(tags))),
+        ),
+        patch("core.newsletter.subscribe_to_newsletter") as list_signup,
+    ):
+        list_signup.return_value.ok = True
+        list_signup.return_value.status = "subscribed"
+        run_due()
+        run_due()
+    return pushed
+
+
+@override_settings(COMMUNITY_BASE=RELAY_SETTINGS, RELAY_NEWSLETTER_API_KEY=NEWSLETTER_KEY)
+class RelayOptOutWinsTests(RegistrantMailTestCase):
+    """No onboarding path re-subscribes an address Relay holds an opt-out for (#670)."""
+
+    def setUp(self):
+        super().setUp()
+        mx = patch(
+            "courses.email_validation._mx_records_for_domain",
+            return_value=[SimpleNamespace(exchange="mx.example.net.", preference=10)],
+        )
+        mx.start()
+        self.addCleanup(mx.stop)
+        family = Course.objects.create(slug="optout-zoomcamp", title="Optout Zoomcamp")
+        cohort = Cohort.objects.create(
+            course=family,
+            slug="optout-zoomcamp-2027",
+            title="Optout Zoomcamp 2027",
+            description="x",
+            year=2027,
+            start_date=timezone.localdate() + timedelta(days=40),
+        )
+        self.campaign = RegistrationCampaign.objects.create(
+            slug="optout-zoomcamp", title="Optout Zoomcamp", current_course=cohort, is_active=True
+        )
+        self.course_page = reverse("course_family", args=[family.slug])
+        self.course_action = reverse("registration_campaign", args=[self.campaign.slug])
+
+    def _confirm(self, email: str) -> None:
+        with self.captureOnCommitCallbacks(execute=True):
+            Client().post(_confirm_path(email))
+
+    def _slack(self, email: str) -> None:
+        self.client.post("/onboarding/slack/", {"email": email, "newsletter": "on", **ANSWERS})
+        self._confirm(email)
+
+    def _event(self, email: str) -> None:
+        self.client.post(f"{self.path}/register", {"email": email, "newsletter_consent": "on"})
+        self.client.post("/onboarding/event/", {"email": email, **ANSWERS})
+        self._confirm(email)
+
+    def _course(self, email: str) -> None:
+        self.client.post(
+            self.course_action,
+            {
+                "page": self.course_page,
+                "email": email,
+                "name": "Opt Out",
+                "country": "Germany",
+                "role": CourseRegistration.Role.DATA_ENGINEER,
+                "accepted_newsletter": "on",
+            },
+        )
+        self.client.post("/onboarding/course/", {"email": email, **ANSWERS})
+        self._confirm(email)
+
+    def _newsletter(self, email: str) -> None:
+        self.client.post(reverse("newsletter"), {"email": email})
+        self.client.post("/onboarding/newsletter/", {"email": email, "newsletter": "on", **ANSWERS})
+        self._confirm(email)
+
+    def test_no_questionnaire_path_pushes_an_opted_out_address(self):
+        for name, path in (
+            ("slack", self._slack),
+            ("event", self._event),
+            ("course", self._course),
+            ("newsletter", self._newsletter),
+        ):
+            with self.subTest(name):
+                self.client = Client()
+                email = _address(f"optout-{name}")
+                path(email)
+                self.assertEqual(_run_contact_jobs(opted_out=True), [], name)
+
+    def test_without_an_opt_out_each_tick_reaches_relay(self):
+        paths = (("slack", self._slack), ("event", self._event), ("course", self._course))
+        for name, path in paths:
+            with self.subTest(name):
+                self.client = Client()
+                email = _address(f"optin-{name}")
+                path(email)
+                pushed = _run_contact_jobs(opted_out=False)
+                self.assertTrue([tags for address, tags in pushed if address == email], name)
+
+    def test_no_member_fast_path_pushes_an_opted_out_address(self):
+        email = _address("optout-member")
+        member = _ready_member(email)
+        self.client.force_login(member)
+        with self.captureOnCommitCallbacks(execute=True):
+            self.client.post(f"{self.path}/register", {"newsletter_consent": "on"})
+            self.client.post(
+                self.course_action,
+                {
+                    "page": self.course_page,
+                    "name": "Member Person",
+                    "country": "Germany",
+                    "role": CourseRegistration.Role.DATA_ENGINEER,
+                    "accepted_newsletter": "on",
+                },
+            )
+        self.assertTrue(EventRegistration.objects.filter(normalized_email=email).exists())
+        self.assertTrue(CourseRegistration.objects.filter(email_normalized=email).exists())
+        self.assertEqual(_run_contact_jobs(opted_out=True), [])
+
+    def test_a_member_without_answers_and_a_ticked_box_is_checked_too(self):
+        email = _address("optout-unanswered")
+        self.client.force_login(_ready_member(email, answers=False))
+        self.client.post(f"{self.path}/register", {"newsletter_consent": "on"})
+        with self.captureOnCommitCallbacks(execute=True):
+            self.client.post("/onboarding/event/", ANSWERS)
+        self.assertTrue(User.objects.get(email=email).newsletter_subscribed)
+        self.assertEqual(_run_contact_jobs(opted_out=True), [])
+
+
+@override_settings(COMMUNITY_BASE=RELAY_SETTINGS, RELAY_NEWSLETTER_API_KEY=NEWSLETTER_KEY)
+class DownloadSinglePushTests(DownloadsBase):
+    def _download(self, email: str) -> None:
+        self.post(DE, self.course_payload(email=email, enroll=""))
+        self.client.post("/onboarding/download/", {"email": email, **ANSWERS})
+        with self.captureOnCommitCallbacks(execute=True):
+            Client().post(_confirm_path(email))
+
+    def test_a_download_makes_exactly_one_push_with_the_old_tag_set(self):
+        from accounts.services import course_interest
+
+        email = _address("download-one-push")
+        self._download(email)
+        self.assertEqual(
+            _run_contact_jobs(opted_out=False),
+            [(email, ["consent-site", "consent-course-download", "course-interest-de-zoomcamp"])],
+        )
+        self.assertEqual(
+            course_interest.interest_tags("de-zoomcamp"),
+            ["consent-site", "consent-course-download", "course-interest-de-zoomcamp"],
+        )
+
+    def test_an_opted_out_download_is_never_pushed(self):
+        email = _address("download-opted-out")
+        self._download(email)
+        self.assertEqual(_run_contact_jobs(opted_out=True), [])
+
+    def test_a_member_fast_path_download_respects_the_opt_out(self):
+        from accounts.tests.test_course_interest import SEND
+
+        member = User.objects.create_user(
+            username="download-member", email=_address("download-member")
+        )
+        self.client.force_login(_ready_member_for(member))
+        with patch(SEND), self.captureOnCommitCallbacks(execute=True):
+            self.post(DE, self.course_payload(email=member.email, enroll=""))
+        self.assertEqual(_run_contact_jobs(opted_out=True), [])

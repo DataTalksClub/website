@@ -1,6 +1,7 @@
 // Newsletter signup: posts the email to the same-origin /newsletter endpoint
 // (which forwards to Relay) and always ends in a visible success or error
-// message. Every request has a timeout, so the button never spins forever.
+// message, or, when the answer names the entrance questionnaire (issue #670),
+// opens it. Every request has a timeout, so the button never spins forever.
 // The server queues the Relay call for its worker and answers at once; when
 // the answer carries a status token, the page asks /newsletter/status for
 // Relay's actual outcome and replaces the message if it differs (already
@@ -55,6 +56,7 @@
                 status: body.status,
                 message: body.message,
                 token: typeof body.status_token === "string" ? body.status_token : "",
+                redirect: typeof body.redirect === "string" ? body.redirect : "",
               };
             }
             return { ok: false, message: MESSAGES.failed };
@@ -143,6 +145,11 @@
         result
       ) {
         show(status, result);
+        if (result.ok && /^\/(?![\/\\])/.test(result.redirect || "")) {
+          // The entrance questionnaire comes first (same-origin path only).
+          deps.navigate(result.redirect);
+          return;
+        }
         if (result.ok) {
           input.value = "";
         }
@@ -171,6 +178,9 @@
       clearTimeout: root.clearTimeout.bind(root),
       page: function () {
         return root.location.href;
+      },
+      navigate: function (path) {
+        root.location.assign(path);
       },
     };
     var start = function () {

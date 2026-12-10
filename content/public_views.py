@@ -54,10 +54,7 @@ from courses.models import (
     SharedLesson,
     SharedModule,
 )
-from event_registrants.newsletter_contacts import queue_event_newsletter_consent
-from event_registrants.registrant_mail import (
-    send_registration_confirmed,
-)
+from events import registration as _event_registration
 from events.cohorts import public_qna_link
 from events.identity import (
     EventIdentityNotFound,
@@ -1521,14 +1518,12 @@ def _event_asks_newsletter(viewer) -> bool:
 
 @csrf_exempt
 def event_register(request: HttpRequest, event_id: str, slug: str) -> HttpResponse:
-    from community_base.events.models import EventRegistration
     from django.core.exceptions import ValidationError
     from django.core.validators import validate_email
     from django.middleware.csrf import CsrfViewMiddleware
     from django.shortcuts import redirect
-    from django.utils import timezone
 
-    from event_registrants.models import EventOperatorConfig, EventRegistrationMeta
+    from event_registrants.models import EventOperatorConfig
 
     if request.method != "POST":
         try:
@@ -1607,180 +1602,54 @@ def event_register(request: HttpRequest, event_id: str, slug: str) -> HttpRespon
         else None
     )
 
+    # The shared onboarding entrance (issue #670): a visitor, or a member who
+    # has not answered the questionnaire yet, answers it once and confirms the
+    # address there; the seat is taken when that completes
+    # (``onboarding.handlers.event``).  A member with saved answers and a
+    # verified address keeps the one-click seat below.
+    from onboarding import entry as onboarding_entry
+
+    if onboarding_entry.needs_questionnaire(request.user):
+        return onboarding_entry.begin(
+            request,
+            "event",
+            context={"event": str(identity.pk)},
+            answers={
+                "display_name": display_name,
+                "company": company,
+                "sponsor_sharing_consent": sponsor_consent,
+            },
+            email=email,
+            newsletter=consent_required,
+        )
+
     # First touch (intake 223bd9d8), the course registration's rule
     # (``courses.services.email_verification``): the address, not the account
-    # or the form, decides.  A confirmed address -- one of our links was
-    # clicked for it before -- registers at once.  Any other address, a
-    # signed-in member's included, holds a pending seat and gets one email:
-    # the confirmation link.  Nothing else (the "you're registered" email,
-    # reminders, the newsletter) goes out before that click.
-    from courses.services import email_verification
+    # or the form, decides (``events.registration.register_seat``).
+    from events.registration import register_seat
 
-    Status = EventRegistration.Status
-    now = timezone.now()
-    with transaction.atomic():
-        _address, decision = email_verification.claim(normalized_email, now)
-        address_confirmed = decision == email_verification.CONFIRMED
-        if not address_confirmed and decision == email_verification.AWAITING:
-            # The seat's own link goes out: stamp it as the latest request.
-            email_verification.note_requested(_address, now)
-        # A box ticked on a form nobody proved now is not consent: an email
-        # form posted for an address confirmed earlier registers the seat,
-        # but the newsletter waits for an explicit opt-in (the course rule
-        # for a sign-up of a confirmed address, ``proven=False``).
-        if account is None and address_confirmed:
-            consent_required = False
-        newsletter_consent: bool | None = True if consent_required else None
-        consent_version = settings.EVENT_NEWSLETTER_CONSENT_VERSION if consent_required else ""
-        initial_status = Status.CONFIRMED if address_confirmed else Status.PENDING_VERIFICATION
-        verified_at = now if address_confirmed else None
-        expires_at = None if address_confirmed else now + EVENT_VERIFICATION_TTL
-        registration, created = EventRegistration.objects.select_for_update().get_or_create(
-            event=identity,
-            normalized_email=normalized_email,
-            defaults={
-                "user": account,
-                "original_email": email,
-                "display_name": display_name,
-                "status": initial_status,
-                "verified_at": verified_at,
-                "verification_expires_at": expires_at,
-                "newsletter_consent": newsletter_consent,
-                "newsletter_consent_version": consent_version,
-                "newsletter_consent_source": "event-registration" if newsletter_consent else "",
-                "newsletter_consented_at": now if newsletter_consent else None,
-                "abuse_metadata": {} if address_confirmed else {"verification_sends": 1},
-            },
-        )
-        registration.event = identity
-        confirmed_before = not created and registration.status == Status.CONFIRMED
-        if not created and registration.status in {Status.CANCELLED, Status.EXPIRED}:
-            registration.version += 1
-            registration.status = initial_status
-            registration.original_email = email
-            registration.display_name = display_name
-            registration.cancelled_at = None
-            registration.verified_at = verified_at
-            registration.verification_expires_at = expires_at
-            registration.newsletter_consent = newsletter_consent
-            registration.newsletter_consent_version = consent_version
-            registration.newsletter_consent_source = (
-                "event-registration" if newsletter_consent else ""
-            )
-            registration.newsletter_consented_at = now if newsletter_consent else None
-            registration.save()
-        elif not created and registration.status == Status.PENDING_VERIFICATION:
-            if address_confirmed:
-                registration.status = Status.CONFIRMED
-                registration.verified_at = now
-                registration.verification_expires_at = None
-            else:
-                registration.display_name = display_name or registration.display_name
-                registration.verification_expires_at = expires_at
-            registration.save()
-        if not created and newsletter_consent and not registration.newsletter_consent:
-            registration.newsletter_consent = True
-            registration.newsletter_consent_version = consent_version
-            registration.newsletter_consent_source = "event-registration"
-            registration.newsletter_consented_at = now
-            registration.save()
-        if account is not None and registration.user_id is None:
-            registration.user = account
-            registration.save(update_fields=["user", "updated_at"])
-
-        meta_defaults = {
-            "company": company if (config is not None and config.collect_company) else "",
-            "sponsor_sharing_consent": sponsor_consent,
-            "sponsor_sharing_consented_at": now if sponsor_consent is not None else None,
-        }
-        if created:
-            EventRegistrationMeta.objects.create(registration=registration, **meta_defaults)
-        else:
-            EventRegistrationMeta.objects.update_or_create(
-                registration=registration,
-                defaults=meta_defaults,
-            )
-        if registration.status == Status.PENDING_VERIFICATION:
-            # The only email before the click: the confirmation link.
-            _send_event_registration_verification(
-                registration, identity, canonical, already_counted=created
-            )
-        elif confirmed_before is not True and registration.status == Status.CONFIRMED:
-            if account is not None and consent_required:
-                # An already confirmed member continues as before (owner rule
-                # 2026-12-06): a ticked box is an opt-in our confirmation
-                # click must confirm -- the account gets the newsletter-confirm
-                # email (an email + password account already clicked its
-                # verification link and is active at once).
-                from accounts.services.newsletter_consent import record_signup_email_choice
-
-                record_signup_email_choice(account, subscribe=True, source="event registration")
-            send_registration_confirmed(registration)
-        # A confirmed seat with the box ticked is newsletter consent; Relay is
-        # told after commit (once per registration version).
-        queue_event_newsletter_consent(registration)
+    seat = register_seat(
+        identity,
+        account=account,
+        email=email,
+        display_name=display_name,
+        newsletter_consent=consent_required,
+        company=company,
+        sponsor_consent=sponsor_consent,
+    )
+    registration = seat.registration
     _remember_email_registration(request, registration)
-    if registration.status == Status.CONFIRMED:
+    if seat.confirmed:
         if account is not None:
             return redirect(f"{canonical}?registered=ok")
     return _mark_email_registration(redirect(canonical))
 
 
-#: How long the link in an email registration's confirmation message works.
-EVENT_VERIFICATION_TTL = timedelta(hours=24)
-#: Confirmation emails one pending registration may trigger (form submits and
-#: "Resend email" together), so the form cannot be used to flood an inbox.
-EVENT_VERIFICATION_MAX_SENDS = 5
+#: Kept under their old names for the resend view (``events.registration``).
+EVENT_VERIFICATION_TTL = _event_registration.EVENT_VERIFICATION_TTL
+EVENT_VERIFICATION_MAX_SENDS = _event_registration.EVENT_VERIFICATION_MAX_SENDS
 EVENT_REGISTRATION_SESSION_KEY = "event_email_registrations"
-
-
-def _send_event_registration_verification(
-    registration, identity, canonical: str, *, already_counted: bool = False
-) -> bool:
-    """Queue the "confirm your registration" email; False once the cap is hit."""
-
-    from community_base.events.tokens import generate_registration_token
-
-    from course_management.package_mail import mail_idempotency_key, send_package_mail
-    from event_registrants.sender import mail_sender_kwargs
-
-    if already_counted:
-        send_number = int((registration.abuse_metadata or {}).get("verification_sends", 1))
-    else:
-        sends = int((registration.abuse_metadata or {}).get("verification_sends", 0))
-        if sends >= EVENT_VERIFICATION_MAX_SENDS:
-            return False
-        send_number = sends + 1
-        registration.abuse_metadata = {
-            **(registration.abuse_metadata or {}),
-            "verification_sends": send_number,
-        }
-        registration.save(update_fields=["abuse_metadata", "updated_at"])
-    site = str(settings.COMMUNITY_BASE["SITE_URL"]).rstrip("/")
-    token = generate_registration_token(
-        registration,
-        action="verify",
-        expiry_hours=int(EVENT_VERIFICATION_TTL.total_seconds() // 3600),
-    )
-    send_package_mail(
-        purpose="event-registration-verify",
-        to=registration.normalized_email,
-        context={
-            "event_title": identity.title,
-            "event_url": f"{site}{canonical}",
-            "verify_url": f"{site}/events/registration/verify?{urlencode({'token': token})}",
-        },
-        idempotency_key=mail_idempotency_key(
-            "event-registration-verify",
-            str(registration.pk),
-            str(registration.version),
-            str(send_number),
-        ),
-        category="events",
-        user=registration.user,
-        **mail_sender_kwargs(identity),
-    )
-    return True
+_send_event_registration_verification = _event_registration.send_seat_verification
 
 
 def _remember_email_registration(request: HttpRequest, registration) -> None:

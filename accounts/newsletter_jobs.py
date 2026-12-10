@@ -8,11 +8,14 @@ from community_base.jobs.registry import JobContext, JobPayload, register_handle
 from community_base.jobs.runner import RetryableJobError
 from django.utils import timezone
 
+from accounts.services.course_interest import CONTACTS_HANDLER
 from accounts.services.newsletter_relay import (
+    CHECKED_CONSENT_HANDLER,
     CONSENT_HANDLER,
     OPT_OUT_HANDLER,
     report_failure,
     sync_account_consent,
+    sync_account_consent_checked,
     sync_account_opt_out,
 )
 from accounts.services.newsletter_sync_health import HEALTH_HANDLER, RECONCILE_HANDLER
@@ -52,6 +55,34 @@ def dispatch_newsletter_consent(context: JobContext, payload: JobPayload) -> Non
     except Exception as error:
         report_failure({"user_id": user_id}, error)
         # No provider text, recipient data or configuration in job diagnostics.
+        raise RetryableJobError("newsletter_contacts_failed") from None
+
+
+@register_handler(CONTACTS_HANDLER)
+def dispatch_course_interest_contacts(context: JobContext, payload: JobPayload) -> None:
+    """Push one onboarding-confirmed download signup with its consent and interest tags."""
+
+    del context
+    from accounts.services.course_interest import sync_confirmed_interest
+
+    signup_id = payload.get("signup_id")
+    if not isinstance(signup_id, int) or isinstance(signup_id, bool):
+        raise ValueError("invalid_signup_id")
+    try:
+        sync_confirmed_interest(signup_id)
+    except Exception as error:
+        report_failure({"signup_id": signup_id}, error)
+        raise RetryableJobError("newsletter_contacts_failed") from None
+
+
+@register_handler(CHECKED_CONSENT_HANDLER)
+def dispatch_newsletter_consent_checked(context: JobContext, payload: JobPayload) -> None:
+    del context
+    user_id = _user_id(payload)
+    try:
+        sync_account_consent_checked(user_id)
+    except Exception as error:
+        report_failure({"user_id": user_id}, error)
         raise RetryableJobError("newsletter_contacts_failed") from None
 
 

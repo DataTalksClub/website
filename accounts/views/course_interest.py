@@ -1,7 +1,8 @@
 """The optional DataTalks.Club Weekly signup beside a course download.
 
 ``POST /resources/<slug>/subscribe`` takes the optional signup while the ungated
-fallback is enabled (CSRF-exempt like ``/newsletter`` as it acts on no session).
+fallback is enabled (CSRF-exempt like ``/newsletter``): a valid one continues to
+the onboarding questionnaire (issue #670).
 ``/resources/subscribe/confirm`` is the emailed link, a page
 whose one button confirms.  The logic is ``accounts.services.course_interest``.
 """
@@ -45,7 +46,10 @@ def course_interest_subscribe(request: HttpRequest, slug: str) -> HttpResponse:
         )
     email = request.POST.get("email")
     try:
-        course_interest.submit(download, email=email, consent=request.POST.get("consent") == "yes")
+        normalized = course_interest.normalized_email(email)
+        if request.POST.get("consent") != "yes":
+            raise course_interest.SignupRefused("consent_required")
+        course_interest._admit(normalized)
     except course_interest.SignupRefused as refused:
         code = str(refused)
         status = 429 if code == "rate_limited" else 400
@@ -58,7 +62,19 @@ def course_interest_subscribe(request: HttpRequest, slug: str) -> HttpResponse:
         return _private(
             render(request, "account/course_interest_retry.html", context, status=status)
         )
-    return _private(render(request, "account/course_interest_sent.html", {"download": download}))
+    # The shared onboarding entrance (issue #670): the questionnaire, then one
+    # emailed link, whose click records this signup with its consent and
+    # interest tag (``onboarding.handlers.download``).  Links this form sent
+    # before keep working (``course_interest_confirm``).
+    from onboarding import entry as onboarding_entry
+
+    return onboarding_entry.begin(
+        request,
+        "download",
+        context={"download": download.slug},
+        email=normalized,
+        newsletter=True,
+    )
 
 
 def _download_url(outcome) -> str:

@@ -24,7 +24,11 @@ from django.conf import settings
 from django.db.models import Q
 from django.utils import timezone
 
-from accounts.services.newsletter_relay import CONSENT_HANDLER, OPT_OUT_HANDLER
+from accounts.services.newsletter_relay import (
+    CHECKED_CONSENT_HANDLER,
+    CONSENT_HANDLER,
+    OPT_OUT_HANDLER,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +42,7 @@ RECONCILE_HANDLER = "accounts.newsletter_reconcile"
 HEALTH_HANDLER = "accounts.newsletter_sync_health"
 PUSH_HANDLERS = (
     CONSENT_HANDLER,
+    CHECKED_CONSENT_HANDLER,
     OPT_OUT_HANDLER,
     "courses.registration_contacts",
     "event_registrants.newsletter_contacts",
@@ -86,6 +91,7 @@ TRANSACTIONAL_JOB_HANDLERS = (
     # contacts push behind it (intake 8fe34533).
     "courses.registration_confirmed",
     CONSENT_HANDLER,
+    CHECKED_CONSENT_HANDLER,
     OPT_OUT_HANDLER,
     "courses.registration_contacts",
     "event_registrants.newsletter_contacts",

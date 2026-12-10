@@ -1,14 +1,15 @@
 {% extends "public/text_page.html" %}
 {% comment %}
   The entrance questionnaire (issue #670).  Primary goal: the one submit
-  button for the action the visitor came for (Request access / Subscribe).
+  button for the action the visitor came for (Request access, Subscribe,
+  Register, Apply, Get the worksheet: the handler's ``page_copy``).
   A visitor gives an email and the three questions; a signed-in member with
   answers and a verified email sees them back and confirms in one click.
 {% endcomment %}
-{% block document_title %}<title>{% if handler.kind == "newsletter" %}Subscribe to the newsletter{% else %}Join DataTalks.Club Slack{% endif %} · DataTalks.Club</title>{% endblock %}
+{% block document_title %}<title>{{ copy.title }} · DataTalks.Club</title>{% endblock %}
 {% block robots %}<meta name="robots" content="noindex">{% endblock %}
-{% block title %}{% if handler.kind == "newsletter" %}Subscribe to the DataTalks.Club newsletter{% else %}Join DataTalks.Club Slack{% endif %}{% endblock %}
-{% block lede %}{% if handler.kind == "newsletter" %}One weekly email with community news, events and courses. Tell us a little about yourself first.{% else %}Tell us about yourself to request access. Our team reviews every request, and an existing member can vouch for you.{% endif %}{% endblock %}
+{% block title %}{{ copy.title }}{% endblock %}
+{% block lede %}{{ copy.lede }}{% endblock %}
 {% block content %}
 {% if already_subscribed %}
   <p>You're already subscribed to the weekly newsletter with this account. You can change it in <a href="{% url 'account_settings' %}">your account settings</a>.</p>
@@ -44,10 +45,10 @@
       </div>
     {% endif %}
     {% if handler.kind != "newsletter" and "newsletter" in form.fields %}
-      <p class="fineprint">The newsletter is separate from Slack and optional.</p>
+      <p class="fineprint">The newsletter is separate{% if handler.kind == "slack" %} from Slack{% endif %} and optional.</p>
     {% endif %}
     <div class="cmp-form-actions">
-      <button type="submit" class="cta cta-primary interactive-lift">{% if handler.kind == "newsletter" %}Subscribe{% else %}Request access{% endif %}</button>
+      <button type="submit" class="cta cta-primary interactive-lift">{{ copy.submit }}</button>
     </div>
   </form>
   {% if not user.is_authenticated %}

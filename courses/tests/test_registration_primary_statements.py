@@ -45,6 +45,7 @@ from courses.services.registration_flow import (
     REGISTRATION_CREATED_HANDLER,
     insert_job_intent_once,
 )
+from onboarding.tests.helpers import answered_member
 
 #: AC2 of intake 921b7eb3 is 8 primary statements in production, which adds
 #: ``SELECT pg_current_wal_lsn()`` for the read-your-own-writes cookie; this
@@ -132,7 +133,7 @@ class RegistrationPostPrimaryStatementTests(TransactionTestCase):
 
         cache.clear()
         client = Client()
-        client.force_login(self._member(email="warm-921b@example.com"))
+        client.force_login(answered_member(self._member(email="warm-921b@example.com")))
         response, _routed = self._post(client, self._data())
         self.assertEqual(response.status_code, 302)
         event_schema_version()
@@ -142,7 +143,7 @@ class RegistrationPostPrimaryStatementTests(TransactionTestCase):
         self._warm()
         account = self._bare_member("bare-921b@example.com")
         client = Client()
-        client.force_login(account)
+        client.force_login(answered_member(account))
         response, routed = self._post(client, self._data())
         self.assertEqual(response.status_code, 302)
         primary = _real(routed.primary)
@@ -183,7 +184,7 @@ class RegistrationPostPrimaryStatementTests(TransactionTestCase):
         self._warm()
         account = self._bare_member("dup-921b@example.com")
         client = Client()
-        client.force_login(account)
+        client.force_login(answered_member(account))
         first, _ = self._post(client, self._data())
         second, routed = self._post(client, self._data())
         self.assertEqual((first.status_code, second.status_code), (302, 302))
@@ -204,7 +205,7 @@ class RegistrationPostPrimaryStatementTests(TransactionTestCase):
         self._warm()
         account = self._bare_member("lag-921b@example.com")
         client = Client()
-        client.force_login(account)
+        client.force_login(answered_member(account))
         first, _ = self._post(client, self._data())
         with patch("courses.services.registration_flow.existing_registration") as lagging:
             existing = CourseRegistration.objects.get(user=account)
@@ -226,7 +227,7 @@ class RegistrationPostPrimaryStatementTests(TransactionTestCase):
         self._warm()
         account = self._bare_member("tab-921b@example.com")
         client = Client()
-        client.force_login(account)
+        client.force_login(answered_member(account))
         real = LearnerProfile.objects.bulk_create
 
         def created_meanwhile(objs, **kwargs):

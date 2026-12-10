@@ -1,0 +1,199 @@
+"""The ``course`` action: a registration (or an application) for a course.
+
+The course page's registration section (``courses.views.registration_panel``)
+validates its own form -- the profile, the campaign's questions, the
+newsletter box -- and carries the answers here with the campaign, a
+remembered personal invite (``?ref=``) and a cross-sell link source.  Once
+the address is confirmed the registration is made by the course's own
+service, ``courses.services.registration_flow.register_confirmed_address``,
+the one the new visitor's emailed link has always used: the profile is
+filled, an application campaign's registration stays pending review, an
+existing registration is kept, the cohort's event seats and the contacts
+push follow, and the course's "you're registered" email (with the Slack
+button) is the one follow-up.  The invite credits its inviter
+(``referred_by``) under the invite links' own rules.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+from django.core.exceptions import ValidationError
+from django.urls import reverse
+from django.utils import timezone
+
+from ..models import PendingIntent
+from ..registry import CompletionResult, HandlerBase, PageCopy
+
+CAMPAIGN_KEY = "campaign"
+#: A remembered invite visit: ``{"registration": <inviter id>, "at": <epoch>}``.
+INVITE_KEY = "ref"
+#: The cross-sell link source (``courses.services.cross_sell.LINK_SOURCES``).
+SOURCE_KEY = "source"
+
+
+def _campaign(context: Mapping[str, Any]) -> Any:
+    from courses.models.cohort import RegistrationCampaign
+
+    slug = context.get(CAMPAIGN_KEY)
+    if not isinstance(slug, str) or not slug:
+        raise ValidationError("Choose a course to register for.")
+    campaign = (
+        RegistrationCampaign.objects.select_related("current_course", "current_course__course")
+        .filter(slug=slug, is_active=True)
+        .first()
+    )
+    if campaign is None:
+        raise ValidationError("Registration for this course is closed.")
+    return campaign
+
+
+def _course_title(campaign: Any) -> str:
+    cohort = campaign.current_course
+    if cohort is not None and cohort.course_id:
+        return str(cohort.course.title)
+    return str(campaign.title)
+
+
+def course_page_path(campaign: Any) -> str:
+    """The page whose ``#register`` section hosts the campaign."""
+
+    from courses.services.registration_campaigns import hosting_family
+
+    family = hosting_family(campaign)
+    if family is not None:
+        return reverse("course_family", kwargs={"course_slug": family.slug})
+    return reverse("registration_campaign", args=[campaign.slug])
+
+
+class CourseHandler(HandlerBase):
+    kind = "course"
+    title = "register for a DataTalks.Club course"
+    return_to_result = True
+    result_label = "Open the course page"
+    requires_context = True
+    requires_confirmed_address = True
+
+    def validate(self, context: Mapping[str, Any]) -> dict[str, Any]:
+        from courses.services.cross_sell import LINK_SOURCES
+
+        campaign = _campaign(context)
+        cleaned: dict[str, Any] = {CAMPAIGN_KEY: campaign.slug}
+        invite = context.get(INVITE_KEY)
+        if isinstance(invite, dict):
+            try:
+                cleaned[INVITE_KEY] = {
+                    "registration": int(invite["registration"]),
+                    "at": int(invite["at"]),
+                }
+            except (KeyError, TypeError, ValueError):
+                pass
+        source = context.get(SOURCE_KEY)
+        if isinstance(source, str) and source in LINK_SOURCES.values():
+            cleaned[SOURCE_KEY] = source
+        return cleaned
+
+    def describe(self, context: Mapping[str, Any]) -> str:
+        from courses.services.registration_flow import campaign_requires_approval
+
+        campaign = _campaign(context)
+        verb = "apply for" if campaign_requires_approval(campaign) else "register for"
+        return f"{verb} {_course_title(campaign)}"
+
+    def page_copy(self, context: Mapping[str, Any]) -> PageCopy:
+        from courses.services.registration_flow import campaign_requires_approval
+
+        campaign = _campaign(context)
+        application = campaign_requires_approval(campaign)
+        return PageCopy(
+            title=f"{'Apply for' if application else 'Register for'} {_course_title(campaign)}",
+            lede=(
+                "Tell us a little about yourself. Then confirm your email and your "
+                f"{'application is sent' if application else 'registration is saved'}."
+            ),
+            submit="Apply" if application else "Register",
+        )
+
+    def complete(self, user: Any, intent: PendingIntent) -> CompletionResult:
+        from courses.models.learner_profile import learner_profile_for
+        from courses.services import registration_flow as flow
+        from courses.services.email_verification import lock_address
+        from courses.services.invite_links import attribute_remembered_invite
+
+        context = intent.context or {}
+        try:
+            campaign = _campaign(context)
+        except ValidationError:
+            return CompletionResult(
+                url=reverse("course_list"),
+                message="Registration for this course has closed, so nothing was saved.",
+            )
+        page = course_page_path(campaign)
+        title = _course_title(campaign)
+        payload = {
+            key: value
+            for key, value in (intent.answers or {}).items()
+            if key in flow.PAYLOAD_KEYS and key != "accepted_newsletter"
+        }
+        # The visitor's explicit newsletter tick; the engine applied it to the account.
+        payload["accepted_newsletter"] = intent.newsletter_consent
+        lock_address(intent.email_normalized)
+        completion = flow.register_confirmed_address(
+            campaign,
+            user,
+            email=intent.email,
+            payload=payload,
+            now=timezone.now(),
+            # The member's own answers, or an account with no profile yet;
+            # a signed-out start never replaces what an account saved.
+            overwrite_profile=intent.user_id is not None or learner_profile_for(user) is None,
+            apply_newsletter=False,
+        )
+        registration = completion.registration
+        if not completion.created_registration:
+            return CompletionResult(
+                url=f"{page}#register",
+                message=f"You're already registered for {title}.",
+            )
+        source = context.get(SOURCE_KEY)
+        if isinstance(source, str) and source and registration.source != source:
+            registration.source = source
+            registration.save(update_fields=["source"])
+        attribute_remembered_invite(registration, context.get(INVITE_KEY))
+        flow.record_submitted(registration, user=user)
+        if flow.campaign_requires_approval(campaign):
+            message = (
+                f"Thanks, your application for {title} is in. We review every application "
+                "and email you once it is reviewed."
+            )
+        else:
+            message = f"You're registered for {title}. We emailed you the details."
+        # The course's own "you're registered" email is the one follow-up.
+        return CompletionResult(url=f"{page}#register", message=message, followup=False)
+
+    def on_finish(self, request: Any, intent: PendingIntent) -> None:
+        """The course page's section shows the registration this browser just made."""
+
+        from courses.models.cohort import CourseRegistration
+        from courses.views.registration_panel import (
+            FLASH_CONFIRMED,
+            remember_completed,
+            set_flash,
+        )
+
+        if intent.user_id is None:
+            return
+        try:
+            campaign = _campaign(intent.context or {})
+        except ValidationError:
+            return
+        registration = (
+            CourseRegistration.objects.filter(campaign=campaign, user_id=intent.user_id)
+            .order_by("-pk")
+            .first()
+        )
+        if registration is None:
+            return
+        set_flash(request, campaign, FLASH_CONFIRMED)
+        remember_completed(request, campaign, registration)

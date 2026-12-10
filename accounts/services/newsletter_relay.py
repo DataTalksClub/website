@@ -64,6 +64,9 @@ OPT_OUT_REASON = "account_settings"
 FAILURE_EVENT = "newsletter_contacts_failed"
 
 CONSENT_HANDLER = "accounts.newsletter_consent_contacts"
+#: A consent the onboarding engine recorded (issue #670): pushed only while
+#: Relay holds no opt-out, like every form-collected consent.
+CHECKED_CONSENT_HANDLER = "accounts.newsletter_consent_checked_contacts"
 OPT_OUT_HANDLER = "accounts.newsletter_opt_out_contacts"
 
 
@@ -334,6 +337,29 @@ def queue_account_consent(user) -> None:
     )
 
 
+def queue_account_consent_checked(user) -> None:
+    """After commit: push a form-collected account consent unless Relay holds an opt-out.
+
+    The onboarding engine's consents (an event, course or Slack signup's
+    explicit newsletter box) go here, never through :func:`queue_account_consent`:
+    a box ticked on a signup form must not override an unsubscribe, a bounce
+    or a complaint Relay already holds (``email-audience-merge.md`` rule 3).
+    """
+
+    if not user.newsletter_subscribed or user.newsletter_consented_at is None:
+        return
+    key = f"newsletter-consent-checked:{user.pk}:{_stamp(user.newsletter_consented_at)}"
+    transaction.on_commit(
+        partial(
+            queue_contacts_job,
+            CHECKED_CONSENT_HANDLER,
+            key,
+            {"user_id": user.pk},
+            {"user_id": user.pk},
+        )
+    )
+
+
 def queue_account_opt_out(user) -> None:
     """After commit: push the member's own account-page opt-out."""
 
@@ -359,6 +385,21 @@ def sync_account_consent(user_id: int) -> str:
     push_consent(user.email, consent_tags(user.newsletter_consent_source or ""))
     logger.info("newsletter_consent_synced", extra={"user_id": user_id})
     return "synced"
+
+
+def sync_account_consent_checked(user_id: int) -> str:
+    """The job half of :func:`queue_account_consent_checked`; returns the outcome."""
+
+    from accounts.models import User
+
+    user = User.objects.filter(pk=user_id).first()
+    if user is None or not user.newsletter_subscribed or not (user.email or "").strip():
+        return "skipped"
+    outcome = push_consent_unless_opted_out(
+        user.email, consent_tags(user.newsletter_consent_source or "")
+    )
+    logger.info("newsletter_consent_checked", extra={"user_id": user_id, "outcome": outcome})
+    return outcome
 
 
 def sync_account_opt_out(user_id: int) -> str:

@@ -367,11 +367,7 @@ def confirm(token: object, *, now=None) -> Confirmation:
 
     from community_base.mail.relay_contacts import RelayContactsError
 
-    from accounts.services.newsletter_relay import (
-        consent_tags,
-        push_consent,
-        relay_batch_opt_out_reasons,
-    )
+    from accounts.services.newsletter_relay import push_consent, relay_batch_opt_out_reasons
 
     now = now or timezone.now()
     row = pending_row(token, now=now)
@@ -392,10 +388,7 @@ def confirm(token: object, *, now=None) -> Confirmation:
     try:
         reason = relay_batch_opt_out_reasons([row.normalized_email])[0]
         if reason is None:
-            # A download without a course (``course_slug == ""``) adds no
-            # interest tag: the address is only subscribed.
-            interest = [f"{INTEREST_TAG_PREFIX}{row.course_slug}"] if row.course_slug else []
-            push_consent(row.normalized_email, [*consent_tags(CONSENT_SOURCE), *interest])
+            push_consent(row.normalized_email, interest_tags(row.course_slug))
     except (RelayContactsError, OSError):
         logger.warning(
             "course_interest_confirm_failed",
@@ -422,6 +415,88 @@ def confirm(token: object, *, now=None) -> Confirmation:
         extra={"signup_id": row.pk, "course_slug": row.course_slug, "outcome": row.outcome},
     )
     return result if reason is None else opted_out
+
+
+def interest_tags(course_slug: str) -> list[str]:
+    """The Relay tags a confirmed download signup carries, whichever path confirmed it.
+
+    ``consent-site`` and ``consent-course-download``, plus
+    ``course-interest-<course slug>`` for a worksheet of a course; a download
+    without a course (``course_slug == ""``) is only subscribed.
+    """
+
+    from accounts.services.newsletter_relay import consent_tags
+
+    interest = [f"{INTEREST_TAG_PREFIX}{course_slug}"] if course_slug else []
+    return [*consent_tags(CONSENT_SOURCE), *interest]
+
+
+#: The durable job that pushes an onboarding-confirmed signup to Relay.
+CONTACTS_HANDLER = "accounts.course_interest_contacts"
+
+
+def record_confirmed_interest(
+    download: CourseDownload,
+    *,
+    email: str,
+    contact_details: dict[str, str] | None = None,
+    now=None,
+) -> None:
+    """A download signup whose address the onboarding click just proved (issue #670).
+
+    The same record and the same Relay consent and tags as this module's own
+    confirmation (:func:`confirm`): one ``CourseInterestSignup`` row per
+    address and course, confirmed now, and pushed by a durable job after
+    commit (never a Relay call inside the caller's transaction).  An opt-out
+    held in Relay still wins (:func:`sync_confirmed_interest`).
+    """
+
+    from accounts.services.newsletter_relay import _stamp, queue_contacts_job
+
+    now = now or timezone.now()
+    normalized = normalized_email(email)
+    with transaction.atomic():
+        row, created = _request_row(normalized, download, now)
+        if not created:
+            row.submissions += 1
+            row.download_slug = download.slug
+            row.consent_version = CONSENT_VERSION
+        if contact_details is not None:
+            row.contact_details = contact_details
+        row.confirmed_at = now
+        row.outcome = row.Outcome.PENDING
+        row.opt_out_reason = ""
+        row.save()
+        key = f"course-interest:{row.pk}:{_stamp(now)}"
+        transaction.on_commit(
+            lambda: queue_contacts_job(
+                CONTACTS_HANDLER, key, {"signup_id": row.pk}, {"signup_id": row.pk}
+            )
+        )
+    logger.info(
+        "course_interest_confirmed_by_onboarding",
+        extra={"signup_id": row.pk, "course_slug": download.course_slug},
+    )
+
+
+def sync_confirmed_interest(signup_id: int) -> str:
+    """The job half of :func:`record_confirmed_interest`; returns the outcome."""
+
+    from accounts.models import CourseInterestSignup
+    from accounts.services.newsletter_relay import push_consent, relay_batch_opt_out_reasons
+
+    row = CourseInterestSignup.objects.filter(pk=signup_id, confirmed_at__isnull=False).first()
+    if row is None:
+        return "skipped"
+    if row.outcome == row.Outcome.SYNCED:
+        return "synced"
+    reason = relay_batch_opt_out_reasons([row.normalized_email])[0]
+    if reason is None:
+        push_consent(row.normalized_email, interest_tags(row.course_slug))
+    row.outcome = row.Outcome.SYNCED if reason is None else row.Outcome.OPTED_OUT
+    row.opt_out_reason = reason or ""
+    row.save(update_fields=["outcome", "opt_out_reason", "updated_at"])
+    return row.outcome
 
 
 # --- the form's rendering ---------------------------------------------------------------

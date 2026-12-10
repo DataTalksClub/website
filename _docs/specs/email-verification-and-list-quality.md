@@ -71,10 +71,20 @@ download form all ask it the same question (`claim`):
 - **Confirmed address**: continues as before -- one-click event seat, course
   registration confirmed at once. A form nobody proved on this post never
   turns its ticked newsletter box into consent.
-- **Any of our confirmation links** (event, course, new-visitor, account)
-  confirms the address and everything still waiting on it, across events and
-  courses (`confirm_address`), so one click is enough. A recorded newsletter
-  decision is never changed by the click.
+- **Any of our confirmation links** (event, course, new-visitor, account,
+  onboarding) confirms the address and everything still waiting on it, across
+  events and courses (`confirm_address`), so one click is enough. A recorded
+  newsletter decision is never changed by the click.
+
+Since issue #670 a visitor's event, course, worksheet or newsletter signup
+goes through the shared onboarding engine: the entrance questionnaire, then
+one onboarding link (`onboarding-verify`), whose click confirms the address
+(method `onboarding_link`) before the signup is made. Typing an address
+proves nothing, so even an address confirmed earlier gets the link. A member
+with saved questionnaire answers and a verified account address keeps the
+one-click paths above. Links the older per-flow emails already sent (event
+`verify`, the new-visitor course link, the download newsletter link) keep
+working until they expire.
 
 ## The owner's rules
 

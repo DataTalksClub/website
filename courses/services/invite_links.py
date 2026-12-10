@@ -63,6 +63,7 @@ __all__ = [
     "InviteLink",
     "InviterCount",
     "attribute_invite_referrer",
+    "attribute_remembered_invite",
     "campaign_inviter_counts",
     "cohort_invite_standings",
     "confirmed_invite_counts",
@@ -74,6 +75,7 @@ __all__ = [
     "invite_links_for_families",
     "pending_invite_count",
     "remember_invite_visit",
+    "remembered_invite",
 ]
 
 INVITE_QUERY_PARAM = "ref"
@@ -312,7 +314,24 @@ def attribute_invite_referrer(request, registration: CourseRegistration) -> bool
     if entry is None:
         return False
     request.session[SESSION_KEY] = remembered
-    if registration.referred_by_id is not None:
+    return attribute_remembered_invite(registration, entry)
+
+
+def remembered_invite(request, campaign: RegistrationCampaign) -> dict | None:
+    """The invite visit this session remembers for ``campaign``, left in place.
+
+    A signup that finishes elsewhere (the onboarding engine's emailed link,
+    on any device) carries it and hands it to :func:`attribute_remembered_invite`.
+    """
+
+    entry = (request.session.get(SESSION_KEY) or {}).get(str(campaign.pk))
+    return dict(entry) if isinstance(entry, dict) else None
+
+
+def attribute_remembered_invite(registration: CourseRegistration, entry: object) -> bool:
+    """Stamp ``referred_by`` from one remembered visit (same rules as the session path)."""
+
+    if not isinstance(entry, dict) or registration.referred_by_id is not None:
         return False
     try:
         inviter_id = int(entry["registration"])

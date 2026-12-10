@@ -16,7 +16,7 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.urls import reverse
 
 from ..models import EntranceAnswers, PendingIntent
-from ..registry import CompletionResult
+from ..registry import CompletionResult, HandlerBase, PageCopy
 
 #: The member invitation token the request page accepts as ``?invite=``;
 #: same salt and lifetime as ``slack_access.views``.
@@ -50,11 +50,20 @@ def _sponsor(token: object, user: Any) -> Any:
     return None if member.user_id == user.pk else member
 
 
-class SlackHandler:
+class SlackHandler(HandlerBase):
     kind = "slack"
     title = "join DataTalks.Club Slack"
-    newsletter_is_action = False
     return_to_result = True
+
+    def page_copy(self, context: Mapping[str, Any]) -> PageCopy:
+        return PageCopy(
+            title="Join DataTalks.Club Slack",
+            lede=(
+                "Tell us about yourself to request access. Our team reviews every request, "
+                "and an existing member can vouch for you."
+            ),
+            submit="Request access",
+        )
 
     def validate(self, context: Mapping[str, Any]) -> dict[str, Any]:
         invite = context.get("invite")

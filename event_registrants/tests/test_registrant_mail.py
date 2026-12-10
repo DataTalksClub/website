@@ -17,10 +17,12 @@ from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.utils import timezone
 
+from course_management.public_urls import slack_request_url
 from event_registrants import host_reminders, registrant_mail
 from event_registrants.models import DefaultEventHost, EventOperatorConfig
 from events.admin_services import _sync_event_speakers, serialize_admin_event
 from events.identity import create_event_identity
+from onboarding.tests.helpers import answered_member
 from test_support.event_pictures import TEST_EVENT_PICTURE
 
 JOIN_URL = "https://example.invalid/zoom/j/123?pwd=synthetic"
@@ -44,6 +46,30 @@ class RegistrantMailTestCase(TestCase):
     def confirmed_mail(self):
         return EmailDelivery.objects.filter(purpose=registrant_mail.CONFIRMED_PURPOSE)
 
+    def guest_link(self, email: str, *, newsletter_consent: bool | None = True):
+        """A guest's pending seat whose confirmation link went out before #670.
+
+        New visitors now go through the onboarding engine; links already sent
+        by the old email form keep working until they expire.
+        """
+
+        from events.identity import canonical_detail_path
+        from events.registration import EVENT_VERIFICATION_TTL, send_seat_verification
+
+        registration = EventRegistration.objects.create(
+            event=self.event,
+            original_email=email,
+            normalized_email=email,
+            status=EventRegistration.Status.PENDING_VERIFICATION,
+            verification_expires_at=timezone.now() + EVENT_VERIFICATION_TTL,
+            newsletter_consent=newsletter_consent,
+            newsletter_consent_version="synthetic" if newsletter_consent else "",
+            newsletter_consent_source="event-registration" if newsletter_consent else "",
+            newsletter_consented_at=timezone.now() if newsletter_consent else None,
+        )
+        send_seat_verification(registration, self.event, canonical_detail_path(self.event))
+        return registration
+
     def seat(self, email: str, *, status=EventRegistration.Status.CONFIRMED, **extra):
         return EventRegistration.objects.create(
             event=self.event,
@@ -65,6 +91,7 @@ class ConfirmationTests(RegistrantMailTestCase):
         )
         member.newsletter_subscribed = True
         member.save(update_fields=["newsletter_subscribed"])
+        answered_member(member)
         # One click needs an address confirmed by one of our links (intake
         # 223bd9d8); ``test_first_touch`` pins the unconfirmed member.
         from courses.models.email_verification import EmailVerification
@@ -86,11 +113,8 @@ class ConfirmationTests(RegistrantMailTestCase):
         self.assertTrue(context["event_url"].endswith(self.path))
         self.assertTrue(context["calendar_url"].startswith("https://calendar.google.com/"))
 
-    def test_email_registration_gets_the_link_only_after_confirming(self) -> None:
-        self.client.post(
-            f"{self.path}/register",
-            data={"email": "guest@example.invalid", "newsletter_consent": "on"},
-        )
+    def test_an_old_guest_link_gets_the_join_link_only_after_confirming(self) -> None:
+        self.guest_link("guest@example.invalid")
         verify = EmailDelivery.objects.get(purpose="event-registration-verify")
         self.assertNotIn(JOIN_URL, str(verify.context_data))
         self.assertFalse(self.confirmed_mail().exists())
@@ -165,7 +189,11 @@ class HostReminderTests(RegistrantMailTestCase):
         self.assertTrue(other.event_host_links.filter(host=self.host, role="host").exists())
         (confirmed,) = self.host_mail(registrant_mail.CONFIRMED_PURPOSE)
         self.assertEqual(confirmed.recipient_email, "host@example.invalid")
-        self.assertEqual(confirmed.context_data, registrant_mail.seat_context(seat))
+        self.assertEqual(
+            confirmed.context_data,
+            # Plus the Join DataTalks.Club Slack button (#670).
+            {**registrant_mail.seat_context(seat), "slack_url": slack_request_url()},
+        )
 
         # The worker's reconciliation, and a second publication save, add nothing.
         host_reminders.plan_host_reminders()
@@ -478,10 +506,7 @@ class AcademySessionSenderTests(RegistrantMailTestCase):
         self.assertEqual(delivery.transport_options, {"reply_to": ["alexey@datatalks.club"]})
 
     def test_verify_confirmed_and_reminder_come_from_alexey(self) -> None:
-        self.client.post(
-            f"{self.path}/register",
-            data={"email": "guest@example.invalid", "newsletter_consent": "on"},
-        )
+        self.guest_link("guest@example.invalid")
         verify = EmailDelivery.objects.get(purpose="event-registration-verify")
         self.assert_from_alexey(verify)
         verify_url = verify.context_data["verify_url"]

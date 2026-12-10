@@ -534,6 +534,19 @@ def newsletter(request: HttpRequest) -> HttpResponse:
         company = str(request.POST.get("company") or "")
         page = str(request.POST.get("page") or request.build_absolute_uri())
 
+    questionnaire = _newsletter_questionnaire(request, email=email, company=company, page=page)
+    if questionnaire is not None:
+        if wants_json:
+            return JsonResponse(
+                {
+                    "ok": True,
+                    "status": "questionnaire",
+                    "message": "One more step: tell us a little about yourself.",
+                    "redirect": questionnaire["Location"],
+                }
+            )
+        return questionnaire
+
     result = queue_newsletter_subscription(email, company=company, page=page)
     if wants_json:
         body: dict[str, Any] = {"ok": result.ok, "status": result.status, "message": result.message}
@@ -545,6 +558,39 @@ def newsletter(request: HttpRequest) -> HttpResponse:
     context["newsletter_result"] = result
     context["submitted_email"] = "" if result.ok else email
     return render(request, "core/newsletter.html", context, status=result.http_status)
+
+
+def _newsletter_questionnaire(
+    request: HttpRequest, *, email: str, company: str, page: str
+) -> HttpResponse | None:
+    """The onboarding entrance for a valid address that still needs the questionnaire.
+
+    Issue #670: a visitor (or a member without saved answers) answers the
+    entrance questionnaire and confirms the address before the signup is
+    queued; the confirmation completes through the same queued Relay call
+    (``onboarding.handlers.newsletter``).  ``None`` keeps the direct queue: a
+    member with saved answers and a verified address, the honeypot, and an
+    invalid address (the form shows its own error).
+    """
+
+    from django.core.exceptions import ValidationError
+    from django.core.validators import validate_email
+
+    from onboarding import entry as onboarding_entry
+
+    if company.strip() or not onboarding_entry.needs_questionnaire(request.user):
+        return None
+    try:
+        validate_email(email.strip().lower())
+    except ValidationError:
+        return None
+    return onboarding_entry.begin(
+        request,
+        "newsletter",
+        context={},
+        answers={"page": page.strip()[:2048]},
+        email=email.strip(),
+    )
 
 
 @csrf_exempt

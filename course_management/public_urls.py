@@ -64,3 +64,13 @@ def public_route_url(route_name, route_kwargs=None):
     else:
         path = reverse(route_name, kwargs=route_kwargs)
     return public_url(path)
+
+
+def slack_request_url() -> str:
+    """The DTC Slack request page every confirmation email's button opens (issue #670).
+
+    Never a Slack URL: the page opens the request flow, and staff approval
+    sends the separate invitation.
+    """
+
+    return public_url(reverse("slack-access:application"))
