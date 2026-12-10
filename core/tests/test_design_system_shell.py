@@ -418,7 +418,7 @@ class DesignFiveAShellTests(PublicPageFixtures):
                 self.assertEqual(academy, ["/academy/"])
                 if name in stripe_pages:
                     self.assertIn("data-academy-cta", body)
-                    self.assertIn("Thinking about a full-time intensive bootcamp?", body)
+                    self.assertIn("Full-time courses at DataTalks.Club Academy", body)
                     self.assertIn("Check out DataTalks.Club Academy.", body)
                 else:
                     self.assertNotIn("data-academy-cta", body)
