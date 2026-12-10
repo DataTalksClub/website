@@ -616,6 +616,39 @@ class PregenerateDiskTierTests(_TierCase):
         self.assertEqual(report["generated"], 4)  # 96/192/256/480
         self.assertFalse(self.root.exists())
 
+    def test_without_a_tier_a_first_prose_request_makes_one_storage_read(self) -> None:
+        from django.test import override_settings
+
+        from content import media_disk_tier
+
+        original = _png(1300, 650)
+        checksum = hashlib.sha256(original).hexdigest()
+        record = {**PROSE_RECORD, "provenance": {"checksum": checksum}}
+        self.assertNotIn("width", record)
+        store = self._store(set())
+        with override_settings(PUBLIC_MEDIA_DISK_TIER_ROOT=None):
+            media_disk_tier.reset_state()
+            with (
+                patch("content.media_variants.catalogue.media", return_value=[record]),
+                patch("content.media_variants.read_media_object", return_value=original),
+            ):
+                media_variants.pregenerate_missing(store=store)
+
+            for width in (480, 800, 1200):
+                media_variants._cache.clear()
+                caches["default"].clear()
+                store.fetch_variant.reset_mock()
+                with (
+                    self.subTest(width=width),
+                    patch("content.media_variants.media_store", return_value=store),
+                    patch("content.media_variants.read_media_object") as request_read,
+                ):
+                    payload = media_variants.render_variant(record, width)
+                    self.assertEqual(Image.open(io.BytesIO(payload)).width, width)
+                    self.assertEqual(store.fetch_variant.call_count, 1)
+                    request_read.assert_not_called()
+        self.assertFalse(self.root.exists())
+
     def test_prune_removes_only_old_unpublished_files(self) -> None:
         import os
         import time
