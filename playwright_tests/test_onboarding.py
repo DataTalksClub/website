@@ -181,7 +181,7 @@ def test_newsletter_signup_goes_through_onboarding(page: Page, live_server, sett
     result = page.get_by_text(re.compile("subscribed to the weekly DataTalks.Club newsletter"))
     expect(result).to_be_visible()
     join = page.get_by_role("link", name="Join DataTalks.Club Slack", exact=True)
-    expect(join).to_have_attribute("href", "/community/slack/")
+    expect(join).to_have_attribute("href", "/slack?join=1#join")
     assert_accessible_page(page, f"onboarding.done.newsletter.{width}")
     _shot(page, "result-newsletter", width)
     # The one newsletter pipeline: the queued Relay signup (its welcome email

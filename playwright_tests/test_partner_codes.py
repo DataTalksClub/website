@@ -118,6 +118,8 @@ def test_operator_creates_and_disables_a_code_and_the_link_routes(page, live_ser
 
         _sign_in(public, live_server, _member(f"partner-visitor-{width}"))
         public.goto(live_server.url + "/slack?join=1&partner=ACME-CORP#join")
+        # Same document apart from the fragment, so reload to send the new cookie.
+        public.reload()
         form = public.locator('[data-slack-join="form"]')
         expect(form.get_by_text("Partner code: ACME-CORP")).to_be_visible()
         expect(form.locator('input[name="partner"]')).to_have_value("ACME-CORP")
