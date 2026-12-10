@@ -67,6 +67,12 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/services/certificates.py",
     "courses/tests/test_certificate_template_admin.py",
     "courses/tests/test_certificates.py",
+    # Scheduled coursework closeout and certificate delivery (issue 704).
+    "courses/services/deadline_automation.py",
+    "courses/services/deadline_availability.py",
+    "courses/services/deadline_notices.py",
+    "courses/tests/test_deadline_automation.py",
+    "courses/tests/test_zoomcamp_certificate_template_migration.py",
     # `dtc courses instructors`: a course family's instructor list (2026-12-09).
     "courses/instructor_capabilities.py",
     "courses/services/instructors_admin.py",

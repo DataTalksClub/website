@@ -66,6 +66,13 @@ if APEX_CUTOVER_ENABLED:
     PUBLIC_BASE_URL = CANONICAL_ORIGIN
     COMMUNITY_BASE["SITE_URL"] = CANONICAL_ORIGIN
 
+if ACCOUNT_CANONICAL_ORIGIN == "https://datatalks.club":
+    # Leave older coursework to operators. An explicit empty override
+    # pauses the dated automation in both the web and worker containers.
+    COMMUNITY_BASE["COURSEWORK_DEADLINE_START_AT"] = os.getenv(  # noqa: F405
+        "COURSEWORK_DEADLINE_START_AT", "2026-12-10T00:00:00Z"
+    )
+
 # Anonymous-only full-page cache for public GETs (core.page_cache): the first
 # anonymous render of a public page is stored for PAGE_CACHE_TTL_SECONDS and
 # later anonymous GETs are served from the shared database-backed cache with

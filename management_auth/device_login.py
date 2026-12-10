@@ -48,6 +48,16 @@ EVENT_SCOPES = (
     "events.manage.reminders",
     "events.manage.speakers.list",
     "events.manage.speakers.create",
+    # ``dtc events series list|create|attach`` (intake 9571d53a: hidden internal
+    # series). Kept minimal: a full admin's device credential must stay within the
+    # 64-scope credential limit (see test_device_login_scope_budget).
+    "events.series.list",
+    "events.series.create",
+    "events.series.attach",
+    # Livestream automation status, opt-in and retry (intake 9571d53a).
+    "events.livestream.read",
+    "events.livestream.write",
+    "events.livestream.retry",
 )
 # The course page's own data the CLI edits (``dtc courses instructors``).
 COURSE_PAGE_SCOPES = (

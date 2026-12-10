@@ -982,8 +982,14 @@ def update_event(
     if picture is not None:
         _store_event_picture(event, picture)
     # An edit that changes no column writes no row (and bumps no cache).
-    if _field_values(event) != stored_event:
-        event.save()
+    changed_event = _field_values(event)
+    changed_columns = tuple(
+        name for name, value in changed_event.items() if value != stored_event.get(name)
+    )
+    if changed_columns:
+        # Only the changed columns: a full save would also re-ensure the
+        # series room on every edit (``event_qna.series_rooms``).
+        event.save(update_fields=(*changed_columns, "updated_at"))
 
     if "speakers" in data and data["speakers"] is not None:
         _sync_event_speakers(event, [str(item) for item in data["speakers"]])

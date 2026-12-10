@@ -1,0 +1,408 @@
+"""Event livestream automation: state machine, admin API and Studio panel (synthetic data)."""
+
+from __future__ import annotations
+
+import json
+import uuid
+from datetime import timedelta
+from typing import Any
+from unittest.mock import patch
+
+from community_base.jobs.models import JobIntent
+from django.contrib.auth import get_user_model
+from django.test import Client, TestCase, override_settings
+from django.urls import reverse
+from django.utils import timezone
+
+from accounts.studio_roles import set_single_studio_role, synchronize_studio_roles
+from accounts.studio_test_support import make_studio_user
+from event_livestream import dapier
+from event_livestream.dapier import DapierError
+from event_livestream.models import EventLivestream
+from event_livestream.services import configure_livestream, reconcile_due, retry_livestream
+from events.launch_mail import HANDLER
+from events.tests.cohort_fixtures import make_event
+from management_auth.constants import DEFAULT_CREDENTIAL_LIFETIME, DIGEST_ALGORITHM, DIGEST_VERSION
+from management_auth.models import APICredential, APIPrincipal
+from management_auth.services import create_principal
+from management_auth.tokens import encode_secret, generate_token
+
+User = get_user_model()
+REAL_CALL = dapier.call
+ZOOM = "81234567890"
+WATCH = "https://www.youtube.com/watch?v=abcDeFG1234"
+STUDIO = "https://studio.youtube.com/video/abcDeFG1234/livestreaming"
+SETTINGS = {
+    "EVENT_LIVESTREAM_DAPIER_URL": "https://dapier.example.invalid",
+    "EVENT_LIVESTREAM_DAPIER_TOKEN": "x" * 40,
+}
+
+
+class FakeDapier:
+    """Records every operation; the meeting starts only when the test says so."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+        self.meeting_started = False
+        self.youtube_live = False
+        self.fail: dict[str, DapierError] = {}
+
+    def __call__(self, op: str, payload: dict[str, Any], **_: Any) -> dict[str, Any]:
+        self.calls.append((op, payload))
+        if op in self.fail:
+            raise self.fail[op]
+        if op == "prepare":
+            created = {}
+            if payload.get("zoom_create"):
+                created = {"zoom_meeting_id": "89999999999", "zoom_meeting_created": True}
+            return {
+                "broadcast_id": payload.get("broadcast_id") or "abcDeFG1234",
+                "stream_id": payload.get("stream_id") or "stream-1",
+                "watch_url": WATCH,
+                "studio_url": STUDIO,
+                **created,
+            }
+        if op == "delete":
+            return {"zoom_meeting_deleted": bool(payload.get("zoom_meeting_id"))}
+        if op == "start":
+            if not self.meeting_started:
+                raise DapierError("meeting_not_started", "The host has not started the meeting.")
+            return {"status": "started"}
+        if op == "check":
+            return {"life_cycle_status": "live" if self.youtube_live else "ready"}
+        return {}
+
+    def ops(self) -> list[str]:
+        return [op for op, _ in self.calls]
+
+
+@override_settings(**SETTINGS)
+class LivestreamStateMachineTests(TestCase):
+    def setUp(self) -> None:
+        self.event = make_event("Synthetic livestream rehearsal", days=1)
+        self.start = self.event.start_datetime
+        self.fake = FakeDapier()
+        patcher = patch.object(dapier, "call", self.fake)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _enable(self, **extra: Any) -> EventLivestream:
+        configure_livestream(
+            {"mode": "auto", "zoom_meeting_id": ZOOM, "source_ref": "dataops:card:abc", **extra},
+            event_id=self.event.content_id,
+        )
+        return EventLivestream.objects.get(event=self.event)
+
+    def _tick(self, at) -> EventLivestream:
+        reconcile_due(at)
+        return EventLivestream.objects.get(event=self.event)
+
+    def test_card_meeting_is_reused_and_never_recreated(self) -> None:
+        self._enable()
+        self._tick(self.start - timedelta(minutes=30))
+        prepare = self.fake.calls[0][1]
+        self.assertEqual(prepare["zoom_meeting_id"], ZOOM)
+        self.assertNotIn("zoom_create", prepare)
+
+    def test_missing_meeting_is_created_at_t60_once_and_kept_across_syncs(self) -> None:
+        configure_livestream(
+            {"mode": "auto", "zoom_meeting_id": None}, event_id=self.event.content_id
+        )
+        row = self._tick(self.start - timedelta(minutes=61))
+        self.assertEqual(self.fake.ops(), [])
+        row = self._tick(self.start - timedelta(minutes=59))
+        prepare = self.fake.calls[0][1]
+        self.assertIsNone(prepare["zoom_meeting_id"])
+        self.assertEqual(prepare["zoom_create"]["duration_minutes"], 60)
+        self.assertEqual((row.zoom_meeting_id, row.zoom_meeting_created), ("89999999999", True))
+        # The Card syncs again with no meeting of its own: the created one stays.
+        configure_livestream(
+            {"mode": "auto", "zoom_meeting_id": None}, event_id=self.event.content_id
+        )
+        row = EventLivestream.objects.get(event=self.event)
+        self.assertEqual(row.zoom_meeting_id, "89999999999")
+        self.assertEqual(row.state, "prepared")
+        # A reschedule asks Dapier to reconcile the same marked meeting, not a new one.
+        new_start = self.start + timedelta(minutes=15)
+        self.event.start_datetime = new_start
+        self.event.end_datetime = new_start + timedelta(hours=1)
+        self.event.save(update_fields=("start_datetime", "end_datetime"))
+        self._tick(self.start - timedelta(minutes=40))
+        again = self.fake.calls[1][1]
+        self.assertIsNone(again["zoom_meeting_id"])
+        self.assertIn("zoom_create", again)
+        # Turning it off deletes only what automation created.
+        configure_livestream({"mode": "off"}, event_id=self.event.content_id)
+        row = self._tick(self.start - timedelta(minutes=35))
+        self.assertEqual(self.fake.calls[-1], ("delete", self.fake.calls[-1][1]))
+        self.assertEqual(self.fake.calls[-1][1]["zoom_meeting_id"], "89999999999")
+        self.assertEqual(row.zoom_meeting_id, "")
+
+    def test_card_meeting_is_never_sent_for_deletion(self) -> None:
+        self._enable()
+        self._tick(self.start - timedelta(minutes=30))
+        configure_livestream({"mode": "off"}, event_id=self.event.content_id)
+        self._tick(self.start - timedelta(minutes=20))
+        self.assertIsNone(self.fake.calls[-1][1]["zoom_meeting_id"])
+
+    def test_full_timeline_prepares_at_t60_waits_for_host_and_sends_once_live(self) -> None:
+        row = self._enable(privacy="unlisted")
+        self.assertEqual(row.state, "waiting")
+
+        row = self._tick(self.start - timedelta(minutes=61))
+        self.assertEqual(row.state, "waiting")
+        self.assertEqual(self.fake.ops(), [])
+
+        row = self._tick(self.start - timedelta(minutes=59))
+        self.assertEqual(row.state, "prepared")
+        self.assertEqual(row.broadcast_id, "abcDeFG1234")
+        prepare = self.fake.calls[0][1]
+        self.assertEqual(prepare["privacy"], "unlisted")
+        self.assertEqual(prepare["zoom_meeting_id"], ZOOM)
+        self.assertEqual(prepare["event_ref"], f"dtc-event-{self.event.content_id}")
+
+        # Before the scheduled start nothing is started, even if the host is in early.
+        self.fake.meeting_started = True
+        row = self._tick(self.start - timedelta(minutes=5))
+        self.assertNotIn("start", self.fake.ops())
+        self.assertEqual(row.state, "prepared")
+
+        # At start time but the host has not started Zoom: wait, no error.
+        self.fake.meeting_started = False
+        row = self._tick(self.start + timedelta(seconds=30))
+        self.assertEqual(row.state, "prepared")
+        self.assertEqual(row.last_error_code, "")
+
+        self.fake.meeting_started = True
+        row = self._tick(self.start + timedelta(minutes=1))
+        self.assertEqual(row.state, "starting")
+        self.assertFalse(JobIntent.objects.filter(handler=HANDLER).exists())
+
+        self.fake.youtube_live = True
+        row = self._tick(self.start + timedelta(minutes=2))
+        self.assertEqual(row.state, "sent")
+        self.event.refresh_from_db()
+        self.assertEqual(self.event.location, WATCH)
+        self.assertEqual(JobIntent.objects.filter(handler=HANDLER).count(), 1)
+
+        # Sent rows are never visited again.
+        calls = len(self.fake.calls)
+        self._tick(self.start + timedelta(minutes=3))
+        self.assertEqual(len(self.fake.calls), calls)
+        self.assertEqual(JobIntent.objects.filter(handler=HANDLER).count(), 1)
+
+    def test_reschedule_reprepares_with_the_same_ids(self) -> None:
+        self._enable()
+        self._tick(self.start - timedelta(minutes=30))
+        new_start = self.start + timedelta(minutes=20)
+        self.event.start_datetime = new_start
+        self.event.end_datetime = new_start + timedelta(hours=1)
+        self.event.save(update_fields=("start_datetime", "end_datetime"))
+        row = self._tick(self.start - timedelta(minutes=29))
+        self.assertEqual(self.fake.ops(), ["prepare", "prepare"])
+        second = self.fake.calls[1][1]
+        self.assertEqual(second["broadcast_id"], "abcDeFG1234")
+        self.assertEqual(second["scheduled_start"], new_start.isoformat())
+        self.assertEqual(row.prepared_for_start, new_start)
+
+    def test_manual_suspends_every_provider_call(self) -> None:
+        self._enable()
+        configure_livestream({"mode": "manual"}, event_id=self.event.content_id)
+        row = self._tick(self.start + timedelta(minutes=1))
+        self.assertEqual(row.state, "manual")
+        self.assertEqual(self.fake.ops(), [])
+
+    def test_off_deletes_unused_prepared_resources(self) -> None:
+        self._enable()
+        self._tick(self.start - timedelta(minutes=30))
+        configure_livestream({"mode": "off"}, event_id=self.event.content_id)
+        row = self._tick(self.start - timedelta(minutes=20))
+        self.assertEqual(self.fake.ops(), ["prepare", "delete"])
+        self.assertEqual(row.broadcast_id, "")
+        self.assertEqual(row.state, "off")
+
+    def test_missing_scopes_fails_and_retry_resumes_from_stored_ids(self) -> None:
+        self._enable()
+        self.fake.fail["prepare"] = DapierError("missing_scopes", "Grant the livestream scopes.")
+        for minute in range(59, 40, -3):
+            row = self._tick(self.start - timedelta(minutes=minute))
+        self.assertEqual(row.state, "failed")
+        self.assertFalse(row.provider_ready)
+        self.assertEqual(row.last_error_code, "missing_scopes")
+        del self.fake.fail["prepare"]
+        retry_livestream(event_id=self.event.content_id)
+        row = self._tick(self.start - timedelta(minutes=30))
+        self.assertEqual(row.state, "prepared")
+        self.assertEqual(row.last_error_code, "")
+
+    def test_manual_launch_from_studio_stops_automation_without_second_email(self) -> None:
+        from community_base.kernel.services import ServiceContext
+
+        from events.admin_services import launch_event
+
+        self._enable()
+        self._tick(self.start - timedelta(minutes=30))
+        launch_event(
+            self.event.content_id,
+            "https://www.youtube.com/watch?v=zzzzzzzzzzz",
+            expected_sequence=self.event.ics_sequence,
+            context=ServiceContext.from_current(actor_ref="staff:test"),
+        )
+        self.fake.meeting_started = self.fake.youtube_live = True
+        row = self._tick(self.start + timedelta(minutes=1))
+        self.assertEqual(row.state, "manual")
+        self.assertEqual(row.last_error_code, "manual_launch_exists")
+        self.assertEqual(JobIntent.objects.filter(handler=HANDLER).count(), 1)
+
+    def test_unconfigured_dapier_reports_not_configured(self) -> None:
+        self._enable()
+        with (
+            override_settings(EVENT_LIVESTREAM_DAPIER_TOKEN=""),
+            patch.object(dapier, "call", REAL_CALL),
+        ):
+            row = self._tick(self.start - timedelta(minutes=30))
+        self.assertEqual(row.state, "failed")
+        self.assertEqual(row.last_error_code, "not_configured")
+
+
+class LivestreamApiTests(TestCase):
+    def setUp(self) -> None:
+        synchronize_studio_roles()
+        self.operator = User.objects.create_user(
+            username="ls-op", email="ls-op@example.invalid", password="pw", is_staff=True
+        )
+        set_single_studio_role(self.operator, "event_operator")
+        group = self.operator.groups.first()
+        assert group is not None
+        self.permissions = list(group.permissions.all())
+        self.client = Client()
+        self.event = make_event("Synthetic livestream API event")
+        self.url = f"/api/v1/admin/events/{self.event.content_id}/livestream"
+
+    def _headers(self, scopes: list[str]) -> dict[str, str]:
+        principal = create_principal(
+            kind=APIPrincipal.Kind.SERVICE,
+            name="Synthetic",
+            identity_snapshot=f"synthetic-{uuid.uuid4().hex[:8]}",
+            user=None,
+            created_by=self.operator,
+            permissions=self.permissions,
+        )
+        generated = generate_token()
+        APICredential.objects.create(
+            principal=principal,
+            name="t",
+            prefix=generated.prefix,
+            digest_algorithm=DIGEST_ALGORITHM,
+            digest_version=DIGEST_VERSION,
+            secret_digest=encode_secret(generated.secret),
+            scopes=scopes,
+            expires_at=timezone.now() + DEFAULT_CREDENTIAL_LIFETIME,
+            created_by=self.operator,
+        )
+        return {"Authorization": f"Bearer {generated.raw}"}
+
+    def test_scoped_token_reads_and_writes_the_opt_in(self) -> None:
+        headers = self._headers(
+            ["events.livestream.read", "events.livestream.write", "events.livestream.retry"]
+        )
+        response = self.client.get(self.url, headers=headers)
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()["livestream"]["state"], "off")
+
+        response = self.client.put(
+            self.url,
+            data=json.dumps(
+                {
+                    "mode": "auto",
+                    "zoom_meeting_id": "812 3456 7890",
+                    "source_ref": "dataops:card:4bb6c8d2",
+                    "privacy": "unlisted",
+                }
+            ),
+            content_type="application/json",
+            headers=headers,
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        body = response.json()["livestream"]
+        self.assertEqual(
+            (body["mode"], body["state"], body["zoom_meeting_id"]),
+            ("auto", "waiting", ZOOM),
+        )
+        self.assertNotIn("stream_key", json.dumps(body))
+
+        response = self.client.post(
+            self.url + "/retry", content_type="application/json", headers=headers
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+
+    def test_other_scopes_and_anonymous_are_refused(self) -> None:
+        self.assertIn(self.client.get(self.url).status_code, {401, 403})
+        headers = self._headers(["events.manage.list"])
+        self.assertEqual(self.client.get(self.url, headers=headers).status_code, 403)
+        read_only = self._headers(["events.livestream.read"])
+        response = self.client.put(
+            self.url,
+            data=json.dumps({"mode": "manual"}),
+            content_type="application/json",
+            headers=read_only,
+        )
+        self.assertEqual(response.status_code, 403)
+
+    def test_invalid_zoom_id_is_a_validation_error(self) -> None:
+        headers = self._headers(["events.livestream.write"])
+        response = self.client.put(
+            self.url,
+            data=json.dumps({"mode": "auto", "zoom_meeting_id": "abc"}),
+            content_type="application/json",
+            headers=headers,
+        )
+        self.assertEqual(response.status_code, 400)
+
+
+class LivestreamStudioPanelTests(TestCase):
+    def setUp(self) -> None:
+        self.event = make_event("Synthetic livestream Studio event")
+        self.staff = make_studio_user(username="ls-studio", roles=("site_admin",))
+        self.client.force_login(self.staff)
+        self.detail = reverse("studio:event-identity-detail", args=[self.event.content_id])
+
+    def test_no_panel_without_an_opt_in(self) -> None:
+        response = self.client.get(self.detail)
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, "Automatic livestream")
+        self.assertContains(response, "Save and email attendees")
+
+    def test_panel_shows_status_and_switches_to_manual(self) -> None:
+        configure_livestream(
+            {"mode": "auto", "zoom_meeting_id": ZOOM}, event_id=self.event.content_id
+        )
+        response = self.client.get(self.detail)
+        self.assertContains(response, "Automatic livestream")
+        self.assertContains(response, ZOOM)
+        self.assertContains(response, "Switch to manual")
+        self.assertContains(response, "Save and email attendees")
+
+        response = self.client.post(
+            reverse("studio:event-livestream", args=[self.event.content_id]), {"mode": "manual"}
+        )
+        self.assertEqual(response.status_code, 302)
+        row = EventLivestream.objects.get(event=self.event)
+        self.assertEqual((row.mode, row.state), ("manual", "manual"))
+        response = self.client.get(self.detail)
+        self.assertContains(response, "Resume automatic")
+
+    def test_failed_row_offers_retry(self) -> None:
+        configure_livestream(
+            {"mode": "auto", "zoom_meeting_id": ZOOM}, event_id=self.event.content_id
+        )
+        EventLivestream.objects.filter(event=self.event).update(
+            state="failed", last_error_code="missing_scopes", last_error_message="Grant scopes."
+        )
+        response = self.client.get(self.detail)
+        self.assertContains(response, "Grant scopes.")
+        response = self.client.post(
+            reverse("studio:event-livestream-retry", args=[self.event.content_id])
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(EventLivestream.objects.get(event=self.event).state, "waiting")

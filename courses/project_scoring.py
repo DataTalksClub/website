@@ -1,18 +1,18 @@
 import logging
-
 from time import time
 
+from community_base.coursework.deadlines import effective_deadline
 from django.db import transaction
 from django.utils import timezone
 
 from course_management.observability import record_event
 from courses.models.project import (
     InvalidCriteriaAnswerError,
-    Project,
-    ProjectSubmission,
     PeerReview,
-    ProjectState,
+    Project,
     ProjectEvaluationScore,
+    ProjectState,
+    ProjectSubmission,
 )
 
 from . import project_assignment
@@ -20,7 +20,6 @@ from .leaderboard import update_leaderboard
 from .project_score_calculation import (
     calculate_project_scoring,
 )
-
 
 logger = logging.getLogger(__name__)
 
@@ -33,7 +32,7 @@ def _validate_project_scoreable(project: Project) -> str | None:
     if project.state != ProjectState.PEER_REVIEWING.value:
         return "Project is not in 'PEER_REVIEWING' state"
 
-    if project.peer_review_due_date > timezone.now():
+    if effective_deadline(project.peer_review_due_date) > timezone.now():
         return (
             "The peer review due date is in the future. Update the due date to score the project."
         )

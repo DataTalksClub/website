@@ -1,19 +1,18 @@
 import logging
-
-from time import time
-from enum import Enum
-from dataclasses import dataclass
 from collections import defaultdict
+from dataclasses import dataclass
+from enum import Enum
+from time import time
 
+from community_base.coursework.deadlines import effective_deadline
+from django.db import transaction
 from django.utils import timezone
 
-from django.db import transaction
-
 from course_management.observability import record_event
+from courses.services.launch_validation import serialize_rows
 
 from . import assignment_statistics, leaderboard
 from .homework_score_calculation import update_score
-
 from .models.homework import (
     Answer,
     AnswerTypes,
@@ -22,7 +21,6 @@ from .models.homework import (
     Question,
     Submission,
 )
-
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +38,7 @@ class HomeworkScoringBatch:
 
 
 def _homework_scoring_error(homework, homework_id, force=False):
-    if homework.due_date > timezone.now():
+    if effective_deadline(homework.due_date) > timezone.now():
         return (
             "The due date for "
             f"{homework_id} is in the future. Update the due date to score."
@@ -175,7 +173,9 @@ def score_homework_submissions(
         t0 = time()
         logger.info(f"Scoring submissions for homework {homework_id}")
 
-        homework = Homework.objects.get(pk=homework_id)
+        rows = Homework.objects.filter(pk=homework_id)
+        serialize_rows(rows)
+        homework = rows.get()
         record_event(
             "homework.scoring_started",
             properties={

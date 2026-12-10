@@ -17,7 +17,7 @@ from core.cache_backends import cache_configuration
 from core.runtime_identity import read_runtime_identity
 from website.loginas_policy import can_login_as
 
-from .announcements import announcement_configuration
+from .announcements import announcement_configuration, livestream_configuration
 from .operator_alerts import (
     NEWSLETTER_RECONCILE_APPLY as NEWSLETTER_RECONCILE_APPLY,
 )
@@ -171,6 +171,7 @@ INSTALLED_APPS = [
     "community_base.coursework",
     "community_base.homework_steps",
     "event_qna",
+    "event_livestream.apps.EventLivestreamConfig",
     "surveys.apps.SurveysConfig",
     "partners.apps.PartnersConfig",
     "event_registrants",
@@ -666,6 +667,8 @@ CONTENT_SYNC_CI = {
 # validates each key, so the mapping is typed permissively on purpose.
 COMMUNITY_BASE: dict[str, Any] = {
     "SITE_KEY": "dtc",
+    "COURSEWORK_DEADLINE_BACKEND": "courses.services.deadline_automation.DeadlineBackend",
+    "COURSEWORK_DEADLINE_START_AT": os.getenv("COURSEWORK_DEADLINE_START_AT", ""),
     "ACCESS_POLICY": "community_base.kernel.access.RegisteredOnlyPolicy",
     "JOBS_BACKEND": "relay",
     "MAIL_BACKEND": "relay",
@@ -783,6 +786,16 @@ COMMUNITY_BASE: dict[str, Any] = {
     COURSE_SLACK_DAPIER_TOKEN,
     COURSE_SLACK_DAPIER_CONNECTION,
 ) = announcement_configuration(os.environ)
+
+# Event livestream automation talks to Dapier's typed livestream endpoint.
+# Unset URL/token keeps automation inert (rows report not_configured).
+(
+    EVENT_LIVESTREAM_DAPIER_URL,
+    EVENT_LIVESTREAM_DAPIER_TOKEN,
+    EVENT_LIVESTREAM_DAPIER_AGENT,
+    EVENT_LIVESTREAM_YOUTUBE_CONNECTION,
+    EVENT_LIVESTREAM_ZOOM_CONNECTION,
+) = livestream_configuration(os.environ)
 
 # Provider secrets are resolved only at the Slack boundary, never persisted in content.
 SLACK_INVITE_URL = os.getenv("SLACK_INVITE_URL", "")

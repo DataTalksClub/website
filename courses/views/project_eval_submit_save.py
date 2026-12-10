@@ -2,8 +2,8 @@ import re
 from collections.abc import Iterable
 
 from community_base.coursework.peer_review_form import (
-    missing_criteria_message,
     autosave,
+    missing_criteria_message,
     save_review,
 )
 from django.contrib import messages
@@ -18,11 +18,11 @@ from courses.models.project import (
     PeerReview,
     PeerReviewState,
     Project,
-    ProjectState,
     ReviewCriteria,
     ReviewCriteriaTypes,
     project_yaml_criteria,
 )
+from courses.services.deadline_availability import project_accepting_reviews
 from courses.views.homework_learning_links import (
     clean_learning_in_public_links,
 )
@@ -45,7 +45,7 @@ def locked_peer_reviewing_project(project: Project) -> Project:
     """
 
     locked = Project.objects.select_for_update().get(pk=project.pk)
-    if locked.state != ProjectState.PEER_REVIEWING.value:
+    if not project_accepting_reviews(locked):
         raise ValidationError("Peer review form is closed.")
     return locked
 

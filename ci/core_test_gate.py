@@ -66,6 +66,7 @@ CORE_DJANGO_TEST_MODULES: Final[tuple[str, ...]] = (
     "courses.tests.test_homework_learner_state",
     "courses.tests.test_project_form_adapter",
     "courses.tests.test_scoring_async",
+    "courses.tests.test_deadline_automation",
     # 5. Events & Academy core flows
     "events.tests.test_lifecycle",
     "academy.tests.test_signups",

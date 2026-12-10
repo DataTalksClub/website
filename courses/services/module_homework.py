@@ -258,7 +258,9 @@ def answer_mode(
 
     if not getattr(user, "is_authenticated", False):
         return PUBLIC
-    is_open = homework.state == HomeworkState.OPEN.value
+    from courses.services.deadline_availability import homework_accepting_submissions
+
+    is_open = homework_accepting_submissions(homework)
     if not is_open and submission is not None:
         return SUBMITTED
     # The one self-paced rule the homework and project pages share

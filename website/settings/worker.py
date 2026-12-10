@@ -6,7 +6,11 @@ from .production import *  # noqa: F403
 
 # jobs_run_due calls the existing fenced runner in this dedicated process.
 # Never use this settings module for Gunicorn: sync runs handlers inline.
-COMMUNITY_BASE = {**COMMUNITY_BASE, "JOBS_BACKEND": "sync"}  # noqa: F405
+COMMUNITY_BASE = {
+    **COMMUNITY_BASE,  # noqa: F405
+    "JOBS_BACKEND": "sync",
+    "JOBS_PARALLEL_HANDLERS": ("coursework.deadline_action",),
+}
 
 # Relay hosts the site's schedules only where the boot step syncs them
 # (entrypoint.sh, RELAY_SYNC_SCHEDULES).  Where it does not (production,
@@ -36,6 +40,10 @@ WORKER_LOCAL_SCHEDULES = tuple(
             # gives one to every confirmed registrant without (intake 8885c3d4).
             "courses.invite-codes-backfill,"
             "courses.project-repo-status,"
+            # Event livestream automation: T-60 prepare, host-gated start,
+            # live check, then the one launch batch (intake 9571d53a).
+            "events.livestream-reconcile,"
+            "coursework.close_due_deadlines,"
             "slack_access.rate-limit-purge,"
             # Unconfirmed onboarding intents past their resend window
             # (intake 3ce11420); a submit no longer purges them.

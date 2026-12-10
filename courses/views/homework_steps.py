@@ -35,6 +35,8 @@ from courses.models.homework import (
 )
 from courses.registration import render_markdown
 from courses.registration_wall import registration_wall_blocks_user, require_registration_approval
+from courses.services.deadline_availability import homework_accepting_submissions
+from courses.services.launch_validation import serialize_rows
 from courses.views.homework_context import homework_detail_build_context_authenticated
 from courses.views.homework_submission import HomeworkPostData, process_homework_submission
 from courses.views.url_utils import canonical_cohort_url_kwargs
@@ -174,7 +176,7 @@ def homework_availability(homework):
     a row label and the homework page can never disagree.
     """
 
-    if homework.state == HomeworkState.OPEN.value:
+    if homework_accepting_submissions(homework):
         return "open"
     if homework.state == HomeworkState.SCORED.value:
         return "scored"
@@ -349,7 +351,10 @@ class DtcHomeworkStepsAdapter:
         self._homework_read_in_transaction = None
 
     def _fresh_homework(self):
-        return type(self.homework).objects.select_related("course__course").get(pk=self.homework.pk)
+        queryset = type(self.homework).objects.filter(pk=self.homework.pk)
+        if transaction.get_connection().in_atomic_block:
+            serialize_rows(queryset)
+        return queryset.select_related("course__course").get()
 
     def eligibility(self, request, assignment):
         if request.method == "GET":
@@ -363,7 +368,7 @@ class DtcHomeworkStepsAdapter:
             self._homework_read_in_transaction = (
                 current if transaction.get_connection().in_atomic_block else None
             )
-        is_open = current.state == HomeworkState.OPEN.value
+        is_open = homework_accepting_submissions(current)
         if not (request.method == "GET" and self.wall_checked_clear):
             if registration_wall_blocks_user(course, request.user):
                 return Eligibility(
@@ -385,7 +390,7 @@ class DtcHomeworkStepsAdapter:
         if current_homework is None or not transaction.get_connection().in_atomic_block:
             current_homework = self._fresh_homework()
         require_registration_approval(current_homework.course, request.user)
-        if current_homework.state != HomeworkState.OPEN.value:
+        if not homework_accepting_submissions(current_homework):
             raise ValidationError("This homework is not open for submissions.")
         post = QueryDict(mutable=True)
         for question in self.questions:

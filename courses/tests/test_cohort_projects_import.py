@@ -6,7 +6,7 @@ in memory, so the fixture's known-output contract stays untouched.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from community_base.coursework.models import ReviewCriteriaSet
@@ -133,6 +133,26 @@ class CohortProjectsImportTests(TestCase):
         snapshot = project_snapshot("review_criteria:\n  - " + CRITERIA + "\nprojects: []\n")
         import_course_repository_curriculum(make_command(snapshot, commit_sha="f" * 40))
         self.assertTrue(Project.objects.filter(slug="project-attempt-1").exists())
+
+    def test_import_keeps_recovered_review_window_until_the_authored_deadline_changes(self):
+        import_course_repository_curriculum(make_command(project_snapshot()))
+        project = Project.objects.get(course__identifier="2026", slug="project-attempt-1")
+        original_due = project.peer_review_due_date
+        recovered_due = original_due + timedelta(days=8)
+        project.review_deadline_rescheduled_from = original_due
+        project.peer_review_due_date = recovered_due
+        project.save(update_fields=["peer_review_due_date", "review_deadline_rescheduled_from"])
+
+        import_course_repository_curriculum(make_command(project_snapshot(), commit_sha="e" * 40))
+        project.refresh_from_db()
+        self.assertEqual(project.peer_review_due_date, recovered_due)
+
+        snapshot = project_snapshot(PROJECTS_YAML.replace("2026-08-10", "2026-08-20"))
+        import_course_repository_curriculum(make_command(snapshot, commit_sha="f" * 40))
+        project.refresh_from_db()
+        authored_due = datetime(2026, 8, 20, 23, 59, 59, tzinfo=UTC)
+        self.assertEqual(project.peer_review_due_date, authored_due)
+        self.assertIsNone(project.review_deadline_rescheduled_from)
 
 
 class CriteriaPageTests(TestCase):

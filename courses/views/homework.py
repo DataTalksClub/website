@@ -1,6 +1,6 @@
 from dataclasses import dataclass
-from urllib.parse import urlencode
 
+from community_base.coursework.deadlines import effective_deadline
 from community_base.homework_steps.models import HomeworkDraft
 from community_base.homework_steps.services import clear_draft
 from community_base.homework_steps.views import handle_stepper
@@ -16,8 +16,9 @@ from courses.models.homework import (
     Submission,
 )
 from courses.registration_wall import registration_wall_blocks_user, require_registration_approval
-from courses.services.self_paced import practice_notice
+from courses.services.deadline_availability import homework_accepting_submissions
 from courses.services.module_homework import embedded_homework_enabled, module_homework_path
+from courses.services.self_paced import practice_notice
 from courses.views.homework_context import (
     AuthenticatedHomeworkContext,
     authenticated_homework_context,
@@ -129,7 +130,7 @@ def stepper_shows_homework(user, homework) -> bool:
     never previewed, and a scored homework's public answer key lives there.
     """
 
-    if homework.state == HomeworkState.OPEN.value:
+    if homework_accepting_submissions(homework):
         return True
     if Submission.objects.filter(homework=homework, student=user).exists():
         return True
@@ -192,7 +193,7 @@ def _cap_page_cache_at_deadline(request: HttpRequest, homework: Homework) -> Non
 
     if homework.due_date is None:
         return
-    remaining = int((homework.due_date - timezone.now()).total_seconds())
+    remaining = int((effective_deadline(homework.due_date) - timezone.now()).total_seconds())
     if remaining > 0:
         setattr(request, PAGE_TTL_CAP_ATTR, remaining)
 

@@ -47,6 +47,15 @@ def _make_http_client(
     )
 
 
+def gzip_body(body: dict[str, Any]) -> bytes:
+    """``body`` as the gzip-encoded JSON bytes ``post_gzip`` sends.
+
+    ``mtime=0`` keeps the bytes the same for the same body.
+    """
+
+    return gzip.compress(json.dumps(body).encode("utf-8"), compresslevel=9, mtime=0)
+
+
 class DtcClient:
     def __init__(self, base_url: str, token: str, *, timeout: float = 30.0) -> None:
         self.base_url = base_url.rstrip("/")
@@ -163,15 +172,6 @@ class DtcClient:
             "Content-Encoding": "gzip",
         }
         return self._request("POST", path, content=gzip_body(json_body), headers=headers)
-
-
-def gzip_body(body: dict[str, Any]) -> bytes:
-    """``body`` as the gzip-encoded JSON bytes ``post_gzip`` sends.
-
-    ``mtime=0`` keeps the bytes the same for the same body.
-    """
-
-    return gzip.compress(json.dumps(body).encode("utf-8"), compresslevel=9, mtime=0)
 
     def put(
         self,

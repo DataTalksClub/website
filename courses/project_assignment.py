@@ -4,12 +4,12 @@ from datetime import timedelta
 from enum import Enum
 from time import time
 
+from community_base.coursework.deadlines import effective_deadline, review_deadline_after_assignment
 from django.db import transaction
 from django.utils import timezone
 
-from course_management.observability import record_event
 from course_management.deadlines import ceil_to_next_hour
-
+from course_management.observability import record_event
 from courses.models.project import (
     PeerReview,
     Project,
@@ -20,7 +20,7 @@ from courses.models.project import (
 from courses.project_assignment_selection import (
     select_random_assignment as _select_random_assignment,
 )
-
+from courses.services.launch_validation import serialize_rows
 
 logger = logging.getLogger(__name__)
 
@@ -72,7 +72,7 @@ def _assignment_precondition_failure(
         return (ProjectActionStatus.FAIL, NO_REVIEW_CRITERIA_MESSAGE)
 
     now = timezone.now()
-    if project.submission_due_date > now:
+    if effective_deadline(project.submission_due_date) > now:
         return (
             ProjectActionStatus.FAIL,
             FUTURE_SUBMISSION_DUE_DATE_MESSAGE,
@@ -90,10 +90,18 @@ def _assignment_precondition_failure(
     return None
 
 
-def _open_peer_review_window(project: Project) -> None:
-    # Closing submissions deterministically starts a fresh seven-day review window.
-    review_window_end = timezone.now() + PEER_REVIEW_WINDOW
-    project.peer_review_due_date = ceil_to_next_hour(review_window_end)
+def _open_peer_review_window(project: Project, *, preserve_review_deadline: bool) -> None:
+    # Manual assignment still starts a fresh seven-day window. Scheduled
+    # assignment honors the deadline already published to learners.
+    now = timezone.now()
+    if preserve_review_deadline:
+        published_deadline = project.peer_review_due_date
+        project.peer_review_due_date = review_deadline_after_assignment(published_deadline, now)
+        if project.peer_review_due_date != published_deadline:
+            if project.review_deadline_rescheduled_from is None:
+                project.review_deadline_rescheduled_from = published_deadline
+    else:
+        project.peer_review_due_date = ceil_to_next_hour(now + PEER_REVIEW_WINDOW)
     project.state = ProjectState.PEER_REVIEWING.value
     project.save()
 
@@ -111,14 +119,14 @@ def _peer_review_assignment_data(project: Project) -> PeerReviewAssignmentData:
     )
 
 
-def _assign_peer_reviews(data: PeerReviewAssignmentData) -> None:
+def _assign_peer_reviews(data: PeerReviewAssignmentData, *, preserve_review_deadline: bool) -> None:
     assignments = _select_random_assignment(
         data.submissions,
         data.num_evaluations,
         seed=42,
     )
     PeerReview.objects.bulk_create(assignments)
-    _open_peer_review_window(data.project)
+    _open_peer_review_window(data.project, preserve_review_deadline=preserve_review_deadline)
 
 
 def _log_peer_review_assignment(data: PeerReviewAssignmentData) -> None:
@@ -129,9 +137,13 @@ def _log_peer_review_assignment(data: PeerReviewAssignmentData) -> None:
 
 
 def assign_peer_reviews_for_project(
-    project: Project,
+    project: Project, *, preserve_review_deadline: bool = False
 ) -> tuple[ProjectActionStatus, str]:
+    requested_project = project
     with transaction.atomic():
+        rows = Project.objects.filter(pk=requested_project.pk)
+        serialize_rows(rows)
+        project = rows.get()
         data = _peer_review_assignment_data(project)
         submissions_count = data.submissions.count()
         failure = _assignment_precondition_failure(
@@ -154,7 +166,12 @@ def assign_peer_reviews_for_project(
             )
             return failure
 
-        _assign_peer_reviews(data)
+        _assign_peer_reviews(data, preserve_review_deadline=preserve_review_deadline)
+        requested_project.state = project.state
+        requested_project.peer_review_due_date = project.peer_review_due_date
+        requested_project.review_deadline_rescheduled_from = (
+            project.review_deadline_rescheduled_from
+        )
         _log_peer_review_assignment(data)
         assigned_count = PeerReview.objects.filter(
             submission_under_evaluation__project=project,

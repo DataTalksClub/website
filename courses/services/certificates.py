@@ -20,11 +20,13 @@ from zoneinfo import ZoneInfo
 
 import requests
 from django.conf import settings
+from django.db import transaction
 from django.db.models import Count, Q
 
-from courses.models.certificate import CertificateTemplate
+from courses.models.certificate import AutomatedCertificateIssue, CertificateTemplate
 from courses.models.cohort import Cohort, Enrollment
 from courses.models.project import Project
+from courses.services.launch_validation import serialize_rows
 
 CERT_WIDTH = 1920
 CERT_HEIGHT = 1080
@@ -249,10 +251,12 @@ def issue_certificates(
     enrollment_ids: list[int] | None = None,
     s3_client=None,
     cloudfront_client=None,
+    automatic_project: Project | None = None,
 ) -> list[dict]:
     """Render, publish to S3, and record ``Enrollment.certificate_url`` for graduates.
 
-    Real certificates: callers must make this an explicit staff action.
+    Scheduled issue tracks its exact notice recipients and preserves existing
+    certificates. Studio can still deliberately reissue a certificate.
     """
     template = get_template(cohort)
     s3 = s3_client or _s3_client(template)
@@ -261,19 +265,30 @@ def issue_certificates(
     for graduate in graduates(cohort):
         if enrollment_ids is not None and graduate.enrollment_id not in enrollment_ids:
             continue
-        spec = _spec(template, cohort, graduate.name, graduate.certificate_id)
-        for fmt, content_type in (("pdf", "application/pdf"), ("png", "image/png")):
-            key = object_key(template, cohort, graduate.certificate_id, fmt)
-            s3.put_object(
-                Bucket=template.s3_bucket,
-                Key=key,
-                Body=render(template, fmt, spec),
-                ContentType=content_type,
-                CacheControl=CERT_CACHE_CONTROL,
-            )
-            published.append(key)
-        url = spec["certificate_url"]
-        Enrollment.objects.filter(pk=graduate.enrollment_id).update(certificate_url=url)
+        with transaction.atomic():
+            rows = Enrollment.objects.filter(pk=graduate.enrollment_id)
+            serialize_rows(rows)
+            enrollment = rows.get()
+            if automatic_project is not None and enrollment.certificate_url:
+                continue
+            spec = _spec(template, cohort, graduate.name, graduate.certificate_id)
+            for fmt, content_type in (("pdf", "application/pdf"), ("png", "image/png")):
+                key = object_key(template, cohort, graduate.certificate_id, fmt)
+                s3.put_object(
+                    Bucket=template.s3_bucket,
+                    Key=key,
+                    Body=render(template, fmt, spec),
+                    ContentType=content_type,
+                    CacheControl=CERT_CACHE_CONTROL,
+                )
+                published.append(key)
+            url = spec["certificate_url"]
+            Enrollment.objects.filter(pk=enrollment.pk).update(certificate_url=url)
+            if automatic_project is not None:
+                AutomatedCertificateIssue.objects.update_or_create(
+                    enrollment=enrollment,
+                    defaults={"project": automatic_project, "certificate_url": url},
+                )
         issued.append({"enrollment_id": graduate.enrollment_id, "name": graduate.name, "url": url})
     invalidate_cdn(template, published, client=cloudfront_client)
     return issued

@@ -17,6 +17,18 @@ from django.db import models
 
 from courses.models.cohort import Course
 
+
+class AutomatedCertificateIssue(models.Model):
+    """The exact enrollments issued by a scheduled project closeout."""
+
+    project = models.ForeignKey("courses.Project", on_delete=models.CASCADE)
+    enrollment = models.OneToOneField("courses.Enrollment", on_delete=models.CASCADE)
+    certificate_url = models.URLField(max_length=1000)
+
+    def __str__(self):
+        return f"Certificate issued for enrollment {self.enrollment_id}"
+
+
 DEFAULT_CERTIFICATE_URL_BASE = "https://certificate.datatalks.club"
 DEFAULT_CERTIFICATE_BUCKET = "certificate.datatalks.club"
 

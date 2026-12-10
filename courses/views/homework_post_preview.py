@@ -6,10 +6,9 @@ from django.shortcuts import redirect
 
 from course_management.observability import record_event
 from courses.models.cohort import Cohort
-from courses.models.homework import (
-    Homework,
-    HomeworkState,
-)
+from courses.models.homework import Homework
+from courses.services.deadline_availability import homework_accepting_submissions
+from courses.services.launch_validation import serialize_rows
 from courses.views.homework_post_context import homework_validation_context
 from courses.views.homework_submission import (
     HomeworkPostData,
@@ -37,7 +36,7 @@ def closed_homework_submission_response(
 
 
 def handle_homework_post(data: HomeworkPostData):
-    if data.homework.state != HomeworkState.OPEN.value:
+    if not homework_accepting_submissions(data.homework):
         record_event(
             "homework.submission_rejected",
             request=data.request,
@@ -57,6 +56,11 @@ def handle_homework_post(data: HomeworkPostData):
 
     try:
         with transaction.atomic():
+            rows = Homework.objects.filter(pk=data.homework.pk)
+            serialize_rows(rows)
+            locked = rows.get()
+            if not homework_accepting_submissions(locked):
+                return closed_homework_submission_response(data.request, data.course, locked)
             return process_homework_submission(data)
     except ValidationError as error:
         record_event(

@@ -39,3 +39,24 @@ def announcement_configuration(environment):
         slack_token = parse_secret("COURSE_SLACK_DAPIER_TOKEN", slack_token, minimum_length=20)
     connection = environment.get("COURSE_SLACK_DAPIER_CONNECTION", "slack")
     return enabled, token, destinations, slack_url, slack_token, connection
+
+
+def livestream_configuration(environment):
+    """Dapier endpoint, token, agent and connection ids for event livestreams."""
+    url = environment.get("EVENT_LIVESTREAM_DAPIER_URL", "").rstrip("/")
+    token = environment.get("EVENT_LIVESTREAM_DAPIER_TOKEN", "")
+    if token or url:
+        try:
+            URLValidator(schemes=["https"])(url)
+        except ValidationError as error:
+            raise ImproperlyConfigured(
+                "EVENT_LIVESTREAM_DAPIER_URL must be an HTTPS URL"
+            ) from error
+        token = parse_secret("EVENT_LIVESTREAM_DAPIER_TOKEN", token, minimum_length=20)
+    return (
+        url,
+        token,
+        environment.get("EVENT_LIVESTREAM_DAPIER_AGENT", "dtc-website-livestream"),
+        environment.get("EVENT_LIVESTREAM_YOUTUBE_CONNECTION", "youtube-dtc-livestream"),
+        environment.get("EVENT_LIVESTREAM_ZOOM_CONNECTION", "zoom-api"),
+    )

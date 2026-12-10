@@ -112,6 +112,7 @@ _NAVIGATION_EXCLUDED_CAPABILITIES = frozenset(
         "events.manage.detail",
         "events.manage.registrants.export",
         "events.qna.read",
+        "events.livestream.read",
         "events.series.detail",
         "site.sponsors.detail",
         "courses.certificate_template.read",
@@ -1602,6 +1603,93 @@ def event_launch(request: HttpRequest, event_id: uuid.UUID) -> HttpResponse:
     return _render_event_identity(request, event, launch_result=result)
 
 
+@capability_required("events.livestream.read")
+def event_livestream_read(request: HttpRequest, event_id: uuid.UUID) -> HttpResponse:
+    location = reverse("studio:event-identity-detail", kwargs={"event_id": event_id})
+    return HttpResponseRedirect(f"{location}#event-livestream-heading")
+
+
+@capability_required("events.livestream.write")
+def event_livestream(request: HttpRequest, event_id: uuid.UUID) -> HttpResponse:
+    """Switch an event's automation to manual, or resume it (the Card owns the opt-in)."""
+    return _livestream_command(request, event_id, "events.livestream.write")
+
+
+@capability_required("events.livestream.retry")
+def event_livestream_retry(request: HttpRequest, event_id: uuid.UUID) -> HttpResponse:
+    return _livestream_command(request, event_id, "events.livestream.retry")
+
+
+def _livestream_command(request: HttpRequest, event_id: uuid.UUID, key: str) -> HttpResponse:
+    from event_livestream.services import LivestreamError
+
+    if not has_studio_capability(request, "events.identity.detail"):
+        return HttpResponse("Studio access denied", status=403)
+    try:
+        event = resolve_uuid(event_id)
+    except EventIdentityNotFound:
+        return HttpResponse("Event identity unavailable", status=404)
+    payload: dict[str, Any] = {}
+    if key == "events.livestream.write":
+        mode = request.POST.get("mode", "")
+        if mode not in {"auto", "manual"}:
+            return _render_event_identity(
+                request, event, livestream_error="Choose manual or automatic.", status=400
+            )
+        payload = {"mode": mode}
+    try:
+        CAPABILITY_REGISTRY.require(key).service(
+            payload,
+            event_id=event_id,
+            context=ServiceContext.from_current(actor_ref=f"staff:{request.user.pk}"),
+        )
+    except LivestreamError as exc:
+        return _render_event_identity(request, event, livestream_error=str(exc), status=exc.status)
+    location = reverse("studio:event-identity-detail", kwargs={"event_id": event_id})
+    return HttpResponseRedirect(f"{location}#event-livestream-heading")
+
+
+def _livestream_panel(request: HttpRequest, event: Event) -> dict[str, Any] | None:
+    from event_livestream.models import EventLivestream
+    from event_livestream.services import serialize
+
+    if not has_studio_capability(request, "events.livestream.read"):
+        return None
+    row = EventLivestream.objects.select_related("event").filter(event=event).first()
+    if row is None or (
+        row.mode == EventLivestream.Mode.OFF and row.state == EventLivestream.State.OFF
+    ):
+        # Nothing opted in from the DataOps Card: keep the page free of an empty panel.
+        return None
+    data = serialize(row)
+    can_write = has_studio_capability(request, "events.livestream.write")
+    data["tone"] = {
+        "live": "live",
+        "sent": "live",
+        "prepared": "open",
+        "starting": "open",
+        "waiting": "open",
+    }.get(data["state"], "wait")
+    data["can_retry"] = data["state"] == "failed" and has_studio_capability(
+        request, "events.livestream.retry"
+    )
+    data["can_manual"] = can_write and data["mode"] == "auto" and data["state"] != "sent"
+    data["can_resume"] = (
+        can_write
+        and data["mode"] == "manual"
+        and bool(data["zoom_meeting_id"])
+        and data["state"] != "sent"
+    )
+    try:
+        zone = ZoneInfo(event.timezone)
+    except (ValueError, ZoneInfoNotFoundError):
+        zone = ZoneInfo(DEFAULT_TIMEZONE)
+    prepare = (event.start_datetime - timedelta(minutes=60)).astimezone(zone)
+    data["prepare_when"] = prepare
+    data["prepare_label"] = f"{prepare:%a %-d %b, %H:%M} {prepare.tzname()}"
+    return data
+
+
 def _render_event_identity(
     request: HttpRequest,
     event: Event,
@@ -1609,6 +1697,7 @@ def _render_event_identity(
     stream_url: str | None = None,
     launch_result: LaunchResult | None = None,
     error: str = "",
+    livestream_error: str = "",
     status: int = 200,
 ) -> HttpResponse:
     identity = serialize_event_identity(event)
@@ -1631,6 +1720,8 @@ def _render_event_identity(
             "stream_url": youtube_stream_url(event.location) if stream_url is None else stream_url,
             "launch_result": launch_result,
             "launch_error": error,
+            "livestream": _livestream_panel(request, event),
+            "livestream_error": livestream_error,
         },
         status=status,
     )

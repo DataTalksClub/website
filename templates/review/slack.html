@@ -75,6 +75,10 @@
     margin-top: var(--space-5);
   }
   .slack-start .band-link { margin-left: var(--space-2); }
+  /* The approval cards are link targets (#member-vouch,
+     #linkedin-verification): land with breathing room above. */
+  .slack-routes > [id] { scroll-margin-top: var(--space-6); }
+  .slack-routes strong { overflow-wrap: anywhere; }
 
   /* --- who's there: full-bleed cream between two lavender chapters, its
          contents capped at the shell, as /courses seats its steps band. */
@@ -239,14 +243,43 @@
         <p>We have seen a high volume of spam and scam messages in DataTalks.Club Slack. The community now uses an endorsement process inspired by arXiv, plus an alternative for people who don't know a current member.</p>
       </div>
     </div>
+    {% comment %}
+      Each card carries a fixed fragment id (#member-vouch,
+      #linkedin-verification) that emails and the request page link to, so
+      a reader lands on the route they were told to follow.  The links in the
+      cards are plain inline text: the page's one action stays "Join Slack".
+    {% endcomment %}
     <ol class="slack-benefits slack-routes">
-      <li class="card slack-benefit">
+      <li class="card slack-benefit" id="member-vouch">
         <h3>A Slack member vouches for you</h3>
-        <p>A member who knows you endorses your request and we email you a single-use invitation valid for 24 hours. If it expires unused, request manual addition from your application. If a vouched-for member is confirmed to be a spammer, both accounts can be suspended.</p>
+        <p>
+          Open your
+          <a href="{{ join_url }}">Slack request</a>
+          and copy your personal vouch link. Send it to a Slack member or share it in a social post. Your application answers stay private.
+        </p>
+        <p>A member who hasn't met you can check your public profile before deciding. When an eligible member vouches for you, we email you a single-use invitation valid for 24 hours.</p>
+        <p>
+          If the invitation expires unused, open your Slack request and choose
+          <strong>Request manual addition</strong>.
+          If a vouched-for member is confirmed to be a spammer, both accounts can be suspended.
+        </p>
       </li>
-      <li class="card slack-benefit">
+      <li class="card slack-benefit" id="linkedin-verification">
         <h3>You prove you own a verified LinkedIn profile</h3>
-        <p>Publish a short public post with a one-time code from your verified LinkedIn profile, then add the link to your request. The community team reviews LinkedIn requests before emailing an invitation. Keep personal information out of your post.</p>
+        <p>
+          Post from a LinkedIn profile that shows the identity verification badge. Copy the post template from your
+          <a href="{{ join_url }}">Slack request</a>
+          and set the audience to
+          <strong>Anyone</strong>.
+        </p>
+        <p>
+          Type
+          <strong>@DataTalksClub</strong>
+          and pick the official DataTalksClub company page from LinkedIn's suggestions. Keep the community link
+          <strong>https://datatalks.club/slack</strong>
+          and leave your exact verification code on the last line.
+        </p>
+        <p>Publish the post, then paste the URL of your actual post into your request. We review posts daily. You can delete yours after your request is approved.</p>
       </li>
     </ol>
   </section>

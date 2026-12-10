@@ -5,16 +5,12 @@ from django.http import HttpResponseBadRequest, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 
 from course_management.observability import record_event
-from courses.models.cohort import Cohort
 from courses.models.project import (
     PeerReview,
     Project,
-    ProjectState,
     criteria_for_project,
 )
-from courses.votes import (
-    update_project_vote,
-)
+from courses.services.deadline_availability import project_accepting_reviews
 from courses.views.project_eval_submit_context import (
     ProjectEvalSubmitPage,
     project_eval_submit_context,
@@ -24,6 +20,9 @@ from courses.views.project_eval_submit_save import (
     project_eval_post_submission,
 )
 from courses.views.url_utils import canonical_cohort_url_kwargs, get_cohort_or_404
+from courses.votes import (
+    update_project_vote,
+)
 
 
 def project_eval_vote_response(
@@ -98,7 +97,7 @@ def _is_autosave(request) -> bool:
 
 def project_eval_autosave_response(request, page: ProjectEvalSubmitPage):
     """JSON for ``peer_review_autosave.js``: {saved} or {submitted}, never a page."""
-    if page.project.state != ProjectState.PEER_REVIEWING.value:
+    if not project_accepting_reviews(page.project):
         return JsonResponse({"saved": False, "closed": True}, status=409)
     try:
         result = project_eval_post_submission(
@@ -158,7 +157,7 @@ def projects_eval_submit_post_response(
     if _is_autosave(request):
         return project_eval_autosave_response(request, page)
 
-    if page.project.state != ProjectState.PEER_REVIEWING.value:
+    if not project_accepting_reviews(page.project):
         return closed_project_eval_response(
             request,
             page,

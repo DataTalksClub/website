@@ -2,8 +2,6 @@ from dataclasses import dataclass
 
 from django.shortcuts import get_object_or_404, render
 
-from courses.models.cohort import Cohort
-from courses.views.url_utils import get_cohort_or_404
 from courses.models.project import (
     PeerReview,
     PeerReviewState,
@@ -11,6 +9,8 @@ from courses.models.project import (
     ProjectState,
     ProjectSubmission,
 )
+from courses.services.deadline_availability import project_accepting_reviews
+from courses.views.url_utils import get_cohort_or_404
 
 
 @dataclass(frozen=True)
@@ -91,10 +91,7 @@ def projects_eval_view(request, course_slug, project_slug, cohort_identifier=Non
     user = request.user
     is_authenticated = user.is_authenticated
     eval_not_open = project.state in EVAL_NOT_OPEN_STATES
-    eval_closed = (
-        project.state != ProjectState.PEER_REVIEWING.value
-        and not eval_not_open
-    )
+    eval_closed = not eval_not_open and not project_accepting_reviews(project)
 
     if not is_authenticated:
         context = {

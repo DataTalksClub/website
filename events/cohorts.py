@@ -106,6 +106,31 @@ def cohort_qna_host(cohort: Cohort | int) -> EventCohort | None:
     )
 
 
+def _leave_cohort(event: Event, link: EventCohort) -> None:
+    """Unlink ``event`` from its cohort and from the course series that link created.
+
+    Assigning a cohort puts the event into the cohort's course series
+    (:func:`ensure_cohort_series`), so unlinking takes it back out: it stops
+    sharing the course room and keeps its own. A series the event joined some
+    other way is left alone.
+    """
+
+    from community_base.events.services import detach_event_from_series
+
+    from event_registrants.models import CohortSignupEvents
+
+    link.delete()
+    series_id = event.event_series_id
+    if (
+        series_id is not None
+        and CohortSignupEvents.objects.filter(
+            cohort_id=link.cohort_id, event_series_id=series_id
+        ).exists()
+    ):
+        detach_event_from_series(event)
+    _touch(event)
+
+
 @transaction.atomic
 def set_event_cohort(
     event: Event, ref: str | None, *, hosts_qna: bool | None = None
@@ -123,8 +148,7 @@ def set_event_cohort(
         if hosts_qna:
             raise UnknownEventCohort("An event must belong to a cohort to host its Q&A.")
         if current is not None:
-            current.delete()
-            _touch(event)
+            _leave_cohort(event, current)
         return None
     cohort = resolve_cohort(*parse_cohort_ref(ref))
     if current is not None and current.cohort_id == cohort.pk:
@@ -132,7 +156,7 @@ def set_event_cohort(
         flag = link.hosts_cohort_qna if hosts_qna is None else hosts_qna
     else:
         if current is not None:
-            current.delete()
+            _leave_cohort(event, current)
         link = EventCohort(event=event, cohort=cohort)
         flag = bool(hosts_qna)
     if flag:
@@ -321,32 +345,40 @@ def resolve_qna_rooms(
     links = {event.pk: cohort_link(event) for event in events if event.event_series_id is None}
     cohort_ids = {link.cohort_id for link in links.values() if link is not None}
     series_ids = {event.event_series_id for event in events if event.event_series_id is not None}
-    hosts = []
+    # One statement reads the occurrences' own rooms, the series rooms and the
+    # rooms of the events that host a curated cohort Q&A (with their cohort
+    # link, cohort and series), so a series occurrence costs no extra query.
+    session_filter = Q(event_id__in={event.pk for event in events}) | Q(series_id__in=series_ids)
+    sessions = EventQnaSession.objects.using(using)
     if series_ids or cohort_ids:
-        hosts = list(
-            EventCohort.objects.using(using)
-            .select_related("event__event_series", "cohort")
-            .filter(hosts_cohort_qna=True)
-            .filter(Q(event__event_series_id__in=series_ids) | Q(cohort_id__in=cohort_ids))
-            .order_by("pk")
+        session_filter |= Q(event__cohort_link__hosts_cohort_qna=True) & (
+            Q(event__event_series_id__in=series_ids)
+            | Q(event__cohort_link__cohort_id__in=cohort_ids)
         )
-    event_ids = {event.pk for event in events} | {host.event_id for host in hosts}
+        sessions = sessions.select_related("event__event_series", "event__cohort_link__cohort")
     own_sessions: dict[int, EventQnaSession] = {}
     series_rooms: dict[int, QnaRoom] = {}
-    for session in EventQnaSession.objects.using(using).filter(
-        Q(event_id__in=event_ids) | Q(series_id__in=series_ids)
-    ):
+    hosts: list[tuple[EventCohort, EventQnaSession]] = []
+    joined = bool(series_ids or cohort_ids)
+    for session in sessions.filter(session_filter):
         if session.event_id is not None:
             own_sessions[session.event_id] = session
+            session_event = session.event if joined else None
+            link = cohort_link(session_event) if session_event is not None else None
+            if (
+                session_event is not None
+                and link is not None
+                and link.hosts_cohort_qna
+                and (session_event.event_series_id in series_ids or link.cohort_id in cohort_ids)
+            ):
+                hosts.append((link, session))
         if session.series_id is not None:
             series_rooms[session.series_id] = QnaRoom(session)
+    hosts.sort(key=lambda item: item[0].pk)
 
     curated_series: dict[int, QnaRoom] = {}
     curated_cohorts: dict[int, QnaRoom] = {}
-    for host in hosts:
-        host_session = own_sessions.get(host.event_id)
-        if host_session is None:
-            continue
+    for host, host_session in hosts:
         curated_room = QnaRoom(host_session, host)
         if (
             host.event.event_series_id is not None
