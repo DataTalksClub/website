@@ -145,8 +145,8 @@ class CourseTableHomeworkStatusTests(HomeworkDetailViewTestBase):
 
     def status_cell(self, response):
         body = response.content.decode()
-        start = body.index('<div class="course-row-state">')
-        return body[start : body.index("</div>", start)]
+        start = body.index('<p class="steps-status">')
+        return body[start : body.index("</p>", start)]
 
     def assert_status(self, label, pill):
         cell = self.status_cell(self.client.get(self.cohort_url()))

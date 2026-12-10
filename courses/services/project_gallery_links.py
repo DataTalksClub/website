@@ -116,9 +116,11 @@ def folder_url(location: GithubLocation, repo_url: str = "") -> str:
     """The browsable URL of ``location``, on ``repo_url`` when the repository moved."""
 
     base = (repo_url or f"https://github.com/{location.repo}").rstrip("/")
-    if not location.path:
-        return base
-    return f"{base}/tree/{quote(location.ref)}/{quote(location.path)}"
+    if location.path:
+        return f"{base}/tree/{quote(location.ref)}/{quote(location.path)}"
+    if location.ref:
+        return f"{base}/tree/{quote(location.ref)}"
+    return base
 
 
 def _validated_link(raw: Any) -> str:

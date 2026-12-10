@@ -75,7 +75,6 @@ SHAREABLE_CACHE_CLASSES = frozenset(
 #: ``courses.services.project_gallery_facets.FACET_PARAMS`` (a test pins it).
 GALLERY_FACET_PARAMS = (
     "cloud",
-    "deployment",
     "domain",
     "app_type",
     "practice",
@@ -121,7 +120,7 @@ QUERY_ALLOWLISTS: dict[str, frozenset[str]] = {
     # ``courses.services.project_facets``; an unknown or out-of-scope value
     # makes the response private (``site_project_gallery._facet_selection``).
     "courses.views.site_project_gallery.site_project_gallery_view": frozenset(
-        {"page", "course", "cohort", "project", "sort", "repos", *GALLERY_FACET_PARAMS}
+        {"page", "course", "cohort", "project", "repos", *GALLERY_FACET_PARAMS}
     ),
     # One assignment's submission list pages (intake 8885c3d4): the origin's
     # anonymous page cache only; the route stays private at the edge.  An

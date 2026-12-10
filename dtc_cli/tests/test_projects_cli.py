@@ -218,19 +218,6 @@ def test_the_facet_import_posts_gzip_and_the_server_reads_it(tmp_path) -> None:
         assert len(request.content) <= 7000
 
 
-def test_local_live_url_is_rejected_before_sending() -> None:
-    from dtc_cli import facet_evidence
-
-    record = {
-        "repo": "a/b",
-        "facets": {"deployment": "live", "live_url": "http://localhost:8000"},
-        "evidence": {},
-    }
-    _sent, problems = facet_evidence.check(record, "Open http://localhost:8000 to use it.")
-    assert "live_url:local_address_use_deployment_local_only" in problems
-    assert not facet_evidence.is_local_url("https://18.197.170.116.sslip.io/app")
-
-
 def test_facets_clear_cli_chunks_plain_text_and_reports(tmp_path) -> None:
     repo_list = tmp_path / "unavailable.txt"
     repo_list.write_text(

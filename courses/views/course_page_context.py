@@ -102,7 +102,6 @@ from courses.views.family_primary_action import (
 )
 from courses.views.registration_marketing import registration_marketing
 from courses.views.site_project_gallery import decorate_gallery_rows
-from courses.views.url_utils import get_cohort_or_404
 
 logger = logging.getLogger(__name__)
 
@@ -1175,10 +1174,11 @@ def _family_gallery_preview(
     The showcase only shows work that reads well on a card: a passed
     submission whose repository is still live and whose enrichment the import
     marked ``showcase_ok`` (high confidence, not coursework, a validated title
-    and summary). One card per learner and per repository, newest cohort
-    first, then a deterministic weekly rotation (seeded by the ISO week) over
-    the newest ``FAMILY_SHOWCASE_POOL``. Fewer eligible projects show fewer
-    cards; nothing else fills the gap.
+    and summary). One card per learner and per repository, highest
+    ``project_score`` first (breaking ties by newest cohort and recency), with
+    a deterministic weekly rotation (seeded by the ISO week) among projects
+    tied at the cutoff score within ``FAMILY_SHOWCASE_POOL``. Fewer eligible
+    projects show fewer cards; nothing else fills the gap.
     """
 
     cohort_ids = [cohort.pk for cohort in cohorts]
@@ -1188,6 +1188,12 @@ def _family_gallery_preview(
     seed = f"{family.pk}:{iso_year}-W{iso_week:02d}"
 
     def _compute() -> tuple[int, list[ProjectSubmission]]:
+        from urllib.parse import urlencode
+
+        from courses.models.project import UNAVAILABLE_REPO_STATUSES
+        from courses.services import project_gallery_facets
+        from courses.services.project_facets import scope_for_family
+
         base_qs = ProjectSubmission.objects.filter(
             project__course_id__in=cohort_ids,
             volunteer_review_only=False,
@@ -1205,13 +1211,20 @@ def _family_gallery_preview(
             return (submission_count, [])
         candidates = (
             base_qs.filter(passed=True)
-            .values_list("pk", "github_link", "enrollment__student_id")
-            .order_by("-project__course__year", "-project__course_id", "project_id", "submitted_at")
+            .exclude(repo_status__in=UNAVAILABLE_REPO_STATUSES)
+            .values_list("pk", "github_link", "enrollment__student_id", "project_score")
+            .order_by(
+                "-project_score",
+                "-project__course__year",
+                "-project__course_id",
+                "-submitted_at",
+                "-pk",
+            )
         )
-        eligible: list[int] = []
+        eligible: list[tuple[int, int]] = []
         seen_learners: set[int] = set()
         seen_repos: set[str] = set()
-        for pk, github_link, student_id in candidates.iterator():
+        for pk, github_link, student_id, score in candidates.iterator():
             # A folder submission is showcased on its own folder row, never
             # on the row of the repository around it.
             slug = project_key(github_link)
@@ -1219,10 +1232,17 @@ def _family_gallery_preview(
                 continue
             seen_repos.add(slug)
             seen_learners.add(student_id)
-            eligible.append(pk)
+            eligible.append((pk, score))
             if len(eligible) >= FAMILY_SHOWCASE_POOL:
                 break
-        picked = showcase_pick(eligible, seed=seed)
+        if len(eligible) <= FAMILY_GALLERY_PREVIEW_LIMIT:
+            picked = [pk for pk, _score in eligible]
+        else:
+            cutoff_score = eligible[FAMILY_GALLERY_PREVIEW_LIMIT - 1][1]
+            guaranteed = [pk for pk, score in eligible if score > cutoff_score]
+            remaining = FAMILY_GALLERY_PREVIEW_LIMIT - len(guaranteed)
+            tied = [pk for pk, score in eligible if score == cutoff_score]
+            picked = guaranteed + showcase_pick(tied, seed=seed, limit=remaining)
         by_pk = {
             submission.pk: submission
             for submission in ProjectSubmission.objects.filter(pk__in=picked).select_related(
@@ -1231,11 +1251,21 @@ def _family_gallery_preview(
         }
         gallery_submissions = [by_pk[pk] for pk in picked if pk in by_pk]
         decorate_gallery_rows(gallery_submissions, family)
+        projects_url = reverse("all_projects")
+        family_scope = scope_for_family(family.slug)
         for submission in gallery_submissions:
             # The card names the repository itself -- not the host, the
             # owner (the byline names the learner) or a /tree/<branch> path:
             # decorate_gallery_rows reads the name from the owner/name slug.
             submission.repository_label = repository_name(submission.repository_name)
+            submission.landing_facet_links = [
+                {
+                    "label": label,
+                    "url": f"{projects_url}?{urlencode({'course': family.slug, key: value})}",
+                }
+                for key, value, label in getattr(submission, "facet_chip_items", ())[:3]
+                if project_gallery_facets.valid_value(key, value, family_scope)
+            ]
         return (submission_count, gallery_submissions)
 
     return _GALLERY_PREVIEW_CACHE.get_or_compute(

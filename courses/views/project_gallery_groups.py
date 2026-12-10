@@ -275,6 +275,7 @@ def site_project_submissions():
         "-project__course__year",
         "project__course__course__title",
         "-project__course_id",
+        "-display_score",
         "project_id",
         "submitted_at",
     )

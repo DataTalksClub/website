@@ -18,7 +18,7 @@ class GalleryFacetPureTests(SimpleTestCase):
     def test_valid_values(self) -> None:
         self.assertTrue(gallery.valid_value("cloud", "gcp", ""))
         self.assertFalse(gallery.valid_value("cloud", "none", ""))
-        self.assertTrue(gallery.valid_value("deployment", "live", ""))
+        self.assertFalse(gallery.valid_value("deployment", "live", ""))
         self.assertFalse(gallery.valid_value("deployment", "local-only", ""))
         self.assertTrue(gallery.valid_value("practice", "docker", ""))
         self.assertFalse(gallery.valid_value("warehouse", "bigquery", ""))
@@ -86,7 +86,7 @@ class GalleryFacetPageTests(TestCase):
             submission_due_date=due,
             peer_review_due_date=due,
         )
-        for index, (cloud, live) in enumerate((("gcp", True), ("gcp", False), ("aws", False))):
+        for index, cloud in enumerate(("gcp", "gcp", "aws")):
             slug = f"learner/pipeline-{index}"
             link = f"https://github.com/{slug}"
             user = User.objects.create_user(
@@ -107,8 +107,6 @@ class GalleryFacetPageTests(TestCase):
                 facets_version="project-facets-v1",
             )
             facts = [("cloud", cloud), ("warehouse", "bigquery")]
-            if live:
-                facts += [("deployment", "live"), ("live_url", "https://demo.example.net/x")]
             for key, value in facts:
                 ProjectRepoFacet.objects.create(
                     enrichment=row, key=key, value=value, confidence="high"
@@ -124,28 +122,29 @@ class GalleryFacetPageTests(TestCase):
             passed=True,
         )
 
-    def test_facet_filter_narrows_and_shows_options_chips_and_live_demo(self) -> None:
+    def test_facet_filter_narrows_and_shows_clickable_chips_without_dropdowns(self) -> None:
         from django.urls import reverse
 
         url = reverse("all_projects")
         course = {"course": "de-zoomcamp"}
         everything = self.client.get(url, course)
         self.assertEqual(everything.status_code, 200)
-        params = {item["param"] for item in everything.context["gallery_facet_filters"]}
-        self.assertIn("cloud", params)
-        self.assertIn("warehouse", params)
-        self.assertContains(everything, "GCP (2)")
-        self.assertContains(everything, "BigQuery")
-        self.assertContains(everything, "https://demo.example.net/x")
+        # Facet dropdowns are removed from the filter form, while clickable
+        # facet pills stay rendered and filter via query params.
+        self.assertNotContains(everything, "data-facet")
+        self.assertNotContains(everything, "Live demo")
+        self.assertContains(everything, 'class="chip chip-plain gallery-facet-chip"')
+        self.assertContains(everything, "cloud=gcp")
+        self.assertContains(everything, "warehouse=bigquery")
+        self.assertContains(everything, ">BigQuery</a>")
 
         gcp = self.client.get(url, {**course, "cloud": "gcp"})
         # The folder inside learner/pipeline-0 does not inherit its repo's facets.
         repos = {row.project_key for row in gcp.context["submissions"]}
         self.assertEqual(repos, {"learner/pipeline-0", "learner/pipeline-1"})
-        live = self.client.get(url, {**course, "deployment": "live"})
-        self.assertEqual(
-            {row.project_key for row in live.context["submissions"]}, {"learner/pipeline-0"}
-        )
+        # Active filter pill appears in the filter bar and can be dismissed.
+        self.assertContains(gcp, 'aria-label="Remove GCP filter"')
+        self.assertContains(gcp, 'class="chip chip-plain gallery-facet-chip is-active"')
 
     def test_unknown_facet_value_is_ignored(self) -> None:
         from django.urls import reverse

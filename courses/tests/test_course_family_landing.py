@@ -1061,8 +1061,8 @@ class CourseFamilyProjectGalleryTests(TestCase):
 
     def test_one_card_per_learner_and_per_repository(self):
         learner = User.objects.create_user(username="prolific")
-        first = self.add_submission(user=learner)
         self.add_submission(user=learner)
+        second = self.add_submission(user=learner)
         resubmitted = self.add_submission()
         twin = self.add_submission(showcase=False)
         twin.github_link = resubmitted.github_link
@@ -1070,7 +1070,35 @@ class CourseFamilyProjectGalleryTests(TestCase):
 
         shown = self.shown()
 
-        self.assertEqual(shown, [first.id, resubmitted.id])
+        self.assertEqual(shown, [twin.id, second.id])
+
+    def test_highest_scored_projects_lead_the_showcase(self):
+        low = self.add_submission()
+        mid = self.add_submission()
+        top = self.add_submission()
+        ProjectSubmission.objects.filter(pk=low.pk).update(project_score=10)
+        ProjectSubmission.objects.filter(pk=mid.pk).update(project_score=20)
+        ProjectSubmission.objects.filter(pk=top.pk).update(project_score=30)
+
+        self.assertEqual(self.shown(), [top.id, mid.id, low.id])
+
+    def test_showcase_card_places_byline_above_clickable_facet_chips(self):
+        from courses.models import ProjectRepoFacet
+
+        submission = self.add_submission()
+        enrichment = self.enrich(submission)
+        ProjectRepoFacet.objects.create(
+            enrichment=enrichment, key="cloud", value="gcp", confidence="high"
+        )
+
+        section = self.proof_section(self.client.get(self.url))
+
+        self.assertIn('class="chip chip-plain family-proof-chip"', section)
+        self.assertIn(f"/courses/projects?course={self.family.slug}&amp;cloud=gcp", section)
+        self.assertLess(
+            section.index('class="family-proof-byline"'),
+            section.index('class="family-proof-topics"'),
+        )
 
     def test_the_newest_cohort_leads_and_older_cohorts_fill(self):
         older = self.add_submission()

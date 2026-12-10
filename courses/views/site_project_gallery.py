@@ -51,11 +51,10 @@ GALLERY_SHARED_TTL_SECONDS = 60
 #: Rows are hydrated fresh per page; only membership and order may lag (an
 #: anonymous reader's stored page already may, for a day).
 GALLERY_INDEX_TTL_SECONDS = 3600
-GALLERY_SORTS = frozenset({"cohort", "recent", "votes", "score"})
 #: The gallery's filters, in the order the form and every generated URL use.
-GALLERY_FILTER_KEYS = ("course", "cohort", "project", "sort", "repos")
-#: Facet keys a gallery card reads: its chips and the live-demo link.
-CARD_FACET_KEYS = (*CHIP_KEYS, "deployment", "live_url")
+GALLERY_FILTER_KEYS = ("course", "cohort", "project", "repos")
+#: Facet keys a gallery card reads: its chips.
+CARD_FACET_KEYS = CHIP_KEYS
 #: Query keys an older gallery URL used, and the filter each one became.
 LEGACY_FILTER_KEYS = {"year": "cohort", "assignment": "project"}
 
@@ -64,27 +63,13 @@ class ProjectGalleryFilters(forms.Form):
     course = forms.ChoiceField(required=False, widget=forms.Select(attrs={"class": "field-input"}))
     cohort = forms.ChoiceField(required=False, widget=forms.Select(attrs={"class": "field-input"}))
     project = forms.ChoiceField(required=False, widget=forms.Select(attrs={"class": "field-input"}))
-    sort = forms.ChoiceField(
-        label="Sort by",
-        required=False,
-        initial="cohort",
-        choices=(
-            ("cohort", "Newest cohorts"),
-            ("recent", "Recently submitted"),
-            ("votes", "Most voted"),
-            ("score", "Highest score"),
-        ),
-        widget=forms.Select(attrs={"class": "field-input"}),
-    )
     # Off by default: a removed repository is still part of its cohort's
-    # history (title, author, result), so the gallery lists it -- badged,
-    # unlinked and after every available one -- unless the reader hides it.
+    # history (title, author, result), so the gallery lists it -- muted,
+    # unlinked and after every available one -- unless ?repos=available hides it.
     repos = forms.ChoiceField(
         label="Repositories",
         required=False,
         choices=(("", "Show all"), ("available", "Hide unavailable")),
-        # Rendered by hand as the "Hide unavailable repositories" checkbox
-        # under the filter grid; the hidden widget keeps it out of the grid.
         widget=forms.HiddenInput,
     )
 
@@ -300,8 +285,6 @@ def _gallery_filters(request, rows, family=None, cohort=None, project=None, pick
         data.pop("cohort", None)
     if not data.get("cohort"):
         data.pop("project", None)
-    if "sort" not in data:
-        data["sort"] = "cohort"
 
     filters = ProjectGalleryFilters(data)
     courses, cohorts, projects = _filter_choices(
@@ -319,13 +302,9 @@ def _gallery_filters(request, rows, family=None, cohort=None, project=None, pick
     # The dependency is strict, including without JavaScript: Course unlocks
     # Cohort, and a valid Cohort unlocks Project.
     if not data.get("course"):
-        cast(forms.ChoiceField, filters.fields["cohort"]).widget.attrs.update(
-            {"disabled": True, "aria-describedby": "id_cohort-help"}
-        )
+        cast(forms.ChoiceField, filters.fields["cohort"]).widget.attrs.update({"disabled": True})
     if not data.get("cohort"):
-        cast(forms.ChoiceField, filters.fields["project"]).widget.attrs.update(
-            {"disabled": True, "aria-describedby": "id_project-help"}
-        )
+        cast(forms.ChoiceField, filters.fields["project"]).widget.attrs.update({"disabled": True})
     duplicate_fields = [name for name in GALLERY_FILTER_KEYS if len(request.GET.getlist(name)) > 1]
     if duplicate_fields:
         filters.is_valid()
@@ -415,14 +394,6 @@ def _apply_filters(submissions, filters):
         submissions = submissions.filter(project__slug=values["project"])
     if values.get("repos") == "available":
         submissions = submissions.filter(repo_gone=False)
-    if values["sort"] == "recent":
-        return submissions.order_by("repo_gone", "-submitted_at", "-pk")
-    if values["sort"] == "votes":
-        return submissions.order_by("repo_gone", "-vote_count", "-submitted_at", "-pk")
-    if values["sort"] == "score":
-        # ``display_score`` is the final project score once scoring has run,
-        # else -1, so unscored rows sort after every scored one.
-        return submissions.order_by("repo_gone", "-display_score", "-submitted_at", "-pk")
     return submissions.order_by(*submissions.query.order_by, "pk")
 
 
@@ -468,7 +439,9 @@ def _score_label(submission, max_scores: dict[int, int | None]) -> str:
     if assignment.pk not in max_scores:
         max_scores[assignment.pk] = project_max_score(assignment)
     maximum = max_scores[assignment.pk]
-    return f"{submission.project_score} / {maximum}" if maximum else str(submission.project_score)
+    if maximum:
+        return f"{submission.project_score} / {maximum}"
+    return f"{submission.project_score} pts"
 
 
 def repo_unavailable(submission, enrichment: ProjectRepoEnrichment | None) -> bool:
@@ -554,11 +527,9 @@ def decorate_gallery_rows(submissions, family=None, cohort=None, project=None):
         enrichment = slugs.get(submission.project_key) if in_folder else repo_enrichment
         submission.repo_enrichment = enrichment
         rows = facet_rows.get(enrichment.pk, []) if enrichment is not None else []
-        submission.facet_chips = project_gallery_facets.card_chips(rows)
-        live = dict(rows).get("deployment") == "live"
-        submission.live_demo_url = next(
-            (value for key, value in rows if key == "live_url" and live), ""
-        )
+        chip_items = project_gallery_facets.card_chip_items(rows)
+        submission.facet_chip_items = chip_items
+        submission.facet_chips = [label for _key, _value, label in chip_items]
         # Availability is per repository (owner/name), whatever folder was submitted.
         submission.repo_unavailable = repo_unavailable(submission, repo_enrichment)
         if submission.repo_unavailable:
@@ -566,12 +537,14 @@ def decorate_gallery_rows(submissions, family=None, cohort=None, project=None):
             submission.repository_url = ""
         elif repo_enrichment is not None and repo_enrichment.effective_url:
             # The repository was renamed after submission; link its current
-            # location -- the submitted folder inside it, not its root --
+            # location -- preserving any submitted branch or folder inside it --
             # while the card keeps the slug the cohort knows.
-            if not in_folder or location is None:
+            if location is None:
                 submission.repository_url = repo_enrichment.effective_url
             elif _github_repo_slug(repo_enrichment.effective_url) != location.repo_key:
                 submission.repository_url = folder_url(location, repo_enrichment.effective_url)
+            elif not location.ref and not location.path:
+                submission.repository_url = repo_enrichment.effective_url
 
 
 def _one_query_value(request, name: str) -> str:
@@ -761,19 +734,12 @@ def _course_index(course_slug: str) -> _CourseIndex | None:
     )
 
 
-_INDEX_SORTS = {
-    "recent": lambda row: (row[4], -row[5], -row[0]),
-    "votes": lambda row: (row[4], -row[6], -row[5], -row[0]),
-    "score": lambda row: (row[4], -row[7], -row[5], -row[0]),
-}
-
-
 def _index_selection(index: _CourseIndex, filters, facets: dict[str, str], scope: str):
     """``(ordered pks, facet options)`` of a valid selection, from the course index.
 
     The same rows, order and options ``_apply_filters``/``_facet_filters``
     compute in SQL: a picked cohort lists passed and not-passed rows, a wider
-    selection passed rows only; "Hide unavailable" drops gone repositories;
+    selection passed rows only; ``repos=available`` drops gone repositories;
     the facet options count the selection's projects before the facets narrow it.
     """
 
@@ -795,9 +761,6 @@ def _index_selection(index: _CourseIndex, filters, facets: dict[str, str], scope
     if facets:
         matching = project_gallery_facets.keys_matching_rows(facets, index.facets)
         selected = [row for row in selected if row[8] in matching]
-    order = _INDEX_SORTS.get(values["sort"])
-    if order is not None:
-        selected.sort(key=order)
     shown = [
         {
             "param": item.param,
@@ -1019,37 +982,92 @@ def _render_gallery(
         # non-assignment page's rows arrive decorated from the shared cache.
         decorate_gallery_rows(submissions_page.object_list, family, cohort, project)
     picked_values = filters.cleaned_data if filters.is_valid() else {}
+    scope_path = reverse("all_projects")
     # A page link carries what the reader picked on this page.
-    query = ""
+    base_query: dict[str, str] = {}
+    active_facets_map = context.get("gallery_facets", {})
     if filters.is_valid() and project is None:
         picked = set(GALLERY_FILTER_KEYS)
-        query = urlencode(
-            {
-                **{
-                    key: value
-                    for key, value in filters.cleaned_data.items()
-                    if key in picked and value and not (key == "sort" and value == "cohort")
-                },
-                **context.get("gallery_facets", {}),
+        base_query = {
+            key: value for key, value in filters.cleaned_data.items() if key in picked and value
+        }
+    full_query = {**base_query, **active_facets_map}
+    query = urlencode(full_query) if project is None else ""
+
+    # Active facet filter chips for the filter bar (each dismissible in one click).
+    active_facet_chips: list[dict[str, str]] = []
+    if project is None:
+        for param, value in active_facets_map.items():
+            without = {**base_query, **{k: v for k, v in active_facets_map.items() if k != param}}
+            active_facet_chips.append(
+                {
+                    "param": param,
+                    "value": value,
+                    "label": project_gallery_facets.active_filter_label(param, value),
+                    "remove_url": _with_query(scope_path, without),
+                }
+            )
+
+    # Clickable facet pills on each row: toggle the facet while preserving active
+    # filters; course-specific facets also scope to the row's course when none is picked.
+    for row in submissions_page.object_list:
+        links: list[dict[str, object]] = []
+        row_family = getattr(row, "family", None)
+        row_family_slug = row_family.slug if row_family is not None else ""
+        row_scope = scope_for_family(row_family_slug) if row_family_slug else ""
+        for key, value, label in getattr(row, "facet_chip_items", ()):
+            is_universal = project_gallery_facets.valid_value(key, value, "")
+            effective_course = base_query.get("course") or (
+                row_family_slug if not is_universal else ""
+            )
+            effective_scope = scope_for_family(effective_course) if effective_course else ""
+            if not project_gallery_facets.valid_value(key, value, effective_scope):
+                links.append({"label": label, "url": "", "active": False})
+                continue
+            is_active = active_facets_map.get(key) == value
+            next_query = {**full_query}
+            if effective_course and "course" not in next_query:
+                next_query["course"] = effective_course
+            if is_active:
+                next_query.pop(key, None)
+            else:
+                next_query[key] = value
+            # Keep course-specific facets only if they stay valid for the target scope.
+            cleaned_query = {
+                k: v
+                for k, v in next_query.items()
+                if k in GALLERY_FILTER_KEYS
+                or project_gallery_facets.valid_value(k, v, effective_scope or row_scope)
             }
-        )
-    scope_path = reverse("all_projects")
+            links.append(
+                {
+                    "label": label,
+                    "url": _with_query(scope_path, cleaned_query),
+                    "active": is_active,
+                }
+            )
+        row.facet_links = links
+
     context.update(
         {
             "course_family": family,
             "course": cohort,
             "project": project,
             "gallery_filters": filters,
+            "gallery_active_facets": active_facet_chips,
             "gallery_total": submissions_page.paginator.count,
             "gallery_course_count": len(courses),
             "gallery_has_filters": bool(family or project or query or filters.errors),
             "gallery_hide_unavailable": picked_values.get("repos") == "available",
-            # A picked course (or cohort) names every row's course (cohort):
-            # its column would repeat one value, so it is left out.
-            "gallery_show_course": not (family or picked_values.get("course")),
-            "gallery_show_cohort": not (cohort or picked_values.get("cohort")),
+            # Keep the gallery table columns consistent regardless of active
+            # filters; only an assignment's own submission list drops them.
+            "gallery_show_course": project is None,
+            "gallery_show_cohort": project is None,
+            "gallery_show_course_count": not (family or picked_values.get("course")),
             "gallery_empty_is_filtered": bool(
-                filters.errors or set(GALLERY_FILTER_KEYS).intersection(request.GET)
+                filters.errors
+                or set(GALLERY_FILTER_KEYS).intersection(request.GET)
+                or active_facets_map
             ),
             "gallery_url": optional_all_projects_url() or request.path,
             # Filters are GET parameters on the one gallery path; the form

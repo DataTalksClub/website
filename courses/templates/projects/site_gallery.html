@@ -61,7 +61,7 @@
     align-items: start;
     display: grid;
     gap: var(--space-3);
-    grid-template-columns: minmax(0, 1.75fr) minmax(0, 0.85fr) minmax(0, 1.1fr) minmax(0, 1.25fr);
+    grid-template-columns: minmax(0, 1.75fr) minmax(0, 0.9fr) minmax(0, 1.25fr);
   }
 
   .gallery-filter-bar .field {
@@ -75,35 +75,34 @@
     white-space: nowrap;
   }
 
-  .gallery-repo-toggle {
-    align-items: center;
-    cursor: pointer;
-    display: inline-flex;
-    gap: var(--space-2);
-    min-height: 44px;
-  }
-
-  .gallery-repo-toggle input {
-    block-size: 1.25rem;
-    inline-size: 1.25rem;
-    margin: 0;
-  }
-
-  .gallery-filter-hints {
-    color: var(--muted);
-    display: flex;
-    flex-wrap: wrap;
-    font-size: 0.8rem;
-    gap: var(--space-1) var(--space-4);
-    margin: 0;
-  }
-
   .gallery-filter-actions,
   .gallery-result-head {
     align-items: center;
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-2) var(--space-3);
+  }
+
+  .gallery-active-filters {
+    align-items: center;
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+
+  .gallery-active-chip {
+    background: var(--indigo-soft);
+    border-color: var(--indigo);
+    color: var(--indigo);
+    gap: var(--space-1);
+    text-decoration: none;
+  }
+
+  .gallery-active-chip:hover,
+  .gallery-active-chip:focus-visible {
+    background: var(--indigo);
+    border-color: var(--indigo);
+    color: var(--cream);
   }
 
   .gallery-filter-actions .band-link,
@@ -240,13 +239,6 @@
     color: var(--muted);
   }
 
-  .gallery-cell-repository > .repo-unavailable-badge {
-    border: var(--border-soft);
-    border-color: currentColor;
-    font-size: 0.75rem;
-    font-weight: 600;
-  }
-
   .repo-gone-note {
     color: var(--muted);
     font-size: 0.8rem;
@@ -300,6 +292,25 @@
     font-size: 0.72rem;
   }
 
+  .gallery-table .repo-topics a.gallery-facet-chip {
+    color: var(--body-text);
+    cursor: pointer;
+    text-decoration: none;
+  }
+
+  .gallery-table .repo-topics a.gallery-facet-chip:hover,
+  .gallery-table .repo-topics a.gallery-facet-chip:focus-visible {
+    background: var(--indigo-soft);
+    border-color: var(--indigo);
+    color: var(--indigo);
+  }
+
+  .gallery-table .repo-topics a.gallery-facet-chip.is-active {
+    background: var(--indigo);
+    border-color: var(--indigo);
+    color: var(--cream);
+  }
+
   .gallery-group-row th {
     color: var(--muted);
     font-size: 0.75rem;
@@ -324,19 +335,28 @@
     gap: var(--space-2);
   }
 
+  .gallery-result {
+    align-items: flex-start;
+    display: inline-flex;
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+
   .gallery-status {
     display: inline-flex;
     justify-self: start;
     white-space: nowrap;
   }
 
-  /* The final project score sits under the status pill: "21 / 24". */
+  /* The final project score leads the result stack: "21 / 24" or "27 pts". */
   .gallery-score {
-    color: var(--muted);
+    color: var(--ink);
     display: block;
-    font-size: 0.8rem;
+    font-family: var(--font-sans);
+    font-size: 0.9rem;
     font-variant-numeric: tabular-nums;
-    margin-top: var(--space-1);
+    font-weight: 700;
+    line-height: 1.2;
     white-space: nowrap;
   }
 
@@ -453,6 +473,13 @@
       white-space: normal;
     }
 
+    .gallery-result {
+      align-items: center;
+      flex-direction: row;
+      flex-wrap: wrap;
+      gap: var(--space-2);
+    }
+
     .gallery-group-row,
     .gallery-group-row th {
       display: block;
@@ -501,7 +528,7 @@
     {% endif %}
     <p class="gallery-totals">
       <strong>{{ gallery_total|floatformat:"0g" }}</strong> submission{{ gallery_total|pluralize }}
-      {% if gallery_show_course %}
+      {% if gallery_show_course_count %}
         across <strong>{{ gallery_course_count }}</strong> course{{ gallery_course_count|pluralize }}
       {% endif %}
     </p>
@@ -516,48 +543,34 @@
           {{ field.errors }}
         </div>
       {% endfor %}
-      {% for facet in gallery_facet_filters %}
-        <div class="field">
-          <label class="field-label" for="id_facet_{{ facet.param }}">{{ facet.label }}</label>
-          <select class="field-input" id="id_facet_{{ facet.param }}" name="{{ facet.param }}" data-facet>
-            <option value="">Any</option>
-            {% for value, label in facet.choices %}
-              {% if value == facet.selected %}
-                <option value="{{ value }}" selected>{{ label }}</option>
-              {% else %}
-                <option value="{{ value }}">{{ label }}</option>
-              {% endif %}
-            {% endfor %}
-          </select>
-        </div>
-      {% endfor %}
     </div>
+    {% for active in gallery_active_facets %}
+      <input type="hidden" name="{{ active.param }}" value="{{ active.value }}" data-active-facet>
+    {% endfor %}
     {# Filters apply on change (script below); without JavaScript a submit button does the same. #}
     <noscript>
       <div class="gallery-filter-actions">
         <button class="cta cta-primary cta-compact interactive-lift" type="submit">Show projects</button>
       </div>
     </noscript>
-    {% if gallery_has_filters %}
+    {% if gallery_active_facets or gallery_has_filters %}
       <div class="gallery-filter-actions">
-        <a class="band-link" href="{{ gallery_url }}">Clear filters</a>
+        {% if gallery_active_facets %}
+          <div class="gallery-active-filters" aria-label="Active tag filters">
+            {% for active in gallery_active_facets %}
+              <a
+                class="chip chip-plain gallery-active-chip"
+                href="{{ active.remove_url }}"
+                aria-label="Remove {{ active.label }} filter"
+              >{{ active.label }} <span aria-hidden="true">×</span></a>
+            {% endfor %}
+          </div>
+        {% endif %}
+        {% if gallery_has_filters %}
+          <a class="band-link" href="{{ gallery_url }}">Clear filters</a>
+        {% endif %}
       </div>
     {% endif %}
-    {% if gallery_filters.cohort.field.widget.attrs.disabled or gallery_filters.project.field.widget.attrs.disabled %}
-      <p class="gallery-filter-hints">
-        {% if gallery_filters.cohort.field.widget.attrs.disabled %}
-          <span id="id_cohort-help">Pick a course to see its cohorts.</span>
-        {% endif %}
-        {% if gallery_filters.project.field.widget.attrs.disabled %}
-          <span id="id_project-help">Pick a cohort to see its projects.</span>
-        {% endif %}
-      </p>
-    {% endif %}
-    {# Off by default: unavailable repositories stay listed (badged, last) as cohort history. #}
-    <label class="gallery-repo-toggle" for="id_repos">
-      <input type="checkbox" id="id_repos" name="repos" value="available" {{ gallery_hide_unavailable|yesno:'checked,' }}>
-      Hide unavailable repositories
-    </label>
   </form>
 {% endblock %}
 
@@ -612,8 +625,7 @@
                     {% with enrichment=submission.repo_enrichment %}
                       {% if submission.repo_unavailable %}
                         <span class="repo-title">{% firstof enrichment.display_title submission.repository_label %}</span>
-                        <span class="chip repo-unavailable-badge">Repository unavailable</span>
-                        <p class="repo-gone-note">The author deleted this repository or made it private. The entry stays as part of the cohort record.</p>
+                        <p class="repo-gone-note">The author deleted this repository or made it private.</p>
                       {% elif submission.repository_url %}
                         <a class="repo-title" href="{{ submission.repository_url }}" target="_blank" rel="noopener noreferrer">
                           {% firstof enrichment.display_title submission.repository_label %} ↗ <span class="sr-only">(opens in a new tab)</span>
@@ -631,10 +643,16 @@
                       </p>
                       {% if enrichment.public_summary %}
                         <p class="repo-summary">{{ enrichment.public_summary }}</p>
-                        {% if submission.facet_chips %}
+                        {% if submission.facet_links %}
                           <p class="repo-topics">
-                            {% for chip in submission.facet_chips %}
-                              <span class="chip chip-plain">{{ chip }}</span>
+                            {% for chip in submission.facet_links %}
+                              {% if chip.url and chip.active %}
+                                <a class="chip chip-plain gallery-facet-chip is-active" href="{{ chip.url }}" aria-current="true">{{ chip.label }}</a>
+                              {% elif chip.url %}
+                                <a class="chip chip-plain gallery-facet-chip" href="{{ chip.url }}">{{ chip.label }}</a>
+                              {% else %}
+                                <span class="chip chip-plain">{{ chip.label }}</span>
+                              {% endif %}
                             {% endfor %}
                           </p>
                         {% elif enrichment.topic_list %}
@@ -645,13 +663,6 @@
                           </p>
                         {% endif %}
                       {% endif %}
-                      {% if submission.live_demo_url and not enrichment.is_unavailable %}
-                        <p class="repo-demo">
-                          <a class="band-link" href="{{ submission.live_demo_url }}" target="_blank" rel="noopener noreferrer nofollow">
-                            Live demo ↗ <span class="sr-only">(opens in a new tab)</span>
-                          </a>
-                        </p>
-                      {% endif %}
                     {% endwith %}
                   </td>
                   <td class="gallery-cell-words" data-label="Author">
@@ -660,17 +671,17 @@
                     </a>
                   </td>
                   <td class="gallery-cell-fact" data-label="Status">
-                    <div>
-                    {% if submission.passed %}
-                      <span class="status-pill gallery-status is-passed">Passed</span>
-                    {% elif submission.assignment.results_final %}
-                      <span class="status-pill gallery-status">Not passed</span>
-                    {% else %}
-                      <span class="status-pill gallery-status is-pending">In review</span>
-                    {% endif %}
-                    {% if submission.score_label %}
-                      <span class="gallery-score">{{ submission.score_label }}</span>
-                    {% endif %}
+                    <div class="gallery-result">
+                      {% if submission.score_label %}
+                        <span class="gallery-score">{{ submission.score_label }}</span>
+                      {% endif %}
+                      {% if submission.passed %}
+                        <span class="status-pill gallery-status is-passed">Passed</span>
+                      {% elif submission.assignment.results_final %}
+                        <span class="status-pill gallery-status">Not passed</span>
+                      {% else %}
+                        <span class="status-pill gallery-status is-pending">In review</span>
+                      {% endif %}
                     </div>
                   </td>
                   {% if project %}
@@ -767,14 +778,10 @@
         if (cohort) query.set('cohort', cohort);
         const project = keepProject ? value('project') : '';
         if (project) query.set('project', project);
-        const sort = value('sort');
-        if (sort && sort !== 'cohort') query.set('sort', sort);
-        const repos = fields.namedItem('repos');
-        if (repos && repos.checked) query.set('repos', repos.value);
-        // Facet selects keep their value, except when the course changes:
-        // its course-specific facets belong to the old course.
-        form.querySelectorAll('select[data-facet]').forEach((field) => {
-          if (field.value && (keepCohort || ['cloud', 'deployment', 'domain', 'app_type', 'practice'].includes(field.name))) {
+        // Active pill filters stay applied, except when the course changes:
+        // course-specific facets belong to the old course.
+        form.querySelectorAll('input[data-active-facet]').forEach((field) => {
+          if (field.value && (keepCohort || ['cloud', 'domain', 'app_type', 'practice'].includes(field.name))) {
             query.set(field.name, field.value);
           }
         });
@@ -788,11 +795,6 @@
       on('course', { keepCohort: false, keepProject: false });
       on('cohort', { keepCohort: true, keepProject: false });
       on('project', { keepCohort: true, keepProject: true });
-      on('sort', { keepCohort: true, keepProject: true });
-      on('repos', { keepCohort: true, keepProject: true });
-      form.querySelectorAll('select[data-facet]').forEach((field) => {
-        field.addEventListener('change', () => go({ keepCohort: true, keepProject: true }));
-      });
       form.addEventListener('submit', (event) => {
         event.preventDefault();
         go({ keepCohort: true, keepProject: true });

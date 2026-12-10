@@ -174,19 +174,11 @@ class GalleryQueryBudgetTests(GalleryDatasetTestBase):
                 self.assertEqual(counts, [], gallery_queries)
 
     def test_page_rows_keep_the_full_gallery_order_and_counts(self):
-        everything = list(
-            site_project_submissions().filter(passed=True).order_by("-vote_count", "-pk")
-        )
-        response, _queries = self._queries({"sort": "votes", "page": "2"})
+        ordered = site_project_submissions().filter(passed=True)
+        everything = list(ordered.order_by(*ordered.query.order_by, "pk"))
+        response, _queries = self._queries({"page": "2"})
         page_rows = list(response.context["submissions"])
-        expected = sorted(
-            everything,
-            key=lambda submission: (
-                -submission.vote_count,
-                -submission.submitted_at.timestamp(),
-                -submission.pk,
-            ),
-        )[25:50]
+        expected = everything[25:50]
         self.assertEqual([row.pk for row in page_rows], [row.pk for row in expected])
         for row in page_rows:
             self.assertEqual(row.vote_count, ProjectVote.objects.filter(submission=row).count())

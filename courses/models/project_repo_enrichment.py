@@ -204,9 +204,7 @@ class ProjectRepoFacet(models.Model):
         ProjectRepoEnrichment, on_delete=models.CASCADE, related_name="facet_rows"
     )
     key = models.CharField(max_length=24)
-    value = models.CharField(
-        max_length=300, help_text="Canonical token, or the https URL for live_url."
-    )
+    value = models.CharField(max_length=300, help_text="Canonical token.")
     confidence = models.CharField(max_length=6, help_text="high or medium.")
     evidence = models.CharField(
         max_length=200,

@@ -542,7 +542,7 @@
    link stays reachable above that overlay.  Both keep a 44px target as
    padding the layout does not see. */
 .family-proof-gallery > .card {
-  gap: var(--space-1);
+  gap: var(--space-2);
   position: relative;
 }
 
@@ -580,27 +580,42 @@
 .family-proof-repo {
   color: var(--muted);
   font-size: 0.8rem;
-  margin: 0;
+  margin: calc(var(--space-1) * -1) 0 0;
   overflow-wrap: anywhere;
-}
-
-.family-proof-topics {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-  margin: 0;
 }
 
 .family-proof-byline {
   color: var(--body-text);
   font-size: 0.9rem;
-  margin: 0;
+  margin: var(--space-1) 0 0;
 }
 
 .family-proof-byline a {
   color: inherit;
   position: relative;
   z-index: 3;
+}
+
+.family-proof-topics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin: auto 0 0;
+  padding-top: var(--space-2);
+}
+
+.family-proof-chip {
+  color: var(--body-text);
+  position: relative;
+  text-decoration: none;
+  z-index: 3;
+}
+
+.family-proof-chip:hover,
+.family-proof-chip:focus-visible {
+  background: var(--indigo-soft);
+  border-color: var(--indigo);
+  color: var(--indigo);
 }
 
 /* A list that ends a chapter does not draw its own last rule: the

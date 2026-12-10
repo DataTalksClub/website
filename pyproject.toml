@@ -120,6 +120,8 @@ module = [
     "courses.registration_jobs",
     "courses.services.registration_contacts",
     "courses.services.cross_sell",
+    "accounts.profile_links",
+    "courses.tests.test_public_profile_x_link",
     "courses.services.viewer_state",
     "courses.tests.test_pg_index_migrations",
     "courses.tests.test_query_budgets",
