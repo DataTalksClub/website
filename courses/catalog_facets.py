@@ -18,7 +18,7 @@ and the filters never hide it while no filter is active.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import date
+from typing import Any, Protocol
 
 from django.core.exceptions import ValidationError
 from django.db import models
@@ -138,7 +138,16 @@ def course_duration_weeks(module_count: int, projects_to_pass: int) -> int | Non
     return module_count + 1 + 3 * max(projects_to_pass, 0)
 
 
-def span_weeks(start: date | None, end: date | None) -> int | None:
+class _DaysDelta(Protocol):
+    days: int
+
+
+class _DateLike(Protocol):
+    def __le__(self, other: Any, /) -> bool: ...
+    def __sub__(self, other: Any, /) -> _DaysDelta: ...
+
+
+def span_weeks(start: _DateLike | None, end: _DateLike | None) -> int | None:
     """How many whole weeks a cohort runs from ``start`` to ``end``.
 
     ``None`` unless both dates are on record and the end is after the start.
