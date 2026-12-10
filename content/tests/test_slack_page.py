@@ -226,8 +226,7 @@ class SlackPageTests(TestCase):
         self.assertNotIn("FAQPage", self.body)
         self.assertNotIn("Questions before you join", self.body)
         self.assertIn(
-            '<a class="band-link" href="/community/slack/">'
-            "Check your request →</a>",
+            '<a class="band-link" href="/community/slack/">Check your request →</a>',
             self.body,
         )
 

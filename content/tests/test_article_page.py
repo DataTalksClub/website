@@ -362,6 +362,8 @@ class ArticleCompositionTests(TestCase):
         rule = partial.split(".prose blockquote {", 1)[1].split("}", 1)[0]
 
         self.assertNotIn("italic", rule)
+        inner_rule = partial.split(".prose blockquote > * + * {", 1)[1].split("}", 1)[0]
+        self.assertIn("margin-top:", inner_rule)
 
     def test_body_images_sit_on_a_light_plate_in_both_themes(self) -> None:
         """A transparent PNG in dark ink stays readable on the dark band.
