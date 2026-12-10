@@ -144,7 +144,10 @@
   .slack-who-actions .band-link,
   .slack-start .band-link,
   .slack-steps-actions .band-link,
-  .slack-rules-links .band-link {
+  .slack-rules-links .band-link,
+  .slack-hero-actions .band-link,
+  .slack-close-actions .band-link,
+  .slack-join-body a:not(.cta) {
     align-items: center;
     display: inline-flex;
     min-height: 2.75rem;
@@ -172,14 +175,20 @@
   /* --- join: the private join state's one panel (intake 2955fb98). */
   .slack-join { scroll-margin-top: var(--space-6); }
   .slack-join-panel {
+    align-items: center;
     display: grid;
     gap: var(--space-5) var(--space-6);
     padding: var(--space-6);
   }
   .slack-join-body { align-self: start; display: grid; gap: var(--space-3); }
-  @media (min-width: 48rem) {
-    .slack-join-panel { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
+  .slack-join-body > p {
+    align-items: center;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 var(--space-2);
+    margin: 0;
   }
+  .slack-join-panel-member .slack-join-body { max-width: 21rem; }
   @media (max-width: 35.99rem) {
     .slack-join-panel { padding: var(--space-4); }
   }
@@ -188,7 +197,12 @@
     .slack-benefits { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
   @media (min-width: 48rem) {
-    .slack-close-panel { grid-template-columns: minmax(0, 1fr) auto; }
+    .slack-close-panel,
+    .slack-join-panel { grid-template-columns: minmax(0, 1fr) auto; }
+    .slack-join-panel-form {
+      align-items: start;
+      grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    }
   }
 
   /* --- narrow: reshape, not reflow */
@@ -213,9 +227,11 @@
     <div>
       <h1>{{ slack.title }}</h1>
       <p class="slack-lede landing-lede">{{ slack.lead }}</p>
-      <div class="slack-hero-actions landing-hero-actions">
-        {% include "slack_access/_join_cta.html" %}
-      </div>
+      {% if not join_panel %}
+        <div class="slack-hero-actions landing-hero-actions">
+          {% include "slack_access/_join_cta.html" %}
+        </div>
+      {% endif %}
       <p class="cta-hint slack-proof">{{ slack.proof }}</p>
     </div>
     <div class="slack-hero-art landing-hero-art">

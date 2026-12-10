@@ -114,6 +114,7 @@ class SlackLandingJoinTests(TestCase):
         response = self.client.get(JOIN + "&invite=synthetic-token&partner=SYNTH-JOIN")
         self.assert_private(response)
         self.assertContains(response, 'data-slack-join="signin"')
+        self.assertNotContains(response, '<div class="slack-hero-actions')
         self.assertNotContains(response, '<form method="post"')
         self.assertNotContains(response, "Short bio")
         # Both ways back keep the link's own context.

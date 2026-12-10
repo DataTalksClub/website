@@ -3,7 +3,7 @@
   in the private, no-store join state: it may carry a CSRF token, account
   state and the viewer's own profile values. One primary action per state.
 {% endcomment %}
-<div class="panel panel-outlined slack-join-panel" data-slack-join="{{ panel.state }}">
+<div class="panel panel-outlined slack-join-panel slack-join-panel-{{ panel.state }}" data-slack-join="{{ panel.state }}">
   {% if panel.state == "signin" %}
     <div class="slack-join-copy">
       <h2 id="slack-join-heading">Create a free account to join Slack</h2>
