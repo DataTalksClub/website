@@ -49,9 +49,9 @@ profile so that a voucher can check it.
 A pending request that still awaits either route may receive one transactional
 follow-up explaining both, in the owner's wording
 (`email_templates/slack-pending-reminder.md`). It is not newsletter enrollment
-and does not recur: an operator queues it only for the batch the owner approved,
-and each request is checked again at enqueue
-(`_docs/runbooks/slack-pending-reminder.md`).
+and does not recur: an operator submits it only for the batch the owner
+approved, as one Relay transient-list request that refuses the whole batch if
+any request changed since approval (`_docs/runbooks/slack-pending-reminder.md`).
 
 Vouching requires an explicit acknowledgement and a CSRF-protected authenticated
 POST. Self-vouching, banned sponsors, replay that changes the accountable sponsor,

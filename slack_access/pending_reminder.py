@@ -5,18 +5,19 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 from allauth.account.models import EmailAddress
-from community_base.mail.models import EmailDelivery
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Count, Exists, OuterRef, Q
+from django.db.models import Exists, OuterRef, Q
 from django.db.models.functions import Trim, Upper
 from django.urls import reverse
 
 from accounts.identity_resolution import IDENTITY_ELIGIBLE_STATES
 from accounts.identity_values import canonical_json, sha256_text
+from core.mail_context import site_name
 from core.mail_templates import override_loader
 from core.models import MailTemplatePublication
-from course_management.package_mail import mail_idempotency_key, send_package_mail
+from core.runtime_config import get_bool_setting
+from course_management.relay_campaigns import RelayCampaignError, submit_transient_list
 
 from . import services
 from .models import Application, Decision, LinkedInEvidence, Membership
@@ -129,75 +130,98 @@ def snapshot(cutoff):
     )
 
 
-def delivery_key(public_id):
-    return mail_idempotency_key(PURPOSE, str(public_id))
+def batch_key(batch):
+    """Relay's list and idempotency key: bound to the approved batch, nothing personal."""
+    return f"{PURPOSE}-{batch.approval_digest[:32]}"
 
 
-@transaction.atomic
-def queue_one(batch, public_id):
-    # Keep the graph lock for one application so a batch cannot stall other
-    # Slack requests while the mail and durable job rows are inserted.
-    services._lock()
-    key = delivery_key(public_id)
-    if EmailDelivery.objects.filter(idempotency_key=key).exists():
-        return "already_recorded"
+def relay_published_version():
+    """The newest version Relay holds for the reminder template.
 
-    user_id = (
+    The transient-list endpoint renders the latest published version and takes
+    no version pin, so the batch is only submitted while that is the approved one.
+    """
+
+    from community_base.mail.relay import configured_client
+
+    versions = configured_client().template_versions(PURPOSE)
+    return max((row["version"] for row in versions), default=None)
+
+
+def _members(batch):
+    """Recheck every approved request under row locks; any change refuses the batch."""
+    rows = dict(
         candidates(batch.cutoff)
-        .filter(public_id=public_id)
-        .values_list("user_id", flat=True)
-        .first()
+        .filter(public_id__in=batch.public_ids)
+        .values_list("public_id", "user_id")
     )
-    if user_id is None:
-        return "no_longer_eligible"
-    recipient = services.lock_pending_reminder_recipient(user_id)
-    if recipient is None:
-        return "no_longer_eligible"
-    user, email = recipient
-    delivery = send_package_mail(
-        purpose=PURPOSE,
-        to=email,
-        context={"request_url": batch.request_url},
-        idempotency_key=key,
-        category="account",
-        user=user,
-    )
-    if delivery.template_version != batch.template_version:
-        raise BatchChanged("The queued template version differs from the approved version.")
-    if delivery.reason_code == "transactional_dry_run":
-        raise BatchChanged("Transactional delivery is in dry-run mode.")
-    return "recorded"
+    members = []
+    for public_id in batch.public_ids:
+        user_id = rows.get(public_id)
+        recipient = None if user_id is None else services.lock_pending_reminder_recipient(user_id)
+        if recipient is None:
+            raise BatchChanged("An approved request is no longer eligible.")
+        _user, email = recipient
+        members.append(
+            {"source_object_key": f"application-{public_id}", "email": email, "metadata": {}}
+        )
+    return members
 
 
 def enqueue(cutoff, approved_digest):
-    """Only queue from the approved snapshot, rechecking each request.
+    """Submit the approved batch to Relay in one transient-list request.
 
-    The audience, copy and published template version must still hash to the
-    digest the owner approved; anything else refuses the whole batch. Each
-    request is then checked again inside its own transaction under the Slack
-    graph lock, right before its delivery is recorded, so a request that
-    changes while the batch runs is skipped and recorded as such.
+    Under the Slack graph lock, the audience, copy, request link and published
+    template version must still hash to the digest the owner approved, Relay's
+    newest template version must be that version, and every request must still
+    be pending with a verified identity and address, no Slack membership, no
+    vouch and no submitted LinkedIn post. Any difference refuses the whole
+    batch before anything reaches Relay. Relay then owns delivery, suppression,
+    retries and status; this site keeps no delivery rows for the campaign, and
+    a repeated submission is an idempotent replay keyed by the approved batch.
     """
 
-    batch = snapshot(cutoff)
-    if batch.approval_digest != approved_digest or batch.template_version is None:
-        raise BatchChanged("The approved batch or published template no longer matches.")
-    counts = {"recorded": 0, "already_recorded": 0, "no_longer_eligible": 0}
-    for public_id in batch.public_ids:
-        counts[queue_one(batch, public_id)] += 1
-    return counts
-
-
-def readback():
-    """The campaign's recorded deliveries as counts per state; nothing per recipient."""
-
-    rows = (
-        EmailDelivery.objects.filter(purpose=PURPOSE)
-        .values("state", "reason_code")
-        .annotate(count=Count("id"))
-        .order_by("state", "reason_code")
-    )
+    if get_bool_setting("relay.transactional_dry_run"):
+        raise BatchChanged("Transactional delivery is in dry-run mode.")
+    with transaction.atomic():
+        services._lock()
+        batch = snapshot(cutoff)
+        if batch.approval_digest != approved_digest or batch.template_version is None:
+            raise BatchChanged("The approved batch or published template no longer matches.")
+        if not batch.public_ids:
+            raise BatchChanged("The approved batch is empty.")
+        if relay_published_version() != batch.template_version:
+            raise BatchChanged("Relay's published template differs from the approved version.")
+        members = _members(batch)
+        key = batch_key(batch)
+        receipt = submit_transient_list(
+            list_key=key,
+            name="Slack pending request follow-up",
+            template_key=PURPOSE,
+            idempotency_key=key,
+            context={"request_url": batch.request_url, "site_name": site_name()},
+            members=members,
+        )
+    transient_list = receipt.get("transient_recipient_list")
+    if (
+        receipt.get("idempotency_key") != key
+        or receipt.get("template_key") != PURPOSE
+        or not isinstance(transient_list, dict)
+        or transient_list.get("key") != key
+        or transient_list.get("member_count") != len(members)
+    ):
+        raise RelayCampaignError("Relay did not acknowledge the reminder batch.")
     return {
-        "deliveries": sum(row["count"] for row in rows),
-        "states": {f"{row['state']}:{row['reason_code'] or '-'}": row["count"] for row in rows},
+        "batch_key": key,
+        "members": len(members),
+        **{
+            name: receipt[name]
+            for name in (
+                "created_count",
+                "enqueued_count",
+                "skipped_count",
+                "idempotent_replay_count",
+            )
+            if isinstance(receipt.get(name), int)
+        },
     }

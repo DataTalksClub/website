@@ -44,32 +44,54 @@ env SLACK_PENDING_REMINDER_OWNER_APPROVED_BATCH=<approved-batch-digest> \
   python manage.py slack_pending_reminder --cutoff <same-timestamp> --enqueue
 ```
 
-The command refuses a batch that no longer hashes to the approved digest: a
-request that became eligible or ineligible since the dry run means a fresh dry
-run and approval. Inside the run, each request is checked once more in its own
-transaction under the Slack graph lock, immediately before its delivery is
-recorded: still pending, a verified active account with an eligible identity,
-no active or banned Slack membership, no vouch, and no submitted or verified
-LinkedIn post. A request that fails that check is skipped.
+The command submits the whole batch to Relay in one request,
+`POST /api/transient-recipient-lists/transactional-send`, as the Relay client
+contract requires (bots-management `docs/architecture/relay-client-contract.md`,
+t3309u–t3310u). It never loops over recipients calling a send, and the site
+keeps no delivery rows for the campaign: Relay owns delivery, suppression,
+retries and status.
 
-An interruption can leave part of the batch recorded. Rerunning the same
-approved snapshot returns existing delivery records without duplicating them.
-The command reports recorded, already recorded and no longer eligible counts.
-Each application has one immutable campaign key, which Relay also receives, so
-a delivery retry replays the same message instead of a second one. The regular
-package jobs handle delivery and Relay retries.
+Before anything reaches Relay, under the Slack graph lock, the command refuses
+the whole batch, and submits nothing, when any of these holds:
+
+- the batch no longer hashes to the approved digest (a request that became
+  eligible or ineligible since the dry run means a fresh dry run and approval);
+- Relay's newest published version of `slack-pending-reminder` is not the
+  approved one (the transient endpoint renders the latest published version and
+  takes no version pin);
+- any approved request, rechecked under row locks, is no longer pending with a
+  verified active account, an eligible identity, no active or banned Slack
+  membership, no vouch and no submitted or verified LinkedIn post;
+- the site's transactional dry-run setting is on.
+
+The request carries one Relay list and idempotency key bound to the approved
+batch (`slack-pending-reminder-<first 32 hex of the digest>`); Relay expands it
+per member (`application-<public id>`), so rerunning the same approved batch is
+an idempotent replay, not a second message. Each member carries only the
+account address; the shared context is the request-page link and the site name.
+No category tag is sent, as for the site's other single transactional mail, and
+Relay creates no marketing subscription: it only suppresses addresses that are
+bounced, complained or globally unsubscribed, and reports them as skipped.
 
 ## Read the result back
 
-The same command reports the campaign's recorded deliveries as counts per
-state, with nothing per recipient. Run it from the exact release before the
-batch to confirm the count is zero, and after it to record the outcome.
+The command prints Relay's acknowledgement as counts: batch key, members,
+created, enqueued, skipped and idempotent replays, with nothing per recipient.
+Record the release, template version, cutoff, digest and those counts. Later
+delivery status is Relay's: read it from Relay's message records. Keep
+recipient addresses, vouch URLs and invitation URLs out of logs and reports.
 
-```bash
-python manage.py slack_pending_reminder --readback
-```
+## Known Relay gaps (deployed endpoint, Relay `origin/main` 97b5dbb)
 
-Record the release, template version, cutoff, aggregate counts and delivery
-states. Investigate unknown acknowledgments through the existing mail delivery
-audit and Relay reconciliation flow. Keep recipient addresses, vouch URLs and
-invitation URLs out of logs and reports.
+- No template version pin on the transient endpoint. Mitigated by refusing
+  the batch unless Relay's newest published version is the approved one; a
+  publish between that read and the submission would still render the newer
+  version.
+- No readback keyed by the transient list. After the synchronous
+  acknowledgement, status is only available per message or through
+  `GET /api/transactional/messages?since=` for the whole client.
+- No supported undo for created transient messages: cancel exists only for
+  campaigns. A submitted batch cannot be withdrawn through the API.
+
+These are tracked with the Relay owner; none of them is worked around with
+per-recipient jobs.

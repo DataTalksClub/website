@@ -1,14 +1,14 @@
+import ast
 import json
+from contextlib import contextmanager
 from datetime import timedelta
 from io import StringIO
-from unittest.mock import patch
+from pathlib import Path
+from unittest.mock import Mock, patch
 
 from allauth.account.models import EmailAddress
-from community_base.mail import jobs as mail_jobs
 from community_base.mail.backends.ses_local import render_delivery
 from community_base.mail.models import EmailDelivery
-from community_base.mail.relay import RelayMailClient
-from community_base.testing import FakeRelay
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
@@ -18,6 +18,7 @@ from django.utils import timezone
 
 from accounts_ext.models import IdentityState
 from core.models import MailTemplatePublication
+from course_management.relay_campaigns import RelayCampaignError
 from slack_access import pending_reminder, services
 from slack_access.management.commands.slack_pending_reminder import APPROVAL_ENV
 from slack_access.models import Application, Decision, LinkedInEvidence, Membership
@@ -49,6 +50,42 @@ OWNER_PARAGRAPHS = (
     "See you in Slack,",
     "The DataTalks.Club team",
 )
+
+
+class FakeTransientRelay:
+    """Records each transient-list submission and acknowledges it as Relay does."""
+
+    def __init__(self, *, published_version=3, member_count=None):
+        self.published_version = published_version
+        self.member_count = member_count
+        self.submissions = []
+
+    def submit(self, **payload):
+        self.submissions.append(payload)
+        members = len(payload["members"])
+        return {
+            "transient_recipient_list": {
+                "key": payload["list_key"],
+                "member_count": members if self.member_count is None else self.member_count,
+            },
+            "template_key": payload["template_key"],
+            "idempotency_key": payload["idempotency_key"],
+            "created_count": members,
+            "enqueued_count": members,
+            "skipped_count": 0,
+            "idempotent_replay_count": 0,
+            "skipped": [],
+        }
+
+    @contextmanager
+    def installed(self):
+        with (
+            patch.object(pending_reminder, "submit_transient_list", side_effect=self.submit),
+            patch.object(
+                pending_reminder, "relay_published_version", return_value=self.published_version
+            ),
+        ):
+            yield self
 
 
 class PendingReminderCopyTests(SimpleTestCase):
@@ -148,7 +185,7 @@ class PendingReminderTests(TestCase):
             {eligible.public_id, awaiting_post.public_id, mismatched.public_id},
         )
 
-    def test_aggregate_preview_and_approved_enqueue_retry(self):
+    def test_aggregate_preview_and_one_approved_submission(self):
         application = self.application("pending")
         cutoff = timezone.now().isoformat()
         self.publish()
@@ -167,39 +204,125 @@ class PendingReminderTests(TestCase):
         self.assertEqual(
             set(preview), {"eligible", "batch_digest", "copy_sha256", "template_version"}
         )
-        self.assertFalse(EmailDelivery.objects.filter(purpose=PURPOSE).exists())
-        with (
-            patch.dict("os.environ", {APPROVAL_ENV: ""}),
-            self.assertRaisesMessage(CommandError, "owner-approved batch digest is required"),
-        ):
-            call_command("slack_pending_reminder", cutoff=cutoff, enqueue=True)
-        with (
-            patch.dict("os.environ", {APPROVAL_ENV: "0" * 64}),
-            self.assertRaisesMessage(CommandError, "no longer matches"),
-        ):
-            call_command("slack_pending_reminder", cutoff=cutoff, enqueue=True)
-        self.assertFalse(EmailDelivery.objects.filter(purpose=PURPOSE).exists())
-        # The operator may paste the digest with the quotes or spaces around it.
-        with patch.dict("os.environ", {APPROVAL_ENV: f'  "{preview["batch_digest"]}"  '}):
-            for expected in (1, 0):
+        relay = FakeTransientRelay()
+        with relay.installed():
+            with (
+                patch.dict("os.environ", {APPROVAL_ENV: ""}),
+                self.assertRaisesMessage(CommandError, "owner-approved batch digest is required"),
+            ):
+                call_command("slack_pending_reminder", cutoff=cutoff, enqueue=True)
+            with (
+                patch.dict("os.environ", {APPROVAL_ENV: "0" * 64}),
+                self.assertRaisesMessage(CommandError, "no longer matches"),
+            ):
+                call_command("slack_pending_reminder", cutoff=cutoff, enqueue=True)
+            self.assertEqual(relay.submissions, [])
+            # The operator may paste the digest with the quotes or spaces around it.
+            with patch.dict("os.environ", {APPROVAL_ENV: f'  "{preview["batch_digest"]}"  '}):
                 out = StringIO()
                 call_command("slack_pending_reminder", cutoff=cutoff, enqueue=True, stdout=out)
-                self.assertEqual(
-                    json.loads(out.getvalue()),
-                    {
-                        "recorded": expected,
-                        "already_recorded": 1 - expected,
-                        "no_longer_eligible": 0,
-                    },
-                )
-        delivery = EmailDelivery.objects.get(purpose=PURPOSE)
-        self.assertEqual(delivery.idempotency_key, f"{PURPOSE}:{application.public_id}")
-        self.assertEqual(delivery.recipient_user, application.user)
-        self.assertEqual(delivery.recipient_email, application.user.email)
-        self.assertEqual(delivery.category, "account")
-        self.assertEqual(delivery.template_version, 3)
-        self.assertEqual(delivery.context_data, {"request_url": pending_reminder.request_url()})
-        self.assertIsNotNone(delivery.job_id)
+        key = f"{PURPOSE}-{preview['batch_digest'][:32]}"
+        self.assertEqual(
+            json.loads(out.getvalue()),
+            {
+                "batch_key": key,
+                "members": 1,
+                "created_count": 1,
+                "enqueued_count": 1,
+                "skipped_count": 0,
+                "idempotent_replay_count": 0,
+            },
+        )
+        for private in (application.user.email, str(application.vouch_key), "@"):
+            self.assertNotIn(private, out.getvalue())
+        # One request for the whole batch, keyed by the approved batch.
+        self.assertEqual(len(relay.submissions), 1)
+        submission = relay.submissions[0]
+        self.assertEqual(submission["list_key"], key)
+        self.assertEqual(submission["idempotency_key"], key)
+        self.assertEqual(submission["template_key"], PURPOSE)
+        self.assertEqual(
+            submission["context"],
+            {"request_url": pending_reminder.request_url(), "site_name": "DataTalks.Club"},
+        )
+        self.assertEqual(
+            submission["members"],
+            [
+                {
+                    "source_object_key": f"application-{application.public_id}",
+                    "email": application.user.email,
+                    "metadata": {},
+                }
+            ],
+        )
+        # Nothing about the applicant beyond the address: no vouch link, no invitation.
+        self.assertNotIn(str(application.vouch_key), str(submission))
+        # Relay owns delivery and status: the site records no delivery rows.
+        self.assertFalse(EmailDelivery.objects.filter(purpose=PURPOSE).exists())
+
+    def test_the_client_makes_one_http_call_to_the_transient_list_endpoint(self):
+        application = self.application("pending")
+        other = self.application("second")
+        self.publish()
+        cutoff = timezone.now()
+        approved = self.approved_digest(cutoff)
+        key = f"{PURPOSE}-{approved[:32]}"
+        calls = []
+
+        def fake_request(method, url, **kwargs):
+            calls.append((method, url, kwargs["json"]))
+            body = kwargs["json"]
+            response = Mock(status_code=202, content=b"{}")
+            response.json.return_value = {
+                "transient_recipient_list": {
+                    "key": body["list"]["key"],
+                    "member_count": len(body["members"]),
+                },
+                "template_key": body["template_key"],
+                "idempotency_key": body["idempotency_key"],
+                "created_count": 2,
+                "enqueued_count": 2,
+                "skipped_count": 0,
+                "idempotent_replay_count": 0,
+            }
+            return response
+
+        relay_settings = {
+            **settings.COMMUNITY_BASE,
+            "RELAY_BASE_URL": "https://relay.invalid",
+            "RELAY_API_KEY": "relay-test-key",
+        }
+        with (
+            override_settings(COMMUNITY_BASE=relay_settings),
+            patch.object(pending_reminder, "relay_published_version", return_value=3),
+            patch("course_management.relay_campaigns.requests.request", side_effect=fake_request),
+        ):
+            result = pending_reminder.enqueue(cutoff, approved)
+        self.assertEqual(result["members"], 2)
+        self.assertEqual(len(calls), 1)
+        method, url, body = calls[0]
+        self.assertEqual(
+            (method, url),
+            ("POST", "https://relay.invalid/api/transient-recipient-lists/transactional-send"),
+        )
+        self.assertEqual(body["list"], {"key": key, "name": "Slack pending request follow-up"})
+        self.assertEqual(body["idempotency_key"], key)
+        self.assertNotIn("category_tag", body)
+        self.assertEqual(
+            {member["email"] for member in body["members"]},
+            {application.user.email, other.user.email},
+        )
+
+    def test_an_unacknowledged_submission_is_an_error(self):
+        self.application("pending")
+        self.publish()
+        cutoff = timezone.now()
+        relay = FakeTransientRelay(member_count=0)
+        with (
+            relay.installed(),
+            self.assertRaisesMessage(RelayCampaignError, "did not acknowledge"),
+        ):
+            pending_reminder.enqueue(cutoff, self.approved_digest(cutoff))
 
     def test_a_changed_audience_refuses_the_whole_batch(self):
         self.application("pending")
@@ -210,11 +333,13 @@ class PendingReminderTests(TestCase):
         # eligible request inside the cutoff.
         late = self.application("late")
         Application.objects.filter(pk=late.pk).update(created_at=cutoff - timedelta(days=1))
+        relay = FakeTransientRelay()
         with (
+            relay.installed(),
             self.assertRaisesMessage(pending_reminder.BatchChanged, "no longer matches"),
         ):
             pending_reminder.enqueue(cutoff, approved)
-        self.assertFalse(EmailDelivery.objects.filter(purpose=PURPOSE).exists())
+        self.assertEqual(relay.submissions, [])
 
     def test_an_unpublished_template_blocks_enqueue(self):
         self.application("pending")
@@ -222,18 +347,37 @@ class PendingReminderTests(TestCase):
         out = StringIO()
         call_command("slack_pending_reminder", cutoff=cutoff.isoformat(), stdout=out)
         self.assertIsNone(json.loads(out.getvalue())["template_version"])
-        with self.assertRaisesMessage(pending_reminder.BatchChanged, "no longer matches"):
+        relay = FakeTransientRelay()
+        with (
+            relay.installed(),
+            self.assertRaisesMessage(pending_reminder.BatchChanged, "no longer matches"),
+        ):
             pending_reminder.enqueue(cutoff, self.approved_digest(cutoff))
-        self.assertFalse(EmailDelivery.objects.filter(purpose=PURPOSE).exists())
+        self.assertEqual(relay.submissions, [])
 
-    def test_each_request_is_checked_again_when_it_is_queued(self):
+    def test_a_newer_relay_template_version_refuses_the_batch(self):
+        self.application("pending")
+        self.publish()
+        cutoff = timezone.now()
+        for version in (None, 2, 4):
+            relay = FakeTransientRelay(published_version=version)
+            with (
+                self.subTest(version=version),
+                relay.installed(),
+                self.assertRaisesMessage(pending_reminder.BatchChanged, "approved version"),
+            ):
+                pending_reminder.enqueue(cutoff, self.approved_digest(cutoff))
+            self.assertEqual(relay.submissions, [])
+
+    def test_each_request_is_checked_again_before_the_batch_is_submitted(self):
         cases = {
             "vouched": lambda application: Decision.objects.create(
                 application=application, action="vouch"
             ),
             "sponsored": lambda application: Application.objects.filter(pk=application.pk).update(
                 sponsor=Membership.objects.create(
-                    user=self.application("sponsor").user, slack_user_id="USPONSOR"
+                    user=self.application(f"sponsor-{application.pk}").user,
+                    slack_user_id=f"USPONSOR{application.pk}",
                 )
             ),
             "linkedin-submitted": lambda application: LinkedInEvidence.objects.create(
@@ -270,15 +414,33 @@ class PendingReminderTests(TestCase):
         self.publish()
         for label, change in cases.items():
             with self.subTest(case=label):
+                Application.objects.all().delete()
                 application = self.application(label)
+                cutoff = timezone.now()
                 # Approved while the request was eligible, as a real batch is.
-                batch = pending_reminder.snapshot(timezone.now())
-                self.assertIn(application.public_id, batch.public_ids)
+                approved = self.approved_digest(cutoff)
                 change(application)
-                self.assertEqual(
-                    pending_reminder.queue_one(batch, application.public_id), "no_longer_eligible"
-                )
-                self.assertFalse(EmailDelivery.objects.filter(purpose=PURPOSE).exists())
+                relay = FakeTransientRelay()
+                with relay.installed(), self.assertRaises(pending_reminder.BatchChanged):
+                    pending_reminder.enqueue(cutoff, approved)
+                self.assertEqual(relay.submissions, [])
+
+    def test_a_request_that_changes_after_the_snapshot_fails_closed(self):
+        application = self.application("pending")
+        self.publish()
+        cutoff = timezone.now()
+        approved = self.approved_digest(cutoff)
+        relay = FakeTransientRelay()
+        # The per-row recheck catches what the audience hash cannot: a change
+        # that lands between the snapshot and the row lock.
+        with (
+            relay.installed(),
+            patch.object(services, "lock_pending_reminder_recipient", return_value=None),
+            self.assertRaisesMessage(pending_reminder.BatchChanged, "no longer eligible"),
+        ):
+            pending_reminder.enqueue(cutoff, approved)
+        self.assertEqual(relay.submissions, [])
+        self.assertTrue(Application.objects.filter(pk=application.pk).exists())
 
     def test_the_recipient_lock_holds_the_verified_address_and_identity(self):
         user = self.application("pending").user
@@ -306,84 +468,20 @@ class PendingReminderTests(TestCase):
                 self.assertIsNone(services.lock_pending_reminder_recipient(account.pk))
         self.assertIsNone(services.lock_pending_reminder_recipient(0))
 
-    def test_global_transactional_dry_run_does_not_consume_the_campaign_key(self):
+    def test_global_transactional_dry_run_refuses_before_relay(self):
         self.application("transactional-dry-run")
         self.publish()
         cutoff = timezone.now()
+        relay = FakeTransientRelay()
         with (
-            patch("course_management.mail_preferences.get_bool_setting", return_value=True),
+            relay.installed(),
+            patch.object(pending_reminder, "get_bool_setting", return_value=True),
             self.assertRaisesMessage(pending_reminder.BatchChanged, "in dry-run mode"),
         ):
             pending_reminder.enqueue(cutoff, self.approved_digest(cutoff))
-        self.assertFalse(EmailDelivery.objects.filter(purpose=PURPOSE).exists())
+        self.assertEqual(relay.submissions, [])
 
-    def test_delivery_uses_transactional_relay_with_the_campaign_key(self):
-        application = self.application("relay-controlled")
-        self.publish()
-        cutoff = timezone.now()
-        pending_reminder.enqueue(cutoff, self.approved_digest(cutoff))
-        delivery = EmailDelivery.objects.get(purpose=PURPOSE)
-        transport = FakeRelay()
-        relay = RelayMailClient("https://relay.invalid", "relay-test-key", transport=transport)
-        with (
-            override_settings(COMMUNITY_BASE={**settings.COMMUNITY_BASE, "MAIL_BACKEND": "relay"}),
-            patch("community_base.mail.backends.relay.configured_client", return_value=relay),
-        ):
-            mail_jobs.deliver(None, {"delivery_id": str(delivery.pk)})
-            # A retry of the same job replays the same key at Relay.
-            mail_jobs.deliver(None, {"delivery_id": str(delivery.pk)})
-        requests = [
-            call for call in transport.calls if call.url.endswith("/api/transactional/send")
-        ]
-        self.assertEqual(len(requests), 2)
-        for request in requests:
-            payload = request.kwargs["json"]
-            self.assertEqual(payload["template_key"], PURPOSE)
-            self.assertEqual(
-                payload["idempotency_key"], pending_reminder.delivery_key(application.public_id)
-            )
-            # The purpose context plus the built-ins every mail gets, and
-            # nothing about this applicant: no vouch link, no invitation.
-            self.assertEqual(payload["context"]["request_url"], pending_reminder.request_url())
-            self.assertEqual(
-                set(payload["context"]), {"request_url", "user_name", "site_name", "site_url"}
-            )
-            self.assertNotIn(str(application.vouch_key), str(payload))
-        self.assertEqual(
-            EmailDelivery.objects.get(pk=delivery.pk).state, EmailDelivery.State.PROVIDER_ACCEPTED
-        )
-
-    def test_readback_reports_the_campaign_as_counts_only(self):
-        application = self.application("pending")
-        self.publish()
-        cutoff = timezone.now()
-        pending_reminder.enqueue(cutoff, self.approved_digest(cutoff))
-        delivery = EmailDelivery.objects.get(purpose=PURPOSE)
-        EmailDelivery.objects.filter(pk=delivery.pk).update(
-            state=EmailDelivery.State.SUPPRESSED, reason_code="synthetic"
-        )
-        # Another purpose's mail is not this campaign's.
-        EmailDelivery.objects.create(
-            idempotency_key="other-purpose:1",
-            purpose="course-registered",
-            template_key="course-registered",
-            recipient_email=application.user.email,
-            context_hash="0" * 64,
-        )
-        out = StringIO()
-        call_command("slack_pending_reminder", readback=True, stdout=out)
-        self.assertEqual(
-            json.loads(out.getvalue()),
-            {"deliveries": 1, "states": {"suppressed:synthetic": 1}},
-        )
-        for private in (application.user.email, str(application.public_id), "@"):
-            self.assertNotIn(private, out.getvalue())
-        for arguments in ({"cutoff": timezone.now().isoformat()}, {"enqueue": True}):
-            with (
-                self.subTest(arguments=arguments),
-                self.assertRaisesMessage(CommandError, "takes no --cutoff"),
-            ):
-                call_command("slack_pending_reminder", readback=True, **arguments)
+    def test_the_command_needs_a_cutoff(self):
         with self.assertRaisesMessage(CommandError, "--cutoff is required"):
             call_command("slack_pending_reminder")
 
@@ -406,3 +504,23 @@ class PendingReminderTests(TestCase):
                     "slack_pending_reminder", cutoff=timezone.now().isoformat(), enqueue=True
                 )
         self.assertFalse(EmailDelivery.objects.filter(purpose=PURPOSE).exists())
+
+
+class PendingReminderRelayContractTests(SimpleTestCase):
+    """Relay client contract (bots-management t3309u-t3310u), clause 4."""
+
+    def test_no_loop_over_recipients_calls_a_send(self):
+        source = Path(pending_reminder.__file__).read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)):
+                body = ast.unparse(node)
+                for send in (
+                    "send_package_mail",
+                    "submit_transient_list",
+                    "/api/transactional/send",
+                    "community_base.mail",
+                ):
+                    self.assertNotIn(send, body)
+        # The whole batch goes to Relay in exactly one call site.
+        self.assertEqual(source.count("submit_transient_list("), 1)

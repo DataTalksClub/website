@@ -1,7 +1,9 @@
-"""Preview, enqueue or read back the one-time Slack pending applicant follow-up.
+"""Preview or submit the one-time Slack pending applicant follow-up.
 
-Without ``--enqueue`` nothing is ever queued: the command only prints aggregate
-counts, and is safe to run against production at any time.
+Without ``--enqueue`` nothing reaches Relay: the command only prints aggregate
+counts, and is safe to run against production at any time. ``--enqueue``
+submits the owner-approved batch to Relay in one transient-list request;
+Relay then owns delivery and status.
 """
 
 import json
@@ -12,7 +14,8 @@ from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-from slack_access.pending_reminder import BatchChanged, enqueue, readback, snapshot
+from course_management.relay_campaigns import RelayCampaignError
+from slack_access.pending_reminder import BatchChanged, enqueue, snapshot
 
 #: The one switch that can queue the batch: the digest of the dry run the owner
 #: approved, present in this process's environment and nowhere else.
@@ -22,27 +25,19 @@ DIGEST = re.compile(r"[0-9a-f]{64}")
 
 
 class Command(BaseCommand):
-    help = "Preview, enqueue or read back the one-time Slack pending applicant follow-up."
+    help = "Preview or submit the one-time Slack pending applicant follow-up."
 
     def add_arguments(self, parser):
         parser.add_argument(
             "--cutoff", help="Accounted-through ISO 8601 timestamp with an offset, in the past."
         )
         parser.add_argument(
-            "--enqueue", action="store_true", help="Enqueue the owner-approved batch."
-        )
-        parser.add_argument(
-            "--readback",
+            "--enqueue",
             action="store_true",
-            help="Print the campaign's recorded deliveries as counts per state.",
+            help="Submit the owner-approved batch to Relay in one request.",
         )
 
     def handle(self, *args, **options):
-        if options["readback"]:
-            if options["enqueue"] or options["cutoff"]:
-                raise CommandError("--readback takes no --cutoff and never --enqueue.")
-            self.stdout.write(json.dumps(readback()))
-            return
         if not options["cutoff"]:
             raise CommandError("--cutoff is required (the timestamp the dry run used).")
         try:
@@ -56,7 +51,7 @@ class Command(BaseCommand):
                 self.stdout.write(json.dumps(enqueue(cutoff, self._approved_digest())))
                 return
             batch = snapshot(cutoff)
-        except BatchChanged as error:
+        except (BatchChanged, RelayCampaignError) as error:
             raise CommandError(str(error)) from None
         self.stdout.write(
             json.dumps(
