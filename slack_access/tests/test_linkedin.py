@@ -158,7 +158,8 @@ class CodeTests(Base):
             f"Verification code {code}",
         )
         self.assertEqual(linkedin_post_lines(code), lines)
-        quote = body[body.index("<blockquote data-linkedin-post>") : body.index("</blockquote>")]
+        start = body.index("<blockquote data-linkedin-post>")
+        quote = body[start : body.index("</blockquote>", start)]
         # One paragraph, the owner's blank line between lines, the code last.
         match = re.search(r"<p>(.*?)</p>", quote)
         assert match is not None
@@ -388,11 +389,11 @@ class VouchCopyTests(Base):
             reverse("slack-access:vouch", args=[application.vouch_key])
         ).content.decode()
         self.assertIn(
-            "If someone you vouched for is confirmed to be a spammer, "
+            "If someone you vouch for is confirmed to be a spammer, "
             "both accounts can be suspended.",
             VOUCH_WARNING,
         )
-        self.assertIn("Only vouch for people you know and trust.", VOUCH_WARNING)
+        self.assertIn("If you haven't met them, look at their public profile", VOUCH_WARNING)
         self.assertLess(body.index(escape(VOUCH_WARNING)), body.index("Confirm my vouch"))
         self.assertIn('name="csrfmiddlewaretoken"', body)
         self.assertIn('name="acknowledge"', body)
