@@ -9,6 +9,7 @@ from django.core.management import call_command
 from django.core.management.base import BaseCommand
 from django.db import close_old_connections, connection
 
+from core import page_refresh_process
 from core.safe_logging import safe_traceback
 from core.worker_healthcheck import touch_worker_heartbeat
 from core.worker_schedules import dispatch_due_schedules
@@ -31,6 +32,9 @@ class Command(BaseCommand):
         if options.get("check"):
             self._check()
             return
+        # The site's one public page refresher lives here, not in the web
+        # replicas (intake e232976d); it restarts with this container.
+        page_refresh_process.start("worker", logger=logger)
         stop_requested = False
         in_tick = False
         installed_handler = False

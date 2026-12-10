@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import gzip
+import hashlib
 import json
+from typing import Any
 from unittest.mock import MagicMock, patch
 
+import httpx
 from click.testing import CliRunner
 from dtc_cli.cli import cli
+from dtc_cli.client import DtcClient, gzip_body
 
 
 def test_projects_enrichment_get_set_and_missing_call_the_api() -> None:
@@ -67,20 +72,25 @@ def test_projects_enrichment_import_validates_everything_before_writing(tmp_path
     )
     runner = CliRunner()
     fake_client = MagicMock()
-    fake_client.post.return_value = {"created": 1, "updated": 1, "unchanged": 0, "errors": []}
+    fake_client.post_gzip.return_value = {
+        "created": 1,
+        "updated": 1,
+        "unchanged": 0,
+        "errors": [],
+    }
     with patch("dtc_cli.commands.projects.get_client", return_value=fake_client):
         applied = runner.invoke(cli, ["projects", "enrichment", "import", "--file", str(source)])
     assert applied.exit_code == 0, applied.output
-    bodies = [call.kwargs["json_body"] for call in fake_client.post.call_args_list]
+    bodies = [call.kwargs["json_body"] for call in fake_client.post_gzip.call_args_list]
     assert [body["dry_run"] for body in bodies] == [True, False]
     assert len(bodies[0]["records"]) == 2
 
     failing = MagicMock()
-    failing.post.return_value = {"errors": [{"line": 2, "code": "invalid_tags"}]}
+    failing.post_gzip.return_value = {"errors": [{"line": 2, "code": "invalid_tags"}]}
     with patch("dtc_cli.commands.projects.get_client", return_value=failing):
         refused = runner.invoke(cli, ["projects", "enrichment", "import", "--file", str(source)])
     assert refused.exit_code != 0
-    assert failing.post.call_count == 1  # the dry run only; nothing written
+    assert failing.post_gzip.call_count == 1  # the dry run only; nothing written
 
 
 def test_projects_facets_import_checks_evidence_locally_and_sends_no_brief(tmp_path) -> None:
@@ -110,7 +120,7 @@ def test_projects_facets_import_checks_evidence_locally_and_sends_no_brief(tmp_p
     )
     runner = CliRunner()
     fake_client = MagicMock()
-    fake_client.post.return_value = {"created": 1, "rejected": 0, "results": [{"line": 1}]}
+    fake_client.post_gzip.return_value = {"created": 1, "rejected": 0, "results": [{"line": 1}]}
     fake_client.get.return_value = {"keys": []}
     with patch("dtc_cli.commands.projects.get_client", return_value=fake_client):
         imported = runner.invoke(cli, ["projects", "facets", "import", str(worker), "--dry-run"])
@@ -120,8 +130,8 @@ def test_projects_facets_import_checks_evidence_locally_and_sends_no_brief(tmp_p
     assert "evidence_not_verbatim" in imported.output
     assert vocab.exit_code == 0, vocab.output
     assert shown.exit_code == 0, shown.output
-    body = fake_client.post.call_args.kwargs["json_body"]
-    assert len(json.dumps(body).encode()) <= 7000
+    body = fake_client.post_gzip.call_args.kwargs["json_body"]
+    assert len(gzip_body(body)) <= 7000
     sent = body["items"]
     assert [item["repo"] for item in sent] == ["A/B"]
     assert "brief" not in sent[0]
@@ -130,18 +140,82 @@ def test_projects_facets_import_checks_evidence_locally_and_sends_no_brief(tmp_p
     assert sent[0]["file_facets"] == {"has_docker": True}
     assert sent[0]["facets"]["bi_tool"] == ["other"]  # no Looker Studio link in the brief
     api = "/api/v1/admin/project-enrichment/facets"
-    assert fake_client.post.call_args.args == (f"{api}/import",)
+    assert fake_client.post_gzip.call_args.args == (f"{api}/import",)
     assert fake_client.get.call_args_list[0].args == (f"{api}/vocabulary",)
 
 
-def test_byte_chunks_stay_under_the_edge_limit() -> None:
-    from dtc_cli.commands.projects import MAX_REQUEST_BYTES, byte_chunks
+def _facet_record(index: int) -> dict[str, Any]:
+    """A facet import item shaped like a worker's line after the local evidence check."""
 
-    items = [{"repo": f"o/r{i}", "description": "x" * 200} for i in range(200)]
-    chunks = byte_chunks(items, key="records", extra={"dry_run": False})
-    assert sum(len(chunk) for chunk in chunks) == 200
+    words = ["pipeline", "terraform", "bigquery", "kestra", "dbt", "spark", "docker", "looker"]
+    pick = [words[(index + step) % len(words)] for step in range(4)]
+    return {
+        "repo": f"learner{index}/de-zoomcamp-project-{index}",
+        "schema": "project-facets-v1",
+        "course": "de",
+        "readme_state": "full",
+        "facets": {"warehouse": ["bigquery"], "cloud": ["gcp"], "orchestrator": ["kestra"]},
+        "evidence": {
+            key: (
+                f"The {pick[step % 4]} stage of project {index} reads the {key} data, "
+                f"then {pick[(step + 1) % 4]} writes partitioned tables (run {index * 7 + step}); "
+                f"see the {pick[(step + 2) % 4]} folder and the README section {step}."
+            )
+            for step, key in enumerate(
+                ("warehouse", "cloud", "orchestrator", "iac", "dashboard", "ingestion", "batch")
+            )
+        },
+        "evidence_checked": "client",
+        "brief_sha256": hashlib.sha256(str(index).encode()).hexdigest(),
+        "file_facets": {"has_docker": index % 2 == 0, "iac": ["terraform"]},
+    }
+
+
+def test_imports_send_gzip_bodies_of_up_to_100_items_under_the_edge_limit() -> None:
+    """Intake 5dc7f3e2: plain 7,000-byte bodies held one to four facet records."""
+
+    from dtc_cli.commands.projects import MAX_ITEMS, MAX_REQUEST_BYTES, gzip_chunks
+
+    items = [_facet_record(index) for index in range(250)]
+    plain_per_call = MAX_REQUEST_BYTES // len(json.dumps(items[0]).encode())
+    chunks = gzip_chunks(items, extra={"dry_run": False})
+    assert [item for chunk in chunks for item in chunk] == items
+    assert max(len(chunk) for chunk in chunks) <= MAX_ITEMS
     for chunk in chunks:
-        assert len(json.dumps({"records": chunk, "dry_run": False}).encode()) <= MAX_REQUEST_BYTES
+        assert len(gzip_body({"items": chunk, "dry_run": False})) <= MAX_REQUEST_BYTES
+    # Several times the items per call of the plain bodies, which fit only a few.
+    assert plain_per_call <= 6
+    assert len(items) / len(chunks) >= 4 * plain_per_call
+
+    # Repetitive records (descriptions and tags) fill the 100-item ceiling.
+    records = [{"repo": f"o/r{i}", "tags": ["rag", "llm"], "source": "agent"} for i in range(250)]
+    assert [len(chunk) for chunk in gzip_chunks(records, key="records")] == [100, 100, 50]
+
+
+def test_the_facet_import_posts_gzip_and_the_server_reads_it(tmp_path) -> None:
+    worker = tmp_path / "batch-001.out.jsonl"
+    items = [_facet_record(index) for index in range(120)]
+    worker.write_text("".join(json.dumps(item) + "\n" for item in items), encoding="utf-8")
+    sent: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        body = json.loads(gzip.decompress(request.content))
+        return httpx.Response(200, json={"created": len(body["items"]), "results": []})
+
+    client = DtcClient("https://example.invalid", "token")
+    client._http = httpx.Client(
+        base_url="https://example.invalid", transport=httpx.MockTransport(handler)
+    )
+    with patch("dtc_cli.commands.projects.get_client", return_value=client):
+        imported = CliRunner().invoke(cli, ["projects", "facets", "import", str(worker)])
+    assert imported.exit_code == 0, imported.output
+    assert json.loads(imported.output)["created"] == 120
+    assert 2 <= len(sent) <= 6
+    for request in sent:
+        assert request.headers["content-encoding"] == "gzip"
+        assert request.headers["content-type"] == "application/json"
+        assert len(request.content) <= 7000
 
 
 def test_local_live_url_is_rejected_before_sending() -> None:

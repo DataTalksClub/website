@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import logging
 import time
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urlsplit, urlunsplit
 
 from django.core.cache.backends.base import DEFAULT_TIMEOUT
@@ -30,6 +30,16 @@ DEFAULT_HEALTH_CHECK_INTERVAL = 30
 _OUTAGE_LOG_INTERVAL_SECONDS = 30.0
 _ALLOWED_REDIS_SCHEMES = frozenset({"redis", "rediss", "unix"})
 MANAGEMENT_RATE_CACHE_ALIAS = "management_rate"
+
+
+#: Stores every (key, value, seconds) triple it is given in one command: one
+#: round trip for any number of entries, each with its own lifetime.
+_SET_MANY_WITH_TTLS_SCRIPT = """
+for index, key in ipairs(KEYS) do
+  redis.call('SET', key, ARGV[2 * index - 1], 'EX', ARGV[2 * index])
+end
+return #KEYS
+"""
 
 
 class FailOpenRedisCache(RedisCache):
@@ -114,6 +124,29 @@ class FailOpenRedisCache(RedisCache):
         except (RedisError, OSError) as exc:
             self._warn_outage("set_many", exc)
             return list(data)
+
+    def set_many_pickled(self, items: dict[str, tuple[bytes, int]]) -> None:
+        """Store ``{key: (pickled value, seconds)}`` in one round trip (intake fa3ac061).
+
+        Django's ``set_many`` is a transaction of ``MSET`` plus one ``EXPIRE``
+        per key, with a single lifetime for all of them; this is one ``EVAL``.
+        The values are ``pickle.dumps`` bytes, which ``get``/``get_many`` read
+        back exactly as values ``set`` stored (Django's Redis serializer
+        unpickles anything that is not a plain integer).
+        """
+
+        if not items:
+            return
+        keys: list[str] = []
+        arguments: list[Any] = []
+        for key, (blob, seconds) in items.items():
+            keys.append(self.make_and_validate_key(key))
+            arguments.extend((blob, max(1, int(seconds))))
+        try:
+            client = cast(Any, self)._cache.get_client(keys[0], write=True)
+            client.eval(_SET_MANY_WITH_TTLS_SCRIPT, len(keys), *keys, *arguments)
+        except (RedisError, OSError) as exc:
+            self._warn_outage("set_many_pickled", exc)
 
     def delete_many(self, keys: Any, version: int | None = None) -> None:
         try:

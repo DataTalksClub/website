@@ -94,7 +94,11 @@ class IgnoredQueryParameterTests(TestCase):
 
     def test_read_keys_bypass_and_unlisted_views_stay_fail_closed(self) -> None:
         lesson = "courses.views.shared_course.shared_lesson_view"
-        self.assertIsNone(addressed_query(lesson, f"cohort=2025&{TRACKING}"))
+        # ``?cohort=`` is read nowhere (intake fa3ac061): the bare lesson's entry.
+        self.assertEqual(addressed_query(lesson, f"cohort=2025&{TRACKING}"), "")
+        self.assertIsNone(
+            addressed_query("courses.views.course.course_family_view", f"ref=abc&{TRACKING}")
+        )
         self.assertEqual(addressed_query(lesson, TRACKING), "")
         self.assertIsNone(
             addressed_query("courses.views.course_leaderboard.leaderboard_view", "page=2")

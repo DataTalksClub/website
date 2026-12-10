@@ -136,53 +136,24 @@ def _start_page_cache_warm() -> None:
 
 
 def _public_page_refresh_command() -> list[str] | None:
-    """The long-running family-page refresher for this boot, or ``None``.
+    """The family-page refresher for this web boot, or ``None``.
 
-    Production only and unless ``PAGE_CACHE_REFRESH`` disables it; see
-    core/public_page_refresh.py (intake 8b1768de).
+    Only when ``PAGE_CACHE_REFRESH=web``: by default the production worker
+    container runs the site's one refresher (core/page_refresh_process.py,
+    intakes 8b1768de and e232976d).
     """
 
-    settings_module = os.getenv("DJANGO_SETTINGS_MODULE", "")
-    enabled = os.getenv("PAGE_CACHE_REFRESH", "true").strip().lower() not in {
-        "0",
-        "false",
-        "no",
-        "off",
-    }
-    if settings_module != "website.settings.production" or not enabled:
-        return None
-    return [
-        sys.executable,
-        "manage.py",
-        "refresh_public_pages",
-        # After the workers' own warmup; below live requests in CPU priority.
-        "--delay",
-        "15",
-        "--nice",
-        "10",
-    ]
+    from core.page_refresh_process import refresh_command
+
+    return refresh_command("web")
 
 
 def _start_public_page_refresh() -> None:
     """Run the refresher in a child process, restarting it if it ever exits."""
 
-    command = _public_page_refresh_command()
-    if command is None:
-        return
+    from core.page_refresh_process import start
 
-    def _run() -> None:
-        import time
-
-        logger = logging.getLogger("gunicorn.error")
-        while True:
-            try:
-                completed = subprocess.run(command, check=False)
-                logger.warning("public_page_refresh_exited returncode=%s", completed.returncode)
-            except Exception as error:
-                logger.warning("public_page_refresh_failed exception_type=%s", type(error).__name__)
-            time.sleep(60)
-
-    threading.Thread(target=_run, name="public-page-refresh", daemon=True).start()
+    start("web", logger=logging.getLogger("gunicorn.error"))
 
 
 def on_starting(server) -> None:  # noqa: ARG001
@@ -200,6 +171,16 @@ def on_starting(server) -> None:  # noqa: ARG001
     except Exception as error:  # Workers fall back to computing it themselves.
         logging.getLogger("gunicorn.error").warning(
             "render_fingerprint_failed exception_type=%s", type(error).__name__
+        )
+        return
+    try:
+        # How this release renders, for the worker's page refresher.
+        from core.page_refresh_process import publish_web_environment
+
+        publish_web_environment(os.environ.get(ENVIRONMENT_VARIABLE, ""))
+    except Exception as error:
+        logging.getLogger("gunicorn.error").warning(
+            "page_refresh_web_env_publish_failed exception_type=%s", type(error).__name__
         )
 
 

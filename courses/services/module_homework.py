@@ -52,7 +52,7 @@ from community_base.homework_steps.types import (
 from django.urls import reverse
 from django.utils import timezone
 
-from core.shared_public_cache import shared_public_value
+from core.shared_public_cache import CONTENT_VALUE_TTL_SECONDS, shared_public_value
 from courses.models import (
     Cohort,
     CohortSharedModule,
@@ -172,7 +172,9 @@ def public_questions(homework: Homework) -> list[PublicQuestion]:
             for number, question in enumerate(rows.order_by("id"), start=1)
         ]
 
-    return shared_public_value("embedded-homework-questions", build, parts=(homework_id,))
+    return shared_public_value(
+        "embedded-homework-questions", build, parts=(homework_id,), ttl=CONTENT_VALUE_TTL_SECONDS
+    )
 
 
 def embedded_homework_enabled(course: Course) -> bool:

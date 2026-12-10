@@ -74,6 +74,28 @@ INTENDED_ACTION = {
 }
 
 
+#: Readable Studio labels for the reason codes above (the API keeps the codes).
+REASON_LABELS = {
+    "banned_member": "Slack member already suspended",
+    "baseline_member": "Member at the roster baseline",
+    "baseline_after_cutover": "Baseline member reported after the baseline",
+    "ambiguous_identity": "More than one matching account",
+    "identity_bound_elsewhere": "Account bound to another Slack member",
+    "ineligible_account": "Account inactive or restricted",
+    "missing_email": "No email in the report",
+    "unverified_identity": "Email not verified on the site",
+    "no_dtc_identity": "No DataTalks.Club account",
+    "banned_account": "Account's Slack access revoked",
+    "approved_before_join": "Approved before joining",
+    "approved_after_join": "Approved only after joining",
+    "no_effective_approval": "No approval when joining",
+}
+
+
+def reason_label(reason: str) -> str:
+    return REASON_LABELS.get(reason, reason.replace("_", " ").capitalize())
+
+
 class InvalidJoinReport(ValueError):
     """The body does not match the callback contract. The message is code-owned."""
 
@@ -273,7 +295,9 @@ def _record(report: JoinReport) -> IngestResult:
     verdict = classify(report)
     intended = INTENDED_ACTION[Classification(verdict.classification)]
     mode = join_settings.current_mode()
-    if mode.mode == join_settings.OBSERVE or not enforcement.CONNECTED:
+    # The effective mode: enforce acts only while Moderator is configured.
+    effective = mode.mode if enforcement.connected() else join_settings.OBSERVE
+    if effective == join_settings.OBSERVE:
         state = Enforcement.OBSERVED
     elif intended != Action.MODERATOR_BAN:
         state = Enforcement.NOT_APPLICABLE
@@ -289,7 +313,7 @@ def _record(report: JoinReport) -> IngestResult:
         classification=verdict.classification,
         reason=verdict.reason,
         intended_action=intended,
-        mode=mode.mode,
+        mode=effective,
         enforcement=state,
         enforcement_requested_at=timezone.now() if state == Enforcement.ENQUEUED else None,
         email_present=bool(report.email),
@@ -322,7 +346,11 @@ def ingest(report: JoinReport) -> IngestResult:
 
 
 def summary(result: IngestResult) -> dict[str, Any]:
-    """The callback response: classification only, no identity or email."""
+    """The callback response: classification only, no identity or email.
+
+    ``mode`` is the effective mode the join was handled in: ``observe`` while
+    Moderator is not configured, even if ``enforce`` is stored.
+    """
 
     join = result.join
     return {

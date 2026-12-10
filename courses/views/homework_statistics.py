@@ -5,9 +5,10 @@ from django.http import HttpRequest
 from django.shortcuts import redirect, render
 from django.urls import reverse
 
+from core.page_cache import PAGE_DEPENDENCIES_ATTR, PAGE_TTL_CAP_ATTR
 from core.seo import PRODUCTION_CANONICAL_HOST
 from core.ttl_cache import SharedTTLCache
-from courses.assignment_statistics import calculate_homework_statistics
+from courses.assignment_statistics import homework_statistics_preview
 from courses.homework_question_stats import QuestionStat, homework_question_stats
 from courses.models.cohort import Cohort
 from courses.models.homework import Homework, HomeworkStatistics, Submission
@@ -37,10 +38,6 @@ _HOMEWORK_STATS_PAGE_CACHE: SharedTTLCache[tuple[int, tuple[str, ...]], Homework
 )
 
 
-class _StatisticsRowMissing(Exception):
-    pass
-
-
 class _DegradedStatistics(Exception):
     """Carries a page built without a question's answer key, which is never stored.
 
@@ -55,17 +52,23 @@ class _DegradedStatistics(Exception):
 
 
 def homework_stats_page_data(homework: Homework) -> HomeworkStatsPageData:
+    """The page's statistics, read without a single write (intake 5dc7f3e2).
+
+    A homework with no statistics row yet, or one written before its
+    submissions arrived ("0 submissions" over a breakdown counting 969),
+    shows the row computed in memory from its submissions; the worker stores
+    it (``courses.homework_statistics_jobs``), and that write replaces this
+    cache's generation.  The first view used to create the row on the
+    primary inside the GET.
+    """
+
     def compute() -> HomeworkStatsPageData:
         stats = HomeworkStatistics.objects.filter(homework=homework).first()
-        if stats is None:
-            # Creating the row replaces the cache generation, so an entry
-            # computed around the write would be stale the moment it lands.
-            raise _StatisticsRowMissing
-        if stats.total_submissions != Submission.objects.filter(homework=homework).count():
-            # A row written before the submissions arrived said "0
-            # submissions" over a question breakdown counting 969: rewrite it
-            # from the submissions the breakdown reads, then compute.
-            raise _StatisticsRowMissing
+        if (
+            stats is None
+            or stats.total_submissions != Submission.objects.filter(homework=homework).count()
+        ):
+            stats = homework_statistics_preview(homework)
         page_data = HomeworkStatsPageData(
             stats=stats,
             question_stats=homework_question_stats(homework),
@@ -76,22 +79,7 @@ def homework_stats_page_data(homework: Homework) -> HomeworkStatsPageData:
 
     key = (homework.pk, _savepoint_scope())
     try:
-        try:
-            return _HOMEWORK_STATS_PAGE_CACHE.get_or_compute(key, compute)
-        except _StatisticsRowMissing:
-            # Scoring stores the row, so only a homework scored before
-            # statistics existed (or whose row predates its submissions)
-            # lands here, once: write the row, then compute.
-            stats = calculate_homework_statistics(homework, force=False)
-            try:
-                return _HOMEWORK_STATS_PAGE_CACHE.get_or_compute(key, compute)
-            except _StatisticsRowMissing:
-                # Submissions still arriving between the write and the read:
-                # show the row just written, uncached, rather than fail.
-                return HomeworkStatsPageData(
-                    stats=stats,
-                    question_stats=homework_question_stats(homework),
-                )
+        return _HOMEWORK_STATS_PAGE_CACHE.get_or_compute(key, compute)
     except _DegradedStatistics as degraded:
         return degraded.page_data
 
@@ -135,6 +123,19 @@ def scored_homework_statistics_response(
     course: Cohort,
     homework: Homework,
 ):
+    if not request.user.is_authenticated:
+        # The anonymous render joins the page cache (intake 5dc7f3e2): it is
+        # the same for every visitor (no answer key) and is served only while
+        # the statistics it was rendered from are current.  Read before the
+        # statistics, so a rescoring during the render leaves it stale.
+        try:
+            setattr(
+                request,
+                PAGE_DEPENDENCIES_ATTR,
+                _HOMEWORK_STATS_PAGE_CACHE.generation_dependency(),
+            )
+        except Exception:  # Unknown freshness: store nothing.
+            setattr(request, PAGE_TTL_CAP_ATTR, 0)
     page_data = homework_stats_page_data(homework)
     question_stats = page_data.question_stats
     if not request.user.is_authenticated:

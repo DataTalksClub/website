@@ -2,9 +2,10 @@
   The two ways a pending request gets approved (#670): a Slack member vouches,
   or the applicant proves ownership of a verified LinkedIn profile. The post
   template is the owner's exact text, with the request's one-time code on the
-  final line.
+  final line. A join-flow appeal (``route_subject="appeal"``) uses the same two
+  routes and wording, naming the appeal instead of the request.
 {% endcomment %}
-<p>To keep spam and scams out of Slack, every request needs one of these before the community team approves it.</p>
+<p>To keep spam and scams out of Slack, every {% firstof route_subject "request" %} needs one of these before the community team approves it.</p>
 <h2>Option 1: ask a member to vouch for you</h2>
 <p>Share this link with a DataTalks.Club Slack member who knows you. Your answers stay private.</p>
 <p><a href="{{ vouch_url }}">{{ vouch_url }}</a></p>
@@ -19,7 +20,7 @@
 {% elif evidence.status == 'submitted' %}
   <div class="callout callout-info" role="status">
     <strong>Your LinkedIn post is awaiting review</strong>
-    <p>The community team reviews applications once a day. We check that the post is public, that your verified profile published it, and that it matches the template with your code {{ evidence.code }} on the final line. Leave the post public until your request is approved; you may delete it after that.</p>
+    <p>The community team reviews applications once a day. We check that the post is public, that your verified profile published it, and that it matches the template with your code {{ evidence.code }} on the final line. Leave the post public until your {% firstof route_subject "request" %} is approved; you may delete it after that.</p>
   </div>
 {% else %}
   {% if evidence.status == 'mismatched' %}
@@ -43,7 +44,7 @@
     <li>Publish it from your own LinkedIn profile. The profile must show LinkedIn's verification badge.</li>
     <li>Paste the link to the published post below.</li>
   </ol>
-  <p>The community team reviews applications once a day. Leave the post public until your request is approved; you may delete it after that.</p>
+  <p>The community team reviews applications once a day. Leave the post public until your {% firstof route_subject "request" %} is approved; you may delete it after that.</p>
   {# One paragraph with blank lines, so a copy keeps the template's exact shape. #}
   <blockquote data-linkedin-post>
     <p>{% for line in linkedin_post_lines %}{% if not forloop.first %}<br><br>{% endif %}{{ line }}{% endfor %}</p>

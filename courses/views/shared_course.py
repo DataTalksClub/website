@@ -16,13 +16,14 @@ from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import render
 from django.urls import reverse
 
-from core.shared_public_cache import shared_public_value
+from core.shared_public_cache import CONTENT_VALUE_TTL_SECONDS, shared_public_value
 from courses.course_state import cohort_runs_today, homework_is_live
 from courses.models import (
     Cohort,
     CohortSharedModule,
     Course,
     DeliveryMode,
+    Question,
     SharedLesson,
     SharedModule,
 )
@@ -72,6 +73,7 @@ def _cohort_placements(cohort_id: int) -> list[CohortSharedModule]:
             .order_by("position", "id")
         ),
         parts=(cohort_id,),
+        ttl=CONTENT_VALUE_TTL_SECONDS,
     )
 
 
@@ -89,6 +91,7 @@ def _published_module(course: Course, module_slug: str) -> SharedModule | None:
             .first()
         ),
         parts=(course_id, module_slug),
+        ttl=CONTENT_VALUE_TTL_SECONDS,
     )
 
 
@@ -127,8 +130,13 @@ def _lesson_bundle(
         )
         return lesson, siblings
 
+    # Course content: a lesson edit or sync bumps the courses family, which
+    # re-keys it, so it may outlive the hour (intake fa3ac061).
     return shared_public_value(
-        "lesson-bundle", build, parts=(course_slug, module_slug, lesson_slug)
+        "lesson-bundle",
+        build,
+        parts=(course_slug, module_slug, lesson_slug),
+        ttl=CONTENT_VALUE_TTL_SECONDS,
     )
 
 
@@ -138,6 +146,19 @@ def _homework_question_count(homework) -> int:
         "homework-question-count",
         lambda: homework.question_set.count(),
         parts=(homework_id,),
+        ttl=CONTENT_VALUE_TTL_SECONDS,
+    )
+
+
+def _homework_questions(homework) -> list[Question]:
+    """A homework's questions, in order: the same for every reader, so shared."""
+
+    homework_id = homework.pk
+    return shared_public_value(
+        "homework-questions",
+        lambda: list(Question.objects.filter(homework_id=homework_id).order_by("id")),
+        parts=(homework_id,),
+        ttl=CONTENT_VALUE_TTL_SECONDS,
     )
 
 
@@ -288,9 +309,7 @@ def _rail_delivery(course: Course, module: SharedModule, panel: dict[str, object
         if own_placement is None and cohort_runs_today(own):
             return RailDelivery(None, self_paced=False)
     placement = rail_placement(course, module, None)
-    live = placement is not None and homework_is_live(
-        placement.cohort, placement.terminal_homework
-    )
+    live = placement is not None and homework_is_live(placement.cohort, placement.terminal_homework)
     return RailDelivery(placement, self_paced=not live)
 
 
@@ -314,12 +333,17 @@ def _rail_homework_state(request: HttpRequest, context, delivery: RailDelivery):
     if delivery.self_paced or homework is None or not request.user.is_authenticated:
         return None
     cohort = delivery.cohort
+    # The context read every enrollment of the reader in this course, and the
+    # homework's questions are course content: only the reader's submission
+    # and draft are read here (intake fa3ac061).
+    loaded = context.authenticated and cohort is not None
     return learner_homework_state(
         request.user,
         homework,
         course=cohort,
-        enrollment=context.enrollment if cohort == context.cohort else None,
-        enrollment_loaded=(cohort == context.cohort),
+        enrollment=context.enrollments.get(cohort.pk) if loaded else None,
+        enrollment_loaded=loaded,
+        questions=_homework_questions(homework),
     )
 
 
@@ -546,6 +570,7 @@ def dispatch_two_segment_path(request: HttpRequest, course_slug: str, segment: s
             .first()
         ),
         parts=(course_slug, segment),
+        ttl=CONTENT_VALUE_TTL_SECONDS,
     )
     if module is None:
         return None

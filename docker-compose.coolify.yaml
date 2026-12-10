@@ -49,6 +49,9 @@ services:
     restart: unless-stopped
     environment:
       DJANGO_SETTINGS_MODULE: website.settings.worker
+      # The worker runs the public page refresher by default (production,
+      # intake e232976d); staging refreshes nothing (see web above).
+      PAGE_CACHE_REFRESH: "false"
     mem_limit: 240m
     cpus: "1.0"
     stop_grace_period: 30s

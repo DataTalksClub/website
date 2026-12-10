@@ -1,4 +1,4 @@
-"""Studio Slack join checks: totals, agreement, outcome recording, unavailable enforce."""
+"""Studio Slack join checks: totals, agreement, outcome recording, unconfigured enforce."""
 
 from datetime import UTC, datetime
 from pathlib import Path
@@ -103,9 +103,8 @@ def test_operator_records_outcomes_and_switches_mode(page, live_server, width):
     expect(agreement).to_contain_text("Compared joins")
     _shot(page, f"{width}-outcome")
 
-    # Enforcement is not connected yet: the switch is shown disabled with the reason.
-    enforce = page.get_by_role("button", name="Switch to enforce (not available yet)", exact=True)
-    expect(enforce).to_be_disabled()
+    # Moderator is not configured here: no switch is offered, and the reason is shown.
+    expect(page.get_by_role("button", name="Switch to enforce")).to_have_count(0)
     expect(page.get_by_text(enforcement.NOT_CONNECTED_MESSAGE)).to_be_visible()
     expect(page.get_by_text("go to enforcement")).to_have_count(0)
     assert join_settings.current_mode().mode == "observe"

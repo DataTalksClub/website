@@ -3,41 +3,52 @@
 {% block breadcrumbs %}{% url 'studio:home' as studio_home_url %}{% breadcrumbs "Studio" studio_home_url %}{% endblock %}
 {% block title %}Slack join checks{% endblock %}
 {% block content %}
-<p>Joins reported by Dapier when someone joins the DataTalks.Club Slack. Each join is checked against a verified DataTalks.Club account and an approval in effect at the join time. Record what actually happened to each join so the checks can be compared with real outcomes before enforcement starts.</p>
+<p>Joins reported by Dapier when someone joins the DataTalks.Club Slack. Each join is checked against a verified DataTalks.Club account and an approval in effect at the join time. {% if mode.effective_mode == "enforce" %}Keep recording what actually happened to each join: the recorded outcomes keep measuring how accurate enforcement is.{% else %}Record what actually happened to each join so the checks can be compared with real outcomes before enforcement starts.{% endif %}</p>
 <p><a href="{% url 'studio:slack-report' %}">Slack join monitoring report</a></p>
 {% if saved == "outcome" %}<p role="status">The outcome was recorded.</p>{% elif saved == "mode" %}<p role="status">The join check mode was saved.</p>{% endif %}
 
 <h2>Mode</h2>
 <dl>
   <dt>Current mode</dt>
-  <dd>{% if mode.mode == "enforce" and enforcement_connected %}Enforce: confirmed outside-flow joins made since {{ mode.enforced_since|date:"j F Y, H:i e" }} go to enforcement{% else %}Observe: the intended action is recorded and no action is taken{% endif %}</dd>
+  <dd>{% if mode.effective_mode == "enforce" %}Enforce: confirmed outside-flow joins made since {{ mode.enforced_since|date:"j F Y, H:i e" }} go to the Moderator ban queue{% else %}Observe: the intended action is recorded and no action is taken{% endif %}</dd>
+  {% if mode.mode == "enforce" and mode.effective_mode != "enforce" %}<dt>Saved setting</dt><dd>Enforce, but joins are handled in observe mode until Moderator is configured</dd>{% endif %}
+  <dt>Moderator ban queue</dt>
+  <dd>{% if enforcement_connected %}Configured{% else %}Not configured{% endif %}</dd>
 </dl>
 {% if not enforcement_connected %}
-<p id="slack-join-enforce-unavailable">{{ not_connected_message }}</p>
-{% if can_switch_mode %}<div class="cmp-form-actions"><button class="cta cta-secondary" type="button" disabled aria-describedby="slack-join-enforce-unavailable">Switch to enforce (not available yet)</button></div>{% endif %}
-{% elif can_switch_mode %}
+<div class="callout callout-attention" role="note" id="slack-join-enforce-unavailable">
+  <strong>Enforcement is unavailable</strong>
+  <p>{{ not_connected_message }}</p>
+</div>
+{% endif %}
+{% if can_switch_mode and mode.mode == "enforce" %}
 <form method="post" action="{% url 'studio:slack-member-join-mode' %}" class="cmp-form">
   {% csrf_token %}
   <input type="hidden" name="idempotency_key" value="{{ idempotency_key }}-mode">
   <input type="hidden" name="expected_revision" value="{{ mode.revision }}">
-  {% if mode.mode == "enforce" %}
-    <input type="hidden" name="mode" value="observe">
-    <div class="cmp-form-actions"><button class="cta cta-secondary interactive-lift" type="submit">Switch back to observe</button></div>
-  {% else %}
-    <input type="hidden" name="mode" value="enforce">
-    <div class="cmp-form-fields">
-      <div class="field">
-        <div class="form-check">
-          <input class="form-check-input" id="slack-join-enforce-confirmed" type="checkbox" name="confirmed" value="true" required aria-describedby="slack-join-enforce-help">
-          <label class="form-check-label" for="slack-join-enforce-confirmed">I compared the checks with actual outcomes and want to enforce them. <span class="a11y-required" aria-hidden="true">*</span><span class="sr-only">(required)</span></label>
-        </div>
-        <p class="a11y-help" id="slack-join-enforce-help">Enforcement applies only to joins made after the switch. Baseline members and earlier joins are never enforced.</p>
+  <input type="hidden" name="mode" value="observe">
+  <p>Switching back to observe stops new enforcement at once. Joins already handed to Moderator continue through confirmation, the suspension email and appeal.</p>
+  <div class="cmp-form-actions"><button class="cta cta-secondary interactive-lift" type="submit">Switch back to observe</button></div>
+</form>
+{% elif can_switch_mode and enforcement_connected %}
+<form method="post" action="{% url 'studio:slack-member-join-mode' %}" class="cmp-form">
+  {% csrf_token %}
+  <input type="hidden" name="idempotency_key" value="{{ idempotency_key }}-mode">
+  <input type="hidden" name="expected_revision" value="{{ mode.revision }}">
+  <input type="hidden" name="mode" value="enforce">
+  <div class="cmp-form-fields">
+    <div class="field">
+      <div class="form-check">
+        <input class="form-check-input" id="slack-join-enforce-confirmed" type="checkbox" name="confirmed" value="true" required aria-describedby="slack-join-enforce-help">
+        <label class="form-check-label" for="slack-join-enforce-confirmed">I compared the checks with actual outcomes and want to enforce them. <span class="a11y-required" aria-hidden="true">*</span><span class="sr-only">(required)</span></label>
       </div>
+      <p class="a11y-help" id="slack-join-enforce-help">Enforcement applies only to joins made after the switch. Baseline members and earlier joins are never enforced. Each confirmed outside-flow join gets one Moderator ban item; the person is emailed only after Slack deactivation is confirmed.</p>
     </div>
-    <div class="cmp-form-actions"><button class="cta cta-secondary interactive-lift" type="submit">Switch to enforce</button></div>
-  {% endif %}
+  </div>
+  <div class="cmp-form-actions"><button class="cta cta-secondary interactive-lift" type="submit">Switch to enforce</button></div>
 </form>
 {% endif %}
+<p><a href="{% url 'studio:slack-appeals' %}">Join-flow suspension appeals</a></p>
 
 <h2>Agreement with actual outcomes</h2>
 <dl>
@@ -78,6 +89,7 @@
         <th scope="col">Joined</th>
         <th scope="col">Check result</th>
         <th scope="col">Intended action</th>
+        <th scope="col">Enforcement</th>
         <th scope="col">Actual outcome</th>
       </tr>
     </thead>
@@ -86,8 +98,9 @@
         <tr>
           <td>{{ join.slack_user_id }}</td>
           <td data-label="Joined">{{ join.event_time|date:"j M Y, H:i e" }}{% if join.redeliveries %} ({{ join.redeliveries }} repeat{{ join.redeliveries|pluralize }}){% endif %}</td>
-          <td data-label="Check result">{{ join.classification_label }} <span class="fineprint">({{ join.reason }})</span></td>
-          <td data-label="Intended action">{{ join.intended_action_label }} <span class="fineprint">({{ join.enforcement_label|lower }})</span></td>
+          <td data-label="Check result">{{ join.classification_label }} <span class="fineprint">({{ join.reason_label }})</span></td>
+          <td data-label="Intended action">{{ join.intended_action_label }}</td>
+          <td data-label="Enforcement">{{ join.enforcement_label }}{% if join.suspension_label %}<br><span class="fineprint">{{ join.suspension_label }}</span>{% endif %}{% if join.notice_label %}<br><span class="fineprint">{{ join.notice_label }}</span>{% endif %}{% if join.moderator_error %}<br><span class="fineprint">Moderator: {{ join.moderator_error }}</span>{% endif %}</td>
           <td data-label="Actual outcome">
             <form method="post" action="{% url 'studio:slack-member-join-outcome' %}">
               {% csrf_token %}

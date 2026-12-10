@@ -196,6 +196,11 @@ class LegacyTimezoneAliasTests(SimpleTestCase):
                 self.assertTrue(is_valid_timezone(target))
                 self.assertEqual(canonical_timezone_name(alias), target)
 
+    def test_no_alias_maps_to_another_alias(self):
+        # A chained alias would store a name the next request rejects again.
+        chained = sorted(set(LEGACY_TIMEZONE_ALIASES.values()) & set(LEGACY_TIMEZONE_ALIASES))
+        self.assertEqual(chained, [])
+
     def test_canonical_name_keeps_current_names_and_rejects_unknown(self):
         self.assertEqual(canonical_timezone_name("Europe/Berlin"), "Europe/Berlin")
         self.assertEqual(canonical_timezone_name("Mars/Olympus"), "")

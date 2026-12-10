@@ -28,11 +28,13 @@ from .models import (
     Application,
     Decision,
     InviteDestination,
+    JoinFlowAppeal,
     JoinObservation,
     LinkedInEvidence,
     Membership,
     MonitorState,
     RosterMember,
+    Suspension,
 )
 
 
@@ -137,6 +139,44 @@ def _suspended_in_slack(member_id):
     ).exists()
 
 
+def appealing(application):
+    """The request carries an open join-flow appeal (#670 W4b).
+
+    Such a request is suspended (``banned``) but, unlike an abuse ban, takes the
+    same evidence as a pending request: a member vouch or LinkedIn ownership
+    evidence. An abuse ban on the same Slack member closes that route.
+    """
+
+    if (
+        application is None
+        or application.state != Application.State.BANNED
+        or application.suspension != Suspension.JOIN_FLOW
+    ):
+        return False
+    return (
+        JoinFlowAppeal.objects.filter(application=application, state=JoinFlowAppeal.State.OPEN)
+        .exclude(
+            join__slack_user_id__in=Membership.objects.exclude(
+                suspension=Suspension.JOIN_FLOW
+            ).values("slack_user_id")
+        )
+        .exists()
+    )
+
+
+def _evidence_application(user):
+    """The caller's pending request, or one under an open join-flow appeal."""
+
+    application = Application.objects.select_for_update().filter(user=user).first()
+    if appealing(application):
+        _verified(user)
+        return application
+    _verified_unbanned(user)
+    if application is None or application.state != Application.State.PENDING:
+        raise PermissionDenied("Only a pending request can use LinkedIn verification.")
+    return application
+
+
 def active_member(user):
     _verified_unbanned(user)
     # One query: a member whose Slack account is recorded as deactivated cannot vouch.
@@ -215,7 +255,9 @@ def vouch(user, key):
     _lock()
     member = active_member(user)
     application = Application.objects.select_for_update().get(vouch_key=key)
-    if application.user_id == user.pk or application.state != Application.State.PENDING:
+    if application.user_id == user.pk or not (
+        application.state == Application.State.PENDING or appealing(application)
+    ):
         raise PermissionDenied("This request cannot be vouched for.")
     if application.sponsor_id and application.sponsor_id != member.pk:
         raise PermissionDenied("An accountable sponsor is already recorded.")
@@ -357,11 +399,7 @@ def linkedin_code(user):
     """Give the caller's pending request its one-time code (for older requests)."""
 
     _lock()
-    _verified_unbanned(user)
-    application = Application.objects.select_for_update().filter(user=user).first()
-    if application is None or application.state != Application.State.PENDING:
-        raise PermissionDenied("Only a pending request can use LinkedIn verification.")
-    return _evidence(application)
+    return _evidence(_evidence_application(user))
 
 
 @transaction.atomic
@@ -379,10 +417,7 @@ def submit_linkedin(user, *, post_url, profile_url=""):
     )
     post_url = clean_linkedin_url(post_url, kind="post")
     _lock()
-    _verified_unbanned(user)
-    application = Application.objects.select_for_update().filter(user=user).first()
-    if application is None or application.state != Application.State.PENDING:
-        raise PermissionDenied("Only a pending request can use LinkedIn verification.")
+    application = _evidence_application(user)
     evidence = _evidence(application)
     if evidence.status == LinkedInEvidence.Status.VERIFIED:
         raise PermissionDenied("Your LinkedIn evidence is already verified.")
@@ -430,7 +465,7 @@ def review_linkedin(user, application_id, *, outcome, issue="", confirmed=False)
     _lock()
     reviewer(user)
     application = Application.objects.select_for_update().get(pk=application_id)
-    if application.state != Application.State.PENDING:
+    if application.state != Application.State.PENDING and not appealing(application):
         raise PermissionDenied("This application is no longer pending.")
     evidence = LinkedInEvidence.objects.select_for_update().filter(application=application).first()
     if evidence is None or evidence.status != LinkedInEvidence.Status.SUBMITTED:
@@ -671,10 +706,13 @@ def ban(user, member_id):
     affected = ban_scope(member_id)
     now = timezone.now()
     Membership.objects.filter(pk__in=affected, banned_at__isnull=True).update(banned_at=now)
+    # A moderation ban supersedes a join-flow suspension: its appeal route closes.
+    Membership.objects.filter(pk__in=affected).update(suspension=Suspension.ABUSE)
     for application in graph.branch_applications(affected).distinct():
         application.state = Application.State.BANNED
+        application.suspension = Suspension.ABUSE
         application.redirect_digest = ""
-        application.save(update_fields=["state", "redirect_digest"])
+        application.save(update_fields=["state", "suspension", "redirect_digest"])
         Decision.objects.create(
             application=application, actor=_actor_user(user), action="ban_cascade"
         )

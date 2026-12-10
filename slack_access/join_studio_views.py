@@ -14,6 +14,7 @@ from management_registry import CAPABILITY_REGISTRY
 from studio.auth import capability_required, has_studio_capability
 
 from . import enforcement
+from .joins import reason_label
 from .management_services import SlackManagementError
 from .models import MemberJoinEvent
 from .rate_limits import business_rate
@@ -23,6 +24,7 @@ from .views import private
 _POST_FIELDS = {
     "slack.member_joins.outcome": {"join_id", "outcome"},
     "slack.member_joins.mode": {"mode", "expected_revision", "confirmed"},
+    "slack.appeals.decide": {"appeal_id", "action", "expected_state"},
 }
 _ERRORS = (
     SlackManagementError,
@@ -69,12 +71,9 @@ def report(request):
         "intended_action": dict(MemberJoinEvent.IntendedAction.choices),
         "enforcement": dict(MemberJoinEvent.Enforcement.choices),
         "outcome": dict(MemberJoinEvent.Outcome.choices),
+        "suspension": dict(MemberJoinEvent.Suspension.choices),
+        "notice": dict(MemberJoinEvent.Notice.choices),
     }
-    if not enforcement.CONNECTED:
-        # Nothing is handed anywhere until W4b connects real enforcement.
-        labels["enforcement"][MemberJoinEvent.Enforcement.ENQUEUED] = (
-            "Would be enforced (not connected)"
-        )
     joins = [
         {
             **_dates(row, "event_time", "outcome_recorded_at"),
@@ -82,6 +81,11 @@ def report(request):
             "intended_action_label": labels["intended_action"][row["intended_action"]],
             "enforcement_label": labels["enforcement"][row["enforcement"]],
             "outcome_label": labels["outcome"][row["outcome"]],
+            "reason_label": reason_label(row["reason"]),
+            "suspension_label": labels["suspension"][row["suspension"]]
+            if row["suspension"]
+            else "",
+            "notice_label": labels["notice"][row["notice"]] if row["notice"] else "",
         }
         for row in result["joins"]
     ]
@@ -92,7 +96,7 @@ def report(request):
         {
             "mode": _dates(result["mode"], "enforced_since"),
             "can_switch_mode": has_studio_capability(request, "slack.member_joins.mode"),
-            "enforcement_connected": enforcement.CONNECTED,
+            "enforcement_connected": result["mode"]["enforcement_connected"],
             "not_connected_message": enforcement.NOT_CONNECTED_MESSAGE,
             "classification_counts": [
                 (labels["classification"][key], value)
@@ -140,7 +144,7 @@ def outcome(request):
 def mode(request):
     selected = request.POST.get("mode")
     try:
-        if selected == "enforce" and not enforcement.CONNECTED:
+        if selected == "enforce" and not enforcement.connected():
             raise SlackManagementError(
                 409, "enforcement_not_connected", enforcement.NOT_CONNECTED_MESSAGE
             )

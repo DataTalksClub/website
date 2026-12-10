@@ -777,6 +777,10 @@ COMMUNITY_BASE: dict[str, Any] = {
 SLACK_INVITE_URL = os.getenv("SLACK_INVITE_URL", "")
 SLACK_MONITOR_TOKEN = os.getenv("SLACK_MONITOR_TOKEN", "")
 SLACK_WORKSPACE_ID = os.getenv("SLACK_WORKSPACE_ID", "")
+# Moderator (slack-mod-app) join-flow ban queue (#670 W4b). The ``website`` client
+# token lives only in the secret store; unset means join checks stay observe-only.
+MOD_API_URL = os.getenv("MOD_API_URL", "").strip()
+MOD_API_TOKEN = os.getenv("MOD_API_TOKEN", "").strip()
 
 # The consent text version every Academy signup records (academy.signups); it
 # changes only together with the Academy privacy notice.

@@ -13,7 +13,9 @@ their own state, and when a refresh is due.
 from __future__ import annotations
 
 import importlib.util
+import logging
 import os
+import subprocess
 from pathlib import Path
 from unittest.mock import patch
 
@@ -23,7 +25,7 @@ from django.test import SimpleTestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
-from core import page_cache, public_page_refresh
+from core import page_cache, page_refresh_process, public_page_refresh
 from core.db_router import _is_write_sql
 from core.page_cache import PAGE_CACHE_TABLE, invalidate_anonymous_page_cache
 from courses.models import RegistrationCampaign
@@ -230,7 +232,10 @@ class FamilyPageRefreshTests(shared_family_tests.SignedInFamilySharedCacheTests)
 
 
 class RefresherBootTests(SimpleTestCase):
-    """gunicorn starts the refresher on production boots only."""
+    """The production worker starts the site's one refresher; web replicas do not (e232976d)."""
+
+    PRODUCTION = {"DJANGO_SETTINGS_MODULE": "website.settings.production"}
+    WORKER = {"DJANGO_SETTINGS_MODULE": "website.settings.worker"}
 
     @staticmethod
     def _config():
@@ -243,21 +248,168 @@ class RefresherBootTests(SimpleTestCase):
         spec.loader.exec_module(config)
         return config
 
-    def test_production_boot_runs_the_refresher_at_low_priority(self) -> None:
-        config = self._config()
-        with patch.dict(os.environ, {"DJANGO_SETTINGS_MODULE": "website.settings.production"}):
-            command = config._public_page_refresh_command()
+    def test_worker_runs_the_refresher_at_low_priority_by_default(self) -> None:
+        command = page_refresh_process.refresh_command("worker", self.WORKER)
         self.assertIsNotNone(command)
+        assert command is not None
         self.assertEqual(command[1:3], ["manage.py", "refresh_public_pages"])
         self.assertIn("--nice", command)
         self.assertIn("refresh_public_pages", get_commands())
+        # It renders pages exactly as the web does: production settings.
+        env = page_refresh_process.child_environment(self.WORKER)
+        self.assertEqual(env["DJANGO_SETTINGS_MODULE"], "website.settings.production")
+
+    def test_production_web_boot_does_not_start_one(self) -> None:
+        config = self._config()
+        with patch.dict(os.environ, self.PRODUCTION):
+            os.environ.pop("PAGE_CACHE_REFRESH", None)
+            self.assertIsNone(config._public_page_refresh_command())
+        self.assertIsNone(page_refresh_process.refresh_command("web", self.PRODUCTION))
+
+    def test_web_can_still_be_chosen(self) -> None:
+        config = self._config()
+        with patch.dict(os.environ, {**self.PRODUCTION, "PAGE_CACHE_REFRESH": "web"}):
+            self.assertIsNotNone(config._public_page_refresh_command())
+        self.assertIsNone(
+            page_refresh_process.refresh_command(
+                "worker", {**self.WORKER, "PAGE_CACHE_REFRESH": "web"}
+            )
+        )
 
     def test_other_boots_and_the_switch_skip_it(self) -> None:
-        config = self._config()
-        with patch.dict(os.environ, {"DJANGO_SETTINGS_MODULE": "website.settings.test"}):
-            self.assertIsNone(config._public_page_refresh_command())
-        with patch.dict(
-            os.environ,
-            {"DJANGO_SETTINGS_MODULE": "website.settings.production", "PAGE_CACHE_REFRESH": "off"},
+        for environ in (
+            {"DJANGO_SETTINGS_MODULE": "website.settings.test"},
+            {**self.WORKER, "PAGE_CACHE_REFRESH": "false"},
+            {**self.WORKER, "PAGE_CACHE_REFRESH": "off"},
         ):
-            self.assertIsNone(config._public_page_refresh_command())
+            with self.subTest(environ=environ):
+                self.assertIsNone(page_refresh_process.refresh_command("worker", environ))
+        # A worker container never takes the web's role and vice versa.
+        self.assertIsNone(page_refresh_process.refresh_command("web", self.WORKER))
+        self.assertIsNone(page_refresh_process.refresh_command("worker", self.PRODUCTION))
+
+    def test_a_refresher_that_exits_is_started_again(self) -> None:
+        runs: list[dict] = []
+        sleeps: list[float] = []
+        environments = iter([None, {"VERSION": "v1"}, {"VERSION": "v1"}, {"VERSION": "v1"}])
+
+        def run(command, **kwargs):
+            runs.append(kwargs)
+            if len(runs) == 2:
+                raise OSError("boom")
+            return subprocess.CompletedProcess(command, 1)
+
+        with self.assertLogs("test.refresh", level="INFO") as logs:
+            page_refresh_process.supervise(
+                ["refresh"],
+                process="worker",
+                logger=logging.getLogger("test.refresh"),
+                environment=lambda: next(environments),
+                run=run,
+                sleep=sleeps.append,
+                keep_going=lambda: len(runs) < 3,
+            )
+        # It waited once for a web environment, then ran three times.
+        self.assertEqual(len(runs), 3)
+        self.assertEqual(sleeps, [page_refresh_process.RESTART_SECONDS] * 4)
+        self.assertEqual(runs[0]["env"], {"VERSION": "v1"})
+        self.assertEqual(len([x for x in logs.output if "refresh_waiting process=worker" in x]), 1)
+        starts = [line for line in logs.output if "refresh_start process=worker" in line]
+        self.assertEqual(len(starts), 3)
+
+    def test_worker_renders_with_the_web_environment_of_its_fingerprint(self) -> None:
+        """Release identity, cutover and hosts come from the web boot, not the worker's env."""
+
+        store: dict[str, str] = {}
+
+        class FakeRedis:
+            def set(self, key, value, ex=None):
+                self.ex = ex
+                store[key] = value
+
+            def get(self, key):
+                return store.get(key)
+
+        def factory(environ):
+            return FakeRedis() if environ.get("CACHE_REDIS_URL") else None
+
+        web = {
+            **self.PRODUCTION,
+            "CACHE_REDIS_URL": "redis://website-redis:6379/0",
+            "DEPLOY_EXPECTED_DATABASE": "website",
+            "VERSION": "20261210-000000-aaaaaaa",
+            "SOURCE_SHA": "a" * 40,
+            "IMAGE_DIGEST": "sha256:" + "b" * 64,
+            "DTC_APEX_CUTOVER": "true",
+            "DJANGO_ALLOWED_HOSTS": "datatalks.club,origin.example",
+            "SECRET_KEY": "never-published",
+        }
+        worker = {
+            **self.WORKER,
+            "CACHE_REDIS_URL": "redis://website-redis:6379/0",
+            "DEPLOY_EXPECTED_DATABASE": "website",
+            "VERSION": "20261203-000000-ccccccc",
+            "SOURCE_SHA": "c" * 40,
+            "DJANGO_ALLOWED_HOSTS": "origin.example",
+            "SECRET_KEY": "worker-secret",
+        }
+
+        def worker_env(fingerprint: str, environ: dict = worker):
+            return page_refresh_process.worker_environment(
+                environ, compute_fingerprint=lambda: fingerprint, client_factory=factory
+            )
+
+        # Nothing published yet: the worker waits.
+        self.assertIsNone(worker_env("f1"))
+        # The worker never publishes; a production web boot does.
+        self.assertFalse(
+            page_refresh_process.publish_web_environment("f1", worker, client_factory=factory)
+        )
+        self.assertTrue(
+            page_refresh_process.publish_web_environment("f1", web, client_factory=factory)
+        )
+        self.assertNotIn("never-published", "".join(store.values()))
+
+        env = worker_env("f1")
+        assert env is not None
+        self.assertEqual(env["DJANGO_SETTINGS_MODULE"], "website.settings.production")
+        self.assertEqual(env["VERSION"], web["VERSION"])
+        self.assertEqual(env["SOURCE_SHA"], web["SOURCE_SHA"])
+        self.assertEqual(env["IMAGE_DIGEST"], web["IMAGE_DIGEST"])
+        self.assertEqual(env["DTC_APEX_CUTOVER"], "true")
+        self.assertEqual(env["DJANGO_ALLOWED_HOSTS"], web["DJANGO_ALLOWED_HOSTS"])
+        self.assertEqual(env["DTC_RENDER_FINGERPRINT"], "f1")
+        self.assertEqual(env["SECRET_KEY"], "worker-secret")
+        # Another fingerprint (other templates) or database renders nothing.
+        self.assertIsNone(worker_env("f2"))
+        self.assertIsNone(worker_env("f1", {**worker, "DEPLOY_EXPECTED_DATABASE": "website_dev"}))
+
+    def test_web_boot_publishes_its_render_environment(self) -> None:
+        config = self._config()
+        with (
+            patch.dict(os.environ, self.PRODUCTION),
+            patch("core.render_fingerprint.compute", return_value="fp1"),
+            patch.object(page_refresh_process, "publish_web_environment") as publish,
+        ):
+            os.environ.pop("DTC_RENDER_FINGERPRINT", None)
+            config.on_starting(None)
+            os.environ.pop("DTC_RENDER_FINGERPRINT", None)
+        publish.assert_called_once_with("fp1")
+
+    def test_jobs_worker_starts_the_refresher_on_every_boot(self) -> None:
+        """A restarted worker container starts it again with ``jobs_worker``."""
+
+        from core.management.commands.jobs_worker import Command
+
+        with (
+            patch.object(page_refresh_process, "start") as start,
+            patch("core.management.commands.jobs_worker.touch_worker_heartbeat"),
+            patch("core.management.commands.jobs_worker.dispatch_due_schedules"),
+            patch("core.management.commands.jobs_worker.call_command"),
+            patch("core.management.commands.jobs_worker.close_old_connections"),
+            patch("core.management.commands.jobs_worker.time.sleep", side_effect=SystemExit(0)),
+        ):
+            with self.assertRaises(SystemExit):
+                Command().handle(check=False)
+        start.assert_called_once()
+        self.assertEqual(start.call_args.args, ("worker",))

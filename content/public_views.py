@@ -38,10 +38,11 @@ from core.breadcrumbs import Trail, trail
 from core.cache_policy import PUBLIC_SHORT_CACHE_CONTROL, request_query_keys
 from core.home_content import wiki_graph as home_wiki_graph
 from core.middleware import mark_cookie_independent
+from core.page_cache import COURSE_CATALOGUE_FAMILY, EVENTS_FAMILY
 from core.runtime_config import get_str_setting
 from core.schema_ids import ALEXEY_PATH, alexey_person_fields
 from core.sensitive_query import has_sensitive_query_key
-from core.shared_public_cache import shared_public_value
+from core.shared_public_cache import CONTENT_VALUE_TTL_SECONDS, shared_public_value
 from core.sponsors import public_events_hub_sponsors
 from course_management.observability import record_event
 from courses.models import (
@@ -65,7 +66,7 @@ from events.identity import (
     redirect_for_supplied_slug,
     resolve_public_id,
 )
-from events.lifecycle import accepts_registrations
+from events.lifecycle import accepts_registrations, has_ended
 from events.queries import (
     event_public_record,
     event_series_public_detail,
@@ -840,19 +841,29 @@ def _event_location(event: dict[str, Any]) -> dict[str, Any] | None:
     return {"url": place, "label": label, "youtube": host in _YOUTUBE_HOSTS}
 
 
-@_public_event_route
-def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse:
-    try:
-        identity = resolve_public_id(event_id)
-        redirect_path = redirect_for_supplied_slug(identity, slug)
-    except EventIdentityNotFound as exc:
-        merged_path = merged_canonical_path(event_id)
-        if merged_path is None:
-            raise Http404 from exc
-        return permanent_public_redirect(request, target=merged_path)
-    if redirect_path is not None:
-        return permanent_public_redirect(request, target=redirect_path)
-    event, event_state = _event_page_record(identity)
+#: The families an event page's shared values read: the event rows (and its
+#: hosts) and the cohorts it may name.  Catalogue records (speakers' people
+#: pages, podcast episodes) move with the global generation every key carries.
+_EVENT_VALUE_FAMILIES = (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY)
+
+
+def _event_has_ended(event: dict[str, Any]) -> bool:
+    """Whether the event's effective end has passed (``events.lifecycle``)."""
+
+    from datetime import datetime
+
+    start = event.get("starts_at_value")
+    if not isinstance(start, datetime):
+        return False
+    raw_end = event.get("ends_at")
+    end = datetime.fromisoformat(raw_end) if raw_end else None
+    return has_ended(start, end)
+
+
+def _event_page_parts(identity, event: dict, event_state: str, event_id: str) -> dict[str, Any]:
+    """The event page's viewer-independent parts: the record with its speakers, and its heads."""
+
+    event = dict(event)
     # The link preview is the in-app card of the record as the catalogue holds
     # it (before the speaker biographies are joined in below), the same input
     # ``/events/<id>/social`` draws from, so the two name the same digest.
@@ -918,21 +929,78 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
         and not (place["url"] and any(link["url"] == place["url"] for link in event["links"]))
         else None
     )
+    return {
+        "event": event,
+        "speaker_bios": any(speaker.get("bio_blocks") for speaker in event["speakers"]),
+        "event_location": event_location,
+        "episode": episode,
+        "og_image_url": social_subjects.og_image_url("event", event_id, social_card),
+        "structured_data": _json_ld(
+            entity,
+            trail(("Events", "/events"), (event["title"], event["public_path"])),
+        ),
+    }
+
+
+@_public_event_route
+def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse:
+    try:
+        identity = resolve_public_id(event_id)
+        redirect_path = redirect_for_supplied_slug(identity, slug)
+    except EventIdentityNotFound as exc:
+        merged_path = merged_canonical_path(event_id)
+        if merged_path is None:
+            raise Http404 from exc
+        return permanent_public_redirect(request, target=merged_path)
+    if redirect_path is not None:
+        return permanent_public_redirect(request, target=redirect_path)
+    event, event_state = _event_page_record(identity)
+    ended = event_state == "past" and _event_has_ended(event)
+    if ended:
+        # An event that is over: its composed record (speaker biographies,
+        # social card digest, JSON-LD) is the same for every viewer and changes
+        # only with an event, course-catalogue or catalogue write, each of
+        # which bumps its key; built once, not on every page miss (intake
+        # fa3ac061: 33 ms of CPU per miss, 5 of them in the template).
+        record = dict(event)
+        parts = shared_public_value(
+            "event-page-past",
+            lambda: _event_page_parts(identity, record, event_state, event_id),
+            parts=(identity.pk, event_id),
+            families=_EVENT_VALUE_FAMILIES,
+            ttl=CONTENT_VALUE_TTL_SECONDS,
+        )
+    else:
+        parts = _event_page_parts(identity, event, event_state, event_id)
+    event = parts["event"]
     # The page's Q&A link: the website's own room -- the cohort's shared one
     # when the event belongs to a cohort that has one, else the event's own
     # (``events.cohorts.public_qna_link``).  Never an external Q&A service.
     # The link is the same for every viewer but costs two to four queries, so
     # it comes from the shared cache.  Q&A room writes never bump the page-cache
-    # generation (``event_qna`` is a non-public app there), so the entry lives
-    # one minute, and the minute bucket keeps an event that just ended from
-    # holding its open-room link.
-    qna_link = shared_public_value(
-        "event-qna-link",
-        lambda: public_qna_link(identity),
-        parts=(identity.pk,),
-        bucket=timezone.now().strftime("%Y-%m-%dT%H:%M"),
-        ttl=60,
-    )
+    # generation (``event_qna`` is a non-public app there).  Until the event is
+    # over the entry lives one minute, and the minute bucket keeps an event
+    # that just ended from holding its open-room link (off the prefetch list:
+    # a new key every minute).  Once it is over the link changes only with a
+    # room's questions, so it lives a day (intake fa3ac061: it was rebuilt,
+    # two statements, on nearly every past-event miss).
+    if ended:
+        qna_link = shared_public_value(
+            "event-qna-link-ended",
+            lambda: public_qna_link(identity),
+            parts=(identity.pk,),
+            families=_EVENT_VALUE_FAMILIES,
+            ttl=CONTENT_VALUE_TTL_SECONDS,
+        )
+    else:
+        qna_link = shared_public_value(
+            "event-qna-link",
+            lambda: public_qna_link(identity),
+            parts=(identity.pk,),
+            bucket=timezone.now().strftime("%Y-%m-%dT%H:%M"),
+            ttl=60,
+            prefetch=False,
+        )
     qna_url = qna_link.path if qna_link is not None else ""
     # The registration card: a signed-in member's is rendered here (their
     # pages never reach the shared cache); a signed-out browser's own state is
@@ -956,22 +1024,25 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
             "event": event,
             # The longer speakers section with biographies only exists when a
             # speaker has one; otherwise the side column's list is the credit.
-            "speaker_bios": any(speaker.get("bio_blocks") for speaker in event["speakers"]),
+            "speaker_bios": parts["speaker_bios"],
             "event_state": event_state,
-            "event_location": event_location,
-            "episode": episode,
+            "event_location": parts["event_location"],
+            "episode": parts["episode"],
             **card,
             "event_registration_count_url": event_registration_count_url,
             "qna_url": qna_url,
             "qna_shared": bool(qna_link and qna_link.shared),
             "og_type": "event",
-            "og_image_url": social_subjects.og_image_url("event", event_id, social_card),
-            "structured_data": _json_ld(
-                entity,
-                trail(("Events", "/events"), (event["title"], event["public_path"])),
-            ),
+            "og_image_url": parts["og_image_url"],
+            "structured_data": parts["structured_data"],
         },
     )
+    if event_state == "past" and not ended:
+        # Under way: kept at the origin no longer than before (intake fa3ac061
+        # keeps the day-long store to events that are over).
+        from core.page_cache import PAGE_CACHE_TTL_SECONDS, PAGE_TTL_CAP_ATTR
+
+        setattr(request, PAGE_TTL_CAP_ATTR, PAGE_CACHE_TTL_SECONDS)
     if event_state == "past":
         # No registration card on a past event: the edge may keep it for the
         # long quiet window (website.cutover).  Its count no longer moves, so
@@ -2216,9 +2287,15 @@ def article_detail(request: HttpRequest, slug: str) -> HttpResponse:
     composed_article = shared_public_value(
         "article-view",
         # The byline needs portraits only: the chip index reads no events, so
-        # an event edit leaves stored articles alone (intake 78b03d11).
+        # an event edit leaves stored articles alone (intake 78b03d11).  The
+        # article, its FAQ and the people are synced documents, which move
+        # only the global generation: no family is read, so an event, course
+        # or knowledge-base write keeps the rendered body (Markdown plus the
+        # sanitizer, intake fa3ac061), and it lives a day.
         lambda: article_view(article, catalogue.chip_people_by_slug(), article_faq(slug)),
         parts=(slug,),
+        families=(),
+        ttl=CONTENT_VALUE_TTL_SECONDS,
     )
     article_trail = trail(("Blog", "/blog"), (article["title"], article["public_path"]))
     if social_subjects.article_uses_in_app_social_card(article):

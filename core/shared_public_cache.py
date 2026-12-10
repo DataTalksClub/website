@@ -37,15 +37,26 @@ the cached value.
 
 Round trips (intake 949f18e6): a course, cohort or lesson page reads 9-11
 shared values, and each used to be its own ``GET``.  Every ``GET``/``HEAD``
-page now remembers the keys it read in a small per-page list (the prefetch
-manifest, keyed by the path and stamped with the generation), and the first
-shared read of the next request fetches that list together with the
-generation tokens and then every key on it with one ``get_many``: two round
-trips for a warm signed-in page, however many values it reads.  A key the list does not name yet is
-read on its own and added to the list.  A value addressed by the query string
-(one gallery page of many under one path) passes ``prefetch=False``: it is read
-on its own and never listed, or every ``?page=N`` would fetch the other pages'
-values (intake d981bebb: 5 MB per gallery request).
+page now remembers the values it read in a small per-page list (the prefetch
+manifest, keyed by the path), and the first shared read of the next request
+fetches that list together with the generation tokens (or with the page-cache
+lookup) and then every value on it with one ``get_many``: two round trips for
+a warm signed-in page, however many values it reads.  A value the list does
+not name yet is read on its own and added to the list.  A value addressed by
+the query string (one gallery page of many under one path) passes
+``prefetch=False``: it is read on its own and never listed, or every
+``?page=N`` would fetch the other pages' values (intake d981bebb: 5 MB per
+gallery request).
+
+The manifest lists key *templates* with the generation left out (intake
+fa3ac061): each request fills in the current generation of the families the
+value reads.  A bump of any family used to discard the whole list (it was
+stamped with every family's generation), so in production nearly every
+anonymous miss re-read its values one by one and rewrote the list once per
+value.  Now a bump re-keys only the values that read the bumped family, and
+the list itself is rewritten only when the page reads a value it does not
+name.  Every value a request builds, and the list, are written together in
+one round trip when the request ends (``core.request_cache.on_request_end``).
 
 Every backend failure -- a value that no longer unpickles included -- fails
 open to calling the builder directly.
@@ -57,14 +68,17 @@ import functools
 import hashlib
 import logging
 import os
+import pickle
 from collections.abc import Callable, Iterable
 from typing import Any
 
 from django.conf import settings
 
 from core.page_cache import (
+    ALL_FAMILIES,
     COURSE_CATALOGUE_FAMILY,
     COURSES_FAMILY,
+    FAMILIES,
     _backend,
     _write_family,
     _write_kind,
@@ -79,9 +93,21 @@ SHARED_PUBLIC_CACHE_VERSION = 1
 #: Default lifetime; generation bumps make most entries die much earlier.
 SHARED_PUBLIC_CACHE_TTL_SECONDS = 3600
 
+#: Lifetime of a value every change to which bumps a family it is keyed on
+#: (course content, an event record): the generation refreshes it, so the
+#: hour-long backstop only made long-tail pages rebuild it (intake fa3ac061).
+CONTENT_VALUE_TTL_SECONDS = 24 * 3600
+
 _KEY_PREFIX = "anon-page:shared"
-#: ``m2``: manifests from before ``prefetch=False`` listed gallery pages.
-_MANIFEST_PREFIX = "anon-page:shared-manifest-m2"
+#: ``m2``: manifests from before ``prefetch=False`` listed gallery pages;
+#: ``m3``: key templates without the generation (intake fa3ac061).
+_MANIFEST_PREFIX = "anon-page:shared-manifest-m3"
+
+#: The manifest names only keys, never values, so it may outlive any value.
+MANIFEST_TTL_SECONDS = 24 * 3600
+
+#: Delimits the generation slot of a key template (never part of a real key).
+_SLOT = "\x1f"
 
 #: Most keys one page's prefetch list may hold; a page reading more only
 #: prefetches the first ones.
@@ -102,6 +128,9 @@ BUILDER_MODULE_FAMILIES: dict[str, tuple[str, ...]] = {
     "courses.services.registration_campaigns": COURSE_FAMILIES,
     "courses.templatetags.attempt_rail": COURSE_FAMILIES,
     "courses.views.shared_course": COURSE_FAMILIES,
+    # The gallery's values read enrichment and facet rows: they add the
+    # opt-in project-gallery family (intake 5dc7f3e2).
+    "courses.views.site_project_gallery": ALL_FAMILIES,
 }
 
 _MISSING = object()
@@ -190,6 +219,41 @@ def value_families(
     return BUILDER_MODULE_FAMILIES.get(module) if module else None
 
 
+def _family_spec(families: tuple[str, ...] | None) -> str:
+    return "*" if families is None else ",".join(families)
+
+
+def _spec_families(spec: str) -> tuple[str, ...] | None:
+    return None if spec == "*" else tuple(part for part in spec.split(",") if part)
+
+
+def _key_template(
+    name: str,
+    parts: Iterable[Any],
+    bucket: str,
+    builder: Callable[..., Any] | None,
+    families: tuple[str, ...] | None,
+) -> str:
+    """The key with its generation slot naming the families instead of their token."""
+
+    raw_parts = "\x1f".join(str(part) for part in parts)
+    digest = hashlib.sha256(raw_parts.encode("utf-8")).hexdigest()[:32]
+    return (
+        f"{_KEY_PREFIX}:v{SHARED_PUBLIC_CACHE_VERSION}:{value_scope(builder)}"
+        f":{_SLOT}{_family_spec(families)}{_SLOT}:{name}:{bucket}:{digest}"
+    )
+
+
+def _resolve(template: str) -> str | None:
+    """The live key for a template: its families' current generation in the slot."""
+
+    head, spec, tail = template.split(_SLOT, 2)
+    generation = cache_generation(_spec_families(spec))
+    if generation is None:
+        return None
+    return f"{head}{generation}{tail}"
+
+
 def shared_public_key(
     name: str,
     parts: Iterable[Any] = (),
@@ -199,15 +263,7 @@ def shared_public_key(
 ) -> str | None:
     """The cache key for ``name``/``parts``, or ``None`` while the backend is down."""
 
-    generation = cache_generation(value_families(builder, families))
-    if generation is None:
-        return None
-    raw_parts = "\x1f".join(str(part) for part in parts)
-    digest = hashlib.sha256(raw_parts.encode("utf-8")).hexdigest()[:32]
-    return (
-        f"{_KEY_PREFIX}:v{SHARED_PUBLIC_CACHE_VERSION}:{value_scope(builder)}"
-        f":{generation}:{name}:{bucket}:{digest}"
-    )
+    return _resolve(_key_template(name, parts, bucket, builder, value_families(builder, families)))
 
 
 def _manifest_key(path: str) -> str:
@@ -216,18 +272,35 @@ def _manifest_key(path: str) -> str:
 
 
 class _Prefetch:
-    """One request's prefetched shared values and its page's manifest."""
+    """One request's prefetched shared values, its page's manifest and pending writes."""
 
-    __slots__ = ("consumed", "generation", "manifest", "manifest_key", "values")
+    __slots__ = (
+        "consumed",
+        "dirty",
+        "live",
+        "manifest",
+        "manifest_key",
+        "pending",
+        "templates",
+        "values",
+    )
 
-    def __init__(self, manifest_key: str | None, generation: str | None) -> None:
+    def __init__(self, manifest_key: str | None) -> None:
         self.manifest_key = manifest_key
-        self.generation = generation
+        # The manifest's key templates, and the live keys they resolve to now.
+        self.templates: list[str] = []
         self.manifest: list[str] = []
+        self.dirty = False
+        # Templates this request read, or whose value the prefetch found: a
+        # rewritten manifest keeps only these, so templates of values that no
+        # longer exist (a builder changed in a release) do not pile up.
+        self.live: set[str] = set()
         # Each prefetched value is handed out once: callers may mutate their
         # copy, so a second read of the same key in this request reads again.
         self.values: dict[str, Any] = {}
         self.consumed: set[str] = set()
+        # Values built by this request, pickled when built, written when it ends.
+        self.pending: dict[str, tuple[bytes, int]] = {}
 
 
 def token_companion_keys() -> list[str]:
@@ -264,7 +337,7 @@ def _read_manifest(backend: Any, manifest_key: str) -> Any:
 def _prefetch(backend: Any) -> _Prefetch | None:
     """This request's prefetch, loading the page's manifest and its values once."""
 
-    from core.request_cache import READ_PATH_MEMO_KEY, current_memo
+    from core.request_cache import READ_PATH_MEMO_KEY, current_memo, on_request_end
     from core.request_phases import shared_read
 
     memo = current_memo()
@@ -281,41 +354,97 @@ def _prefetch(backend: Any) -> _Prefetch | None:
             manifest = _read_manifest(backend, manifest_key)
         except Exception:  # An outage or an unreadable value: no prefetch.
             logger.warning("shared public cache manifest read failed", exc_info=True)
-    generation = cache_generation() if manifest_key else None
-    state = _Prefetch(manifest_key if generation else None, generation)
+    if manifest_key is not None and cache_generation() is None:
+        manifest_key = None
+    state = _Prefetch(manifest_key)
     memo[_PREFETCH_MEMO_KEY] = state
-    keys = manifest.get("keys") if isinstance(manifest, dict) else None
-    if state.manifest_key is None or not keys or manifest.get("generation") != generation:
+    on_request_end(_PREFETCH_MEMO_KEY, lambda: _flush(backend, state))
+    templates = manifest.get("keys") if isinstance(manifest, dict) else None
+    if state.manifest_key is None or not isinstance(templates, list) or not templates:
         return state
-    state.manifest = [str(key) for key in list(keys)[:MANIFEST_MAX_KEYS]]
+    for template in templates[:MANIFEST_MAX_KEYS]:
+        if not isinstance(template, str) or template.count(_SLOT) != 2:
+            continue
+        key = _resolve(template)
+        if key is None:
+            return state
+        state.templates.append(template)
+        state.manifest.append(key)
+    if not state.manifest:
+        return state
     try:
         with shared_read():
             state.values = backend.get_many(state.manifest)
     except Exception:  # An outage or an unreadable value: read one by one.
         logger.warning("shared public cache prefetch failed", exc_info=True)
         state.values = {}
+    state.live.update(
+        template
+        for template, key in zip(state.templates, state.manifest, strict=True)
+        if key in state.values
+    )
     return state
 
 
-def _remember_key(backend: Any, state: _Prefetch | None, key: str) -> None:
-    """Add ``key`` to the page's manifest so the next request prefetches it."""
+def _remember_key(state: _Prefetch | None, key: str, template: str) -> None:
+    """Add ``template`` to the page's manifest so the next request prefetches it."""
 
-    if (
-        state is None
-        or state.manifest_key is None
-        or key in state.manifest
-        or len(state.manifest) >= MANIFEST_MAX_KEYS
-    ):
+    if state is None or state.manifest_key is None or key in state.manifest:
         return
     state.manifest.append(key)
+    if template in state.templates:
+        return
+    if len(state.templates) >= MANIFEST_MAX_KEYS:
+        # Full: make room by dropping what this request neither read nor found.
+        state.templates = [listed for listed in state.templates if listed in state.live]
+        if len(state.templates) >= MANIFEST_MAX_KEYS:
+            return
+    state.templates.append(template)
+    state.dirty = True
+
+
+def _store(backend: Any, state: _Prefetch | None, key: str, value: Any, ttl: int) -> None:
+    """Store a built value: with the request's other writes when it ends, else now."""
+
+    if state is not None:
+        try:
+            state.pending[key] = (pickle.dumps(value, pickle.HIGHEST_PROTOCOL), ttl)
+            return
+        except Exception:  # Not picklable here: the backend reports it as before.
+            pass
     try:
-        backend.set(
-            state.manifest_key,
-            {"generation": state.generation, "keys": list(state.manifest)},
-            SHARED_PUBLIC_CACHE_TTL_SECONDS,
+        backend.set(key, value, ttl)
+    except Exception:  # A cache backend outage must never fail a page.
+        logger.warning("shared public cache store failed key=%s", key, exc_info=True)
+
+
+def _flush(backend: Any, state: _Prefetch) -> None:
+    """Write the request's built values and, when it grew, its manifest: one round trip."""
+
+    items = dict(state.pending)
+    state.pending = {}
+    if state.dirty and state.manifest_key is not None:
+        kept = [template for template in state.templates if template in state.live]
+        manifest = {"keys": kept[:MANIFEST_MAX_KEYS]}
+        items[state.manifest_key] = (
+            pickle.dumps(manifest, pickle.HIGHEST_PROTOCOL),
+            MANIFEST_TTL_SECONDS,
         )
-    except Exception:
-        logger.warning("shared public cache manifest store failed", exc_info=True)
+        state.dirty = False
+    if not items:
+        return
+    try:
+        write = getattr(backend, "set_many_pickled", None)
+        if callable(write):
+            write(items)
+            return
+        by_ttl: dict[int, dict[str, Any]] = {}
+        for key, (blob, ttl) in items.items():
+            by_ttl.setdefault(ttl, {})[key] = pickle.loads(blob)
+        for ttl, values in by_ttl.items():
+            backend.set_many(values, ttl)
+    except Exception:  # A cache backend outage must never fail a page.
+        logger.warning("shared public cache flush failed", exc_info=True)
 
 
 def _audited_build[T](name: str, builder: Callable[[], T], families: tuple[str, ...] | None) -> T:
@@ -325,8 +454,11 @@ def _audited_build[T](name: str, builder: Callable[[], T], families: tuple[str, 
     does not declare would stay stale after a write to that table.
     """
 
-    if families is None or not getattr(settings, "SHARED_PUBLIC_FAMILY_AUDIT", False):
+    if not getattr(settings, "SHARED_PUBLIC_FAMILY_AUDIT", False):
         return builder()
+    # An unscoped value keys on the default families: it must not read an
+    # opt-in family's table either (intake 5dc7f3e2).
+    declared = FAMILIES if families is None else families
     import re
 
     from django.apps import apps
@@ -351,11 +483,11 @@ def _audited_build[T](name: str, builder: Callable[[], T], families: tuple[str, 
     undeclared = {
         table: family_by_table[table]
         for table in tables
-        if family_by_table.get(table) is not None and family_by_table[table] not in families
+        if family_by_table.get(table) is not None and family_by_table[table] not in declared
     }
     if undeclared:
         raise AssertionError(
-            f"shared public value {name!r} reads {undeclared} outside its families {families}"
+            f"shared public value {name!r} reads {undeclared} outside its families {declared}"
         )
     return value
 
@@ -390,15 +522,22 @@ def shared_public_value[T](
     if not _enabled():
         return builder()
     scope = value_families(builder, families)
-    key = shared_public_key(name, parts, bucket, builder, scope)
+    template = _key_template(name, parts, bucket, builder, scope)
+    key = _resolve(template)
     if key is None:
         return builder()
     backend = _backend()
     state = _prefetch(backend) if prefetch else None
+    if state is not None:
+        state.live.add(template)
     if state is not None and key in state.values:
         _note("hit")
         state.consumed.add(key)
         return state.values.pop(key)  # type: ignore[no-any-return]
+    if state is not None and key in state.pending:
+        # Built earlier in this request and not written yet: a fresh copy.
+        _note("hit")
+        return pickle.loads(state.pending[key][0])  # type: ignore[no-any-return]
     found: Any = _MISSING
     if state is None or key not in state.manifest or key in state.consumed:
         try:
@@ -409,16 +548,13 @@ def shared_public_value[T](
         except Exception:  # An outage or a value that no longer unpickles: a miss.
             logger.warning("shared public cache lookup failed name=%s", name, exc_info=True)
             found = _MISSING
-        _remember_key(backend, state, key)
+        _remember_key(state, key, template)
     if found is not _MISSING:
         _note("hit")
         return found  # type: ignore[no-any-return]
     _note("miss")
     value = _audited_build(name, builder, scope)
-    try:
-        backend.set(key, value, ttl)
-    except Exception:  # A cache backend outage must never fail a page.
-        logger.warning("shared public cache store failed name=%s", name, exc_info=True)
+    _store(backend, state, key, value, ttl)
     if state is not None:
         state.consumed.add(key)
     return value

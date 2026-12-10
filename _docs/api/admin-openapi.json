@@ -3586,6 +3586,296 @@
         ],
         "type": "object"
       },
+      "SlackAppeal": {
+        "additionalProperties": false,
+        "properties": {
+          "application": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "linkedin": {
+                "additionalProperties": false,
+                "properties": {
+                  "code": {
+                    "maxLength": 16,
+                    "type": "string"
+                  },
+                  "issue": {
+                    "type": "string"
+                  },
+                  "post_url": {
+                    "maxLength": 2000,
+                    "type": "string"
+                  },
+                  "profile_url": {
+                    "maxLength": 2000,
+                    "type": "string"
+                  },
+                  "reviewed_at": {
+                    "format": "date-time",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "reviewed_by_id": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "status": {
+                    "type": "string"
+                  },
+                  "submitted_at": {
+                    "format": "date-time",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "sponsor_id": {
+                "format": "uuid",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "what": {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              "who": {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              "work": {
+                "maxLength": 2000,
+                "type": "string"
+              }
+            },
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "deactivation_confirmed_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "decided_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "evidence_route": {
+            "enum": [
+              "",
+              "vouch",
+              "linkedin"
+            ],
+            "type": "string"
+          },
+          "id": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "join_id": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "joined_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "outcome_notified_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reactivation_confirmed_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "maxLength": 32,
+            "type": "string"
+          },
+          "reinstatement_requested_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "route": {
+            "enum": [
+              "",
+              "vouch",
+              "linkedin"
+            ],
+            "type": "string"
+          },
+          "slack_status": {
+            "enum": [
+              "",
+              "active",
+              "deactivated"
+            ],
+            "type": "string"
+          },
+          "slack_user_id": {
+            "maxLength": 32,
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "open",
+              "approved",
+              "declined"
+            ],
+            "type": "string"
+          },
+          "suspension": {
+            "enum": [
+              "",
+              "requested",
+              "suspended",
+              "reinstating",
+              "reinstated"
+            ],
+            "type": "string"
+          },
+          "user_id": {
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "join_id",
+          "slack_user_id",
+          "user_id",
+          "joined_at",
+          "reason",
+          "state",
+          "route",
+          "evidence_route",
+          "suspension",
+          "slack_status",
+          "deactivation_confirmed_at",
+          "decided_at",
+          "reinstatement_requested_at",
+          "reactivation_confirmed_at",
+          "outcome_notified_at",
+          "application"
+        ],
+        "type": "object"
+      },
+      "SlackAppealDecision": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "replayed": {
+            "type": "boolean"
+          },
+          "route": {
+            "enum": [
+              "",
+              "vouch",
+              "linkedin"
+            ],
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "open",
+              "approved",
+              "declined"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "route",
+          "replayed"
+        ],
+        "type": "object"
+      },
+      "SlackAppealDecisionRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "approve",
+              "decline"
+            ],
+            "type": "string"
+          },
+          "expected_state": {
+            "enum": [
+              "open"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "expected_state"
+        ],
+        "type": "object"
+      },
+      "SlackAppeals": {
+        "additionalProperties": false,
+        "properties": {
+          "appeals": {
+            "items": {
+              "$ref": "#/components/schemas/SlackAppeal"
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
+          "next_after": {
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "appeals",
+          "next_after"
+        ],
+        "type": "object"
+      },
       "SlackApplication": {
         "additionalProperties": false,
         "properties": {
@@ -4335,6 +4625,23 @@
             ],
             "type": "string"
           },
+          "moderator_error": {
+            "maxLength": 32,
+            "type": "string"
+          },
+          "moderator_item": {
+            "type": "boolean"
+          },
+          "notice": {
+            "enum": [
+              "",
+              "sent",
+              "no_identity",
+              "no_verified_address",
+              "moderation_ban"
+            ],
+            "type": "string"
+          },
           "outcome": {
             "enum": [
               "",
@@ -4363,8 +4670,26 @@
             "minimum": 0,
             "type": "integer"
           },
+          "slack_status": {
+            "enum": [
+              "",
+              "active",
+              "deactivated"
+            ],
+            "type": "string"
+          },
           "slack_user_id": {
             "maxLength": 32,
+            "type": "string"
+          },
+          "suspension": {
+            "enum": [
+              "",
+              "requested",
+              "suspended",
+              "reinstating",
+              "reinstated"
+            ],
             "type": "string"
           }
         },
@@ -4385,13 +4710,25 @@
           "application_id",
           "redeliveries",
           "outcome",
-          "outcome_recorded_at"
+          "outcome_recorded_at",
+          "moderator_item",
+          "moderator_error",
+          "suspension",
+          "slack_status",
+          "notice"
         ],
         "type": "object"
       },
       "SlackMemberJoinMode": {
         "additionalProperties": false,
         "properties": {
+          "effective_mode": {
+            "enum": [
+              "observe",
+              "enforce"
+            ],
+            "type": "string"
+          },
           "enforced_since": {
             "format": "date-time",
             "type": [
@@ -4420,6 +4757,7 @@
         "required": [
           "enforcement_connected",
           "mode",
+          "effective_mode",
           "enforced_since",
           "revision",
           "replayed"
@@ -4607,6 +4945,13 @@
           "mode": {
             "additionalProperties": false,
             "properties": {
+              "effective_mode": {
+                "enum": [
+                  "observe",
+                  "enforce"
+                ],
+                "type": "string"
+              },
               "enforced_since": {
                 "format": "date-time",
                 "type": [
@@ -4632,6 +4977,7 @@
             "required": [
               "enforcement_connected",
               "mode",
+              "effective_mode",
               "enforced_since",
               "revision"
             ],
@@ -16890,6 +17236,352 @@
         "x-idempotency": "required",
         "x-rate-class": "write",
         "x-rate-cost": 1
+      }
+    },
+    "/slack/appeals": {
+      "get": {
+        "operationId": "slack.appeals.list",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "schema": {
+              "enum": [
+                "open",
+                "approved",
+                "declined"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SlackAppeals"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": [
+              "slack.appeals.list"
+            ]
+          }
+        ],
+        "summary": "Review appeals of join-flow Slack suspensions and their evidence",
+        "x-audit-action": "slack.appeals.list",
+        "x-capability-key": "slack.appeals.list",
+        "x-concurrency": "none",
+        "x-django-permission": "slack_access.review_applications",
+        "x-idempotency": "none",
+        "x-rate-class": "read",
+        "x-rate-cost": 1
+      }
+    },
+    "/slack/appeals/{appeal_id}/decision": {
+      "post": {
+        "operationId": "slack.appeals.decide",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "appeal_id",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SlackAppealDecisionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SlackAppealDecision"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": [
+              "slack.appeals.decide"
+            ]
+          }
+        ],
+        "summary": "Approve (reinstate in Slack) or decline one join-flow suspension appeal",
+        "x-audit-action": "slack.appeals.decide",
+        "x-capability-key": "slack.appeals.decide",
+        "x-concurrency": "none",
+        "x-django-permission": "slack_access.review_applications",
+        "x-idempotency": "required",
+        "x-rate-class": "write",
+        "x-rate-cost": 5
       }
     },
     "/slack/applications": {

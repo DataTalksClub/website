@@ -674,7 +674,30 @@ _cached_published_records = _PublishedRecords()
 
 _SHORT_CACHE_TTL_SECONDS = 30.0
 _short_cache_lock = threading.Lock()
-_upcoming_cache: dict[datetime, tuple[float, tuple[dict[str, Any], ...]]] = {}
+#: Seconds one worker's read of the upcoming rows serves every worker when no
+#: listed model is written.  The member home shows this strip on every
+#: signed-in ``GET /``; kept per process for 30 s and keyed by the minute, it
+#: was re-read (events, hosts, sponsors, counts: ~6 statements) on nearly every
+#: such request, cache hit or not (intake 3d5da444: 8 statements on a warm
+#: member home).  Event and registration writes bump the shared generation at
+#: once (model signals, ``invalidate_event_record_caches``), so this TTL only
+#: bounds a write that sends no signal.
+UPCOMING_SHARED_TTL_SECONDS = 15 * 60
+_UPCOMING_RECORDS_CACHE: TieredTTLCache[str, tuple[dict[str, Any], ...]] = TieredTTLCache(
+    "event-upcoming-records",
+    shared_ttl_seconds=UPCOMING_SHARED_TTL_SECONDS,
+    # Not ``courses.course``: the strip shows title, link and time only, and a
+    # cohort write must not cost every member's home a re-read.
+    invalidated_by_apps=frozenset(
+        {
+            "cb_events",
+            "events",
+            "event_registrants",
+            "content",
+            "cb_content_sync",
+        }
+    ),
+)
 _by_path_cache: dict[
     tuple[frozenset[int], frozenset[uuid.UUID]], tuple[float, dict[str, dict[str, Any]]]
 ] = {}
@@ -684,8 +707,8 @@ def invalidate_event_record_caches(*_args: Any, **_kwargs: Any) -> None:
     """Clear the short-TTL caches for upcoming and path-indexed event records."""
 
     with _short_cache_lock:
-        _upcoming_cache.clear()
         _by_path_cache.clear()
+    _UPCOMING_RECORDS_CACHE.invalidate_for_write()
 
 
 def upcoming_event_records(now: datetime) -> tuple[dict[str, Any], ...]:
@@ -699,25 +722,19 @@ def upcoming_event_records(now: datetime) -> tuple[dict[str, Any], ...]:
     future ones.  This reads the few rows at or after ``now`` (the
     ``events.lifecycle.has_started`` boundary: the exact start still counts as
     upcoming) in the same record shape, soonest first, cached with a short TTL
-    and invalidated on event/registration writes.
+    and invalidated on event/registration writes.  The rows are shared by
+    every worker (``_UPCOMING_RECORDS_CACHE``) and keyed by the hour.
     """
 
-    bucket = now.replace(second=0, microsecond=0)
-    monotonic_now = time.monotonic()
-    with _short_cache_lock:
-        cached = _upcoming_cache.get(bucket)
-        if cached is not None and monotonic_now < cached[0]:
-            records = cached[1]
-        else:
-            records = None
-    if records is None:
-        records = _records_for_events(
+    # The rows from the start of the hour serve every request in it; the
+    # filter below drops the ones that have started by ``now``.
+    bucket = now.replace(minute=0, second=0, microsecond=0)
+    records = _UPCOMING_RECORDS_CACHE.get_or_compute(
+        bucket.isoformat(),
+        lambda: _records_for_events(
             _published().filter(start_datetime__gte=bucket).order_by("start_datetime", "pk")
-        )
-        with _short_cache_lock:
-            if len(_upcoming_cache) >= 16:
-                _upcoming_cache.clear()
-            _upcoming_cache[bucket] = (time.monotonic() + _SHORT_CACHE_TTL_SECONDS, records)
+        ),
+    )
     return tuple(record for record in records if datetime.fromisoformat(record["starts_at"]) >= now)
 
 

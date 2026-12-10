@@ -13,11 +13,13 @@ name: Warm Website Edge
 # an edge refresh only the invalidated paths are fetched (input `paths`, intake
 # 949f18e6), at most deploy.sitemap_warm.PATH_WARM_MAX_URLS of them, and the
 # summary logs how many were covered and skipped (intake 78b03d11); the
-# scheduled runs walk every sitemap URL.
+# scheduled runs walk every sitemap URL.  They run at 03:23 and 11:23 UTC,
+# outside the web host's slow afternoon and evening (14:00-21:00 UTC; the
+# 17:23 pass ran inside them until intake e232976d).
 
 on:
   schedule:
-    - cron: "23 5,17 * * *"
+    - cron: "23 3,11 * * *"
   workflow_dispatch:
     inputs:
       verify_sample:

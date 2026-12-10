@@ -155,7 +155,10 @@ def refresh_once(*, force: bool = False) -> RefreshResult:
         return result
     backend = page_cache._backend()
     release = page_cache._release_identity()
-    generation = page_cache.cache_generation()
+    # The family landings also read the opt-in project-gallery family; its
+    # token turns over at most once a minute, so an import refreshes them
+    # here instead of in a visitor's request (intake 5dc7f3e2).
+    generation = page_cache.cache_generation(page_cache.ALL_FAMILIES)
     if generation is None:
         return result
     day = timezone.localdate(timezone.now()).isoformat()

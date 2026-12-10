@@ -34,6 +34,9 @@ from slack_access.models import (
 WORKSPACE = "TSYNTH01"
 URL = "/api/slack/member-joined"
 NOW = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+#: A configured Moderator client (W4b); the network is never reached in these tests.
+MOD_URL = "https://mod.example.test"
+MOD_TOKEN = "synthetic-moderator-token"
 
 
 def _epoch(moment):
@@ -270,7 +273,7 @@ class MemberJoinCallbackTests(TestCase):
         self.assertEqual(MemberJoinEvent.objects.count(), 1)
         self.assertFalse(MemberJoinEvent.objects.filter(event_id="EvOTHER01").exists())
 
-    @mock.patch("slack_access.enforcement.CONNECTED", True)
+    @override_settings(MOD_API_URL=MOD_URL, MOD_API_TOKEN=MOD_TOKEN)
     def test_delayed_older_event_returns_existing_and_never_repeats_actions(self):
         with (
             mock.patch("slack_access.enforcement.enqueue") as enqueue,
@@ -418,7 +421,7 @@ class MemberJoinCallbackTests(TestCase):
         self.assertFalse(Membership.objects.filter(slack_user_id=join.slack_user_id).exists())
         self.assertFalse(JoinObservation.objects.exists())
 
-    @mock.patch("slack_access.enforcement.CONNECTED", True)
+    @override_settings(MOD_API_URL=MOD_URL, MOD_API_TOKEN=MOD_TOKEN)
     def test_enforce_mode_is_prospective_and_calls_the_hook_once(self):
         join_settings.set_mode(
             "enforce", expected_revision=0, source="test", context=AuditWriteContext()
@@ -448,7 +451,7 @@ class MemberJoinCallbackTests(TestCase):
         self.assertIsNotNone(late.enforcement_requested_at)
         self.assertIsNone(early.enforcement_requested_at)
 
-    @mock.patch("slack_access.enforcement.CONNECTED", True)
+    @override_settings(MOD_API_URL=MOD_URL, MOD_API_TOKEN=MOD_TOKEN)
     def test_enforce_start_survives_resave_and_resets_after_observe(self):
         def save(mode):
             return join_settings.set_mode(
@@ -492,7 +495,7 @@ class MemberJoinCallbackTests(TestCase):
     def test_enforce_is_rejected_while_enforcement_is_not_connected(self):
         from slack_access import enforcement
 
-        self.assertFalse(enforcement.CONNECTED)
+        self.assertFalse(enforcement.connected())  # Moderator is not configured.
         with self.assertRaises(enforcement.EnforcementNotConnected):
             join_settings.set_mode(
                 "enforce", expected_revision=0, source="test", context=AuditWriteContext()
@@ -661,7 +664,7 @@ class MemberJoinReportTests(TestCase):
         ).json()
         self.assertEqual(len(older["joins"]), 2)
 
-    @mock.patch("slack_access.enforcement.CONNECTED", True)
+    @override_settings(MOD_API_URL=MOD_URL, MOD_API_TOKEN=MOD_TOKEN)
     def test_mode_switch_needs_its_own_permission_and_a_current_revision(self):
         response = self.studio.post(
             reverse("studio:slack-member-join-mode"),

@@ -24,7 +24,8 @@ shared-cached.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from typing import Literal
 
 from django.http import HttpRequest
@@ -44,6 +45,10 @@ class DeliveryContext:
     source: ContextSource
     has_multiple_enrollments: bool
     authenticated: bool = False
+    #: The reader's enrollment in each cohort of the course, by cohort id: all
+    #: of them were read to resolve the context, so a page asking about any
+    #: cohort of this course needs no further enrollment query.
+    enrollments: Mapping[int, Enrollment] = field(default_factory=dict)
 
     @property
     def varies_response(self) -> bool:
@@ -78,6 +83,7 @@ def resolve_delivery_context(request: HttpRequest, course: Course) -> DeliveryCo
             source=source,
             has_multiple_enrollments=has_multiple_enrollments,
             authenticated=authenticated,
+            enrollments=enrollment_by_cohort,
         )
 
     if len(enrolled_cohorts) == 1:

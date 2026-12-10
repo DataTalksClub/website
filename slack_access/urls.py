@@ -8,4 +8,5 @@ urlpatterns = [
     path("vouch/<uuid:key>/", views.vouch, name="vouch"),
     path("invite/", views.member_invite, name="invite"),
     path("redeem/<str:token>/", views.redeem, name="redeem"),
+    path("appeal/", views.appeal, name="appeal"),
 ]

@@ -617,6 +617,52 @@ class MemberHomeContextCacheTests(TestCase):
         self.assertLessEqual(len(statements), self.WARM_STATEMENT_BUDGET)
         self.assertIn("hit", [getattr(r, "member_home_cache", None) for r in logs.records])
 
+    def test_a_hit_on_another_worker_minutes_later_shows_the_events_within_budget(self):
+        # Intake 3d5da444: in production a warm home ran 8 statements, because
+        # the upcoming-events strip lived per process for 30 s and was re-read
+        # (events, hosts, sponsors, counts) by whichever worker took the request.
+        from unittest.mock import patch
+
+        from events.identity import create_event_identity
+        from events.queries import _UPCOMING_RECORDS_CACHE
+        from test_support.event_pictures import TEST_EVENT_DESCRIPTION, TEST_EVENT_PICTURE
+
+        create_event_identity(
+            picture=TEST_EVENT_PICTURE,
+            description=TEST_EVENT_DESCRIPTION,
+            event_type="webinar",
+            speakers=[("synthetic-speaker", "Synthetic Speaker")],
+            title="Strip Webinar",
+            starts_at=timezone.now() + timedelta(days=2),
+            ends_at=None,
+            source_repository="DataTalksClub/test",
+            source_revision="a" * 40,
+            source_key="member-home-strip",
+            status="upcoming",
+        )
+        cold_body, _ = self._get()
+        self.assertIn("Strip Webinar", cold_body)
+        # Another worker, three minutes later: its process-local copies are gone.
+        _UPCOMING_RECORDS_CACHE.clear()
+        later = timezone.now() + timedelta(minutes=3)
+        import time
+
+        monotonic_later = time.monotonic() + 180
+        with (
+            patch("django.core.cache.backends.locmem.time.time", return_value=later.timestamp()),
+            patch("core.ttl_cache._wall_clock", return_value=later.timestamp()),
+            patch("core.ttl_cache._monotonic", return_value=monotonic_later),
+            patch("time.monotonic", return_value=monotonic_later),
+            self.assertLogs("courses.services.member_home_cache", "INFO") as logs,
+        ):
+            body, statements = self._get()
+        self.assertEqual(self._outcomes(logs), ["hit"])
+        self.assertIn("Strip Webinar", body)
+        self.assertFalse(
+            any('"cb_events_' in sql or "events_" in sql for sql in statements), statements
+        )
+        self.assertLessEqual(len(statements), self.ACCEPTANCE_STATEMENT_BUDGET, statements)
+
     def test_a_release_that_keeps_the_context_shape_keeps_the_entry(self):
         with override_settings(SOURCE_SHA="a" * 40):
             self._get()
@@ -676,7 +722,14 @@ class MemberHomeContextCacheTests(TestCase):
         # Intake 3d5da444: keyed on the whole page-cache generation, an article
         # sync, an event edit or a settings change dropped every member's home.
         self._get()
-        for label in ("content.synceddocument", "events.event", "core.operationalsetting"):
+        for label in (
+            "content.synceddocument",
+            "events.event",
+            "core.operationalsetting",
+            # 10 Dec 2026: a gallery enrichment import commits row by row.
+            "courses.projectrepoenrichment",
+            "courses.projectrepofacet",
+        ):
             with self.subTest(model=label):
                 self._commit_write(label)
                 with self.assertLogs("courses.services.member_home_cache", "INFO") as logs:

@@ -1408,12 +1408,19 @@ def course_family_page_context(family: Course, user, *, path: str = "") -> dict:
 
 
 def _family_public_entry(family: Course, today, page_path: str) -> dict:
-    """The shared-tier key parts and TTL of one family landing's public half."""
+    """The shared-tier key parts, TTL and families of one family landing's public half.
+
+    The half carries the project showcase (``_family_gallery_preview``), so it
+    keys on the opt-in project-gallery family too (intake 5dc7f3e2).
+    """
+
+    from core.page_cache import ALL_FAMILIES
 
     return {
         "parts": (family.pk, family.slug, page_path),
         "bucket": today.isoformat(),
         "ttl": _FAMILY_PUBLIC_TTL_SECONDS,
+        "families": ALL_FAMILIES,
     }
 
 

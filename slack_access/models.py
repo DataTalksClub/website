@@ -12,6 +12,14 @@ from django.utils import timezone
 DTC_INVITE_LIFETIME = timedelta(hours=24)
 
 
+class Suspension(models.TextChoices):
+    """Why a website suspension exists. Only ``join_flow`` can be appealed on the site."""
+
+    NONE = "", "Not suspended"
+    ABUSE = "abuse", "Moderation (abuse)"
+    JOIN_FLOW = "join_flow", "Joined before completing approval"
+
+
 class Membership(models.Model):
     public_id = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     user = models.OneToOneField(
@@ -25,6 +33,8 @@ class Membership(models.Model):
     sponsor = models.ForeignKey("self", null=True, blank=True, on_delete=models.PROTECT)
     present = models.BooleanField(default=True)
     banned_at = models.DateTimeField(null=True, blank=True)
+    #: Set together with ``banned_at``; blank on an older ban means moderation.
+    suspension = models.CharField(max_length=16, choices=Suspension.choices, blank=True)
     observed_at = models.DateTimeField(auto_now_add=True)
 
     def __str__(self):
@@ -61,6 +71,8 @@ class Application(models.Model):
     redirect_digest = models.CharField(max_length=64, blank=True)
     redirect_issued_at = models.DateTimeField(null=True, blank=True)
     redirect_consumed_at = models.DateTimeField(null=True, blank=True)
+    #: Why a ``banned`` application was revoked; blank on an older ban means moderation.
+    suspension = models.CharField(max_length=16, choices=Suspension.choices, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -343,6 +355,22 @@ class MemberJoinEvent(models.Model):
         BEFORE_CUTOVER = "before_cutover", "Joined before enforcement started"
         ENQUEUED = "enqueued", "Handed to enforcement"
 
+    class Suspension(models.TextChoices):
+        """Progress of one enforced join through Moderator and the appeal (W4b)."""
+
+        NONE = "", "None"
+        REQUESTED = "requested", "Moderator item recorded, awaiting Slack deactivation"
+        SUSPENDED = "suspended", "Slack deactivation confirmed, suspended"
+        REINSTATING = "reinstating", "Appeal approved, awaiting Slack reactivation"
+        REINSTATED = "reinstated", "Slack reactivation confirmed"
+
+    class Notice(models.TextChoices):
+        NONE = "", "Not sent"
+        SENT = "sent", "Suspension email sent"
+        NO_IDENTITY = "no_identity", "No DTC account matched: no email"
+        NO_ADDRESS = "no_verified_address", "No verified address: no email"
+        MODERATION_BAN = "moderation_ban", "Already under a moderation ban: no email"
+
     class Outcome(models.TextChoices):
         UNRECORDED = "", "Not recorded"
         LEGITIMATE = "confirmed_legitimate", "Confirmed legitimate"
@@ -383,6 +411,21 @@ class MemberJoinEvent(models.Model):
         on_delete=models.SET_NULL,
         related_name="+",
     )
+    # --- Enforcement (W4b): the Moderator item and the confirmed Slack result. ---
+    #: ``join-<sha256>``: the one Moderator item for this (workspace, member).
+    moderator_id = models.CharField(max_length=80, blank=True)
+    moderator_recorded_at = models.DateTimeField(null=True, blank=True)
+    #: A fixed code when Moderator refused or was unreachable; never provider text.
+    moderator_error = models.CharField(max_length=32, blank=True)
+    suspension = models.CharField(max_length=16, choices=Suspension.choices, blank=True, default="")
+    #: Moderator's last confirmed Slack status (``deactivated`` or ``active``).
+    slack_status = models.CharField(max_length=16, blank=True)
+    slack_checked_at = models.DateTimeField(null=True, blank=True)
+    last_polled_at = models.DateTimeField(null=True, blank=True)
+    deactivation_confirmed_at = models.DateTimeField(null=True, blank=True)
+    reactivation_confirmed_at = models.DateTimeField(null=True, blank=True)
+    notice = models.CharField(max_length=24, choices=Notice.choices, blank=True, default="")
+    notice_recorded_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         constraints = [
@@ -398,3 +441,42 @@ class MemberJoinEvent(models.Model):
 
     def __str__(self):
         return f"slack-member-join:{self.pk}"
+
+
+class JoinFlowAppeal(models.Model):
+    """The appeal of one join-flow suspension (#670 W4b); abuse bans have none.
+
+    Opened when the Slack deactivation is confirmed for a join matched to a DTC
+    account. The evidence is the account's own Slack request (``application``):
+    a member vouch or reviewed LinkedIn ownership evidence, as for a new request.
+    Staff approve or decline. Approval asks Moderator to reactivate the same
+    Slack account; the outcome email follows the confirmed result.
+    """
+
+    class State(models.TextChoices):
+        OPEN = "open", "Open"
+        APPROVED = "approved", "Approved"
+        DECLINED = "declined", "Declined"
+
+    join = models.OneToOneField(MemberJoinEvent, on_delete=models.CASCADE, related_name="appeal")
+    application = models.ForeignKey(
+        Application, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    state = models.CharField(max_length=16, choices=State.choices, default=State.OPEN)
+    route = models.CharField(
+        max_length=16, blank=True, choices=[("vouch", "Member vouch"), ("linkedin", "LinkedIn")]
+    )
+    decided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+    decided_at = models.DateTimeField(null=True, blank=True)
+    reinstatement_requested_at = models.DateTimeField(null=True, blank=True)
+    outcome_notified_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"slack-join-appeal:{self.pk}"

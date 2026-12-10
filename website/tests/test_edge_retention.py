@@ -5,9 +5,11 @@ from unittest.mock import Mock
 from django.contrib.auth import get_user_model
 from django.http import HttpResponse
 from django.test import Client, RequestFactory, TestCase, override_settings
+from django.urls import resolve
 
 from core.cache_policy import ROUTE_CACHE_CLASSES, SHAREABLE_CACHE_CLASSES
 from core.page_cache import QUIET_RESPONSE_ATTR
+from deploy.edge_refresh import HTML_DOCUMENT_PATHS
 from website import cutover
 
 DAY = 86400
@@ -83,6 +85,36 @@ class EdgeRetentionTests(TestCase):
                 self.assertIn(f"stale-while-revalidate={swr}", directives)
                 self.assertIn("stale-if-error=86400", directives)
                 self.assertLessEqual(s_maxage + swr, DAY)
+
+    def test_every_day_retained_family_is_under_a_targeted_purge_path(self):
+        # A page kept at the edge for a day must still show a change after its
+        # targeted purge: every family that gets the day window resolves to a
+        # quiet view and sits under one of edge_refresh's HTML_DOCUMENT_PATHS.
+        def purged(path):
+            return any(
+                path.startswith(entry[:-1]) if entry.endswith("*") else path == entry
+                for entry in HTML_DOCUMENT_PATHS
+            )
+
+        for path in (
+            "/blog/some-article.html",
+            "/books/some-book.html",
+            "/podcast/s01/e01-some-episode",
+            "/academy/some-page/",
+            "/wiki/some-topic",
+            "/docs/some-page/",
+            "/people/some-person.html",
+            "/events/past",
+            "/events/1/past-talk",
+            "/books",
+            "/courses",
+            "/courses/some-course",
+        ):
+            with self.subTest(path=path):
+                self.assertTrue(purged(path), f"{path} has no targeted purge path")
+        for path in ("/people/some-person.html", "/books", "/courses"):
+            with self.subTest(view_of=path):
+                self.assertIn(resolve(path)._func_path, cutover._QUIET_EDGE_VIEWS)
 
     def test_a_response_marked_quiet_gets_the_day_window(self):
         response = HttpResponse("")

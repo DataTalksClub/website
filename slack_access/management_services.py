@@ -242,7 +242,7 @@ def review_linkedin_evidence(payload, *, context: ServiceContext):
             raise SlackManagementError(404, "not_found", "The application was not found.")
         current = LinkedInEvidence.objects.filter(application=application).first()
         if (
-            application.state != Application.State.PENDING
+            (application.state != Application.State.PENDING and not services.appealing(application))
             or current is None
             or current.status != LinkedInEvidence.Status.SUBMITTED
         ):

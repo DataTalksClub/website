@@ -15,13 +15,16 @@ from __future__ import annotations
 from typing import Any
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
+from core.page_cache import coalesced_invalidations
 from courses.models import ProjectRepoEnrichment, ProjectRepoFacet, ProjectSubmission
 from courses.services import project_facets as vocab
 from courses.services.project_enrichment_admin import (
     ProjectEnrichmentAdminError,
     _target,
+    note_bulk_writes,
     repo_slug,
 )
 
@@ -211,8 +214,15 @@ def import_project_facets(payload: dict[str, Any], *, context: Any = None) -> di
     """Validate and apply up to 100 records; each valid one replaces its repo's set.
 
     Rejected records are listed with every problem and change nothing; the
-    others apply, each in its own transaction (a replay reports
+    others apply together in one transaction (a replay reports
     ``unchanged``).  ``dry_run`` validates and reports without writing.
+
+    The statements do not grow with the items (intake 5dc7f3e2): one read of
+    the enrichment rows with their stored facets, one of the repositories'
+    course families, then one delete, one insert and one update for every
+    changed repository together.  Bulk writes send no model signal, so the
+    page cache and the shared TTL caches are told once per model, inside one
+    ``coalesced_invalidations`` block: one project-gallery bump per call.
     """
 
     del context
@@ -228,27 +238,191 @@ def import_project_facets(payload: dict[str, Any], *, context: Any = None) -> di
         raise ProjectEnrichmentAdminError(
             400, "too_many_items", f"Send at most {IMPORT_MAX_ITEMS} items per request."
         )
-    seen: set[str] = set()
-    results: list[dict[str, Any]] = []
-    for index, item in enumerate(items, start=1):
-        identity = repo_slug(str(item.get("repo") or "")) if isinstance(item, dict) else None
-        result: dict[str, Any]
-        if identity is not None and identity[1] in seen:
-            result = {
-                "repo": identity[0],
-                "result": "rejected",
-                "problems": ["duplicate_repo"],
-                "warnings": [],
-            }
-        else:
-            result = _one(item, apply=not dry_run)
-            if identity is not None:
-                seen.add(identity[1])
-        results.append({"line": index, **result})
+    with coalesced_invalidations():
+        results = _import_items(items, apply=not dry_run)
     counts = {"created": 0, "updated": 0, "unchanged": 0, "rejected": 0}
     for result in results:
         counts[result["result"]] += 1
     return {"dry_run": dry_run, "total": len(items), **counts, "results": results}
+
+
+def _bulk_repo_scopes(repo_keys: set[str]) -> dict[str, set[str]]:
+    """``repo_scopes`` for many repositories in one read."""
+
+    owners = sorted({key.split("/", 1)[0] for key in repo_keys})
+    scopes: dict[str, set[str]] = {key: set() for key in repo_keys}
+    if not owners:
+        return scopes
+    match = Q()
+    for owner in owners:
+        match |= Q(github_link__icontains=f"github.com/{owner}/")
+    links = ProjectSubmission.objects.filter(match).values_list(
+        "github_link", "project__course__course__slug"
+    )
+    for link, family in links:
+        identity = repo_slug(link)
+        if identity is None or identity[1] not in scopes:
+            continue
+        scope = vocab.scope_for_family(family or "")
+        if scope:
+            scopes[identity[1]].add(scope)
+    return scopes
+
+
+#: The enrichment columns the facet import compares and writes.
+_ROW_FIELDS = ("id", "repo", "repo_lower", "facets_version", "facets_evidence_checked")
+_FACET_FIELDS = ("key", "value", "confidence", "evidence")
+
+
+def _rows_with_facets(
+    keys: set[str],
+) -> tuple[dict[str, ProjectRepoEnrichment], dict[int, list[tuple[str, str, str, str]]]]:
+    """The enrichment rows named by ``keys`` and their stored facets, in one read.
+
+    One LEFT JOIN row per facet (or one per row without facets).  The rows
+    come back as partial instances: the import updates only the facet
+    columns (``bulk_update``).
+    """
+
+    rows: dict[str, ProjectRepoEnrichment] = {}
+    facets: dict[int, list[tuple[str, str, str, str]]] = {}
+    if not keys:
+        return rows, facets
+    joined = ProjectRepoEnrichment.objects.filter(repo_lower__in=keys).values_list(
+        *_ROW_FIELDS,
+        "facets_brief_sha256",
+        *(f"facet_rows__{field}" for field in _FACET_FIELDS),
+    )
+    for pk, repo, repo_lower, version, checked, brief, *fact in joined:
+        if repo_lower not in rows:
+            rows[repo_lower] = ProjectRepoEnrichment(
+                pk=pk,
+                repo=repo,
+                repo_lower=repo_lower,
+                facets_version=version,
+                facets_evidence_checked=checked,
+                facets_brief_sha256=brief,
+            )
+            facets[pk] = []
+        if fact[0] is not None:
+            facets[pk].append((fact[0], fact[1], fact[2], fact[3]))
+    return rows, facets
+
+
+def _rejected(repo: str, problems: list[str]) -> dict[str, Any]:
+    return {"repo": repo, "result": "rejected", "problems": problems, "warnings": []}
+
+
+def _import_items(items: list[Any], *, apply: bool) -> list[dict[str, Any]]:
+    """The per-line results of an import; writes every changed set together when ``apply``."""
+
+    identities = [
+        repo_slug(str(item.get("repo") or "")) if isinstance(item, dict) else None for item in items
+    ]
+    keys = {identity[1] for identity in identities if identity is not None}
+    rows, current = _rows_with_facets(keys)
+    scopes = _bulk_repo_scopes(set(rows))
+    results: list[dict[str, Any]] = []
+    accepted: list[tuple[int, ProjectRepoEnrichment, vocab.ValidatedRecord]] = []
+    seen: set[str] = set()
+    for index, (item, identity) in enumerate(zip(items, identities, strict=True), start=1):
+        repo = str(item.get("repo") or "") if isinstance(item, dict) else ""
+        if identity is not None and identity[1] in seen:
+            results.append({"line": index, **_rejected(identity[0], ["duplicate_repo"])})
+            continue
+        if identity is not None:
+            seen.add(identity[1])
+        if not isinstance(item, dict):
+            results.append({"line": index, **_rejected(repo, ["record_not_object"])})
+            continue
+        if identity is None:
+            results.append({"line": index, **_rejected(repo, ["repo_missing"])})
+            continue
+        row = rows.get(identity[1])
+        if row is None:
+            results.append({"line": index, **_rejected(repo, ["no_enrichment_row"])})
+            continue
+        known = scopes.get(identity[1], set())
+        course = str(item.get("course") or "")
+        course_scope = course if course in known or not known else sorted(known)[0]
+        try:
+            validated = vocab.validate_record(item, course_scope=course_scope)
+        except vocab.FacetRecordError as error:
+            results.append({"line": index, **_rejected(repo, error.problems)})
+            continue
+        results.append(
+            {
+                "line": index,
+                "repo": row.repo,
+                "result": "",
+                "facts": len(validated.facts),
+                "problems": [],
+                "warnings": validated.warnings,
+            }
+        )
+        accepted.append((len(results) - 1, row, validated))
+    if not accepted:
+        return results
+    changed: list[tuple[ProjectRepoEnrichment, vocab.ValidatedRecord, list[tuple]]] = []
+    for position, row, validated in accepted:
+        wanted = sorted(fact.as_tuple() for fact in validated.facts)
+        stored = sorted(current[row.pk])
+        if (
+            stored == wanted
+            and row.facets_version == vocab.SCHEMA
+            and row.facets_evidence_checked == validated.evidence_checked
+            and row.facets_brief_sha256 == validated.brief_sha256
+        ):
+            results[position]["result"] = "unchanged"
+            continue
+        results[position]["result"] = "updated" if row.facets_version or stored else "created"
+        changed.append((row, validated, wanted))
+    if apply and changed:
+        _write_facet_sets(changed)
+    return results
+
+
+def _write_facet_sets(
+    changed: list[tuple[ProjectRepoEnrichment, vocab.ValidatedRecord, list[tuple]]],
+) -> None:
+    """Replace the facet sets of ``changed`` rows: one delete, one insert, one update."""
+
+    now = timezone.now()
+    with transaction.atomic():
+        # A raw delete: facets have no dependants, and the collector's
+        # per-row SELECT and signals are what the bulk path avoids.
+        stale = ProjectRepoFacet.objects.filter(enrichment_id__in=[row.pk for row, _, _ in changed])
+        stale._raw_delete(stale.db)
+        ProjectRepoFacet.objects.bulk_create(
+            [
+                ProjectRepoFacet(
+                    enrichment_id=row.pk,
+                    key=key,
+                    value=value,
+                    confidence=confidence,
+                    evidence=evidence,
+                )
+                for row, _, wanted in changed
+                for key, value, confidence, evidence in wanted
+            ]
+        )
+        for row, validated, _ in changed:
+            row.facets_version = vocab.SCHEMA
+            row.facets_extracted_at = now
+            row.facets_evidence_checked = validated.evidence_checked
+            row.facets_brief_sha256 = validated.brief_sha256
+            row.updated_at = now
+        ProjectRepoEnrichment.objects.bulk_update(
+            [row for row, _, _ in changed],
+            [
+                "facets_version",
+                "facets_extracted_at",
+                "facets_evidence_checked",
+                "facets_brief_sha256",
+                "updated_at",
+            ],
+        )
+        note_bulk_writes(ProjectRepoFacet, ProjectRepoEnrichment)
 
 
 QUEUE_MAX_LIMIT = 5000

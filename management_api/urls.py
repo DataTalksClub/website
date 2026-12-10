@@ -446,6 +446,12 @@ urlpatterns = [
         slack_join_api.member_join_outcome,
         name="admin-slack-member-join-outcome",
     ),
+    path("slack/appeals", slack_join_api.appeal_list, name="admin-slack-appeals"),
+    path(
+        "slack/appeals/<int:appeal_id>/decision",
+        slack_join_api.appeal_decide,
+        name="admin-slack-appeal-decide",
+    ),
     path("slack/destination", slack_destination, name="admin-slack-destination"),
     path("events", events_collection, name="admin-event-list"),
     path("event-series", event_series_collection, name="admin-event-series-list"),
