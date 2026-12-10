@@ -2,7 +2,7 @@
 {% load steps %}
 {% comment %}
   The Slack landing page.  One goal -- join the Slack -- and one action, drawn
-  identically at the hero, after "Who's there" and in the closing panel
+  identically at the hero, after "How to join" and in the closing panel
   (_docs/design/landing-pages.md, _docs/design/page-goals.md).
 
   Every word is the synced ``slack_page`` row (DataTalksClub/content
@@ -54,7 +54,8 @@
   }
   .slack-benefit { gap: var(--space-3); }
   .slack-benefit h3 { font-size: 1.1rem; }
-  .slack-benefit p { color: var(--body-text); font-size: 0.95rem; margin: 0; }
+  .slack-benefit p,
+  .slack-start p { color: var(--body-text); font-size: 0.95rem; margin: 0; }
   .channel-list {
     align-items: flex-start;
     display: flex;
@@ -71,14 +72,48 @@
     padding: 0;
   }
   .slack-start {
-    color: var(--body-text);
+    align-items: center;
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: var(--space-2) var(--space-5);
+    justify-content: space-between;
+    margin-top: var(--space-grid);
+  }
+  .slack-rules-links {
+    align-items: center;
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2) var(--space-5);
     margin-top: var(--space-5);
   }
-  .slack-start .band-link { margin-left: var(--space-2); }
   /* The approval cards are link targets (#member-vouch,
      #linkedin-verification): land with breathing room above. */
   .slack-routes > [id] { scroll-margin-top: var(--space-6); }
-  .slack-routes strong { overflow-wrap: anywhere; }
+  .slack-route-art {
+    align-items: center;
+    background: var(--lavender);
+    border: var(--border-soft);
+    border-radius: var(--radius-media);
+    display: flex;
+    height: 5.5rem;
+    justify-content: center;
+    padding: var(--space-3);
+  }
+  .slack-route-art-mint { background: var(--mint); }
+  .slack-route-art svg {
+    display: block;
+    height: 100%;
+    max-width: 100%;
+    width: auto;
+  }
+  .slack-route-link {
+    align-items: center;
+    align-self: flex-start;
+    display: inline-flex;
+    margin-top: auto;
+    min-height: 2.75rem;
+  }
 
   /* --- who's there: full-bleed cream between two lavender chapters, its
          contents capped at the shell, as /courses seats its steps band. */
@@ -94,19 +129,27 @@
     max-width: calc(var(--content-width) - 2 * var(--shell-gutter));
   }
   .slack-who + .slack-chapter { border-top: 0; margin-top: 0; padding-top: 0; }
-  .slack-who-actions {
+  .slack-who-actions,
+  .slack-steps-actions {
     align-items: center;
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-3) var(--space-5);
     margin-top: var(--space-head);
   }
+  .slack-invite-help {
+    color: var(--body-text);
+    margin: 0;
+  }
   .slack-who-actions .band-link,
-  .slack-start .band-link {
+  .slack-start .band-link,
+  .slack-steps-actions .band-link,
+  .slack-rules-links .band-link {
     align-items: center;
     display: inline-flex;
     min-height: 2.75rem;
   }
+  .slack-invite-help .band-link { margin-left: var(--space-2); }
 
   /* --- closing: the course landing's mint panel with the same action. */
   .slack-close-panel {
@@ -119,6 +162,12 @@
   .slack-join-copy p { color: var(--body-text); margin-top: var(--space-2); }
   .slack-close-panel .cta,
   .slack-join-body .cta { justify-self: start; }
+  .slack-close-actions {
+    align-items: center;
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-3) var(--space-4);
+  }
 
   /* --- join: the private join state's one panel (intake 2955fb98). */
   .slack-join { scroll-margin-top: var(--space-6); }
@@ -145,11 +194,11 @@
   /* --- narrow: reshape, not reflow */
   @media (max-width: 47.99rem) {
     .slack-hero-art { display: none; }
-    .slack-start .band-link { margin-left: 0; }
+    .slack-invite-help .band-link { margin-left: 0; }
   }
   @media (max-width: 35.99rem) {
     .slack-hero-actions .cta,
-    .slack-who-actions .cta,
+    .slack-steps-actions .cta,
     .slack-close-panel .cta,
     .slack-join-body .cta { justify-content: center; width: 100%; }
   }
@@ -206,10 +255,10 @@
         </li>
       {% endfor %}
     </ul>
-    <p class="slack-start">
-      {{ slack.start_here }}
+    <div class="card slack-start">
+      <p>{{ slack.start_here }}</p>
       <a class="band-link slack-guide-link" href="{% url 'docs-page' 'general/slack/' %}">Read the Slack guide: every channel and how to get help →</a>
-    </p>
+    </div>
   </section>
 
   {% if tour_content.stats %}
@@ -222,7 +271,6 @@
       </div>
       {% include "core/_community_stats.html" with tour_content=tour_content tiles_variant="stat-tiles-row" only %}
       <div class="slack-who-actions">
-        {% include "slack_access/_join_cta.html" %}
         <a class="band-link" href="{% url 'public-article' slug='datatalks-club-community-demographics' %}">read the full survey →</a>
       </div>
     </section>
@@ -231,7 +279,7 @@
   <section class="slack-chapter page-chapter" aria-labelledby="slack-steps-heading">
     <div class="band-head">
       <div>
-        <h2 id="slack-steps-heading">How joining works</h2>
+        <h2 id="slack-steps-heading">How to join</h2>
       </div>
     </div>
     {% steps %}
@@ -246,10 +294,13 @@
       what to do with an invitation that expired or does not work -- is this
       line under the step it belongs to; the rest is in the Slack guide.
     {% endcomment %}
-    <p class="slack-start slack-invite-help">
-      If your invitation has expired or doesn't work,
-      <a class="band-link" href="{% url 'slack-access:application' %}">check the options on your request page →</a>
-    </p>
+    <div class="slack-steps-actions">
+      {% include "slack_access/_join_cta.html" %}
+      <p class="slack-invite-help">
+        Invite expired?
+        <a class="band-link" href="{% url 'slack-access:application' %}">Check your request →</a>
+      </p>
+    </div>
   </section>
 
   {% comment %}
@@ -260,49 +311,92 @@
   <section class="slack-chapter page-chapter" aria-labelledby="slack-approval-heading">
     <div class="band-head">
       <div>
-        <h2 id="slack-approval-heading">Two ways to get approved</h2>
+        <h2 id="slack-approval-heading">Two ways to join</h2>
         <p>We have seen a high volume of spam and scam messages in DataTalks.Club Slack. The community now uses an endorsement process inspired by arXiv, plus an alternative for people who don't know a current member.</p>
       </div>
     </div>
     {% comment %}
       Each card carries a fixed fragment id (#member-vouch,
       #linkedin-verification) that emails and the request page link to, so
-      a reader lands on the route they were told to follow.  The links in the
-      cards are plain inline text: the page's one action stays "Join Slack".
+      a reader lands on the route they were told to follow.  Full step-by-step
+      instructions live in DataTalksClub/docs; the page's one action stays
+      the shared join CTA.
     {% endcomment %}
     <ol class="slack-benefits slack-routes">
       <li class="card slack-benefit" id="member-vouch">
+        <div class="slack-route-art" aria-hidden="true">
+          <svg viewBox="0 0 220 68" fill="none" xmlns="http://www.w3.org/2000/svg" focusable="false">
+            <rect x="8" y="10" width="64" height="48" rx="10" fill="var(--surface)" stroke="var(--ink)" stroke-width="1.75"/>
+            <circle cx="40" cy="28" r="8" fill="var(--indigo-soft)" stroke="var(--ink)" stroke-width="1.6"/>
+            <path d="M26 48c2.8-6 8-9 14-9s11.2 3 14 9" stroke="var(--ink)" stroke-width="1.6" stroke-linecap="round"/>
+            <path d="M80 34h56" stroke="var(--indigo)" stroke-width="2" stroke-linecap="round" stroke-dasharray="4 5"/>
+            <circle cx="110" cy="34" r="11" fill="var(--indigo)"/>
+            <path d="M105.5 34.2l3 3 6-6.2" stroke="var(--surface)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            <rect x="148" y="10" width="64" height="48" rx="10" fill="var(--surface)" stroke="var(--ink)" stroke-width="1.75"/>
+            <circle cx="180" cy="28" r="8" fill="var(--lavender-deep)" stroke="var(--ink)" stroke-width="1.6"/>
+            <path d="M166 48c2.8-6 8-9 14-9s11.2 3 14 9" stroke="var(--ink)" stroke-width="1.6" stroke-linecap="round"/>
+          </svg>
+        </div>
         <h3>A Slack member vouches for you</h3>
         <p>
-          Open your
+          Share your personal vouch link from your
           <a href="{% url 'slack-access:application' %}">Slack request</a>
-          and copy your personal vouch link. Send it to a Slack member or share it in a social post. Your application answers stay private.
+          with a current member or in a social post. Your application answers stay private, and once they vouch, we email you a 24-hour invite.
         </p>
-        <p>A member who hasn't met you can check your public profile before deciding. When an eligible member vouches for you, we email you a single-use invitation valid for 24 hours.</p>
-        <p>
-          If the invitation expires unused, open your Slack request and choose
-          <strong>Request manual addition</strong>.
-          If a vouched-for member is confirmed to be a spammer, both accounts can be suspended.
-        </p>
+        <a class="band-link slack-route-link" href="{% url 'docs-page' 'general/slack/vouching/' %}">How vouching works →</a>
       </li>
       <li class="card slack-benefit" id="linkedin-verification">
+        <div class="slack-route-art slack-route-art-mint" aria-hidden="true">
+          <svg viewBox="0 0 220 68" fill="none" xmlns="http://www.w3.org/2000/svg" focusable="false">
+            <rect x="34" y="8" width="152" height="52" rx="10" fill="var(--surface)" stroke="var(--ink)" stroke-width="1.75"/>
+            <circle cx="58" cy="26" r="8" fill="var(--indigo-soft)" stroke="var(--ink)" stroke-width="1.6"/>
+            <rect x="74" y="20" width="54" height="5" rx="2.5" fill="var(--ink)"/>
+            <rect x="74" y="29" width="38" height="4" rx="2" fill="var(--indigo-soft)"/>
+            <rect x="50" y="42" width="96" height="4" rx="2" fill="var(--lavender-deep)"/>
+            <rect x="50" y="49" width="66" height="4" rx="2" fill="var(--indigo)"/>
+            <path d="M162 15l10 3.8v7.4c0 6.2-4.2 11.4-10 13.3-5.8-1.9-10-7.1-10-13.3v-7.4L162 15z" fill="var(--indigo)"/>
+            <path d="M157.8 27l2.8 2.8 5.6-5.8" stroke="var(--surface)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </div>
         <h3>You prove you own a verified LinkedIn profile</h3>
         <p>
-          Post from a LinkedIn profile that shows the identity verification badge. Copy the post template from your
-          <a href="{% url 'slack-access:application' %}">Slack request</a>
-          and set the audience to
-          <strong>Anyone</strong>.
+          Publish a short public post from a LinkedIn profile with the identity verification badge, mentioning @DataTalksClub and your code. We review posts daily, and you can delete it once approved.
         </p>
-        <p>
-          Type
-          <strong>@DataTalksClub</strong>
-          and pick the official DataTalksClub company page from LinkedIn's suggestions. Keep the community link
-          <strong>https://datatalks.club/slack</strong>
-          and leave your exact verification code on the last line.
-        </p>
-        <p>Publish the post, then paste the URL of your actual post into your request. We review posts daily. You can delete yours after your request is approved.</p>
+        <a class="band-link slack-route-link" href="{% url 'docs-page' 'general/slack/linkedin-verification/' %}">How LinkedIn verification works →</a>
       </li>
     </ol>
+  </section>
+
+  <section class="slack-chapter page-chapter" aria-labelledby="slack-rules-heading">
+    <div class="band-head">
+      <div>
+        <h2 id="slack-rules-heading">Slack rules</h2>
+        <p>A few simple habits keep the workspace helpful and welcoming for everyone.</p>
+      </div>
+    </div>
+    <ul class="slack-benefits slack-rules">
+      <li class="card slack-benefit">
+        <h3>Be respectful and human</h3>
+        <p>We follow the Python Software Foundation Code of Conduct. No unsolicited cold DMs, spam, or AI bots posting on your behalf.</p>
+      </li>
+      <li class="card slack-benefit">
+        <h3>Ask in public channels</h3>
+        <p>Post your question once in the right channel so everyone benefits. Don't ask to ask, put code and errors in threads, and don't tag instructors.</p>
+      </li>
+      <li class="card slack-benefit">
+        <h3>Promote in the right place</h3>
+        <p>Share relevant projects, articles and events in <code class="mono-code">#shameless-promotion</code>, <code class="mono-code">#shameless-social</code> or <code class="mono-code">#events</code>, and post jobs in <code class="mono-code">#jobs</code>.</p>
+      </li>
+      <li class="card slack-benefit">
+        <h3>Protect the community</h3>
+        <p>Vouching is a trust signal: if a vouched-for member is confirmed to be a spammer, both accounts can be suspended.</p>
+      </li>
+    </ul>
+    <div class="slack-rules-links">
+      <a class="band-link" href="{% url 'docs-page' 'general/guidelines/' %}">Read the full community guidelines →</a>
+      <a class="band-link" href="{% url 'docs-page' 'general/guidelines/code-of-conduct/' %}">Code of conduct →</a>
+      <a class="band-link" href="{% url 'docs-page' 'general/guidelines/asking-for-help/' %}">Asking for help →</a>
+    </div>
   </section>
 
   <section class="slack-chapter page-chapter" aria-labelledby="slack-close-heading">

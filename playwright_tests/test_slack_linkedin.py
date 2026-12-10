@@ -74,13 +74,19 @@ def test_slack_page_explains_both_approval_routes(page, live_server, width):
     _ensure_slack_page()
     page.set_viewport_size({"width": width, "height": 900})
     _goto(page, live_server, live_server.url + "/slack")
-    section = page.get_by_role("region", name="Two ways to get approved")
+    section = page.get_by_role("region", name="Two ways to join")
     expect(section).to_contain_text("high volume of spam and scam messages")
     expect(section).to_contain_text("inspired by arXiv")
     expect(section.get_by_role("heading", name="A Slack member vouches for you")).to_be_visible()
     expect(
         section.get_by_role("heading", name="You prove you own a verified LinkedIn profile")
     ).to_be_visible()
+    expect(section.get_by_role("link", name="How vouching works →")).to_have_attribute(
+        "href", "/docs/general/slack/vouching/"
+    )
+    expect(section.get_by_role("link", name="How LinkedIn verification works →")).to_have_attribute(
+        "href", "/docs/general/slack/linkedin-verification/"
+    )
     # No new action: the section explains, the one Join Slack action stays.
     assert section.locator("a.cta").count() == 0
     assert "airtable" not in page.content().lower()
