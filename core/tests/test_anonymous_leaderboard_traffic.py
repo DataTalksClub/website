@@ -175,6 +175,15 @@ class AnonymousLeaderboardRateLimitTests(LeaderboardFixture):
         other: dict[str, Any] = {"HTTP_X_FORWARDED_FOR": "192.0.2.44, 198.51.100.20"}
         self.assertEqual(self.client.get(self.breakdown, **other).status_code, 200)
 
+    def test_a_refused_path_no_route_serves_is_labelled_limited_too(self) -> None:
+        """Intake 14588913: every 429 is logged ``pcache=limited``, routed or not."""
+        slashless = self.breakdown.rstrip("/")
+        for _ in range(5):
+            self.client.get(slashless, **VIEWER)
+        refused = self.client.get(slashless, **VIEWER)
+        self.assertEqual(refused.status_code, 429)
+        self.assertEqual(refused.wsgi_request.META.get(PAGE_CACHE_ENVIRON_KEY), "limited")
+
     def test_signed_in_learner_is_never_limited(self) -> None:
         self.client.force_login(self.learner)
         leaderboard = reverse(
