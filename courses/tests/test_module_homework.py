@@ -397,9 +397,7 @@ class FlagOffTests(EmbeddedHomeworkTestCase):
         Enrollment.objects.create(student=self.learner, course=self.cohort_2026)
         self.client.force_login(self.learner)
         response = self.client.get(self.homework_page())
-        self.assertRedirects(
-            response, self.cohort_homework_page(), fetch_redirect_response=False
-        )
+        self.assertRedirects(response, self.cohort_homework_page(), fetch_redirect_response=False)
         saved = self.client.post(
             self.save_url(self.key(self.free_form)),
             {"answer": "x", "revision": "0", "draft_token": ""},

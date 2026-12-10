@@ -1,7 +1,6 @@
 """The course rail's data for every page that draws ``courses/_shared_module_rail.html``."""
 
 from django import template
-
 from django.urls import reverse
 
 from courses.services.course_rail import course_rail

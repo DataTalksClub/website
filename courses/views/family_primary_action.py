@@ -35,7 +35,7 @@ from courses.course_state import (
     FamilyCourseState,
 )
 from courses.models.cohort import Cohort, DeliveryMode
-from courses.services.self_paced import INTENT_NOTIFY, INTENT_SELF_PACED
+from courses.services.self_paced import INTENT_SELF_PACED
 
 REGISTERED = "registered"
 APPLICATION = "application"
