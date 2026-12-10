@@ -173,7 +173,6 @@ class DtcClient:
         }
         return self._request("POST", path, content=gzip_body(json_body), headers=headers)
 
-
     def put(
         self,
         path: str,

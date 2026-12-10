@@ -548,8 +548,9 @@ def test_client_write_verbs_send_through_the_public_methods_and_gzip_helper_stay
     import gzip
 
     import httpx
-    from dtc_cli import client as client_module
     from dtc_cli.client import DtcClient
+
+    from dtc_cli import client as client_module
 
     seen: list[httpx.Request] = []
 
