@@ -2287,9 +2287,9 @@ anonymously. A CI-started sync uses the HEAD the workflow resolved with its own 
 downloads it from codeload (`content_sync.ci_trigger.PinnedCommitGitHubClient`), which is
 not charged against the REST API's anonymous quota of 60 requests an hour per IP, which every container on contabo-a shares;
 on 2026-12-09 from ~15:52 UTC the sign-in keep-warm (`HEAD https://api.github.com/` from every Gunicorn worker every 60-90 s, since fixed to the uncharged `/rate_limit`) exhausted that quota and failed every sync with `GitHub request
-failed with status 403`. A manual sync still resolves HEAD through the REST API until
-DataTalksClub/community-base#430 (off-REST anonymous reads; 403s that name rate limit vs
-credentials, quota and reset time) is released and pinned. A
+failed with status 403`. Manual syncs also resolve HEAD from the git ref advertisement and
+download from codeload (`DataTalksClub/community-base#430`, `v0.5.52`), and refusals name
+rate limit vs credentials, quota and reset time. A
 failed CI-started sync also logs `content_sync_failed source=… sync_log_id=… errors=…` and
 queues an ops-alert mail (`core.operator_alerts`, event `content_sync_failed`) to
 `OPS_ALERT_EMAIL`. A private source would need a GitHub App installation token (the
