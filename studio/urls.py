@@ -2,6 +2,7 @@ from django.urls import path
 
 from event_qna import studio_views as qna_views
 from partners import studio_views as partner_views
+from slack_access import join_studio_views as slack_join_views
 from slack_access import studio_views as slack_views
 from surveys import studio_views as survey_views
 
@@ -37,6 +38,13 @@ urlpatterns = [
         name="slack-member-status",
     ),
     path("slack/joins/", slack_views.report, name="slack-report"),
+    path("slack/joins/callback/", slack_join_views.report, name="slack-member-joins"),
+    path(
+        "slack/joins/callback/outcome/",
+        slack_join_views.outcome,
+        name="slack-member-join-outcome",
+    ),
+    path("slack/joins/callback/mode/", slack_join_views.mode, name="slack-member-join-mode"),
     path("slack/destination/", slack_views.destination, name="slack-destination"),
     path(
         "slack/destination/rotate/",

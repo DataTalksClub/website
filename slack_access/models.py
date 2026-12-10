@@ -314,3 +314,87 @@ class InvitationEdge(models.Model):
 
     def __str__(self):
         return f"slack-invitation-edge:{self.pk}"
+
+
+class MemberJoinEvent(models.Model):
+    """One Slack ``team_join`` reported by the authenticated Dapier callback (#670).
+
+    Idempotent twice over: one row per Slack ``event_id`` and one per
+    (workspace, member). A redelivered or delayed event for the same member
+    returns this row and never repeats an action. The reported email is used
+    only transiently for matching; the row keeps the matched account id or the
+    ambiguity flag, never the address.
+    """
+
+    class Classification(models.TextChoices):
+        BASELINE = "baseline", "Baseline member"
+        WEBSITE_APPROVED = "website_approved", "Website approved"
+        REVIEW = "review", "Needs review"
+        OUTSIDE_FLOW = "outside_flow", "Outside the approval flow"
+
+    class IntendedAction(models.TextChoices):
+        NONE = "none", "No action"
+        REVIEW = "review", "Review"
+        MODERATOR_BAN = "moderator_ban", "Moderator ban queue"
+
+    class Enforcement(models.TextChoices):
+        OBSERVED = "observed", "Observation only"
+        NOT_APPLICABLE = "not_applicable", "No enforcement needed"
+        BEFORE_CUTOVER = "before_cutover", "Joined before enforcement started"
+        ENQUEUED = "enqueued", "Handed to enforcement"
+
+    class Outcome(models.TextChoices):
+        UNRECORDED = "", "Not recorded"
+        LEGITIMATE = "confirmed_legitimate", "Confirmed legitimate"
+        BYPASS = "confirmed_bypass", "Confirmed bypass"
+        UNKNOWN = "unknown", "Unknown"
+
+    event_id = models.CharField(max_length=128, unique=True)
+    workspace_id = models.CharField(max_length=32)
+    slack_user_id = models.CharField(max_length=32)
+    event_time = models.DateTimeField()
+    received_at = models.DateTimeField(auto_now_add=True)
+    classification = models.CharField(max_length=24, choices=Classification.choices)
+    reason = models.CharField(max_length=32)
+    intended_action = models.CharField(max_length=16, choices=IntendedAction.choices)
+    mode = models.CharField(max_length=8, choices=[("observe", "Observe"), ("enforce", "Enforce")])
+    enforcement = models.CharField(max_length=16, choices=Enforcement.choices)
+    enforcement_requested_at = models.DateTimeField(null=True, blank=True)
+    email_present = models.BooleanField(default=False)
+    identity_ambiguous = models.BooleanField(default=False)
+    matched_user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+    application = models.ForeignKey(
+        Application, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    redeliveries = models.PositiveIntegerField(default=0)
+    last_redelivered_at = models.DateTimeField(null=True, blank=True)
+    outcome = models.CharField(max_length=24, choices=Outcome.choices, blank=True, default="")
+    outcome_recorded_at = models.DateTimeField(null=True, blank=True)
+    outcome_recorded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["workspace_id", "slack_user_id"], name="slack_member_join_identity"
+            )
+        ]
+        indexes = [models.Index(fields=["classification"], name="slack_member_join_class")]
+        permissions = [
+            ("ingest_member_joins", "Report Slack member joins through the join callback"),
+            ("manage_join_enforcement", "Switch Slack join checks between observe and enforce"),
+        ]
+
+    def __str__(self):
+        return f"slack-member-join:{self.pk}"

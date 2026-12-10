@@ -1,5 +1,7 @@
 """Allowlisted OpenAPI schemas; never describe or serialize provider secrets."""
 
+from .join_schemas import member_join_parameters, member_join_schemas
+
 
 def _object(properties, required=None):
     return {
@@ -210,10 +212,12 @@ def slack_schemas():
                 ),
             }
         ),
+        **member_join_schemas(),
     }
 
 
 def slack_parameters(key, parameters):
+    parameters = member_join_parameters(key, parameters)
     if key.startswith("slack."):
         parameters = [
             {**parameter, "schema": {"type": "string", "minLength": 1, "maxLength": 128}}

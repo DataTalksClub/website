@@ -24,6 +24,7 @@ from courses.views import registration as registration_views
 from courses.views.module_homework import save_embedded_answer
 from courses.views.shared_course_assets import shared_course_asset
 from onboarding import views as onboarding_views
+from slack_access import join_views as slack_join_views
 from studio_courses import urls as studio_course_urls
 
 #: The media kit is published from its own repository, DataTalksClub/mediakit,
@@ -352,6 +353,8 @@ urlpatterns = [
         save_embedded_answer,
         name="embedded_homework_answer",
     ),
+    # Dapier Slack member-joined callback (#670); bearer service credential only.
+    path("api/slack/member-joined", slack_join_views.member_joined, name="slack-member-joined"),
     path("api/", include("api.urls")),
     path(
         "cadmin",

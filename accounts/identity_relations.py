@@ -26,6 +26,8 @@ _MANDATORY_RELATIONS = (
     AccountRelationSpec("slack_access.Decision", "actor", "provenance_alias"),
     AccountRelationSpec("slack_access.InviteDestination", "rotated_by", "provenance_alias"),
     AccountRelationSpec("slack_access.LinkedInEvidence", "reviewed_by", "provenance_alias"),
+    AccountRelationSpec("slack_access.MemberJoinEvent", "matched_user", "reparent"),
+    AccountRelationSpec("slack_access.MemberJoinEvent", "outcome_recorded_by", "provenance_alias"),
     AccountRelationSpec(
         "accounts.User_groups",
         "user",

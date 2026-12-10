@@ -372,8 +372,12 @@ def lock_actor_authority(
 
 
 COMPATIBILITY_COURSE_OPERATIONS_SCOPE = "compatibility.course_operations"
+#: Scopes for bearer endpoints outside the capability registry. The Dapier Slack
+#: join callback (``slack_access.join_views``) is one: a service credential only.
+SLACK_MEMBER_JOINS_INGEST_SCOPE = "slack.member_joins.ingest"
 COMPATIBILITY_SCOPE_PERMISSIONS: dict[str, str] = {
     COMPATIBILITY_COURSE_OPERATIONS_SCOPE: STUDIO_ACCESS,
+    SLACK_MEMBER_JOINS_INGEST_SCOPE: "slack_access.ingest_member_joins",
 }
 
 
@@ -394,6 +398,8 @@ def principal_can_hold_scope(principal: APIPrincipal, scope: str) -> bool:
         return False
     if principal.kind == APIPrincipal.Kind.SERVICE:
         return principal_has_permission(principal, compatibility_permission)
+    if scope == SLACK_MEMBER_JOINS_INGEST_SCOPE:
+        return False
     return (
         principal.user is not None
         and can_access_course_studio(principal.user)

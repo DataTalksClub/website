@@ -74,6 +74,7 @@ class DevelopmentOwnerBootstrapTests(TestCase):
                 ("slack_access", "review_applications"),
                 ("slack_access", "ban_members"),
                 ("slack_access", "manage_invite_destination"),
+                ("slack_access", "manage_join_enforcement"),
                 ("event_qna", "view_event_qna"),
                 ("event_qna", "manage_event_qna"),
                 ("core", "read_operational_settings"),

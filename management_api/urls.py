@@ -2,6 +2,7 @@ from django.urls import path
 from django.views.decorators.csrf import csrf_exempt
 
 from slack_access import admin_api as slack_api
+from slack_access import join_admin_api as slack_join_api
 
 from . import (
     catalog_views,
@@ -416,6 +417,17 @@ urlpatterns = [
         name="admin-slack-member-status",
     ),
     path("slack/joins", slack_api.join_report, name="admin-slack-joins"),
+    path("slack/member-joins", slack_join_api.member_join_report, name="admin-slack-member-joins"),
+    path(
+        "slack/member-joins/mode",
+        slack_join_api.member_join_mode,
+        name="admin-slack-member-join-mode",
+    ),
+    path(
+        "slack/member-joins/<int:join_id>/outcome",
+        slack_join_api.member_join_outcome,
+        name="admin-slack-member-join-outcome",
+    ),
     path("slack/destination", slack_destination, name="admin-slack-destination"),
     path("events", events_collection, name="admin-event-list"),
     path("event-series", event_series_collection, name="admin-event-series-list"),
