@@ -4,7 +4,7 @@ from courses.tests.course_list_base import CourseListViewTestBase
 
 
 class CourseListProjectsSectionTest(CourseListViewTestBase):
-    """The promoted "Learn by building" section (issue: real section,
+    """The promoted "Learner projects" section (issue: real section,
 
     one position higher, illustration-left/text-right), replacing the old
     bare `courses-projects-link` closing paragraph.
@@ -15,7 +15,7 @@ class CourseListProjectsSectionTest(CourseListViewTestBase):
         content = response.content.decode()
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Learn by building")
+        self.assertContains(response, "Learner projects")
         self.assertContains(response, "project")
         self.assertContains(response, "Browse every learner project, from every course")
         all_projects_url = reverse("all_projects")
@@ -23,14 +23,14 @@ class CourseListProjectsSectionTest(CourseListViewTestBase):
 
     def test_projects_section_sits_between_steps_and_faq(self):
         # Moved up one position: it used to close the page after the FAQ; it
-        # now sits right after "How our zoomcamp works" and right before
+        # now sits right after "Steps in a zoomcamp" and right before
         # "Frequent questions".
         response = self.course_list_response()
         content = response.content.decode()
 
         # Anchor on the section headings' ids, not their copy: the shared
         # stylesheet names the catalogue card's other caller in a comment that
-        # quotes "Learn by building", so the plain heading text also matches a
+        # quotes "Learner projects", so the plain heading text also matches a
         # rule far earlier in the page than any of these three sections.
         steps_index = content.index('id="how-it-works-heading"')
         projects_index = content.index('id="courses-projects-heading"')

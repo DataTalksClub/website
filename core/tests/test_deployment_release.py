@@ -2757,7 +2757,7 @@ class RemoteSmokeSafetyTests(SimpleTestCase):
             Response(
                 200,
                 noindex,
-                b"Learn data skills. For free. Together."
+                b"Free data and AI courses"
                 + f"Version {VERSION_A}".encode()
                 + b'<link rel="canonical" href="https://datatalks.club/courses">'
                 + b'<link rel="stylesheet" href="/static/courses.fixture.css">',
@@ -2894,7 +2894,7 @@ class RemoteSmokeSafetyTests(SimpleTestCase):
             invalid_responses[4] = Response(
                 200,
                 noindex,
-                b"Learn data skills. For free. Together."
+                b"Free data and AI courses"
                 + f"Version {VERSION_A}".encode()
                 + rendered_canonical
                 + b'<link rel="stylesheet" href="/static/courses.fixture.css">',
@@ -3022,7 +3022,7 @@ class SmokeFailureTokenScreeningTests(SimpleTestCase):
             Response(
                 200,
                 noindex,
-                b"Learn data skills. For free. Together."
+                b"Free data and AI courses"
                 + f"Version {VERSION_A}".encode()
                 + b'<link rel="canonical" href="https://datatalks.club/courses">'
                 + b'<link rel="stylesheet" href="/static/courses.fixture.css">',

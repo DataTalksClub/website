@@ -477,7 +477,7 @@ class MainHomepageRoutingTests(TestCase):
                 if template.origin is not None
             },
         )
-        self.assertContains(response, "Learn data skills. For free. Together.")
+        self.assertContains(response, "Free data and AI courses")
         self.assertContains(response, "No active courses right now.")
         self.assertNotContains(response, "Data Engineering Zoomcamp 2026")
         self.assertRegex(
@@ -650,7 +650,7 @@ class MainHomepageRoutingTests(TestCase):
         response = self.client.get(reverse("course_list"))
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Learn data skills. For free. Together.")
+        self.assertContains(response, "Free data and AI courses")
         self.assertNotContains(response, "AI Dev Tools Zoomcamp")
 
     def test_database_backed_course_family_and_cohort_paths_remain_intact(self) -> None:

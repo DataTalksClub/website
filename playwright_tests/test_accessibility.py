@@ -175,7 +175,7 @@ def _public_rendered_states(
         PublicRenderedState("public.books-hub", "books", "Book of the Week"),
         PublicRenderedState("public.people-hub", "people", "All people"),
         PublicRenderedState("public.events-hub", "events", "Events"),
-        PublicRenderedState("public.courses-hub", "courses", "Learn data skills"),
+        PublicRenderedState("public.courses-hub", "courses", "Free data and AI courses"),
         PublicRenderedState("public.wiki-hub", "wiki", "Wiki"),
         PublicRenderedState("public.docs-hub", "docs", "Documentation"),
         PublicRenderedState("public.faq-hub", "faq", "Frequently Asked Questions"),

@@ -277,9 +277,7 @@ def test_database_course_catalog_renders_the_design_system_index(
 
     catalog = page.goto(f"{live_server.url}/courses", wait_until="networkidle")
     assert catalog is not None and catalog.status == 200
-    expect(
-        page.get_by_role("heading", name="Learn data skills. For free. Together.")
-    ).to_be_visible()
+    expect(page.get_by_role("heading", name="Free data and AI courses")).to_be_visible()
     expect(page.locator("main .courses-hero")).to_have_count(1)
     expect(page.locator("main #courses")).to_have_count(1)
     expect(page.locator("head style")).to_have_count(1)

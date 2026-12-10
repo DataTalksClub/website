@@ -284,7 +284,7 @@ def run_http_smoke(
     canonical = '<link rel="canonical" href="https://datatalks.club/">'
     if html.count(canonical) != 1 or html.count('rel="canonical"') != 1:
         raise ReleaseContractError("home page production canonical differs")
-    if "Learn data skills. For free. Together." in html:
+    if "Free data and AI courses" in html:
         raise ReleaseContractError("home page regressed to adopted course discovery")
     screened_home = screen_non_rendered_markup(html).lower()
     if any(token in screened_home for token in HOME_FAILURE_TOKENS):
@@ -310,7 +310,7 @@ def run_http_smoke(
     courses_html = courses.body.decode("utf-8")
     if f"Version {version}" not in _visible_text(courses_html):
         raise ReleaseContractError("course footer lacks the exact version")
-    if "Learn data skills. For free. Together." not in courses_html:
+    if "Free data and AI courses" not in courses_html:
         raise ReleaseContractError("course discovery lacks expected content")
     if HOME_IDENTITY_MARKER in courses_html:
         raise ReleaseContractError("course discovery regressed to the main-site home")
