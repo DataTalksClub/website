@@ -28,13 +28,14 @@
         {% breadcrumbs "Courses" course_list_url course_family.title course_family_url module.title module_url %}
         <div class="unit-hero-inner">
           <h1 id="homework-heading">{{ homework.title }}</h1>
-          <p class="mono-note">
-            {{ embedded_rows|length }} question{{ embedded_rows|length|pluralize }}
+          <p class="mono-note eh-meta">
+            <span>{{ embedded_rows|length }} question{{ embedded_rows|length|pluralize }}</span>
             {% if embedded_mode == "live" or embedded_mode == "blocked" or embedded_mode == "public" and homework.state == "OP" %}
-              · {{ embedded.cohort.identifier }} cohort · due {{ homework.due_date|date:"M j, Y" }}
+              <span>{{ embedded.cohort.identifier }} cohort</span>
+              <span>Due {{ homework.due_date|date:"M j, Y" }}</span>
             {% endif %}
             {% if homework_github_url %}
-              · <a class="band-link" href="{{ homework_github_url }}" target="_blank" rel="noopener noreferrer">View&nbsp;on&nbsp;GitHub</a>
+              <a class="band-link" href="{{ homework_github_url }}" target="_blank" rel="noopener noreferrer">View&nbsp;on&nbsp;GitHub</a>
             {% endif %}
           </p>
         </div>
@@ -43,7 +44,7 @@
 {% block page_content %}
       <section aria-label="Homework">
         <div class="module-layout shell-breakout">
-          <div class="module-main">
+          <div class="module-main eh-main">
             {% for message in messages %}
               {% include "core/_callout.html" with tone="info" role="status" message=message %}
             {% endfor %}

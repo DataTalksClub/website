@@ -172,7 +172,7 @@ BUNDLE_BUDGETS: dict[str, tuple[int, int]] = {
     # (2026-12-10: nothing below the site footer, ~+220 B minified).
     "design-system.css": (85_600, 16_180),
     # Module homework page and anchored lesson questions (embedded homework).
-    "embedded-homework.css": (1820, 590),
+    "embedded-homework.css": (1820, 640),
     # The downloads catalogue, resource and reply pages' rules, moved out of
     # their page <style> blocks (intake 223bd9d8).  bb7b8a1c's "Inside the PDF"
     # section (the three counts, the first two worksheet blocks as text and their
