@@ -24,6 +24,7 @@ imports nothing from Django so the master can load it before Django starts.
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import os
 from functools import lru_cache
@@ -51,17 +52,54 @@ STATIC_SOURCE_PREFIXES = (
 STATIC_SEGMENT = "static"
 TEMPLATE_SEGMENTS = frozenset({"templates", "templatetags"})
 IGNORED_PREFIXES = ("email_templates/", "playwright_tests/", "e2e/", "tests_ci/")
+#: Templates no cached public page renders or includes: private surfaces
+#: (studio, admin theme, surveys, Slack access, management API), the
+#: onboarding questionnaire, the signed-in account settings page and mail
+#: (intake 78b03d11).  ``core.tests.test_render_fingerprint`` fails if a
+#: public template includes or extends one of them.
 PRIVATE_TEMPLATE_PREFIXES = (
+    "course_platform_templates/accounts/",
     "onboarding/templates/",
     "slack_access/templates/",
     "studio_courses/templates/",
     "surveys/templates/",
+    "templates/community_base/mail/",
     "templates/email/",
     "templates/management_api/",
     "templates/studio/",
     "templates/unfold/",
 )
+#: The sign-in, sign-up, password and welcome pages are account-private; their
+#: ``_partials`` are drawn inside public pages' sign-in dialogs and the
+#: Resources downloads pages are public, so both stay inputs.
+ACCOUNT_TEMPLATE_PREFIX = "accounts/templates/"
+ACCOUNT_PUBLIC_PREFIXES = ("accounts/templates/account/downloads/",)
 SETTINGS_PREFIX = "website/settings/"
+#: Settings modules no production web process loads: tests, local and design
+#: review setups, and the worker (it renders no stored page).
+NON_PRODUCTION_SETTINGS = frozenset(
+    {
+        "website/settings/design_review.py",
+        "website/settings/development.py",
+        "website/settings/local.py",
+        "website/settings/local_review.py",
+        "website/settings/test.py",
+        "website/settings/test_postgres.py",
+        "website/settings/worker.py",
+    }
+)
+#: Only settings that shape rendered HTML or hashed asset names are hashed
+#: (the same tokens as ``deploy.edge_refresh._RENDERING_SETTING_TOKENS``):
+#: database, cache, auth and mail tuning re-keyed every page for nothing.
+RENDERING_SETTING_TOKENS = (
+    "STATIC",
+    "STORAGES",
+    "TEMPLATES",
+    "context_processors",
+    "INSTALLED_APPS",
+    "MIDDLEWARE",
+    "WHITENOISE",
+)
 _SKIPPED_DIRECTORIES = frozenset(
     {".git", ".venv", "node_modules", "staticfiles", "__pycache__", "media", ".local-media"}
 )
@@ -78,6 +116,50 @@ def _is_test_path(parts: tuple[str, ...]) -> bool:
     )
 
 
+def is_private_template(path: str) -> bool:
+    """Whether ``path`` is a template only private surfaces render."""
+
+    if path.startswith(PRIVATE_TEMPLATE_PREFIXES):
+        return True
+    return (
+        path.startswith(ACCOUNT_TEMPLATE_PREFIX)
+        and not path.startswith(ACCOUNT_PUBLIC_PREFIXES)
+        and not PurePosixPath(path).name.startswith("_")
+    )
+
+
+def is_settings_module(path: str) -> bool:
+    """A production settings module (hashed by its rendering statements only)."""
+
+    return (
+        path.startswith(SETTINGS_PREFIX)
+        and path.endswith(".py")
+        and path not in NON_PRODUCTION_SETTINGS
+        and path not in RENDER_FILES
+        and not _is_test_path(PurePosixPath(path).parts)
+    )
+
+
+def rendering_settings_source(text: str) -> bytes:
+    """The top-level statements of a settings module that name a rendering setting.
+
+    A statement counts whole (an ``if`` block that edits ``MIDDLEWARE``, a
+    ``TEMPLATES`` list with its context processors); everything else is left
+    out.  A module that does not parse counts whole.
+    """
+
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return text.encode("utf-8")
+    kept = []
+    for statement in tree.body:
+        segment = ast.get_source_segment(text, statement) or ""
+        if any(token in segment for token in RENDERING_SETTING_TOKENS):
+            kept.append(segment)
+    return "\n".join(kept).encode("utf-8")
+
+
 def is_static_source(path: str) -> bool:
     parts = PurePosixPath(path).parts
     return path.startswith(STATIC_SOURCE_PREFIXES) or STATIC_SEGMENT in parts[:-1]
@@ -86,18 +168,17 @@ def is_static_source(path: str) -> bool:
 def is_render_input(path: str) -> bool:
     """Whether a repository file can change anonymous HTML or hashed asset names.
 
-    Settings modules count whole: the edge refresh reads their diff for the
-    rendering settings, which a digest cannot do, and over-including only costs
-    one cold page cache.
+    Production settings modules are inputs, but only their rendering
+    statements are hashed (``rendering_settings_source``).
     """
 
-    if path.startswith(IGNORED_PREFIXES) or path.startswith(PRIVATE_TEMPLATE_PREFIXES):
+    if path.startswith(IGNORED_PREFIXES) or is_private_template(path):
         return False
     parts = PurePosixPath(path).parts
     if not parts or _is_test_path(parts):
         return False
-    if path.startswith(SETTINGS_PREFIX) and path.endswith(".py"):
-        return True
+    if path.startswith(SETTINGS_PREFIX) and path.endswith(".py") and path not in RENDER_FILES:
+        return is_settings_module(path)
     if path in RENDER_FILES or is_static_source(path):
         return True
     if TEMPLATE_SEGMENTS.intersection(parts[:-1]):
@@ -140,7 +221,11 @@ def compute(base_dir: Path = BASE_DIR) -> str:
             if manifest is not None and is_static_source(relative):
                 continue
             digest.update(relative.encode("utf-8") + b"\0")
-            digest.update(_file_digest(full))
+            if is_settings_module(relative):
+                source = rendering_settings_source(full.read_text(encoding="utf-8"))
+                digest.update(hashlib.sha256(source).digest())
+            else:
+                digest.update(_file_digest(full))
     if manifest is not None:
         digest.update(MANIFEST_NAME.encode("utf-8") + b"\0")
         digest.update(_file_digest(manifest))

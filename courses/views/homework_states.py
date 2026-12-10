@@ -48,6 +48,7 @@ def learner_homework_states(
     questions_by_homework=None,
     submissions=None,
     drafts=None,
+    answers_by_submission=None,
 ) -> dict:
     """``{homework.pk: LearnerHomeworkState}`` for one learner in one cohort.
 
@@ -70,10 +71,11 @@ def learner_homework_states(
             submissions.setdefault(row.homework_id, row)
     else:
         submissions = {pk: row for pk, row in submissions.items() if row is not None}
-    answers_by_submission = defaultdict(list)
-    if submissions:
-        for answer in Answer.objects.filter(submission__in=list(submissions.values())):
-            answers_by_submission[answer.submission_id].append(answer)
+    if answers_by_submission is None:
+        answers_by_submission = defaultdict(list)
+        if submissions:
+            for answer in Answer.objects.filter(submission__in=list(submissions.values())):
+                answers_by_submission[answer.submission_id].append(answer)
     if not enrollment_loaded:
         enrollment = Enrollment.objects.filter(student=user, course=course).first()
     disable_lip = learning_in_public_disabled(enrollment)
@@ -119,12 +121,14 @@ def learner_homework_state(
     submission_loaded: bool = False,
     draft=None,
     draft_loaded: bool = False,
+    answers=None,
 ):
     """One learner's state for one homework, or None for an anonymous reader.
 
     The homework page passes the questions, submission, enrollment and draft it
     has already read (each with its ``*_loaded`` flag where ``None`` is a real
-    answer), so the state costs no further query.
+    answer), so the state costs no further query.  ``answers`` are the loaded
+    submission's ``Answer`` rows, when the caller has read them.
     """
 
     target_course = course if course is not None else homework.course
@@ -138,5 +142,10 @@ def learner_homework_state(
         submissions={homework.pk: submission} if submission_loaded else None,
         drafts=(
             ({draft.assignment_key: draft} if draft is not None else {}) if draft_loaded else None
+        ),
+        answers_by_submission=(
+            {submission.pk: list(answers)}
+            if answers is not None and submission_loaded and submission is not None
+            else None
         ),
     ).get(homework.pk)

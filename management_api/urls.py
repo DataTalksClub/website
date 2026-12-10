@@ -12,6 +12,7 @@ from . import (
     instructor_views,
     launch_views,
     peer_review_views,
+    project_enrichment_views,
     project_repo_views,
     resource_views,
     self_paced_views,
@@ -145,6 +146,23 @@ course_instructors.management_capability_keys = (  # type: ignore[attr-defined]
 course_instructors.management_capability_views = {  # type: ignore[attr-defined]
     "GET": instructor_views.course_instructors_read,
     "PUT": instructor_views.course_instructors_set,
+}
+
+
+@csrf_exempt
+def project_facets_item(request, *args, **kwargs):
+    if request.method in {"GET", "HEAD"}:
+        return project_enrichment_views.project_facets(request, *args, **kwargs)
+    return project_enrichment_views.project_facets_set(request, *args, **kwargs)
+
+
+project_facets_item.management_capability_keys = (  # type: ignore[attr-defined]
+    "courses.project_facets.read",
+    "courses.project_facets.write",
+)
+project_facets_item.management_capability_views = {  # type: ignore[attr-defined]
+    "GET": project_enrichment_views.project_facets,
+    "PUT": project_enrichment_views.project_facets_set,
 }
 
 
@@ -563,6 +581,42 @@ urlpatterns = [
         "courses/<slug:slug>/sponsors/set",
         csrf_exempt(course_sponsor_views.course_sponsors_set),
         name="admin-course-sponsors-set",
+    ),
+    path(
+        "project-enrichment",
+        csrf_exempt(project_enrichment_views.project_enrichment),
+        name="admin-project-enrichment",
+    ),
+    path(
+        "project-enrichment/set",
+        csrf_exempt(project_enrichment_views.project_enrichment_set),
+        name="admin-project-enrichment-set",
+    ),
+    path(
+        "project-enrichment/import",
+        csrf_exempt(project_enrichment_views.project_enrichment_import),
+        name="admin-project-enrichment-import",
+    ),
+    path(
+        "project-enrichment/missing",
+        csrf_exempt(project_enrichment_views.project_enrichment_missing),
+        name="admin-project-enrichment-missing",
+    ),
+    path("project-enrichment/facets", project_facets_item, name="admin-project-facets"),
+    path(
+        "project-enrichment/facets/import",
+        csrf_exempt(project_enrichment_views.project_facets_import),
+        name="admin-project-facets-import",
+    ),
+    path(
+        "project-enrichment/facets/vocabulary",
+        csrf_exempt(project_enrichment_views.project_facets_vocabulary),
+        name="admin-project-facets-vocabulary",
+    ),
+    path(
+        "project-enrichment/facets/queue",
+        csrf_exempt(project_enrichment_views.project_facets_queue),
+        name="admin-project-facets-queue",
     ),
     path(
         "courses/<slug:slug>/certificate-template",

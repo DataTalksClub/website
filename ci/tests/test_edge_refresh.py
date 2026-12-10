@@ -21,6 +21,7 @@ import yaml
 from deploy import edge_refresh
 from deploy.edge_refresh import (
     HTML_DOCUMENT_PATHS,
+    HUB_PATHS,
     EdgeRefreshError,
     plan_content,
     plan_release,
@@ -94,7 +95,8 @@ def test_validate_refuses_whole_edge_hashed_and_malformed_paths(path: str) -> No
 def test_template_static_lock_settings_and_build_changes_refresh_html(changed: str) -> None:
     assert release_file_changes_html(changed)
     plan = plan_release(["courses/views/course.py", changed])
-    assert plan.paths == sorted(HTML_DOCUMENT_PATHS)
+    # Intake 78b03d11: exact hub pages only, never a family wildcard.
+    assert plan.paths == sorted(HUB_PATHS)
     assert plan.matched == [changed]
 
 
@@ -155,10 +157,40 @@ def test_settings_changes_count_only_when_they_shape_html_or_asset_names() -> No
     assert plan_release([path], {path: DATABASE_SETTINGS_DIFF}).paths == []
     assert plan_release([path], {path: NESTED_TEMPLATES_DIFF}).matched == [path]
     # No diff available: assume it matters.
-    assert plan_release([path], {path: None}).paths == sorted(HTML_DOCUMENT_PATHS)
-    assert plan_release([path]).paths == sorted(HTML_DOCUMENT_PATHS)
+    assert plan_release([path], {path: None}).paths == sorted(HUB_PATHS)
+    assert plan_release([path]).paths == sorted(HUB_PATHS)
     # Settings tests are never settings modules.
     assert plan_release(["website/settings/tests/test_x.py"]).paths == []
+
+
+def test_hub_paths_are_exact_section_indexes_without_wildcards() -> None:
+    assert validate_paths(HUB_PATHS) == sorted(HUB_PATHS)
+    assert all("*" not in path for path in HUB_PATHS)
+    assert {"/", "/courses", "/events", "/blog", "/podcast", "/about"} <= set(HUB_PATHS)
+    assert len(HUB_PATHS) <= 20
+
+
+def test_css_only_release_refreshes_hub_pages_not_the_sitemap() -> None:
+    plan = plan_release(["core/static/core/css/design-system.css"])
+    assert plan.paths == sorted(HUB_PATHS)
+    assert not any(path.endswith("*") for path in plan.paths)
+    assert "hub pages" in plan.reason
+
+
+def test_template_release_refreshes_hub_pages_not_the_sitemap() -> None:
+    plan = plan_release(["templates/events/detail.html", "events/views.py"])
+    assert plan.paths == sorted(HUB_PATHS)
+    assert plan.matched == ["templates/events/detail.html"]
+
+
+def test_content_only_sync_plan_is_unchanged_by_the_hub_rule() -> None:
+    # Content syncs still refresh the families their files render.
+    assert plan_content({"dtc-content": ["podcasts/s20e01.md"]}).paths == [
+        "/",
+        "/people*",
+        "/podcast*",
+    ]
+    assert plan_release(["courses/views/course.py"]).paths == []
 
 
 def test_resource_route_release_refreshes_catalogue_and_main_sitemap_only() -> None:

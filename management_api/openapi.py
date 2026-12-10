@@ -535,6 +535,7 @@ def generate_document() -> dict[str, Any]:
         parameters = slack_parameters(capability.key, parameters)
         if capability.key == "events.manage.list":
             parameters.extend(_event_list_parameters())
+        parameters.extend(_PROJECT_ENRICHMENT_PARAMETERS.get(capability.key, []))
         if capability.key == "events.manage.speakers.update":
             parameters.append(
                 {"name": "short", "in": "path", "required": True, "schema": {"type": "string"}}
@@ -1422,10 +1423,347 @@ def generate_document() -> dict[str, Any]:
                         "changes": {"type": "array", "items": {"type": "string"}},
                     },
                 },
+                "ProjectEnrichmentRow": {
+                    "type": ["object", "null"],
+                    "properties": {
+                        "repo": {"type": "string"},
+                        "description": {"type": "string"},
+                        "tags": {"type": "array", "items": {"type": "string"}},
+                        "source": {"type": "string"},
+                        "edited_by": {"type": "string"},
+                        "edited_at": {"type": ["string", "null"]},
+                        "title": {"type": "string"},
+                        "confidence": {"type": "string"},
+                        "is_unavailable": {"type": "boolean"},
+                        "is_coursework": {"type": "boolean"},
+                        "shown_description": {"type": "string"},
+                        "updated_at": {"type": ["string", "null"]},
+                    },
+                },
+                "ProjectEnrichmentSubmission": {
+                    "type": "object",
+                    "properties": {
+                        "id": {"type": "integer"},
+                        "github_link": {"type": "string"},
+                        "course": {"type": "string"},
+                        "cohort": {"type": "string"},
+                        "cohort_identifier": {"type": "string"},
+                        "project": {"type": "string"},
+                    },
+                },
+                "ProjectEnrichmentResponse": {
+                    "type": "object",
+                    "required": ["repo", "submission", "enrichment", "submissions"],
+                    "properties": {
+                        "repo": {"type": "string"},
+                        "submission": {"type": ["integer", "null"]},
+                        "enrichment": {"$ref": "#/components/schemas/ProjectEnrichmentRow"},
+                        "submissions": {
+                            "type": "array",
+                            "items": {"$ref": "#/components/schemas/ProjectEnrichmentSubmission"},
+                        },
+                    },
+                },
+                "ProjectEnrichmentRecord": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "description": (
+                        "Name the repository by submission id and/or repo (GitHub URL or "
+                        "owner/name); give a description and/or tags."
+                    ),
+                    "properties": {
+                        "submission": {"type": "integer"},
+                        "repo": {"type": "string"},
+                        "description": {"type": "string", "maxLength": 200},
+                        "tags": {
+                            "type": "array",
+                            "minItems": 1,
+                            "maxItems": 6,
+                            "items": {
+                                "type": "string",
+                                "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+                                "maxLength": 40,
+                            },
+                        },
+                        "source": {
+                            "type": "string",
+                            "pattern": "^(manual|agent(-[a-z0-9]+)*)$",
+                            "default": "manual",
+                        },
+                    },
+                },
+                "ProjectEnrichmentSetRequest": {
+                    "allOf": [
+                        {"$ref": "#/components/schemas/ProjectEnrichmentRecord"},
+                        {
+                            "type": "object",
+                            "properties": {"dry_run": {"type": "boolean", "default": False}},
+                        },
+                    ],
+                },
+                "ProjectEnrichmentSetResponse": {
+                    "type": "object",
+                    "required": ["repo", "submission", "result", "dry_run", "enrichment"],
+                    "properties": {
+                        "repo": {"type": "string"},
+                        "submission": {"type": ["integer", "null"]},
+                        "result": {"type": "string", "enum": ["created", "updated", "unchanged"]},
+                        "dry_run": {"type": "boolean"},
+                        "enrichment": {"$ref": "#/components/schemas/ProjectEnrichmentRow"},
+                    },
+                },
+                "ProjectEnrichmentImportRequest": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["records"],
+                    "properties": {
+                        "records": {
+                            "type": "array",
+                            "minItems": 1,
+                            "maxItems": 500,
+                            "items": {"$ref": "#/components/schemas/ProjectEnrichmentRecord"},
+                        },
+                        "dry_run": {"type": "boolean", "default": False},
+                    },
+                },
+                "ProjectEnrichmentImportResponse": {
+                    "type": "object",
+                    "required": ["dry_run", "applied", "total", "errors", "results"],
+                    "properties": {
+                        "dry_run": {"type": "boolean"},
+                        "applied": {"type": "boolean"},
+                        "total": {"type": "integer"},
+                        "created": {"type": "integer"},
+                        "updated": {"type": "integer"},
+                        "unchanged": {"type": "integer"},
+                        "errors": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "line": {"type": "integer"},
+                                    "code": {"type": "string"},
+                                    "message": {"type": "string"},
+                                },
+                            },
+                        },
+                        "results": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "repo": {"type": "string"},
+                                    "result": {"type": "string"},
+                                },
+                            },
+                        },
+                    },
+                },
+                "ProjectEnrichmentMissingResponse": {
+                    "type": "object",
+                    "required": ["total", "limit", "offset", "items"],
+                    "properties": {
+                        "total": {"type": "integer"},
+                        "limit": {"type": "integer"},
+                        "offset": {"type": "integer"},
+                        "items": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "repo": {"type": "string"},
+                                    "missing": {"type": "string", "enum": ["row", "description"]},
+                                    "submission": {
+                                        "$ref": "#/components/schemas/ProjectEnrichmentSubmission"
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+                "ProjectFacetsResponse": {
+                    "type": "object",
+                    "required": ["repo", "facets_version", "facets", "rows"],
+                    "properties": {
+                        "repo": {"type": "string"},
+                        "submission": {"type": ["integer", "null"]},
+                        "has_enrichment_row": {"type": "boolean"},
+                        "scopes": {"type": "array", "items": {"type": "string"}},
+                        "facets_version": {"type": "string"},
+                        "facets_extracted_at": {"type": ["string", "null"]},
+                        "facets": {
+                            "type": "object",
+                            "additionalProperties": {"type": "array", "items": {"type": "string"}},
+                        },
+                        "rows": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "key": {"type": "string"},
+                                    "value": {"type": "string"},
+                                    "confidence": {"type": "string"},
+                                    "evidence": {"type": "string"},
+                                },
+                            },
+                        },
+                    },
+                },
+                "ProjectFacetsRecord": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["repo", "schema", "course", "readme_state"],
+                    "description": (
+                        "A project-facets-v1 worker line, plus the prepare script's "
+                        "file_facets and the brief it was read from (used to check "
+                        "evidence, never stored)."
+                    ),
+                    "properties": {
+                        "repo": {"type": "string"},
+                        "schema": {"type": "string", "const": "project-facets-v1"},
+                        "course": {"type": "string"},
+                        "readme_state": {"type": "string", "enum": ["full", "thin", "missing"]},
+                        "repo_kind": {"type": "string"},
+                        "facets": {"type": "object"},
+                        "confidence": {"type": "object"},
+                        "evidence": {"type": "object"},
+                        "unknown": {"type": "array", "items": {"type": "string"}},
+                        "file_facets": {"type": "object"},
+                        "brief": {"type": "string"},
+                        "dry_run": {"type": "boolean"},
+                    },
+                },
+                "ProjectFacetsSetResponse": {
+                    "allOf": [
+                        {"$ref": "#/components/schemas/ProjectFacetsResponse"},
+                        {
+                            "type": "object",
+                            "properties": {
+                                "result": {"type": "string"},
+                                "dry_run": {"type": "boolean"},
+                                "warnings": {"type": "array", "items": {"type": "string"}},
+                            },
+                        },
+                    ],
+                },
+                "ProjectFacetsImportRequest": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["items"],
+                    "properties": {
+                        "items": {
+                            "type": "array",
+                            "minItems": 1,
+                            "maxItems": 100,
+                            "items": {"$ref": "#/components/schemas/ProjectFacetsRecord"},
+                        },
+                        "dry_run": {"type": "boolean", "default": False},
+                    },
+                },
+                "ProjectFacetsImportResponse": {
+                    "type": "object",
+                    "required": ["dry_run", "total", "results"],
+                    "properties": {
+                        "dry_run": {"type": "boolean"},
+                        "total": {"type": "integer"},
+                        "created": {"type": "integer"},
+                        "updated": {"type": "integer"},
+                        "unchanged": {"type": "integer"},
+                        "rejected": {"type": "integer"},
+                        "results": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "line": {"type": "integer"},
+                                    "repo": {"type": "string"},
+                                    "result": {"type": "string"},
+                                    "problems": {"type": "array", "items": {"type": "string"}},
+                                    "warnings": {"type": "array", "items": {"type": "string"}},
+                                },
+                            },
+                        },
+                    },
+                },
+                "ProjectFacetsQueueResponse": {
+                    "type": "object",
+                    "required": ["schema", "total", "items"],
+                    "properties": {
+                        "schema": {"type": "string"},
+                        "total": {"type": "integer"},
+                        "without_enrichment_row": {"type": "integer"},
+                        "items": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "repo": {"type": "string"},
+                                    "course": {"type": "string"},
+                                    "scope": {"type": "string"},
+                                    "cohort": {"type": "string"},
+                                    "passed": {"type": "boolean"},
+                                    "facets_version": {"type": "string"},
+                                },
+                            },
+                        },
+                    },
+                },
+                "ProjectFacetsVocabularyResponse": {
+                    "type": "object",
+                    "required": ["schema", "keys"],
+                    "properties": {
+                        "schema": {"type": "string"},
+                        "scope": {"type": ["string", "null"]},
+                        "scopes": {"type": "object"},
+                        "keys": {"type": "array", "items": {"type": "object"}},
+                        "aliases": {"type": "object"},
+                    },
+                },
                 "APIError": _error_schema(),
             },
         },
     }
+
+
+def _query_parameter(name: str, schema_type: str, description: str = "") -> dict[str, Any]:
+    parameter: dict[str, Any] = {
+        "name": name,
+        "in": "query",
+        "required": False,
+        "schema": {"type": schema_type},
+    }
+    if description:
+        parameter["description"] = description
+    return parameter
+
+
+#: Query parameters of the ``courses.project_enrichment`` reads.
+_PROJECT_ENRICHMENT_PARAMETERS: dict[str, list[dict[str, Any]]] = {
+    "courses.project_enrichment.read": [
+        _query_parameter("submission", "integer", "A project submission id."),
+        _query_parameter("repo", "string", "A GitHub repository URL or owner/name."),
+    ],
+    "courses.project_facets.read": [
+        _query_parameter("submission", "integer", "A project submission id."),
+        _query_parameter("repo", "string", "A GitHub repository URL or owner/name."),
+    ],
+    "courses.project_facets.vocabulary": [
+        _query_parameter("course", "string", "Scope code (de, ml, ...) or course family slug."),
+    ],
+    "courses.project_facets.queue": [
+        _query_parameter("course", "string", "Scope code or course family slug."),
+        _query_parameter("passed", "boolean", "Only repos with a passed submission (default)."),
+        _query_parameter("pending", "boolean", "Only repos not yet extracted (default)."),
+        _query_parameter("limit", "integer", "At most this many items (default 5000)."),
+    ],
+    "courses.project_enrichment.missing": [
+        _query_parameter("course", "string", "Course family slug."),
+        _query_parameter("cohort", "string", "Cohort slug or identifier."),
+        _query_parameter("project", "string", "Project slug."),
+        _query_parameter("limit", "integer", "Rows to return (1-1000, default 100)."),
+        _query_parameter("offset", "integer", "Rows to skip."),
+    ],
+}
 
 
 def _event_list_parameters() -> list[dict[str, Any]]:

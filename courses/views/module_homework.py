@@ -34,7 +34,7 @@ from django.utils.html import escape
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
-from courses.models import CohortSharedModule, Course, SharedLesson, SharedModule
+from courses.models import CohortSharedModule, Course, Enrollment, SharedLesson, SharedModule
 from courses.models.homework import Answer, Homework, Question, Submission
 from courses.registration_wall import registration_wall_blocks_user
 from courses.services.enrollment_flags import learning_in_public_disabled
@@ -103,6 +103,12 @@ class EmbeddedHomework:
     learning_in_public: dict[str, object] | None = None
     submission: Submission | None = None
     sections: HomeworkSections = field(default_factory=HomeworkSections)
+    #: Rows already read for a signed-in reader, handed to the rail's
+    #: ``learner_homework_state`` so it reads none of them again (intake
+    #: 2a615bbd).  ``None`` means "not read".
+    enrollment: Enrollment | None = None
+    full_questions: list[Question] | None = None
+    answers: list[Answer] | None = None
 
     @property
     def cohort(self):
@@ -151,8 +157,11 @@ def _full_questions(homework: Homework) -> list[Question]:
     return list(Question.objects.filter(homework=homework).order_by("id"))
 
 
-def _live_assignment(placement, homework, questions, submission, enrollment) -> Assignment:
-    answers = list(Answer.objects.filter(submission=submission)) if submission else []
+def _live_assignment(
+    placement, homework, questions, submission, enrollment, answers=None
+) -> Assignment:
+    if answers is None:
+        answers = list(Answer.objects.filter(submission=submission)) if submission else []
     lip_cap = learning_in_public_cap(homework, learning_in_public_disabled(enrollment))
     state = build_state_assignment(
         course=placement.cohort,
@@ -230,6 +239,7 @@ def _embedded_homework(
         mode=mode,
         rows=[QuestionRow(question=question) for question in questions],
         submission=submission,
+        enrollment=enrollments.by_cohort.get(placement.cohort_id),
     )
     if mode == PRACTICE:
         assignment = practice_assignment(module, questions)
@@ -241,8 +251,14 @@ def _embedded_homework(
         )
     elif mode in {LIVE, SUBMITTED}:
         full = _full_questions(homework)
-        enrollment = enrollments.by_cohort.get(placement.cohort_id)
-        assignment = _live_assignment(placement, homework, full, submission, enrollment)
+        submission_answers = (
+            list(Answer.objects.filter(submission=submission)) if submission else []
+        )
+        assignment = _live_assignment(
+            placement, homework, full, submission, found.enrollment, submission_answers
+        )
+        found.full_questions = full
+        found.answers = submission_answers
         found.assignment = assignment
         if mode == LIVE:
             draft = get_or_seed_draft(user, assignment)
@@ -255,10 +271,7 @@ def _embedded_homework(
             fields = dict(assignment.existing_final_fields)
             results = None
             if homework.is_scored() and submission is not None:
-                by_question = {
-                    answer.question_id: answer
-                    for answer in Answer.objects.filter(submission=submission)
-                }
+                by_question = {answer.question_id: answer for answer in submission_answers}
                 results = {
                     row.key: question_result(row_question, by_question.get(row_question.pk))
                     for row, row_question in zip(questions, full, strict=True)
@@ -320,6 +333,31 @@ def embedded_questions_context(found: EmbeddedHomework, rows=None) -> dict[str, 
     }
 
 
+def _rail_homework_state(request: HttpRequest, found: EmbeddedHomework):
+    """The rail's state of the reader's homework, from the rows already read.
+
+    The submission and the enrollment are always read by ``_embedded_homework``;
+    the questions, the submission's answers and the homework's own draft only
+    in the live and submitted modes (a practice draft has another key).
+    """
+
+    from courses.views.homework_states import learner_homework_state
+
+    return learner_homework_state(
+        request.user,
+        found.homework,
+        course=found.cohort,
+        enrollment=found.enrollment,
+        enrollment_loaded=True,
+        questions=found.full_questions,
+        submission=found.submission,
+        submission_loaded=True,
+        answers=found.answers,
+        draft=found.draft if found.mode == LIVE else None,
+        draft_loaded=found.mode == LIVE,
+    )
+
+
 def module_homework_view(request: HttpRequest, course_slug: str, module_slug: str) -> HttpResponse:
     course, module = _module_or_404(course_slug, module_slug)
     if request.user.is_authenticated:
@@ -331,7 +369,6 @@ def module_homework_view(request: HttpRequest, course_slug: str, module_slug: st
         return _submit(request, found)
 
     from courses.services.course_rail import course_rail, lessons_of
-    from courses.views.homework_states import learner_homework_state
 
     lessons = lessons_of(module)
     canonical_path = module_homework_path(course, module)
@@ -351,9 +388,7 @@ def module_homework_view(request: HttpRequest, course_slug: str, module_slug: st
             "rail_homework": homework,
             "current_homework": homework,
             "rail_homework_state": (
-                learner_homework_state(request.user, homework, course=found.cohort)
-                if request.user.is_authenticated
-                else None
+                _rail_homework_state(request, found) if request.user.is_authenticated else None
             ),
             "homework": homework,
             "module_url": reverse("shared_module", args=[course.slug, module.slug]),

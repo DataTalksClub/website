@@ -23,6 +23,13 @@ edge; fetching every other URL again only cost the origin a render (4,394
 origin page-cache misses in one hour on 9 Dec 2026).  The scheduled runs pass
 no paths and walk the whole sitemap.
 
+A path-scoped run is bounded (intake 78b03d11): it fetches at most
+``--max-urls`` URLs (default ``PATH_WARM_MAX_URLS``) and reports how many the
+invalidation covered, how many it fetched and how many the bound skipped, so
+the per-release request count is logged in the job summary.  A release that
+changes templates or static files now purges only the ~20 hub pages
+(``deploy/edge_refresh.py::HUB_PATHS``), well inside the bound.
+
 ``--verify-sample N`` then fetches a random sample of N of the warmed URLs
 again and reports how many were edge hits -- the job's own proof that the
 pages stayed cached.  Standard library only: it runs on a bare runner.
@@ -55,6 +62,10 @@ USER_AGENT = "dtc-edge-warm/1.0 (+https://github.com/DataTalksClub/website)"
 ACCEPT_ENCODING = "gzip, deflate, br"
 DEFAULT_RATE = 3.0
 TIMEOUT_SECONDS = 30
+#: Most URLs a path-scoped (post-invalidation) warm fetches.  A content sync
+#: that covers a whole family (``/podcast*``: ~430 URLs) still fits; a plan
+#: covering every family no longer walks the whole sitemap.
+PATH_WARM_MAX_URLS = 500
 _LOC = re.compile(r"<loc>\s*([^<\s]+)\s*</loc>")
 _EDGE_HIT = frozenset({"hit from cloudfront", "refreshhit from cloudfront"})
 
@@ -79,6 +90,8 @@ class Fetch:
 @dataclass
 class Report:
     urls: int = 0
+    #: Sitemap URLs the invalidation covered, before the ``--max-urls`` bound.
+    requested: int = 0
     fetched: int = 0
     statuses: Counter[int] = field(default_factory=Counter)
     first_pass_hits: int = 0
@@ -91,6 +104,8 @@ class Report:
     def as_dict(self) -> dict[str, object]:
         return {
             "urls": self.urls,
+            "requested": self.requested or self.urls,
+            "skipped_by_bound": max(0, (self.requested or self.urls) - self.urls),
             "fetched": self.fetched,
             "statuses": {str(key): value for key, value in sorted(self.statuses.items())},
             "first_pass_edge_hits": self.first_pass_hits,
@@ -250,6 +265,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--limit", type=int, default=0, help="warm only the first N URLs")
     parser.add_argument("--seed", type=int, default=None)
     parser.add_argument(
+        "--max-urls",
+        type=int,
+        default=None,
+        help=f"bound on a --paths warm (default {PATH_WARM_MAX_URLS}; 0: no bound)",
+    )
+    parser.add_argument(
         "--paths",
         default="",
         help="JSON list of invalidated paths (exact or /prefix*); warm only those URLs",
@@ -264,6 +285,12 @@ def main(argv: list[str] | None = None) -> int:
         if not isinstance(patterns, list) or not all(isinstance(p, str) for p in patterns):
             parser.error("--paths must be a JSON list of strings")
         urls = purged_urls(urls, patterns)
+        bound = PATH_WARM_MAX_URLS if args.max_urls is None else args.max_urls
+    else:
+        bound = args.max_urls or 0
+    requested = len(urls)
+    if bound:
+        urls = urls[:bound]
     if args.limit:
         urls = urls[: args.limit]
     report = warm(
@@ -273,6 +300,7 @@ def main(argv: list[str] | None = None) -> int:
         max_seconds=args.max_seconds,
         seed=args.seed,
     )
+    report.requested = requested
     print(json.dumps(report.as_dict(), sort_keys=True))
     # An invalidation that covered no sitemap URL leaves nothing to warm.
     return 1 if report.stopped.startswith("edge") or (urls and not report.fetched) else 0

@@ -62,6 +62,8 @@ from django.http import HttpRequest, JsonResponse
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 
+from core.page_cache import coalesced_invalidations
+
 logger = logging.getLogger(__name__)
 
 GITHUB_OIDC_ISSUER = "https://token.actions.githubusercontent.com"
@@ -505,7 +507,9 @@ def run_sync(source_id, force: bool, commit: str | None = None) -> None:
             beat.start()
             try:
                 source = ContentSource.objects.get(pk=source_id)
-                with pinned_commit(source.repo_name, commit):
+                # One page-cache bump per family per sync, not one per
+                # changed row (intake 78b03d11).
+                with pinned_commit(source.repo_name, commit), coalesced_invalidations():
                     log = sync_content_source(source, force=force)
             finally:
                 stop.set()

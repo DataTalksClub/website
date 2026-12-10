@@ -90,6 +90,8 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/self_paced_capabilities.py",
     "courses/services/self_paced_admin.py",
     "courses/tests/test_self_paced_admin.py",
+    # An unchanged curriculum re-import writes nothing (intake 78b03d11).
+    "courses/tests/test_curriculum_import_unchanged.py",
     "management_api/self_paced_views.py",
     "studio/self_paced_views.py",
     "courses/views/self_paced.py",
@@ -114,6 +116,19 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/tests/test_course_family_sponsors.py",
     "management_api/course_sponsor_views.py",
     "studio/course_sponsor_views.py",
+    # `dtc projects enrichment|facets`: gallery descriptions, tags and facets (2026-12-09).
+    "courses/project_enrichment_capabilities.py",
+    "courses/services/project_enrichment_admin.py",
+    "courses/services/project_facets.py",
+    "courses/services/project_facets_admin.py",
+    "courses/services/project_gallery_facets.py",
+    "courses/tests/test_project_gallery_facets.py",
+    "courses/tests/test_project_facets.py",
+    "scripts/project_facets_prepare.py",
+    "scripts/tests/test_project_facets_prepare.py",
+    "courses/tests/test_project_enrichment_admin.py",
+    "management_api/project_enrichment_views.py",
+    "studio/project_enrichment_views.py",
     "courses/registration_jobs.py",
     # Course signups join the cohort kickoff/series events (intake 19573163).
     "studio_courses/views/signup_events.py",
@@ -519,6 +534,8 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/tests/test_signed_in_shared_cache_family.py",
     # Background refresh of family pages and shared halves (intake 8b1768de).
     "courses/tests/test_family_page_refresh.py",
+    # Cohort page costs: dashboard, module homework, homework page cache (intake 2a615bbd).
+    "courses/tests/test_cohort_page_costs.py",
     # Personal invite links on every course (CMP referral program, generalised).
     "courses/models/invite.py",
     "courses/services/invite_links.py",

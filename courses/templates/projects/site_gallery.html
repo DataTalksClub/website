@@ -74,6 +74,20 @@
     white-space: nowrap;
   }
 
+  .gallery-repo-toggle {
+    align-items: center;
+    cursor: pointer;
+    display: inline-flex;
+    gap: var(--space-2);
+    min-height: 44px;
+  }
+
+  .gallery-repo-toggle input {
+    block-size: 1.25rem;
+    inline-size: 1.25rem;
+    margin: 0;
+  }
+
   .gallery-filter-hints {
     color: var(--muted);
     display: flex;
@@ -214,6 +228,21 @@
     color: var(--muted);
     margin-inline-start: var(--space-2);
     vertical-align: middle;
+  }
+
+  /* A deleted or private repository: the record stays, muted, unlinked. */
+  .gallery-submission-row[data-repo-available="false"] > td {
+    color: var(--muted);
+  }
+
+  .gallery-submission-row[data-repo-available="false"] .repo-title {
+    color: var(--muted);
+  }
+
+  .gallery-cell-repository > .repo-unavailable-badge {
+    border: 1px solid currentColor;
+    font-size: 0.75rem;
+    font-weight: 600;
   }
 
   .repo-gone-note {
@@ -470,7 +499,7 @@
     {% endif %}
     <p class="gallery-totals">
       <strong>{{ gallery_total|floatformat:"0g" }}</strong> submission{{ gallery_total|pluralize }}
-      {% if not course_family %}
+      {% if gallery_show_course %}
         across <strong>{{ gallery_course_count }}</strong> course{{ gallery_course_count|pluralize }}
       {% endif %}
     </p>
@@ -478,11 +507,26 @@
   <form class="gallery-filters" action="{{ gallery_scope_url }}" method="get" aria-label="Filter learner projects">
     {% include "accessibility/error_summary.html" with form=gallery_filters %}
     <div class="gallery-filter-bar">
-      {% for field in gallery_filters %}
+      {% for field in gallery_filters.visible_fields %}
         <div class="field">
           <label class="field-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
           {{ field }}
           {{ field.errors }}
+        </div>
+      {% endfor %}
+      {% for facet in gallery_facet_filters %}
+        <div class="field">
+          <label class="field-label" for="id_facet_{{ facet.param }}">{{ facet.label }}</label>
+          <select class="field-input" id="id_facet_{{ facet.param }}" name="{{ facet.param }}" data-facet>
+            <option value="">Any</option>
+            {% for value, label in facet.choices %}
+              {% if value == facet.selected %}
+                <option value="{{ value }}" selected>{{ label }}</option>
+              {% else %}
+                <option value="{{ value }}">{{ label }}</option>
+              {% endif %}
+            {% endfor %}
+          </select>
         </div>
       {% endfor %}
     </div>
@@ -507,6 +551,11 @@
         {% endif %}
       </p>
     {% endif %}
+    {# Off by default: unavailable repositories stay listed (badged, last) as cohort history. #}
+    <label class="gallery-repo-toggle" for="id_repos">
+      <input type="checkbox" id="id_repos" name="repos" value="available" {{ gallery_hide_unavailable|yesno:'checked,' }}>
+      Hide unavailable repositories
+    </label>
   </form>
 {% endblock %}
 
@@ -550,7 +599,7 @@
                     <th colspan="100%" scope="colgroup">{{ submission.group_heading }}</th>
                   </tr>
                 {% endif %}
-                <tr class="gallery-submission-row">
+                <tr class="gallery-submission-row" data-repo-available="{{ submission.repo_unavailable|yesno:'false,true' }}">
                   {% if gallery_show_course %}
                     <td class="gallery-cell-words" data-label="Course">{{ submission.family.title }}</td>
                   {% endif %}
@@ -559,10 +608,10 @@
                   {% endif %}
                   <td class="gallery-cell-repository" data-label="Project">
                     {% with enrichment=submission.repo_enrichment %}
-                      {% if enrichment and enrichment.is_unavailable %}
+                      {% if submission.repo_unavailable %}
                         <span class="repo-title">{% firstof enrichment.display_title submission.repository_label %}</span>
-                        <span class="chip">gone</span>
-                        <p class="repo-gone-note">Repository no longer available — kept for cohort history.</p>
+                        <span class="chip repo-unavailable-badge">Repository unavailable</span>
+                        <p class="repo-gone-note">The author deleted this repository or made it private. The entry stays as part of the cohort record.</p>
                       {% elif submission.repository_url %}
                         <a class="repo-title" href="{{ submission.repository_url }}" target="_blank" rel="noopener noreferrer">
                           {% firstof enrichment.display_title submission.repository_label %} ↗ <span class="sr-only">(opens in a new tab)</span>
@@ -580,13 +629,26 @@
                       </p>
                       {% if enrichment.public_summary %}
                         <p class="repo-summary">{{ enrichment.public_summary }}</p>
-                        {% if enrichment.topic_list %}
+                        {% if submission.facet_chips %}
+                          <p class="repo-topics">
+                            {% for chip in submission.facet_chips %}
+                              <span class="chip chip-plain">{{ chip }}</span>
+                            {% endfor %}
+                          </p>
+                        {% elif enrichment.topic_list %}
                           <p class="repo-topics">
                             {% for topic in enrichment.topic_list|slice:":4" %}
                               <span class="chip chip-plain">{{ topic }}</span>
                             {% endfor %}
                           </p>
                         {% endif %}
+                      {% endif %}
+                      {% if submission.live_demo_url and not enrichment.is_unavailable %}
+                        <p class="repo-demo">
+                          <a class="band-link" href="{{ submission.live_demo_url }}" target="_blank" rel="noopener noreferrer nofollow">
+                            Live demo ↗ <span class="sr-only">(opens in a new tab)</span>
+                          </a>
+                        </p>
                       {% endif %}
                     {% endwith %}
                   </td>
@@ -705,6 +767,15 @@
         if (project) query.set('project', project);
         const sort = value('sort');
         if (sort && sort !== 'cohort') query.set('sort', sort);
+        const repos = fields.namedItem('repos');
+        if (repos && repos.checked) query.set('repos', repos.value);
+        // Facet selects keep their value, except when the course changes:
+        // its course-specific facets belong to the old course.
+        form.querySelectorAll('select[data-facet]').forEach((field) => {
+          if (field.value && (keepCohort || ['cloud', 'deployment', 'domain', 'app_type', 'practice'].includes(field.name))) {
+            query.set(field.name, field.value);
+          }
+        });
         const search = query.toString();
         window.location.assign(search ? `${form.action}?${search}` : form.action);
       };
@@ -716,6 +787,10 @@
       on('cohort', { keepCohort: true, keepProject: false });
       on('project', { keepCohort: true, keepProject: true });
       on('sort', { keepCohort: true, keepProject: true });
+      on('repos', { keepCohort: true, keepProject: true });
+      form.querySelectorAll('select[data-facet]').forEach((field) => {
+        field.addEventListener('change', () => go({ keepCohort: true, keepProject: true }));
+      });
       form.addEventListener('submit', (event) => {
         event.preventDefault();
         go({ keepCohort: true, keepProject: true });

@@ -92,12 +92,26 @@ SPONSOR_SCOPES = (
     "courses.sponsors.read",
     "courses.sponsors.write",
 )
+#: Project gallery descriptions/tags (``dtc projects enrichment``), granted to an
+#: approver holding ``courses.view_project`` / ``change_project``.
+PROJECT_ENRICHMENT_SCOPES = (
+    "courses.project_enrichment.read",
+    "courses.project_enrichment.write",
+    "courses.project_enrichment.import",
+    "courses.project_enrichment.missing",
+    "courses.project_facets.read",
+    "courses.project_facets.write",
+    "courses.project_facets.import",
+    "courses.project_facets.vocabulary",
+    "courses.project_facets.queue",
+)
 DEVICE_LOGIN_SCOPES = (
     *LAUNCH_SCOPES,
     *EVENT_SCOPES,
     *COURSE_PAGE_SCOPES,
     *COURSE_CATALOG_SCOPES,
     *SPONSOR_SCOPES,
+    *PROJECT_ENRICHMENT_SCOPES,
     *RESOURCE_SCOPES,
 )
 _LAUNCH_MANAGE_PERMISSION = "courses.manage_course_launch"

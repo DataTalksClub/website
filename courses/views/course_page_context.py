@@ -110,6 +110,8 @@ class CoursePageData:
     projects: list
     registration_campaign: object
     next_edition_campaign: object = None
+    #: The cohort's public values, read as one shared value (``_cohort_public``).
+    public: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -398,45 +400,27 @@ def course_page_context(data: CoursePageData) -> dict:
         curriculum_flow,
     )
     signup_count = registered_learner_count(data.registration_campaign)
-    materials_url, materials_on_platform = shared_public_value(
-        "cohort-materials-link",
-        lambda: cohort_materials_link(data.course),
-        parts=(data.course.pk,),
-    )
+    public = data.public if data.public is not None else _cohort_public_values(data.course)
+    materials_url, materials_on_platform = public["materials"]
     user_context = course_user_context(
         data.user,
         data.course,
         data.registration_campaign,
     )
     wall_context = registration_wall_context(data.course, data.user)
-    course_editions = shared_public_value(
-        "cohort-visible-editions",
-        lambda: visible_course_editions(data.course),
-        parts=(data.course.course_id,),
-    )
+    course_editions = public["editions"]
     # The family's state today and this cohort's place in it
     # (courses/course_state.py): a running cohort is joined, never "closed".
     today = timezone.localdate(timezone.now())
-    state_cohorts = list(course_editions)
-    if all(edition.pk != data.course.pk for edition in state_cohorts):
-        state_cohorts.append(data.course)
-    last_deadlines = shared_public_value(
-        "family-last-deadlines",
-        lambda: cohort_last_deadlines([cohort.pk for cohort in state_cohorts]),
-        parts=(data.course.course_id,),
-        bucket=today.isoformat(),
-    )
+    state_cohorts = _state_cohorts(data.course, course_editions)
+    last_deadlines = public["last_deadlines"]
     course_state = family_course_state(state_cohorts, today, last_deadlines=last_deadlines)
     cohort_running = live_cohort_is_running(data.course, today, last_deadlines.get(data.course.pk))
     is_self_paced_cohort = data.course.delivery_mode == DeliveryMode.SELF_PACED.value
     if is_self_paced_cohort and not curriculum_flow:
         # A self-paced edition places no modules of its own: its curriculum is
         # the family's shared modules, listed here as the family page lists them.
-        curriculum_flow = shared_public_value(
-            "self-paced-shared-flow",
-            lambda: _shared_modules_flow(data.course.course),
-            parts=(data.course.course_id,),
-        )
+        curriculum_flow = public["self_paced_flow"]
         is_module_curriculum = is_module_curriculum or bool(curriculum_flow)
     context = {
         "course": data.course,
@@ -544,8 +528,12 @@ def course_page_data(
     course_slug: str,
     user,
     cohort_identifier: str | int | None = None,
+    *,
+    public: dict | None = None,
 ) -> CoursePageData:
-    course = _public_cohort_or_404(course_slug, cohort_identifier)
+    if public is None:
+        public = _cohort_public(course_slug, cohort_identifier)
+    course = public["cohort"]
     now = timezone.now()
     # The homework and project rows are the same for every reader; only the
     # reader's own submissions are layered on per request.  Each request gets
@@ -554,18 +542,10 @@ def course_page_data(
     homeworks = get_homeworks_for_course(
         course,
         user,
-        rows=shared_public_value(
-            "cohort-homework-rows",
-            lambda: homework_rows_for_cohort(course),
-            parts=(course.pk,),
-        ),
+        rows=public["homework_rows"],
     )
     projects = projects_by_cohort_for_viewer(
-        shared_public_value(
-            "cohort-project-rows",
-            lambda: project_rows_for_cohorts([course.pk]),
-            parts=(course.pk,),
-        ),
+        public["project_rows"],
         [course.pk],
         user,
     ).get(course.pk, [])
@@ -584,32 +564,74 @@ def course_page_data(
         projects=projects,
         registration_campaign=registration_campaign,
         next_edition_campaign=next_edition_campaign,
+        public=public,
     )
 
 
-def _public_cohort_or_404(course_slug: str, cohort_identifier: str | int | None) -> Cohort:
-    """The routed cohort row (with its family), from the shared public cache.
+def _state_cohorts(cohort: Cohort, editions) -> list[Cohort]:
+    state_cohorts = list(editions)
+    if all(edition.pk != cohort.pk for edition in state_cohorts):
+        state_cohorts.append(cohort)
+    return state_cohorts
 
-    The row is public and identical for every reader, so it is keyed only by
-    the route's public slugs; an unknown cohort is cached as ``None`` and
-    still answers 404.
+
+def _cohort_public_values(cohort: Cohort) -> dict:
+    """Everything public on a cohort page besides the row itself (no reader, no cache)."""
+
+    editions = visible_course_editions(cohort)
+    return {
+        "cohort": cohort,
+        "homework_rows": homework_rows_for_cohort(cohort),
+        "project_rows": project_rows_for_cohorts([cohort.pk]),
+        "materials": cohort_materials_link(cohort),
+        "editions": editions,
+        "last_deadlines": cohort_last_deadlines(
+            [edition.pk for edition in _state_cohorts(cohort, editions)]
+        ),
+        "self_paced_flow": (
+            _shared_modules_flow(cohort.course)
+            if cohort.delivery_mode == DeliveryMode.SELF_PACED.value
+            else ()
+        ),
+    }
+
+
+def _cohort_public(course_slug: str, cohort_identifier: str | int | None) -> dict:
+    public = cohort_public_or_none(course_slug, cohort_identifier)
+    if public is None:
+        raise Http404("No Cohort matches the given query.")
+    return public
+
+
+def cohort_public_or_none(course_slug: str, cohort_identifier: str | int | None) -> dict | None:
+    """The routed cohort's public values as one shared value (intake 2a615bbd).
+
+    The row, its homework and project rows, the materials link, the visible
+    editions, their last deadlines and a self-paced edition's module list used
+    to be seven shared values: a cold anonymous page spent a read, a write and
+    a manifest write on each (17-26 cache calls).  As one value it is one read
+    and one write, as ``_family_public_entry`` does for the family landing.
+    Bucketed by day because the last deadlines are read against today.  An
+    unknown cohort is kept as ``None`` and still answers 404.
     """
 
-    if cohort_identifier is None:
-        return get_cohort_or_404(course_slug, cohort_identifier)
-    identifier = str(cohort_identifier)
-    cohort = shared_public_value(
-        "cohort-row",
-        lambda: (
-            Cohort.objects.select_related("course")
-            .filter(course__slug=course_slug, identifier=identifier)
-            .first()
-        ),
+    identifier = "" if cohort_identifier is None else str(cohort_identifier)
+
+    def build() -> dict | None:
+        rows = Cohort.objects.select_related("course")
+        cohort = (
+            rows.filter(course__slug=course_slug, identifier=identifier).first()
+            if identifier
+            else rows.filter(slug=course_slug).first()
+        )
+        return None if cohort is None else _cohort_public_values(cohort)
+
+    return shared_public_value(
+        "cohort-public",
+        build,
         parts=(course_slug, identifier),
+        bucket=timezone.localdate(timezone.now()).isoformat(),
     )
-    if cohort is None:
-        raise Http404("No Cohort matches the given query.")
-    return cohort
 
 
 def course_family_page_data(course_slug: str):

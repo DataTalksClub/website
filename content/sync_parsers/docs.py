@@ -244,7 +244,10 @@ class DocsParser:
             nav_order=data["nav_order"],
             public_path=data["public_path"],
             record=data["record"],
-            commit_sha=data["commit_sha"],
+            # The repository commit changes on every push; a per-file value
+            # derived from the path and checksum leaves an unchanged page
+            # alone (intake 78b03d11: each docs push re-saved all ~110 pages).
+            commit_sha="",
             source_path=data["source_path"],
             checksum=data["checksum"],
         )
