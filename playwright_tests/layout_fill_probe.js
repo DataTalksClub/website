@@ -259,6 +259,9 @@
           empty_px: round(rightGap),
           empty_share: Math.round((rightGap / w) * 100) / 100,
           top: round(c.top + scrollY),
+          // The drawn box the split sits in: a small card's words follow
+          // its record, so the guard only fails a split in a wide panel.
+          panel_width: round(box.getBoundingClientRect().width),
           source: "split",
         });
       }

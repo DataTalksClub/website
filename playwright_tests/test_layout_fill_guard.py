@@ -18,7 +18,8 @@ page passing are in _docs/design/design-system.md ("Filling the box").
 What fails, at 1440 and 1920:
 
 * the words track of a picture + words split ending more than a fifth short
-  of its track (`.media-split`, the featured slab);
+  of its track (`.media-split`, the featured slab -- a split inside a card
+  narrower than a panel is a small card and is not failed);
 * a drawn panel at least 640px wide (a feature panel, a slab, a framed
   section -- not a small card, whose length follows its record) leaving more
   than 35% of its width empty on one side;
@@ -123,7 +124,10 @@ def _accepted(finding: dict[str, object]) -> bool:
     if any(band in str(finding["path"]) for band in HEADER_BANDS):
         return True
     if finding["source"] == "split":
-        return False
+        # A picture + words card narrower than a panel (an event archive
+        # card on the home page) is a small card whose words follow its
+        # record; the featured slab and .media-split are panel-wide.
+        return int(str(finding.get("panel_width", PANEL_MIN_WIDTH))) < PANEL_MIN_WIDTH
     return finding["source"] != "panel" or int(str(finding["box_width"])) < PANEL_MIN_WIDTH
 
 
