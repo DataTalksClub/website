@@ -34,7 +34,7 @@ from courses.services.project_gallery_links import folder_url, github_location, 
 from courses.versioned_cache import PROJECT_LIST_ROWS_CACHE
 from courses.views.project_gallery_groups import site_project_submissions
 from courses.views.project_submission_listing import (
-    project_submission_rows,
+    project_submission_row_tuples,
     project_submissions_page,
     projects_list_context,
 )
@@ -177,6 +177,21 @@ def _scope_objects(course_slug, cohort_identifier, project_slug):
 
 
 def _project_scope_objects(course_slug, cohort_identifier, project_slug):
+    if course_slug and project_slug:
+        lookup: dict[str, object] = {
+            "slug": project_slug,
+            "course__visible": True,
+            "course__course__visible": True,
+        }
+        if cohort_identifier is None:
+            lookup["course__slug"] = course_slug
+        else:
+            lookup["course__course__slug"] = course_slug
+            lookup["course__identifier"] = str(cohort_identifier)
+        project = get_object_or_404(Project.objects.select_related("course__course"), **lookup)
+        cohort = project.course
+        family = cohort.course
+        return family, cohort, project
     family, cohort, project = _scope_objects(course_slug, cohort_identifier, project_slug)
     if project is not None and cohort is not None:
         project.course = cohort
@@ -411,6 +426,18 @@ def _apply_filters(submissions, filters):
     return submissions.order_by(*submissions.query.order_by, "pk")
 
 
+def _criteria_max_score(project: Project) -> int | None:
+    total = 0
+    for options in criteria_for_project(project).values_list("options", flat=True):
+        scores = [
+            option.get("score")
+            for option in (options if isinstance(options, list) else [])
+            if isinstance(option, dict)
+        ]
+        total += max((score for score in scores if isinstance(score, int)), default=0)
+    return total or None
+
+
 def project_max_score(project: Project) -> int | None:
     """The most ``project_score`` points the project's rubric can give, or None.
 
@@ -421,15 +448,13 @@ def project_max_score(project: Project) -> int | None:
     yaml_criteria = project_yaml_criteria(project)
     if yaml_criteria:
         return sum(max_points(criterion) for criterion in yaml_criteria) or None
-    total = 0
-    for options in criteria_for_project(project).values_list("options", flat=True):
-        scores = [
-            option.get("score")
-            for option in (options if isinstance(options, list) else [])
-            if isinstance(option, dict)
-        ]
-        total += max((score for score in scores if isinstance(score, int)), default=0)
-    return total or None
+    return shared_public_value(
+        "project-max-score",
+        lambda: _criteria_max_score(project),
+        parts=(project.pk,),
+        ttl=GALLERY_INDEX_TTL_SECONDS,
+        prefetch=False,
+    )
 
 
 def _score_label(submission, max_scores: dict[int, int | None]) -> str:
@@ -860,6 +885,8 @@ def project_gallery_view(
         if project is None:
             raise ValueError("Only an assignment-scoped gallery accepts votes")
         return project_vote_response(request, cohort, project)
+    if cohort is not None:
+        request._resolved_cohort = cohort  # type: ignore[attr-defined]
     # A nearest-page variant is never stored (``_shared_cache_policy``).
     return _shared_cache_policy(request, _render_gallery(request, family, cohort, project))
 
@@ -909,7 +936,7 @@ def _render_gallery(
                     all_public_submissions.filter(project__course__course__slug=selected_course)
                 ),
                 parts=("course", selected_course or ""),
-                ttl=GALLERY_SHARED_TTL_SECONDS,
+                ttl=GALLERY_INDEX_TTL_SECONDS,
             )
         )
     picked_family = index.family if index is not None else None
@@ -922,21 +949,22 @@ def _render_gallery(
     context = {}
     if project:
         viewer_state = project_viewer_state(project, cohort, request.user)
-        public_rows = None
+        public_row_tuples = None
         if not request.user.is_authenticated:
             # An anonymous reader has no votes, reviews or own submission, so
-            # the whole row list is public: one worker builds it (the vote and
-            # review counts are the expensive part), kept until a vote,
-            # submission or review of this project (intake 8885c3d4).  The
-            # page joins the anonymous page cache on the same version.  A
-            # signed-in reader keeps fresh rows, so a vote they just cast
-            # shows in its count at once.
-            public_rows, dependency = _shared_project_rows(project)
+            # the ordered submission value tuples are public: one worker builds
+            # them without ORM hydration, kept until a vote, submission or
+            # review of this project (intake 8885c3d4), and only the requested
+            # page's 25 rows are wrapped and decorated.  The page joins the
+            # anonymous page cache on the same version.  A signed-in reader
+            # keeps fresh rows, so a vote they just cast shows in its count at
+            # once.
+            public_row_tuples, dependency = _shared_project_row_tuples(project)
             setattr(request, PAGE_DEPENDENCIES_ATTR, dependency)
             if project.state != ProjectState.COMPLETED.value:
                 setattr(request, PAGE_TTL_CAP_ATTR, PROJECT_LIST_ROWS_TTL_SECONDS)
         submissions_page = project_submissions_page(
-            request, project, viewer_state, submissions_list=public_rows
+            request, project, viewer_state, public_row_tuples=public_row_tuples
         )
         requested_pages = request.GET.getlist("page")
         if requested_pages and requested_pages != [str(submissions_page.number)]:
@@ -1045,8 +1073,8 @@ PROJECT_LIST_ROWS_TTL_SECONDS = 3600
 COMPLETED_PROJECT_LIST_ROWS_TTL_SECONDS = 24 * 3600
 
 
-def _shared_project_rows(project) -> tuple[list, dict]:
-    """An assignment's public submission rows (undecorated) and their page dependency.
+def _shared_project_row_tuples(project) -> tuple[list[tuple], dict]:
+    """An assignment's ordered public submission tuples and their page dependency.
 
     Shared across viewers and workers per project version
     (``courses.versioned_cache``): a vote, submission, review or project write
@@ -1060,8 +1088,8 @@ def _shared_project_rows(project) -> tuple[list, dict]:
     )
     rows, dependency = PROJECT_LIST_ROWS_CACHE.get_or_compute_for(
         project.pk,
-        (project.pk, project.state),
-        lambda: project_submission_rows(project),
+        (project.pk, project.state, "tuples"),
+        lambda: project_submission_row_tuples(project),
         ttl_seconds=ttl,
     )
     return list(rows), dependency

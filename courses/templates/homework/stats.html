@@ -415,7 +415,16 @@
                               {% endif %}
                             </p>
                             <div class="stats-option-share">
-                              {% include "core/_progress_bar.html" with value=opt.pct max=100 percent=opt.pct label="Share of answers for option " label_suffix=opt.index %}
+                              <div
+                                class="progress"
+                                role="progressbar"
+                                aria-valuemin="0"
+                                aria-valuemax="100"
+                                aria-valuenow="{{ opt.pct }}"
+                                aria-label="Share of answers for option {{ opt.index }}"
+                              >
+                                <div class="progress-fill" style="width: {{ opt.pct }}%"></div>
+                              </div>
                               <p class="stats-option-count">{{ opt.count|thousands }} ({{ opt.pct }}%)</p>
                             </div>
                           </div>

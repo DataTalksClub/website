@@ -24,7 +24,7 @@ from courses.services.enrollment import enroll_learner
 from courses.services.enrollment_flags import learning_in_public_disabled
 from courses.services.registration_campaigns import active_campaign_for_cohort
 from courses.views.homework_answers import ANY_ANSWER_NOTE, process_question_options
-from courses.views.url_utils import cohort_url, get_cohort_or_404
+from courses.views.url_utils import cohort_url
 
 
 @dataclass(frozen=True)
@@ -372,13 +372,17 @@ def homework_detail_objects(
     cohort_identifier: str | int | None = None,
 ):
     def compute() -> HomeworkDetailObjects:
-        course = get_cohort_or_404(course_slug, cohort_identifier)
+        lookup: dict[str, object] = {"slug": homework_slug}
+        if cohort_identifier is None:
+            lookup["course__slug"] = course_slug
+        else:
+            lookup["course__course__slug"] = course_slug
+            lookup["course__identifier"] = str(cohort_identifier)
         homework = get_object_or_404(
-            Homework.objects.select_related("terminal_module"),
-            course=course,
-            slug=homework_slug,
+            Homework.objects.select_related("course__course", "terminal_module"),
+            **lookup,
         )
-        homework.course = course
+        course = homework.course
         questions = list(Question.objects.filter(homework=homework).order_by("id"))
         return HomeworkDetailObjects(
             course=course,

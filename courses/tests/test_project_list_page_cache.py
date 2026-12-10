@@ -79,7 +79,13 @@ class ProjectListPageCacheTests(ProjectListViewTestBase):
         self.assertNotIn(b"csrfmiddlewaretoken", second.content)
         self.assertNotIn(b'<form method="post" class="project-vote-form"', second.content)
         # Later pages are stored too; an out-of-range page never is.
-        self._get("?page=2")
+        with CaptureQueriesContext(connection) as page2_queries:
+            page2 = self._get("?page=2")
+        self.assertEqual(page2.status_code, 200)
+        # Warm page-2 miss reuses cached scope, facets, max score and row tuples:
+        # only repo enrichment for the 25 rows on the page hits the database.
+        app_sql = [sql for sql in _app_queries(page2_queries) if "SAVEPOINT" not in sql]
+        self.assertLessEqual(len(app_sql), 1, app_sql)
         self.assertTrue(self._hit(self._get("?page=2")))
         self._get("?page=99")
         self.assertFalse(self._hit(self._get("?page=99")))
