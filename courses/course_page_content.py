@@ -192,14 +192,14 @@ def family_registration_specs(
     if cohort is not None and cohort.start_date and cohort.end_date:
         specs.append(
             CourseSpec(
-                "runs",
+                "Runs",
                 family_date_span(cohort.start_date, cohort.end_date),
             )
         )
     # An empty count is not a fact worth a row: "0 people" reads as a warning.
     if registered:
         count = f"{registered:,}" if group_digits else str(registered)
-        specs.append(CourseSpec("registered", f"{count} people"))
+        specs.append(CourseSpec("Registered", f"{count} people"))
     return tuple(specs)
 
 

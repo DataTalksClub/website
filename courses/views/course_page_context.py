@@ -2099,6 +2099,11 @@ def _family_public_context(family: Course, today, page_path: str) -> dict:
         "family_sponsors": _family_sponsors(family),
         "family_next_cohort": hero_next_cohort,
         "family_offered_cohort": offered_cohort,
+        "family_offered_cohort_started": bool(
+            offered_cohort is not None
+            and offered_cohort.start_date is not None
+            and offered_cohort.start_date <= today
+        ),
         "family_register_label": f"Register for {cohort_words(offered_cohort)}",
         "cohorts": cohorts,
         "cohort_editions": editions,
@@ -2132,8 +2137,6 @@ def _family_public_context(family: Course, today, page_path: str) -> dict:
         "registration_specs": family_registration_specs(
             registration_cohort,
             registered,
-            # An application course keeps its curated card as it is.
-            group_digits=state_driven,
         ),
         "materials_url": materials_url,
         "materials_on_platform": materials_on_platform,

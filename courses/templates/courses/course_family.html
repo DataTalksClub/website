@@ -89,9 +89,13 @@
             <article class="featured family-register-card family-register-cohort{% if registration_wall_blocked %} has-approval-notice{% endif %}">
               <div class="featured-main">
                 {% if family_offered_cohort %}
-                  <span class="chip chip-ink">Cohort {{ family_offered_cohort.identifier }}</span>
+                  <span class="chip chip-ink chip-plain">Cohort {{ family_offered_cohort.identifier }}</span>
                   {% if family_offered_cohort.start_date %}
-                    <h3>Join the cohort · starts {{ family_offered_cohort.start_date|date:"M j, Y" }}</h3>
+                    {% if family_offered_cohort_started %}
+                      <h3>Join the cohort · started {{ family_offered_cohort.start_date|date:"M j, Y" }}</h3>
+                    {% else %}
+                      <h3>Join the cohort · starts {{ family_offered_cohort.start_date|date:"M j, Y" }}</h3>
+                    {% endif %}
                   {% else %}
                     <h3>Join the live cohort</h3>
                   {% endif %}
@@ -111,7 +115,7 @@
                   <dl class="family-spec-rows">
                     {% for spec in registration_specs %}
                       <div class="family-spec-row">
-                        <dt class="mono-label">{{ spec.label }}</dt>
+                        <dt>{{ spec.label }}</dt>
                         <dd>{{ spec.value }}</dd>
                       </div>
                     {% endfor %}
