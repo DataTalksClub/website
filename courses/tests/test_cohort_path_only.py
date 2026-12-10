@@ -9,6 +9,8 @@ their pages as they were.
 
 from __future__ import annotations
 
+import re
+
 from django.contrib.auth import get_user_model
 from django.template import Context, Template
 from django.urls import reverse
@@ -167,7 +169,11 @@ class NoCohortQueryInPagesTests(PathOnlyWorld):
     def assert_no_cohort_query(self, url: str) -> None:
         response = self.client.get(url)
         self.assertEqual(response.status_code, 200, url)
-        self.assertNotIn("cohort=", response.content.decode(), url)
+        # The one project gallery (fde84ebb) filters by ?course=&cohort=; its
+        # links are a filter, not a delivery-context query on a course page.
+        gallery = reverse("all_projects")
+        body = re.sub(rf'href="{re.escape(gallery)}\?[^"]*"', 'href=""', response.content.decode())
+        self.assertNotIn("cohort=", body, url)
 
     def test_anonymous_pages(self) -> None:
         for url in (self.module_url(), self.lesson_url(), self.cohort_url(), self.homework_url()):
