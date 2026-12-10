@@ -2,20 +2,26 @@
 
 from __future__ import annotations
 
+import logging
 import uuid
 from typing import Any
 
 from community_base.kernel.services import ServiceContext
-from django.http import JsonResponse
+from django.http import HttpResponse, JsonResponse
+from django.views.decorators.csrf import csrf_exempt
 
 from events.admin_services import DataOpsCardKey, EventAdminError
+from events.picture_services import download_event_picture
 from events.pictures import EventPictureRequired
-from management_api.authentication import authorize
-from management_api.dispatch import admin_capability
-from management_api.errors import APIError, permission_denied
+from management_api.authentication import authenticate, authorize, mark_used
+from management_api.dispatch import _classify_unhandled_error, admin_capability
+from management_api.errors import APIError, error_response, permission_denied, strip_cors
 from management_api.json_input import parse_json_object
-from management_auth.models import APIPrincipal
+from management_auth.models import APIPrincipal, APIRateAdmission
+from management_auth.rate_limits import RateLimitExceeded, RateLimitUnavailable, admit_management
 from management_registry import CAPABILITY_REGISTRY
+
+logger = logging.getLogger(__name__)
 
 BANNER_MAX_JSON_BYTES = 7 * 1024 * 1024
 
@@ -138,6 +144,61 @@ def event_pictures(request: Any, event_id: str) -> JsonResponse:
     """Render the event's off-site picture variants now and return them inline."""
     payload = parse_json_object(request) if request.body else {}
     return _invoke(request, "events.manage.pictures", payload, event_id=event_id)
+
+
+@csrf_exempt
+def event_picture_download(request: Any, event_id: str) -> HttpResponse:
+    """Read-only published artwork download authorized by ``events.manage.detail``."""
+    try:
+        identity = authenticate(request)
+        authorize(identity, CAPABILITY_REGISTRY.require("events.manage.detail"))
+        if request.method != "GET":
+            raise APIError(
+                405,
+                "method_not_allowed",
+                "The request method is not allowed.",
+                headers={"Allow": "GET"},
+            )
+        try:
+            admit_management(
+                cost_class=APIRateAdmission.CostClass.WRITE,
+                cost=1,
+                principal=identity.principal,
+            )
+        except (RateLimitExceeded, RateLimitUnavailable) as error:
+            retry_after = error.retry_after if isinstance(error, RateLimitExceeded) else 60
+            raise APIError(
+                429,
+                "rate_limited",
+                "The management API rate limit was reached.",
+                headers={"Retry-After": str(retry_after)},
+            ) from error
+        context = ServiceContext.from_current(
+            actor_ref=f"api_principal:{identity.principal.pk}",
+        )
+        try:
+            result = download_event_picture(
+                {"format": request.GET.get("format", "")},
+                event_id=event_id,
+                context=context,
+            )
+        except EventAdminError as exc:
+            raise APIError(exc.status, exc.code, str(exc)) from exc
+        response = JsonResponse(result, status=200)
+        mark_used(identity)
+        strip_cors(response)
+        return response
+    except APIError as error:
+        return error_response(request, error)
+    except Exception as exc:
+        logger.exception(
+            "Unhandled exception in event_picture_download request_id=%s",
+            getattr(request, "request_id", ""),
+        )
+        return error_response(request, _classify_unhandled_error(exc, "events.manage.detail"))
+
+
+event_picture_download.management_api_exempt = True  # type: ignore[attr-defined]
 
 
 @admin_capability("events.manage.registrants.export")

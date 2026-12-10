@@ -193,9 +193,11 @@ def gzip_body(body: dict[str, Any]) -> bytes:
         return self._request("PATCH", path, json=json_body or {}, headers=headers)
 
 
-def get_client(url: str | None = None, token: str | None = None) -> DtcClient:
+def get_client(
+    url: str | None = None, token: str | None = None, *, timeout: float = 30.0
+) -> DtcClient:
     try:
         base, secret = resolve_credentials(url=url, token=token)
     except ConfigError as exc:
         raise APIError(str(exc)) from exc
-    return DtcClient(base, secret)
+    return DtcClient(base, secret, timeout=timeout)

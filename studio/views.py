@@ -60,7 +60,9 @@ from core.sponsors import (
     SponsorNotFound,
     SponsorRevisionConflict,
 )
+from event_registrants.models import EventOperatorConfig
 from events.identity import EventIdentityNotFound, get_event_identity, list_event_identities
+from events.picture_services import published_picture_record
 from management_api.query import PageQuery
 from management_auth.idempotency import (
     SecretUnavailableOnReplay,
@@ -1557,28 +1559,38 @@ def event_identity_detail(request: HttpRequest, event_id: uuid.UUID) -> HttpResp
         {
             "identity": identity,
             "studio_navigation": _navigation(request),
-            "picture": _event_picture_panel(request, identity),
+            "picture": _event_picture_panel(request, event_id, identity),
         },
     )
 
 
-def _event_picture_panel(request: HttpRequest, identity: dict[str, Any]) -> dict[str, Any]:
-    """The off-site picture panel: the stored og:image and the "Generate picture" button.
+def _event_picture_panel(
+    request: HttpRequest, event_id: uuid.UUID, identity: dict[str, Any]
+) -> dict[str, Any]:
+    """The stored link preview and the actions available to this staff member."""
 
-    On the site the event is drawn in HTML from its record; the stored picture
-    is only what link previews show, so the panel says so.
-    """
-
-    can_generate = has_studio_capability(request, "events.manage.pictures")
     public_id = identity.get("public_id")
+    can_manage = has_studio_capability(request, "events.manage.pictures")
+    can_generate = public_id is not None and can_manage
+    can_download_access = has_studio_capability(request, "events.identity.detail")
+    can_download = (
+        public_id is not None
+        and can_download_access
+        and published_picture_record(event_id) is not None
+    )
     status = request.GET.get("picture", "")
-    image_path = identity.get("banner_url") or (
-        f"/events/{public_id}/banner" if public_id is not None else ""
+    has_preview = public_id is not None and (
+        EventOperatorConfig.objects.filter(event__content_id=event_id)
+        .exclude(banner_object_key="")
+        .exists()
     )
     return {
-        "can_generate": can_generate and public_id is not None,
-        "image_path": image_path,
-        "status": status if status in {"generated", "failed"} else "",
+        "can_manage": can_manage,
+        "can_generate": can_generate,
+        "can_download_access": can_download_access,
+        "can_download": can_download,
+        "image_path": f"/events/{public_id}/banner" if has_preview else "",
+        "status": status,
     }
 
 

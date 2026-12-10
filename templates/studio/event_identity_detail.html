@@ -87,13 +87,7 @@
       <h2 id="event-picture-heading">
         Off-site picture
       </h2>
-      <p class="mono-note">
-        og:image, Meetup, YouTube
-      </p>
     </div>
-    <p>
-      On the site this event is drawn from its title, type, speakers and date, so it is always current. This picture is only what link previews and other platforms show; generate it again after a change.
-    </p>
     {% if picture.status == "generated" %}
       <p role="status">
         Picture generated in the current style.
@@ -102,18 +96,53 @@
       <p role="alert">
         The picture could not be generated. Try again in a minute.
       </p>
+    {% elif picture.can_download_access and picture.status == "download-failed" %}
+      <p class="admin-notice admin-notice-error" role="alert">
+        The PNG could not be downloaded. Try again in a minute.
+      </p>
+    {% elif picture.can_download_access and picture.status == "download-rate-limited" %}
+      <p class="admin-notice admin-notice-error" role="alert">
+        Too many picture downloads right now. Try again in a minute.
+      </p>
+    {% elif picture.can_download_access and picture.status == "download-unpublished" %}
+      <p class="admin-notice admin-notice-error" role="alert">
+        This event has no published artwork to download.
+      </p>
     {% endif %}
-    {% if picture.image_path %}
-      <img src="{{ picture.image_path }}" alt="The event's current off-site picture" width="240" height="240" loading="lazy">
-    {% endif %}
-    {% if picture.can_generate %}
-      <form method="post" action="{% url 'studio:event-pictures' event_id=identity.id %}">
-        {% csrf_token %}
-        <button class="btn" type="submit">
-          Generate picture
-        </button>
-      </form>
-    {% endif %}
+    <div{% if picture.image_path %} class="media-split"{% endif %}>
+      {% if picture.image_path %}
+        <img class="media-split-art" src="{{ picture.image_path }}" alt="The event's current link preview" loading="lazy">
+      {% endif %}
+      <div class="media-split-copy admin-stack">
+        {% if picture.can_download_access and not picture.can_download and picture.status != "download-unpublished" %}
+          <p>Downloads are available for events with published artwork.</p>
+        {% endif %}
+        {% if picture.can_download %}
+          <form method="post" action="{% url 'studio:event-picture-download' event_id=identity.id %}" class="admin-toolbar">
+            {% csrf_token %}
+            <button class="cta cta-compact cta-secondary" type="submit" name="download" value="meetup">
+              Download Meetup PNG (1000 × 1000)
+            </button>
+            <button class="cta cta-compact cta-secondary" type="submit" name="download" value="youtube">
+              Download YouTube PNG (1280 × 720)
+            </button>
+          </form>
+        {% endif %}
+        {% if picture.can_generate %}
+          <form method="post" action="{% url 'studio:event-pictures' event_id=identity.id %}" class="admin-stack">
+            {% csrf_token %}
+            <p>Generate picture updates the image shown when you share the event link.</p>
+            <div class="admin-toolbar">
+              <button class="cta cta-compact cta-secondary" type="submit">
+                Generate picture
+              </button>
+            </div>
+          </form>
+        {% elif picture.image_path and not picture.can_download %}
+          <p>Link preview image</p>
+        {% endif %}
+      </div>
+    </div>
   </section>
 
   <section class="admin-section" aria-labelledby="event-identity-provenance-heading">

@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import base64
 import csv
+import hashlib
 import json
 import os
 import shutil
+import struct
 import subprocess
 import tempfile
 import uuid
@@ -20,7 +22,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import click
 import httpx
 
-from dtc_cli.client import EdgeBlockedError, get_client
+from dtc_cli.client import APIError, EdgeBlockedError, get_client
 from dtc_cli.output import emit, format_csv
 
 API = "/api/v1/admin"
@@ -41,6 +43,12 @@ BANNER_MIME = {
     ".jpeg": "image/jpeg",
     ".webp": "image/webp",
 }
+DOWNLOAD_FORMATS = {
+    "meetup": ("card", (1000, 1000)),
+    "youtube": ("poster", (1280, 720)),
+}
+PNG_HEADER = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR"
+PNG_END = b"\x00\x00\x00\x00IEND\xaeB\x60\x82"
 
 
 def _split_csv(value: str | None) -> list[str] | None:
@@ -134,6 +142,77 @@ def events_get(event: str) -> None:
     """Get a single event by public_id, slug, or UUID."""
     event_ref = _event_ref(event)
     emit(get_client().get(f"{API}/events/{event_ref}"))
+
+
+@events.group("pictures")
+def events_pictures() -> None:
+    """Download the site's artwork for a published event."""
+
+
+def _validated_download(picture: Any, dimensions: tuple[int, int]) -> bytes:
+    error = "The event pictures API returned an invalid PNG, size, or SHA-256."
+    try:
+        image = base64.b64decode(picture["image_base64"], validate=True)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise click.ClickException(error) from exc
+    if (
+        picture.get("content_type") != "image/png"
+        or (picture.get("width"), picture.get("height")) != dimensions
+        or picture.get("size_bytes") != len(image)
+        or not image.startswith(PNG_HEADER)
+        or not image.endswith(PNG_END)
+        or len(image) < 45
+        or struct.unpack_from(">II", image, len(PNG_HEADER)) != dimensions
+        or picture.get("sha256") != hashlib.sha256(image).hexdigest()
+    ):
+        raise click.ClickException(error)
+    return image
+
+
+@events_pictures.command("download")
+@click.argument("event")
+@click.option(
+    "--format",
+    "platform",
+    type=click.Choice(tuple(DOWNLOAD_FORMATS)),
+    required=True,
+    help="Meetup square PNG (1000 × 1000) or YouTube PNG (1280 × 720).",
+)
+@click.option(
+    "--output",
+    type=click.Path(dir_okay=False, path_type=Path),
+    help="New file path. Defaults to event-<public_id>-<format>.png in this directory.",
+)
+def events_pictures_download(event: str, platform: str, output: Path | None) -> None:
+    """Download by public ID, slug, or UUID without changing the event."""
+    variant, dimensions = DOWNLOAD_FORMATS[platform]
+    event_ref = _event_ref(event)
+    # Allow for a cold renderer, which the server waits up to 90 seconds for.
+    try:
+        result = get_client(timeout=95.0).get(
+            f"{API}/events/{event_ref}/pictures/download", params={"format": platform}
+        )
+    except APIError as exc:
+        raise click.ClickException(str(exc)) from exc
+    pictures = result.get("pictures")
+    public_id = result.get("public_id")
+    if (
+        result.get("stored") != []
+        or type(public_id) is not int
+        or public_id < 1
+        or not isinstance(pictures, dict)
+    ):
+        raise click.ClickException("The event pictures API returned an invalid download response.")
+    image = _validated_download(pictures.get(variant), dimensions)
+    target = output if output is not None else Path(f"event-{public_id}-{platform}.png")
+    try:
+        with target.open("xb") as file:
+            file.write(image)
+    except FileExistsError as exc:
+        raise click.ClickException(f"File already exists: {target}") from exc
+    except OSError as exc:
+        raise click.ClickException(f"Could not write {target}: {exc.strerror}") from exc
+    click.echo(f"Saved {target}")
 
 
 def _apply_common_flags(func: Any) -> Any:

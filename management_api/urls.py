@@ -493,6 +493,11 @@ urlpatterns = [
         name="admin-event-pictures",
     ),
     path(
+        "events/<str:event_id>/pictures/download",
+        event_views.event_picture_download,
+        name="admin-event-picture-download",
+    ),
+    path(
         "events/<str:event_id>/registrants",
         event_views.event_registrants,
         name="admin-event-registrants",

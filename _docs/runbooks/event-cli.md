@@ -81,6 +81,8 @@ This document answers all 10 open questions in `bots-management/agents/contracts
     `in_progress` (started, not yet ended) and `past` (ended; no stored end means one hour after the
     start) are derived from the schedule and are what `status` reports in every response.
   - **Get:** `dtc events get <event>` (returns `public_url`, `public_id`, `id` UUID, `speakers`, `banner_url`, `reminder_intervals`, `registration_counts`, etc.)
+  - **Download artwork:** `dtc events pictures download <event> --format meetup|youtube [--output FILE]`.
+    See [automatic event picture](#3-automatic-event-picture) for permissions and formats.
   - **Create** (published by default; pass `--no-publish` for `draft`). Supply the description
     and verified speakers. The CLI automatically renders and uploads the standard picture in
     the same command. Omit `--banner` for routine events. The CLI finds the renderer via
@@ -180,8 +182,21 @@ what DataOps posts to Meetup, YouTube and the podcast platforms.
 style (banner-generator's deployed renderer, `BANNER_GENERATOR_URL` +
 `BANNER_GENERATOR_TOKEN`):
 
-- Studio: the event identity page (`/studio/events/identities/<uuid>/`),
-  "Off-site picture" → **Generate picture** (stores the card as the `og:image`).
+- Studio: open **Off-site picture** on the event identity page
+  (`/studio/events/identities/<uuid>/`). Any staff member who can view the event identity page
+  (`events.identity.detail` / `core.access_studio`) can download **Download Meetup PNG**
+  (1000 × 1000) or **Download YouTube PNG** (1280 × 720) for a published event without changing
+  it. **Generate picture** (`events.manage.pictures` / `manage_events`) updates the event’s
+  stored `og:image` separately.
+- CLI: uses the read-only download route (`GET /api/v1/admin/events/<event>/pictures/download?format=meetup|youtube`)
+  under the existing event-read profile (`events.manage.detail` and `view_event_admin`).
+  The downloads use the current published event record and leave its publication and
+  stored picture as they were.
+  ```bash
+  dtc events pictures download 471 --format meetup
+  dtc events pictures download 471 --format youtube --output ./event-471-youtube.png
+  ```
+  The default filename is `event-<public_id>-<format>.png`. Existing files are preserved.
 - Admin API (scope `events.manage.pictures`, permission `manage_events`):
   ```bash
   curl -X POST https://datatalks.club/api/v1/admin/events/<uuid>/pictures \
