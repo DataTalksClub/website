@@ -16,7 +16,14 @@ from django.test import SimpleTestCase, TestCase, override_settings
 from content import catalogue
 from content.event_content import event_groups
 from content.models import PodcastEpisodePicture
-from content.speaker_pictures import VARIANTS, PictureSpec, episode_spec, event_spec, render
+from content.speaker_pictures import (
+    VARIANTS,
+    PictureSpec,
+    episode_spec,
+    event_spec,
+    poster_headline,
+    render,
+)
 from core.banner_generator import BannerGeneratorError, render_png
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"rendered"
@@ -112,14 +119,51 @@ class SpecTests(TestCase):
             f"DataTalks.Club · S{record['season']} E{record['episode']}",
         )
 
-    def test_a_long_title_sends_the_headline_the_tile_prints(self) -> None:
-        spec = PictureSpec(
-            kind="webinar",
-            title="Production AI Agents for Generative Media: Live Q&A with Mikhail Rozhkov",
-            speakers=(),
-        )
+    def test_a_long_title_sends_the_headline_the_tile_prints_on_card_and_social(self) -> None:
+        title = "Production AI Agents for Generative Media: Live Q&A with Mikhail Rozhkov"
+        spec = PictureSpec(kind="webinar", title=title, speakers=())
         self.assertEqual(
             spec.data(VARIANTS["card"])["headline"], "Production AI Agents for Generative Media"
+        )
+        self.assertEqual(
+            spec.data(VARIANTS["social"])["headline"], "Production AI Agents for Generative Media"
+        )
+        self.assertEqual(spec.data(VARIANTS["poster"])["headline"], title)
+
+    def test_poster_preserves_distinguishing_titles_for_series_events(self) -> None:
+        cases = [
+            "Production AI Agents for Generative Media: Live Q&A with Mikhail Rozhkov",
+            "Production AI Agents for Generative Media: Pre-Course Live Q&A",
+            (
+                "Building an AI Platform: Memory, Tools, Guardrails, Observability"
+                " & Shipping a Production Agent"
+            ),
+            "Building an AI Platform: SDK Design, Model Routing, Vector Search & Evals",
+            "Production AI Agents for Generative Media: Live Q&A",
+            "Answers you can question: Building a verifiable AI analytics agent",
+        ]
+        for title in cases:
+            with self.subTest(title=title):
+                spec = PictureSpec(kind="webinar", title=title, speakers=())
+                self.assertEqual(spec.data(VARIANTS["poster"])["headline"], title)
+
+    def test_poster_favors_differentiating_topic_when_colon_series_exceeds_fit_limit(self) -> None:
+        long_series = (
+            "Production AI Agents for Generative Media Series: "
+            "Memory, Tools, Guardrails, Observability & Shipping a Production Agent"
+        )
+        self.assertEqual(
+            poster_headline(long_series),
+            "Memory, Tools, Guardrails, Observability & Shipping a Production Agent",
+        )
+        very_long_nested = (
+            "Production AI Agents for Generative Media Series: "
+            "Memory, Tools, Guardrails, Observability: "
+            "Deep Dive Into Shipping a Production Agent Safely at Scale in 2026"
+        )
+        self.assertEqual(
+            poster_headline(very_long_nested),
+            "Memory, Tools, Guardrails, Observability",
         )
 
     def test_render_draws_each_variant_on_its_own_canvas(self) -> None:
