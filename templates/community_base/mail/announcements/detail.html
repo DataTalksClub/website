@@ -36,7 +36,7 @@
     {% if announcement.status != "draft" %}
     <p class="admin-note" data-testid="announcement-relay-status">
       {% if submission.state == "accepted" %}
-        Relay accepted the whole audience as one batch on {{ submission.at|date:"j M Y, H:i" }}. The counts below are Relay's reports.
+        Relay accepted the batch on {{ submission.at|date:"j M Y, H:i" }}. The counts below are Relay's reports for all <span data-testid="announcement-count-recipients">{{ summary.recipient_count }}</span> recipients; queued means Relay holds the message and has not sent it yet.
       {% elif submission.state == "not_accepted" %}
         Relay has not accepted this batch ({{ submission.code|default:"submission failed" }}). No recipient has been sent anything.
       {% elif submission.state == "waiting" %}
@@ -55,7 +55,7 @@
       </div>
     {% else %}
       <div class="stat-tiles workspace-tiles">
-        <div class="stat-tile"><strong data-testid="announcement-count-recipients">{{ summary.recipient_count }}</strong><span>Recipients</span></div>
+        <div class="stat-tile"><strong data-testid="announcement-count-queued">{{ summary.queued_count }}</strong><span>Queued at Relay</span></div>
         <div class="stat-tile"><strong data-testid="announcement-count-sent">{{ summary.sent_count }}</strong><span>Sent</span></div>
         <div class="stat-tile"><strong data-testid="announcement-count-delivered">{{ summary.delivered_count }}</strong><span>Delivered</span></div>
         <div class="stat-tile"><strong data-testid="announcement-count-suppressed">{{ summary.suppressed_count }}</strong><span>Suppressed</span></div>

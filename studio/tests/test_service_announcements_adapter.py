@@ -133,6 +133,8 @@ class DtcServiceAnnouncementAdapterTests(TestCase):
         self.assertEqual(detail.status_code, 200)
         self.assertTemplateUsed(detail, "studio/base.html")
         self.assertContains(detail, 'data-testid="announcement-count-recipients">1<')
+        # Relay holding a message is queued, not sent (community-base 87c442d).
+        self.assertContains(detail, 'data-testid="announcement-count-queued"')
         self.assertTrue(EmailDelivery.objects.filter(recipient_email="a@dtc.test").exists())
         self.assertFalse(EmailDelivery.objects.filter(recipient_email="other@dtc.test").exists())
 
