@@ -182,7 +182,7 @@ def send_registered_mail(registration, generation: str = "") -> None:
         registration_email,
     )
     from course_management.package_mail import mail_idempotency_key, send_package_mail
-    from course_management.public_urls import slack_request_url
+    from course_management.public_urls import slack_join_url
 
     email = registration_email(registration)
     if not email:
@@ -199,7 +199,7 @@ def send_registered_mail(registration, generation: str = "") -> None:
             "course_url": urls["course_url"] or urls["registration_url"],
             "start_date": course_context["course_start_date"],
             "requires_approval": campaign_requires_approval(campaign),
-            "slack_url": slack_request_url(),
+            "slack_url": slack_join_url(),
         },
         idempotency_key=mail_idempotency_key(
             "course-registered", str(registration.pk), *([generation] if generation else [])

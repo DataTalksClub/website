@@ -30,6 +30,12 @@ def _operator(name):
     return user
 
 
+def _member(name):
+    user = get_user_model().objects.create_user(username=name, email=f"dev+{name}@dtcdev.click")
+    EmailAddress.objects.create(user=user, email=user.email, verified=True, primary=True)
+    return user
+
+
 def _sign_in(page, live_server, user):
     client = Client()
     client.force_login(user)
@@ -88,16 +94,33 @@ def test_operator_creates_and_disables_a_code_and_the_link_routes(page, live_ser
         assert label == '"Redemptions"', label
     _shot(page, "studio-list", width)
 
-    # The public link remembers the code and lands on the destination prefilled.
+    # The public link remembers the code and opens the Join Slack section of
+    # /slack with it (intake 2955fb98). Signed out there is no anonymous form:
+    # sign-in and sign-up carry the code back. Signed in, the profile step
+    # shows the code prefilled.
     visitor = page.context.browser.new_context(viewport={"width": width, "height": 900})
     try:
         public = visitor.new_page()
         public.goto(live_server.url + "/p/acme-corp/")
-        # A visitor's Slack request starts on the onboarding questionnaire
-        # (#670), which carries the code and shows it prefilled.
-        assert public.url.endswith("/onboarding/slack/?partner=ACME-CORP"), public.url
-        expect(public.get_by_text("Partner code: ACME-CORP")).to_be_visible()
-        expect(public.locator('input[name="partner"]')).to_have_value("ACME-CORP")
+        assert public.url.endswith("/slack?join=1&partner=ACME-CORP#join"), public.url
+        panel = public.locator('[data-slack-join="signin"]')
+        expect(panel).to_be_visible()
+        expect(
+            panel.get_by_role("link", name="Sign in to join Slack", exact=True)
+        ).to_have_attribute(
+            "href",
+            "/accounts/login/?next=%2Fslack%3Fjoin%3D1%26partner%3DACME-CORP%23join",
+        )
+        expect(public.locator("form[data-onboarding-form]")).to_have_count(0)
+        panel.scroll_into_view_if_needed()
+        SCREENSHOTS.mkdir(parents=True, exist_ok=True)
+        public.screenshot(path=SCREENSHOTS / f"public-join-signed-out-{width}.png")
+
+        _sign_in(public, live_server, _member(f"partner-visitor-{width}"))
+        public.goto(live_server.url + "/slack?join=1&partner=ACME-CORP#join")
+        form = public.locator('[data-slack-join="form"]')
+        expect(form.get_by_text("Partner code: ACME-CORP")).to_be_visible()
+        expect(form.locator('input[name="partner"]')).to_have_value("ACME-CORP")
 
         code = PartnerCode.objects.get(code="ACME-CORP")
         page.goto(live_server.url + reverse("studio:partner-code-detail", args=[code.public_id]))

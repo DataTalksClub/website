@@ -17,7 +17,7 @@ from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.utils import timezone
 
-from course_management.public_urls import slack_request_url
+from course_management.public_urls import slack_join_url
 from event_registrants import host_reminders, registrant_mail
 from event_registrants.models import DefaultEventHost, EventOperatorConfig
 from events.admin_services import _sync_event_speakers, serialize_admin_event
@@ -192,7 +192,7 @@ class HostReminderTests(RegistrantMailTestCase):
         self.assertEqual(
             confirmed.context_data,
             # Plus the Join DataTalks.Club Slack button (#670).
-            {**registrant_mail.seat_context(seat), "slack_url": slack_request_url()},
+            {**registrant_mail.seat_context(seat), "slack_url": slack_join_url()},
         )
 
         # The worker's reconciliation, and a second publication save, add nothing.

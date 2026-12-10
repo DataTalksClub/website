@@ -61,7 +61,7 @@
   <p role="status">We discarded this request. Nothing was created and we won't email you about it again.</p>
 {% elif outcome == "invalid" %}
   <p>We could not find a request for this link. It may be incomplete: copy the whole link from the email.</p>
-  <p><a href="{% url 'slack-access:application' %}">Join DataTalks.Club Slack</a></p>
+  <p><a href="{% url 'slack' %}?join=1#join">Join DataTalks.Club Slack</a></p>
 {% else %}
   <p>{{ error_message }}</p>
   {% if handler %}<p><a href="{% if handler.kind == 'slack' %}/slack?join=1#join{% else %}{% url 'onboarding:start' handler.kind %}{% endif %}">Start again</a></p>{% endif %}

@@ -62,6 +62,29 @@ class RetiredOnboardingSlackTests(TestCase):
         response = entry.begin(request, "slack", context={})
         self.assertEqual(response["Location"], "/slack?join=1#join")
 
+    def test_every_other_join_link_opens_the_landing(self):
+        """Email buttons and onboarding pages send a Join click to /slack, never to a form page."""
+        from course_management.public_urls import slack_join_url as email_join_url
+        from courses.views.cohort_setup import slack_join_url as checklist_join_url
+        from onboarding import services as onboarding_services
+
+        self.assertTrue(email_join_url().endswith("/slack?join=1#join"))
+        self.assertEqual(checklist_join_url(), "/slack?join=1#join")
+        self.assertEqual(
+            onboarding_services.slack_join_url(),
+            f"{onboarding_services.site_url()}/slack?join=1#join",
+        )
+        # The Slack request's own follow-up still opens the request page.
+        self.assertTrue(onboarding_services.slack_request_url().endswith("/community/slack/"))
+        # The confirmation page's unusable-link state (a 404 page that still
+        # explains itself) offers the landing's join section.
+        response = self.client.get("/onboarding/confirm/not-a-real-token/")
+        self.assertEqual(response.status_code, 404)
+        self.assertContains(
+            response, 'href="/slack?join=1#join">Join DataTalks.Club Slack', status_code=404
+        )
+        self.assertNotContains(response, 'href="/community/slack/"', status_code=404)
+
 
 class SlackLandingJoinTests(TestCase):
     def setUp(self):

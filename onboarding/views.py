@@ -381,6 +381,8 @@ def done(request: HttpRequest, public_id: Any) -> HttpResponse:
         return redirect("onboarding:sent", public_id=intent.public_id)
     user = _signed_in(request)
     signed_in_owner = user is not None and user.pk == intent.user_id
+    from .slack_join import join_url
+
     return render(
         request,
         "onboarding/done.html",
@@ -389,7 +391,8 @@ def done(request: HttpRequest, public_id: Any) -> HttpResponse:
             "handler": _handler_or_404(intent.action),
             "signed_in_owner": signed_in_owner,
             "login_url": _login_url(intent.result_url or "/"),
-            "slack_url": reverse("slack-access:application"),
+            # The Slack form lives on /slack (intake 2955fb98).
+            "slack_url": join_url(),
         },
     )
 

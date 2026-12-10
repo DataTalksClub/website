@@ -574,7 +574,7 @@ class NewsletterTests(TestCase):
         done = self.client.get(response["Location"])
         self.assertContains(done, "subscribed to the weekly DataTalks.Club newsletter")
         self.assertContains(done, "Join DataTalks.Club Slack")
-        self.assertContains(done, 'href="/community/slack/"')
+        self.assertContains(done, 'href="/slack?join=1#join"')
         self.assertFalse(Application.objects.exists())
         self.assertFalse(_deliveries(services.FOLLOWUP_PURPOSE).exists())
 

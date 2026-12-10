@@ -268,13 +268,13 @@ def send_registration_confirmed(registration: Any):
 
     if registration.status != EventRegistration.Status.CONFIRMED or is_imported(registration):
         return None
-    from course_management.public_urls import slack_request_url
+    from course_management.public_urls import slack_join_url
 
     return send_package_mail(
         purpose=CONFIRMED_PURPOSE,
         to=registration.normalized_email,
         # The one confirmation carries the Join DataTalks.Club Slack button (#670).
-        context={**seat_context(registration), "slack_url": slack_request_url()},
+        context={**seat_context(registration), "slack_url": slack_join_url()},
         idempotency_key=mail_idempotency_key(
             CONFIRMED_PURPOSE, str(registration.pk), str(registration.version)
         ),

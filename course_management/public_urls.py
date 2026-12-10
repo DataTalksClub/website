@@ -66,11 +66,12 @@ def public_route_url(route_name, route_kwargs=None):
     return public_url(path)
 
 
-def slack_request_url() -> str:
-    """The DTC Slack request page every confirmation email's button opens (issue #670).
+def slack_join_url() -> str:
+    """The Join Slack section of the public /slack page every confirmation email's
+    button opens (issue #670; intake 2955fb98).
 
-    Never a Slack URL: the page opens the request flow, and staff approval
-    sends the separate invitation.
+    Never a Slack URL. For a person without a request it is the profile step
+    that opens the request; staff approval sends the separate invitation.
     """
 
-    return public_url(reverse("slack-access:application"))
+    return f"{public_url(reverse('slack'))}?join=1#join"

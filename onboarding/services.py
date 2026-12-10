@@ -124,6 +124,14 @@ def slack_request_url() -> str:
     return f"{site_url()}{reverse('slack-access:application')}"
 
 
+def slack_join_url() -> str:
+    """The Join Slack section of /slack, where a person without a request starts."""
+
+    from .slack_join import join_url  # it reads this module's intent services
+
+    return f"{site_url()}{join_url()}"
+
+
 # ---- the questionnaire ----------------------------------------------------
 
 
@@ -753,6 +761,11 @@ def send_followup_mail(intent_id: int) -> str:
     if handler.kind == "slack":
         # The Join button opens the request itself: it is the only link.
         result_url = ""
+        slack_url = slack_request_url()
+    else:
+        # Any other action's Join button opens the Join Slack section of
+        # /slack, where the person completes their profile to request access.
+        slack_url = slack_join_url()
     with transaction.atomic():
         queue_mail(
             purpose=FOLLOWUP_PURPOSE,
@@ -761,7 +774,7 @@ def send_followup_mail(intent_id: int) -> str:
                 "result_message": intent.result_message,
                 "result_url": result_url,
                 "result_label": handler.result_label or "See it on DataTalks.Club",
-                "slack_url": slack_request_url(),
+                "slack_url": slack_url,
                 # Block-tag-only flag: the Slack request's own wording.
                 "slack_request": handler.kind == "slack",
             },

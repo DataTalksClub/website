@@ -169,7 +169,7 @@ class EventOnEngineTests(RegistrantMailTestCase):
         self.assertEqual(_purposes(email), sorted([services.VERIFY_PURPOSE, EVENT_CONFIRMED]))
         confirmed = EmailDelivery.objects.get(purpose=EVENT_CONFIRMED)
         self.assertIn("join_url", confirmed.context_data)
-        self.assertTrue(confirmed.context_data["slack_url"].endswith("/community/slack/"))
+        self.assertTrue(confirmed.context_data["slack_url"].endswith("/slack?join=1#join"))
         self.assertEqual(EntranceAnswers.objects.get(user=account).who, ANSWERS["who"])
         self.assertEqual(
             EmailVerification.objects.get(email_normalized=email).confirmed_by,
@@ -369,7 +369,7 @@ class CourseOnEngineTests(TestCase):
         self.assertTrue(account.newsletter_subscribed)
         self.assertEqual(_purposes(email), sorted([services.VERIFY_PURPOSE, COURSE_REGISTERED]))
         registered = EmailDelivery.objects.get(purpose=COURSE_REGISTERED)
-        self.assertTrue(registered.context_data["slack_url"].endswith("/community/slack/"))
+        self.assertTrue(registered.context_data["slack_url"].endswith("/slack?join=1#join"))
         section = self.client.get(self.page).content.decode()
         self.assertIn("Thanks for confirming your email, you&#x27;re registered for", section)
 

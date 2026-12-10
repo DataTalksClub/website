@@ -135,7 +135,7 @@ class CohortSetupTests(CourseDetailViewTestBase):
             card.index('data-setup-step="slack"') : card.index('data-setup-step="youtube"')
         ]
 
-        self.assertIn(f'href="{reverse("slack-access:application")}"', slack_row)
+        self.assertIn(f'href="{reverse("slack")}?join=1#join"', slack_row)
         self.assertNotIn('target="_blank"', slack_row)
         self.assertNotIn('name="redirect_to"', slack_row)
         self.assertIn('value="getting_started_skip_slack"', slack_row)

@@ -13,7 +13,8 @@
 {% block content %}
 {% if already_subscribed %}
   <p>You're already subscribed to the weekly newsletter with this account. You can change it in <a href="{% url 'account_settings' %}">your account settings</a>.</p>
-  <p><a class="cta cta-primary interactive-lift" href="{% url 'slack-access:application' %}">Join DataTalks.Club Slack</a></p>
+  {# The Slack form lives on /slack (intake 2955fb98). #}
+  <p><a class="cta cta-primary interactive-lift" href="{% url 'slack' %}?join=1#join">Join DataTalks.Club Slack</a></p>
 {% else %}
   <form method="post" class="cmp-form" novalidate data-onboarding-form="{{ handler.kind }}">
     {% csrf_token %}
